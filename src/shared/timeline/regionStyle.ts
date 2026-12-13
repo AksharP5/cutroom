@@ -6,7 +6,7 @@ import {
   bezierParameter,
   cubicBezier,
 } from "./keyframes";
-import { REGION_EASE_CURVES } from "./region";
+import { REGION_EASE_CURVES, shownRegion } from "./region";
 import type { Region } from "./region";
 import { framesAfter, framesBefore, takesTransition } from "./transition";
 
@@ -334,7 +334,7 @@ export interface Zoom {
  */
 export function zoomReach(clip: Clip) {
   const span = elementSpan(clip);
-  const window = !clip.adjustment && clip.region?.zoomWindow;
+  const window = !clip.adjustment && shownRegion(clip)?.zoomWindow;
   if (!window) return span;
   const start = clip.start - window.offset;
   return {
@@ -344,7 +344,7 @@ export function zoomReach(clip: Clip) {
 }
 
 export function zoomSegment(source: Clip, region: Region, start: number) {
-  const window = !source.adjustment && region.zoomWindow;
+  const window = !source.adjustment && shownRegion(source)?.zoomWindow;
   if (!window) return { start, end: start + source.duration, region };
   return {
     start: start - window.offset,

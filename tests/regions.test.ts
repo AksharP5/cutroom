@@ -375,6 +375,35 @@ test("a speed change on the piece before a cut stretches its part of the zoom to
   }
 });
 
+test("setting a split piece back to its speed after trying another restores its zoom", () => {
+  const zoomed = edit(page(video("shot", 0, 44 / 30)), [
+    {
+      type: "setClip",
+      clipId: "shot",
+      region: {
+        effect: "zoom",
+        box: { x: 0.6, y: 0.15, width: 0.2, height: 0.2 },
+        in: 15,
+        out: 15,
+      },
+    },
+  ]);
+  const uncut = timelineZoomScales(zoomed.timeline);
+  for (const [at, playbackRate] of [
+    [31, 3],
+    [43, 4],
+  ] as const) {
+    const cut = edit(zoomed.html, [{ type: "split", at }]);
+    const tried = edit(cut.html, [
+      { type: "setTiming", clipId: "shot", playbackRate },
+    ]);
+    const back = edit(tried.html, [
+      { type: "setTiming", clipId: "shot", playbackRate: 1 },
+    ]);
+    expect(timelineZoomScales(back.timeline)).toEqual(uncut);
+  }
+});
+
 test("blur and highlight draw over the picture below, so they need an adjustment layer", () => {
   expect(() =>
     edit(page(video("a", 0, 6)), [

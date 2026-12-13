@@ -57,9 +57,10 @@ import {
   cutRegion,
   defaultRegion,
   editRegion,
+  keptZoomWindow,
   rampZoomWindow,
   resizeZoomWindow,
-  retimeZoomWindow,
+  shownRegion,
 } from "./region";
 import type { Region, RegionEdit } from "./region";
 import { TimelineError } from "./errors";
@@ -2308,15 +2309,6 @@ function run(
             framesAfterOut(resized, fps) === -1
           )
             resized.duration -= 1;
-          if (clip.region?.zoomWindow && resized.duration !== clip.duration)
-            resized.region = {
-              ...clip.region,
-              zoomWindow: retimeZoomWindow(
-                clip.region.zoomWindow,
-                { start: resized.start, end: resized.start + clip.duration },
-                { start: resized.start, end: clipEnd(resized) },
-              ),
-            };
           return [clip.id, resized] as const;
         }),
       );
@@ -6190,6 +6182,7 @@ function windowClip(
   if (duration <= 0) return { ...clip, start, duration };
   const mix = windowMix(clip, start - clip.start, duration, fps, mode);
   const { speedSpan, ...original } = clip;
+  const region = shownRegion(clip);
   const fpsKey = `${fps.num}/${fps.den}`;
   const unchangedStart =
     start === clip.start &&
@@ -6223,12 +6216,12 @@ function windowClip(
     }),
     // Keyframes stay on the frames of content they animate.
     keyframes: shiftKeyframes(clip.keyframes, start - clip.start),
-    ...(clip.region?.zoomWindow &&
+    ...(region?.zoomWindow &&
       duration !== clip.duration && {
         region: {
-          ...clip.region,
+          ...region,
           zoomWindow: resizeZoomWindow(
-            clip.region.zoomWindow,
+            region.zoomWindow,
             { start: clip.start, end: clipEnd(clip) },
             { start, end },
           ),
@@ -6736,7 +6729,7 @@ function regionFor(
           ...(clip.region && { box: clip.region.box }),
         };
   const next = editRegion(base, edit);
-  const window = base.zoomWindow;
+  const window = base.zoomWindow && shownRegion(clip)?.zoomWindow;
   if (!window || next.zoomWindow) return next;
   const zoomWindow = rampZoomWindow(
     window,
@@ -6744,7 +6737,9 @@ function regionFor(
     base,
     next,
   );
-  return zoomWindow ? { ...next, zoomWindow } : next;
+  return zoomWindow
+    ? { ...next, zoomWindow: keptZoomWindow(zoomWindow, clip) }
+    : next;
 }
 
 function splitClips(
@@ -6759,14 +6754,18 @@ function splitClips(
   for (const clip of targets)
     if (clip.sourceRestrictions?.copy)
       throw new TimelineError("unsupported", clip.sourceRestrictions.copy);
-  const regions = (clip: Clip) =>
-    clip.region &&
-    cutRegion(
-      clip.region,
-      mode === "razor" && !clip.adjustment
-        ? { offset: at - clip.start, duration: clip.duration }
-        : undefined,
+  const regions = (clip: Clip) => {
+    const region = shownRegion(clip);
+    return (
+      region &&
+      cutRegion(
+        region,
+        mode === "razor" && !clip.adjustment
+          ? { offset: at - clip.start, duration: clip.duration }
+          : undefined,
+      )
     );
+  };
   const rights = targets.map((clip): Clip => {
     const id = name(clip.id, clip.id);
     onCreate(id, { copyOf: clip.id });

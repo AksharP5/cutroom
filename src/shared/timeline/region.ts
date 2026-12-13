@@ -272,7 +272,7 @@ export function resizeZoomWindow(
  * with every later piece, so its part of the curve stretches or shrinks with it and still meets the
  * next piece at the same point.
  */
-export function retimeZoomWindow(
+function retimeZoomWindow(
   window: ZoomWindow,
   piece: Span,
   next: Span,
@@ -289,6 +289,42 @@ export function retimeZoomWindow(
     out: Math.round(window.out * by),
   };
 }
+
+interface Piece {
+  region: Region | null;
+  duration: number;
+  speedSpan?: { frames: number };
+}
+
+/**
+ * A piece's region with its zoom window on the piece's current frames. A speed change leaves the
+ * window on the frames the piece had before it, as it leaves the piece's speed span, so every speed
+ * is worked out from the same window and setting the speed back restores the zoom exactly.
+ */
+export function shownRegion({ region, duration, speedSpan }: Piece) {
+  if (!region?.zoomWindow || !speedSpan) return region;
+  return {
+    ...region,
+    zoomWindow: retimeZoomWindow(
+      region.zoomWindow,
+      { start: 0, end: speedSpan.frames },
+      { start: 0, end: duration },
+    ),
+  };
+}
+
+/** A window worked out on a piece's current frames, put back on the frames its speed span keeps. */
+export const keptZoomWindow = (
+  window: ZoomWindow,
+  { duration, speedSpan }: Piece,
+) =>
+  speedSpan
+    ? retimeZoomWindow(
+        window,
+        { start: 0, end: duration },
+        { start: 0, end: speedSpan.frames },
+      )
+    : window;
 
 /**
  * A split piece's window after its ramps change from `before` to `after`, or undefined when the new

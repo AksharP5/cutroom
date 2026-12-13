@@ -17,6 +17,7 @@ import {
   subtract,
 } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
+import { shownRegion } from "../../shared/timeline/region";
 import { ClipSchema, TransitionSchema } from "../../shared/timeline/schema";
 import type {
   TimelineSettings,
@@ -152,7 +153,8 @@ export function planFormat(
         `${name} would be shorter than one frame at the new rate.`,
       );
 
-    const { keyframes, region, title } = clip;
+    const { keyframes, title } = clip;
+    const region = shownRegion(clip);
     if (window.reference && !clip.startRef)
       throw new TimelineError(
         "unsupported",
