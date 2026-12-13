@@ -114,6 +114,28 @@ const seek = async (page: Page, frame: number) => {
 };
 
 /** The caption line the viewer shows, with the spoken word in brackets. */
+const shownLines = (preview: FrameLocator) =>
+  preview.locator(".caption-group").evaluateAll((groups) =>
+    groups
+      .filter((group) => {
+        // The runtime hides lines outside their time; they keep their layout box.
+        const style = getComputedStyle(group);
+        return style.visibility !== "hidden" && style.display !== "none";
+      })
+      .map((group) =>
+        [...group.querySelectorAll(".caption-word")]
+          .map((word) => {
+            const style = getComputedStyle(word);
+            const marked =
+              style.color === "rgb(255, 213, 74)" ||
+              style.backgroundColor === "rgb(255, 213, 74)";
+            return marked ? `[${word.textContent}]` : word.textContent;
+          })
+          .join(" "),
+      )
+      .join(" | "),
+  );
+
 const shownAt = async (
   page: Page,
   preview: FrameLocator,
@@ -121,30 +143,7 @@ const shownAt = async (
   expected: string,
 ) => {
   await seek(page, frame);
-  await expect
-    .poll(() =>
-      preview.locator(".caption-group").evaluateAll((groups) =>
-        groups
-          .filter((group) => {
-            // The runtime hides lines outside their time; they keep their layout box.
-            const style = getComputedStyle(group);
-            return style.visibility !== "hidden" && style.display !== "none";
-          })
-          .map((group) =>
-            [...group.querySelectorAll(".caption-word")]
-              .map((word) => {
-                const style = getComputedStyle(word);
-                const marked =
-                  style.color === "rgb(255, 213, 74)" ||
-                  style.backgroundColor === "rgb(255, 213, 74)";
-                return marked ? `[${word.textContent}]` : word.textContent;
-              })
-              .join(" "),
-          )
-          .join(" | "),
-      ),
-    )
-    .toBe(expected);
+  await expect.poll(() => shownLines(preview)).toBe(expected);
 };
 
 test("a person imports subtitles, adds captions, restyles and corrects them, and they follow a script cut", async ({
@@ -434,6 +433,58 @@ test("a delayed caption face keeps the line visible and cannot undo a later font
   });
   await expect(line).toHaveCSS("font-family", /Oswald/);
   await expect(line).toHaveText("Cut these words");
+});
+
+test("correcting a word redraws only its line while the scene waits on fonts", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Caption word reload");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: {
+      mediaPath: "talk.mp4",
+      elementId: "talk",
+      format: "srt",
+      text: SRT,
+    },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId, style: "highlight" },
+  });
+  expect(generated.ok(), await generated.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await waitForPreview(page, { timing: true });
+  const preview = page.frameLocator("iframe[data-live]");
+  await shownAt(page, preview, 30, "Make [room] for this");
+
+  const before = await page
+    .locator(".edit-stage")
+    .getAttribute("data-preview-ready");
+  const release = Promise.withResolvers<void>();
+  await page.route("**/*.woff2", async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await page
+      .locator(".transcript-words button", { hasText: /^room/ })
+      .click();
+    await page.getByRole("button", { name: "Edit caption" }).click();
+    await page.getByRole("textbox", { name: "Caption text" }).fill("ROOM");
+    await page.getByRole("button", { name: "Save" }).click();
+    await preview.locator(".caption-word", { hasText: /^ROOM$/ }).waitFor();
+    expect(await shownLines(preview)).toBe("Make [ROOM] for this");
+    await seek(page, 110);
+  } finally {
+    release.resolve();
+  }
+  await waitForPreview(page, { after: before });
+  await expect.poll(() => shownLines(preview)).toBe("Cut these [words]");
 });
 
 test("a long take's karaoke and highlight captions animate only the line on screen", async ({

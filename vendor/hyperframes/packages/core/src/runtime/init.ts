@@ -3,7 +3,8 @@
 // leave proxy decisions to the preload pass, keep media its footage pipeline parked, and read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window. A paused seek and a metadata event visit only the clips
-// near the playhead. Its live mixer and media versions use the Web Audio graph.
+// near the playhead. Its live mixer and media versions use the Web Audio graph. A scene swap draws
+// the new scene at the shown time before its scripts run.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { setPreviewRasterScale } from "./previewRasterHints";
 import { createFarSceneSkip } from "./farScenes";
@@ -4840,6 +4841,16 @@ export function initSandboxRuntimeModular(): void {
       if (host.querySelector(".caption-group")) captionHosts.push(host);
     }
     addNewFontFaces(next);
+    // Unlike boot, a swap is already on screen. Draw it before scripts wait on fonts,
+    // but let the next transport pass decide visibility again if a seek lands during that wait.
+    const shownTime = previewSeek?.time ?? state.currentTime;
+    const timed = swappedHosts.flatMap((host) => [
+      host,
+      ...host.querySelectorAll("[data-start], [data-hidden]"),
+    ]);
+    runAdapters("discover", shownTime);
+    syncTimedElementVisibility(shownTime, timed);
+    for (const el of timed) visibilityDecided.delete(el);
     // Run once every host is replaced, so no new script binds to a scene still to be swapped.
     refreshSvgSelectorAliases();
     const sceneScripts = swaps.flatMap(({ newParts }) =>
