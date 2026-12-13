@@ -298,6 +298,8 @@ An audio track's header shows its gain in dB. Drag the number up or down, with S
 
 In the [mixer](editing.md#mixer), Tab reaches every strip control. A focused fader moves 1 dB with Up and Down, 0.1 dB with Shift, and goes to 0 dB with Home. Shift+7 shows or hides the mixer.
 
+Press Enter on an effect to focus its first setting. Tab and Shift+Tab cycle through the rack. Esc closes the rack and returns focus to the effect. If a menu is open, Esc closes that first.
+
 On an audio track, the R button arms the microphone, and the microphone icon chooses the input. The armed header shows a level meter and a Record button. Record, or Ctrl+Alt+Shift+V, plays and records from the playhead. A take stops at the end of the timeline or after 30 minutes and goes on empty space on the armed track, or on a new audio track where it would overlap. One undo removes it.
 
 Drag the divider beside the left column (300 to 560 px, kept across reloads and new windows), the seam above the timeline, or the seam under Media to resize them. Focused, the arrow keys move them, Home and End jump to the limits, and Enter or a double-click restores the default. Drag the bottom border of a track header to resize that track, or focus it and use Up and Down. Esc cancels a height drag. Compact, Normal and Tall in the bar's More menu set every track and clear single-track sizes.
