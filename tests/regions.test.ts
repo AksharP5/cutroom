@@ -55,6 +55,21 @@ function edit(html: string, commands: CommandInput[]) {
 }
 const clipOf = (timeline: Timeline, id: string) =>
   timeline.clips.find((clip) => clip.id === id)!;
+/** The viewer's zoom scale on each frame from `from` up to `to`. */
+function zoomScales(
+  { html, timeline }: { html: string; timeline: Timeline },
+  from: number,
+  to: number,
+) {
+  const plan = planPreviewPipeline(html, timeline.fps);
+  if ("reason" in plan) throw new Error(plan.reason);
+  return Array.from({ length: to - from }, (_, index) =>
+    (
+      frameLayersAt(timeline, plan, from + index, true)?.pictures[0]?.zoom
+        ?.scale ?? 1
+    ).toFixed(3),
+  );
+}
 /** The custom properties the region stylesheet gives one clip. */
 const zoomOf = (html: string, id: string) =>
   new RegExp(`\\[id="${id}"\\]\\{(--cutroom-zoom:[^}]*)\\}`).exec(html)?.[1];
@@ -201,29 +216,100 @@ test("a razor during a clip zoom preserves the original framing on both sides, e
   }
 });
 
-test("trimming or setting a new ramp on a split zoom uses that piece's edge controls", () => {
-  const { html } = edit(page(video("shot", 0, 2)), [
-    { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
-    { type: "split", at: 8 },
+test("after a razor in a ramp, trimming, rolling or reshaping one piece keeps both on the zoom's curve", () => {
+  const zoomed = (commands: CommandInput[]) =>
+    edit(page(video("shot", 0, 2)), [
+      { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
+      ...commands,
+    ]);
+  const entrance = zoomed([{ type: "split", at: 8 }]);
+  const exit = zoomed([{ type: "split", at: 52 }]);
+  const after = (cut: typeof entrance, command: CommandInput) =>
+    edit(cut.html, [command]);
+  expect(
+    zoomScales(
+      after(entrance, { type: "trim", clipId: "shot-2", edge: "end", to: 50 }),
+      0,
+      50,
+    ),
+  ).toEqual(
+    zoomScales(
+      zoomed([{ type: "trim", clipId: "shot", edge: "end", to: 50 }]),
+      0,
+      50,
+    ),
+  );
+  expect(
+    zoomScales(
+      after(exit, { type: "trim", clipId: "shot", edge: "start", to: 4 }),
+      4,
+      60,
+    ),
+  ).toEqual(
+    zoomScales(
+      zoomed([{ type: "trim", clipId: "shot", edge: "start", to: 4 }]),
+      4,
+      60,
+    ),
+  );
+  // The entrance runs on through the cut, so trimming its head leaves the piece where it was.
+  expect(
+    zoomScales(
+      after(entrance, { type: "trim", clipId: "shot", edge: "start", to: 4 }),
+      4,
+      60,
+    ),
+  ).toEqual(zoomScales(zoomed([]), 4, 60));
+  expect(
+    zoomScales(
+      after(entrance, { type: "roll", from: "shot", to: "shot-2", by: 3 }),
+      0,
+      60,
+    ),
+  ).toEqual(zoomScales(zoomed([]), 0, 60));
+  expect(
+    zoomScales(
+      after(entrance, {
+        type: "setClip",
+        clipId: "shot-2",
+        region: { out: 10 },
+      }),
+      0,
+      60,
+    ),
+  ).toEqual(
+    zoomScales(
+      zoomed([{ type: "setClip", clipId: "shot", region: { out: 10 } }]),
+      0,
+      60,
+    ),
+  );
+  // A ramp on the cut edge starts from that piece's own first frame.
+  expect(
+    zoomScales(
+      after(entrance, {
+        type: "setClip",
+        clipId: "shot-2",
+        region: { in: 6 },
+      }),
+      8,
+      9,
+    ),
+  ).toEqual(["1.000"]);
+});
+
+test("a zoom above that cuts a punch-in's entrance short does so on both sides of a razor", () => {
+  const uncut = edit(page(video("shot", 0, 6)), [
+    { type: "setClip", clipId: "shot", region: { effect: "zoom", in: 30 } },
+    {
+      type: "insert",
+      track: 1,
+      at: 20,
+      clip: { kind: "adjustment", duration: 40, region: { effect: "zoom" } },
+    },
   ]);
-  const trimmed = edit(html, [
-    { type: "trim", clipId: "shot-2", edge: "start", to: 10 },
-  ]);
-  const changed = edit(html, [
-    { type: "setClip", clipId: "shot-2", region: { in: 6 } },
-  ]);
-  for (const [{ timeline, html: output }, scale] of [
-    [trimmed, 2],
-    [changed, 1],
-  ] as const) {
-    const plan = planPreviewPipeline(output, fps);
-    if ("reason" in plan) throw new Error(plan.reason);
-    const { start } = clipOf(timeline, "shot-2");
-    expect(
-      frameLayersAt(timeline, plan, start, true)!.pictures[0]!.zoom!.scale,
-    ).toBeCloseTo(scale);
-    expect(zoomOf(output, "shot")).toEqual(zoomOf(html, "shot"));
-  }
+  const cut = edit(uncut.html, [{ type: "split", at: 5, clipIds: ["shot"] }]);
+  expect(zoomScales(cut, 0, 60)).toEqual(zoomScales(uncut, 0, 60));
 });
 
 test("converting the project rate keeps both sides of a punch-in on the same curve", () => {
@@ -245,19 +331,27 @@ test("converting the project rate keeps both sides of a punch-in on the same cur
   expect(scales(split.html)).toEqual(scales(shot.html));
 });
 
-test("a speed change that shortens a split piece keeps its exit at the new end", () => {
-  const { timeline } = edit(page(video("shot", 0, 2)), [
-    { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
-    { type: "split", at: 8 },
-    { type: "setTiming", clipId: "shot-2", playbackRate: 2 },
-  ]);
+test("a speed change that shortens a split piece keeps its exit at the new end and its entrance through the cut", () => {
   const size = { width: 1920, height: 1080 };
-  const clip = clipOf(timeline, "shot-2");
-  const zoom = regionZooms(timeline, size).get(clip)!;
-  expect(zoomAt(zoom, (clip.duration - 1) / 30, fps, size).scale).toBeCloseTo(
-    1,
-    1,
+  const scales = (timeline: Timeline) =>
+    [...regionZooms(timeline, size)]
+      .toSorted(([a], [b]) => a.start - b.start)
+      .flatMap(([clip, zoom]) =>
+        Array.from({ length: clip.duration }, (_, frame) =>
+          zoomAt(zoom, frame / 30, fps, size).scale.toFixed(3),
+        ),
+      );
+  const zoomed = edit(page(video("shot", 0, 2)), [
+    { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
+  ]);
+  const fast = scales(
+    edit(zoomed.html, [
+      { type: "split", at: 8 },
+      { type: "setTiming", clipId: "shot-2", playbackRate: 3 },
+    ]).timeline,
   );
+  expect(fast.slice(0, 15)).toEqual(scales(zoomed.timeline).slice(0, 15));
+  expect(Number(fast.at(-1))).toBeCloseTo(1, 1);
 });
 
 test("blur and highlight draw over the picture below, so they need an adjustment layer", () => {

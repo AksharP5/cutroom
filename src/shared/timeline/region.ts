@@ -90,7 +90,7 @@ export const RegionSchema = z.object({
     ),
   zoomWindow: z
     .object({
-      offset: z.number().int().nonnegative(),
+      offset: z.number().int(),
       duration: z.number().int().positive(),
       in: ramp,
       out: ramp,
@@ -199,6 +199,99 @@ export function cutRegion(
     right.zoomWindow = { ...original, offset: original.offset + razor.offset };
   }
   return { left, right };
+}
+
+type ZoomWindow = NonNullable<Region["zoomWindow"]>;
+interface Span {
+  start: number;
+  end: number;
+}
+
+const windowSpan = (window: ZoomWindow, piece: Span): Span => ({
+  start: piece.start - window.offset,
+  end: piece.start - window.offset + window.duration,
+});
+
+/**
+ * Whether a split piece's zoom plays both ramps in full, and a ramp on an edge the piece shares with
+ * the zoom ends before the piece's other edge, so the piece meets the rest of the zoom on its curve.
+ */
+const meetsNeighbours = (
+  zoom: Span,
+  piece: Span,
+  ramps: { in: number; out: number },
+) =>
+  zoom.end - zoom.start >= Math.max(ramps.in + ramps.out, 1) &&
+  (zoom.start !== piece.start || zoom.start + ramps.in <= piece.end) &&
+  (zoom.end !== piece.end || zoom.end - ramps.out >= piece.start);
+
+/**
+ * A split piece's window once its edges move. An edge it shares with the original zoom takes that
+ * ramp along, as on a whole clip, shortened if needed to leave the other ramp's curve as it was,
+ * while the piece still meets its neighbours on the same curve; otherwise the piece keeps its place
+ * on the curve.
+ */
+export function resizeZoomWindow(
+  window: ZoomWindow,
+  piece: Span,
+  next: Span,
+): ZoomWindow {
+  const zoom = windowSpan(window, piece);
+  const ownsIn = zoom.start === piece.start;
+  const ownsOut = zoom.end === piece.end;
+  const moved = {
+    start: ownsIn ? next.start : zoom.start,
+    end: ownsOut ? next.end : zoom.end,
+  };
+  const length = moved.end - moved.start;
+  const ramps = {
+    in:
+      ownsIn && !ownsOut ? Math.min(window.in, length - window.out) : window.in,
+    out:
+      ownsOut && !ownsIn
+        ? Math.min(window.out, length - window.in)
+        : window.out,
+  };
+  const follows =
+    (ramps.in > 0 || !window.in) &&
+    (ramps.out > 0 || !window.out) &&
+    meetsNeighbours(zoom, piece, window) &&
+    meetsNeighbours(moved, next, ramps);
+  const kept = follows ? moved : zoom;
+  return {
+    ...window,
+    ...(follows && ramps),
+    offset: next.start - kept.start,
+    duration: kept.end - kept.start,
+  };
+}
+
+/**
+ * A split piece's window after its ramps change from `before` to `after`, or undefined when the new
+ * ramps must fit the piece's own edges: one is on a cut edge, or would no longer meet a neighbour.
+ */
+export function rampZoomWindow(
+  window: ZoomWindow,
+  piece: Span,
+  before: { in: number; out: number },
+  after: { in: number; out: number },
+): ZoomWindow | undefined {
+  const zoom = windowSpan(window, piece);
+  const ownsIn = zoom.start === piece.start;
+  const ownsOut = zoom.end === piece.end;
+  if (
+    (!ownsIn && after.in !== before.in) ||
+    (!ownsOut && after.out !== before.out)
+  )
+    return undefined;
+  const ramps = {
+    in: ownsIn ? after.in : window.in,
+    out: ownsOut ? after.out : window.out,
+  };
+  return meetsNeighbours(zoom, piece, window) &&
+    meetsNeighbours(zoom, piece, ramps)
+    ? { ...window, ...ramps }
+    : undefined;
 }
 
 /** Whether two regions hold the same settings. */

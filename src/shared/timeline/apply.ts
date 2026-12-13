@@ -53,7 +53,13 @@ import type {
   Version,
 } from "./schema";
 import { cutTitle, defaultTitle, editTitle, isTitle } from "./title";
-import { cutRegion, defaultRegion, editRegion } from "./region";
+import {
+  cutRegion,
+  defaultRegion,
+  editRegion,
+  rampZoomWindow,
+  resizeZoomWindow,
+} from "./region";
 import type { Region, RegionEdit } from "./region";
 import { TimelineError } from "./errors";
 import {
@@ -2302,7 +2308,14 @@ function run(
           )
             resized.duration -= 1;
           if (clip.region?.zoomWindow && resized.duration !== clip.duration)
-            resized.region = { ...clip.region, zoomWindow: undefined };
+            resized.region = {
+              ...clip.region,
+              zoomWindow: resizeZoomWindow(
+                clip.region.zoomWindow,
+                { start: resized.start, end: resized.start + clip.duration },
+                { start: resized.start, end: clipEnd(resized) },
+              ),
+            };
           return [clip.id, resized] as const;
         }),
       );
@@ -6211,7 +6224,14 @@ function windowClip(
     keyframes: shiftKeyframes(clip.keyframes, start - clip.start),
     ...(clip.region?.zoomWindow &&
       duration !== clip.duration && {
-        region: { ...clip.region, zoomWindow: undefined },
+        region: {
+          ...clip.region,
+          zoomWindow: resizeZoomWindow(
+            clip.region.zoomWindow,
+            { start: clip.start, end: clipEnd(clip) },
+            { start, end },
+          ),
+        },
       }),
     // A piece cut from a clip keeps a transition only on an edge it still has.
     ...(mode === "cut" && start !== clip.start && { transitionIn: null }),
@@ -6714,7 +6734,16 @@ function regionFor(
           ...defaultRegion(effect, fps),
           ...(clip.region && { box: clip.region.box }),
         };
-  return editRegion(base, edit);
+  const next = editRegion(base, edit);
+  const window = base.zoomWindow;
+  if (!window || next.zoomWindow) return next;
+  const zoomWindow = rampZoomWindow(
+    window,
+    { start: clip.start, end: clipEnd(clip) },
+    base,
+    next,
+  );
+  return zoomWindow ? { ...next, zoomWindow } : next;
 }
 
 function splitClips(

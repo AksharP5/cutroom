@@ -328,6 +328,21 @@ export interface Zoom {
   iterations: number;
 }
 
+/**
+ * The frames whose zooms shape a picture: its element's, and for a split piece the rest of its own
+ * zoom, so a zoom over a neighbouring piece cuts its curve short as it would on the whole clip.
+ */
+export function zoomReach(clip: Clip) {
+  const span = elementSpan(clip);
+  const window = !clip.adjustment && clip.region?.zoomWindow;
+  if (!window) return span;
+  const start = clip.start - window.offset;
+  return {
+    start: Math.min(span.start, start),
+    end: Math.max(span.end, start + window.duration),
+  };
+}
+
 export function zoomSegment(source: Clip, region: Region, start: number) {
   const window = !source.adjustment && region.zoomWindow;
   if (!window) return { start, end: start + source.duration, region };
@@ -351,11 +366,11 @@ export function regionZooms(
     const range = zoomSegment(source, region, source.start);
     const targets = source.adjustment
       ? visible.filter((clip) => {
-          const span = elementSpan(clip);
+          const reach = zoomReach(clip);
           return (
             clip.track < source.track &&
-            span.start < range.end &&
-            range.start < span.end
+            reach.start < range.end &&
+            range.start < reach.end
           );
         })
       : [source];
