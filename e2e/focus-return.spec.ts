@@ -33,6 +33,22 @@ test.beforeEach(async ({ page, request }) => {
   await page.keyboard.press("Control+4");
 });
 
+test("dismissing Export leaves the next click free to reopen it", async ({
+  page,
+}) => {
+  const trigger = page.getByRole("button", { name: "Export", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await expect(trigger).toBeVisible();
+  const { x, y, width, height } = (await trigger.boundingBox())!;
+  await trigger.click();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  // A locator click would wait for a blocking dialog to disappear.
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(dialog.getByLabel("File name", { exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});
+
 for (const [label, row] of [
   ["Viewer", "Fit"],
   ["More", "Normal tracks"],
