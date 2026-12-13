@@ -30,6 +30,7 @@ import { cutTitle, defaultTitle } from "../src/shared/timeline/title";
 import type { Title } from "../src/shared/timeline/schema";
 import { PreviewTimingSchema } from "../src/shared/preview";
 import { z } from "zod";
+import { renderCaptions } from "../src/server/captions/captions";
 
 test("concurrent timing readers share approval when the compiled cache cannot finalize", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-shared-timing-"));
@@ -1614,3 +1615,152 @@ for (const [label, host, files, [file, from, to], outcome] of [
       await rm(root, { recursive: true, force: true });
     }
   });
+
+test("a Script cut that rewrites generated captions swaps their scene as a fresh preview serves it, without compiling", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-caption-cut-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  const signature = spyOn(hyperframes, "createProjectSignatureAsync");
+  try {
+    const project = await store.create({
+      name: "Caption cut",
+      width: 320,
+      height: 240,
+      duration: 4,
+    });
+    const path = join(project.path, "index.html");
+    const captionsPath = join(project.path, "compositions", "captions.html");
+    const clip = (id: string, start: string, duration: string) =>
+      `<div id="${id}" class="clip" data-start="${start}" data-duration="${duration}" data-track-index="0">Words</div>`;
+    const page = (head: string, tail: string, length: string) =>
+      `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4" data-fps="30">\n${clip("head", "0", head)}\n${clip("tail", head, "2")}\n<div id="captions" class="clip" data-composition-id="captions" data-composition-src="compositions/captions.html" data-start="0" data-duration="${length}" data-track-index="1" data-width="320" data-height="240" data-track-kind="captions"></div></main></body></html>`;
+    const captions = (
+      groups: {
+        start: number;
+        end: number;
+        words: [string, string, number][];
+      }[],
+      length: number,
+      html: string,
+    ) =>
+      renderCaptions(
+        {
+          style: "karaoke",
+          font: null,
+          transcriptId: "t1",
+          edits: {},
+          wordTransforms: {},
+          groups: groups.map(({ start, end, words }) => ({
+            start,
+            end,
+            words: words.map(([id, text, at]) => ({ id, text, start: at })),
+          })),
+        },
+        { id: "captions", width: 320, height: 240 },
+        length,
+        html,
+      );
+    const before = page("2", "2", "4");
+    await mkdir(join(project.path, "compositions"), { recursive: true });
+    await writeFile(path, before);
+    await writeFile(
+      captionsPath,
+      captions(
+        [
+          {
+            start: 0,
+            end: 1.6,
+            words: [
+              ["w0", "One", 0],
+              ["w1", "two", 0.5],
+              ["w2", "three", 1],
+            ],
+          },
+          { start: 2.2, end: 3.4, words: [["w3", "Four.", 2.2]] },
+        ],
+        4,
+        before,
+      ),
+    );
+    const load = async (document: string) => {
+      const redirect = await app.request(
+        `/api/projects/${project.id}/isolated-preview?document=${document}`,
+      );
+      const url = redirect.headers.get("location")!;
+      const response = await app.request(url, {
+        headers: {
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      expect(response.status).toBe(200);
+      return url;
+    };
+    const read = async (url: string) => {
+      const response = await app.request(`${url}&cutroom-timing=1`);
+      expect(response.status).toBe(200);
+      return z
+        .object({
+          timing: PreviewTimingSchema,
+          scenes: z.record(z.string(), z.string()),
+        })
+        .parse(await response.json());
+    };
+    const loaded = await load("caption-cut");
+    await read(loaded);
+
+    // Cutting "two" closes half a second: the lines regroup and every later time moves.
+    const after = page("1.5", "2", "3.5");
+    await writeFile(path, after);
+    await writeFile(
+      captionsPath,
+      captions(
+        [
+          {
+            start: 0,
+            end: 1.1,
+            words: [
+              ["w0", "One", 0],
+              ["w2", "three", 0.5],
+            ],
+          },
+          { start: 1.7, end: 2.9, words: [["w3", "Four.", 1.7]] },
+        ],
+        3.5,
+        after,
+      ),
+    );
+    signature.mockClear();
+    const live = await read(loaded);
+    expect(signature).not.toHaveBeenCalled();
+    const fresh = await read(await load("caption-cut-fresh"));
+    expect(live.timing.scenes).toEqual(fresh.timing.scenes);
+    expect(live.scenes.captions).toBe(fresh.scenes.captions!);
+    expect(live.scenes.captions).not.toContain(">two<");
+    expect(live.timing.clips.map(({ id, values }) => ({ id, values }))).toEqual(
+      fresh.timing.clips.map(({ id, values }) => ({ id, values })),
+    );
+
+    // A captions file Cutroom did not write is compiled, never rebuilt from.
+    await writeFile(
+      captionsPath,
+      (await readFile(captionsPath, "utf8")).replace(
+        ' data-word-id="w2"',
+        ' data-word-id="w2" title="hand"',
+      ),
+    );
+    signature.mockClear();
+    const edited = await read(loaded);
+    expect(signature).toHaveBeenCalled();
+    expect(edited.scenes.captions).toContain('title="hand"');
+  } finally {
+    signature.mockRestore();
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
