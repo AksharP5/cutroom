@@ -7,11 +7,11 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 - Cut and mix footage, match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions.
 - Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Paused scene changes can update in place. Inset shows the camera full frame before the screen starts and after it ends. Click a scene above the video tracks to select its clips. [Export](docs/editing.md#export) one view throughout without changing the cut.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
-- Transcribe footage locally, cut and restore words in the script, and add captions. Press Play right after a cut to hear the edited timeline.
+- Transcribe footage locally, cut and restore words in the script, and add [captions](docs/editing.md#captions) that adapt to the frame's width. Press Play right after a cut to hear the edited timeline.
 - Even out dialogue levels across selected clips. Export at -16 or -14 LUFS without changing the timeline mix.
 - Save the finished mix as a 48 kHz, 24-bit stereo WAV, with optional dialogue, music and effects stems.
 - Save chapters and SRT captions beside the video.
-- Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve.
+- Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve. [Check the saved video](docs/editing.md#export) for missing frames, start times and possible single-frame flashes.
 - Put titles behind a subject with Remove background. MP4 export composites the cutout directly and reuses unchanged titles, captions and scenes.
 
 ## Install
@@ -51,7 +51,7 @@ codex mcp add cutroom --url http://127.0.0.1:4317/mcp
 claude mcp add --transport http cutroom http://127.0.0.1:4317/mcp
 ```
 
-Settings shows the MCP address and the stdio bridge command, each with a copy button. Use `CUTROOM_PORT` to change the listening port. For the stdio bridge, tool inputs and examples, see [the MCP guide](docs/mcp.md).
+To import files by path with `media_import`, connect over stdio instead of HTTP. In **Settings → Agents**, choose **Copy command** for the stdio bridge. You can also copy the HTTP address there. Set `CUTROOM_PORT` to change the port. See the [MCP guide](docs/mcp.md) for tool inputs and examples.
 
 ## Develop
 

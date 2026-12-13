@@ -202,6 +202,8 @@ export function Viewer({
   const starting = useRef<{ gen: number; attempt: AbortController } | null>(
     null,
   );
+  /** A document loaded during a footage hold ends it once it is the confirmed picture. */
+  const releasesHold = useRef<number | null>(null);
   const [rampReady, setRampReady] = useState<number | null>(null);
   const rampSwap = useRef<{ gen: number; previous: number } | null>(null);
   const nativeRampDocuments = useRef(new Set<number>());
@@ -249,12 +251,24 @@ export function Viewer({
   const parked = fallback && !currentDocument ? handoff.confirmed?.gen : null;
   const restoring =
     keepCanvas && currentDocument ? handoff.confirmed?.gen : null;
+  const previewsParked = useRef(false);
   useLayoutEffect(() => {
-    for (const [gen, connection] of connections.current) {
-      if (gen === parked) continue;
-      if (gen === restoring) connection.pipeline(true, [], pipelineDrawn);
-      else connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
-    }
+    const send = () => {
+      previewsParked.current = pipelineActive;
+      for (const [gen, connection] of connections.current) {
+        if (gen === parked) continue;
+        if (gen === restoring) connection.pipeline(true, [], pipelineDrawn);
+        else connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
+      }
+    };
+    if (!pipelineActive || previewsParked.current) return send();
+    // The preview is a separate document whose frames reach the screen on their own. Parking its
+    // videos within a frame of first showing the canvas can blank the viewer before the canvas
+    // appears, so they keep drawing until the canvas has been on screen for a frame.
+    let request = requestAnimationFrame(() => {
+      request = requestAnimationFrame(send);
+    });
+    return () => cancelAnimationFrame(request);
   }, [pipelineActive, pipelineDrawn, pipelineNative, parked, restoring]);
 
   const waitLabel = useRef<HTMLDivElement>(null);
@@ -586,6 +600,7 @@ export function Viewer({
           if (
             picture &&
             preview?.timingAllowed &&
+            !pipeline.current?.holding &&
             // A scene's own file can change with the root, as captions do with a ripple; the
             // page swaps the scene in place, or refuses and reloads.
             (/\.html?$/i.test(change.path) ||
@@ -994,6 +1009,11 @@ export function Viewer({
   }, [handoff]);
 
   useLayoutEffect(() => {
+    if (handoff.confirmed && handoff.confirmed.gen === releasesHold.current)
+      pipeline.current?.release();
+  }, [handoff.confirmed]);
+
+  useLayoutEffect(() => {
     if (fallback) {
       if (attached.current?.player.playing()) attached.current.player.pause();
       attached.current = null;
@@ -1099,7 +1119,8 @@ export function Viewer({
           });
       }
       const { active, drawn, native } = usePipeline.getState();
-      if (active) preview.pipeline(true, drawn, native);
+      const holding = pipeline.current?.holding;
+      if (active && !holding) preview.pipeline(true, drawn, native);
       const resume = () => {
         settled.current?.();
         settled.current = null;
@@ -1176,6 +1197,7 @@ export function Viewer({
       preview.signal.throwIfAborted();
       if (gen !== latest.current) return;
       const prepare = (startedForPlay?: true) => {
+        releasesHold.current = holding ? gen : null;
         const { width, height, adjustment } = preview.state;
         transition({
           type: "prepared",

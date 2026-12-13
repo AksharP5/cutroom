@@ -15,7 +15,7 @@ import type { KeyframeValues } from "../../shared/timeline/keyframes";
 import type { Grade } from "../../shared/timeline/grade";
 import { REGION_EASE_CURVES } from "../../shared/timeline/region";
 import type { Region } from "../../shared/timeline/region";
-import { elementSpan } from "../../shared/timeline/regionStyle";
+import { zoomReach, zoomSegment } from "../../shared/timeline/regionStyle";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import {
   AUDIO_SAMPLE_RATE,
@@ -175,39 +175,43 @@ interface Zoom {
   region: Region;
 }
 
-/** How far a zoom has eased in at a frame of its span, as Cutroom's stylesheet animates it. */
-function zoomProgress({ start, end, region }: Zoom, frame: number) {
+/**
+ * How far a zoom has eased in at a frame of its span, as Cutroom's stylesheet animates it. Cut off
+ * by the next zoom at `cut`, it starts at full strength when its ramp in can't finish, and holds
+ * instead of ramping out.
+ */
+function zoomProgress(
+  { start, end, region }: Zoom,
+  frame: number,
+  cut: number,
+) {
   const length = end - start;
   const at = frame - start;
-  if (at < 0 || at >= length) return 0;
+  if (at < 0 || frame >= cut) return 0;
   const curve = REGION_EASE_CURVES[region.ease];
   const rampOut = Math.min(region.out, length);
   const rampIn = Math.min(region.in, length - rampOut - (rampOut ? 0 : 1));
-  if (rampIn > 0 && at < rampIn) return cubicBezier(curve, at / rampIn);
-  if (rampOut > 0 && at > length - rampOut)
+  if (rampIn > 0 && at < rampIn && start + rampIn <= cut)
+    return cubicBezier(curve, at / rampIn);
+  if (cut === end && rampOut > 0 && at > length - rampOut)
     return 1 - cubicBezier(curve, (at - (length - rampOut)) / rampOut);
   return 1;
 }
 
 /**
  * The zoom at a clip-local frame as a scale about the frame's centre and a translation applied
- * before it, the same perspective `translate` Cutroom draws. A later zoom takes over an earlier one.
+ * before it, the same perspective `translate` Cutroom draws. A later zoom ends the earlier one.
  */
 function zoomAt(
   zooms: readonly Zoom[],
   frame: number,
   size: PlanInput["size"],
 ) {
-  let zoom: Zoom | undefined;
-  for (let i = zooms.length - 1; i >= 0; i--) {
-    const candidate = zooms[i]!;
-    if (candidate.start <= frame && frame < candidate.end) {
-      zoom = candidate;
-      break;
-    }
-  }
-  if (!zoom) return { scale: 1, x: 0, y: 0 };
-  const progress = zoomProgress(zoom, frame);
+  const index = zooms.findLastIndex((zoom) => zoom.start <= frame);
+  if (index === -1) return { scale: 1, x: 0, y: 0 };
+  const zoom = zooms[index]!;
+  const cut = Math.min(zoom.end, zooms[index + 1]?.start ?? zoom.end);
+  const progress = zoomProgress(zoom, frame, cut);
   const { x, y, width } = zoom.region.box;
   const share = 1 - width;
   const depth = PERSPECTIVE * share * progress;
@@ -1196,24 +1200,20 @@ export function planResolveTimeline(input: PlanInput): Plan {
     if (source.region?.effect !== "zoom" || source.region.box.width >= 1)
       continue;
     if (!source.enabled || context.hidden.has(source.track)) continue;
-    const range = { start: source.start, end: source.start + source.duration };
     if (!source.adjustment) {
-      addZoom(source.id, {
-        start: 0,
-        end: source.duration,
-        region: source.region,
-      });
+      addZoom(source.id, zoomSegment(source, source.region, 0));
       continue;
     }
+    const range = { start: source.start, end: source.start + source.duration };
     zoomCandidates ??= timeline.clips.flatMap((clip) => {
       if (isAudioKind(clip.kind) || input.baked?.has(clip.id)) return [];
-      const span = elementSpan(clip);
+      const reach = zoomReach(clip);
       return [
         {
           clip,
           order: videoTrackOrder.get(clip.track) ?? -1,
-          start: span.start,
-          end: span.end,
+          start: reach.start,
+          end: reach.end,
         },
       ];
     });
@@ -1233,6 +1233,9 @@ export function planResolveTimeline(input: PlanInput): Plan {
       }
     }
   }
+
+  for (const zooms of context.zooms.values())
+    zooms.sort((a, b) => a.start - b.start);
 
   const notCarried = timeline.clips.filter(
     (clip) =>

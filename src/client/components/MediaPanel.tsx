@@ -392,8 +392,10 @@ function MediaRow({
       onDragEnd={() => setMediaDrag(null)}
       onDoubleClick={open}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && event.target === event.currentTarget)
+        if (event.key === "Enter" && event.target === event.currentTarget) {
+          event.preventDefault();
           open();
+        }
       }}
       onContextMenu={(event) => {
         if (gone)
@@ -567,7 +569,9 @@ function MediaRow({
           }}
         />
       ) : (
-        <span className="media-name">{fileName(path)}</span>
+        <span className="media-name media-filename">
+          <bdi dir="ltr">{fileName(path)}</bdi>
+        </span>
       )}
       {prepared !== null && (
         <span

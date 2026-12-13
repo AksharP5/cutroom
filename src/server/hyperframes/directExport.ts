@@ -1135,7 +1135,10 @@ async function encodePartAttempt(
       fresh,
       valid,
     ).catch(() => false);
-    input.signal.throwIfAborted();
+    if (input.signal.aborted) {
+      await rm(input.outputPath, { force: true }).catch(() => {});
+      input.signal.throwIfAborted();
+    }
     if (restored) {
       report(total);
       return new Map<number, { ordinal: number; src: string }>();
@@ -1157,7 +1160,10 @@ async function encodePartAttempt(
       for (const decode of checks.values()) decode.read(chunk);
     },
   });
-  input.signal.throwIfAborted();
+  if (input.signal.aborted) {
+    await rm(input.outputPath, { force: true }).catch(() => {});
+    input.signal.throwIfAborted();
+  }
   const mismatches = new Map(
     [...checks].flatMap(([index, decode]) => {
       const ordinal = decode.unverified();
@@ -1204,6 +1210,52 @@ type Encoding = {
 };
 
 /**
+ * An AbortController that forwards aborts from `parent` and returns an `unlink`
+ * cleanup so `parent` never retains the listener after the scope settles.
+ */
+function linkAbort(parent: AbortSignal) {
+  const controller = new AbortController();
+  if (parent.aborted) {
+    controller.abort(parent.reason);
+    return { controller, unlink: () => {} };
+  }
+  const forward = () => controller.abort(parent.reason);
+  parent.addEventListener("abort", forward, { once: true });
+  return {
+    controller,
+    unlink: () => parent.removeEventListener("abort", forward),
+  };
+}
+
+/**
+ * Awaits `titles` unless `signal` aborts first, removing the abort listener as
+ * soon as `titles` settles.
+ */
+function awaitTitles(
+  titles: Promise<TitleLayer[]>,
+  signal: AbortSignal,
+): Promise<TitleLayer[]> {
+  if (signal.aborted) {
+    titles.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<TitleLayer[]>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    titles.then(
+      (layers) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(layers);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
  * Encodes the plan's source runs a few parts at once, each one closed GOP, so they join with
  * each other and with captured parts without re-encoding. With `gpu`, NVENC encodes them; if any
  * part fails, libx264 encodes every part again, so an export never mixes the two encoders. A
@@ -1221,6 +1273,7 @@ export async function encodeSourceParts(
   /** Why NVENC failed, when libx264 encoded the parts instead. */
   gpuFailure?: string;
 }> {
+  input.signal.throwIfAborted();
   const { plan, fps } = input;
   const partsDir = join(input.workDir, "parts");
   await mkdir(partsDir, { recursive: true });
@@ -1239,8 +1292,11 @@ export async function encodeSourceParts(
     ...parts.filter((part) => !titled(part)),
     ...parts.filter(titled),
   ];
-  const layered = async (part: (typeof parts)[number]) => {
-    const layers = titled(part) ? ((await input.titles) ?? []) : [];
+  const layered = async (part: (typeof parts)[number], signal: AbortSignal) => {
+    const layers =
+      titled(part) && input.titles
+        ? await awaitTitles(input.titles, signal)
+        : [];
     return part.pieces.map((piece) => {
       if (!piece.overlays) return piece;
       const foregrounds = piece.overlays.map((overlay) => {
@@ -1262,68 +1318,79 @@ export async function encodeSourceParts(
   const encodeAll = async (encoder: VideoEncoder) => {
     const options = sourceEncoder(input, encoder);
     // The first failure stops the other parts; every FFmpeg has exited once they settle.
-    const failed = new AbortController();
-    const signal = AbortSignal.any([input.signal, failed.signal]);
-    const cache =
-      encoder === "libx264" &&
-      input.partCache &&
-      parts.some(({ pieces }) => pieces.every(cacheablePiece))
-        ? await sourcePartCache(
-            input.partCache.dir,
-            input.partCache.projectDir,
-            signal,
-          ).catch(() => undefined)
-        : undefined;
-    input.signal.throwIfAborted();
-    let next = 0;
+    const { controller: failed, unlink } = linkAbort(input.signal);
+    const { signal } = failed;
+    let firstFailure: PromiseRejectedResult | undefined;
     let encoded = 0;
-    const results = await Promise.allSettled(
-      Array.from(
-        {
-          length: Math.min(input.encoders ?? PARALLEL_ENCODES, parts.length),
-        },
-        async () => {
-          while (next < queue.length && !signal.aborted) {
-            const part = queue[next++]!;
-            await layered(part)
-              .then((pieces) =>
-                encodePart({
-                  pieces,
-                  outputPath: part.path,
-                  fps,
-                  width: plan.width,
-                  height: plan.height,
-                  encoder: options,
-                  signal,
-                  timeout: input.engineConfig.ffmpegEncodeTimeout,
-                  cache:
-                    cache && part.pieces.every(cacheablePiece)
-                      ? cache
-                      : undefined,
-                  onFrames: (frames) => {
-                    encoded += frames;
-                    input.onFrames(frames);
-                  },
-                }),
-              )
-              .catch((error: unknown) => {
-                failed.abort();
-                throw error;
-              });
-          }
-        },
-      ),
-    );
+    let results: PromiseSettledResult<void>[];
+    try {
+      const cache =
+        encoder === "libx264" &&
+        input.partCache &&
+        parts.some(({ pieces }) => pieces.every(cacheablePiece))
+          ? await sourcePartCache(
+              input.partCache.dir,
+              input.partCache.projectDir,
+              signal,
+            ).catch(() => undefined)
+          : undefined;
+      input.signal.throwIfAborted();
+      let next = 0;
+      results = await Promise.allSettled(
+        Array.from(
+          {
+            length: Math.min(input.encoders ?? PARALLEL_ENCODES, parts.length),
+          },
+          async () => {
+            while (next < queue.length && !signal.aborted) {
+              const part = queue[next++]!;
+              await layered(part, signal)
+                .then((pieces) =>
+                  encodePart({
+                    pieces,
+                    outputPath: part.path,
+                    fps,
+                    width: plan.width,
+                    height: plan.height,
+                    encoder: options,
+                    signal,
+                    timeout: input.engineConfig.ffmpegEncodeTimeout,
+                    cache:
+                      cache && part.pieces.every(cacheablePiece)
+                        ? cache
+                        : undefined,
+                    onFrames: (frames) => {
+                      encoded += frames;
+                      input.onFrames(frames);
+                    },
+                  }),
+                )
+                .catch((error: unknown) => {
+                  if (!signal.aborted) {
+                    firstFailure ??= { status: "rejected", reason: error };
+                    failed.abort();
+                  }
+                  throw error;
+                });
+            }
+          },
+        ),
+      );
+    } finally {
+      unlink();
+    }
     input.signal.throwIfAborted();
     const rejected = results.filter(
       (result): result is PromiseRejectedResult => result.status === "rejected",
     );
     // The lane that failed, not a sibling its failure stopped.
     const failure =
+      firstFailure ??
       rejected.find(
         ({ reason }) =>
           !(reason instanceof Error && reason.name === "AbortError"),
-      ) ?? rejected[0];
+      ) ??
+      rejected[0];
     return { failure, encoded };
   };
   const done = (encoder: VideoEncoder) => ({
@@ -1335,7 +1402,7 @@ export async function encodeSourceParts(
     const nvenc = await encodeAll("h264_nvenc");
     if (!nvenc.failure) return done("h264_nvenc");
     // A failed title capture is not the encoder's failure: it stops the export here.
-    await input.titles;
+    if (input.titles) await awaitTitles(input.titles, input.signal);
     const { reason } = nvenc.failure;
     if (input.nvencOnly)
       throw new NvencError(
@@ -1366,6 +1433,7 @@ export async function exportDirect(
   },
 ) {
   const { plan, fps, signal, engineConfig } = input;
+  signal.throwIfAborted();
   const frames = plan.frames.end - plan.frames.start;
   let pendingAudio = true;
   let videoFinished = false;
@@ -1377,7 +1445,25 @@ export async function exportDirect(
       stageProgress: update.stageProgress,
     });
   let encoded = 0;
+  const audioWork = join(input.workDir, "audio", "plan", "work");
+  await mkdir(audioWork, { recursive: true });
+  const masterFxChain = parseMasterFxChain(input.html);
+  const audios = input.collectAudio(input.html);
+  signal.throwIfAborted();
+
+  const { controller: branches, unlink } = linkAbort(signal);
+  const branchSignal = branches.signal;
+  // Record the first sibling failure before aborting its peers, so the real
+  // failure is surfaced instead of an aborted sibling's AbortError.
+  let firstFailure: ExportStageError | undefined;
+  let settled = false;
+  const fail = (stage: "encode" | "process_audio", error: unknown) => {
+    if (settled || signal.aborted || branchSignal.aborted) return;
+    firstFailure ??= new ExportStageError(stage, error);
+    branches.abort();
+  };
   const report = (done: number) => {
+    if (branchSignal.aborted) return;
     encoded += done;
     input.progress({
       progress: 5 + (90 * encoded) / frames,
@@ -1386,49 +1472,82 @@ export async function exportDirect(
     });
   };
   report(0);
-  const video = encodeSourceParts({ ...input, onFrames: report }).then(
-    (result) => {
-      videoFinished = true;
-      if (pendingAudio && audioProgress) reportAudio(audioProgress);
-      return result;
-    },
-  );
-  const audioWork = join(input.workDir, "audio", "plan", "work");
-  await mkdir(audioWork, { recursive: true });
-  const onProgress = rangeAudioProgress(95, 98, (update) => {
-    audioProgress = update;
-    if (videoFinished) reportAudio(update);
-  });
-  const masterFxChain = parseMasterFxChain(input.html);
-  const audio = mixRangeAudio(
-    {
-      composition: {
-        audios: input.collectAudio(input.html),
-        masterFxChain,
+
+  let videoResult: PromiseSettledResult<
+    Awaited<ReturnType<typeof encodeSourceParts>>
+  >;
+  let audioResult: PromiseSettledResult<
+    Awaited<ReturnType<typeof input.audioStage>>
+  >;
+  try {
+    // If title capture fails while untitled parts or audio are still running,
+    // stop both branches right away instead of waiting to reach a titled part.
+    input.titles?.then(undefined, (error: unknown) => {
+      fail("encode", error);
+    });
+    const video = encodeSourceParts({
+      ...input,
+      signal: branchSignal,
+      onFrames: report,
+    }).then(
+      (result) => {
+        videoFinished = true;
+        if (pendingAudio && audioProgress && !branchSignal.aborted)
+          reportAudio(audioProgress);
+        return result;
       },
-      totalFrames: plan.durationFrames,
-      workDir: audioWork,
-    },
-    { fps, frames: plan.frames },
-    (stage) =>
-      input.audioStage({
-        ...stage,
-        masterFxChain,
-        projectDir: input.projectDir,
+      (error: unknown) => {
+        fail("encode", error);
+        throw error;
+      },
+    );
+    const onProgress = rangeAudioProgress(95, 98, (update) => {
+      if (branchSignal.aborted) return;
+      audioProgress = update;
+      if (videoFinished) reportAudio(update);
+    });
+    const audio = mixRangeAudio(
+      {
+        composition: {
+          audios,
+          masterFxChain,
+        },
+        totalFrames: plan.durationFrames,
         workDir: audioWork,
-        ffmpegProcessTimeout: engineConfig.ffmpegProcessTimeout,
-        audioGain: engineConfig.audioGain,
-        abortSignal: signal,
-        assertNotAborted: () => signal.throwIfAborted(),
-        onProgress,
-      }),
-  ).then((result) => {
-    pendingAudio = false;
-    return result;
-  });
-  // Settle both before reading either, so a failed encode never leaves the mix running.
-  const [videoResult, audioResult] = await Promise.allSettled([video, audio]);
+      },
+      { fps, frames: plan.frames },
+      (stage) =>
+        input.audioStage({
+          ...stage,
+          masterFxChain,
+          projectDir: input.projectDir,
+          workDir: audioWork,
+          ffmpegProcessTimeout: engineConfig.ffmpegProcessTimeout,
+          audioGain: engineConfig.audioGain,
+          abortSignal: branchSignal,
+          assertNotAborted: () => branchSignal.throwIfAborted(),
+          onProgress,
+        }),
+    ).then(
+      (result) => {
+        pendingAudio = false;
+        if (result.audioError && !result.hasAudio)
+          fail("process_audio", result.audioError);
+        return result;
+      },
+      (error: unknown) => {
+        fail("process_audio", error);
+        throw error;
+      },
+    );
+    // Settle both before reading either, so every FFmpeg process has exited.
+    [videoResult, audioResult] = await Promise.allSettled([video, audio]);
+  } finally {
+    settled = true;
+    unlink();
+  }
   signal.throwIfAborted();
+  if (firstFailure) throw firstFailure;
   if (videoResult.status === "rejected")
     throw new ExportStageError("encode", videoResult.reason);
   if (audioResult.status === "rejected")

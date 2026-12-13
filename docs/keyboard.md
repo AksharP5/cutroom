@@ -2,7 +2,11 @@
 
 Shortcuts do not fire while you type in a field or work in a dialog or menu, except the [panel keys](#panels), which leave a field. Esc leaves the agent composer or an inline field for the timeline and keeps the composer's draft. Esc also returns to the Select tool. Clicking a transport or editing button, or an inspector checkbox, switch or colour, gives the keyboard back to the timeline, so Space, J, K, L and the arrows keep driving playback.
 
-Hover an icon button to see its name and shortcut. Ctrl+Alt+K, or the button in Settings, opens a sheet of every shortcut by area. Type to search names and keys, then press Enter or click to run one on the panel that had focus. Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and media keys keep their usual behavior.
+Tab to a tool call in chat or a section heading in the Inspector. Enter or Space expands or collapses it. After a mouse click on the same heading, Space still plays the timeline.
+
+Hover an icon button to see its name and shortcut. Press Ctrl+Alt+K or open **Keyboard shortcuts** in Settings to search by name or key. Up and Down skip actions you can't run, such as Ripple delete on Home. Press Enter or click an action to run it on the panel that had focus.
+
+Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and media keys keep their usual behavior.
 
 | Action                                       | Keys                                                                                                           | Action id                                              |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -242,7 +246,7 @@ On home, the arrow keys, Home and End move between projects, Enter opens one, an
 
 The panel keys move the keyboard between panels from anywhere in the editor, even from a text field, which keeps its value or draft. Dialogs, menus and popovers keep the keyboard until they close. Ctrl+1 and Ctrl+7 show the unsupported shortcut notice.
 
-- Ctrl+2 focuses Media, on the file it last had or the first. Up, Down, Home and End move between files and Enter opens one in the source viewer.
+- Ctrl+2 returns to the last focused file in Media, or the first file. Up, Down, Home and End move between files. Enter opens the file in the source viewer. If Compositions is open, Ctrl+2 focuses that list instead. Use Up and Down to choose a composition and Enter to open it.
 - Ctrl+3 and Ctrl+5 focus the viewer, showing the loaded source or the timeline. With no file loaded, Ctrl+3 says so.
 - Ctrl+4 focuses the timeline and shows it in the viewer.
 - Ctrl+6 focuses the Library.
@@ -293,6 +297,8 @@ Alt-click or Ctrl-click a clip's gain line to add a volume point, and again on a
 An audio track's header shows its gain in dB. Drag the number up or down, with Shift for fine steps. Double-click it, or press Enter or F2 on it, to type a level. Alt-click it, or choose Reset gain from the header's menu, to return to 0 dB. A compact header hides the number, so use Set gain... in its menu.
 
 In the [mixer](editing.md#mixer), Tab reaches every strip control. A focused fader moves 1 dB with Up and Down, 0.1 dB with Shift, and goes to 0 dB with Home. Shift+7 shows or hides the mixer.
+
+Press Enter on an effect to focus its first setting. Tab and Shift+Tab cycle through the rack. Esc closes the rack and returns focus to the effect. If a menu is open, Esc closes that first.
 
 On an audio track, the R button arms the microphone, and the microphone icon chooses the input. The armed header shows a level meter and a Record button. Record, or Ctrl+Alt+Shift+V, plays and records from the playhead. A take stops at the end of the timeline or after 30 minutes and goes on empty space on the armed track, or on a new audio track where it would overlap. One undo removes it.
 

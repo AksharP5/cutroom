@@ -86,9 +86,16 @@ const FREE_PROPERTIES = new Set([
  * Clips repeat a handful of inline styles, and a plan reads each clip's style several times, so
  * each distinct style is parsed once. A style that fails to parse throws every time.
  */
-const parsedStyles = new Map<string, readonly Declaration[]>();
+type ParsedStyle = {
+  readonly declarations: readonly Declaration[];
+  readonly keys: readonly string[];
+  readonly hasZIndex: boolean;
+  readonly hasOpacity: boolean;
+};
+const parsedStyles = new Map<string, ParsedStyle>();
 const PARSED_STYLES_KEPT = 4096;
-export const declarationsOf = (css: string): readonly Declaration[] => {
+export const key = (declaration: Declaration) => JSON.stringify(declaration);
+function parseStyle(css: string): ParsedStyle {
   const kept = parsedStyles.get(css);
   if (kept) return kept;
   const found: Declaration[] = [];
@@ -100,11 +107,24 @@ export const declarationsOf = (css: string): readonly Declaration[] => {
       },
     },
   });
+  const declarations = Object.freeze(found);
+  const keys = Object.freeze(declarations.map(key));
+  const parsed: ParsedStyle = Object.freeze({
+    declarations,
+    keys,
+    hasZIndex: declarations.some(
+      (declaration) => declaration.property === "z-index",
+    ),
+    hasOpacity: declarations.some(
+      (declaration) => declaration.property === "opacity",
+    ),
+  });
   if (parsedStyles.size >= PARSED_STYLES_KEPT) parsedStyles.clear();
-  parsedStyles.set(css, Object.freeze(found));
-  return found;
-};
-export const key = (declaration: Declaration) => JSON.stringify(declaration);
+  parsedStyles.set(css, parsed);
+  return parsed;
+}
+export const declarationsOf = (css: string): readonly Declaration[] =>
+  parseStyle(css).declarations;
 export const PINNED = new Set(
   declarationsOf(
     "margin:0;padding:0;width:100%;height:100%;overflow:hidden;position:relative;position:static",
@@ -114,6 +134,7 @@ export const PINNED = new Set(
 const VIDEO_REQUIRED = declarationsOf(
   "position:absolute;inset:0;width:100%;height:100%",
 ).map(key);
+const VIDEO_REQUIRED_SET = new Set(VIDEO_REQUIRED);
 export const VIDEO_FITS = new Map(
   (["contain", "fill", "cover"] as const).map((fit) => [
     key(declarationsOf(`object-fit:${fit}`)[0]!),
@@ -127,6 +148,44 @@ const PLACEMENT_PROPERTIES = new Set([
   "rotate",
   "clip-path",
 ]);
+
+type ClipStyleValidation = {
+  readonly boxFilling: boolean;
+  readonly hasOpacity: boolean;
+  readonly fit: "contain" | "fill" | "cover";
+};
+const validatedClipStyles = new Map<string, ClipStyleValidation>();
+function validateClipStyle(css: string): ClipStyleValidation {
+  const kept = validatedClipStyles.get(css);
+  if (kept) return kept;
+  const { declarations, keys, hasOpacity } = parseStyle(css);
+  const keySet = new Set(keys);
+  const boxFilling =
+    VIDEO_REQUIRED.every((declaration) => keySet.has(declaration)) &&
+    declarations.every(
+      (declaration, index) =>
+        VIDEO_REQUIRED_SET.has(keys[index]!) ||
+        VIDEO_FITS.has(keys[index]!) ||
+        PLACEMENT_PROPERTIES.has(declaration.property),
+    );
+  let fit: "contain" | "fill" | "cover" = "fill";
+  for (let index = keys.length - 1; index >= 0; index--) {
+    const found = VIDEO_FITS.get(keys[index]!);
+    if (found !== undefined) {
+      fit = found;
+      break;
+    }
+  }
+  const result: ClipStyleValidation = Object.freeze({
+    boxFilling,
+    hasOpacity,
+    fit,
+  });
+  if (validatedClipStyles.size >= PARSED_STYLES_KEPT)
+    validatedClipStyles.clear();
+  validatedClipStyles.set(css, result);
+  return result;
+}
 
 /** The Position offset, which the runtime draws as a `translate` of `data-x` less its baseline. */
 const POSITION_ATTRIBUTES = [
@@ -239,27 +298,217 @@ export const scriptAnchor = (element: Element) =>
   attribute(element, "data-cutroom-anchor") !== undefined &&
   !elements((element as DefaultTreeAdapterTypes.Template).content).length;
 
-/** Whether a selector's subject could be this element. Unknown parts count as a match. */
-function mayMatch(selector: SelectorComponent[], element: Element) {
-  const combinator = selector.findLastIndex(
-    (component) => component.type === "combinator",
-  );
-  const subject = selector.slice(combinator + 1);
-  const classes = new Set((attribute(element, "class") ?? "").split(/\s+/));
-  return subject.every((component) => {
+type CompiledSelector = {
+  readonly impossible: boolean;
+  readonly tag: string | null;
+  readonly id: string | null;
+  readonly classes: readonly string[];
+  readonly attrs: readonly string[];
+  readonly hasPseudoElement: boolean;
+};
+
+/** Pre-extract a selector's subject compound constraints. Unknown parts remain unconstrained. */
+function compileSelector(selector: SelectorComponent[]): CompiledSelector {
+  let combinator = -1;
+  let hasPseudoElement = false;
+  for (let index = 0; index < selector.length; index++) {
+    const component = selector[index]!;
+    if (component.type === "combinator") combinator = index;
+    else if (component.type === "pseudo-element") hasPseudoElement = true;
+  }
+  let impossible = false;
+  let tag: string | null = null;
+  let id: string | null = null;
+  const classes: string[] = [];
+  const attrs: string[] = [];
+  for (let index = combinator + 1; index < selector.length; index++) {
+    const component = selector[index]!;
     switch (component.type) {
       case "type":
-        return component.name === element.tagName;
-      case "class":
-        return classes.has(component.name);
+        if (tag !== null && tag !== component.name) impossible = true;
+        else tag = component.name;
+        break;
       case "id":
-        return component.name === attribute(element, "id");
+        if (id !== null && id !== component.name) impossible = true;
+        else id = component.name;
+        break;
+      case "class":
+        classes.push(component.name);
+        break;
       case "attribute":
-        return attribute(element, component.name) !== undefined;
+        attrs.push(component.name);
+        break;
       default:
-        return true;
+        break;
     }
-  });
+  }
+  return { impossible, tag, id, classes, attrs, hasPseudoElement };
+}
+
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+type IndexedProtected = {
+  readonly element: Element;
+  readonly clip: boolean;
+  readonly index: number;
+  readonly id: string | undefined;
+  readonly classes: ReadonlySet<string>;
+};
+
+function pushIndex(
+  map: Map<string, IndexedProtected[]>,
+  bucketKey: string,
+  entry: IndexedProtected,
+) {
+  const list = map.get(bucketKey);
+  if (!list) {
+    map.set(bucketKey, [entry]);
+    return;
+  }
+  if (list.at(-1) !== entry) list.push(entry);
+}
+
+type ProtectedIndex = {
+  readonly all: readonly IndexedProtected[];
+  readonly nonClips: readonly IndexedProtected[];
+  readonly clips: readonly IndexedProtected[];
+  byTag(tag: string): readonly IndexedProtected[] | undefined;
+  byId(id: string): readonly IndexedProtected[] | undefined;
+  byClass(cls: string): readonly IndexedProtected[] | undefined;
+  byAttr(attr: string): readonly IndexedProtected[] | undefined;
+};
+
+function indexProtectedElements(
+  protectedElements: readonly { element: Element; clip: boolean }[],
+): ProtectedIndex {
+  const all: IndexedProtected[] = [];
+  const nonClips: IndexedProtected[] = [];
+  const clips: IndexedProtected[] = [];
+
+  for (let index = 0; index < protectedElements.length; index++) {
+    const { element, clip } = protectedElements[index]!;
+    let id: string | undefined;
+    let classAttr: string | undefined;
+    for (const attr of element.attrs) {
+      if (attr.name === "id" && id === undefined) id = attr.value;
+      else if (attr.name === "class" && classAttr === undefined)
+        classAttr = attr.value;
+    }
+    let classes: ReadonlySet<string> = EMPTY_STRING_SET;
+    if (classAttr) {
+      const parsed = new Set<string>();
+      for (const token of classAttr.split(/\s+/)) {
+        if (token) parsed.add(token);
+      }
+      if (parsed.size > 0) classes = parsed;
+    }
+    const entry: IndexedProtected = { element, clip, index, id, classes };
+    all.push(entry);
+    if (clip) clips.push(entry);
+    else nonClips.push(entry);
+  }
+
+  let byTagCache: Map<string, IndexedProtected[]> | undefined;
+  let byIdCache: Map<string, IndexedProtected[]> | undefined;
+  let byClassCache: Map<string, IndexedProtected[]> | undefined;
+  let byAttrCache: Map<string, IndexedProtected[]> | undefined;
+
+  return {
+    all,
+    nonClips,
+    clips,
+    byTag(tag) {
+      if (!byTagCache) {
+        byTagCache = new Map();
+        for (const entry of all)
+          pushIndex(byTagCache, entry.element.tagName, entry);
+      }
+      return byTagCache.get(tag);
+    },
+    byId(id) {
+      if (!byIdCache) {
+        byIdCache = new Map();
+        for (const entry of all) {
+          if (entry.id !== undefined) pushIndex(byIdCache, entry.id, entry);
+        }
+      }
+      return byIdCache.get(id);
+    },
+    byClass(cls) {
+      if (!byClassCache) {
+        byClassCache = new Map();
+        for (const entry of all) {
+          for (const name of entry.classes)
+            pushIndex(byClassCache, name, entry);
+        }
+      }
+      return byClassCache.get(cls);
+    },
+    byAttr(attr) {
+      if (!byAttrCache) {
+        byAttrCache = new Map();
+        for (const entry of all) {
+          for (const { name } of entry.element.attrs)
+            pushIndex(byAttrCache, name, entry);
+        }
+      }
+      return byAttrCache.get(attr);
+    },
+  };
+}
+
+function matchesCompiled(
+  selector: CompiledSelector,
+  entry: IndexedProtected,
+): boolean {
+  if (selector.impossible) return false;
+  if (selector.tag !== null && selector.tag !== entry.element.tagName)
+    return false;
+  if (selector.id !== null && selector.id !== entry.id) return false;
+  for (const cls of selector.classes) {
+    if (!entry.classes.has(cls)) return false;
+  }
+  for (const attr of selector.attrs) {
+    if (attribute(entry.element, attr) === undefined) return false;
+  }
+  return true;
+}
+
+function candidatesFor(
+  selector: CompiledSelector,
+  index: ProtectedIndex,
+  checkClip: boolean,
+  checkPage: boolean,
+): readonly IndexedProtected[] {
+  if (selector.impossible || (!checkClip && !checkPage)) return [];
+  let best: readonly IndexedProtected[] =
+    checkClip && checkPage
+      ? index.all
+      : checkClip
+        ? index.clips
+        : index.nonClips;
+  if (best.length === 0) return best;
+  if (selector.id !== null) {
+    const bucket = index.byId(selector.id);
+    if (!bucket) return [];
+    if (bucket.length < best.length) best = bucket;
+  }
+  if (selector.tag !== null) {
+    const bucket = index.byTag(selector.tag);
+    if (!bucket) return [];
+    if (bucket.length < best.length) best = bucket;
+  }
+  for (const cls of selector.classes) {
+    const bucket = index.byClass(cls);
+    if (!bucket) return [];
+    if (bucket.length < best.length) best = bucket;
+  }
+  for (const attr of selector.attrs) {
+    const bucket = index.byAttr(attr);
+    if (!bucket) return [];
+    if (bucket.length < best.length) best = bucket;
+  }
+  return best;
 }
 
 /**
@@ -298,6 +547,22 @@ export function checkStylesheet(
   stacking: Stacking,
   pinned: ReadonlySet<string> = PINNED,
   managedAnimations = false,
+): string | undefined {
+  return checkStylesheetIndexed(
+    css,
+    indexProtectedElements(protectedElements),
+    stacking,
+    pinned,
+    managedAnimations,
+  );
+}
+
+function checkStylesheetIndexed(
+  css: string,
+  protectedIndex: ProtectedIndex,
+  stacking: Stacking,
+  pinned: ReadonlySet<string>,
+  managedAnimations: boolean,
 ): string | undefined {
   let refusal: string | undefined;
   const visit = (rules: Rule[], tracks: boolean) => {
@@ -343,36 +608,126 @@ export function checkStylesheet(
           stacking.trackZ.set(track, declaration.value.value);
         else stacking.authored = true;
       }
-      for (const { element, clip } of protectedElements) {
-        const matching = selectors.filter((selector) =>
-          mayMatch(selector, element),
-        );
-        if (!matching.length) continue;
+      let clipForbidden: string | undefined;
+      let pageForbidden: string | undefined;
+      const pageBackgrounds: Declaration[] = [];
+      for (const declaration of declarations) {
         if (
-          matching.some((selector) =>
-            selector.some((component) => component.type === "pseudo-element"),
-          )
+          clipForbidden === undefined &&
+          declaration.property !== "box-sizing" &&
+          declaration.property !== "z-index"
         ) {
-          refusal = `a stylesheet draws a pseudo-element on <${element.tagName}>`;
-          return;
+          clipForbidden = declaration.property;
         }
-        for (const declaration of declarations) {
-          const allowed = clip
-            ? declaration.property === "box-sizing" ||
-              declaration.property === "z-index"
-            : FREE_PROPERTIES.has(declaration.property) ||
-              (declaration.property === "custom" &&
-                declaration.value.name.startsWith("--")) ||
-              pinned.has(key(declaration));
+        if (pageForbidden === undefined) {
+          const allowed =
+            FREE_PROPERTIES.has(declaration.property) ||
+            (declaration.property === "custom" &&
+              declaration.value.name.startsWith("--")) ||
+            pinned.has(key(declaration));
           if (!allowed) {
-            refusal = `a stylesheet sets ${declaration.property} on <${element.tagName}>`;
-            return;
-          }
-          if (
+            pageForbidden = declaration.property;
+          } else if (
             declaration.property === "background" ||
             declaration.property === "background-color"
-          )
-            stacking.backgrounds.push({ element, declaration });
+          ) {
+            pageBackgrounds.push(declaration);
+          }
+        }
+      }
+      const clipRelevant = clipForbidden !== undefined;
+      const pageRelevant =
+        pageForbidden !== undefined || pageBackgrounds.length > 0;
+      const activeSelectors: {
+        compiled: CompiledSelector;
+        candidates: readonly IndexedProtected[];
+      }[] = [];
+      let totalCandidates = 0;
+      let scanAll = false;
+      for (const selector of selectors) {
+        const compiled = compileSelector(selector);
+        const checkClip = clipRelevant || compiled.hasPseudoElement;
+        const checkPage = pageRelevant || compiled.hasPseudoElement;
+        const candidates = candidatesFor(
+          compiled,
+          protectedIndex,
+          checkClip,
+          checkPage,
+        );
+        if (candidates.length === 0) continue;
+        activeSelectors.push({ compiled, candidates });
+        if (candidates === protectedIndex.all) scanAll = true;
+        totalCandidates += candidates.length;
+      }
+      const checkCandidate = (
+        entry: IndexedProtected,
+        matchedPseudo: boolean,
+      ): boolean => {
+        if (matchedPseudo) {
+          refusal = `a stylesheet draws a pseudo-element on <${entry.element.tagName}>`;
+          return true;
+        }
+        if (entry.clip) {
+          if (clipForbidden !== undefined) {
+            refusal = `a stylesheet sets ${clipForbidden} on <${entry.element.tagName}>`;
+            return true;
+          }
+          return false;
+        }
+        for (const declaration of pageBackgrounds) {
+          stacking.backgrounds.push({ element: entry.element, declaration });
+        }
+        if (pageForbidden !== undefined) {
+          refusal = `a stylesheet sets ${pageForbidden} on <${entry.element.tagName}>`;
+          return true;
+        }
+        return false;
+      };
+      if (activeSelectors.length === 1) {
+        const { compiled, candidates } = activeSelectors[0]!;
+        for (const entry of candidates) {
+          if (!matchesCompiled(compiled, entry)) continue;
+          if (checkCandidate(entry, compiled.hasPseudoElement)) return;
+        }
+      } else if (activeSelectors.length > 1) {
+        if (scanAll || totalCandidates >= protectedIndex.all.length) {
+          for (const entry of protectedIndex.all) {
+            let matched = false;
+            let matchedPseudo = false;
+            for (const { compiled } of activeSelectors) {
+              if (!matchesCompiled(compiled, entry)) continue;
+              matched = true;
+              if (compiled.hasPseudoElement) {
+                matchedPseudo = true;
+                break;
+              }
+            }
+            if (matched && checkCandidate(entry, matchedPseudo)) return;
+          }
+        } else {
+          const matched = new Map<IndexedProtected, boolean>();
+          for (const { compiled, candidates } of activeSelectors) {
+            for (const entry of candidates) {
+              if (!matchesCompiled(compiled, entry)) continue;
+              const previous = matched.get(entry);
+              if (
+                previous === undefined ||
+                (!previous && compiled.hasPseudoElement)
+              )
+                matched.set(entry, compiled.hasPseudoElement);
+            }
+          }
+          if (matched.size === 1) {
+            const [[entry, matchedPseudo]] = matched;
+            if (checkCandidate(entry!, matchedPseudo!)) return;
+          } else if (matched.size > 1) {
+            const ordered = [...matched].sort(
+              (a, b) => a[0].index - b[0].index,
+            );
+            for (const [entry, matchedPseudo] of ordered) {
+              if (checkCandidate(entry, matchedPseudo)) return;
+            }
+          }
         }
       }
       visit(rule.value.rules ?? [], tracks);
@@ -388,6 +743,69 @@ export function checkStylesheet(
     },
   });
   return refusal;
+}
+
+/**
+ * Sweeps `[start, end)` spans across monotonically increasing boundaries, keeping active items in
+ * `compare` order (breaking ties by original input order).
+ */
+function createIntervalSweep<T extends { start: number; end: number }>(
+  items: readonly T[],
+  rangeStart: number,
+  rangeEnd: number,
+  compare?: (a: T, b: T) => number,
+): (at: number) => readonly T[] {
+  type Entry = { item: T; order: number };
+  const relevant: Entry[] = [];
+  for (let order = 0; order < items.length; order++) {
+    const item = items[order]!;
+    if (item.start < item.end && item.end > rangeStart && item.start < rangeEnd)
+      relevant.push({ item, order });
+  }
+  if (relevant.length === 0) {
+    const empty: readonly T[] = [];
+    return () => empty;
+  }
+  const orderEntries = compare
+    ? (a: Entry, b: Entry) => compare(a.item, b.item) || a.order - b.order
+    : (a: Entry, b: Entry) => a.order - b.order;
+  const byStart = relevant.toSorted((a, b) => a.item.start - b.item.start);
+  const byEnd = relevant.toSorted((a, b) => a.item.end - b.item.end);
+  const activeEntries: Entry[] = [];
+  const active: T[] = [];
+  let addCursor = 0;
+  let removeCursor = 0;
+
+  const findIndex = (entry: Entry) => {
+    let low = 0;
+    let high = activeEntries.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (orderEntries(activeEntries[mid]!, entry) < 0) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  };
+
+  return (at: number) => {
+    while (addCursor < byStart.length && byStart[addCursor]!.item.start <= at) {
+      const entry = byStart[addCursor++]!;
+      if (entry.item.end > at) {
+        const index = findIndex(entry);
+        activeEntries.splice(index, 0, entry);
+        active.splice(index, 0, entry.item);
+      }
+    }
+    while (removeCursor < byEnd.length && byEnd[removeCursor]!.item.end <= at) {
+      const entry = byEnd[removeCursor++]!;
+      const index = findIndex(entry);
+      if (activeEntries[index] === entry) {
+        activeEntries.splice(index, 1);
+        active.splice(index, 1);
+      }
+    }
+    return active;
+  };
 }
 
 export const seconds = (value: string | undefined) => {
@@ -566,8 +984,9 @@ export function planDirectExport(
     | ((id: string, frame: number) => ReturnType<typeof zoomAt> | undefined)
     | undefined;
   // Titles, captions and scenes each draw on their own transparent layer over the footage.
+  const rootElements = elements(root);
   const overlayClips = new Set(
-    elements(root).filter(
+    rootElements.filter(
       (element) =>
         attribute(element, TITLE_ATTRIBUTE) !== undefined ||
         attribute(element, "data-composition-src") !== undefined ||
@@ -583,7 +1002,7 @@ export function planDirectExport(
     titleSheet &&
     trackStackingStyle(
       attribute(root, "data-composition-id")!,
-      elements(root).flatMap((element) => {
+      rootElements.flatMap((element) => {
         const track = Number(attribute(element, "data-track-index"));
         return element.tagName !== "audio" && Number.isInteger(track)
           ? [track]
@@ -657,7 +1076,19 @@ export function planDirectExport(
     return { reason: `the head has a <${element.tagName}>` };
   }
 
-  type Clip = { element: Element; start: number; end: number };
+  type Clip = {
+    element: Element;
+    start: number;
+    end: number;
+    order: number;
+    level: number;
+    track: number;
+    trackAttr: string;
+    id: string | undefined;
+    name: string;
+    overlay: boolean;
+    cutout: boolean;
+  };
   type PictureLayer = SourceLayer & { clip: Clip };
   const visual: Clip[] = [];
   const dissolves: (Frames &
@@ -673,7 +1104,7 @@ export function planDirectExport(
     backgrounds: [],
   };
   let end = 0;
-  for (const element of elements(root)) {
+  for (const element of rootElements) {
     if (scriptAnchor(element)) continue;
     const id = attribute(element, "id");
     const hidden = attribute(element, "data-hidden") !== undefined;
@@ -759,7 +1190,20 @@ export function planDirectExport(
       }
       continue;
     }
-    visual.push({ element, start: first, end: last });
+    const trackAttr = attribute(element, "data-track-index");
+    visual.push({
+      element,
+      start: first,
+      end: last,
+      order: visual.length,
+      level: 0,
+      track: Number(trackAttr),
+      trackAttr: trackAttr ?? "",
+      id,
+      name: attribute(element, "data-timeline-label") ?? id ?? element.tagName,
+      overlay: overlayClips.has(element),
+      cutout: cutouts.has(element),
+    });
     if (transitions) {
       for (const edge of ["in", "out"] as const) {
         const kind = attribute(element, `data-transition-${edge}`);
@@ -789,11 +1233,7 @@ export function planDirectExport(
       }
     }
     try {
-      if (
-        declarationsOf(attribute(element, "style") ?? "").some(
-          (declaration) => declaration.property === "z-index",
-        )
-      )
+      if (parseStyle(attribute(element, "style") ?? "").hasZIndex)
         stacking.authored = true;
     } catch {
       stacking.authored = true;
@@ -816,17 +1256,17 @@ export function planDirectExport(
   if (frames.end > durationFrames || frames.start >= frames.end)
     return { reason: "the range is outside the composition" };
 
-  const protectedElements = [
+  const protectedIndex = indexProtectedElements([
     { element: page, clip: false },
     { element: body, clip: false },
     { element: root, clip: false },
     ...pictures.map((element) => ({ element, clip: true })),
-  ];
+  ]);
   for (const css of styles) {
     try {
-      const refusal = checkStylesheet(
+      const refusal = checkStylesheetIndexed(
         css,
-        protectedElements,
+        protectedIndex,
         stacking,
         PINNED,
         regions || transitions,
@@ -840,93 +1280,136 @@ export function planDirectExport(
   const colour = pageColour(stacking.backgrounds, { page, body });
   // Clips paint by their track layer's z-index, then in document order. Any other z-index
   // could reorder them, so frames with more than one clip then go to the browser.
-  const level = (clip: Clip) =>
-    stacking.trackZ.get(attribute(clip.element, "data-track-index") ?? "") ?? 0;
-  const topmost = (clips: Clip[]) =>
-    clips.reduce<Clip | undefined>(
-      (above, clip) => (above && level(above) > level(clip) ? above : clip),
-      undefined,
+  for (const clip of visual) {
+    clip.level = stacking.trackZ.get(clip.trackAttr) ?? 0;
+  }
+  const boundarySet = new Set<number>([frames.start, frames.end]);
+  const addBoundaries = (spans: readonly { start: number; end: number }[]) => {
+    for (const span of spans) {
+      if (span.start > frames.start && span.start < frames.end)
+        boundarySet.add(span.start);
+      if (span.end > frames.start && span.end < frames.end)
+        boundarySet.add(span.end);
+    }
+  };
+  addBoundaries(visual);
+  addBoundaries(effects);
+  addBoundaries(zoomSpans);
+  addBoundaries(adjustments);
+  addBoundaries(dissolves);
+  const boundaries = [...boundarySet].sort((a, b) => a - b);
+
+  const advanceVisual = createIntervalSweep(
+    visual,
+    frames.start,
+    frames.end,
+    (a, b) => a.level - b.level,
+  );
+  const advanceAdjustments = createIntervalSweep(
+    adjustments,
+    frames.start,
+    frames.end,
+  );
+  const advanceEffects = createIntervalSweep(effects, frames.start, frames.end);
+  const advanceDissolves = createIntervalSweep(
+    dissolves,
+    frames.start,
+    frames.end,
+  );
+  const advanceZooms = createIntervalSweep(zoomSpans, frames.start, frames.end);
+
+  type PlacedClipResult =
+    | (Pick<SourceSegment, "still" | "placement" | "grade" | "cutout"> & {
+        src: string;
+        mediaStart: number;
+      })
+    | Refusal;
+  const placedCache = new Map<Element, PlacedClipResult>();
+  const basePlacement = (clip: Clip): PlacedClipResult => {
+    const kept = placedCache.get(clip.element);
+    if (kept) return kept;
+    const element =
+      regions || transitions
+        ? {
+            ...clip.element,
+            attrs: clip.element.attrs.filter(
+              ({ name }) =>
+                !(regions && name === REGION_ATTRIBUTE) &&
+                !(transitions && TRANSITION_ATTRIBUTE.test(name)),
+            ),
+          }
+        : clip.element;
+    const placed = placedClip(
+      element,
+      { width, height, beneath: null },
+      colorGroups,
+      clip.cutout,
     );
-  const boundaries = [
-    ...new Set([
-      frames.start,
-      frames.end,
-      ...visual
-        .flatMap((clip) => [clip.start, clip.end])
-        .filter((at) => at > frames.start && at < frames.end),
-      ...[...effects, ...zoomSpans, ...adjustments, ...dissolves]
-        .flatMap(({ start, end }) => [start, end])
-        .filter((at) => at > frames.start && at < frames.end),
-    ]),
-  ].sort((a, b) => a - b);
+    const result: PlacedClipResult =
+      "reason" in placed
+        ? placed
+        : {
+            src: attribute(clip.element, "src")!,
+            mediaStart: seconds(
+              attribute(clip.element, "data-media-start") ?? "0",
+            )!,
+            ...placed,
+          };
+    placedCache.set(clip.element, result);
+    return result;
+  };
+  const blendCache = new Map<Element, boolean>();
+  const blends = (element: Element): boolean => {
+    const kept = blendCache.get(element);
+    if (kept !== undefined) return kept;
+    const result =
+      /mix-blend-mode|backdrop-filter/.test(
+        attribute(element, "style") ?? "",
+      ) || elements(element).some(blends);
+    blendCache.set(element, result);
+    return result;
+  };
+
   const box = { left: 0, top: 0, right: width, bottom: height, width, height };
   const segments: DirectPlan["segments"] = [];
   let reason: string | undefined;
-  for (const [index, start] of boundaries.slice(0, -1).entries()) {
+  for (let index = 0; index < boundaries.length - 1; index++) {
+    const start = boundaries[index]!;
     const end = boundaries[index + 1]!;
-    const showing = visual.filter(
-      (clip) => clip.start <= start && start < clip.end,
-    );
-    const top = topmost(showing);
-    const activeAdjustments = adjustments.filter(
-      (layer) => layer.start <= start && start < layer.end,
-    );
     // A cutout can sit on either side of a title. At the bottom it shows the page colour.
-    const stacked = showing.toSorted((a, b) => level(a) - level(b));
-    const below = stacked.findLastIndex(
-      ({ element }, index) =>
-        !overlayClips.has(element) && (index === 0 || !cutouts.has(element)),
-    );
-    const foregrounds = stacked.slice(below + 1);
-    const underneath = stacked[below];
-    const overlayTracks = foregrounds.map(({ element }) =>
-      Number(attribute(element, "data-track-index")),
-    );
-    const track = Number(top && attribute(top.element, "data-track-index"));
-    const underneathTrack = Number(
-      underneath && attribute(underneath.element, "data-track-index"),
-    );
-    const effect = effects.find(
-      (span) => span.start <= start && start < span.end,
-    );
-    const fading = dissolves.filter(
-      (span) => span.start <= start && start < span.end,
-    );
-    const place = (clip: Clip) => {
-      const cutout = cutouts.has(clip.element);
-      if (cutout) {
+    const stacked = advanceVisual(start);
+    const top = stacked.at(-1);
+    const activeAdjustments = advanceAdjustments(start);
+    let below = -1;
+    for (let position = stacked.length - 1; position >= 0; position--) {
+      const clip = stacked[position]!;
+      if (!clip.overlay && (position === 0 || !clip.cutout)) {
+        below = position;
+        break;
+      }
+    }
+    const hasForegrounds = below < stacked.length - 1;
+    const foregrounds = hasForegrounds ? stacked.slice(below + 1) : [];
+    const underneath = below >= 0 ? stacked[below] : undefined;
+    const overlayTracks = hasForegrounds
+      ? foregrounds.map((clip) => clip.track)
+      : [];
+    const track = top ? top.track : Number.NaN;
+    const underneathTrack = underneath ? underneath.track : Number.NaN;
+    const effect = advanceEffects(start)[0];
+    const fading = advanceDissolves(start);
+    const place = (clip: Clip): PlacedClipResult => {
+      if (clip.cutout && fading.length > 0) {
         const fade = fading.find((span) => span.element === clip.element);
         if (fade) return fade;
       }
-      const placed = placedClip(
-        {
-          ...clip.element,
-          attrs: clip.element.attrs.filter(
-            ({ name }) =>
-              !(regions && name === REGION_ATTRIBUTE) &&
-              !(transitions && TRANSITION_ATTRIBUTE.test(name)),
-          ),
-        },
-        { width, height, beneath: null },
-        colorGroups,
-        cutout,
-      );
-      if ("reason" in placed) return placed;
-      return {
-        src: attribute(clip.element, "src")!,
-        mediaStart: seconds(
-          attribute(clip.element, "data-media-start") ?? "0",
-        )!,
-        ...placed,
-      };
+      return basePlacement(clip);
     };
     // A zoom punches into the full-frame video it magnifies, on either side of a dissolve. A
     // zoomed still, placed clip or title goes to the browser.
-    const zooming = zoomSpans.find(
-      (span) => span.start <= start && start < span.end,
-    );
+    const zooming = advanceZooms(start)[0];
     const zoomRuns = (clip: Clip) => {
-      const id = attribute(clip.element, "id");
+      const { id } = clip;
       const runs: NonNullable<SourceSegment["zoom"]> = [];
       for (let frame = start; frame < end; frame++) {
         const at = (id && zoomed?.(id, frame)) || { scale: 1, x: 0, y: 0 };
@@ -943,10 +1426,6 @@ export function planDirectExport(
         ? runs
         : undefined;
     };
-    const named = (clip: Clip) =>
-      attribute(clip.element, "data-timeline-label") ??
-      attribute(clip.element, "id") ??
-      clip.element.tagName;
     /**
      * The pictures that show, bottom-up: from the highest down to the first that hides everything
      * beneath it, or over the page colour when none does. A fading picture hides nothing, and nor
@@ -954,21 +1433,30 @@ export function planDirectExport(
      * and opaque, with at most one fading over the ones beneath it, which a colour adjustment
      * grades together.
      */
-    const pictureStack = (clips: Clip[]): PictureLayer[] | Refusal => {
+    const pictureStack = (
+      clips: readonly Clip[],
+      count: number,
+    ): PictureLayer[] | Refusal => {
       const layers: PictureLayer[] = [];
       let covered = false;
-      for (const clip of clips.toReversed()) {
+      for (let position = count - 1; position >= 0; position--) {
+        const clip = clips[position]!;
         if (layers.length === 4)
           return { reason: "More than four pictures show at once" };
         const drawn = place(clip);
         if ("reason" in drawn) return drawn;
         const zoom = zooming && zoomRuns(clip);
         if (zoom && (drawn.placement || drawn.still))
-          return { reason: `The zoom on "${named(clip)}" needs the browser` };
-        const fades = fading.filter((span) => span.element === clip.element);
-        // Its dissolves in and out overlap, and the browser runs whichever comes last.
-        if (fades.length > 1) return fades[0]!;
-        const [fade] = fades;
+          return { reason: `The zoom on "${clip.name}" needs the browser` };
+        let fade: (typeof fading)[number] | undefined;
+        if (fading.length > 0) {
+          for (const span of fading) {
+            if (span.element !== clip.element) continue;
+            // Its dissolves in and out overlap, and the browser runs whichever comes last.
+            if (fade) return fade;
+            fade = span;
+          }
+        }
         layers.unshift({
           clip,
           ...drawn,
@@ -996,8 +1484,7 @@ export function planDirectExport(
       }
       const [bottom] = layers;
       if (!bottom) return { reason: "No clip covers the frame" };
-      const id = (layer: PictureLayer) =>
-        attribute(layer.clip.element, "id") ?? "a clip";
+      const id = (layer: PictureLayer) => layer.clip.id ?? "a clip";
       const faded = layers.filter((layer) => layer.dissolve);
       // A dissolve needs a picture beneath it to blend with.
       if (faded.length > 1 || bottom.dissolve)
@@ -1015,9 +1502,7 @@ export function planDirectExport(
         bottom.placement = { ...bottom.placement!, beneath: colour };
       }
       if (activeAdjustments.length && layers.length > 1) {
-        const tracks = layers.map(({ clip }) =>
-          Number(attribute(clip.element, "data-track-index")),
-        );
+        const tracks = layers.map(({ clip }) => clip.track);
         if (!tracks.every(Number.isInteger))
           return { reason: "A colour adjustment has authored layer order" };
         if (
@@ -1043,30 +1528,29 @@ export function planDirectExport(
     )
       drawn = { reason: "A colour adjustment has authored layer order" };
     else if (!top) drawn = { reason: "No clip covers the frame" };
-    else if (showing.length > 1 && stacking.authored)
+    else if (stacked.length > 1 && stacking.authored)
       drawn = {
-        reason: `${showing.map(({ element }) => `"${attribute(element, "id") ?? element.tagName}"`).join(", ")} have authored layer order`,
+        reason: `${stacked
+          .toSorted((a, b) => a.order - b.order)
+          .map(({ id, element }) => `"${id ?? element.tagName}"`)
+          .join(", ")} have authored layer order`,
       };
     // An overlay under an opaque full-frame clip is hidden, like any other lower clip.
-    else if (foregrounds.length) {
+    else if (hasForegrounds) {
       // An overlay captured alone over transparency can't blend with the footage beneath it.
-      const blends = (element: Element): boolean =>
-        /mix-blend-mode|backdrop-filter/.test(
-          attribute(element, "style") ?? "",
-        ) || elements(element).some(blends);
-      const refusal = (element: Element) =>
-        scenes?.get(attribute(element, "id") ?? "") ??
-        (blends(element) ? "it blends with the picture beneath it" : undefined);
-      const backdrop = foregrounds.find(({ element }) => refusal(element));
-      const label = named(backdrop ?? foregrounds.at(-1)!);
-      const base = pictureStack(stacked.slice(0, below + 1));
+      const overlayRefusal = (clip: Clip) =>
+        scenes?.get(clip.id ?? "") ??
+        (blends(clip.element)
+          ? "it blends with the picture beneath it"
+          : undefined);
+      const backdrop = foregrounds.find((clip) => overlayRefusal(clip));
+      const label = (backdrop ?? foregrounds.at(-1)!).name;
+      const base = pictureStack(stacked, below + 1);
       const lowest = Math.min(...overlayTracks);
       const unsupported =
         foregroundRefusal ??
-        (backdrop && refusal(backdrop.element)) ??
-        (foregrounds.some(({ element }) => !attribute(element, "id"))
-          ? "it has no id"
-          : undefined) ??
+        (backdrop && overlayRefusal(backdrop)) ??
+        (foregrounds.some((clip) => !clip.id) ? "it has no id" : undefined) ??
         (!("reason" in base) && base.some((layer) => layer.still)
           ? "it sits over a still"
           : undefined) ??
@@ -1081,6 +1565,7 @@ export function planDirectExport(
           : undefined);
       const blended =
         !("reason" in base) &&
+        fading.length > 0 &&
         fading.find(({ element }) =>
           base.some((layer) => layer.clip.element === element),
         );
@@ -1095,9 +1580,8 @@ export function planDirectExport(
         overlays = [];
         let pictures = base.length;
         for (const clip of foregrounds) {
-          const { element } = clip;
-          if (!cutouts.has(element)) {
-            overlays.push(attribute(element, "id")!);
+          if (!clip.cutout) {
+            overlays.push(clip.id!);
             continue;
           }
           const cutout = place(clip);
@@ -1116,13 +1600,13 @@ export function planDirectExport(
           });
         }
       }
-    } else drawn = pictureStack(stacked);
+    } else drawn = pictureStack(stacked, stacked.length);
     // Names the zoomed overlay the browser must draw, since another zoom may cover the frame too.
     const unzoomable =
       zooming && overlays && foregrounds.find((clip) => zoomRuns(clip));
     if (unzoomable)
       drawn = {
-        reason: `The zoom on "${named(unzoomable)}" needs the browser`,
+        reason: `The zoom on "${unzoomable.name}" needs the browser`,
       };
     const previous = segments.at(-1);
     if ("reason" in drawn) {
@@ -1133,12 +1617,16 @@ export function planDirectExport(
       continue;
     }
     const { clip: picture, ...layer } = drawn.at(-1)!;
-    const under = drawn
-      .slice(0, -1)
-      .map(({ clip, ...layer }) => ({ ...layer, clipStart: clip.start }));
+    const under =
+      drawn.length > 1
+        ? drawn
+            .slice(0, -1)
+            .map(({ clip, ...layer }) => ({ ...layer, clipStart: clip.start }))
+        : [];
     // A fully covering picture hides every lower grade, so the grades between it and the title,
     // or above it when there is none, see only that picture. Grades above a title see both.
     const gradesBetween = (floor: number, ceiling: number) => {
+      if (activeAdjustments.length === 0) return [];
       const byTrack = new Map<number, Grade>();
       for (const layer of activeAdjustments)
         if (layer.track > floor && layer.track < ceiling)
@@ -1217,7 +1705,11 @@ export function placedClip(
   colorGroups: ReadonlyMap<string, string | undefined>,
   cutout = false,
 ): Pick<SourceSegment, "still" | "placement" | "grade" | "cutout"> | Refusal {
-  const id = attribute(element, "id") ?? "a clip";
+  const attrs: Record<string, string> = Object.create(null);
+  for (const entry of element.attrs) {
+    if (attrs[entry.name] === undefined) attrs[entry.name] = entry.value;
+  }
+  const id = attrs["id"] ?? "a clip";
   const image = element.tagName === "img";
   if (element.tagName !== "video" && !image)
     return { reason: `${id} is not a video or image` };
@@ -1231,51 +1723,38 @@ export function placedClip(
   );
   if (extra) return { reason: `${id} has ${extra.name}` };
   // FFmpeg draws the grade as a 3D LUT baked from the same stages the runtime's shader runs.
-  const group = attribute(element, "data-color-group");
+  const group = attrs["data-color-group"];
   const read = readGrade(
-    attribute(element, GRADE_ATTRIBUTE) ??
+    attrs[GRADE_ATTRIBUTE] ??
       (group === undefined ? undefined : colorGroups.get(group)),
   );
   if ("restriction" in read)
     return { reason: `${id} has a grade Cutroom cannot bake` };
   const grade = read.grade ? { grade: read.grade } : {};
-  if (image && attribute(element, "class") !== "clip")
+  if (image && attrs["class"] !== "clip")
     return { reason: `${id} has a class of its own` };
-  if (elements(element).length) return { reason: `${id} has child elements` };
-  const src = attribute(element, "src");
+  if (element.childNodes.some(defaultTreeAdapter.isElementNode))
+    return { reason: `${id} has child elements` };
+  const src = attrs["src"];
   // The worker checks the path against the project; remote and query URLs go to the browser.
   if (!src || /^[a-z][a-z0-9+.-]*:|^\/\/|[?#]/i.test(src))
     return { reason: `${id} is not a file in the project` };
-  if (seconds(attribute(element, "data-media-start") ?? "0") === null)
+  if (seconds(attrs["data-media-start"] ?? "0") === null)
     return { reason: `${id} has an unreadable media start` };
-  let declarations: readonly Declaration[];
+  const styleAttr = attrs["style"];
+  let validated: ClipStyleValidation;
   try {
-    declarations = declarationsOf(attribute(element, "style") ?? "");
+    validated = validateClipStyle(styleAttr ?? "");
   } catch {
     return { reason: `${id} has an unreadable style` };
   }
-  const keys = declarations.map(key);
-  if (
-    !VIDEO_REQUIRED.every((declaration) => keys.includes(declaration)) ||
-    declarations.some(
-      (declaration, index) =>
-        !VIDEO_REQUIRED.includes(keys[index]!) &&
-        !VIDEO_FITS.has(keys[index]!) &&
-        !PLACEMENT_PROPERTIES.has(declaration.property),
-    )
-  )
+  if (!validated.boxFilling)
     return { reason: `${id} is not placed in a box filling the frame` };
-  const style = readClipStyle(attribute(element, "style"));
+  const style = readClipStyle(styleAttr);
   if (style.restriction)
     return { reason: `${id} has a transform the inspector does not write` };
-  if (
-    style.opacity === null &&
-    declarations.some((declaration) => declaration.property === "opacity")
-  )
+  if (style.opacity === null && validated.hasOpacity)
     return { reason: `${id} has an opacity Cutroom cannot read` };
-  const attrs = Object.fromEntries(
-    element.attrs.map((entry) => [entry.name, entry.value]),
-  );
   const based = (axis: "x" | "y") =>
     attrs[`data-${axis}`] === undefined ||
     attrs[`data-hf-edit-base-${axis}`] !== undefined;
@@ -1306,10 +1785,7 @@ export function placedClip(
       !wholePixels(placement, shown, frame))
   )
     return { reason: `${id} crops part of a pixel` };
-  const fit =
-    declarations
-      .map((_, index) => VIDEO_FITS.get(keys[index]!))
-      .findLast((value) => value !== undefined) ?? "fill";
+  const { fit } = validated;
   if (image) return { still: { fit }, placement, ...grade };
   const plain =
     placement.x === 0 &&

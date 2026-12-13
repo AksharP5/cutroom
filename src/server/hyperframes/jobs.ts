@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import type { Stats } from "node:fs";
 import {
   link,
   lstat,
@@ -19,7 +20,8 @@ import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { RenderRequestOptions } from "@hyperframes/producer";
 import { browserExecutable } from "./render";
-import { renderFailure } from "./renderFailure";
+import { diagnostics, renderFailure } from "./renderFailure";
+import { checkExport } from "./exportCheck";
 import { planCaptureBrowsers, planTitleCapture } from "./exportMemory";
 import { captureDocument } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
@@ -47,6 +49,7 @@ import { isTimelinePath } from "../../shared/sourcePaths";
 import { createJobMachine } from "../../shared/jobs";
 import type {
   ExportCaptureNote,
+  ExportChecks,
   ExportDeliveredLoudness,
   ExportDeliveryGain,
   ExportFormat,
@@ -83,6 +86,7 @@ export type ExportRequest = Omit<
   size?: { width: number; height: number };
   /** In the export's own frames, which differ from the composition's when `retimed`. */
   range: ExportOptions["range"];
+  checkRange?: NonNullable<ExportOptions["range"]>;
   /** The export plays at a rate other than the composition's. */
   retimed?: boolean;
 };
@@ -113,6 +117,8 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   sizeBytes?: number;
   files?: string[];
   loudness?: ExportDeliveredLoudness;
+  checks?: ExportChecks;
+  checkedAt?: number;
   cancel: () => Promise<void>;
 };
 const WorkerEvent = z.discriminatedUnion("type", [
@@ -197,14 +203,6 @@ async function checkDelivery(
       throw new Error(`Could not lower the encoded audio: ${result.stderr}`);
   }
   throw new Error("The encoded audio still exceeds -1 dBTP.");
-}
-
-async function diagnostics(stream: ReadableStream<Uint8Array>) {
-  let tail = "";
-  const decoder = new TextDecoder();
-  for await (const chunk of stream)
-    tail = (tail + decoder.decode(chunk, { stream: true })).slice(-8000);
-  return tail;
 }
 
 /** Each export writes into a folder with this prefix beside its destination. */
@@ -456,12 +454,17 @@ export function createRenderWorkers(configuration: {
   const subscribers = new Set<(job: RenderState) => void>();
   const prune = () => {
     for (const [id, job] of jobs)
-      if (job.finishedAt !== null && Date.now() - job.finishedAt > 300_000)
+      if (
+        job.finishedAt !== null &&
+        job.checks?.status !== "checking" &&
+        Date.now() - (job.checkedAt ?? job.finishedAt) > 300_000
+      )
         jobs.delete(id);
   };
   const active = () =>
     [...jobs.values()].find((job) => job.status === "rendering");
-  let closing = false;
+  const closing = new AbortController();
+  let checking = Promise.resolve();
   return {
     get(jobId: string) {
       prune();
@@ -490,7 +493,8 @@ export function createRenderWorkers(configuration: {
       output?: ExportRequest,
       packageLayer = false,
     ): RenderState {
-      if (closing) throw new HttpError(503, "The renderer is shutting down.");
+      if (closing.signal.aborted)
+        throw new HttpError(503, "The renderer is shutting down.");
       const running = active();
       if (running)
         throw new HttpError(
@@ -536,6 +540,7 @@ export function createRenderWorkers(configuration: {
       > = null;
       /** From the moment the file is linked into place the export has happened; a late cancel can't undo it. */
       let publishing = false;
+      let published: Stats | undefined;
       const isCancelling = () => job.state.status === "cancelling";
       const signalWorker = (signal: NodeJS.Signals) => {
         if (!worker) return;
@@ -635,8 +640,9 @@ export function createRenderWorkers(configuration: {
       ) => {
         if (isCancelling()) return;
         publishing = true;
+        published = await stat(delivery);
         await publishFiles([...files, { staged: delivery, path: outputPath }]);
-        state.sizeBytes = (await stat(outputPath)).size;
+        state.sizeBytes = published.size;
         if (!packageLayer) {
           // The file is already the person's; a failed record only drops it from the renders list.
           for (const path of [...stems.map(({ path }) => path), outputPath])
@@ -1255,6 +1261,30 @@ export function createRenderWorkers(configuration: {
               });
             else job.transition({ status: "done", progress: 1 });
             state.finishedAt = Date.now();
+            const file = published;
+            const range = output?.checkRange;
+            if (state.status === "complete" && file && range && !packageLayer) {
+              state.checks = { status: "checking" };
+              checking = checking.then(async () => {
+                try {
+                  state.checks = await checkExport(
+                    outputPath,
+                    range,
+                    file,
+                    closing.signal,
+                  );
+                } catch (error) {
+                  state.checks = {
+                    status: "failed",
+                    error:
+                      error instanceof Error ? error.message : String(error),
+                  };
+                }
+                state.checkedAt = Date.now();
+                for (const listener of subscribers) listener(state);
+              });
+            }
+            for (const listener of subscribers) listener(state);
           }
         });
       prune();
@@ -1263,13 +1293,14 @@ export function createRenderWorkers(configuration: {
       return state;
     },
     async cancelAll() {
-      closing = true;
+      closing.abort();
       await startup;
       const results = await Promise.allSettled(
         [...jobs.values()]
           .filter((state) => state.status === "rendering")
           .map((state) => state.cancel()),
       );
+      await checking;
       const failures = results
         .filter((result) => result.status === "rejected")
         .map((result) => result.reason);

@@ -121,6 +121,7 @@ import { layerHtml, layerSources } from "../resolve/layers";
 import { previewPolicy } from "./isolation";
 import { APP_STATE_DIR, previewTimingPolicy } from "./previewTimingPolicy";
 import {
+  captionStyleUpdate,
   previewDependencies,
   previewSourceTiming,
   sourceRegionCss,
@@ -160,7 +161,7 @@ import { trackGainPreview } from "./trackGainPreview";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
 import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
-import { frameTime, toSeconds } from "../../shared/timeline/apply";
+import { frameTime, toFrames, toSeconds } from "../../shared/timeline/apply";
 import { sceneExport } from "./sceneExport";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { parseFps } from "@hyperframes/core";
@@ -297,6 +298,7 @@ export function createHyperframesApi(
   /** Each project's newest preview document, whose ramp runs and sound copies are pinned. */
   const rampPreviews = new Map<string, TimingDocument>();
   type SourceTiming = {
+    version: string;
     ids: ReadonlySet<string>;
     dependencies: string;
     mixStamp: string;
@@ -1103,6 +1105,16 @@ export function createHyperframesApi(
         sourceSnapshot,
         directory,
         range,
+        checkRange:
+          format === "gif"
+            ? undefined
+            : (range ?? {
+                start: 0,
+                // A whole export renders the authored length, which can end between frames.
+                end: parsed.rootDurationAuthored
+                  ? toFrames(Number(parsed.root.attrs["data-duration"]), fps)
+                  : retimeFrames(frames, timeline.fps, fps).end,
+              }),
         size: { width: size.width, height: size.height },
         retimed: fps.num * timeline.fps.den !== timeline.fps.num * fps.den,
       },
@@ -1712,6 +1724,8 @@ export function createHyperframesApi(
     // The scene hashes the page shows: a timing reply carries only the scenes that differ.
     const shownScenes = new Set(url.searchParams.getAll("cutroom-scene"));
     url.searchParams.delete("cutroom-scene");
+    const revision = url.searchParams.get("cutroom-revision");
+    url.searchParams.delete("cutroom-revision");
     const changedScenes = (
       timing: PreviewTiming,
       parts: ReadonlyMap<string, string>,
@@ -1763,16 +1777,21 @@ export function createHyperframesApi(
       ]);
     if (
       timingOnly &&
+      sourceTimingRequest &&
       prior &&
       sourceBefore &&
-      dependenciesBefore === prior.dependencies &&
+      dependenciesBefore !== null &&
       mixStampBefore === prior.mixStamp
     ) {
-      const authored = previewSourceTiming(
-        sourceBefore.content,
-        prior.ids,
-        prior.authored.shapes,
-      );
+      const unchanged = dependenciesBefore === prior.dependencies;
+      const authored =
+        !unchanged && sourceBefore.version === prior.version
+          ? prior.authored
+          : previewSourceTiming(
+              sourceBefore.content,
+              prior.ids,
+              prior.authored.shapes,
+            );
       const timing =
         authored &&
         updatePreviewSourceTiming(
@@ -1781,7 +1800,21 @@ export function createHyperframesApi(
           prior.compiled,
           prior.served.html,
         );
-      if (timing) {
+      const caption =
+        timing &&
+        revision === timing.revision &&
+        prior.sceneParts.size &&
+        (!unchanged ||
+          Object.values(timing.scenes).some((hash) => !shownScenes.has(hash)))
+          ? await captionStyleUpdate(
+              project,
+              sourceBefore.content,
+              prior,
+              dependenciesBefore,
+              shownScenes,
+            )
+          : undefined;
+      if (timing && (unchanged || caption)) {
         const [source, dependencies, mixStamp] = await Promise.all([
           readEntry(),
           previewDependencies(project.path, "index.html"),
@@ -1793,6 +1826,7 @@ export function createHyperframesApi(
           mixStamp === mixStampBefore
         ) {
           c.header("Cache-Control", "no-store");
+          if (caption) return c.json({ caption });
           const mix =
             timing === prior.compiled
               ? prior.mix
@@ -2003,6 +2037,7 @@ export function createHyperframesApi(
       const authored = previewSourceTiming(sourceBefore.content, ids);
       if (authored?.timing.clips.length !== ids.size) return;
       return {
+        version: sourceVersion,
         ids,
         dependencies,
         mixStamp: mixStampBefore,
@@ -2221,6 +2256,8 @@ export function createHyperframesApi(
   const snapshot = (job: NonNullable<ReturnType<typeof renders.get>>) => ({
     jobId: job.id,
     projectId: job.projectId,
+    composition: job.composition,
+    checks: job.checks,
     name: job.name,
     status: job.status,
     progress: job.progress,
@@ -2389,6 +2426,7 @@ export function createHyperframesApi(
             error: job.error,
             ...(job.status === "complete" && {
               audioLoweredDb: job.audioLoweredDb,
+              checks: job.checks,
               loudness: job.loudness,
               sizeBytes: job.sizeBytes,
             }),
@@ -2443,7 +2481,8 @@ export function createHyperframesApi(
       if (current?.projectId !== projectId) current = undefined;
       const notify = (job: NonNullable<ReturnType<typeof renders.get>>) => {
         if (job.projectId !== projectId) return;
-        current = job;
+        if (job.status === "rendering") current = job;
+        else if (current === job) current = undefined;
         listener(snapshot(job));
       };
       const stop = renders.subscribe(notify);
@@ -2452,7 +2491,6 @@ export function createHyperframesApi(
       const timer = setInterval(() => {
         if (!current) return;
         listener(snapshot(current));
-        if (current.status !== "rendering") current = undefined;
       }, 500);
       return () => {
         clearInterval(timer);

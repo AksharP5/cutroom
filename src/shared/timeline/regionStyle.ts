@@ -1,7 +1,12 @@
 import { isAudioKind } from "./schema";
 import type { Clip, Fps, Timeline } from "./schema";
-import { KEYFRAME_ANIMATION, cubicBezier } from "./keyframes";
-import { REGION_EASE_CURVES } from "./region";
+import {
+  KEYFRAME_ANIMATION,
+  bezierAt,
+  bezierParameter,
+  cubicBezier,
+} from "./keyframes";
+import { REGION_EASE_CURVES, shownRegion } from "./region";
 import type { Region } from "./region";
 import { framesAfter, framesBefore, takesTransition } from "./transition";
 
@@ -79,7 +84,8 @@ interface Segment {
   region: Region;
 }
 /** How a keyframe eases to the next: straight, held until the next, or along an ease's curve. */
-type Timing = "linear" | "step" | (typeof REGION_EASE_CURVES)[Region["ease"]];
+type Curve = readonly [x1: number, y1: number, x2: number, y2: number];
+type Timing = "linear" | "step" | Curve;
 interface Key<Value> {
   frame: number;
   value: Value;
@@ -103,11 +109,14 @@ const cssTiming = (timing: Timing) =>
  * frame, so seconds rounded to six decimals never move it onto a neighbouring frame. With `lead`,
  * a first segment that cuts in starts the keys a frame before it, so an animation filled
  * backwards from its first key shows `off` until the cut; without it, the first key is `on`.
+ * A ramp that would end on the frame of a cut keeps its curve up to the frame before the cut,
+ * where `mix` blends the value it reaches.
  */
 function piecewise<Value>(
   segments: Segment[],
   off: Value,
   on: (region: Region) => Value,
+  mix: (from: Value, to: Value, progress: number) => Value,
   lead = false,
 ): Key<Value>[] {
   const sorted = segments.toSorted((a, b) => a.start - b.start);
@@ -125,6 +134,20 @@ function piecewise<Value>(
   };
   const jump = (frame: number, value: Value) => {
     if (lead && keys.length === 1 && frame === last().frame) last().frame--;
+    const from = keys.at(-2);
+    if (from && typeof from.timing !== "string" && last().frame === frame) {
+      const to = keys.pop()!;
+      const share = (frame - 1 - from.frame) / (frame - from.frame);
+      if (share > 0) {
+        const [timing, progress] = curveUpTo(from.timing, share);
+        from.timing = timing;
+        keys.push({
+          frame: frame - 1,
+          value: mix(from.value, to.value, progress),
+          timing: "linear",
+        });
+      }
+    }
     if (frame - 0.5 <= last().frame) {
       last().value = value;
       return;
@@ -156,6 +179,22 @@ function piecewise<Value>(
   return keys;
 }
 
+/** The part of a curve up to `share` of its run, as a curve of its own, and the progress it reaches. */
+function curveUpTo(curve: Curve, share: number): [Curve, number] {
+  const [x1, y1, x2, y2] = curve;
+  const s = bezierParameter(curve, share);
+  const end = bezierAt(x1, x2, s);
+  const reached = bezierAt(y1, y2, s);
+  // The first piece of the curve split at s, scaled to run from 0 to 1 on both axes.
+  const piece = (a: number, b: number, scale: number): [number, number] => [
+    rounded((s * a) / scale),
+    rounded((s * (2 * (1 - s) * a + s * b)) / scale),
+  ];
+  const [ax, bx] = piece(x1, x2, end);
+  const [ay, by] = piece(y1, y2, reached);
+  return [[ax, ay, bx, by], reached];
+}
+
 /** Where a keyframe sits in its animation, as the stylesheet writes it: a rounded percentage. */
 const percent = (frame: number, length: number) =>
   rounded((frame / length) * 100);
@@ -174,6 +213,16 @@ function keyframes(prefix: string, keys: Key<string>[], property: string) {
 
 type Translate = readonly [x: number, y: number, z: number];
 
+const mixTranslate = (
+  [x, y, z]: Translate,
+  [toX, toY, toZ]: Translate,
+  progress: number,
+): Translate => [
+  x + (toX - x) * progress,
+  y + (toY - y) * progress,
+  z + (toZ - z) * progress,
+];
+
 /** The `translate` that zooms a picture so the region's box fills a frame of this size. */
 function zoomTranslate(
   region: Region,
@@ -187,7 +236,8 @@ function zoomTranslate(
     rounded(PERSPECTIVE * share),
   ];
 }
-const cssTranslate = ([x, y, z]: Translate) => `${x}px ${y}px ${z}px`;
+const cssTranslate = ([x, y, z]: Translate) =>
+  `${number(x)}px ${number(y)}px ${number(z)}px`;
 
 const px = (value: number) => `${number(value)}px`;
 
@@ -278,6 +328,31 @@ export interface Zoom {
   iterations: number;
 }
 
+/**
+ * The frames whose zooms shape a picture: its element's, and for a split piece the rest of its own
+ * zoom, so a zoom over a neighbouring piece cuts its curve short as it would on the whole clip.
+ */
+export function zoomReach(clip: Clip) {
+  const span = elementSpan(clip);
+  const window = !clip.adjustment && shownRegion(clip)?.zoomWindow;
+  if (!window) return span;
+  const start = clip.start - window.offset;
+  return {
+    start: Math.min(span.start, start),
+    end: Math.max(span.end, start + window.duration),
+  };
+}
+
+export function zoomSegment(source: Clip, region: Region, start: number) {
+  const window = !source.adjustment && shownRegion(source)?.zoomWindow;
+  if (!window) return { start, end: start + source.duration, region };
+  return {
+    start: start - window.offset,
+    end: start - window.offset + window.duration,
+    region: { ...region, in: window.in, out: window.out },
+  };
+}
+
 /** Every picture a zoom magnifies, its own or an adjustment layer's above it, with its animation. */
 export function regionZooms(
   timeline: Pick<Timeline, "clips" | "tracks">,
@@ -288,14 +363,14 @@ export function regionZooms(
   for (const source of visible) {
     const { region } = source;
     if (region?.effect !== "zoom" || region.box.width >= 1) continue;
-    const range = { start: source.start, end: source.start + source.duration };
+    const range = zoomSegment(source, region, source.start);
     const targets = source.adjustment
       ? visible.filter((clip) => {
-          const span = elementSpan(clip);
+          const reach = zoomReach(clip);
           return (
             clip.track < source.track &&
-            span.start < range.end &&
-            range.start < span.end
+            reach.start < range.end &&
+            range.start < reach.end
           );
         })
       : [source];
@@ -306,7 +381,7 @@ export function regionZooms(
         {
           start: range.start - span.start,
           end: range.end - span.start,
-          region,
+          region: range.region,
         },
       ]);
     }
@@ -320,6 +395,7 @@ export function regionZooms(
       segments,
       [0, 0, 0] as Translate,
       (region) => zoomTranslate(region, size),
+      mixTranslate,
       true,
     );
     const first = frames[0]!.frame;
@@ -371,9 +447,7 @@ export function zoomAt(
           ? 1
           : 0
         : cubicBezier(from.timing, part);
-  const [x, y, z] = from.value.map(
-    (value, axis) => value + (to.value[axis]! - value) * eased,
-  ) as [number, number, number];
+  const [x, y, z] = mixTranslate(from.value, to.value, eased);
   const scale = PERSPECTIVE / (PERSPECTIVE - z);
   return {
     scale,
@@ -405,6 +479,8 @@ export function regionStyle(
               [{ start: 0, end: source.duration, region }],
               "0",
               () => "1",
+              (from, to, progress) =>
+                number(Number(from) + (Number(to) - Number(from)) * progress),
             ),
             "opacity",
           )

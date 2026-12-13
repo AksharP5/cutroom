@@ -88,10 +88,20 @@ export const RegionSchema = z.object({
     .describe(
       "Softness of the box's edge in composition pixels, for blur and highlight",
     ),
+  zoomWindow: z
+    .object({
+      offset: z.number().int(),
+      duration: z.number().int().positive(),
+      in: ramp,
+      out: ramp,
+    })
+    .optional(),
 });
 
 /** A region change: fields left out keep their values. */
-export const RegionEditSchema = RegionSchema.partial();
+export const RegionEditSchema = RegionSchema.omit({
+  zoomWindow: true,
+}).partial();
 
 export type Region = z.output<typeof RegionSchema>;
 export type RegionBox = Region["box"];
@@ -147,6 +157,7 @@ export function defaultRegion(effect: RegionEffect, fps: Fps): Region {
 /** A region with the edit's fields replaced, its box rounded and, for a zoom, fitted. */
 export function editRegion(region: Region, edit: RegionEdit): Region {
   const next = { ...region, ...edit };
+  if (next.in !== region.in || next.out !== region.out) delete next.zoomWindow;
   const box = next.effect === "zoom" ? fitZoomBox(next.box) : next.box;
   return {
     ...next,
@@ -162,14 +173,198 @@ export function editRegion(region: Region, edit: RegionEdit): Region {
 /** How far a zoom magnifies the frame. */
 export const zoomScale = (region: Region) => 1 / region.box.width;
 
-/**
- * The two pieces of a region cut in two. The effect runs straight through the cut, so the left
- * piece keeps the ramp in, the right piece keeps the ramp out, and neither ramps at the cut.
- */
-export const cutRegion = (region: Region): { left: Region; right: Region } => ({
-  left: { ...region, out: 0 },
-  right: { ...region, in: 0 },
+export function cutRegion(
+  region: Region,
+  side: "left" | "right",
+  razor?: { offset: number; duration: number; takenOver: () => boolean },
+): Region {
+  const { zoomWindow, ...settings } = region;
+  const piece: Region =
+    side === "left" ? { ...settings, out: 0 } : { ...settings, in: 0 };
+  // Without an exit the entrance must finish on the left piece's last frame.
+  // In the hold, keep the original start on the right only if a later zoom
+  // took over. Otherwise this piece would restart the old zoom at the cut.
+  if (
+    razor &&
+    region.effect === "zoom" &&
+    (zoomWindow ||
+      razor.offset <= region.in ||
+      razor.duration - razor.offset < region.out ||
+      (side === "right" && razor.takenOver()))
+  ) {
+    const original = zoomWindow ?? {
+      offset: 0,
+      duration: razor.duration,
+      in: region.in,
+      out: region.out,
+    };
+    piece.zoomWindow =
+      side === "left"
+        ? original
+        : { ...original, offset: original.offset + razor.offset };
+  }
+  return piece;
+}
+
+type ZoomWindow = NonNullable<Region["zoomWindow"]>;
+interface Span {
+  start: number;
+  end: number;
+}
+
+const windowSpan = (window: ZoomWindow, piece: Span): Span => ({
+  start: piece.start - window.offset,
+  end: piece.start - window.offset + window.duration,
 });
+
+/**
+ * Whether a split piece's zoom plays both ramps in full, and a ramp on an edge the piece shares with
+ * the zoom ends before the piece's other edge, so the piece meets the rest of the zoom on its curve.
+ */
+const meetsNeighbours = (
+  zoom: Span,
+  piece: Span,
+  ramps: { in: number; out: number },
+) =>
+  zoom.end - zoom.start >= Math.max(ramps.in + ramps.out, 1) &&
+  (zoom.start !== piece.start || zoom.start + ramps.in <= piece.end) &&
+  (zoom.end !== piece.end || zoom.end - ramps.out >= piece.start);
+
+/**
+ * A split piece's window once its edges move. An edge it shares with the original zoom takes that
+ * ramp along, as on a whole clip, shortened if needed to leave the other ramp's curve as it was,
+ * while the piece still meets its neighbours on the same curve; otherwise the piece keeps its place
+ * on the curve.
+ */
+export function resizeZoomWindow(
+  window: ZoomWindow,
+  piece: Span,
+  next: Span,
+  authoredOut = window.out,
+): ZoomWindow {
+  const zoom = windowSpan(window, piece);
+  const ownsIn = zoom.start === piece.start;
+  const ownsOut = zoom.end === piece.end;
+  const moved = {
+    start: ownsIn ? next.start : zoom.start,
+    end: ownsOut ? next.end : zoom.end,
+  };
+  const length = moved.end - moved.start;
+  // When the cut falls in the hold, the whole exit belongs to this piece.
+  // A shorter tail can fit that ramp without changing its neighbour.
+  const cutInHold =
+    window.offset > window.in && piece.start <= zoom.end - window.out;
+  const ramps = {
+    in:
+      ownsIn && !ownsOut ? Math.min(window.in, length - window.out) : window.in,
+    out:
+      ownsOut && !ownsIn
+        ? cutInHold
+          ? Math.min(authoredOut, next.end - next.start)
+          : Math.min(window.out, length - window.in)
+        : window.out,
+  };
+  const follows =
+    (ramps.in > 0 || !window.in) &&
+    (ramps.out > 0 || !window.out) &&
+    meetsNeighbours(zoom, piece, window) &&
+    meetsNeighbours(moved, next, ramps);
+  const kept = follows ? moved : zoom;
+  return {
+    ...window,
+    ...(follows && ramps),
+    offset: next.start - kept.start,
+    duration: kept.end - kept.start,
+  };
+}
+
+/**
+ * A split piece's window after a speed change gives it the `next` frames. A piece that ends where the
+ * zoom ends takes the exit along, as a trim does. Any other piece ends at a cut that the change moves
+ * with every later piece, so its part of the curve stretches or shrinks with it and still meets the
+ * next piece at the same point.
+ */
+function retimeZoomWindow(
+  window: ZoomWindow,
+  piece: Span,
+  next: Span,
+): ZoomWindow {
+  const zoom = windowSpan(window, piece);
+  if (zoom.end === piece.end) return resizeZoomWindow(window, piece, next);
+  const by = (next.end - next.start) / (piece.end - piece.start);
+  const start = next.end - Math.round((piece.end - zoom.start) * by);
+  const end = next.end + Math.round((zoom.end - piece.end) * by);
+  return {
+    offset: next.start - start,
+    duration: end - start,
+    in: Math.round(window.in * by),
+    out: Math.round(window.out * by),
+  };
+}
+
+interface Piece {
+  region: Region | null;
+  duration: number;
+  speedSpan?: { frames: number };
+}
+
+/**
+ * A piece's region with its zoom window on the piece's current frames. A speed change leaves the
+ * window on the frames the piece had before it, as it leaves the piece's speed span, so every speed
+ * is worked out from the same window and setting the speed back restores the zoom exactly.
+ */
+export function shownRegion({ region, duration, speedSpan }: Piece) {
+  if (!region?.zoomWindow || !speedSpan) return region;
+  return {
+    ...region,
+    zoomWindow: retimeZoomWindow(
+      region.zoomWindow,
+      { start: 0, end: speedSpan.frames },
+      { start: 0, end: duration },
+    ),
+  };
+}
+
+/** A window worked out on a piece's current frames, put back on the frames its speed span keeps. */
+export const keptZoomWindow = (
+  window: ZoomWindow,
+  { duration, speedSpan }: Piece,
+) =>
+  speedSpan
+    ? retimeZoomWindow(
+        window,
+        { start: 0, end: duration },
+        { start: 0, end: speedSpan.frames },
+      )
+    : window;
+
+/**
+ * A split piece's window after its ramps change from `before` to `after`, or undefined when the new
+ * ramps must fit the piece's own edges: one is on a cut edge, or would no longer meet a neighbour.
+ */
+export function rampZoomWindow(
+  window: ZoomWindow,
+  piece: Span,
+  before: { in: number; out: number },
+  after: { in: number; out: number },
+): ZoomWindow | undefined {
+  const zoom = windowSpan(window, piece);
+  const ownsIn = zoom.start === piece.start;
+  const ownsOut = zoom.end === piece.end;
+  if (
+    (!ownsIn && after.in !== before.in) ||
+    (!ownsOut && after.out !== before.out)
+  )
+    return undefined;
+  const ramps = {
+    in: ownsIn ? after.in : window.in,
+    out: ownsOut ? after.out : window.out,
+  };
+  return meetsNeighbours(zoom, piece, window) &&
+    meetsNeighbours(zoom, piece, ramps)
+    ? { ...window, ...ramps }
+    : undefined;
+}
 
 /** Whether two regions hold the same settings. */
 export const sameRegion = (a: Region | null, b: Region | null) =>
@@ -183,6 +378,10 @@ export const sameRegion = (a: Region | null, b: Region | null) =>
     a.box.height === b.box.height &&
     a.in === b.in &&
     a.out === b.out &&
+    a.zoomWindow?.offset === b.zoomWindow?.offset &&
+    a.zoomWindow?.duration === b.zoomWindow?.duration &&
+    a.zoomWindow?.in === b.zoomWindow?.in &&
+    a.zoomWindow?.out === b.zoomWindow?.out &&
     a.ease === b.ease &&
     a.blur === b.blur &&
     a.dim === b.dim &&

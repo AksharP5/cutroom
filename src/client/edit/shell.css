@@ -137,19 +137,22 @@
 .shell-head-end .edit-export {
   margin-right: 0;
 }
-.shell-head .edit-icon {
+.shell-head .edit-icon,
+.shell-bar :is(.edit-icon, .edit-tool) {
   width: var(--size-icon-button);
   height: var(--size-icon-button);
-  color: var(--glyph, var(--text-tertiary));
 }
-/* A switch that is on by default is a plain glyph; only a change from it would draw a box. */
+.shell-head .edit-icon svg,
+.shell-bar :is(.edit-icon, .edit-tool) svg {
+  width: var(--icon-xl);
+  height: var(--icon-xl);
+}
 .shell-head .edit-icon[aria-pressed="true"] {
   background: none;
-  color: var(--text-secondary);
 }
 @media (hover: hover) and (pointer: fine) {
-  .shell-head :is(.edit-icon, .shell-fit):hover,
-  .shell-bar :is(.edit-tool, .edit-icon):not([aria-pressed="true"]):hover {
+  .shell-head .shell-fit:hover,
+  .shell-bar .edit-tool:enabled:not([aria-pressed="true"]):hover {
     color: var(--text-primary);
   }
 }
@@ -333,18 +336,8 @@
   gap: 2px;
   padding-right: var(--space-2);
 }
-.shell-bar :is(.edit-icon, .edit-tool) {
-  width: var(--size-icon-button);
-  height: var(--size-icon-button);
-}
-.shell-bar-end > .edit-icon:not([aria-pressed="true"]) {
-  color: var(--glyph, var(--text-tertiary));
-}
 /* The tool you always hold is a bright glyph. A tool you switched to is paper, because it
    changes what a click does. */
-.shell-bar .edit-tool:not([aria-pressed="true"]) {
-  color: var(--glyph, var(--text-tertiary));
-}
 .shell-bar .edit-tool[data-mode="select"][aria-pressed="true"] {
   background: none;
   color: var(--text-primary);
@@ -384,10 +377,6 @@
   width: 30px;
   height: 30px;
   color: var(--text-primary);
-}
-.shell-transport .edit-icon svg {
-  width: 18px;
-  height: 18px;
 }
 /* Play says what it does by its glyph, so playing has no backing. */
 .shell-transport .edit-icon[aria-pressed="true"] {

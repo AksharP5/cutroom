@@ -1114,7 +1114,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe("Frames to move the clips; negative is earlier"),
     })
     .describe(
-      "Slide clips between their neighbours: they move as one block, keeping their source in and out, while the clip that ends where the block starts and the clip that starts where it ends trim to follow, with those neighbours' linked partners, so nothing else moves. A gap beside the block shrinks or grows instead of a neighbour. Refused when a neighbour or its partner would run out of source or below one frame, a clip would cover another, or a transition on a changed cut would no longer fit, saying how far it can go; and when a clip that is not named sits between named ones.",
+      "Slide clips between their neighbours: they move as one block, keeping their source in and out, while the clip that ends where the block starts and the clip that starts where it ends trim to follow, with those neighbours' linked partners, so nothing else moves. A gap beside the block shrinks or grows instead of a neighbour. Refused when a neighbour or its partner would run out of source or below one frame, a clip would cover or pass another, or a transition on a changed cut would no longer fit, saying how far it can go; and when a clip that is not named sits between named ones. To reorder without overwriting, use move with mode 'place'.",
     ),
   z
     .object({
@@ -1305,8 +1305,8 @@ export const CommandSchema = z.discriminatedUnion("type", [
       value: z
         .union([
           z.number(),
-          z.object({ x: z.number().optional(), y: z.number().optional() }),
-          CropSchema.partial(),
+          z.strictObject({ x: z.number(), y: z.number() }).partial(),
+          CropSchema.partial().strict(),
         ])
         .optional()
         .describe(

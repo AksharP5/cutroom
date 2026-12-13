@@ -1061,6 +1061,40 @@ for (const replacement of [false, true])
       );
   });
 
+test("Play after a Script cut whose reply is lost waits for the cut the server saved", async ({
+  page,
+  request,
+}) => {
+  const { play, cut, picture, url } = await scriptCut(request, page);
+  const original = await live(page);
+  const hold = Promise.withResolvers<void>();
+  await page.route("**/isolated-preview?*cutroom-timing=1*", (route) =>
+    route.abort(),
+  );
+  await page.route("**/isolated-preview?*", async (route) => {
+    if (!route.request().isNavigationRequest()) return route.fallback();
+    await hold.promise;
+    await route.continue();
+  });
+  await page.route(`**${url}/*/cuts`, async (route) => {
+    expect((await route.fetch()).ok()).toBe(true);
+    await route.abort("connectionreset");
+  });
+  await cut.click();
+  await expect(page.getByText("Failed to fetch")).toBeVisible();
+  await play.click();
+  await page.waitForTimeout(1200);
+  expect(await play.getAttribute("aria-pressed")).toBe("false");
+  hold.resolve();
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  expect(await live(page)).not.toBe(original);
+  for (const id of ["a1", "v1"])
+    await expect(picture.locator(`#${id}`)).toHaveAttribute(
+      "data-media-start",
+      /^0\.[4-6]/,
+    );
+});
+
 // The runtime seeks CSS animations on the composition clock, so moving a title leaves its
 // pseudo-element's animation where it was. One still listed reloads, because recreating the
 // title's animations cannot reach it; one that finished before the playhead is no longer
