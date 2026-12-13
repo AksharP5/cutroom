@@ -21,7 +21,8 @@ export type ScriptRevision = "saving" | number;
 export const scriptEdits = createStore<{
   projectId: string;
   composition: string;
-  saved: Promise<boolean>;
+  /** Null when no refusal came back: the edit may have saved before its reply was lost. */
+  saved: Promise<boolean | null>;
 } | null>(() => null);
 export const unobservedNoteHistory = new Map<string, string>();
 export const hasQueuedNoteChange = (projectId: string) =>
