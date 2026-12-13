@@ -363,14 +363,18 @@ test("after removing the adjustment, a hold cut still fits the exit to a shorten
     { type: "split", at: 30, clipIds: ["shot"] },
     { type: "remove", clipIds: ["adjustment"] },
   ]);
-  const trimmed = edit(cut.html, [
-    { type: "trim", clipId: "shot-2", edge: "end", to: 34 },
-  ]);
-  const short = edit(original.html, [
-    { type: "split", at: 30 },
-    { type: "trim", clipId: "shot-2", edge: "end", to: 34 },
-  ]);
-  expect(zoomScales(trimmed, 30, 34)).toEqual(zoomScales(short, 30, 34));
+  const plain = edit(original.html, [{ type: "split", at: 30 }]);
+  const roll = (html: string) =>
+    edit(html, [{ type: "roll", from: "shot", to: "shot-2", by: 22 }]);
+  expect(zoomScales(roll(cut.html), 51, 60)).toEqual(
+    zoomScales(roll(plain.html), 51, 60),
+  );
+  const trim = (html: string) =>
+    edit(html, [{ type: "trim", clipId: "shot-2", edge: "end", to: 34 }]);
+  const trimmed = trim(cut.html);
+  expect(zoomScales(trimmed, 30, 34)).toEqual(
+    zoomScales(trim(plain.html), 30, 34),
+  );
   const restored = edit(trimmed.html, [
     { type: "trim", clipId: "shot-2", edge: "end", to: 60 },
   ]);

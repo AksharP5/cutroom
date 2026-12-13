@@ -252,7 +252,8 @@ export function resizeZoomWindow(
   const length = moved.end - moved.start;
   // When the cut falls in the hold, the whole exit belongs to this piece.
   // A shorter tail can fit that ramp without changing its neighbour.
-  const cutInHold = window.offset > window.in && next.start === piece.start;
+  const cutInHold =
+    window.offset > window.in && piece.start <= zoom.end - window.out;
   const ramps = {
     in:
       ownsIn && !ownsOut ? Math.min(window.in, length - window.out) : window.in,
