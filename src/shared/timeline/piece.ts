@@ -753,8 +753,14 @@ export function pictureAt(
     if (ticks[middle]! <= bound) low = middle + 1;
     else high = middle;
   }
-  if (index.mkvStep && low > 0 && ticks[low] === Math.floor(bound) + 1) {
-    const start = mkvBoundary(index, low, index.mkvStep);
+  if (
+    (index.mkvStep || typeof time === "number") &&
+    low > 0 &&
+    ticks[low] === Math.floor(bound) + 1
+  ) {
+    const start = index.mkvStep
+      ? mkvBoundary(index, low, index.mkvStep)
+      : pictureStart(index, low);
     const threshold = subtract(start, micros(PICTURE_LEAD_US));
     const reached =
       typeof time === "number"
