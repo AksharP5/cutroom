@@ -59,21 +59,29 @@ const ticks = async (count: number) => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
-test("a read after this tab's own save starts at once and takes in a file event's waiting read", async () => {
-  const tab = editor();
-  try {
-    void refreshTimeline(tab.projectId, tab.signal, "index.html");
-    await ticks(5);
-    expect(tab.reads()).toBe(0);
-    void refreshTimeline(tab.projectId, tab.signal, "index.html", {
-      saveLanded: true,
-    });
-    await ticks(5);
-    expect(tab.reads()).toBe(1);
-  } finally {
-    tab.close();
-  }
-});
+test.each([
+  ["before any file event", false],
+  ["while a file event's read waits", true],
+])(
+  "a read after this tab's own save starts at once %s",
+  async (_, eventFirst) => {
+    const tab = editor();
+    try {
+      if (eventFirst) {
+        void refreshTimeline(tab.projectId, tab.signal, "index.html");
+        await ticks(5);
+        expect(tab.reads()).toBe(0);
+      }
+      void refreshTimeline(tab.projectId, tab.signal, "index.html", {
+        saveLanded: true,
+      });
+      await ticks(5);
+      expect(tab.reads()).toBe(1);
+    } finally {
+      tab.close();
+    }
+  },
+);
 
 test("file events alone still wait out the quiet period and share one read", async () => {
   const tab = editor();
