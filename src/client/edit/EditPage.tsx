@@ -28,6 +28,8 @@ import { gapStarts, selectedSpan } from "../timeline/selection";
 import { agentSpans } from "../timeline/math";
 import type { AgentSpan } from "../timeline/math";
 import { subscribeProjectEvents } from "../api";
+import { scriptEdits } from "./noteStore";
+import type { ScriptRevision } from "./noteStore";
 import {
   NO_COMPOSITION_ROOT,
   reportEditorError,
@@ -59,6 +61,7 @@ import {
   refreshTimeline,
   showKeyRefusal,
   stepHistory,
+  editsLanding,
   useTimeline,
 } from "./timeline";
 import { clearRefusalMarks } from "../timeline/refusals";
@@ -200,6 +203,7 @@ export function EditPage({
     path: string;
     version: string | null;
   }>({ revision: 0, path: "", version: null });
+  const [scriptRevision, setScriptRevision] = useState<ScriptRevision>(0);
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [fullscreen, setFullscreen] = useState(false);
   const historyUnavailable = useTimeline(
@@ -246,8 +250,52 @@ export function EditPage({
   useEffect(() => {
     const closing = new AbortController();
     transport.seek(0);
-    const unsubscribe = useTimeline.subscribe(({ view }) => {
-      if (view) transport.setTimeline(view.timeline);
+    let revision = 0;
+    let sourceRevision = 0;
+    let required = 0;
+    let latest: Promise<boolean | null> | null = null;
+    const refreshPreview = (path: string, version: string | null) => {
+      revision++;
+      if (path === useTimeline.getState().composition)
+        sourceRevision = revision;
+      setPreviewChange({ revision, path, version });
+    };
+    const unsubscribe = useTimeline.subscribe(
+      ({ view, composition }, previous) => {
+        if (composition !== previous.composition) {
+          latest = null;
+          required = 0;
+          transport.cancelStart();
+          setScriptRevision(0);
+        }
+        if (view) transport.setTimeline(view.timeline);
+      },
+    );
+    const stopScript = scriptEdits.subscribe((edit) => {
+      if (
+        edit?.projectId !== projectId ||
+        edit.composition !== useTimeline.getState().composition
+      )
+        return;
+      const before = revision;
+      latest = edit.saved;
+      setScriptRevision("saving");
+      void edit.saved.then(async (saved) => {
+        await editsLanding(projectId, edit.composition);
+        if (closing.signal.aborted || latest !== edit.saved) return;
+        // A Play pressed before an error does not start once the error shows.
+        if (!saved) transport.cancelStart();
+        // A save whose reply was lost may still have changed the file, so Play waits for it too.
+        if (saved !== false) {
+          if (sourceRevision <= before) refreshPreview(edit.composition, null);
+          required = revision;
+          await refreshTimeline(projectId, closing.signal, edit.composition);
+          if (closing.signal.aborted || latest !== edit.saved) return;
+        }
+        if (useWorkspace.getState().editorErrors.timeline)
+          transport.cancelStart();
+        setScriptRevision(required);
+      });
     });
     const fail = (error: unknown) => {
       if (!closing.signal.aborted) report(error);
@@ -311,11 +359,7 @@ export function EditPage({
           ) ??
             true)
         )
-          setPreviewChange((value) => ({
-            revision: value.revision + 1,
-            path: change.data.path,
-            version: change.data.version,
-          }));
+          refreshPreview(change.data.path, change.data.version);
       },
     );
     return () => {
@@ -323,6 +367,7 @@ export function EditPage({
       closeSource();
       reportEditorError("timeline", null);
       stopProject();
+      stopScript();
       stopPreview();
       stopAnimationFeedback();
       unsubscribe();
@@ -977,6 +1022,7 @@ export function EditPage({
             projectId={projectId}
             composition={composition}
             change={previewChange}
+            scriptRevision={scriptRevision}
             zoom={zoom}
             onZoom={setZoom}
             mode={mode}

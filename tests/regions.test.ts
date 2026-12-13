@@ -401,6 +401,58 @@ test("a hard zoom shows only on its own frames, at NTSC rates too", () => {
   }
 });
 
+test("a zoom whose ramp would end where the next zoom starts keeps its own ramp up to that frame", () => {
+  const zoom = (
+    at: number,
+    duration: number,
+    width: number,
+    ramp: { in: number; out: number },
+  ): CommandInput => ({
+    type: "insert",
+    track: width === 0.5 ? 1 : 2,
+    at,
+    clip: {
+      kind: "adjustment",
+      duration,
+      region: {
+        effect: "zoom",
+        box: { x: 0.2, y: 0.2, width, height: width },
+        ...ramp,
+      },
+    },
+  });
+  const scales = (commands: CommandInput[], frames: number[]) => {
+    const { html, timeline } = edit(page(video("a", 0, 6)), commands);
+    const plan = planPreviewPipeline(html, fps);
+    if ("reason" in plan) throw new Error(plan.reason);
+    return frames.map((frame) =>
+      Number(
+        (
+          frameLayersAt(timeline, plan, frame, true)?.pictures[0]?.zoom
+            ?.scale ?? 1
+        ).toFixed(4),
+      ),
+    );
+  };
+  const rampIn = zoom(0, 90, 0.5, { in: 20, out: 0 });
+  const before = Array.from({ length: 21 }, (_, frame) => frame);
+  const alone = scales([rampIn], before);
+  expect(alone.slice(19)).toEqual([expect.closeTo(1.99, 2), 2]);
+  expect(
+    scales([rampIn, zoom(20, 30, 0.25, { in: 0, out: 0 })], before),
+  ).toEqual([...alone.slice(0, 20), 4]);
+  expect(
+    scales([rampIn, zoom(20, 30, 0.25, { in: 10, out: 0 })], before),
+  ).toEqual([...alone.slice(0, 20), 1]);
+
+  const rampOut = zoom(0, 60, 0.5, { in: 0, out: 20 });
+  const ending = Array.from({ length: 21 }, (_, frame) => 40 + frame);
+  const out = scales([rampOut], ending);
+  expect(
+    scales([rampOut, zoom(60, 30, 0.25, { in: 0, out: 0 })], ending),
+  ).toEqual([...out.slice(0, 20), 4]);
+});
+
 test("a razor through a punch-in and its undo change only the zoom stylesheet, so the loaded preview updates in place", () => {
   // As the editor leaves a project after its first edits, with its track stylesheet.
   const opened = edit(

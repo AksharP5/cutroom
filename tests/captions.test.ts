@@ -66,6 +66,40 @@ const lines = (html: string) => {
   }));
 };
 
+test("captions placed after another clip use its exact end in the SRT", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    });
+    const path = join(project.path, "index.html");
+    await writeFile(
+      path,
+      (await readFile(path, "utf8"))
+        .replace('data-start="1"', 'data-start="title + 0.125"')
+        .replace(
+          "</main>",
+          '<div id="title" data-start="0" data-duration="2" data-track-index="2"></div></main>',
+        ),
+    );
+    const { text } = z
+      .object({ text: z.string() })
+      .parse(await json(`/captions/${transcript.id}/export?format=srt`));
+    expect(text).toStartWith(
+      "1\n00:00:02,125 --> 00:00:04,325\nMake room now.",
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("captions follow script cuts in the same undo step, and keep a corrected word", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
@@ -345,9 +379,20 @@ test("lines break at sentences and pauses, into the fewest even lines, at a clau
     "Thank you.",
   ]);
   // A vertical frame holds fewer characters a line; a long phrase splits into even lines.
-  expect(lines({ width: 1080, height: 1920 })).toEqual([
+  const narrow = [
     "And so my fellow",
     "Americans, ask not",
+    "what your country can do",
+    "for you, ask what you",
+    "can do for your country.",
+    "Thank you.",
+  ];
+  expect(lines({ width: 1080, height: 1920 })).toEqual(narrow);
+  // A square frame's caption box is as narrow as a vertical frame's.
+  expect(lines({ width: 1080, height: 1080 })).toEqual(narrow);
+  // Between square and 16:9, a line holds as much as the frame's width allows.
+  expect(lines({ width: 1620, height: 1080 })).toEqual([
+    "And so my fellow Americans, ask not",
     "what your country can do",
     "for you, ask what you",
     "can do for your country.",

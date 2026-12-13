@@ -638,7 +638,20 @@ export function soundSource(piece: Piece) {
  */
 export type PictureIndex =
   | { origin: ExactTime; rate: Fps; count: bigint }
-  | { tick: ExactTime; offset: ExactTime; ticks: ArrayLike<number> };
+  | {
+      tick: ExactTime;
+      offset: ExactTime;
+      ticks: ArrayLike<number>;
+      /** Millisecond ticks per nominal frame for a quantized MKV. */
+      mkvStep?: ExactTime;
+    };
+
+/**
+ * Whether a container's ticks-per-frame step forces round-to-nearest timestamp quantization:
+ * sub-frame resolution (at least two ticks per frame) with a non-integer tick interval.
+ */
+export const isQuantizedStep = (step: ExactTime) =>
+  step.d > 1n && step.n >= 2n * step.d;
 
 /** The start of picture `ordinal` of a variable-rate index. */
 export const pictureStart = (
@@ -649,6 +662,27 @@ export const pictureStart = (
     index.offset,
     fraction(BigInt(index.ticks[ordinal]!) * index.tick.n, index.tick.d),
   );
+
+function mkvBoundary(
+  index: Extract<PictureIndex, { ticks: unknown }>,
+  ordinal: number,
+  step: ExactTime,
+) {
+  const { ticks, tick } = index;
+  const start = pictureStart(index, ordinal);
+  const current = BigInt(ticks[ordinal]! - ticks[0]!) * step.d;
+  const slot = halfUp(current, step.n);
+  const late = current - slot * step.n;
+  if (late <= 0n || late >= step.d) return start;
+
+  const previous = BigInt(ticks[ordinal - 1]! - ticks[0]!) * step.d;
+  const prior = halfUp(previous, step.n);
+  if (prior >= slot || abs(previous - prior * step.n) >= step.d) return start;
+
+  // Never advance past a real gap or by more than the clock's half-tick rounding.
+  const correction = min(fraction(late, step.d), fraction(1n, 2n));
+  return subtract(start, multiply(tick, correction));
+}
 
 const PICTURE_LEAD_US = attrMicros(MEDIA_ELEMENT_LEAD_SECONDS);
 // The pinned extractor treats a stream starting 1 second away (within 1 µs) as hidden.
@@ -718,6 +752,16 @@ export function pictureAt(
     const middle = Math.floor((low + high) / 2);
     if (ticks[middle]! <= bound) low = middle + 1;
     else high = middle;
+  }
+  if (index.mkvStep && low > 0 && ticks[low] === Math.floor(bound) + 1) {
+    const start = mkvBoundary(index, low, index.mkvStep);
+    const threshold = subtract(start, micros(PICTURE_LEAD_US));
+    const reached =
+      typeof time === "number"
+        ? time >= secondsOf(threshold) ||
+          time + MEDIA_ELEMENT_LEAD_SECONDS >= secondsOf(start)
+        : difference(time, threshold) >= 0n;
+    if (reached) return BigInt(low);
   }
   return BigInt(Math.max(0, low - 1));
 }
