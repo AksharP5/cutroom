@@ -120,6 +120,49 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   60_000,
 );
 
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a whole export expects the frames of its authored length, not the timeline's rounded-up last frame",
+  async () => {
+    const f = await fixture();
+    try {
+      const p = await f.store.create({ name: "Drift", duration: 1 });
+      await Bun.$`ffmpeg -v error -f lavfi -i color=red:size=320x240:rate=30000/1001:d=1 -c:v libx264 ${join(p.path, "red.mp4")}`;
+      await writeFile(
+        join(p.path, "index.html"),
+        `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30000/1001" data-duration="1" data-no-timeline>
+          <video id="red" src="red.mp4" muted data-track-index="0" data-start="0" data-duration="1" style="position:absolute;inset:0;width:100%;height:100%"></video>
+        </main>`,
+      );
+      const { jobId } = result(
+        Started,
+        await f.client.callTool({
+          name: "export_start",
+          arguments: { projectId: p.id, fps: 25 },
+        }),
+      );
+      let job;
+      do {
+        await Bun.sleep(200);
+        job = result(
+          ExportJobSchema,
+          await f.client.callTool({
+            name: "export_status",
+            arguments: { jobId },
+          }),
+        );
+      } while (job.status === "rendering" || job.checks?.status === "checking");
+      expect(job.checks).toMatchObject({
+        status: "complete",
+        frames: 25,
+        expectedFrames: 25,
+      });
+    } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
+
 test.skipIf(!Bun.which("ffmpeg"))(
   "WAV exports keep all three stems on the marked sample grid, before Main",
   async () => {

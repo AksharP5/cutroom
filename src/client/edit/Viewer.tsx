@@ -586,6 +586,7 @@ export function Viewer({
           if (
             picture &&
             preview?.timingAllowed &&
+            !pipeline.current?.holding &&
             // A scene's own file can change with the root, as captions do with a ripple; the
             // page swaps the scene in place, or refuses and reloads.
             (/\.html?$/i.test(change.path) ||
@@ -1099,7 +1100,8 @@ export function Viewer({
           });
       }
       const { active, drawn, native } = usePipeline.getState();
-      if (active) preview.pipeline(true, drawn, native);
+      const holding = pipeline.current?.holding;
+      if (active && !holding) preview.pipeline(true, drawn, native);
       const resume = () => {
         settled.current?.();
         settled.current = null;
@@ -1176,6 +1178,7 @@ export function Viewer({
       preview.signal.throwIfAborted();
       if (gen !== latest.current) return;
       const prepare = (startedForPlay?: true) => {
+        if (holding) pipeline.current?.release();
         const { width, height, adjustment } = preview.state;
         transition({
           type: "prepared",
