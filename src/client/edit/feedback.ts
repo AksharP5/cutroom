@@ -1,6 +1,7 @@
 import type {
   Clip,
   Command,
+  CutMark,
   Timeline,
   TimelineView,
 } from "../../shared/timeline/schema";
@@ -116,14 +117,20 @@ export function removedNotice(removed: RemovedClips, timeline: Timeline) {
   return `Also removed ${count} clip${count === 1 ? "" : "s"} on ${tracks.join(", ")}.`;
 }
 
-function clipContent({ sourceRestrictions, ...clip }: Clip) {
+function clipContent(
+  { sourceRestrictions, ...clip }: Clip,
+  start = clip.start,
+) {
+  clip.start = start;
   return JSON.stringify(clip);
 }
 
 /** Compare confirmed projections, never the optimistic preview or the playback clock. */
 export function outsideChanges(
   before: TimelineView,
-  after: TimelineView,
+  after: TimelineView & {
+    humanCuts?: { clipIds: string[]; marks: CutMark[] }[];
+  },
   clipsOnly = false,
 ) {
   const known = new Set(before.clipEdits?.map((edit) => edit.id));
@@ -138,15 +145,40 @@ export function outsideChanges(
   );
   const next = new Map(after.timeline.clips.map((clip) => [clip.id, clip]));
   const changes = new Map<string, "moved" | "added" | "deleted" | "updated">();
+  const starts = new Map<string, number>();
+  // The ledger drops old rows. An Undo inside the retained history, however,
+  // means the new cuts alone cannot account for the difference.
+  const prior = before.reviewEntries ?? [];
+  const active = after.reviewEntries ?? [];
+  const offset = prior.length ? prior.indexOf(active[0]!) : 0;
+  if (
+    after.humanCuts &&
+    offset >= 0 &&
+    prior.slice(offset).every((id, i) => active[i] === id)
+  ) {
+    for (const { clipIds, marks } of after.humanCuts)
+      for (const id of clipIds) {
+        let start = starts.get(id) ?? previous.get(id)?.start;
+        if (start === undefined) continue;
+        for (const { frame, length } of marks)
+          if (length && start >= frame + length) start -= length;
+        starts.set(id, start);
+      }
+  }
   for (const [id, clip] of previous) {
     const to = next.get(id);
-    if (!to) changes.set(id, "deleted");
-    else if (clipContent(clip) !== clipContent(to))
+    if (!to) {
+      changes.set(id, "deleted");
+      continue;
+    }
+    const start =
+      clip.start !== to.start && !authors.has(id)
+        ? (starts.get(id) ?? clip.start)
+        : clip.start;
+    if (clipContent(clip, start) !== clipContent(to))
       changes.set(
         id,
-        to.start !== clip.start || to.track !== clip.track
-          ? "moved"
-          : "updated",
+        to.start !== start || to.track !== clip.track ? "moved" : "updated",
       );
   }
   for (const id of next.keys()) if (!previous.has(id)) changes.set(id, "added");

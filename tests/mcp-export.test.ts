@@ -10,6 +10,7 @@ import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import { newTrack } from "../src/shared/timeline/tracks";
 import { renderCaptions } from "../src/server/captions/captions";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { audioFrameSample } from "../src/server/hyperframes/audioClock";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { createMcpServer } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
@@ -263,6 +264,124 @@ test.skipIf(!Bun.which("ffmpeg"))(
     }
   },
   60_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a marked WAV mixes only around its range, and its mix and stems match the full export there",
+  async () => {
+    const f = await fixture();
+    try {
+      f.app.route("/api/cutroom", createTimelineRoutes(f.store, f.review));
+      const project = await f.store.create({ name: "Take", duration: 40 });
+      const take =
+        "aevalsrc=0.5*sin(2*PI*(200+20*t)*t)|0.3*sin(2*PI*523*t):s=48000:d=20";
+      await Bun.$`ffmpeg -v error -f lavfi -i ${take} -c:a pcm_s24le ${join(project.path, "take.wav")}`;
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="main" data-fps="30000/1001" data-duration="40">
+        <audio id="a" src="take.wav" data-track-index="0" data-start="0" data-duration="6"></audio>
+        <audio id="b" src="take.wav" data-track-index="0" data-start="9.5" data-duration="6" data-media-start="2.25"></audio>
+        <audio id="c" src="take.wav" data-track-index="0" data-start="22" data-duration="14" data-media-start="1.1"></audio>
+        <audio id="d" src="take.wav" data-track-index="1" data-start="30.2" data-duration="8" data-media-start="7.3"></audio>
+      </main>`,
+      );
+      const call = (name: string, args: Record<string, unknown>) =>
+        f.client.callTool({
+          name,
+          arguments: { projectId: project.id, ...args },
+        });
+      const { revision } = result(
+        z.object({ revision: z.string() }),
+        await call("timeline_read", {}),
+      );
+      result(
+        z.unknown(),
+        await call("timeline_edit", {
+          expectedRevision: revision,
+          commands: [
+            { type: "setTrack", index: 0, role: "dialogue" },
+            { type: "setTrack", index: 1, role: "dialogue" },
+            {
+              type: "setMaster",
+              volume: 0.8,
+              fx: [
+                { type: "compressor", params: { threshold: -20, ratio: 6 } },
+              ],
+            },
+          ],
+        }),
+      );
+      const units = join(
+        project.path,
+        ".cutroom",
+        "cache",
+        "loudness",
+        "units",
+      );
+      const unitSizes = async () =>
+        Promise.all(
+          (await readdir(units)).map(
+            async (name) => (await Bun.file(join(units, name)).stat()).size,
+          ),
+        );
+      const exportWav = async (
+        name: string,
+        range: "timeline" | { start: number; end: number },
+      ) => {
+        const directory = join(f.directory, name);
+        await mkdir(directory);
+        const { jobId } = result(
+          Started,
+          await call("export_start", {
+            directory,
+            format: "wav",
+            stems: true,
+            range,
+          }),
+        );
+        let job;
+        do {
+          await Bun.sleep(100);
+          job = result(ExportJobSchema, await call("export_status", { jobId }));
+        } while (job.status === "rendering");
+        expect(job.status, job.error ?? "").toBe("complete");
+        // The mix after Main, then the dialogue stem before it.
+        return Promise.all(
+          job
+            .files!.slice(0, 2)
+            .map(
+              async (file) =>
+                new Uint8Array(
+                  await Bun.$`ffmpeg -v error -i ${file} -f s24le -`
+                    .quiet()
+                    .arrayBuffer(),
+                ),
+            ),
+        );
+      };
+
+      // Late in the take, across the overlap of c and d.
+      const range = { start: 853, end: 943 };
+      const marked = await exportWav("marked", range);
+      const [window] = await unitSizes();
+      expect(await exportWav("again", range)).toEqual(marked);
+      expect(await unitSizes()).toEqual([window!]);
+
+      const full = await exportWav("full", "timeline");
+      const sizes = await unitSizes();
+      expect(sizes).toHaveLength(2);
+      expect(window!).toBeLessThan(Math.max(...sizes) / 2);
+      const fps = { num: 30000, den: 1001 };
+      const byte = (frame: number) => audioFrameSample(frame, fps) * 6;
+      for (const [n, pcm] of marked.entries()) {
+        expect(pcm.some((value) => value !== 0)).toBe(true);
+        expect(pcm).toEqual(full[n]!.slice(byte(range.start), byte(range.end)));
+      }
+    } finally {
+      await f.close();
+    }
+  },
+  120_000,
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(

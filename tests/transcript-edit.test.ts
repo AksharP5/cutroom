@@ -33,6 +33,7 @@ import {
 } from "../src/server/timeline/composition";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
+import { outsideChanges } from "../src/client/edit/feedback";
 
 const source = `<!doctype html><html><head><style>.clip{position:absolute;width:100%;height:100%;object-fit:cover}</style></head><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="14"><video id="footage" class="clip" src="footage.mp4" data-start="0" data-duration="10" data-track-index="0" data-media-start="2"></video><video id="following" class="clip" src="footage.mp4" data-start="10" data-duration="4" data-track-index="0" data-media-start="10"></video><div id="other-track" class="clip" data-start="8" data-duration="2" data-track-index="1">Overlay</div></main></body></html>`;
 const words = [
@@ -2435,6 +2436,62 @@ test("a Script cut keeps a ducked bed continuous and moves its volume points wit
       await service.dispose();
       await fixture.close();
     }
+  }
+});
+
+test("a Script cut reports only outside changes, even if track settings changed between reads", async () => {
+  const { service, fixture, project, index, commands } = await wordsProject(
+    "Ripple attribution",
+    '<div id="fixed" class="clip" data-start="20" data-duration="2" data-track-index="2">Fixed</div>' +
+      '<div id="title" class="clip" data-start="22" data-duration="2" data-track-index="3">Title</div>',
+  );
+  const base = `/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await fixture.request(`${base}/timeline`)).json(),
+    );
+  try {
+    const before = await read();
+    await commands([
+      { type: "setTrack", index: 2, autoSelect: false, syncLock: false },
+    ]);
+    const [transcript] = (await service.list(project)).transcripts;
+    const response = await fixture.request(
+      `${base}/transcripts/${transcript!.id}/cuts`,
+      "POST",
+      {
+        action: "cut",
+        wordIds: ["w5"],
+      },
+    );
+    expect(response.ok).toBe(true);
+    const cut = await read();
+    const details = await fixture.review.entryChanges(
+      project,
+      cut.composition,
+      new Set(cut.reviewEntries),
+      true,
+    );
+    expect(outsideChanges(before, { ...cut, ...details }).timelineChanged).toBe(
+      false,
+    );
+    const html = await readFile(index, "utf8");
+    await writeFile(
+      index,
+      html
+        .replace(">Title<", ">Credits<")
+        .replace('data-start="20"', 'data-start="19.1"'),
+    );
+    const change = outsideChanges(before, { ...(await read()), ...details });
+    expect(change.changes).toEqual(
+      new Map([
+        ["title", "updated"],
+        ["fixed", "moved"],
+      ]),
+    );
+  } finally {
+    await service.dispose();
+    await fixture.close();
   }
 });
 
