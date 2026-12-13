@@ -62,3 +62,27 @@ test("a prepared take can be saved without reloading the preview", () => {
     signature(audition(1, "two.mp4", "one.mp4", "opacity:0.4")),
   );
 });
+
+test("a fader under generated captions plays on; any other scene, or a fader in one, reloads", () => {
+  const page = (shared: string, level: string, scene: string) =>
+    `<html><head><meta name="hf-scene-parts" content='{"shared":"${shared}","scenes":{"s":"1"}}'></head><body><main data-composition-id="main"><hf-audio-group id="track" data-cutroom-track="1" data-volume="${level}"></hf-audio-group><audio id="voice" data-audio-group="track"></audio>${scene}</main></body></html>`;
+  const captions = (words: string, kind = ' data-track-kind="captions"') =>
+    `<div data-hf-scene="s" data-composition-file="compositions/captions.html" data-composition-id="captions"${kind}>${words}</div>`;
+  const before = trackGainPreview(page("a", "0.5", captions("Hello")));
+  const after = trackGainPreview(page("b", "0.25", captions("Hello")));
+  expect(after.signature).toBe(before.signature);
+  expect(after.compositions).toEqual(["index.html"]);
+  expect(trackGainPreview(page("a", "0.5", captions("Hi"))).signature).not.toBe(
+    before.signature,
+  );
+  for (const scene of [
+    captions("Hello", ""),
+    captions(
+      '<hf-audio-group id="scene-track" data-cutroom-track="1"></hf-audio-group>',
+    ),
+  ])
+    expect(trackGainPreview(page("a", "0.5", scene)).compositions).toEqual([
+      "index.html",
+      "compositions/captions.html",
+    ]);
+});
