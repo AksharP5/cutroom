@@ -85,6 +85,8 @@ interface SpanAudioStage {
   audios: AudioElement[];
   keepDeliverySource: true;
   onProgress?: AudioProgress;
+  /** Seconds of this mix whose loudness is measured; the whole mix when unset. */
+  loudnessWindow?: { start: number; end: number };
 }
 
 export interface SpanDelivery {
@@ -220,6 +222,14 @@ export interface RenderHost {
   ) => void | Promise<void>;
   /** AAC bitrate in FFmpeg's `-b:a` form; 192k when unset. */
   aacBitrate?: string;
+  /**
+   * Loudness the audio stage gains its mix to before the true-peak limiter, and where it reports
+   * what that took.
+   */
+  deliveryLoudness?: {
+    targetLufs: number;
+    applied: (gain: { gainDb: number; limitedDb: number }) => void;
+  };
   /** Duration to fit the audio stage to on the host's sample grid. */
   audioDuration?: (frames: number, fps: Fps) => number;
   /** Resolves a capture request within one root. Null tries the next root. */

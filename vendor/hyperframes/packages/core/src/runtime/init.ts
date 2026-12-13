@@ -3,7 +3,8 @@
 // leave proxy decisions to the preload pass, keep media its footage pipeline parked, and read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window. A paused seek and a metadata event visit only the clips
-// near the playhead. Its live mixer and media versions use the Web Audio graph.
+// near the playhead. Its live mixer and media versions use the Web Audio graph. A scene swap draws
+// the new scene at the shown time before its scripts run.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { setPreviewRasterScale } from "./previewRasterHints";
 import { createFarSceneSkip } from "./farScenes";
@@ -177,6 +178,7 @@ import {
   type SceneParts,
 } from "../sceneParts";
 import {
+  applyPositionEditToElement,
   applyPositionEdits,
   EDIT_ORIGINAL_TRANSLATE_ATTR,
   forgetPositionEdit,
@@ -4839,6 +4841,16 @@ export function initSandboxRuntimeModular(): void {
       if (host.querySelector(".caption-group")) captionHosts.push(host);
     }
     addNewFontFaces(next);
+    // Unlike boot, a swap is already on screen. Draw it before scripts wait on fonts,
+    // but let the next transport pass decide visibility again if a seek lands during that wait.
+    const shownTime = previewSeek?.time ?? state.currentTime;
+    const timed = swappedHosts.flatMap((host) => [
+      host,
+      ...host.querySelectorAll("[data-start], [data-hidden]"),
+    ]);
+    runAdapters("discover", shownTime);
+    syncTimedElementVisibility(shownTime, timed);
+    for (const el of timed) visibilityDecided.delete(el);
     // Run once every host is replaced, so no new script binds to a scene still to be swapped.
     refreshSvgSelectorAliases();
     const sceneScripts = swaps.flatMap(({ newParts }) =>
@@ -5249,7 +5261,8 @@ export function initSandboxRuntimeModular(): void {
       state.nativeMediaSyncDisabled ||
       isExportRenderDrivingFrames() ||
       window.__HF_EXPORT_RENDER_SEEK_CONFIG ||
-      (options?.keepPlaying && clock.isPlaying())
+      // A hold for data is still playing: a deferred seek would end it, and playback with it.
+      (options?.keepPlaying && (clock.isPlaying() || bufferingFor.length > 0))
     ) {
       previewSeek?.cancel();
       pausedFrames.clear();
@@ -5557,6 +5570,10 @@ export function initSandboxRuntimeModular(): void {
   // Cutroom's preview adds animated clips to the running document. A scene swap finds its new
   // scene's animations this way, but also rejoins playback, so call this only while paused.
   window.__hfDiscoverAdapters = () => runAdapters("discover", state.currentTime);
+  window.__hfApplyPositionEdit = (el) => {
+    forgetPositionEdit(el);
+    applyPositionEditToElement(el);
+  };
   runAdapters("discover");
   const publishRenderReadyAfterTimelineBinding = () => {
     bindRootTimelineIfAvailable();

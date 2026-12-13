@@ -435,6 +435,16 @@ export const LutImportSchema = z.object({
     ),
 });
 
+export const GradeMatchSchema = z.object({
+  composition: z.string().default("index.html"),
+  src: z.string().min(1).describe("Video or image source as clip.src has it"),
+  reference: z
+    .string()
+    .min(1)
+    .max(4096)
+    .describe("Project-relative path of the reference still"),
+});
+
 export const GradeLutSaveSchema = z.object({
   composition: z.string().default("index.html"),
   clipId: z.string().min(1),

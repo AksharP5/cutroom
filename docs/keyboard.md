@@ -2,7 +2,11 @@
 
 Shortcuts do not fire while you type in a field or work in a dialog or menu, except the [panel keys](#panels), which leave a field. Esc leaves the agent composer or an inline field for the timeline and keeps the composer's draft. Esc also returns to the Select tool. Clicking a transport or editing button, or an inspector checkbox, switch or colour, gives the keyboard back to the timeline, so Space, J, K, L and the arrows keep driving playback.
 
-Hover an icon button to see its name and shortcut. Ctrl+Alt+K, or the button in Settings, opens a sheet of every shortcut by area. Type to search names and keys, then press Enter or click to run one on the panel that had focus. Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and media keys keep their usual behavior.
+Tab to a tool call in chat or a section heading in the Inspector. Enter or Space expands or collapses it. After a mouse click on the same heading, Space still plays the timeline.
+
+Hover an icon button to see its name and shortcut. Press Ctrl+Alt+K or open **Keyboard shortcuts** in Settings to search by name or key. Up and Down skip actions you can't run, such as Ripple delete on Home. Press Enter or click an action to run it on the panel that had focus.
+
+Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and media keys keep their usual behavior.
 
 | Action                                       | Keys                                                                                                           | Action id                                              |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -111,6 +115,12 @@ Hover an icon button to see its name and shortcut. Ctrl+Alt+K, or the button in 
 | Turn clips on or off                         | `Alt+D`                                                                                                        | `editClipEnabled`                                      |
 | Show the clip's next version                 | `Ctrl+Alt+]`                                                                                                   | `cutroomNextVersion`                                   |
 | Show the clip's previous version             | `Ctrl+Alt+[`                                                                                                   | `cutroomPreviousVersion`                               |
+| Camera scene                                 | `1`                                                                                                            | `cutroomSceneCamera`                                   |
+| Screen scene                                 | `2`                                                                                                            | `cutroomSceneScreen`                                   |
+| Side by side scene                           | `5`                                                                                                            | `cutroomSceneSide`                                     |
+| Inset scene                                  | `6`                                                                                                            | `cutroomSceneInset`                                    |
+| Camera half scene                            | `7`                                                                                                            | `cutroomSceneHalf`                                     |
+| No scene                                     |                                                                                                                | `cutroomSceneNone`                                     |
 | Nudge or trim one frame left                 | `,`                                                                                                            | `editNudgeTrimStepNudgeReverse`                        |
 | Nudge or trim one frame right                | `.`                                                                                                            | `editNudgeTrimStepNudgeForward`                        |
 | Nudge or trim five frames left               | `Shift+,`                                                                                                      | `editNudgeTrimStepTrimMultiFrameLeft`                  |
@@ -147,6 +157,8 @@ Hover an icon button to see its name and shortcut. Ctrl+Alt+K, or the button in 
 L and J double the speed on each press, up to 8x. The other direction drops back to 1x, and Shift starts at 4x. Hold L or J and let go to return to the speed and direction from before the press. Hold K and tap L or J to step one frame with its sound, or hold K with L or J to play at half speed. K alone stops. Every speed plays sound, and reverse plays it backwards.
 
 Shift+S turns audio scrubbing on or off. It is on by default. While it is on, dragging the playhead plays the sound under it and the arrow keys play the frame they land on.
+
+Space on the last frame plays from the start, or from In with Loop on.
 
 `/` plays from two seconds before the selected clips, gap or cut to two seconds after them, or two seconds either side of the playhead when nothing is selected, then puts the playhead back. Press `/` again to restart the pass. With Loop on it repeats. Any other playback key or seek ends it.
 
@@ -204,6 +216,8 @@ Ctrl+Alt+L unlinks the selected clips when any is linked and links them otherwis
 
 Shift+R holds the whole video clip under the playhead on the current frame, keeping its position, length, fades and keyframes. Freeze frame in the clip menu inserts a two-second freeze instead. Alt+D turns the selected clips off or on. A clip that is off stays on the timeline, dimmed, and preview and export leave it out.
 
+1, 2, 5, 6 and 7 set the Camera, Screen, Side by side, Inset and Camera half scenes of a synced take, while 3 and 4 still play reverse and forward. With synced pieces selected they set each run of them; otherwise they set the scene from the playhead to the next scene change. They work during playback without stopping it. [How scenes work](editing.md).
+
 Alt+Shift+T adds a five-second lower-left title at the playhead on the first unlocked video track above the video destination that is free for those five seconds, or on a new top track when none is. The inspector opens on its Text field, so type the words and press Enter. One undo removes the title and any track it added.
 
 ## Copy and paste
@@ -220,13 +234,13 @@ With two or more clips selected, these keys add a transition at every cut betwee
 
 ## View and review
 
-Alt+Shift+S shows the viewer's safe zones and Shift+G its thirds grid. Shift+D shows every graded clip ungraded in the viewer until you press it again, and the Colour section reads Bypassed meanwhile. Exports keep the grade. G shows an RGB parade and vectorscope in the inspector, opening it if needed. Scopes need GPU playback.
+Alt+Shift+S shows the viewer's safe zones and Shift+G its thirds grid. Shift+D shows every graded clip ungraded in the viewer until you press it again, and the Colour section reads Bypassed meanwhile. Exports keep the grade. G shows an RGB parade and vectorscope in the inspector, opening it if needed. Use the scopes to compare a source before and after **Colour → All of → Match**. Scopes need GPU playback.
 
 While typing a note, Enter adds it and Shift+Enter starts a new line. Esc discards the draft. Ctrl+Z undoes typing first, then strokes, and Ctrl+Shift+Z brings them back.
 
 Ctrl+Z and Ctrl+Shift+Z step through your own edits, including Rename and Remove in Media, and skip imports and changes made outside Cutroom. In a text field they undo typing. When later work blocks an undo, the notice names the blocking edit and offers **Undo both** when that is safe, or **Skip** to leave your edit and move to the next older one.
 
-Shift+8 opens Export, set to the In to Out range when both are marked. Enter starts the export once it is ready. Closing the dialog keeps the job running, and the Export indicator opens it again.
+Shift+8 opens [Export](editing.md#export), set to the In to Out range when both are marked. Choose Chapters file or Captions file to save them beside the video. For sound alone, choose WAV and check Stems if you also want separate dialogue, music and effects files. Enter starts the export once it is ready. Closing the dialog keeps the job running, and the Export indicator opens it again.
 
 On home, the arrow keys, Home and End move between projects, Enter opens one, and F2 renames it in place. In the editor, Shift+1 opens the project list. Ctrl+N adds an empty timeline and opens it. A browser tab keeps Ctrl+N for a new window, so there use the + button in Compositions. The desktop app passes the key to Cutroom.
 
@@ -234,7 +248,7 @@ On home, the arrow keys, Home and End move between projects, Enter opens one, an
 
 The panel keys move the keyboard between panels from anywhere in the editor, even from a text field, which keeps its value or draft. Dialogs, menus and popovers keep the keyboard until they close. Ctrl+1 and Ctrl+7 show the unsupported shortcut notice.
 
-- Ctrl+2 focuses Media, on the file it last had or the first. Up, Down, Home and End move between files and Enter opens one in the source viewer.
+- Ctrl+2 returns to the last focused file in Media, or the first file. Up, Down, Home and End move between files. Enter opens the file in the source viewer. If Compositions is open, Ctrl+2 focuses that list instead. Use Up and Down to choose a composition and Enter to open it.
 - Ctrl+3 and Ctrl+5 focus the viewer, showing the loaded source or the timeline. With no file loaded, Ctrl+3 says so.
 - Ctrl+4 focuses the timeline and shows it in the viewer.
 - Ctrl+6 focuses the Library.
@@ -246,7 +260,9 @@ A line along the top edge marks the panel with the keyboard.
 
 Right-click a clip, an empty lane, a track header, a file in Media, the picture or a project on home to open its menu. The menu key and Shift+F10 open it from the keyboard for the selected clips or the focused header, file or project. Up and Down move between rows, Home and End jump, letters search, Enter or Space chooses, and Esc closes the menu. A click outside closes it without acting on what is under it. A row with a shortcut shows its key and does the same as the key. Unavailable rows stay in the menu, dimmed, and are skipped.
 
-A right-click on a clip selects it with its linked partners unless it is already selected, so the menu acts on the whole selection. A right-click on an empty lane clears the selection. On the picture, with Select, a right-click picks the clip under the pointer.
+A right-click on a clip selects it with its linked partners unless it is already selected, so the menu acts on the whole selection. A right-click on an empty lane clears the selection. On the picture, with Select, a right-click picks the clip under the pointer. With synced camera or screen pieces selected, the clip menu lists the scenes and No scene, with the selected pieces' scene checked.
+
+With dialogue clips selected, press Shift+F10 and choose **Even out levels** to reduce loudness differences in one undo step.
 
 A track header's menu holds Lock, Sync lock, Auto-select, and Enable on video or Mute, Solo and Arm on audio. An audio header adds Set gain..., Effects..., Reset gain and the track role. Every header's menu has the track density (Compact, Normal, Tall), Add title, Add adjustment layer, Add video track, Add audio track and Remove empty track.
 
@@ -283,6 +299,8 @@ Alt-click or Ctrl-click a clip's gain line to add a volume point, and again on a
 An audio track's header shows its gain in dB. Drag the number up or down, with Shift for fine steps. Double-click it, or press Enter or F2 on it, to type a level. Alt-click it, or choose Reset gain from the header's menu, to return to 0 dB. A compact header hides the number, so use Set gain... in its menu.
 
 In the [mixer](editing.md#mixer), Tab reaches every strip control. A focused fader moves 1 dB with Up and Down, 0.1 dB with Shift, and goes to 0 dB with Home. Shift+7 shows or hides the mixer.
+
+Press Enter on an effect to focus its first setting. Tab and Shift+Tab cycle through the rack. Esc closes the rack and returns focus to the effect. If a menu is open, Esc closes that first.
 
 On an audio track, the R button arms the microphone, and the microphone icon chooses the input. The armed header shows a level meter and a Record button. Record, or Ctrl+Alt+Shift+V, plays and records from the playhead. A take stops at the end of the timeline or after 30 minutes and goes on empty space on the armed track, or on a new audio track where it would overlap. One undo removes it.
 

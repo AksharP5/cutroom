@@ -25,6 +25,7 @@ export type TransportEvent =
 
 const stopped: TransportState = { kind: "stopped" };
 const START_WAIT_MS = 1000;
+type StartWait = () => Promise<void> | { required: Promise<boolean> } | null;
 type Hold = false | "saving" | "saved";
 const doubled: Record<Speed, Speed> = { 0.5: 1, 1: 2, 2: 4, 4: 8, 8: 8 };
 
@@ -146,7 +147,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   /** One pass of Play Around: plays `first` to `end`, then the playhead goes back to `back`. */
   let around: { first: number; end: number; back: number } | null = null;
   /** What Play from rest waits for, such as an edit the picture is still taking. */
-  let ready: (() => Promise<void> | null) | null = null;
+  let ready: StartWait | null = null;
   /** The start waiting on `ready`, until it runs or any other transport change replaces it. */
   let waiting = 0;
   let starts = 0;
@@ -308,19 +309,27 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         event.type === "toggle" && state.kind === "stopped" ? ready?.() : null;
       if (!wait) return run(next, settlingMarkedLoop);
       const start = (waiting = ++starts);
-      void Promise.race([
-        wait.catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, START_WAIT_MS)),
-      ]).then(() => {
-        if (waiting === start) run(next);
+      const result =
+        "required" in wait
+          ? wait.required
+          : Promise.race([
+              wait.catch(() => {}),
+              new Promise<void>((resolve) =>
+                setTimeout(resolve, START_WAIT_MS),
+              ),
+            ]);
+      void result.then((play) => {
+        if (waiting !== start) return;
+        waiting = 0;
+        if (play !== false) run(next);
       });
     },
-    /**
-     * Play from rest waits for `next`'s promise, up to a second: playing a document while an
-     * edit's update to it is still on its way would have to replace it mid-play.
-     */
-    waitToStart(next: (() => Promise<void> | null) | null) {
+    /** Ordinary refreshes get one second. A required edit must be playable or cancel the start. */
+    waitToStart(next: StartWait | null) {
       ready = next;
+    },
+    cancelStart() {
+      waiting = 0;
     },
     /** Calls `next` on every display frame of playback, once the playhead has moved. */
     observe(next: ((now: number) => void) | null) {

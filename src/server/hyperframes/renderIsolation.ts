@@ -325,6 +325,7 @@ export function registerRenderIsolation(
     scopedMedia?: boolean;
     holds?: Holds;
     quality: ExportQuality;
+    deliveryLoudness?: RenderHost["deliveryLoudness"];
   },
   adjustment = false,
   /** Ramp audio runs the server prepared, by `runId`. */
@@ -390,6 +391,9 @@ export function registerRenderIsolation(
         "X-Content-Type-Options": "nosniff",
       };
     },
+    ...(range?.deliveryLoudness && {
+      deliveryLoudness: range.deliveryLoudness,
+    }),
     ...(span && {
       span: {
         fps: span.fps,
@@ -512,6 +516,9 @@ export function registerRenderIsolation(
     }),
   } satisfies RenderHost &
     Required<
-      Omit<RenderHost, "span" | "beforeFrame" | "extractionCacheSource">
+      Omit<
+        RenderHost,
+        "span" | "beforeFrame" | "extractionCacheSource" | "deliveryLoudness"
+      >
     >);
 }

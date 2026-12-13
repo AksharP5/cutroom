@@ -485,6 +485,12 @@ export const keymap = {
     label: "Show the clip's previous version",
     keys: ["Ctrl+Alt+["],
   },
+  cutroomSceneCamera: { area: "Edit", label: "Camera scene", keys: ["1"] },
+  cutroomSceneScreen: { area: "Edit", label: "Screen scene", keys: ["2"] },
+  cutroomSceneSide: { area: "Edit", label: "Side by side scene", keys: ["5"] },
+  cutroomSceneInset: { area: "Edit", label: "Inset scene", keys: ["6"] },
+  cutroomSceneHalf: { area: "Edit", label: "Camera half scene", keys: ["7"] },
+  cutroomSceneNone: { area: "Edit", label: "No scene", keys: [] },
   editNudgeTrimStepNudgeReverse: {
     area: "Edit",
     label: "Nudge or trim one frame left",
@@ -874,9 +880,10 @@ export function actionFor(event: KeyboardEvent): Action | null {
   if (
     (event.code === "Space" || event.key === "Enter") &&
     event.target instanceof Element &&
-    event.target.closest(
-      "button:focus-visible, [role=button]:focus-visible, [role=checkbox]:focus-visible, [role=switch]:focus-visible, [role=menuitem]:focus-visible, [role=menuitemcheckbox]:focus-visible, [role=menuitemradio]:focus-visible, [role=dialog], [role=menu]",
-    )
+    ((event.target.matches("summary") && reachedByKeyboard(event.target)) ||
+      event.target.closest(
+        "button:focus-visible, [role=button]:focus-visible, [role=checkbox]:focus-visible, [role=switch]:focus-visible, [role=menuitem]:focus-visible, [role=menuitemcheckbox]:focus-visible, [role=menuitemradio]:focus-visible, [role=dialog], [role=menu]",
+      ))
   )
     return null;
   const combo = comboOf(event);

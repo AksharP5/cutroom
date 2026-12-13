@@ -2,12 +2,16 @@ import { useEffect } from "react";
 import { z } from "zod";
 import { create } from "zustand";
 import { compactLint, lintHeading, lintSummary } from "../shared/lint";
+import { PROJECT_DOCUMENT_PATH } from "../shared/project";
 import { useTimeline } from "./edit/timeline";
 import { subscribeProjectEvents } from "./api";
 
 type Lint = ReturnType<typeof compactLint>;
 
-const fileChangeSchema = z.object({ affectsPreview: z.boolean() });
+const fileChangeSchema = z.object({
+  affectsPreview: z.boolean(),
+  path: z.string(),
+});
 /** Timeline switches settle briefly; edits wait until editing pauses so lint stays off the edit path. */
 const OPEN_SETTLE_MS = 400;
 const EDIT_SETTLE_MS = 2_000;
@@ -71,7 +75,12 @@ function watch(projectId: string) {
       "file-change",
       (event) => {
         const change = fileChangeSchema.safeParse(JSON.parse(event.data));
-        if (!change.success || !change.data.affectsPreview) return;
+        if (!change.success) return;
+        if (
+          !change.data.affectsPreview &&
+          change.data.path !== PROJECT_DOCUMENT_PATH
+        )
+          return;
         clearTimeout(timer);
         timer = setTimeout(() => void check(), EDIT_SETTLE_MS);
       },

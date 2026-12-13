@@ -26,6 +26,7 @@ import {
   speedsAt,
   subtract,
 } from "./piece";
+import { shownRegion } from "./region";
 import type { Clip, Fps, KeyframeEase, SpeedPresetId } from "./schema";
 
 /**
@@ -282,6 +283,7 @@ export function speedProjection(
         mediaStart: mediaStart / 1e6,
         playbackRate,
         speedSpan: undefined,
+        region: shownRegion(clip),
         automation: withRateLane(
           clip.automation,
           typeof curve === "object"

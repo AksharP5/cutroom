@@ -133,6 +133,7 @@ function editable(entry: Entry) {
         (entry.category === "library" &&
           before === null &&
           !protectedPath(path, false)) ||
+        (before === null && /^luts\/match(?:-[a-z0-9-]+)?\.cube$/.test(path)) ||
         inFreezeAssets(path) ||
         /^assets\/fonts\/[^/]+\.(?:woff2?|[ot]tf)$/i.test(path),
     )

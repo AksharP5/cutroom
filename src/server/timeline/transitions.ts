@@ -110,6 +110,7 @@ export function isCrossfadeAutomation(
 ) {
   const generated = crossfadeAutomation(clip, fps);
   if (attribute === undefined || generated === null) return false;
+  if (attribute === generated) return true;
   try {
     return serializeAutomation(parseAutomation(attribute)) === generated;
   } catch {

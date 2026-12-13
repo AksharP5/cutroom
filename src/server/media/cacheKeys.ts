@@ -26,6 +26,7 @@ export const mediaArtifacts = {
   pcm: "audio.pcm",
   // M4A or WAV, as the probe's `soundCopy` says.
   sound: "sound",
+  copy: "copy.mp4",
 } satisfies Record<MediaKind, string>;
 
 /** Each kind's recipe; a new one keys new cache entries. */
@@ -41,6 +42,7 @@ const recipe = {
   ramp: "ramp-run-v3",
   pcm: "pcm-v2",
   sound: "sound-v1",
+  copy: "copy-v1",
 } satisfies Record<MediaKind, string>;
 
 /** A file's media identity: its real path and every time it changed, so a rewrite misses. */

@@ -1,7 +1,4 @@
-import {
-  AnimationFeedbackSchema,
-  TimelineViewSchema,
-} from "../../shared/timeline/schema";
+import { AnimationFeedbackSchema } from "../../shared/timeline/schema";
 
 /** The commands route sends its committed result first, then one diagnostic event, and closes. */
 export async function* animationEvents(response: Response) {
@@ -32,7 +29,7 @@ export async function* animationEvents(response: Response) {
         if (event === "result")
           yield {
             event: "result" as const,
-            result: TimelineViewSchema.parse(JSON.parse(data)),
+            result: JSON.parse(data) as unknown,
           };
         if (event === "animation-left-behind")
           yield {

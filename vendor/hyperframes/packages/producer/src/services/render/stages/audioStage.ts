@@ -35,6 +35,7 @@ import type { CompositionMetadata } from "../shared.js";
 import type { ProducerLogger } from "../../../logger.js";
 import { encoderFailureError } from "../encoderInterruption.js";
 import { limitDeliveryPeaks } from "../audioDeliveryLimit.js";
+import { deliverLoudness } from "../audioDeliveryLoudness.js";
 import { constrainAacTruePeak } from "../audioPadTrim.js";
 
 export interface AudioStageInput {
@@ -61,6 +62,8 @@ export interface AudioStageInput {
   log?: ProducerLogger;
   /** Leave the delivered PCM in `workDir` for the assemble stage; its owner removes the dir. */
   keepDeliverySource?: boolean;
+  /** Seconds of this mix whose loudness is measured; the whole mix when unset. */
+  loudnessWindow?: { start: number; end: number };
 }
 
 export interface AudioStageResult {
@@ -121,6 +124,16 @@ async function runAudioStageScoped(input: AudioStageInput): Promise<AudioStageRe
     if (result.hasAudio) {
       const guardStart = Date.now();
       input.onProgress?.("check", 0, 1);
+      const loudness = renderHost().deliveryLoudness;
+      if (loudness && existsSync(pcmSourcePath))
+        await deliverLoudness(loudness, {
+          audioPath: result.audioOutputPath,
+          sourcePath: pcmSourcePath,
+          targetDurationSeconds: duration,
+          window: input.loudnessWindow,
+          signal: input.abortSignal,
+          timeoutMs: input.ffmpegProcessTimeout,
+        });
       const guard = await guardDeliveryPeaks(
         input,
         result.audioOutputPath,
@@ -220,6 +233,8 @@ async function mixAudioForDelivery(
           urlByAbsentLocalPath,
           audioSidecarUrlByLocalPath,
           keepEncoderInputAt: pcmSourcePath,
+          // A loudness target changes the mix after this, so it encodes once, there.
+          skipEncode: Boolean(renderHost().deliveryLoudness),
           onProgress: input.onProgress,
         },
         compiledDir,

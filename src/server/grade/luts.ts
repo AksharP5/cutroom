@@ -89,26 +89,41 @@ function lutName(name: string) {
   return { title, stem };
 }
 
-/** Writes a checked LUT into the project's luts folder under a fresh name; returns its path. */
-export async function saveLut(
+export async function chooseLutPath(
   project: Pick<Project, "path">,
   name: string,
-  lut: CubeLut3D,
-): Promise<LutInfo> {
+  accept: (absolute: string) => Promise<boolean>,
+) {
   const { title, stem } = lutName(name);
   const directory = await projectWritePath(project, LUT_DIRECTORY, {
     allowMissing: true,
     sourceOnly: false,
   });
   await mkdir(directory, { recursive: true });
-  const content = writeCube(lut, title);
   for (let copy = 1; copy < 1000; copy++) {
     const path = `${LUT_DIRECTORY}/${stem}${copy === 1 ? "" : `-${copy}`}.cube`;
     const absolute = await projectWritePath(project, path, {
       allowMissing: true,
       sourceOnly: false,
     });
-    const created = await writeFile(absolute, content, { flag: "wx" }).then(
+    if (await accept(absolute)) return path;
+  }
+  throw new HttpError(
+    409,
+    `The project already has too many LUTs named ${title}.`,
+  );
+}
+
+/** Writes a checked LUT into the project's luts folder under a fresh name; returns its path. */
+export async function saveLut(
+  project: Pick<Project, "path">,
+  name: string,
+  lut: CubeLut3D,
+): Promise<LutInfo> {
+  const { title } = lutName(name);
+  const content = writeCube(lut, title);
+  const path = await chooseLutPath(project, name, (absolute) =>
+    writeFile(absolute, content, { flag: "wx" }).then(
       () => true,
       (error: unknown) => {
         if (
@@ -119,13 +134,9 @@ export async function saveLut(
           return false;
         throw error;
       },
-    );
-    if (created) return { path, title, size: lut.size };
-  }
-  throw new HttpError(
-    409,
-    `The project already has too many LUTs named ${title}.`,
+    ),
   );
+  return { path, title, size: lut.size };
 }
 
 /** A LUT from a file on this computer, which only an owner-approved call may read. */

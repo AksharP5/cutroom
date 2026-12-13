@@ -44,8 +44,9 @@ import type { MixScope } from "../edit/preview";
 import { editTimeline, useTimeline } from "../edit/timeline";
 import { transport } from "../edit/transport";
 import { openFile } from "../edit/code/code";
+import { focusByKeyboard } from "../keymap";
 import { showToast, useWorkspace } from "../workspace";
-import { meterPainter } from "./meters";
+import { meterHeight, meterPainter } from "./meters";
 import type { Row } from "./math";
 import "./mixer.css";
 
@@ -174,6 +175,7 @@ export function Mixer({
   const [rack, setRack] = useState<{
     key: string;
     open?: string;
+    keyboard?: boolean;
   } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const closeRack = useCallback(() => setRack(null), []);
@@ -415,7 +417,9 @@ export function Mixer({
       scope={scope}
       renaming={model.bus !== undefined && renaming === model.bus.id}
       onRenaming={(active) => setRenaming(active ? model.bus!.id : null)}
-      onRack={(open) => setRack({ key: model.key, open })}
+      onRack={(event, open) =>
+        setRack({ key: model.key, open, keyboard: event.detail === 0 })
+      }
       onClose={model.kind === "main" ? onClose : undefined}
       rootRef={root}
     />
@@ -469,6 +473,7 @@ export function Mixer({
           name={open.name}
           fx={open.fx}
           open={rack.open}
+          keyboard={rack.keyboard}
           disabled={!!open.locked}
           onChange={open.onFx}
           onClose={closeRack}
@@ -503,7 +508,7 @@ function Strip({
   scope: MixScope;
   renaming: boolean;
   onRenaming(active: boolean): void;
-  onRack(open?: string): void;
+  onRack(event: MouseEvent, open?: string): void;
   onClose?(): void;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -569,40 +574,6 @@ function Strip({
           )}
         </div>
       )}
-      <div className="mixer-fx">
-        {shown.map((node) => (
-          <button
-            key={node.id}
-            type="button"
-            title={fxName(node)}
-            data-bypassed={node.enabled ? undefined : ""}
-            disabled={!!model.locked}
-            onClick={() => onRack(node.id)}
-          >
-            {fxName(node)}
-          </button>
-        ))}
-        {more > 0 && (
-          <button
-            type="button"
-            className="quiet"
-            disabled={!!model.locked}
-            onClick={() => onRack()}
-          >
-            +{more} more
-          </button>
-        )}
-        {!model.fx.length && !model.locked && (
-          <button
-            type="button"
-            className="quiet mixer-add"
-            onClick={() => onRack("add")}
-          >
-            Add effect
-          </button>
-        )}
-      </div>
-      <div className="mixer-members">{model.members}</div>
       <div className="mixer-switches">
         {model.onMute && (
           <button
@@ -631,6 +602,40 @@ function Strip({
           </button>
         )}
       </div>
+      <div className="mixer-fx">
+        {shown.map((node) => (
+          <button
+            key={node.id}
+            type="button"
+            title={fxName(node)}
+            data-bypassed={node.enabled ? undefined : ""}
+            disabled={!!model.locked}
+            onClick={(event) => onRack(event, node.id)}
+          >
+            {fxName(node)}
+          </button>
+        ))}
+        {more > 0 && (
+          <button
+            type="button"
+            className="quiet"
+            disabled={!!model.locked}
+            onClick={(event) => onRack(event)}
+          >
+            +{more} more
+          </button>
+        )}
+        {!model.fx.length && !model.locked && (
+          <button
+            type="button"
+            className="quiet mixer-add"
+            onClick={(event) => onRack(event, "add")}
+          >
+            Add effect
+          </button>
+        )}
+      </div>
+      <div className="mixer-members">{model.members}</div>
       <Fader model={model} scope={scope} />
       {model.kind === "main" && <MainLoudness scope={scope} />}
     </div>
@@ -799,7 +804,7 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
     // The editor shows an edit it takes at once; one it refused leaves the saved gain. A refusal
     // from the server later changes the props, which sends the saved gain again.
     requestAnimationFrame(() => {
-      if (shownVolume.current !== next) reset();
+      if (shownVolume.current === volume) reset();
     });
   };
 
@@ -965,6 +970,15 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
           ))}
         </div>
       </div>
+      <button
+        type="button"
+        className="mixer-peak"
+        data-tip="Clear peak"
+        data-silent=""
+      >
+        <span className="sr-only">Clear {model.code ?? model.name} peak </span>
+        <span>-inf</span>
+      </button>
       <div
         className="mixer-value"
         data-unity={volume === 1 ? "" : undefined}
@@ -1064,7 +1078,23 @@ function useMeters(
       const painter = meterPainter(channels, { draw: "slide" });
       const bar = channels[0]?.lit.parentElement;
       if (bar) byBar.set(bar, painter);
-      return { key: strip.dataset.strip!, painter };
+      const button = strip.querySelector<HTMLButtonElement>(".mixer-peak")!;
+      const value = button.lastElementChild!;
+      const showPeak = () => {
+        const highest = painter.highest();
+        const text = meterHeight(highest) > 0 ? valueText(highest) : "-inf";
+        if (value.textContent !== text) {
+          value.textContent = text;
+          button.toggleAttribute("data-silent", text === "-inf");
+        }
+        if (button.hasAttribute("data-clipped") !== highest >= 1)
+          button.toggleAttribute("data-clipped");
+      };
+      button.onclick = () => {
+        painter.clearHighest();
+        showPeak();
+      };
+      return { key: strip.dataset.strip!, painter, button, showPeak };
     });
     const resized = new ResizeObserver((entries) => {
       for (const entry of entries) byBar.get(entry.target)?.measure();
@@ -1072,16 +1102,20 @@ function useMeters(
     for (const bar of byBar.keys()) resized.observe(bar);
     const unsubscribe = audioLevels.subscribe((level) => {
       const now = performance.now();
-      for (const { key, painter } of meters) {
+      for (const { key, painter, showPeak } of meters) {
         const sample =
           key === "main" ? level : (level.strips?.[key] ?? { l: 0, r: 0 });
         painter.paint([sample.l, sample.r], level.playing, now);
+        showPeak();
       }
     });
     return () => {
       unsubscribe();
       resized.disconnect();
-      for (const { painter } of meters) painter.dispose();
+      for (const { painter, button } of meters) {
+        painter.dispose();
+        button.onclick = null;
+      }
     };
   }, [root, keys]);
 }
@@ -1092,6 +1126,7 @@ function Rack({
   name,
   fx,
   open,
+  keyboard,
   disabled,
   onChange,
   onClose,
@@ -1100,6 +1135,7 @@ function Rack({
   name: string;
   fx: readonly FxNode[];
   open?: string;
+  keyboard?: boolean;
   disabled: boolean;
   onChange(label: string, fx: FxInput[]): void;
   onClose(): void;
@@ -1110,11 +1146,18 @@ function Rack({
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element || !anchor) return;
+    const opener = anchor.querySelector<HTMLElement>(":focus");
     element.showPopover();
     const box = anchor.getBoundingClientRect();
     const mixer = anchor.closest(".mixer")?.getBoundingClientRect() ?? box;
     element.style.left = `${Math.max(0, box.left - element.offsetWidth)}px`;
     element.style.top = `${mixer.top}px`;
+    const controls = "button:enabled:not([tabindex='-1']), input:enabled";
+    if (keyboard && open !== "add")
+      focusByKeyboard(
+        element.querySelector<HTMLElement>(".inspector-field :enabled") ??
+          element.querySelector<HTMLElement>(controls),
+      );
     // A manual popover, so choosing from the rack's own menus, which float outside it, keeps it
     // open. A press anywhere else or Esc closes it.
     const menu = ".select-menu, .context-menu";
@@ -1127,11 +1170,31 @@ function Rack({
         close.current();
     };
     const key = (event: globalThis.KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        !document.querySelector(`:is(${menu}):popover-open`)
-      )
+      if (event.key !== "Escape" && event.key !== "Tab") return;
+      if (document.querySelector(`:is(${menu}):popover-open`)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
         close.current();
+        focusByKeyboard(
+          opener?.isConnected
+            ? opener
+            : anchor.querySelector<HTMLElement>(".mixer-fx button"),
+        );
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const active = document.activeElement;
+      const items = element.querySelectorAll<HTMLElement>(controls);
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (
+        active !== opener &&
+        active !== document.body &&
+        active !== (event.shiftKey ? first : last)
+      )
+        return;
+      event.preventDefault();
+      focusByKeyboard(event.shiftKey ? last : first);
     };
     document.addEventListener("pointerdown", press, true);
     document.addEventListener("keydown", key);
@@ -1139,7 +1202,7 @@ function Rack({
       document.removeEventListener("pointerdown", press, true);
       document.removeEventListener("keydown", key);
     };
-  }, [anchor]);
+  }, [anchor, keyboard, open]);
   return (
     <div
       ref={panel}

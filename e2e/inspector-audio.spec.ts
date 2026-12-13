@@ -424,6 +424,7 @@ test("linked Changes has one row per history entry and keeps review and session 
   const summary = history.locator("> summary");
   const rows = history.getByRole("listitem");
   await expect(inspector.locator("summary")).toHaveText([
+    "Source · Interview.mp4",
     "Transform",
     "Composite",
     "Colour",

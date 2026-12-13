@@ -1,6 +1,8 @@
 import { useSpeedShown } from "../timeline/ClipSpeed";
 import { hasRamp } from "../../shared/timeline/speed";
-import { resettable } from "./keys";
+import { resettable, selectedScenes } from "./keys";
+import type { Scene } from "../../shared/timeline/scene";
+import type { Action } from "../keymap";
 import { clipEnd } from "../../shared/timeline/apply";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import type { MenuItem } from "../components/menu";
@@ -14,6 +16,15 @@ import { isTitle } from "../../shared/timeline/title";
 import { takesGrade } from "../../shared/timeline/grade";
 import { canRemoveBackground } from "../../shared/timeline/background";
 import { canBecomeLook } from "../../shared/timeline/look";
+
+const sceneRows: [Action, Scene | null][] = [
+  ["cutroomSceneCamera", "camera"],
+  ["cutroomSceneScreen", "screen"],
+  ["cutroomSceneSide", "side"],
+  ["cutroomSceneInset", "inset"],
+  ["cutroomSceneHalf", "half"],
+  ["cutroomSceneNone", null],
+];
 
 /**
  * The clip menu, shared by the timeline, the picture and the menu key. Its edits are keymap
@@ -67,8 +78,8 @@ export function clipMenuItems({
   onDuck(bed: Clip, voices: Clip[]): void;
   /** Cuts the clip in the bands the same voices speak in. */
   onCarve(bed: Clip, voices: Clip[]): void;
-  /** Sets each clip's gain so it measures -16 LUFS. */
-  onNormalize(clips: Clip[]): void;
+  /** Sets clip gains to even out levels or reach -16 LUFS. */
+  onNormalize(clips: Clip[], mode?: "even"): void;
   /** Lines up the clips' files by their sound and links them. */
   onSync(clips: Clip[]): void;
   onFreeze(clip: Clip, frame: number): void;
@@ -102,6 +113,7 @@ export function clipMenuItems({
   const matteable = clips.filter(canRemoveBackground);
   const removing = matteable.some((clip) => !clip.background);
   const versioned = clicked ?? (clips.length === 1 ? clips[0] : undefined);
+  const { scenes } = selectedScenes(timeline, clips);
   const versionClip = versioned && versionOwner(timeline.clips, versioned);
   const bed = sound.find((clip) => clip.id === clicked?.id) ?? sound[0];
   const voices = sound.filter((clip) => clip !== bed);
@@ -180,6 +192,16 @@ export function clipMenuItems({
     new Set(clips.flatMap((clip) => clip.src ?? [])).size > 1
       ? [{ label: "Sync by sound", run: () => onSync(clips) }]
       : []),
+    ...(scenes.size
+      ? [
+          "separator" as const,
+          ...sceneRows.map(([action, scene]) => ({
+            action,
+            radio: true,
+            checked: scenes.size === 1 && scenes.has(scene),
+          })),
+        ]
+      : []),
     "separator",
     { action: "editSelectClipsSelectTrackAfter" },
     "separator",
@@ -236,6 +258,10 @@ export function clipMenuItems({
               ? "Carve under the selected voice"
               : "Carve under voice",
             run: () => onCarve(bed, voices),
+          },
+          {
+            label: "Even out levels",
+            run: () => onNormalize(sound, "even"),
           },
           {
             label: "Normalize loudness to -16 LUFS",

@@ -3,7 +3,9 @@ import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
 import { editLabel } from "../src/shared/timeline/labels";
 import {
+  CommandBatchSchema,
   CommandSchema,
+  MAX_BATCH_COMMANDS,
   emptyTimelineSettings,
 } from "../src/shared/timeline/schema";
 import type { CommandInput, Transition } from "../src/shared/timeline/schema";
@@ -303,8 +305,8 @@ test("a selected sound run crossfades each cut for 2 frames, skips a continuing 
     {
       type: "setTransitions",
       cuts: [{ from: "sb", to: "sc", transition: cross }],
+      fades: [{ clipId: "sa", fadeIn: 3 }],
     },
-    { type: "setClip", clipId: "sa", fadeIn: 3 },
   ]);
   const changed = clips(edit(original, result.commands));
   expect(changed.sa).toMatchObject({
@@ -339,13 +341,46 @@ test("batch fades give an open end only the frames its crossfade leaves, so the 
     "audio",
   );
   expect(result.commands).toEqual([
-    { type: "setClip", clipId: "x", fadeIn: 3 },
-    { type: "setClip", clipId: "y", fadeOut: 2 },
+    {
+      type: "setTransitions",
+      cuts: [],
+      fades: [
+        { clipId: "x", fadeIn: 3 },
+        { clipId: "y", fadeOut: 2 },
+      ],
+    },
   ]);
   expect(clips(edit(crossed, result.commands)).y).toMatchObject({
     transitionIn: cross,
     fadeOut: 2,
   });
+});
+
+test("batch fades on more sound clips than one edit's command limit land as one edit", () => {
+  const count = MAX_BATCH_COMMANDS + 1;
+  const original = page(
+    Array.from(
+      { length: count },
+      (_, index) =>
+        `<audio id="s${index}" src="talk.mp4" data-start="${index}" data-duration="0.5" data-media-start="0" data-track-index="0"></audio>`,
+    ).join("\n"),
+  );
+  const result = addTransition(
+    parse(original).timeline,
+    {
+      frame: 0,
+      selection: new Set(Array.from({ length: count }, (_, i) => `s${i}`)),
+    },
+    "audio",
+  );
+  const batch = CommandBatchSchema.parse({
+    commands: result.commands,
+    expectedRevision: "r",
+  });
+  const faded = Object.values(clips(edit(original, batch.commands)));
+  expect(faded).toHaveLength(count);
+  for (const clip of faded)
+    expect(clip).toMatchObject({ fadeIn: 3, fadeOut: 3 });
 });
 
 test("a clip's own volume points play on the frames they are drawn at when a transition starts its element early", () => {

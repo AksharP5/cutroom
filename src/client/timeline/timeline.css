@@ -171,7 +171,7 @@
   left: calc(var(--f) / var(--span) * 100%);
   width: calc(var(--step) / var(--span) * 100%);
   height: var(--size-tick-major);
-  border-left: var(--stroke-hair) solid var(--line-strong);
+  border-left: var(--stroke-hair) solid var(--glyph);
 }
 .tl-tick i {
   position: absolute;
@@ -179,7 +179,7 @@
   left: calc(var(--n) * 100%);
   width: var(--stroke-hair);
   height: var(--size-tick-minor);
-  background: var(--line);
+  background: var(--glyph-faint);
 }
 .tl-tick-label {
   position: absolute;
@@ -518,7 +518,7 @@
 .tl-head-name {
   width: 100%;
   min-width: 0;
-  padding: 0;
+  padding: 0 0 0 var(--space-1);
   border: 0;
   border-radius: inherit;
   background: transparent;

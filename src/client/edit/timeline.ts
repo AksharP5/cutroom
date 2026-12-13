@@ -1272,6 +1272,7 @@ async function read(
   answers.set(view.composition, view);
   select?.(view);
   if (!isOpen(projectId, view.composition)) return view;
+  let notice: Promise<void> | undefined;
   if (
     confirmed?.view.composition === view.composition &&
     confirmed.view.revision !== view.revision &&
@@ -1282,8 +1283,7 @@ async function read(
     const replayOnly =
       head >= 0 && newer.length && newer.every(({ undoes }) => undoes);
     if (!replayOnly)
-      await noticeOutside(projectId, confirmed.view, view, { signal });
-    if (signal?.aborted || !isOpen(projectId, composition)) return view;
+      notice = noticeOutside(projectId, confirmed.view, view, { signal });
   }
   const unchangedView =
     confirmed?.projectId === projectId &&
@@ -1294,6 +1294,8 @@ async function read(
     JSON.stringify(confirmed.view) === JSON.stringify(view);
   confirmed = { projectId, view: unchangedView ? confirmed!.view : view };
   settle(projectId, confirmed.view, history);
+  // Keep notices in edit order without holding the saved picture for the author's name.
+  if (notice) await notice;
   return view;
 }
 
@@ -1390,49 +1392,58 @@ let dueRead: (() => Promise<void>) | null = null;
 let refresh: {
   signal: AbortSignal;
   prioritize: () => void;
+  endQuiet: () => void;
   done: Promise<void>;
 } | null = null;
 
-/** Read after queued saves. Outside changes still show during an unsaved hold. */
+/**
+ * Read after queued saves. Outside changes still show during an unsaved hold. Once this tab's own
+ * save has landed there is nothing left to gather, so the read skips the quiet period, even one
+ * a file event already started.
+ */
 export function refreshTimeline(
   projectId: string,
   signal: AbortSignal,
   changed?: string,
+  { saveLanded = false } = {},
 ) {
   const affectsTimeline =
     changed === useTimeline.getState().composition ||
     changed === ROOT_COMPOSITION;
   if (refresh?.signal === signal) {
     if (affectsTimeline) refresh.prioritize();
+    if (saveLanded) refresh.endQuiet();
     return refresh.done;
   }
   const priority = Promise.withResolvers<void>();
   if (affectsTimeline) priority.resolve();
+  const quiet = Promise.withResolvers<void>();
+  if (saveLanded) quiet.resolve();
+  else setTimeout(quiet.resolve, REFRESH_QUIET_MS);
   const next = {
     signal,
     prioritize: priority.resolve,
-    done: new Promise((resolve) => setTimeout(resolve, REFRESH_QUIET_MS)).then(
-      async () => {
-        // History steps join the timeline queue one at a time. Let the presses already
-        // waiting share this read, unless a change to the timeline source needs to be compared
-        // before a later replay response takes it as part of its baseline.
-        const steps = pendingHistory.get(projectId);
-        if (steps && steps.size > 1)
-          await Promise.race([Promise.allSettled(steps), priority.promise]);
-        let reading: Promise<void> | undefined;
-        const read = () =>
-          (reading ??= (async () => {
-            if (refresh === next) refresh = null;
-            await refreshOpenTimeline(projectId, signal);
-          })());
-        const earlier = dueRead;
-        dueRead = async () => {
-          await earlier?.();
-          await read();
-        };
-        await serialize(read);
-      },
-    ),
+    endQuiet: quiet.resolve,
+    done: quiet.promise.then(async () => {
+      // History steps join the timeline queue one at a time. Let the presses already
+      // waiting share this read, unless a change to the timeline source needs to be compared
+      // before a later replay response takes it as part of its baseline.
+      const steps = pendingHistory.get(projectId);
+      if (steps && steps.size > 1)
+        await Promise.race([Promise.allSettled(steps), priority.promise]);
+      let reading: Promise<void> | undefined;
+      const read = () =>
+        (reading ??= (async () => {
+          if (refresh === next) refresh = null;
+          await refreshOpenTimeline(projectId, signal);
+        })());
+      const earlier = dueRead;
+      dueRead = async () => {
+        await earlier?.();
+        await read();
+      };
+      await serialize(read);
+    }),
   };
   refresh = next;
   return next.done;
@@ -1804,7 +1815,10 @@ export async function editTimeline(
                   command.type === "swap"
                 ? [command.from, command.to]
                 : command.type === "setTransitions"
-                  ? command.cuts.flatMap(({ from, to }) => [from, to])
+                  ? [
+                      ...command.cuts.flatMap(({ from, to }) => [from, to]),
+                      ...(command.fades ?? []).map(({ clipId }) => clipId),
+                    ]
                   : [],
         ),
       ),

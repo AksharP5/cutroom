@@ -26,10 +26,16 @@ import type {
   Timeline,
   TimelineSettings,
 } from "../../shared/timeline/schema";
+import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import { secondsOf } from "../../shared/timeline/piece";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { projectWritePath } from "../projects/path";
-import { compositionSize, patchComposition } from "../timeline/composition";
+import {
+  compositionSize,
+  compositionWindows,
+  patchComposition,
+} from "../timeline/composition";
 import type { ParsedComposition } from "../timeline/composition";
 import { transcriptView } from "../transcript/cuts";
 import type { PlayedTranscript } from "../transcript/cuts";
@@ -92,31 +98,31 @@ export async function placedCaptions(
   source: string | ParsedComposition,
   strict = false,
 ): Promise<PlacedCaptions[]> {
-  // A caller that has parsed the composition already passes the parse.
-  const hosts =
+  if (typeof source === "string" && !/data-track-kind/i.test(source)) return [];
+  const parsed =
     typeof source === "string"
-      ? [
-          ...parseSourceDocument(source).document.querySelectorAll(
-            `[data-track-kind="${CAPTIONS_TRACK_KIND}"][data-composition-src]`,
-          ),
-        ].map((host) => (name: string) => host.getAttribute(name))
-      : [...source.elements.values()]
-          .filter(
-            ({ attrs }) =>
-              attrs["data-track-kind"] === CAPTIONS_TRACK_KIND &&
-              attrs["data-composition-src"] !== undefined,
+      ? (
+          await readTimeline(
+            project,
+            sourceFile,
+            source,
+            emptyTimelineSettings(),
           )
-          .map(
-            ({ attrs }) =>
-              (name: string) =>
-                attrs[name] ?? null,
-          );
+        ).parsed
+      : source;
+  let windows: ReturnType<typeof compositionWindows> | undefined;
+  const files = new Map<string, Awaited<ReturnType<typeof readSource>>>();
   const placed: PlacedCaptions[] = [];
-  for (const attribute of hosts) {
-    const id = attribute("id");
-    const file = localMediaPath(sourceFile, attribute("data-composition-src")!);
-    if (!file || file.startsWith("../") || !id) continue;
-    const written = await readSource(project, file).catch(() => null);
+  for (const host of parsed.elements.values()) {
+    const { attrs } = host;
+    const id = attrs.id;
+    const src = attrs["data-composition-src"];
+    if (attrs["data-track-kind"] !== CAPTIONS_TRACK_KIND || !src || !id)
+      continue;
+    const file = localMediaPath(sourceFile, src);
+    if (!file || file.startsWith("../")) continue;
+    const written =
+      files.get(file) ?? (await readSource(project, file).catch(() => null));
     let read: ReturnType<typeof readCaptions> = null;
     try {
       read = written && readCaptionsAt(written.version, written.content);
@@ -129,15 +135,28 @@ export async function placedCaptions(
         `The captions file ${file} is missing or was changed outside Cutroom, so it cannot be read back. Undo that change, or remove its captions clip, then try again.`,
       );
     if (!written || !read) continue;
-    const number = (name: string) => Number(attribute(name) ?? "0");
+    files.set(file, written);
+    let start = Number(attrs["data-start"]);
+    if (!Number.isFinite(start)) {
+      windows ??= compositionWindows(
+        parsed.html,
+        parsed.scope,
+        parsed.mediaLengths,
+      );
+      const window = windows.get(host.start);
+      if (!window)
+        throw new HttpError(
+          409,
+          `Cannot resolve the start of captions clip ${id}.`,
+        );
+      start = secondsOf(window.start);
+    }
     placed.push({
       clipId: id,
-      start: number("data-start"),
-      duration: number("data-duration"),
-      offset: number(
-        attribute("data-playback-start") !== null
-          ? "data-playback-start"
-          : "data-media-start",
+      start,
+      duration: Number(attrs["data-duration"] ?? 0),
+      offset: Number(
+        attrs["data-playback-start"] ?? attrs["data-media-start"] ?? 0,
       ),
       file,
       content: written.content,
@@ -308,6 +327,34 @@ const sameCaptions = (a: Captions, b: Captions) =>
     );
   });
 
+export function captionCues(
+  placed: PlacedCaptions,
+  range = { start: 0, end: Infinity },
+) {
+  const offset = placed.start - placed.offset;
+  const end = Math.min(
+    canonicalSeconds(placed.start + placed.duration),
+    range.end,
+  );
+  return placed.captions.groups.flatMap((group) => {
+    const start = Math.max(
+      range.start,
+      placed.start,
+      canonicalSeconds(offset + group.start),
+    );
+    const stop = Math.min(end, canonicalSeconds(offset + group.end));
+    return stop > start
+      ? [
+          {
+            start: canonicalSeconds(start - range.start),
+            end: canonicalSeconds(stop - range.start),
+            text: group.words.map((word) => word.text).join(" "),
+          },
+        ]
+      : [];
+  });
+}
+
 /** The editor's and agents' view of placed captions, with lines in composition time. */
 export function captionsView(
   placed: PlacedCaptions,
@@ -344,7 +391,6 @@ export function captionsView(
     // A transcript whose clip left the timeline has nothing to follow; its captions stay as written.
     if (!(error instanceof HttpError)) throw error;
   }
-  const end = placed.start + placed.duration;
   return {
     transcriptId: transcript.id,
     sourceFile,
@@ -354,22 +400,7 @@ export function captionsView(
     font: placed.captions.font,
     fonts: timeline.fonts ?? [],
     stale,
-    cues: placed.captions.groups.flatMap((group) => {
-      const start = Math.max(
-        placed.start,
-        placed.start + group.start - placed.offset,
-      );
-      const stop = Math.min(end, placed.start + group.end - placed.offset);
-      return stop > start
-        ? [
-            {
-              start: canonicalSeconds(start),
-              end: canonicalSeconds(stop),
-              text: group.words.map((word) => word.text).join(" "),
-            },
-          ]
-        : [];
-    }),
+    cues: captionCues(placed),
     edits: Object.fromEntries(edits),
     wordTransforms: placed.captions.wordTransforms,
   };

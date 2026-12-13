@@ -7,6 +7,85 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { menuRow } from "./menus";
 
+test("the scene strip selects one continuous run and its linked angles", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Scene selection" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".tl-lanes")).toBeVisible();
+  const scenes = page.locator(".tl-scenes");
+  await expect(scenes).toHaveCount(0);
+  await page.goto("about:blank");
+  const size = { width: 1920, height: 1080 };
+  await writeFile(
+    join(project.path, "cutroom.json"),
+    JSON.stringify({
+      schemaVersion: 2,
+      annotations: [],
+      transcripts: [],
+      timelines: {
+        "index.html": {
+          tracks: [],
+          markers: [],
+          range: { in: null, out: null },
+          sources: {
+            "cam.mp4": { role: "camera", size },
+            "screen.mp4": { role: "screen", size },
+          },
+        },
+      },
+    }),
+  );
+  const piece = (start: number, scene: string, duration = 2, linked = true) =>
+    ["screen", "cam"]
+      .map(
+        (src, track) =>
+          `<video class="clip" id="${src}-${start}" muted src="${src}.mp4" data-start="${start}" data-duration="${duration}" data-track-index="${track}" ${linked ? `data-link="take-${start}"` : ""} data-cutroom-scene="${scene}"></video>`,
+      )
+      .join("");
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main data-composition-id="main" data-duration="12" data-fps="30" data-no-timeline>
+    ${piece(0, "camera", 1)}
+    <video class="clip" id="tail" muted src="screen.mp4" data-start="1" data-duration="1" data-track-index="0" data-link="take-0" data-cutroom-scene="side"></video>
+    ${piece(2, "screen")}${piece(4, "screen")}
+    ${piece(7, "screen")}${piece(9, "inset", 0.1)}
+    ${piece(10, "half", 1, false)}${piece(11, "half", 1, false)}</main>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(scenes.getByRole("button")).toHaveText([
+    "Camera",
+    "Side by side",
+    "Screen",
+    "Screen",
+    "Inset",
+    "Camera half",
+  ]);
+  const inset = scenes.getByRole("button", { name: "Inset" });
+  await expect(inset.locator("span")).toBeHidden();
+  await scenes.getByRole("button", { name: "Screen" }).first().click();
+  const scene = page.getByRole("combobox", { name: "Scene", exact: true });
+  await expect(scene).toHaveText("Screen");
+  await expect(page.locator("[data-clip-outline]")).toHaveCount(4);
+  for (const id of ["cam-2", "cam-4", "screen-2", "screen-4"])
+    await expect(page.locator(`[data-clip-outline="${id}"]`)).toBeVisible();
+  await scenes.getByRole("button", { name: "Camera half" }).click();
+  await expect(page.locator("[data-clip-outline]")).toHaveCount(2);
+  for (const id of ["cam-10", "cam-11"])
+    await expect(page.locator(`[data-clip-outline="${id}"]`)).toBeVisible();
+  await page.getByRole("slider", { name: "Zoom", exact: true }).press("End");
+  await expect(inset.locator("span")).toBeVisible();
+  await inset.click();
+  await expect(scene).toHaveText("Inset");
+});
+
 test("ruler labels keep a gap at each zoom step from Fit to the closest", async ({
   page,
   request,

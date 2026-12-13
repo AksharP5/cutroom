@@ -5,6 +5,7 @@ import { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import type { Project } from "../../shared/project";
 import { sourcePictures } from "../media/pictureIndex";
+import type { SourcePictures } from "../media/pictureIndex";
 import { projectPath } from "../projects/path";
 import { parseInput } from "../projects/routes";
 import { extractSourcePicture } from "../timeline/freeze";
@@ -22,6 +23,18 @@ export async function captureStill(
   signal: AbortSignal,
 ) {
   const { path, ordinal } = parseInput(CapturePictureSchema, query);
+  const bytes = await readSourceStill(project, path, () => ordinal, signal);
+  return new Response(new Uint8Array(bytes), {
+    headers: { "content-type": "image/png", "cache-control": "no-store" },
+  });
+}
+
+export async function readSourceStill(
+  project: Pick<Project, "path">,
+  path: string,
+  select: (source: SourcePictures) => number | null,
+  signal: AbortSignal,
+) {
   const file = await projectPath(project, path);
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg)
@@ -30,7 +43,8 @@ export async function captureStill(
     sourcePictures(file, { projectDir: project.path, signal }),
     extractMediaMetadata(file),
   ]);
-  if (!source || ordinal >= source.packets.length)
+  const ordinal = source && select(source);
+  if (!source || ordinal === null || ordinal >= source.packets.length)
     throw new HttpError(422, "The source has no picture at that frame.");
   const hdr = metadata.colorSpace;
   const colour =
@@ -43,7 +57,7 @@ export async function captureStill(
           }),
         ]
       : chromeSdrColourFilters(metadata);
-  const bytes = await extractSourcePicture(
+  return extractSourcePicture(
     ffmpeg,
     source,
     ordinal,
@@ -51,7 +65,4 @@ export async function captureStill(
     colour,
     signal,
   );
-  return new Response(new Uint8Array(bytes), {
-    headers: { "content-type": "image/png", "cache-control": "no-store" },
-  });
 }

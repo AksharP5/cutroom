@@ -39,16 +39,19 @@ async function footageProject(
   {
     linked = false,
     seconds = 8,
+    frame = { width: 1920, height: 1080 },
   }: {
     /** Places the clip as F9 does: muted picture on V1 linked to its sound on A1. */
     linked?: boolean;
     seconds?: number;
+    /** The project's picture size; the footage fills it. */
+    frame?: { width: number; height: number };
   } = {},
 ) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
-        data: { name, duration: seconds },
+        data: { name, duration: seconds, ...frame },
       })
     ).json(),
   );
@@ -111,6 +114,28 @@ const seek = async (page: Page, frame: number) => {
 };
 
 /** The caption line the viewer shows, with the spoken word in brackets. */
+const shownLines = (preview: FrameLocator) =>
+  preview.locator(".caption-group").evaluateAll((groups) =>
+    groups
+      .filter((group) => {
+        // The runtime hides lines outside their time; they keep their layout box.
+        const style = getComputedStyle(group);
+        return style.visibility !== "hidden" && style.display !== "none";
+      })
+      .map((group) =>
+        [...group.querySelectorAll(".caption-word")]
+          .map((word) => {
+            const style = getComputedStyle(word);
+            const marked =
+              style.color === "rgb(255, 213, 74)" ||
+              style.backgroundColor === "rgb(255, 213, 74)";
+            return marked ? `[${word.textContent}]` : word.textContent;
+          })
+          .join(" "),
+      )
+      .join(" | "),
+  );
+
 const shownAt = async (
   page: Page,
   preview: FrameLocator,
@@ -118,30 +143,7 @@ const shownAt = async (
   expected: string,
 ) => {
   await seek(page, frame);
-  await expect
-    .poll(() =>
-      preview.locator(".caption-group").evaluateAll((groups) =>
-        groups
-          .filter((group) => {
-            // The runtime hides lines outside their time; they keep their layout box.
-            const style = getComputedStyle(group);
-            return style.visibility !== "hidden" && style.display !== "none";
-          })
-          .map((group) =>
-            [...group.querySelectorAll(".caption-word")]
-              .map((word) => {
-                const style = getComputedStyle(word);
-                const marked =
-                  style.color === "rgb(255, 213, 74)" ||
-                  style.backgroundColor === "rgb(255, 213, 74)";
-                return marked ? `[${word.textContent}]` : word.textContent;
-              })
-              .join(" "),
-          )
-          .join(" | "),
-      ),
-    )
-    .toBe(expected);
+  await expect.poll(() => shownLines(preview)).toBe(expected);
 };
 
 test("a person imports subtitles, adds captions, restyles and corrects them, and they follow a script cut", async ({
@@ -177,9 +179,20 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
   await shownAt(page, preview, 30, "Make [room] for this");
   await shownAt(page, preview, 110, "Cut these [words]");
 
+  await waitForPreview(page, { timing: true });
+  const line = preview.locator(".caption-group").nth(1);
+  const shown = await line.elementHandle();
   await style.click();
   await page.getByRole("option", { name: "Word highlight" }).click();
   await expect(style).toHaveText("Word highlight");
+  await expect(line.locator(".caption-word").last()).toHaveCSS(
+    "background-color",
+    "rgb(255, 213, 74)",
+  );
+  await page.getByRole("combobox", { name: "Font", exact: true }).click();
+  await page.getByRole("option", { name: "Fraunces" }).click();
+  await expect(line).toHaveCSS("font-family", /Fraunces/);
+  expect(await shown.evaluate((node) => node.isConnected)).toBe(true);
   await shownAt(page, preview, 30, "Make [room] for this");
 
   await page.locator(".transcript-words button", { hasText: /^room/ }).click();
@@ -356,6 +369,123 @@ async function highlightCentre(path: string, frame = 0) {
   expect(count).toBeGreaterThan(10);
   return { x: (x * 4) / count, y: (y * 4) / count };
 }
+
+test("a delayed caption face keeps the line visible and cannot undo a later font or seek", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Delayed caption face");
+  const file = join(project.path, "index.html");
+  await writeFile(
+    file,
+    (await readFile(file, "utf8")).replace(
+      'font-family: "Fraunces";',
+      "$& unicode-range: U+0041-007A;",
+    ),
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: {
+      mediaPath: "talk.mp4",
+      elementId: "talk",
+      format: "srt",
+      text: SRT,
+    },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  expect(generated.ok(), await generated.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await waitForPreview(page, { timing: true });
+  const preview = page.frameLocator("iframe[data-live]");
+  await shownAt(page, preview, 30, "Make [room] for this");
+  const line = preview.locator(".caption-group:visible");
+  const font = page.getByRole("combobox", { name: "Font", exact: true });
+  const release = Promise.withResolvers<void>();
+  const face = "**/Fraunces-var.woff2*";
+  await page.route(face, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  const loading = page.waitForRequest(face);
+  await font.click();
+  await page.getByRole("option", { name: "Fraunces" }).click();
+  const pending = await loading;
+  try {
+    await expect(line).toHaveCSS("font-family", /Instrument Sans/);
+    await font.click();
+    await page.getByRole("option", { name: "Oswald" }).click();
+    await seek(page, 90);
+    await expect(line).toHaveCSS("font-family", /Oswald/);
+    await expect(line).toHaveText("Cut these words");
+  } finally {
+    release.resolve();
+  }
+  await pending.response();
+  await line.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(requestAnimationFrame);
+  });
+  await expect(line).toHaveCSS("font-family", /Oswald/);
+  await expect(line).toHaveText("Cut these words");
+});
+
+test("correcting a word redraws only its line while the scene waits on fonts", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Caption word reload");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: {
+      mediaPath: "talk.mp4",
+      elementId: "talk",
+      format: "srt",
+      text: SRT,
+    },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId, style: "highlight" },
+  });
+  expect(generated.ok(), await generated.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await waitForPreview(page, { timing: true });
+  const preview = page.frameLocator("iframe[data-live]");
+  await shownAt(page, preview, 30, "Make [room] for this");
+
+  const before = await page
+    .locator(".edit-stage")
+    .getAttribute("data-preview-ready");
+  const release = Promise.withResolvers<void>();
+  await page.route("**/*.woff2", async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await page
+      .locator(".transcript-words button", { hasText: /^room/ })
+      .click();
+    await page.getByRole("button", { name: "Edit caption" }).click();
+    await page.getByRole("textbox", { name: "Caption text" }).fill("ROOM");
+    await page.getByRole("button", { name: "Save" }).click();
+    await preview.locator(".caption-word", { hasText: /^ROOM$/ }).waitFor();
+    expect(await shownLines(preview)).toBe("Make [ROOM] for this");
+    await seek(page, 110);
+  } finally {
+    release.resolve();
+  }
+  await waitForPreview(page, { after: before });
+  await expect.poll(() => shownLines(preview)).toBe("Cut these [words]");
+});
 
 test("a long take's karaoke and highlight captions animate only the line on screen", async ({
   page,
@@ -990,4 +1120,49 @@ test("a caption in capitals that wraps to two lines stays below a default title"
     );
   expect(new Set(words).size).toBe(2);
   expect(title).toBeLessThan(Math.min(...words));
+});
+
+test("a square frame's captions each fit its caption box on one line", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Square captions", {
+    frame: { width: 1080, height: 1080 },
+  });
+  const path = `/api/cutroom/projects/${project.id}`;
+  const text =
+    "If you only remember one thing from this video, remember that pacing matters";
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: {
+      mediaPath: "talk.mp4",
+      elementId: "talk",
+      format: "srt",
+      text: `1\n00:00:00,500 --> 00:00:06,500\n${text}\n`,
+    },
+  });
+  expect(imported.ok(), await imported.text()).toBe(true);
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  expect(generated.ok(), await generated.text()).toBe(true);
+  const { cues } = CaptionsViewSchema.parse(await generated.json());
+  expect(cues.map((cue) => cue.text).join(" ")).toBe(text);
+
+  await page.goto(`/#project/${project.id}`);
+  const words = page
+    .frameLocator("iframe[data-live]")
+    .locator(".caption-group:visible .caption-word");
+  for (const cue of cues) {
+    await seek(page, Math.ceil(cue.start * FPS) + 1);
+    await expect
+      .poll(async () => (await words.allTextContents()).join(" "))
+      .toBe(cue.text);
+    const tops = await words.evaluateAll((words) =>
+      words.map((word) => word.getBoundingClientRect().top),
+    );
+    expect(new Set(tops).size, cue.text).toBe(1);
+  }
 });

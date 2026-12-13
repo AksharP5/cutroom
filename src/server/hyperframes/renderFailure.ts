@@ -1,5 +1,13 @@
 import type { ExportStage } from "../../shared/export.ts";
 
+export async function diagnostics(stream: ReadableStream<Uint8Array>) {
+  let tail = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of stream)
+    tail = (tail + decoder.decode(chunk, { stream: true })).slice(-8000);
+  return tail;
+}
+
 export class ExportStageError extends Error {
   readonly stage: ExportStage["code"];
 
