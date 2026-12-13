@@ -81,3 +81,21 @@ test("a channel that drops out comes back silent instead of replaying what it he
   ]);
   expect(Math.max(...right!.map(Math.abs))).toBe(0);
 });
+
+test("a render that starts on a whole second matches one that starts at zero", () => {
+  let seed = 1;
+  const noise = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32 - 0.5;
+  };
+  const speech = Float32Array.from({ length: 16 * RATE }, (_, i) => {
+    const t = i / RATE;
+    const word = t % 0.9 < 0.5 ? 0.05 * (1 + Math.sin(t * 1.7)) : 0;
+    return 0.006 * noise() + word * Math.sin(2 * Math.PI * 180 * t);
+  });
+  const start = 7 * RATE;
+  const [full] = run(denoise(), [speech]);
+  const [late] = run(denoise(), [speech.subarray(start)]);
+  const from = 13 * RATE;
+  expect(late!.subarray(from - start)).toEqual(full!.subarray(from));
+});

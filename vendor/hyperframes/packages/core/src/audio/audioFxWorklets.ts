@@ -195,7 +195,13 @@ registerProcessor("hf-gate", HfGate);
 const DN_N = ${DENOISE_FRAME};
 const DN_HOP = ${DENOISE_HOP};
 const DN_BINS = DN_N / 2 + 1;
-const DN_WINDOW_SECONDS = 1.5;
+/**
+ * The floor's history is eight 200 ms sub-windows. At 48 kHz each is exactly 75
+ * hops, so a render that starts on any whole second rotates them on the same
+ * grid as one that starts at zero, and after a few seconds both output the same
+ * samples. That lets a range export start near its range.
+ */
+const DN_WINDOW_SECONDS = 1.6;
 const DN_SUBWINDOWS = 8;
 /** Noise power is a lower bound tracked on a smoothed spectrum; this lifts it back to the mean. */
 const DN_BIAS = 2;
@@ -246,7 +252,7 @@ function dnFft(re, im, sign) {
 
 /**
  * Spectral noise reduction. Each bin's noise floor is the lowest smoothed power
- * it held over the last 1.5 s, a Wiener gain removes the share that floor
+ * it held over the last 1.6 s, a Wiener gain removes the share that floor
  * explains, never by more than Reduction, and the gain rises over one hop (under
  * 3 ms) and falls over 80 ms so onsets and consonant releases keep their level
  * and word tails fade with the room.

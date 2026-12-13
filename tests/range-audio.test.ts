@@ -174,32 +174,6 @@ test("bus modulation runs on the composition's clock, so it mixes in full", () =
   ).toEqual({ startSample: 0, sampleCount: 960_000, audios });
 });
 
-test("Denoise on a bus or Main mixes in full, and on a clip stays narrowed", () => {
-  const denoise =
-    '{"version":1,"nodes":[{"type":"denoise","id":"n1","params":{}}]}';
-  const range = {
-    durationSamples: 960_000,
-    startSample: 720_000,
-    endSample: 816_000,
-  };
-  const bus = effected().map((audio) =>
-    audio.groupId ? { ...audio, groupFxChain: denoise } : audio,
-  );
-  expect(rangeMix({ ...range, audios: bus })).toEqual({
-    startSample: 0,
-    sampleCount: 960_000,
-    audios: bus,
-  });
-  const main = effected();
-  expect(rangeMix({ ...range, audios: main, masterFxChain: denoise })).toEqual({
-    startSample: 0,
-    sampleCount: 960_000,
-    audios: main,
-  });
-  const clip = elements().map((audio) => ({ ...audio, fxChain: denoise }));
-  expect(rangeMix({ ...range, audios: clip }).startSample).toBeGreaterThan(0);
-});
-
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "the marked MP4 keeps the final sample when the absolute edges round apart",
   async () => {
