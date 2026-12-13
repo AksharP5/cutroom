@@ -3843,15 +3843,27 @@ function installPreviewBridge(
         const start = Number(video.getAttribute("data-media-start") ?? "0");
         const at = framePosition(video, start + 1e-5);
         const atTarget = () => Math.abs(proxy.currentTime - at) <= 1e-4;
+        const path = scrubPath(video);
+        const source = path ? knownSources.get(path) : null;
         const draw = () => {
           if (!waiting()) return;
           if (ready()) return exact();
           if (proxy.error || proxy.seeking || !atTarget()) return;
           try {
-            if (reveal()) {
-              showHold(video, new VideoFrame(proxy), true);
-              releasePlaying(video);
+            const frame = new VideoFrame(proxy);
+            // Chromium can end the proxy's seek while it still holds the previous picture.
+            if (
+              source &&
+              pictures.presentedPicture(source.index, frame.timestamp) !==
+                pictures.timePicture(source.index, at)
+            ) {
+              frame.close();
+              requestVideoFrame.call(proxy, draw);
+              return;
             }
+            if (!reveal()) return frame.close();
+            showHold(video, frame, true);
+            releasePlaying(video);
           } catch {}
         };
         if (atTarget() && !proxy.seeking) draw();
