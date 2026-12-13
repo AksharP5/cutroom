@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { copyFile, readFile, readdir, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { copyFile, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -1020,18 +1020,33 @@ test("a playing fader stays live once a video's sound copy is made, and a new so
     live.locator("main").evaluate(() => performance.timeOrigin);
   // The page opened on the video file; the sound copy it asked for lands while it plays.
   await expect(voice).toHaveAttribute("src", "Voice.mp4");
-  const cache = join(project.path, ".cutroom", "cache");
+  // The server answers the page's sound URL with the copy only once the copy is published.
   await expect
-    .poll(async () =>
-      (await readdir(cache, { recursive: true }).catch(() => [])).some(
-        (name) => basename(name) === "sound",
+    .poll(() =>
+      live.locator("main").evaluate(async () =>
+        (
+          await fetch("Voice.mp4?cutroom-sound=1", {
+            headers: { range: "bytes=0-0" },
+          })
+        ).headers.get("content-type"),
       ),
     )
-    .toBe(true);
+    .toBe("audio/mp4");
   const opened = await origin();
+  const time = () =>
+    live
+      .locator("main")
+      .evaluate(
+        () =>
+          (
+            window as Window & { __player?: { getTime(): number } }
+          ).__player?.getTime() ?? 0,
+      );
   await page.getByRole("region", { name: "Viewer", exact: true }).click();
   await page.keyboard.press("Home");
   await page.keyboard.press("Space");
+  const started = await time();
+  await expect.poll(time).toBeGreaterThan(started + 0.2);
   await set(0.25);
   await expect(bus).toHaveAttribute("data-volume", "0.25");
   expect(await origin()).toBe(opened);
