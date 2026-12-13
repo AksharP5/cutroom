@@ -488,6 +488,27 @@ export function Viewer({
       documentAuditions.current.get(gen) ?? null,
     )}${nativeRampDocuments.current.has(gen) ? "&cutroom-native-ramp=1" : ""}`;
   };
+  // Coalesce changes during navigation, but never let the old document cover newer canvas
+  // pixels. A different composition, override or audition still needs its own document.
+  const discardSuperseded = (gen: number) => {
+    const { confirmed } = handoff;
+    if (
+      handoff.kind !== "loading" ||
+      handoff.candidate.gen !== gen ||
+      !confirmed ||
+      confirmed.gen === gen ||
+      rampSwap.current?.gen === gen ||
+      loadingRevision.current?.revision === revision ||
+      useTransport.getState().state.kind !== "stopped" ||
+      previewQuery(gen) !== previewQuery(confirmed.gen)
+    )
+      return false;
+    const eligible = !!connections.current.get(confirmed.gen)?.timingAllowed;
+    timingEligible.current = eligible;
+    setTimingReady(eligible ? confirmed.gen : null);
+    transition({ type: "cancelled", gen });
+    return true;
+  };
   const reload = (
     revision: number,
     deadline = performance.now() + READY_TIMEOUT,
@@ -709,8 +730,7 @@ export function Viewer({
           useTransport.getState().state.kind !== "stopped"
         )
           return;
-        // A newer invalidation waits here, replacing the pending destination rather
-        // than retiring every candidate before it can paint.
+        // A newer invalidation replaces the pending destination while navigation runs.
         await new Promise<void>((resolve) => {
           settled.current = resolve;
         });
@@ -734,6 +754,8 @@ export function Viewer({
       if (pending) transition({ type: "cancelled", gen: pending.gen });
       else if (candidate?.attempt)
         transition({ type: "cancelled", gen: candidate.gen });
+      else if (candidate && connections.current.has(candidate.gen))
+        discardSuperseded(candidate.gen);
     }
     checking.current?.abort();
     refresh.current?.push(change);
@@ -1055,6 +1077,7 @@ export function Viewer({
 
   const load = async (gen: number, frame: HTMLIFrameElement) => {
     if (gen !== latest.current || !frame.isConnected) return;
+    if (discardSuperseded(gen)) return;
     const useAuthoredAudio = () => {
       const shown = shownHandoff.current.confirmed;
       if (gen !== latest.current && shown?.gen !== gen) return;

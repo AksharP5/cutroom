@@ -2085,6 +2085,51 @@ for (const [divergence, change] of [
     await expect(current.locator("#title")).toHaveText("Chapter one");
   });
 
+test("a superseded reload cannot cover a restored picture", async ({
+  page,
+  request,
+}) => {
+  const { project } = await fixture(request, page, "", "", { pipeline: true });
+  const original = await readFile(join(project.path, "index.html"), "utf8");
+  const canvas = page.locator(".edit-pipeline");
+  await expect(canvas).toHaveAttribute("data-source", /sha256/);
+  const source = await canvas.getAttribute("data-source");
+  const before = await token(page);
+  const release = Promise.withResolvers<void>();
+  const loading = Promise.withResolvers<void>();
+  await page.route("**/pending.png*", async (route) => {
+    loading.resolve();
+    await release.promise;
+    await route.fulfill({ status: 204 });
+  });
+  await replaceIndex(
+    project.path,
+    original.replace("</main>", '<img src="pending.png"></main>'),
+  );
+  await loading.promise;
+  await expect(canvas).not.toHaveAttribute("data-source", source!);
+  const pending = page.locator(".edit-picture iframe:not([data-live])");
+  const promoted = await pending.evaluateHandle((frame) => {
+    const record = { shown: false };
+    const observer = new MutationObserver(() => {
+      if (frame.hasAttribute("data-live")) record.shown = true;
+    });
+    observer.observe(frame, {
+      attributes: true,
+      attributeFilter: ["data-live"],
+    });
+    return record;
+  });
+  try {
+    await replaceIndex(project.path, original);
+    await expect(canvas).toHaveAttribute("data-source", source!);
+  } finally {
+    release.resolve();
+  }
+  await waitForPreview(page, { after: before });
+  expect(await promoted.evaluate((record) => record.shown)).toBe(false);
+});
+
 for (const scripted of [false, true])
   test(`${scripted ? "scripted bursts replace candidates" : "eligible bursts keep one active and latest pending refresh"} while preserving every save and undo step`, async ({
     page,
