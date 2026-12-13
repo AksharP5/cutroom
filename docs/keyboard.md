@@ -2,6 +2,8 @@
 
 Shortcuts do not fire while you type in a field or work in a dialog or menu, except the [panel keys](#panels), which leave a field. Esc leaves the agent composer or an inline field for the timeline and keeps the composer's draft. Esc also returns to the Select tool. Clicking a transport or editing button, or an inspector checkbox, switch or colour, gives the keyboard back to the timeline, so Space, J, K, L and the arrows keep driving playback.
 
+Tab to a tool call in chat or a section heading in the Inspector. Enter or Space expands or collapses it. After a mouse click on the same heading, Space still plays the timeline.
+
 Hover an icon button to see its name and shortcut. Press Ctrl+Alt+K or open **Keyboard shortcuts** in Settings to search by name or key. Up and Down skip actions you can't run, such as Ripple delete on Home. Press Enter or click an action to run it on the panel that had focus.
 
 Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and media keys keep their usual behavior.
