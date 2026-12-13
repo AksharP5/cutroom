@@ -15,6 +15,8 @@ Ask for an edit in your own words. The agent loads relevant installed HyperFrame
 
 The model control beside the attachment button lists each installed provider's models. **Default** uses the provider's default model. Where a model offers reasoning efforts, choose one under **Effort**, or **Auto** to use the provider's setting. Changing model or effort within a provider keeps the chat. If the new model lacks the previous effort, Cutroom returns to Auto.
 
+With the model control focused, press ↑, ↓, Enter or Space to open the menu on the current model. Use ↑ and ↓ to browse, then Enter to choose or Escape to return without changing models.
+
 Choosing a model from another provider opens a new chat. Cutroom remembers your last choice for each provider in the project and starts new chats with it. The model control locks while a chat is opening or working, and text you typed stays in the composer.
 
 Each project has its own chats. Select the chat title to switch, rename or delete a chat. The list marks chats that are working or waiting for you, and you can switch away while a run continues. Stop a working chat before deleting it. Deleting removes Cutroom's history for the chat; the provider keeps its own session. The plus button opens a new chat and shows up to five recent ones. Cutroom reopens the last chat you used in each project.

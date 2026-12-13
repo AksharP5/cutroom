@@ -80,8 +80,9 @@ export function ModelMenu({
     if (disabled) popup.current?.hidePopover();
   }, [disabled]);
 
-  function show() {
+  function show(byKey: boolean) {
     if (pending) return;
+    popup.current?.toggleAttribute("data-instant", byKey);
     popup.current?.showPopover();
     search.current = { text: "", at: 0 };
     setFocusedEffort(effort ?? null);
@@ -113,12 +114,12 @@ export function ModelMenu({
           if (popup.current?.matches(":popover-open")) {
             popup.current.hidePopover();
             trigger.current?.focus();
-          } else show();
+          } else show(!event.detail);
         }}
         onKeyDown={(event) => {
           if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
           event.preventDefault();
-          show();
+          show(true);
         }}
       >
         <span>
