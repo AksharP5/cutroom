@@ -180,9 +180,20 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
   await shownAt(page, preview, 30, "Make [room] for this");
   await shownAt(page, preview, 110, "Cut these [words]");
 
+  await waitForPreview(page, { timing: true });
+  const line = preview.locator(".caption-group").nth(1);
+  const shown = await line.elementHandle();
   await style.click();
   await page.getByRole("option", { name: "Word highlight" }).click();
   await expect(style).toHaveText("Word highlight");
+  await expect(line.locator(".caption-word").last()).toHaveCSS(
+    "background-color",
+    "rgb(255, 213, 74)",
+  );
+  await page.getByRole("combobox", { name: "Font", exact: true }).click();
+  await page.getByRole("option", { name: "Fraunces" }).click();
+  await expect(line).toHaveCSS("font-family", /Fraunces/);
+  expect(await shown.evaluate((node) => node.isConnected)).toBe(true);
   await shownAt(page, preview, 30, "Make [room] for this");
 
   await page.locator(".transcript-words button", { hasText: /^room/ }).click();
@@ -359,6 +370,71 @@ async function highlightCentre(path: string, frame = 0) {
   expect(count).toBeGreaterThan(10);
   return { x: (x * 4) / count, y: (y * 4) / count };
 }
+
+test("a delayed caption face keeps the line visible and cannot undo a later font or seek", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Delayed caption face");
+  const file = join(project.path, "index.html");
+  await writeFile(
+    file,
+    (await readFile(file, "utf8")).replace(
+      'font-family: "Fraunces";',
+      "$& unicode-range: U+0041-007A;",
+    ),
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: {
+      mediaPath: "talk.mp4",
+      elementId: "talk",
+      format: "srt",
+      text: SRT,
+    },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  expect(generated.ok(), await generated.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await waitForPreview(page, { timing: true });
+  const preview = page.frameLocator("iframe[data-live]");
+  await shownAt(page, preview, 30, "Make [room] for this");
+  const line = preview.locator(".caption-group:visible");
+  const font = page.getByRole("combobox", { name: "Font", exact: true });
+  const release = Promise.withResolvers<void>();
+  const face = "**/Fraunces-var.woff2*";
+  await page.route(face, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  const loading = page.waitForRequest(face);
+  await font.click();
+  await page.getByRole("option", { name: "Fraunces" }).click();
+  const pending = await loading;
+  try {
+    await expect(line).toHaveCSS("font-family", /Instrument Sans/);
+    await font.click();
+    await page.getByRole("option", { name: "Oswald" }).click();
+    await seek(page, 90);
+    await expect(line).toHaveCSS("font-family", /Oswald/);
+    await expect(line).toHaveText("Cut these words");
+  } finally {
+    release.resolve();
+  }
+  await pending.response();
+  await line.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(requestAnimationFrame);
+  });
+  await expect(line).toHaveCSS("font-family", /Oswald/);
+  await expect(line).toHaveText("Cut these words");
+});
 
 test("a long take's karaoke and highlight captions animate only the line on screen", async ({
   page,
