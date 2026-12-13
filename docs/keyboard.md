@@ -45,6 +45,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Timeline end                                 | `End`                                                                                                          | `controlTimelineEnd`                                   |
 | First frame                                  | `;`                                                                                                            | `controlFirstFrame`                                    |
 | Last frame                                   | `'`                                                                                                            | `controlLastFrame`                                     |
+| Go to a time                                 | `=`                                                                                                            | `controlGotoTimecode`                                  |
 | Mark in                                      | `I`                                                                                                            | `markIn`                                               |
 | Mark out                                     | `O`                                                                                                            | `markOut`                                              |
 | Clear in                                     | `Alt+I`                                                                                                        | `markResetIn`                                          |
@@ -159,6 +160,8 @@ L and J double the speed on each press, up to 8x. The other direction drops back
 Shift+S turns audio scrubbing on or off. It is on by default. While it is on, dragging the playhead plays the sound under it and the arrow keys play the frame they land on.
 
 Space on the last frame plays from the start, or from In with Loop on.
+
+`=` opens the clock for a time: type its digits, which fill from the right, then Enter to go there or Esc to stay.
 
 `/` plays from two seconds before the selected clips, gap or cut to two seconds after them, or two seconds either side of the playhead when nothing is selected, then puts the playhead back. Press `/` again to restart the pass. With Loop on it repeats. Any other playback key or seek ends it.
 

@@ -180,6 +180,11 @@ export const keymap = {
   },
   controlFirstFrame: { area: "Playhead", label: "First frame", keys: [";"] },
   controlLastFrame: { area: "Playhead", label: "Last frame", keys: ["'"] },
+  controlGotoTimecode: {
+    area: "Playhead",
+    label: "Go to a time",
+    keys: ["="],
+  },
   markIn: { area: "Marks", label: "Mark in", keys: ["I"] },
   markOut: { area: "Marks", label: "Mark out", keys: ["O"] },
   markResetIn: { area: "Marks", label: "Clear in", keys: ["Alt+I"] },

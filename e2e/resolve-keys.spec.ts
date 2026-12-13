@@ -239,3 +239,20 @@ test("preset keys Cutroom lacks say so instead of nothing", async ({
   await page.keyboard.press("Control+F1");
   await expect(notice).toContainText("Shortcut not yet supported (Ctrl+F1).");
 });
+
+test("= opens the clock for a typed time, so its digits go to the clock instead of the keys", async ({
+  page,
+  request,
+}) => {
+  const { clock, notice } = await open(page, request);
+  await page.keyboard.press("=");
+  const entry = page.getByRole("textbox", { name: "Go to time" });
+  await expect(entry).toBeFocused();
+  await page.keyboard.type("412");
+  await page.keyboard.press("Enter");
+  await expect(clock).toHaveText("00:00:04:12");
+  await expect(entry).toHaveCount(0);
+  await expect(
+    notice.filter({ hasText: "Shortcut not yet supported" }),
+  ).toHaveCount(0);
+});

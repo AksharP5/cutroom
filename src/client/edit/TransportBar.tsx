@@ -15,7 +15,14 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { VoiceoverRecordMark } from "../voiceover/Voiceover";
 import type { VoiceoverSession } from "../voiceover/session";
-import { actionFor, blurPointerButton, keymap, runAction } from "../keymap";
+import {
+  actionFor,
+  blurPointerButton,
+  hint,
+  keymap,
+  runAction,
+  useKeymap,
+} from "../keymap";
 import { MenuButton } from "../components/MenuButton";
 import type { MenuItem } from "../components/menu";
 import { trackDensities } from "../../shared/timeline/view";
@@ -82,6 +89,8 @@ function Timecode({
     write(frames.current, value.slice(-2));
   });
 
+  useKeymap(duration ? { controlGotoTimecode: () => setDigits("") } : {});
+
   const finish = (seek: boolean) => {
     const frame = seek && digits ? parseTimecode(digits, fps) : null;
     setDigits(null);
@@ -94,7 +103,7 @@ function Timecode({
       <button
         className="edit-now"
         aria-label="Current time. Click to type a time."
-        title="Type a time"
+        title={hint("controlGotoTimecode", "Type a time")}
         hidden={digits !== null}
         disabled={duration === 0}
         onClick={() => setDigits("")}
