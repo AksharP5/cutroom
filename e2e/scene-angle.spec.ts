@@ -18,7 +18,14 @@ const bits = Array.from(
 /** From 4 s on, the camera shows its source from frame 180 and the screen from frame 300. */
 const earliest = { cam: 180, screen: 300 };
 
-for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
+for (const scenario of [
+  "fails",
+  "undo",
+  "late",
+  "slow",
+  "busy",
+  "cut",
+] as const) {
   test(`a Screen angle shown during Play keeps a picture until Screen draws: ${scenario}`, async ({
     page,
     request,
@@ -110,6 +117,22 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
         ? route.abort()
         : route.fulfill({ response });
     });
+    // Ahead of the preview's own listener, a document can be made to answer clock reads late.
+    await page.addInitScript(() => {
+      const delayed = new WeakSet<Event>();
+      window.addEventListener("message", (event) => {
+        const { inspectDelay } = window as { inspectDelay?: number };
+        const { data, origin, source } = event;
+        if (!inspectDelay || delayed.has(event) || data?.action !== "inspect")
+          return;
+        event.stopImmediatePropagation();
+        setTimeout(() => {
+          const late = new MessageEvent("message", { data, origin, source });
+          delayed.add(late);
+          window.dispatchEvent(late);
+        }, inspectDelay);
+      });
+    });
     await page.goto(`/#project/${project.id}`);
     const script = page.getByRole("region", { name: "Script editor" });
     if (scenario === "cut") {
@@ -122,6 +145,13 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
     const canvas = page.locator(".edit-pipeline");
     await expect(stage).toHaveAttribute("data-pipeline", "on");
     const time = page.getByRole("button", { name: /^Current time/ });
+    const clockFrame = async () => {
+      const [h, m, s, f] = (await time.innerText())
+        .replace(/\s/g, "")
+        .split(":")
+        .map(Number);
+      return ((h! * 60 + m!) * 60 + s!) * 30 + f!;
+    };
     await time.click();
     const input = page.getByRole("textbox", {
       name: "Go to time",
@@ -145,6 +175,13 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
         .catch(() => {});
     });
     await session.send("Page.startScreencast", { format: "png" });
+    // The playing document is busy: it answers the editor's clock reads 300 ms late.
+    if (scenario === "busy")
+      await (await page.locator("iframe[data-live]").elementHandle())!
+        .contentFrame()
+        .then((frame) =>
+          frame!.evaluate(() => Object.assign(window, { inspectDelay: 300 })),
+        );
     switched = true;
     await page.keyboard.press("2");
     await asked.promise;
@@ -154,8 +191,12 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
       undone = Date.now() + 300;
     }
     // Screen plays without the pipeline before its plan arrives.
-    const late = scenario === "late" || scenario === "slow";
+    const late =
+      scenario === "late" || scenario === "slow" || scenario === "busy";
     if (late) await expect(stage).toHaveAttribute("data-pipeline", "off");
+    // When Screen's document takes over, the playhead is still inside its clip.
+    const takeover = { frame: await clockFrame(), at: Date.now() };
+    if (scenario === "busy") expect(takeover.frame).toBeLessThan(270);
     // A Script cut while paused, before Screen draws, replaces the held picture.
     if (scenario === "cut") {
       await page.keyboard.press("Space");
@@ -248,6 +289,15 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
       expect(
         rows.filter(({ at, angle }) => angle === "screen" && at > undone),
       ).toEqual([]);
+    // Its first picture is Screen at the playhead, neither the camera nor a stale frame. The
+    // replacement may start up to a quarter second ahead of the clock it takes over.
+    if (scenario === "busy") {
+      const first = rows.find(({ at }) => at >= takeover.at)!;
+      const moved = Math.ceil(((first.at - takeover.at) * 30) / 1000);
+      expect(first.angle).toBe("screen");
+      expect(first.frame - 180).toBeGreaterThanOrEqual(takeover.frame - 1);
+      expect(first.frame - 180).toBeLessThanOrEqual(takeover.frame + moved + 8);
+    }
     const [h, m, s, f] = clock.split(":").map(Number);
     const seconds = (h! * 60 + m!) * 60 + s!;
     const target =

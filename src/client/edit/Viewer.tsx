@@ -1300,9 +1300,16 @@ export function Viewer({
               !editPicture()
             );
           };
+          const inspectedAt = performance.now();
           const { time: outgoingTime } = await outgoing.inspect();
           if (!samePass()) continue;
-          const lead = Math.max(seekSeconds + startupLead + 0.065, missedLead);
+          // The prepared frame must stay ahead through the reported time's age, the seek, and the
+          // round trip of the poll that checks it.
+          const roundTrip = (performance.now() - inspectedAt) / 1000;
+          const lead = Math.max(
+            seekSeconds + startupLead + 0.065 + 2 * roundTrip,
+            missedLead,
+          );
           const target = Math.min(
             Math.ceil(((outgoingTime + lead) * fps.num) / fps.den),
             end - 1,
@@ -1320,6 +1327,7 @@ export function Viewer({
           if (Math.abs(painted - time) > 0.0001)
             throw new Error("The preview did not draw the handoff frame.");
           shown = target;
+          let polled = 0;
           while (samePass()) {
             const askedAt = performance.now();
             const { time: reported } = await outgoing.inspect();
@@ -1335,11 +1343,21 @@ export function Viewer({
             // the old clock has too little time left before the prepared frame.
             const earliest = startupLead + (performance.now() - askedAt) / 1000;
             if (ahead < earliest) {
-              missedLead = lead + (earliest - ahead);
+              missedLead = lead + 2 * (earliest - ahead);
               break;
             }
             if (ahead > lead + 0.05) break;
-            if (ahead <= earliest + 0.032) {
+            // A poll costs a clock round trip and a frame, and either can take longer the next
+            // time. When the next one could step past the start window, wait out the rest of the
+            // lead instead.
+            const poll = Math.max(polled, earliest - startupLead + 0.016);
+            const rest = ahead - earliest - 0.016;
+            const waits = ahead > earliest + 0.032 && rest < 2 * poll;
+            if (waits) {
+              await new Promise((resolve) => setTimeout(resolve, rest * 1000));
+              if (!samePass()) break;
+            }
+            if (waits || ahead <= earliest + 0.032) {
               if (!canPromote(gen)) return;
               const attempt = new AbortController();
               const signal = AbortSignal.any([
@@ -1405,6 +1423,7 @@ export function Viewer({
               }
             }
             await nextFrame();
+            polled = (performance.now() - askedAt) / 1000;
           }
         }
         if (!currentDocument()) {
