@@ -2011,20 +2011,16 @@ export function createHyperframesApi(
     }
     // A document that may become the open preview keeps what it names.
     const pins = ramp?.pins ?? (timingOnly ? undefined : media?.rampPins());
+    const unsounded = ramp?.html ?? html;
     // After the ramps, whose prepared runs replace the sound of the clips they play.
     const served =
       media && response.ok && !url.searchParams.has("hf-capture")
-        ? await soundPreview(
-            ramp?.html ?? html,
-            url,
-            prefix,
-            project,
-            media,
-            pins,
-          )
-        : (ramp?.html ?? html);
+        ? await soundPreview(unsounded, url, prefix, project, media, pins)
+        : unsounded;
+    // A sound copy plays what its video file does, so a page opened before the copy was made
+    // still differs only in its faders.
     const mix = trackGainPreview(
-      served,
+      unsounded,
       activeCompositionPath,
       Boolean(audition),
     );
