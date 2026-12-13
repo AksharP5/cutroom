@@ -89,6 +89,9 @@ test("on Home an edit action is listed but cannot be highlighted or run", async 
   page,
 }) => {
   await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "New project", exact: true }),
+  ).toBeVisible();
   await page.keyboard.press("Control+Alt+k");
   const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await page.keyboard.type("ripple delete");
