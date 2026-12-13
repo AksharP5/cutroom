@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import type { Stats } from "node:fs";
 import {
   link,
   lstat,
@@ -19,7 +20,8 @@ import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { RenderRequestOptions } from "@hyperframes/producer";
 import { browserExecutable } from "./render";
-import { renderFailure } from "./renderFailure";
+import { diagnostics, renderFailure } from "./renderFailure";
+import { checkExport } from "./exportCheck";
 import { planCaptureBrowsers, planTitleCapture } from "./exportMemory";
 import { captureDocument } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
@@ -39,11 +41,15 @@ import {
 } from "./ownedDirectories";
 import { pruneFrameCache } from "./renderCache";
 import { measureLoudness } from "../timeline/audio";
+import { startMixWorker } from "../timeline/loudness";
+import type { MixInput } from "../timeline/loudnessWorker";
+import type { LoudnessStem } from "../../shared/timeline/loudness";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { createJobMachine } from "../../shared/jobs";
 import type {
   ExportCaptureNote,
+  ExportChecks,
   ExportDeliveredLoudness,
   ExportDeliveryGain,
   ExportFormat,
@@ -62,19 +68,25 @@ import {
 import type { ExportRate } from "../../shared/exportEstimate";
 
 type RenderOptions = Parameters<StudioApiAdapter["startRender"]>[0];
+type SoundOptions = Omit<RenderOptions, "format"> & { format: "wav" };
 /** Cutroom's output intent for one render, resolved against the composition it renders. */
 export type ExportRequest = Omit<
   ExportOptions,
-  "gpu" | "chapters" | "captions"
+  "gpu" | "chapters" | "captions" | "stems"
 > & {
   sidecars?: { filename: string; text: string }[];
-  captionSources?: Record<string, string>;
+  sourceSnapshot?: Record<string, string>;
+  wav?: {
+    mix: Pick<MixInput, "cacheDir" | "durationFrames" | "clips">;
+    stems: { role: LoudnessStem; filename: string }[];
+  };
   /** On unless the request turned it off. */
   gpu?: boolean;
   /** The rendered frame. */
   size?: { width: number; height: number };
   /** In the export's own frames, which differ from the composition's when `retimed`. */
   range: ExportOptions["range"];
+  checkRange?: NonNullable<ExportOptions["range"]>;
   /** The export plays at a rate other than the composition's. */
   retimed?: boolean;
 };
@@ -105,6 +117,8 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   sizeBytes?: number;
   files?: string[];
   loudness?: ExportDeliveredLoudness;
+  checks?: ExportChecks;
+  checkedAt?: number;
   cancel: () => Promise<void>;
 };
 const WorkerEvent = z.discriminatedUnion("type", [
@@ -189,14 +203,6 @@ async function checkDelivery(
       throw new Error(`Could not lower the encoded audio: ${result.stderr}`);
   }
   throw new Error("The encoded audio still exceeds -1 dBTP.");
-}
-
-async function diagnostics(stream: ReadableStream<Uint8Array>) {
-  let tail = "";
-  const decoder = new TextDecoder();
-  for await (const chunk of stream)
-    tail = (tail + decoder.decode(chunk, { stream: true })).slice(-8000);
-  return tail;
 }
 
 /** Each export writes into a folder with this prefix beside its destination. */
@@ -370,7 +376,10 @@ export function createRenderWorkers(configuration: {
    * sources. Without it they encode on the CPU.
    */
   gpu?: () => Promise<boolean>;
-  sourceOverrides?: (projectId: string) => Promise<Record<string, string>>;
+  sourceOverrides?: (
+    projectId: string,
+    sources?: Record<string, string>,
+  ) => Promise<Record<string, string>>;
   /**
    * Points clips whose background is removed at cutouts made for this export, after waiting for
    * their mattes. Null when the entry has none.
@@ -445,12 +454,17 @@ export function createRenderWorkers(configuration: {
   const subscribers = new Set<(job: RenderState) => void>();
   const prune = () => {
     for (const [id, job] of jobs)
-      if (job.finishedAt !== null && Date.now() - job.finishedAt > 300_000)
+      if (
+        job.finishedAt !== null &&
+        job.checks?.status !== "checking" &&
+        Date.now() - (job.checkedAt ?? job.finishedAt) > 300_000
+      )
         jobs.delete(id);
   };
   const active = () =>
     [...jobs.values()].find((job) => job.status === "rendering");
-  let closing = false;
+  const closing = new AbortController();
+  let checking = Promise.resolve();
   return {
     get(jobId: string) {
       prune();
@@ -475,11 +489,12 @@ export function createRenderWorkers(configuration: {
       };
     },
     start(
-      options: RenderOptions,
+      options: RenderOptions | SoundOptions,
       output?: ExportRequest,
       packageLayer = false,
     ): RenderState {
-      if (closing) throw new HttpError(503, "The renderer is shutting down.");
+      if (closing.signal.aborted)
+        throw new HttpError(503, "The renderer is shutting down.");
       const running = active();
       if (running)
         throw new HttpError(
@@ -508,10 +523,14 @@ export function createRenderWorkers(configuration: {
         path: join(dirname(outputPath), filename),
         text,
       }));
-      const metadataPath = options.outputPath.replace(
-        /\.(mp4|webm|mov|gif)$/,
-        ".meta.json",
-      );
+      const stems = (output?.wav?.stems ?? []).map(({ role, filename }) => ({
+        role,
+        path: join(dirname(outputPath), filename),
+      }));
+      const metadataPath =
+        options.format === "wav" || packageLayer
+          ? null
+          : options.outputPath.replace(/\.(mp4|webm|mov|gif)$/, ".meta.json");
       let scratch: string | undefined;
       let staging: string | undefined;
       const cancellation = new AbortController();
@@ -521,6 +540,7 @@ export function createRenderWorkers(configuration: {
       > = null;
       /** From the moment the file is linked into place the export has happened; a late cancel can't undo it. */
       let publishing = false;
+      let published: Stats | undefined;
       const isCancelling = () => job.state.status === "cancelling";
       const signalWorker = (signal: NodeJS.Signals) => {
         if (!worker) return;
@@ -603,17 +623,53 @@ export function createRenderWorkers(configuration: {
           return job.state.status === "failed" ? job.state.error : undefined;
         },
         outputPath,
-        files: sidecars.length
-          ? [outputPath, ...sidecars.map(({ path }) => path)]
-          : undefined,
+        files:
+          sidecars.length || options.format === "wav"
+            ? [
+                outputPath,
+                ...sidecars.map(({ path }) => path),
+                ...stems.map(({ path }) => path),
+              ]
+            : undefined,
         cancel,
       };
       const started = performance.now();
+      const publish = async (
+        delivery: string,
+        files: { staged: string; path: string }[],
+      ) => {
+        if (isCancelling()) return;
+        publishing = true;
+        published = await stat(delivery);
+        await publishFiles([...files, { staged: delivery, path: outputPath }]);
+        state.sizeBytes = published.size;
+        if (!packageLayer) {
+          // The file is already the person's; a failed record only drops it from the renders list.
+          for (const path of [...stems.map(({ path }) => path), outputPath])
+            await configuration
+              .published?.(options.project.id, path)
+              .catch((error: unknown) =>
+                console.warn(
+                  `Could not add ${basename(path)} to the project's renders:`,
+                  error instanceof Error ? error.message : error,
+                ),
+              );
+          if (metadataPath)
+            await writeFile(
+              metadataPath,
+              JSON.stringify({
+                status: "complete",
+                durationMs: Math.round(performance.now() - started),
+              }),
+            );
+        }
+        state.stage = "Finished";
+      };
       task = (async () => {
         const node = Bun.which("node");
         if (!node)
           throw new Error(
-            "Node.js 22.18 or newer is required for local video exports.",
+            "Node.js 22.18 or newer is required for local exports.",
           );
         await mkdir(dirname(outputPath), { recursive: true });
         // Refuse a taken name before rendering. Publishing refuses it again, so no file is replaced.
@@ -621,8 +677,60 @@ export function createRenderWorkers(configuration: {
           throw new Error(
             `A file named "${basename(outputPath)}" is already there. Choose another name.`,
           );
-        let sources = await configuration.sourceOverrides?.(options.project.id);
+        let sources = await configuration.sourceOverrides?.(
+          options.project.id,
+          output?.sourceSnapshot,
+        );
         if (isCancelling()) return;
+        if (options.format === "wav") {
+          if (!output?.wav)
+            throw new Error("Choose a timeline to export as WAV.");
+          await startup;
+          const dir = await mkdtemp(join(dirname(outputPath), STAGING_PREFIX));
+          staging = dir;
+          if (isCancelling()) return;
+          const rendered = join(dir, basename(outputPath));
+          const files = stems.map(({ role, path }) => ({
+            role,
+            path,
+            staged: join(dir, basename(path)),
+          }));
+          const mix = startMixWorker({
+            projectDir: options.project.dir,
+            entryFile: state.composition,
+            sources: sources ?? {},
+            ...output.wav.mix,
+            fps: options.fps,
+            wav: {
+              outputPath: rendered,
+              range: state.range,
+              loudness: output.loudness,
+              variables: options.variables,
+              stems: files.map(({ role, staged }) => ({ role, path: staged })),
+            },
+          });
+          worker = mix.worker;
+          let completed = false;
+          for await (const event of mix.events) {
+            if (isCancelling()) continue;
+            if (event.type === "progress") {
+              state.stage = event.stage;
+              job.transition({
+                status: "running",
+                progress: event.progress / 100,
+              });
+            }
+            if (event.type === "exported") {
+              state.loudness = event.loudness;
+              completed = true;
+            }
+          }
+          const code = await worker.exited;
+          if (isCancelling()) return;
+          if (!completed || code !== 0)
+            throw new Error("The WAV render stopped before finishing.");
+          return publish(rendered, files);
+        }
         {
           const path = join(
             options.project.dir,
@@ -1076,29 +1184,7 @@ export function createRenderWorkers(configuration: {
           await writeFile(staged, text, { flag: "wx" });
           files.push({ staged, path });
         }
-        if (isCancelling()) return;
-        publishing = true;
-        await publishFiles([...files, { staged: delivery, path: outputPath }]);
-        state.sizeBytes = (await stat(outputPath)).size;
-        if (!packageLayer) {
-          // The file is already the person's; a failed record only drops it from the renders list.
-          await configuration
-            .published?.(options.project.id, outputPath)
-            .catch((error: unknown) =>
-              console.warn(
-                `Could not add ${basename(outputPath)} to the project's renders:`,
-                error instanceof Error ? error.message : error,
-              ),
-            );
-          await writeFile(
-            metadataPath,
-            JSON.stringify({
-              status: "complete",
-              durationMs: Math.round(performance.now() - started),
-            }),
-          );
-        }
-        state.stage = "Finished";
+        await publish(delivery, files);
       })()
         .catch((error: unknown) => {
           failure = error instanceof Error ? error.message : String(error);
@@ -1120,12 +1206,12 @@ export function createRenderWorkers(configuration: {
             await errors;
             const cleanup: Promise<unknown>[] = [];
             // Cleanup touches only what this job made; the destination is the user's once linked.
-            if (!packageLayer && (isCancelling() || failure))
+            if (metadataPath && (isCancelling() || failure))
               cleanup.push(rm(metadataPath, { force: true }));
             if (scratch) cleanup.push(remove(scratch));
             if (matteCleanup) cleanup.push(matteCleanup());
             rampRuns?.release();
-            if (worker) cleanup.push(pruneFrames());
+            if (worker && options.format !== "wav") cleanup.push(pruneFrames());
             // A folder moved mid-export takes staging with it; say so rather than claim it was removed.
             if (staging)
               cleanup.push(
@@ -1175,6 +1261,30 @@ export function createRenderWorkers(configuration: {
               });
             else job.transition({ status: "done", progress: 1 });
             state.finishedAt = Date.now();
+            const file = published;
+            const range = output?.checkRange;
+            if (state.status === "complete" && file && range && !packageLayer) {
+              state.checks = { status: "checking" };
+              checking = checking.then(async () => {
+                try {
+                  state.checks = await checkExport(
+                    outputPath,
+                    range,
+                    file,
+                    closing.signal,
+                  );
+                } catch (error) {
+                  state.checks = {
+                    status: "failed",
+                    error:
+                      error instanceof Error ? error.message : String(error),
+                  };
+                }
+                state.checkedAt = Date.now();
+                for (const listener of subscribers) listener(state);
+              });
+            }
+            for (const listener of subscribers) listener(state);
           }
         });
       prune();
@@ -1183,13 +1293,14 @@ export function createRenderWorkers(configuration: {
       return state;
     },
     async cancelAll() {
-      closing = true;
+      closing.abort();
       await startup;
       const results = await Promise.allSettled(
         [...jobs.values()]
           .filter((state) => state.status === "rendering")
           .map((state) => state.cancel()),
       );
+      await checking;
       const failures = results
         .filter((result) => result.status === "rejected")
         .map((result) => result.reason);

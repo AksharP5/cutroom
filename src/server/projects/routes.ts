@@ -161,6 +161,7 @@ export function createProjectRoutes(
       ExportDestinationSchema.partial({ directory: true }).extend({
         chapters: z.stringbool().optional(),
         captions: z.literal("srt").optional(),
+        stems: z.stringbool().optional(),
       }),
       c.req.query(),
     );

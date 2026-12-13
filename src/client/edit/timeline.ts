@@ -1272,6 +1272,7 @@ async function read(
   answers.set(view.composition, view);
   select?.(view);
   if (!isOpen(projectId, view.composition)) return view;
+  let notice: Promise<void> | undefined;
   if (
     confirmed?.view.composition === view.composition &&
     confirmed.view.revision !== view.revision &&
@@ -1282,8 +1283,7 @@ async function read(
     const replayOnly =
       head >= 0 && newer.length && newer.every(({ undoes }) => undoes);
     if (!replayOnly)
-      await noticeOutside(projectId, confirmed.view, view, { signal });
-    if (signal?.aborted || !isOpen(projectId, composition)) return view;
+      notice = noticeOutside(projectId, confirmed.view, view, { signal });
   }
   const unchangedView =
     confirmed?.projectId === projectId &&
@@ -1294,6 +1294,8 @@ async function read(
     JSON.stringify(confirmed.view) === JSON.stringify(view);
   confirmed = { projectId, view: unchangedView ? confirmed!.view : view };
   settle(projectId, confirmed.view, history);
+  // Keep notices in edit order without holding the saved picture for the author's name.
+  if (notice) await notice;
   return view;
 }
 

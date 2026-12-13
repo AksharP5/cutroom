@@ -153,8 +153,11 @@ async function start() {
       })
       .parse(value);
     const path = await realpath(input.path);
-    if (!/\.(mp4|mov|webm|gif)$/i.test(path) || !(await stat(path)).isFile())
-      throw new Error("Choose an exported MP4, MOV, WebM or GIF file.");
+    if (
+      !/\.(mp4|mov|webm|gif|wav)$/i.test(path) ||
+      !(await stat(path)).isFile()
+    )
+      throw new Error("Choose an exported MP4, MOV, WebM, GIF or WAV file.");
     if (input.action === "reveal") {
       shell.showItemInFolder(path);
       return;

@@ -1125,6 +1125,70 @@ test("a ripple delete keeps the new footage visible while the old preview is ret
   );
 });
 
+test("a failed footage read after a ripple delete never uncovers the deleted frame", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) => `
+    <video id="v0" src="a.mp4" muted data-start="0" data-duration="1" data-track-index="0" style="${fill}"></video>
+    <video id="v1" src="a.mp4" muted data-start="1" data-duration="2" data-media-start="${seconds(47)}" data-track-index="0" style="${fill}"></video>
+    <div id="title" data-start="0" data-duration="3" data-track-index="1" style="position:absolute;top:25%;width:40%;height:40%;background:purple">Title</div>`,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  const [withTitle] = await pictures(page, created, 30, [45, 15], true, true);
+  const stage = page.locator(".edit-stage");
+  const shown = async () => {
+    const shot = (await page.locator(".edit-picture").screenshot()).toString(
+      "base64",
+    );
+    return (await compare(page, [shot], [shot]))[0]!.numbers[0];
+  };
+  await page.locator('[data-clip="v0"]').click();
+  await typeFrame(page, 15, 30);
+  await expect.poll(shown).toBe(15);
+  const fail = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/isolated-preview?*", async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  await page.route("**/pipeline?*", async (route) => {
+    await fail.promise;
+    await route.abort();
+  });
+  try {
+    await page.keyboard.press("Delete");
+    await expect.poll(shown).toBe(62);
+    fail.resolve();
+    await expect(stage).toHaveAttribute("data-pipeline", "off");
+    await expect(page.locator("iframe[data-live]")).not.toHaveAttribute(
+      "data-seek-pending",
+    );
+    expect(await shown()).toBe(62);
+    await page.keyboard.press("Space");
+    await expect(
+      page.getByRole("button", { name: "Play", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(350);
+    const held = (await page.locator(".edit-picture").screenshot()).toString(
+      "base64",
+    );
+    await expectSamePictures(page, [withTitle!], [held], [62]);
+    await page.keyboard.press("Space");
+  } finally {
+    fail.resolve();
+    release.resolve();
+  }
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect(page.locator(".edit-pipeline")).toBeHidden();
+  expect(await shown()).toBe(62);
+  await typeFrame(page, 16, 30);
+  await expect.poll(shown).toBe(63);
+});
+
 test("a clip the pipeline cannot draw plays in HyperFrames on top while the pipeline draws the rest", async ({
   browser,
   request,

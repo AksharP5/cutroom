@@ -354,6 +354,80 @@ test("transforms carry in Resolve's units and eased keyframes are drawn frame by
   expect(scale).toBeLessThan(62);
 });
 
+const zoom = (
+  track: number,
+  at: number,
+  duration: number,
+  width: number,
+  ramps: { in?: number; out?: number } = {},
+): CommandInput => {
+  const inset = (1 - width) / 2;
+  return {
+    type: "insert",
+    track,
+    at,
+    clip: {
+      id: `zoom-${track}`,
+      kind: "adjustment",
+      duration,
+      region: {
+        effect: "zoom",
+        in: 0,
+        out: 0,
+        ...ramps,
+        box: { x: inset, y: inset, width, height: width },
+      },
+    },
+  };
+};
+
+function zoomedScale(...zooms: CommandInput[]) {
+  const { fcpxml } = edit(
+    [
+      { type: "remove", clipIds: ["inset"] },
+      { type: "setTiming", clipId: "a", mediaStart: 0 },
+      ...zooms,
+    ],
+    0,
+    { num: 30, den: 1 },
+  );
+  return fcpxml.match(/<param name="scale"[\s\S]*?<\/param>/)![0];
+}
+
+test.each([
+  [1, 2],
+  [2, 1],
+])(
+  "a zoom on track %i ends when the zoom on track %i starts",
+  (first, second) => {
+    const scale = zoomedScale(
+      zoom(first, 0, 90, 0.5),
+      zoom(second, 30, 30, 0.25),
+    );
+    expect(scale).toContain('<keyframe time="967/1000s" value="2 2"/>');
+    expect(scale).toContain('<keyframe time="3001/3000s" value="4 4"/>');
+    expect(scale).toContain('<keyframe time="1967/1000s" value="4 4"/>');
+    expect(scale).toContain('<keyframe time="6001/3000s" value="1 1"/>');
+  },
+);
+
+test.each([
+  ["in", 90, 10],
+  ["out", 60, 50],
+] as const)(
+  "a zoom cut off during its ramp %s holds full strength, as playback does",
+  (ramp, duration, next) => {
+    const scale = zoomedScale(
+      zoom(1, 0, duration, 0.5, { [ramp]: 20 }),
+      zoom(2, next, 30, 0.25),
+    );
+    const values = new Set(
+      [...scale.matchAll(/<keyframe [^>]*value="([^"]+)"/g)].map((m) => m[1]),
+    );
+    expect(values).toEqual(new Set(["2 2", "4 4", "1 1"]));
+  },
+);
+
 test("the marker EDL remains available and the importer retains the full marker", () => {
   const { fcpxml, markers, timelineMarkers, notes } = edit();
   expect(fcpxml).toContain('name="Shot &quot;A&quot; &amp; &lt;B&gt;"');

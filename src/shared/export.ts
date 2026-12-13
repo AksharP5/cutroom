@@ -2,10 +2,13 @@ import { z } from "zod";
 import { FpsSchema } from "./timeline/schema.ts";
 import type { Fps, Timeline } from "./timeline/schema";
 import { frameTime } from "./timeline/time.ts";
+import { SCENES } from "./timeline/scene.ts";
 import { VariableValuesSchema } from "./variables.ts";
 
-export const exportFormats = ["mp4", "mov", "webm", "gif"] as const;
+export const exportFormats = ["mp4", "mov", "webm", "gif", "wav"] as const;
 export const ExportFormatSchema = z.enum(exportFormats);
+export const ExportSceneSchema = z.enum(SCENES).exclude(["half"]);
+export type ExportScene = z.infer<typeof ExportSceneSchema>;
 export type ExportFormat = z.infer<typeof ExportFormatSchema>;
 export const GifLoopSchema = z.number().int().min(0).max(65535);
 /** What each format carries. MOV and WebM keep transparency, for overlays in another editor. */
@@ -14,6 +17,7 @@ export const exportFormatDetails: Record<ExportFormat, string> = {
   mov: "ProRes 4444 with alpha / AAC",
   webm: "VP9 with alpha / Opus",
   gif: "Animated, no sound",
+  wav: "sound only",
 };
 
 export const ExportRangeSchema = z
@@ -29,13 +33,19 @@ export const ExportLoudnessSchema = z.literal(exportLoudnessTargets);
 export type ExportLoudness = z.infer<typeof ExportLoudnessSchema>;
 
 const FilenameSchema = z.string().trim().min(1).max(200);
-const videoFilename = /^[^/\\\x00-\x1f]+\.(mp4|mov|webm|gif)$/i;
-const videoFilenameMessage =
-  "Use an MP4, MOV, WebM or GIF file name without folders.";
+const mediaFilename = /^[^/\\\x00-\x1f]+\.(mp4|mov|webm|gif|wav)$/i;
+const mediaFilenameMessage =
+  "Use an MP4, MOV, WebM, GIF or WAV file name without folders.";
 /** One path segment that can't climb out of the chosen folder or be hidden or trimmed by the system. */
 const folderName = /^(?!\.)[^/\\\x00-\x1f\x7f]+(?<!\.)$/;
 
 const sidecars = {
+  stems: z
+    .boolean()
+    .optional()
+    .describe(
+      "WAV only: also save the dialogue, music and effects mixes before Main, one WAV per role. Each bus must feed a single stem",
+    ),
   chapters: z
     .boolean()
     .optional()
@@ -53,7 +63,8 @@ const sidecars = {
 /** Extra intent on the existing Studio render request. Omit it for Studio's usual defaults. */
 export const ExportOptionsSchema = z.object({
   ...sidecars,
-  filename: FilenameSchema.regex(videoFilename, videoFilenameMessage),
+  scene: ExportSceneSchema.optional(),
+  filename: FilenameSchema.regex(mediaFilename, mediaFilenameMessage),
   directory: z.string().trim().min(1),
   /** In the composition's frames. */
   range: ExportRangeSchema.nullable(),
@@ -153,8 +164,11 @@ export function retimeFrames(
 export const ExportStartSchema = ExportDestinationSchema.partial()
   .extend({
     ...sidecars,
+    scene: ExportSceneSchema.optional().describe(
+      "Video only: show every camera and screen piece in this layout without editing the timeline. Omit for As cut. Requires a timeline with scenes.",
+    ),
     filename: FilenameSchema.optional().describe(
-      "The video's file name, or for resolve the package folder's name",
+      "The video or WAV file name, or for resolve the package folder's name",
     ),
     composition: z
       .string()
@@ -198,7 +212,7 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
       "MP4 only: the most megabits per second the picture may use, on top of quality, for upload limits; omit for none",
     ),
     loudness: ExportLoudnessSchema.optional().describe(
-      "Deliver the sound at -16 or -14 LUFS integrated: one gain measured over the exported range, then a true-peak limiter at -1.5 dBTP; the timeline's Main is unchanged. Omit to leave the mix as it is. Not for GIF or resolve",
+      "Deliver the sound at -16 or -14 LUFS integrated: one gain measured over the exported range, then a true-peak limiter at -1.5 dBTP; Main and WAV stems are unchanged. Omit to leave the mix as it is. Not for GIF or resolve",
     ),
     variables: VariableValuesSchema.optional().describe(
       "Composition variable overrides by id, as variables_list declares them, like hyperframes render --variables. Each value must fit its declaration; omitted variables render their defaults. The preview's overrides are not applied unless passed here",
@@ -206,7 +220,22 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
   })
   .superRefine((input, context) => {
     const { format, filename, maxBitrate, loudness } = input;
-    if (format === "resolve" && (input.chapters || input.captions))
+    if (input.scene && (format === "wav" || format === "resolve"))
+      context.addIssue({
+        code: "custom",
+        path: ["scene"],
+        message: "Choose a video format to override the scene.",
+      });
+    if (input.stems && format !== "wav")
+      context.addIssue({
+        code: "custom",
+        path: ["stems"],
+        message: "Stems need a WAV export.",
+      });
+    if (
+      (format === "resolve" || format === "wav") &&
+      (input.chapters || input.captions)
+    )
       context.addIssue({
         code: "custom",
         message: "Chapters and captions files need a video export.",
@@ -221,7 +250,7 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
       context.addIssue({
         code: "custom",
         path: ["loudness"],
-        message: "A loudness target applies to MP4, MOV and WebM.",
+        message: "A loudness target applies to MP4, MOV, WebM and WAV.",
       });
     if (filename === undefined) return;
     if (format === "resolve") {
@@ -234,11 +263,11 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
         });
       return;
     }
-    if (!videoFilename.test(filename))
+    if (!mediaFilename.test(filename))
       context.addIssue({
         code: "custom",
         path: ["filename"],
-        message: videoFilenameMessage,
+        message: mediaFilenameMessage,
       });
   });
 
@@ -360,9 +389,36 @@ export type ExportDeliveredLoudness = z.infer<
   typeof ExportDeliveredLoudnessSchema
 >;
 
+const ExportChecksSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("checking") }),
+  z.object({ status: z.literal("failed"), error: z.string() }),
+  z.object({
+    status: z.literal("complete"),
+    codec: z.string(),
+    width: z.int().positive(),
+    height: z.int().positive(),
+    fps: FpsSchema,
+    videoStart: z.number().nullable(),
+    audio: z
+      .object({
+        codec: z.string(),
+        start: z.number(),
+        streamStart: z.number().nullable(),
+      })
+      .nullable(),
+    expectedFrames: z.int().positive(),
+    frames: z.int().positive(),
+    /** Zero-based frames at the export rate, including the range offset. */
+    flashes: z.array(z.int().nonnegative()),
+  }),
+]);
+export type ExportChecks = z.infer<typeof ExportChecksSchema>;
+
 export const ExportJobSchema = z.object({
   jobId: z.string(),
   projectId: z.string(),
+  composition: z.string().optional(),
+  checks: ExportChecksSchema.optional(),
   name: z.string(),
   status: z.enum(["rendering", "complete", "failed", "cancelled"]),
   progress: z.number().min(0).max(100),

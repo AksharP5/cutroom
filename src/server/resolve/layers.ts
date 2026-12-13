@@ -48,8 +48,31 @@ export function layerTracks(
 ): LayerTrack[] {
   const { hidden } = trackMix(timeline);
   const byTrack = new Map<number, Clip[]>();
+  const byTrackEnd = new Map<number, Map<number, Clip[]>>();
+  const byTrackStart = new Map<number, Map<number, Clip[]>>();
+  const addCut = (
+    index: Map<number, Map<number, Clip[]>>,
+    track: number,
+    cut: number,
+    clip: Clip,
+  ) => {
+    let cuts = index.get(track);
+    if (!cuts) {
+      cuts = new Map();
+      index.set(track, cuts);
+    }
+    let atCut = cuts.get(cut);
+    if (!atCut) {
+      atCut = [];
+      cuts.set(cut, atCut);
+    }
+    atCut.push(clip);
+  };
   const layers: LayerTrack[] = [];
   for (const clip of timeline.clips) {
+    if (clip.transitionOut)
+      addCut(byTrackEnd, clip.track, clip.start + clip.duration, clip);
+    if (clip.transitionIn) addCut(byTrackStart, clip.track, clip.start, clip);
     if (
       isAudioKind(clip.kind) ||
       native.has(clip.id) ||
@@ -100,25 +123,31 @@ export function layerTracks(
   }
   for (const layer of layers) {
     const handles = new Map<string, TransitionEdge[]>();
+    let layerClips: ReadonlySet<Clip> | undefined;
     const opens = (clip: Clip, edge: TransitionEdge) => {
       const transition = edge === "in" ? clip.transitionIn : clip.transitionOut;
+      if (!transition) return false;
       const cut = edge === "in" ? clip.start : clip.start + clip.duration;
+      const candidates = (edge === "in" ? byTrackEnd : byTrackStart)
+        .get(clip.track)
+        ?.get(cut);
+      if (!candidates) return false;
+      layerClips ??= new Set(layer.clips);
       // A transition between two clips of one render is drawn into it.
-      return timeline.clips.some(
+      return candidates.some(
         (other) =>
-          other.track === clip.track &&
-          !layer.clips.includes(other) &&
-          (edge === "in"
-            ? other.start + other.duration === cut &&
-              sameTransition(transition, other.transitionOut)
-            : other.start === cut &&
-              sameTransition(transition, other.transitionIn)),
+          !layerClips!.has(other) &&
+          sameTransition(
+            transition,
+            edge === "in" ? other.transitionOut : other.transitionIn,
+          ),
       );
     };
     for (const clip of layer.clips) {
-      const edges = (["in", "out"] as const).filter((edge) =>
-        opens(clip, edge),
-      );
+      if (!clip.transitionIn && !clip.transitionOut) continue;
+      const edges: TransitionEdge[] = [];
+      if (opens(clip, "in")) edges.push("in");
+      if (opens(clip, "out")) edges.push("out");
       if (!edges.length) continue;
       handles.set(clip.id, edges);
       const bounds = elementBounds(clip);
