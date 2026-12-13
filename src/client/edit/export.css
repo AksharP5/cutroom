@@ -261,10 +261,6 @@
 .export-error-details summary::-webkit-details-marker {
   display: none;
 }
-.export-error-details summary svg {
-  color: var(--text-tertiary);
-  transition: transform var(--duration-hover) var(--ease-out);
-}
 .export-error-details[open] summary svg {
   transform: rotate(90deg);
 }

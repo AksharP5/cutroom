@@ -51,6 +51,14 @@ button:disabled {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
+.chat-tool-caret,
+.export-error-details summary svg {
+  color: var(--text-tertiary);
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform var(--duration-hover) var(--ease-out);
+  }
+}
 input,
 textarea {
   background: var(--surface-raised);
@@ -1659,10 +1667,6 @@ button.chat-steps[data-finished]:hover {
 }
 .chat-tool summary::-webkit-details-marker {
   display: none;
-}
-.chat-tool-caret {
-  color: var(--text-tertiary);
-  transition: transform var(--duration-hover) var(--ease-out);
 }
 :is(.chat-tool[open], .chat-steps[aria-expanded="true"]) .chat-tool-caret {
   transform: rotate(90deg);
