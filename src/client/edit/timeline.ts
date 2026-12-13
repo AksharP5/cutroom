@@ -18,6 +18,7 @@ import {
   TAB_ORIGIN_HEADER,
   TIMELINE_SAVE_ECHO_HEADER,
   CommandSchema,
+  CutMarkSchema,
   ClipboardSchema,
   TimelineViewSchema,
 } from "../../shared/timeline/schema";
@@ -154,7 +155,11 @@ const historyControls = (projectId: string) =>
   pending.some((edit) => edit.projectId === projectId)
     ? pendingEditHistory
     : confirmedHistory;
-const TimelineEditsSchema = TimelineViewSchema.pick({ clipEdits: true });
+const TimelineEditsSchema = TimelineViewSchema.pick({ clipEdits: true }).extend(
+  {
+    humanCuts: z.array(CutMarkSchema).optional(),
+  },
+);
 export function readReviewEntries(
   projectId: string,
   composition: string,
@@ -724,11 +729,7 @@ async function noticeOutside(
     : null;
   if (signal?.aborted || !isOpen(projectId, after.composition)) return;
   if (details?.clipEdits)
-    change = outsideChanges(
-      before,
-      { ...after, clipEdits: details.clipEdits },
-      clipsOnly,
-    );
+    change = outsideChanges(before, { ...after, ...details }, clipsOnly);
   if (!change.timelineChanged) return;
   if (!outsideStarted) outsideStarted = Date.now();
   for (const [id, kind] of change.changes) outsideClips.set(id, kind);

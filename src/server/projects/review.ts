@@ -793,6 +793,7 @@ export function createReviewService(store: ProjectStore) {
       const agentChanges = new Set<string>();
       const agentMarks: AgentMark[] = [];
       const reviewEntries: string[] = [];
+      const humanCuts: CutMark[] = [];
       const clipEdits: ReturnType<typeof describeMember>[] = [];
       const latest = new Map<
         string | null,
@@ -805,6 +806,9 @@ export function createReviewService(store: ProjectStore) {
         if (keys && !keys.has(entry.id)) continue;
         const local = compositionsOf(ledger, entry).has(path);
         if (local) reviewEntries.push(entry.id);
+        if (keys && local && entry.by === "human")
+          for (const { frame, length } of entry.marks ?? [])
+            if (length) humanCuts.push({ frame, length });
         if (
           !detail &&
           (!local || entry.by !== "agent" || entry.accepted === true)
@@ -869,6 +873,7 @@ export function createReviewService(store: ProjectStore) {
         agentChanges: [...agentChanges],
         agentMarks: agentMarks.toSorted((a, b) => a.frame - b.frame),
         reviewEntries,
+        ...(humanCuts.length && { humanCuts }),
         ...(detail && {
           clipEdits: keys
             ? [...latest.values()]
@@ -1094,17 +1099,26 @@ export function createReviewService(store: ProjectStore) {
         );
         return { clipEdits, agentChanges };
       }),
-    changeDetails: (
-      project: Project,
-      composition: string,
-      entries?: ReadonlySet<string>,
-    ) =>
+    changeDetails: (project: Project, composition: string) =>
       serialize(
         project,
         async () =>
-          (await clipChanges(project, composition, true, entries)).clipEdits ??
-          [],
+          (await clipChanges(project, composition, true)).clipEdits ?? [],
       ),
+    entryChanges: (
+      project: Project,
+      composition: string,
+      entries: ReadonlySet<string>,
+    ) =>
+      serialize(project, async () => {
+        const { clipEdits = [], humanCuts } = await clipChanges(
+          project,
+          composition,
+          true,
+          entries,
+        );
+        return { clipEdits, humanCuts };
+      }),
     changeSummary: (project: Project, composition: string) =>
       serialize(project, () => clipChanges(project, composition, false)),
     /** The projection and its attribution must describe the same admitted source edits. */

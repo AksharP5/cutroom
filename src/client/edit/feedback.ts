@@ -1,10 +1,12 @@
 import type {
   Clip,
   Command,
+  CutMark,
   Timeline,
   TimelineView,
 } from "../../shared/timeline/schema";
 import { clipName } from "../../shared/timeline/labels";
+import { rangeTracks } from "../../shared/timeline/apply";
 
 /**
  * Names what an overwrite took. A clip replaced whole is always named. One that lost only part
@@ -116,14 +118,18 @@ export function removedNotice(removed: RemovedClips, timeline: Timeline) {
   return `Also removed ${count} clip${count === 1 ? "" : "s"} on ${tracks.join(", ")}.`;
 }
 
-function clipContent({ sourceRestrictions, ...clip }: Clip) {
+function clipContent(
+  { sourceRestrictions, ...clip }: Clip,
+  start = clip.start,
+) {
+  clip.start = start;
   return JSON.stringify(clip);
 }
 
 /** Compare confirmed projections, never the optimistic preview or the playback clock. */
 export function outsideChanges(
   before: TimelineView,
-  after: TimelineView,
+  after: TimelineView & { humanCuts?: readonly CutMark[] },
   clipsOnly = false,
 ) {
   const known = new Set(before.clipEdits?.map((edit) => edit.id));
@@ -138,15 +144,24 @@ export function outsideChanges(
   );
   const next = new Map(after.timeline.clips.map((clip) => [clip.id, clip]));
   const changes = new Map<string, "moved" | "added" | "deleted" | "updated">();
+  const humanCuts = after.humanCuts ?? [];
+  const tracks = humanCuts.length ? rangeTracks(before.timeline, true) : null;
   for (const [id, clip] of previous) {
     const to = next.get(id);
-    if (!to) changes.set(id, "deleted");
-    else if (clipContent(clip) !== clipContent(to))
+    if (!to) {
+      changes.set(id, "deleted");
+      continue;
+    }
+    // Review records the cuts, not every downstream clip they shifted. Each frame
+    // is where the gap closed, after the preceding cuts.
+    let start = clip.start;
+    if (tracks?.has(clip.track) && !authors.has(id))
+      for (const { frame, length } of humanCuts)
+        if (length && start >= frame + length) start -= length;
+    if (clipContent(clip, start) !== clipContent(to))
       changes.set(
         id,
-        to.start !== clip.start || to.track !== clip.track
-          ? "moved"
-          : "updated",
+        to.start !== start || to.track !== clip.track ? "moved" : "updated",
       );
   }
   for (const id of next.keys()) if (!previous.has(id)) changes.set(id, "added");

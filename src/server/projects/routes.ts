@@ -582,13 +582,13 @@ export function createProjectRoutes(
       }),
       await c.req.json(),
     );
-    return c.json({
-      clipEdits: await reviews.changeDetails(
+    return c.json(
+      await reviews.entryChanges(
         project,
         canonicalProjectPath(composition),
         new Set(entries),
       ),
-    });
+    );
   });
   api.post("/projects/:id/review/changes/accept-all", async (c) => {
     const project = await store.get(c.req.param("id"));
