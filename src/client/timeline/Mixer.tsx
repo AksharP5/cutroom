@@ -799,7 +799,7 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
     // The editor shows an edit it takes at once; one it refused leaves the saved gain. A refusal
     // from the server later changes the props, which sends the saved gain again.
     requestAnimationFrame(() => {
-      if (shownVolume.current !== next) reset();
+      if (shownVolume.current === volume) reset();
     });
   };
 
