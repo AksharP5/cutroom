@@ -1559,7 +1559,7 @@ function run(
           `${clipName(target)} has no source to slip.`,
         );
       if (command.by === 0) return timeline;
-      return within(timeline, edit, command.by, (frames, later) =>
+      return within(timeline, edit, command, (frames, later) =>
         frames
           ? `${clipName(target)} can slip at most ${frameCount(frames)} ${later ? "later" : "earlier"} in its source`
           : `${clipName(target)} cannot slip ${later ? "later" : "earlier"}`,
@@ -1570,7 +1570,7 @@ function run(
       const edit = slideEdit(timeline, named);
       if (command.by === 0) return timeline;
       const name = clipName(named[0]!);
-      return within(timeline, edit, command.by, (frames, later) =>
+      return within(timeline, edit, command, (frames, later) =>
         frames
           ? `${name} can slide at most ${frameCount(frames)} ${later ? "later" : "earlier"}`
           : `${name} cannot slide ${later ? "later" : "earlier"}`,
@@ -4956,21 +4956,25 @@ function reachSide(plan: OneParamEdit, sign: 1 | -1) {
 function within(
   before: Timeline,
   plan: OneParamEdit,
-  by: number,
+  { type, by }: Extract<Command, { type: "slip" | "slide" }>,
   describe: (frames: number, later: boolean) => string,
 ) {
   const after = plan.edit(by);
   const refusal = attempt(before, after);
-  if (!refusal) return after;
-  if (!outOfRoom(refusal)) throw refusal;
+  if (refusal && !outOfRoom(refusal)) throw refusal;
   const sign: 1 | -1 = by > 0 ? 1 : -1;
+  // A legal slip result is always reachable, but a slide can land clear past a neighbour.
+  if (!refusal && (type === "slip" || Math.abs(by) <= plan.estimate(sign)))
+    return after;
   const side = reachSide(plan, sign);
+  const error = side.error ?? refusal;
+  if (!error || (!refusal && Math.abs(by) <= side.frames)) return after;
   // Run full attempt once at the exact boundary to guarantee identical refusal messaging.
   const exactError = Number.isFinite(side.frames)
-    ? (attempt(before, plan.edit(sign * (side.frames + 1))) ?? side.error)
-    : side.error;
-  if (exactError && !outOfRoom(exactError)) throw exactError;
-  const reason = (exactError ?? refusal).message.replace(/\.$/, "");
+    ? (attempt(before, plan.edit(sign * (side.frames + 1))) ?? error)
+    : error;
+  if (!outOfRoom(exactError)) throw exactError;
+  const reason = exactError.message.replace(/\.$/, "");
   const limit = reason.charAt(0).toLowerCase() + reason.slice(1);
   throw new TimelineError(
     "out_of_bounds",
