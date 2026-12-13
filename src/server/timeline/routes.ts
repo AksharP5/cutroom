@@ -1237,7 +1237,12 @@ export function createTimelineRoutes(
       );
       const changes = passes
         .filter((pass) => !pass.noteIds?.some((id) => holding.has(id)))
-        .map(({ members, ...pass }) => pass);
+        .map(({ members, ...pass }) => {
+          // A row can show its clip only when the pass changed exactly one.
+          const clips = new Set(members.flatMap(({ clipId }) => clipId ?? []));
+          const [revealClipId] = clips.size === 1 ? clips : [];
+          return { ...pass, revealClipId };
+        });
       return c.json({
         hasChanges: passes.length > 0,
         pending: changes.length,
