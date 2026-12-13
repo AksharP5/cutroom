@@ -986,6 +986,14 @@ export function attachPipeline(
         auditionAtDraw.hovered !== currentAudition.hovered
       )
         return;
+      // Taking over at rest, a picture for a playhead that has since moved would cover the
+      // preview's newer one. The draw already waiting shows the new playhead.
+      if (
+        state.kind === "stopped" &&
+        !usePipeline.getState().active &&
+        useTransport.getState().frame !== frame
+      )
+        return;
       // Taking over during Play, the first picture decoded from a cold start is already behind
       // the preview's. Skip it once: the next draw starts from the frames decoded on from it.
       if (
