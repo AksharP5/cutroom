@@ -84,6 +84,11 @@ export const keymap = {
     label: "Play around the selection or playhead",
     keys: ["/"],
   },
+  controlPlayAroundToPlayAroundCurrentClip: {
+    area: "Playback",
+    label: "Play around the clip under the playhead",
+    keys: ["Shift+/"],
+  },
   controlStepReverse: {
     area: "Playhead",
     label: "Previous frame",

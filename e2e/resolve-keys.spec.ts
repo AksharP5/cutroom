@@ -256,3 +256,22 @@ test("= opens the clock for a typed time, so its digits go to the clock instead 
     notice.filter({ hasText: "Shortcut not yet supported" }),
   ).toHaveCount(0);
 });
+
+test("Shift+/ plays around the clip under the playhead, not the selection, and says when there is none", async ({
+  page,
+  request,
+}) => {
+  const { clip, clock, notice, select } = await open(page, request);
+  await select("shot-1");
+  await seekFrame(page, 120);
+  await page.keyboard.press("Shift+Slash");
+  await expect(clock).toHaveText(/^00:00:0[12]:/);
+  await expect(clock).toHaveText("00:00:04:00", { timeout: 20_000 });
+  await select("shot-2");
+  await page.keyboard.press("x");
+  await expect.poll(() => clip("shot-2")).toBeUndefined();
+  await seekFrame(page, 120);
+  await page.keyboard.press("Shift+Slash");
+  await expect(notice).toContainText("No clip under the playhead.");
+  await expect(clock).toHaveText("00:00:04:00");
+});
