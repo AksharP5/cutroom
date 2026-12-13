@@ -1096,11 +1096,14 @@ test("Export holds its place from settings to finished and reopens with its fold
   });
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await expect(location).toHaveValue(folder);
+  await expect(location).toBeDisabled();
+  await expect(exportButton).toBeDisabled();
   await page.keyboard.press("Enter");
   await page.waitForTimeout(250);
   expect(renders).toBe(0);
   await expect(exportButton).toBeVisible();
   release();
+  await expect(exportButton).toBeEnabled();
   await expect(dialog.getByLabel("File name", { exact: true })).toHaveValue(
     "Export proof 2",
   );

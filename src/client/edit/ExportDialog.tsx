@@ -109,8 +109,8 @@ function exportFailure(raw: string) {
   return raw;
 }
 
-/** Each destination the server last suggested, shown while a reopened dialog asks again. Export waits for the new answer. */
-const shownDefaults = new Map<string, ExportDefaults>();
+/** The folder the last open suggested, shown greyed while a reopened dialog asks again. Never submitted. */
+let lastFolder: { projectId: string; directory: string } | null = null;
 
 function showLocationEnd(input: HTMLInputElement | null) {
   if (input?.isConnected && document.activeElement !== input)
@@ -480,6 +480,7 @@ function ExportDialog({
     null,
   );
   const [directory, setDirectory] = useState<string | null>(null);
+  const [destination, setDestination] = useState<ExportDefaults | null>(null);
   const [destinationError, setDestinationError] = useState("");
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
@@ -488,6 +489,15 @@ function ExportDialog({
   const hasJob = job !== null;
   const filenameInput = useRef<HTMLInputElement>(null);
   const location = useRef<HTMLInputElement>(null);
+  const outputFolder = directory ?? destination?.directory ?? "";
+  const shownFolder =
+    outputFolder ||
+    (loading && lastFolder?.projectId === projectId
+      ? lastFolder.directory
+      : "");
+  useLayoutEffect(() => {
+    showLocationEnd(location.current);
+  }, [shownFolder, hasJob, visible]);
   useEffect(() => {
     if (visible && !hasJob && !resolveExport && !forResolve)
       filenameInput.current?.focus({ preventScroll: true });
@@ -579,28 +589,24 @@ function ExportDialog({
   const busProblem =
     format === "wav" && !job && timeline ? stemProblem(timeline) : undefined;
   const stems = format === "wav" && !busProblem && wantStems;
-  const defaultsQuery = new URLSearchParams({ filename: baseFilename });
-  if (directory !== null) defaultsQuery.set("directory", directory);
-  if (chapters) defaultsQuery.set("chapters", "true");
-  if (captions) defaultsQuery.set("captions", "srt");
-  if (stems) defaultsQuery.set("stems", "true");
-  const defaultsPath = `/projects/${encodeURIComponent(projectId)}/export-defaults?${defaultsQuery}`;
-  const [destination, setDestination] = useState<ExportDefaults | null>(
-    () => shownDefaults.get(defaultsPath) ?? null,
-  );
-  const outputFolder = directory ?? destination?.directory ?? "";
-  useLayoutEffect(() => {
-    showLocationEnd(location.current);
-  }, [outputFolder, hasJob, visible]);
   useEffect(() => {
     if (!visible || hasJob) return;
     let current = true;
     setLoading(true);
     setDestinationError("");
-    void api(defaultsPath, ExportDefaultsSchema)
+    const query = new URLSearchParams({ filename: baseFilename });
+    if (directory !== null) query.set("directory", directory);
+    if (chapters) query.set("chapters", "true");
+    if (captions) query.set("captions", "srt");
+    if (stems) query.set("stems", "true");
+    void api(
+      `/projects/${encodeURIComponent(projectId)}/export-defaults?${query}`,
+      ExportDefaultsSchema,
+    )
       .then((destination) => {
-        shownDefaults.set(defaultsPath, destination);
-        if (current) setDestination(destination);
+        if (!current) return;
+        lastFolder = { projectId, directory: destination.directory };
+        setDestination(destination);
       })
       .catch((error: unknown) => {
         if (current)
@@ -614,7 +620,16 @@ function ExportDialog({
     return () => {
       current = false;
     };
-  }, [defaultsPath, hasJob, visible]);
+  }, [
+    projectId,
+    baseFilename,
+    directory,
+    hasJob,
+    visible,
+    chapters,
+    captions,
+    stems,
+  ]);
   // A job's range is in its own frames; the dialog's is in the composition's.
   const framesFps = job ? job.fps : (timeline?.fps ?? { num: 30, den: 1 });
   const loop =
@@ -645,9 +660,13 @@ function ExportDialog({
       setError(error instanceof Error ? error.message : String(error)),
     );
   };
-  const unready =
-    !!destinationError || !choice || !frames || invalidLoop || invalidBitrate;
-  const cannotExport = loading || unready;
+  const cannotExport =
+    loading ||
+    !!destinationError ||
+    !choice ||
+    !frames ||
+    invalidLoop ||
+    invalidBitrate;
   const displayedFilename =
     filename?.value ??
     stripExportExtOnce(destination?.filename ?? baseFilename);
@@ -1159,10 +1178,10 @@ function ExportDialog({
                         <input
                           id="export-folder"
                           ref={location}
-                          value={outputFolder}
+                          value={shownFolder}
                           dir="ltr"
                           className="export-location"
-                          title={outputFolder}
+                          title={shownFolder}
                           onBlur={({ currentTarget }) =>
                             requestAnimationFrame(() =>
                               showLocationEnd(currentTarget),
@@ -1176,12 +1195,12 @@ function ExportDialog({
                           placeholder="Absolute folder path"
                           required
                         />
-                        {outputFolder && (
+                        {shownFolder && (
                           <span
                             className="export-location-display"
                             aria-hidden="true"
                           >
-                            <bdi dir="ltr">{outputFolder}</bdi>
+                            <bdi dir="ltr">{shownFolder}</bdi>
                           </span>
                         )}
                       </div>
@@ -1448,7 +1467,7 @@ function ExportDialog({
                 <button
                   type="button"
                   className="primary-button"
-                  aria-disabled={destination ? unready : cannotExport}
+                  aria-disabled={cannotExport}
                   onClick={submit}
                 >
                   {forResolve
