@@ -130,6 +130,7 @@ interface PreviewWindow extends DiagnosticWindow {
   __clipManifest?: unknown;
   /** Without `videoFrames`, it settles everything except native video decodes. */
   __hfDiscoverAdapters?: () => void;
+  __hfApplyPositionEdit?: (element: HTMLVideoElement) => void;
   /** Swaps changed scenes in from a document of their parts and its scene manifest. */
   __hfSwapScenes?: (html: string) => Promise<void>;
   __hfWaitForSeekCompletion?: (options?: {
@@ -4584,9 +4585,17 @@ function installPreviewBridge(
             return { id, element: element!, space };
           });
           const removed = new Set(change.remove);
-          // Added clips come from saved markup, parsed inertly. Animation and Position state
-          // are initialized through a fresh document instead of this live insertion path.
+          // Added clips come from saved markup, parsed inertly.
           const added = new Map<string, Element>();
+          const applyPosition = win.__hfApplyPositionEdit;
+          const placed: HTMLVideoElement[] = [];
+          const sceneVideo = (element: Element): element is HTMLVideoElement =>
+            element instanceof HTMLVideoElement &&
+            element.hasAttribute("data-cutroom-scene");
+          const sceneEdit = removals.some(({ element }) => sceneVideo(element));
+          const linkedSound = (element: Element) =>
+            element instanceof HTMLAudioElement &&
+            element.hasAttribute("data-link");
           const animatedInserts = new Set<Element>();
           const inserts = change.insert.map(({ id, after, before }) => {
             const html = markup.get(id);
@@ -4612,8 +4621,19 @@ function installPreviewBridge(
               )
             )
               throw new Error("The added clip cannot be placed.");
-            if (["data-x", "data-y"].some((name) => element.hasAttribute(name)))
-              throw new Error("A positioned clip needs a fresh document.");
+            if (
+              element.hasAttribute("data-x") ||
+              element.hasAttribute("data-y")
+            ) {
+              if (
+                !applyPosition ||
+                !sceneVideo(element) ||
+                !element.hasAttribute("data-hf-edit-base-x") ||
+                !element.hasAttribute("data-hf-edit-base-y")
+              )
+                throw new Error("A positioned clip needs a fresh document.");
+              placed.push(element);
+            }
             if (
               element.hasAttribute("data-var-src") ||
               element.querySelector("[data-var-src]")
@@ -4622,6 +4642,7 @@ function installPreviewBridge(
                 "A variable-bound source needs a fresh document.",
               );
             if (
+              !(sceneEdit && linkedSound(element)) &&
               [...element.attributes].some(({ name }) =>
                 name.startsWith("data-transition-"),
               )
@@ -4831,8 +4852,15 @@ function installPreviewBridge(
               const nodes = space
                 ? [document.createTextNode(space), element]
                 : [element];
-              // Load it now; the runtime would raise its preload only on its own schedule.
-              if (element instanceof HTMLMediaElement)
+              // A switch can add hundreds of videos. Leave future pieces to the preload window.
+              if (
+                element instanceof HTMLMediaElement &&
+                (!sceneVideo(element) ||
+                  (Number(element.dataset.start) <= data.time &&
+                    Number(element.dataset.start) +
+                      Number(element.dataset.duration) >
+                      data.time))
+              )
                 write(element, "preload", "auto");
               // A new video stays hidden until its first decoded frame is held.
               if (element instanceof HTMLVideoElement) {
@@ -4873,6 +4901,7 @@ function installPreviewBridge(
                 canonicalWords(text.replace(/[\t\n\f\r ]+/g, " ")),
               ]);
             }
+            for (const element of placed) applyPosition!(element);
             write(root, "data-duration", nextDuration);
             if (nextLookDuration !== null)
               write(look!, "data-duration", nextLookDuration);
