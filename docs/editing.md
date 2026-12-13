@@ -241,7 +241,7 @@ Selecting a clip or adjustment layer with an effect, an agent's included, shows 
 
 The inspector holds the rest: the effect of an adjustment layer, a zoom's magnification, blur, dim, corners and feather, how long the effect takes to arrive, whether it zooms or fades back out at the end and over how long, and the ease of both, drawn as curves: linear, ease, ease in, ease out, ease in and out, exponential in and exponential out. Agents set the same values through [MCP](mcp.md#zoom-blur-and-highlight).
 
-Cut a clip during its own zoom and the motion continues through the cut at the same speed. The first piece keeps the entrance control and the second keeps the exit. Trimming, rolling or changing the speed of a piece keeps it on the same motion. An outer edge takes its ramp along, as on a whole clip, unless that ramp runs on through the cut. A ramp you add at a cut edge starts from that edge.
+Cut a clip during its own zoom and the motion continues through the cut at the same speed. The first piece keeps the entrance control and the second keeps the exit. Trimming or rolling a piece keeps it on the same motion. An outer edge takes its ramp along, as on a whole clip, unless that ramp runs on through the cut. Changing the speed of a piece that ends at a cut speeds up or slows down its part of the motion with it, so it still meets the next piece. A ramp you add at a cut edge starts from that edge.
 
 ### Media files
 

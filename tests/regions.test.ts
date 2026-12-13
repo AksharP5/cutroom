@@ -70,6 +70,17 @@ function zoomScales(
     ).toFixed(3),
   );
 }
+/** The zoom scale on every frame of each zoomed picture, in timeline order. */
+const timelineZoomScales = (timeline: Timeline) => {
+  const size = { width: 1920, height: 1080 };
+  return [...regionZooms(timeline, size)]
+    .toSorted(([a], [b]) => a.start - b.start)
+    .flatMap(([clip, zoom]) =>
+      Array.from({ length: clip.duration }, (_, frame) =>
+        zoomAt(zoom, frame / 30, fps, size).scale.toFixed(3),
+      ),
+    );
+};
 /** The custom properties the region stylesheet gives one clip. */
 const zoomOf = (html: string, id: string) =>
   new RegExp(`\\[id="${id}"\\]\\{(--cutroom-zoom:[^}]*)\\}`).exec(html)?.[1];
@@ -332,26 +343,36 @@ test("converting the project rate keeps both sides of a punch-in on the same cur
 });
 
 test("a speed change that shortens a split piece keeps its exit at the new end and its entrance through the cut", () => {
-  const size = { width: 1920, height: 1080 };
-  const scales = (timeline: Timeline) =>
-    [...regionZooms(timeline, size)]
-      .toSorted(([a], [b]) => a.start - b.start)
-      .flatMap(([clip, zoom]) =>
-        Array.from({ length: clip.duration }, (_, frame) =>
-          zoomAt(zoom, frame / 30, fps, size).scale.toFixed(3),
-        ),
-      );
   const zoomed = edit(page(video("shot", 0, 2)), [
     { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
   ]);
-  const fast = scales(
+  const fast = timelineZoomScales(
     edit(zoomed.html, [
       { type: "split", at: 8 },
       { type: "setTiming", clipId: "shot-2", playbackRate: 3 },
     ]).timeline,
   );
-  expect(fast.slice(0, 15)).toEqual(scales(zoomed.timeline).slice(0, 15));
+  expect(fast.slice(0, 15)).toEqual(
+    timelineZoomScales(zoomed.timeline).slice(0, 15),
+  );
   expect(Number(fast.at(-1))).toBeCloseTo(1, 1);
+});
+
+test("a speed change on the piece before a cut stretches its part of the zoom to meet the next piece", () => {
+  const zoomed = edit(page(video("shot", 0, 2)), [
+    { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
+  ]);
+  const uncut = timelineZoomScales(zoomed.timeline);
+  for (const playbackRate of [2, 0.5, 1.5]) {
+    const { timeline } = edit(zoomed.html, [
+      { type: "split", at: 8 },
+      { type: "setTiming", clipId: "shot", playbackRate },
+    ]);
+    const cut = clipOf(timeline, "shot-2").start;
+    const entrance = timelineZoomScales(timeline).slice(0, cut + 1);
+    expect(entrance.at(-1)).toBe(uncut[8]);
+    expect(entrance).toEqual(entrance.toSorted());
+  }
 });
 
 test("blur and highlight draw over the picture below, so they need an adjustment layer", () => {

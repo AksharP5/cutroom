@@ -59,6 +59,7 @@ import {
   editRegion,
   rampZoomWindow,
   resizeZoomWindow,
+  retimeZoomWindow,
 } from "./region";
 import type { Region, RegionEdit } from "./region";
 import { TimelineError } from "./errors";
@@ -2310,7 +2311,7 @@ function run(
           if (clip.region?.zoomWindow && resized.duration !== clip.duration)
             resized.region = {
               ...clip.region,
-              zoomWindow: resizeZoomWindow(
+              zoomWindow: retimeZoomWindow(
                 clip.region.zoomWindow,
                 { start: resized.start, end: resized.start + clip.duration },
                 { start: resized.start, end: clipEnd(resized) },

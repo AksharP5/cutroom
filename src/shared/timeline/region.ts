@@ -267,6 +267,30 @@ export function resizeZoomWindow(
 }
 
 /**
+ * A split piece's window after a speed change gives it the `next` frames. A piece that ends where the
+ * zoom ends takes the exit along, as a trim does. Any other piece ends at a cut that the change moves
+ * with every later piece, so its part of the curve stretches or shrinks with it and still meets the
+ * next piece at the same point.
+ */
+export function retimeZoomWindow(
+  window: ZoomWindow,
+  piece: Span,
+  next: Span,
+): ZoomWindow {
+  const zoom = windowSpan(window, piece);
+  if (zoom.end === piece.end) return resizeZoomWindow(window, piece, next);
+  const by = (next.end - next.start) / (piece.end - piece.start);
+  const start = next.end - Math.round((piece.end - zoom.start) * by);
+  const end = next.end + Math.round((zoom.end - piece.end) * by);
+  return {
+    offset: next.start - start,
+    duration: end - start,
+    in: Math.round(window.in * by),
+    out: Math.round(window.out * by),
+  };
+}
+
+/**
  * A split piece's window after its ramps change from `before` to `after`, or undefined when the new
  * ramps must fit the piece's own edges: one is on a cut edge, or would no longer meet a neighbour.
  */
