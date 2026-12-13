@@ -198,6 +198,7 @@ export function Viewer({
   const attached = useRef<ReturnType<typeof connectPreview> | null>(null);
   const [roomFor, setRoomFor] = useState<string | null>(null);
   const reserveNote = drawing && roomFor === draftId;
+  const generation = useRef(0);
   const latest = useRef(0);
   const starting = useRef<{ gen: number; attempt: AbortController } | null>(
     null,
@@ -495,6 +496,7 @@ export function Viewer({
     if (
       handoff.kind !== "loading" ||
       handoff.candidate.gen !== gen ||
+      latest.current !== gen ||
       !confirmed ||
       confirmed.gen === gen ||
       rampSwap.current?.gen === gen ||
@@ -503,6 +505,8 @@ export function Viewer({
       previewQuery(gen) !== previewQuery(confirmed.gen)
     )
       return false;
+    latest.current = confirmed.gen;
+    loadingRevision.current = null;
     const eligible = !!connections.current.get(confirmed.gen)?.timingAllowed;
     timingEligible.current = eligible;
     setTimingReady(eligible ? confirmed.gen : null);
@@ -516,7 +520,7 @@ export function Viewer({
     attempt?: number,
   ) => {
     starting.current?.attempt.abort();
-    latest.current += 1;
+    latest.current = ++generation.current;
     rampSwap.current =
       ramp && ramp !== "native"
         ? { gen: latest.current, previous: ramp.previous }

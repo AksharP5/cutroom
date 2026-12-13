@@ -2085,16 +2085,22 @@ for (const [divergence, change] of [
     await expect(current.locator("#title")).toHaveText("Chapter one");
   });
 
-test("a superseded reload cannot cover a restored picture", async ({
-  page,
-  request,
-}) => {
+async function restoreDuringReload(
+  page: Page,
+  request: APIRequestContext,
+  pipeline: boolean,
+) {
+  if (!pipeline)
+    await page.addInitScript(() =>
+      localStorage.setItem("cutroom.footagePipeline", "false"),
+    );
   const { project } = await fixture(request, page, "", "", { pipeline: true });
   const original = await readFile(join(project.path, "index.html"), "utf8");
   const canvas = page.locator(".edit-pipeline");
-  await expect(canvas).toHaveAttribute("data-source", /sha256/);
-  const source = await canvas.getAttribute("data-source");
+  if (pipeline) await expect(canvas).toHaveAttribute("data-source", /sha256/);
+  const source = pipeline ? await canvas.getAttribute("data-source") : null;
   const before = await token(page);
+  const retained = await live(page);
   const release = Promise.withResolvers<void>();
   const loading = Promise.withResolvers<void>();
   await page.route("**/pending.png*", async (route) => {
@@ -2102,12 +2108,14 @@ test("a superseded reload cannot cover a restored picture", async ({
     await release.promise;
     await route.fulfill({ status: 204 });
   });
-  await replaceIndex(
-    project.path,
-    original.replace("</main>", '<img src="pending.png"></main>'),
-  );
+  const write = (html: string) =>
+    Promise.all([
+      page.waitForResponse("**/timeline"),
+      replaceIndex(project.path, html),
+    ]);
+  await write(original.replace("</main>", '<img src="pending.png"></main>'));
   await loading.promise;
-  await expect(canvas).not.toHaveAttribute("data-source", source!);
+  if (source) await expect(canvas).not.toHaveAttribute("data-source", source);
   const pending = page.locator(".edit-picture iframe:not([data-live])");
   const promoted = await pending.evaluateHandle((frame) => {
     const record = { shown: false };
@@ -2121,13 +2129,52 @@ test("a superseded reload cannot cover a restored picture", async ({
     return record;
   });
   try {
-    await replaceIndex(project.path, original);
-    await expect(canvas).toHaveAttribute("data-source", source!);
+    await write(original);
+    if (source) await expect(canvas).toHaveAttribute("data-source", source);
   } finally {
     release.resolve();
   }
   await waitForPreview(page, { after: before });
   expect(await promoted.evaluate((record) => record.shown)).toBe(false);
+  expect(await live(page)).toBe(retained);
+}
+
+test("a superseded reload cannot cover a restored picture", async ({
+  page,
+  request,
+}) => {
+  await restoreDuringReload(page, request, true);
+});
+
+test("a retained native preview reconnects after reloading itself", async ({
+  page,
+  request,
+}) => {
+  await restoreDuringReload(page, request, false);
+  await seek(page, 40);
+  const frame = (await (await page
+    .locator("iframe[data-live]")
+    .elementHandle())!.contentFrame())!;
+  const navigated = page.waitForEvent("framenavigated", {
+    predicate: (next) => next === frame,
+  });
+  await frame.evaluate(() => location.reload());
+  await navigated;
+  await expect(frame.locator("#title")).toBeVisible();
+  await page.getByRole("region", { name: "Viewer", exact: true }).click();
+  await page.keyboard.press("Space");
+  await expect(
+    page.getByRole("button", { name: /^Current time/ }),
+  ).not.toHaveText("00:00:01:10");
+  await page.keyboard.press("Space");
+  await seek(page, 101);
+  await expect
+    .poll(() =>
+      frame
+        .locator("#v2")
+        .evaluate((video: HTMLVideoElement) => video.currentTime),
+    )
+    .toBeCloseTo((101 * 1001) / 30000, 2);
 });
 
 for (const scripted of [false, true])
