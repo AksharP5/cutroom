@@ -160,7 +160,7 @@ import { trackGainPreview } from "./trackGainPreview";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
 import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
-import { frameTime, toSeconds } from "../../shared/timeline/apply";
+import { frameTime, toFrames, toSeconds } from "../../shared/timeline/apply";
 import { sceneExport } from "./sceneExport";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { parseFps } from "@hyperframes/core";
@@ -1000,9 +1000,8 @@ export function createHyperframesApi(
       );
     if (cutroom.range && cutroom.range.end > timeline.duration)
       throw new HttpError(400, "In and Out must be inside the timeline.");
-    const frames = cutroom.range ?? { start: 0, end: timeline.duration };
-    const exported = retimeFrames(frames, timeline.fps, fps);
-    const range = cutroom.range && exported;
+    const range =
+      cutroom.range && retimeFrames(cutroom.range, timeline.fps, fps);
     if (range && range.end <= range.start)
       throw new HttpError(
         400,
@@ -1016,6 +1015,7 @@ export function createHyperframesApi(
     if (cutroom.directory === defaultDirectory)
       await mkdir(defaultDirectory, { recursive: true });
     const directory = await realpath(cutroom.directory);
+    const frames = cutroom.range ?? { start: 0, end: timeline.duration };
     const names = sidecarNames(cutroom.filename, cutroom);
     const sidecars = [];
     const sourceSnapshot: Record<string, string> = {};
@@ -1103,7 +1103,16 @@ export function createHyperframesApi(
         sourceSnapshot,
         directory,
         range,
-        checkRange: format === "gif" ? undefined : exported,
+        checkRange:
+          format === "gif"
+            ? undefined
+            : (range ?? {
+                start: 0,
+                // A whole export renders the authored length, which can end between frames.
+                end: parsed.rootDurationAuthored
+                  ? toFrames(Number(parsed.root.attrs["data-duration"]), fps)
+                  : retimeFrames(frames, timeline.fps, fps).end,
+              }),
         size: { width: size.width, height: size.height },
         retimed: fps.num * timeline.fps.den !== timeline.fps.num * fps.den,
       },

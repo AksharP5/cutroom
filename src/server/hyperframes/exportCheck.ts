@@ -62,7 +62,12 @@ export async function checkExport(
 ): Promise<ExportChecks> {
   const unchanged = async () => {
     signal.throwIfAborted();
-    if (!sameRender(published, await lstat(path)))
+    const current = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!current) throw new Error("The exported file is no longer available.");
+    if (!sameRender(published, current))
       throw new Error("The exported file changed during the check.");
   };
   await unchanged();
@@ -108,8 +113,6 @@ export async function checkExport(
       "scale=240:135:flags=neighbor,format=gray",
       "-fps_mode",
       "passthrough",
-      "-threads",
-      "1",
       "-f",
       "rawvideo",
       "pipe:1",

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkExport } from "../src/server/hyperframes/exportCheck";
@@ -35,6 +35,29 @@ test.skipIf(!Bun.which("ffmpeg"))(
         videoStart: 0,
         audio: { codec: "aac", start: expect.any(Number) },
       });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a deleted export reports that the file is no longer available",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-deleted-"));
+    try {
+      const path = join(root, "gone.mp4");
+      await Bun.$`ffmpeg -v error -f lavfi -i color=red:s=320x240:r=30:d=1 -c:v libx264 ${path}`;
+      const published = await stat(path);
+      await unlink(path);
+      await expect(
+        checkExport(
+          path,
+          { start: 0, end: 30 },
+          published,
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow("The exported file is no longer available.");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
