@@ -971,6 +971,91 @@ test("slow and blocked gain checks retain live audio and recover without a reloa
   }
 });
 
+test("a playing fader stays live once a video's sound copy is made, and a new source still reloads", async ({
+  page,
+  request,
+}) => {
+  const { project, api, read } = await mixProject(request, "Sound copy gain");
+  await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=320x240:rate=30:duration=8",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=660:duration=8",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-c:a",
+    "aac",
+    "-shortest",
+    join(project.path, "Voice.mp4"),
+  ]);
+  const html = (src: string) =>
+    `<!doctype html><html><body><main id="main" data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-duration="8" data-fps="30"><audio id="voice" src="${src}" data-start="0" data-duration="8" data-track-index="1"></audio></main></body></html>`;
+  await writeFile(join(project.path, "index.html"), html("Voice.mp4"));
+  const set = async (volume: number) => {
+    const response = await request.post(`${api}/commands`, {
+      data: {
+        expectedRevision: (await read()).revision,
+        commands: [{ type: "setTrack", index: 1, volume }],
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await set(0.5);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-preview-ready",
+  );
+  const live = page.frameLocator("iframe[data-live]");
+  const voice = live.locator("#voice");
+  const bus = live.locator('hf-audio-group[data-cutroom-track="1"]');
+  const origin = () =>
+    live.locator("main").evaluate(() => performance.timeOrigin);
+  // The page opened on the video file; the sound copy it asked for lands while it plays.
+  await expect(voice).toHaveAttribute("src", "Voice.mp4");
+  // The server answers the page's sound URL with the copy only once the copy is published.
+  await expect
+    .poll(() =>
+      live.locator("main").evaluate(async () =>
+        (
+          await fetch("Voice.mp4?cutroom-sound=1", {
+            headers: { range: "bytes=0-0" },
+          })
+        ).headers.get("content-type"),
+      ),
+    )
+    .toBe("audio/mp4");
+  const opened = await origin();
+  const time = () =>
+    live
+      .locator("main")
+      .evaluate(
+        () =>
+          (
+            window as Window & { __player?: { getTime(): number } }
+          ).__player?.getTime() ?? 0,
+      );
+  await page.getByRole("region", { name: "Viewer", exact: true }).click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Space");
+  const started = await time();
+  await expect.poll(time).toBeGreaterThan(started + 0.2);
+  await set(0.25);
+  await expect(bus).toHaveAttribute("data-volume", "0.25");
+  expect(await origin()).toBe(opened);
+  await expect(voice).toHaveAttribute("src", "Voice.mp4");
+  await writeFile(join(project.path, "index.html"), html("Voice.wav"));
+  await expect.poll(origin).not.toBe(opened);
+  await expect(voice).toHaveAttribute("src", "Voice.wav");
+});
+
 /** The mix project, opened on a document approved for script-free live timing. */
 async function liveTimingProject(
   page: Page,
