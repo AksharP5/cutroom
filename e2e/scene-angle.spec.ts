@@ -18,7 +18,7 @@ const bits = Array.from(
 /** From 4 s on, the camera shows its source from frame 180 and the screen from frame 300. */
 const earliest = { cam: 180, screen: 300 };
 
-for (const scenario of ["fails", "undo"] as const) {
+for (const scenario of ["fails", "undo", "late", "cut"] as const) {
   test(`a Screen angle shown during Play keeps a picture until Screen draws: ${scenario}`, async ({
     page,
     request,
@@ -73,10 +73,28 @@ for (const scenario of ["fails", "undo"] as const) {
 <div id="title" class="clip" data-start="0" data-duration="16" data-track-index="2" style="position:absolute;left:456px;top:285px;width:160px;height:52px;background:#36db89"></div>
 </main></body></html>`,
     );
+    if (scenario === "cut") {
+      const imported = await request.post(
+        `/api/cutroom/projects/${project.id}/transcripts/import`,
+        {
+          data: {
+            mediaPath: "cam.mp4",
+            words: Array.from({ length: 40 }, (_, index) => ({
+              id: `w${index}`,
+              text: `w${index}`,
+              start: index / 2,
+              end: (index + 1) / 2,
+            })),
+          },
+        },
+      );
+      expect(imported.ok()).toBe(true);
+    }
     let switched = false;
     const asked = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<void>();
-    // The first plan for Screen arrives late, then fails, or after Undo has left Screen.
+    // The first plan for Screen arrives late: it fails, comes after Undo has left Screen, or
+    // comes once Screen already plays without it.
     await page.route("**/pipeline?*", async (route) => {
       const response = await route.fetch();
       const { plan } = PipelineResponseSchema.parse(await response.json());
@@ -88,9 +106,18 @@ for (const scenario of ["fails", "undo"] as const) {
         return route.fulfill({ response });
       asked.resolve();
       await answer.promise;
-      return scenario === "undo" ? route.fulfill({ response }) : route.abort();
+      return scenario === "undo" || scenario === "late"
+        ? route.fulfill({ response })
+        : route.abort();
     });
     await page.goto(`/#project/${project.id}`);
+    const script = page.getByRole("region", { name: "Script editor" });
+    if (scenario === "cut") {
+      await page.getByRole("button", { name: "Script", exact: true }).click();
+      await script.getByRole("combobox", { name: "Footage" }).click();
+      await page.getByRole("option", { name: /cam\.mp4/ }).click();
+      await expect(script.getByRole("button", { name: "w5" })).toBeVisible();
+    }
     const stage = page.locator(".edit-stage");
     const canvas = page.locator(".edit-pipeline");
     await expect(stage).toHaveAttribute("data-pipeline", "on");
@@ -126,10 +153,27 @@ for (const scenario of ["fails", "undo"] as const) {
       await page.keyboard.press("Control+z");
       undone = Date.now() + 300;
     }
+    // Screen plays without the pipeline before its plan arrives.
+    if (scenario === "late")
+      await expect(stage).toHaveAttribute("data-pipeline", "off");
+    // A Script cut while paused, before Screen draws, replaces the held picture.
+    if (scenario === "cut") {
+      await page.keyboard.press("Space");
+      await script.getByRole("button", { name: "w5" }).click();
+      const cut = page.waitForResponse("**/transcripts/*/cuts");
+      await script.getByRole("button", { name: "Cut", exact: true }).click();
+      expect((await cut).ok()).toBe(true);
+    }
     await page.waitForTimeout(300);
     answer.resolve();
     await page.waitForTimeout(2500);
-    await page.keyboard.press("Space");
+    // The late plan takes over from Screen, and the cut's document from the held picture.
+    if (scenario === "late" || scenario === "cut")
+      await expect(stage).toHaveAttribute(
+        "data-pipeline",
+        scenario === "late" ? "on" : "off",
+      );
+    if (scenario !== "cut") await page.keyboard.press("Space");
     await expect(stage).toHaveAttribute("data-preview-ready");
     await page.waitForTimeout(400);
     await session.send("Page.stopScreencast");
@@ -164,10 +208,13 @@ for (const scenario of ["fails", "undo"] as const) {
     // The screencast's last frame can lag the picture, so the settled frame is a real screenshot.
     const settled = await read(sharp(await page.screenshot({ clip: box })));
     // Never a blank picture, a frame before the angle's own first frame, or the title missing.
+    // The cut moves the playhead back to it.
     expect(
       rows.filter(
         ({ angle, frame, title }) =>
-          angle === "none" || frame < earliest[angle] || !title,
+          angle === "none" ||
+          (scenario !== "cut" && frame < earliest[angle]) ||
+          !title,
       ),
     ).toEqual([]);
     if (scenario === "undo")
@@ -176,11 +223,17 @@ for (const scenario of ["fails", "undo"] as const) {
       ).toEqual([]);
     const [h, m, s, f] = clock.split(":").map(Number);
     const seconds = (h! * 60 + m!) * 60 + s!;
-    const target = scenario === "fails" && seconds < 9 ? "screen" : "cam";
+    const target =
+      (scenario === "fails" || scenario === "late") && seconds < 9
+        ? "screen"
+        : "cam";
     expect(settled.angle).toBe(target);
+    // The cut takes half a second of camera out before the playhead.
+    const cutFrames = scenario === "cut" ? 15 : 0;
     expect(
       Math.abs(
-        settled.frame - ((seconds + (target === "cam" ? 2 : 6)) * 30 + f!),
+        settled.frame -
+          ((seconds + (target === "cam" ? 2 : 6)) * 30 + f! + cutFrames),
       ),
     ).toBeLessThanOrEqual(1);
   });
