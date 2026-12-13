@@ -104,19 +104,21 @@ const EASE_CURVES = {
   readonly [number, number, number, number]
 >;
 
-/** Progress along a CSS `cubic-bezier`, as browsers solve it: Newton steps, then bisection. */
-export function cubicBezier(
-  [x1, y1, x2, y2]: readonly [number, number, number, number],
+/** One axis of a CSS `cubic-bezier` at curve parameter `s`, from that axis's two control points. */
+export const bezierAt = (a: number, b: number, s: number) =>
+  3 * a * s * (1 - s) ** 2 + 3 * b * s ** 2 * (1 - s) + s ** 3;
+
+/** Where along a CSS `cubic-bezier` time reaches `progress`, as browsers solve it: Newton steps, then bisection. */
+export function bezierParameter(
+  [x1, , x2]: readonly [number, number, number, number],
   progress: number,
 ) {
-  const at = (a: number, b: number, s: number) =>
-    3 * a * s * (1 - s) ** 2 + 3 * b * s ** 2 * (1 - s) + s ** 3;
   const slope = (a: number, b: number, s: number) =>
     3 * a * (1 - s) ** 2 + 6 * (b - a) * s * (1 - s) + 3 * (1 - b) * s ** 2;
   let s = progress;
   for (let step = 0; step < 8; step++) {
-    const error = at(x1, x2, s) - progress;
-    if (Math.abs(error) < 1e-7) return at(y1, y2, s);
+    const error = bezierAt(x1, x2, s) - progress;
+    if (Math.abs(error) < 1e-7) return s;
     const d = slope(x1, x2, s);
     if (Math.abs(d) < 1e-6) break;
     s -= error / d;
@@ -124,11 +126,19 @@ export function cubicBezier(
   let [low, high] = [0, 1];
   s = progress;
   while (high - low > 1e-7) {
-    if (at(x1, x2, s) < progress) low = s;
+    if (bezierAt(x1, x2, s) < progress) low = s;
     else high = s;
     s = (low + high) / 2;
   }
-  return at(y1, y2, s);
+  return s;
+}
+
+/** Progress along a CSS `cubic-bezier`. */
+export function cubicBezier(
+  curve: readonly [number, number, number, number],
+  progress: number,
+) {
+  return bezierAt(curve[1], curve[3], bezierParameter(curve, progress));
 }
 
 const easeProgress = (ease: KeyframeEase, progress: number) =>

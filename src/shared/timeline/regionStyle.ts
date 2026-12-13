@@ -1,6 +1,11 @@
 import { isAudioKind } from "./schema";
 import type { Clip, Fps, Timeline } from "./schema";
-import { KEYFRAME_ANIMATION, cubicBezier } from "./keyframes";
+import {
+  KEYFRAME_ANIMATION,
+  bezierAt,
+  bezierParameter,
+  cubicBezier,
+} from "./keyframes";
 import { REGION_EASE_CURVES } from "./region";
 import type { Region } from "./region";
 import { framesAfter, framesBefore, takesTransition } from "./transition";
@@ -79,7 +84,8 @@ interface Segment {
   region: Region;
 }
 /** How a keyframe eases to the next: straight, held until the next, or along an ease's curve. */
-type Timing = "linear" | "step" | (typeof REGION_EASE_CURVES)[Region["ease"]];
+type Curve = readonly [x1: number, y1: number, x2: number, y2: number];
+type Timing = "linear" | "step" | Curve;
 interface Key<Value> {
   frame: number;
   value: Value;
@@ -103,8 +109,8 @@ const cssTiming = (timing: Timing) =>
  * frame, so seconds rounded to six decimals never move it onto a neighbouring frame. With `lead`,
  * a first segment that cuts in starts the keys a frame before it, so an animation filled
  * backwards from its first key shows `off` until the cut; without it, the first key is `on`.
- * A ramp that would end on the frame of a cut keeps its curve on every frame before the cut,
- * each value blended by `mix`.
+ * A ramp that would end on the frame of a cut keeps its curve up to the frame before the cut,
+ * where `mix` blends the value it reaches.
  */
 function piecewise<Value>(
   segments: Segment[],
@@ -130,14 +136,14 @@ function piecewise<Value>(
     if (lead && keys.length === 1 && frame === last().frame) last().frame--;
     const from = keys.at(-2);
     if (from && typeof from.timing !== "string" && last().frame === frame) {
-      const { timing } = from;
       const to = keys.pop()!;
-      from.timing = "linear";
-      for (let at = from.frame + 1; at < frame; at++) {
-        const progress = (at - from.frame) / (frame - from.frame);
+      const share = (frame - 1 - from.frame) / (frame - from.frame);
+      if (share > 0) {
+        const [timing, progress] = curveUpTo(from.timing, share);
+        from.timing = timing;
         keys.push({
-          frame: at,
-          value: mix(from.value, to.value, cubicBezier(timing, progress)),
+          frame: frame - 1,
+          value: mix(from.value, to.value, progress),
           timing: "linear",
         });
       }
@@ -173,6 +179,22 @@ function piecewise<Value>(
   return keys;
 }
 
+/** The part of a curve up to `share` of its run, as a curve of its own, and the progress it reaches. */
+function curveUpTo(curve: Curve, share: number): [Curve, number] {
+  const [x1, y1, x2, y2] = curve;
+  const s = bezierParameter(curve, share);
+  const end = bezierAt(x1, x2, s);
+  const reached = bezierAt(y1, y2, s);
+  // The first piece of the curve split at s, scaled to run from 0 to 1 on both axes.
+  const piece = (a: number, b: number, scale: number): [number, number] => [
+    rounded((s * a) / scale),
+    rounded((s * (2 * (1 - s) * a + s * b)) / scale),
+  ];
+  const [ax, bx] = piece(x1, x2, end);
+  const [ay, by] = piece(y1, y2, reached);
+  return [[ax, ay, bx, by], reached];
+}
+
 /** Where a keyframe sits in its animation, as the stylesheet writes it: a rounded percentage. */
 const percent = (frame: number, length: number) =>
   rounded((frame / length) * 100);
@@ -191,10 +213,15 @@ function keyframes(prefix: string, keys: Key<string>[], property: string) {
 
 type Translate = readonly [x: number, y: number, z: number];
 
-const mixTranslate = (from: Translate, to: Translate, progress: number) =>
-  from.map(
-    (value, axis) => value + (to[axis]! - value) * progress,
-  ) as unknown as Translate;
+const mixTranslate = (
+  [x, y, z]: Translate,
+  [toX, toY, toZ]: Translate,
+  progress: number,
+): Translate => [
+  x + (toX - x) * progress,
+  y + (toY - y) * progress,
+  z + (toZ - z) * progress,
+];
 
 /** The `translate` that zooms a picture so the region's box fills a frame of this size. */
 function zoomTranslate(
