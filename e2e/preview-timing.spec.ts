@@ -119,7 +119,7 @@ async function fixture(
   return { project, read, edit };
 }
 
-test("a synced scene updates in place while paused and hands off while playing", async ({
+test("a synced scene updates in place while paused and hands off while playing without reloading the outgoing preview", async ({
   page,
   request,
 }) => {
@@ -171,9 +171,16 @@ test("a synced scene updates in place while paused and hands off while playing",
   const play = page.getByRole("button", { name: "Play", exact: true });
   await play.click();
   await expect(play).toHaveAttribute("aria-pressed", "true");
+  const outgoing = new URL(playing!, page.url()).href;
+  let reopened = 0;
+  page.on("request", (request) => {
+    if (request.url() === outgoing) reopened++;
+  });
   const revision = await token(page);
   await page.keyboard.press("7");
   await waitForPreview(page, { after: revision });
+  await expect(page.locator(".edit-picture iframe")).toHaveCount(1);
+  expect(reopened).toBe(0);
   await expect(
     page
       .frameLocator("iframe[data-live]")
