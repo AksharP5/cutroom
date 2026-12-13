@@ -80,13 +80,28 @@ async function readIfSmall(
   }
 }
 
-async function cloneOrStream(from: string, to: string): Promise<void> {
+async function cloneOrStream(
+  from: string,
+  to: string,
+  beforeStore?: () => void,
+): Promise<void> {
   try {
     await copyFile(from, to, constants.COPYFILE_FICLONE_FORCE);
   } catch {
-    const { mode } = await stat(from);
-    await pipeline(createReadStream(from), createWriteStream(to, { mode }));
+    const source = await open(from, "r");
+    try {
+      beforeStore?.();
+      const { mode } = await source.stat();
+      await pipeline(
+        source.createReadStream(),
+        createWriteStream(to, { mode }),
+      );
+    } finally {
+      await source.close();
+    }
+    return;
   }
+  beforeStore?.();
 }
 
 export type InPlaceOutcome = "restored" | "mismatch" | "failed";
@@ -244,8 +259,7 @@ export async function openBlobStore(dir: string): Promise<BlobStore> {
       // Recreated if removed while open, so a missing folder is never mistaken for a deleted project file.
       await mkdir(dir, { recursive: true });
       try {
-        await cloneOrStream(absPath, temp);
-        beforeStore?.();
+        await cloneOrStream(absPath, temp, beforeStore);
       } catch (error) {
         await rm(temp, { force: true });
         throw error;

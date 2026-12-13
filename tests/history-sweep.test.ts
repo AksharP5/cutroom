@@ -9,9 +9,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileContentVersion } from "@hyperframes/studio-server";
-import { recordFileWriteReceipt } from "@hyperframes/studio-server/history-host";
+import {
+  onFileOverwritten,
+  recordFileWriteReceipt,
+} from "@hyperframes/studio-server/history-host";
 import * as blobStoreModule from "../src/server/history/blobStore";
 import { START, type HistoryWho } from "../src/server/history/historyLog";
 import {
@@ -21,6 +24,7 @@ import {
 } from "../src/server/history/projectHistory";
 import * as videoStateModule from "../src/server/history/videoState";
 import { waitFor } from "./history/waitFor";
+import { projectFixture } from "./project-fixture";
 
 const you: HistoryWho = { kind: "person", name: "You" };
 const MiB = 1024 ** 2;
@@ -227,6 +231,98 @@ describe("projectHistory sweep and budget fixes", () => {
         ),
     ).toBe(true);
   }, 15_000);
+
+  it.each(["unchanged", "edited outside", "reverted to original", "late read"])(
+    "keeps the first save during a copy: %s",
+    async (scenario) => {
+      const fixture = await projectFixture();
+      const path = tempDir("cutroom-first-save-");
+      cleanups.push(fixture.close);
+      const css = join(path, "style.css");
+      const original = "/* original */".padEnd(MiB + 1);
+      writeFileSync(join(path, "index.html"), "<main></main>");
+      writeFileSync(css, original);
+      const copying = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const late = scenario === "late read";
+      const realOpen = blobStoreModule.openBlobStore;
+      const spy = spyOn(blobStoreModule, "openBlobStore").mockImplementation(
+        async (dir) => {
+          const blobs = await realOpen(dir);
+          const put = blobs.put;
+          blobs.put = async (file, check) => {
+            if (basename(file) !== "style.css") return put(file, check);
+            blobs.put = put;
+            const hash = late ? null : await put(file, check);
+            copying.resolve();
+            await resume.promise;
+            return hash ?? put(file, check);
+          };
+          return blobs;
+        },
+      );
+      const stop = onFileOverwritten((file) => {
+        if (file === css && !late) resume.resolve();
+      });
+      try {
+        const project = await fixture.store.importProject({ path });
+        const history = await fixture.store.history(project);
+        await copying.promise;
+        const outside =
+          scenario === "edited outside" || scenario === "reverted to original";
+        const before = outside ? "/* outside */" : original;
+        if (outside) writeFileSync(css, before);
+        const base = `/projects/${project.id}`;
+        const saved = await fixture.request(`${base}/source`, "PUT", {
+          path: "style.css",
+          content:
+            scenario === "reverted to original"
+              ? original
+              : "main { color: red }",
+          expectedVersion: fileContentVersion(before),
+        });
+        expect(saved.status).toBe(200);
+        const authors = history.list().map((entry) => entry.who.kind);
+        expect(authors).toEqual(outside ? ["outside", "person"] : ["person"]);
+        expect(history.list().at(-1)?.files).toMatchObject([
+          { path: "style.css" },
+        ]);
+        if (late) {
+          writeFileSync(css, "/* later */");
+          resume.resolve();
+        }
+        const undo = await fixture.request(`${base}/history/undo`, "POST");
+        expect(undo.status).toBe(late ? 409 : 200);
+        expect(readFileSync(css, "utf8")).toBe(late ? "/* later */" : before);
+        const entries = history.list();
+        if (late)
+          expect(entries.map((entry) => entry.who.kind)).toEqual([
+            "person",
+            "outside",
+          ]);
+        await fixture.store.close();
+        const reopened = await open(
+          path,
+          join(fixture.directory, "data", "history"),
+        );
+        expect(reopened.list()).toEqual(entries);
+        const start = reopened.peek(START)!["style.css"]!;
+        expect((await reopened.readBlob(start)).toString()).toBe(original);
+        if (outside)
+          expect(entries[0]?.files).toEqual([
+            {
+              path: "style.css",
+              before: start,
+              after: entries[1]?.files[0]?.before,
+            },
+          ]);
+      } finally {
+        resume.resolve();
+        stop();
+        spy.mockRestore();
+      }
+    },
+  );
 
   it("skips no-op video-state writes and still persists every real state change across reload", async () => {
     const projectDir = tempDir("cutroom-state-dirty-project-");
