@@ -109,6 +109,9 @@ function exportFailure(raw: string) {
   return raw;
 }
 
+/** Each destination the server last suggested, shown while a reopened dialog asks again. Export waits for the new answer. */
+const shownDefaults = new Map<string, ExportDefaults>();
+
 function showLocationEnd(input: HTMLInputElement | null) {
   if (input?.isConnected && document.activeElement !== input)
     input.scrollLeft = input.scrollWidth;
@@ -140,6 +143,11 @@ function JobProgress({ job }: { job: ExportJob }) {
     job.stageProgress?.total !== undefined
       ? `frame ${job.stageProgress.done.toLocaleString()} of ${job.stageProgress.total.toLocaleString()}`
       : null;
+  const stageCounts =
+    stageFrames !== null &&
+    job.stage.includes(
+      `${job.stageProgress?.done}/${job.stageProgress?.total}`,
+    );
   return (
     <div className="export-progress">
       <div className="export-progress-label">
@@ -151,7 +159,7 @@ function JobProgress({ job }: { job: ExportJob }) {
                 ? "Finished"
                 : job.stage}
           </span>
-          {stageFrames && (
+          {stageFrames && !stageCounts && (
             <span className="export-progress-frames mono">{stageFrames}</span>
           )}
         </span>
@@ -472,7 +480,6 @@ function ExportDialog({
     null,
   );
   const [directory, setDirectory] = useState<string | null>(null);
-  const [destination, setDestination] = useState<ExportDefaults | null>(null);
   const [destinationError, setDestinationError] = useState("");
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
@@ -481,10 +488,6 @@ function ExportDialog({
   const hasJob = job !== null;
   const filenameInput = useRef<HTMLInputElement>(null);
   const location = useRef<HTMLInputElement>(null);
-  const outputFolder = directory ?? destination?.directory ?? "";
-  useLayoutEffect(() => {
-    showLocationEnd(location.current);
-  }, [outputFolder, hasJob, visible]);
   useEffect(() => {
     if (visible && !hasJob && !resolveExport && !forResolve)
       filenameInput.current?.focus({ preventScroll: true });
@@ -576,21 +579,27 @@ function ExportDialog({
   const busProblem =
     format === "wav" && !job && timeline ? stemProblem(timeline) : undefined;
   const stems = format === "wav" && !busProblem && wantStems;
+  const defaultsQuery = new URLSearchParams({ filename: baseFilename });
+  if (directory !== null) defaultsQuery.set("directory", directory);
+  if (chapters) defaultsQuery.set("chapters", "true");
+  if (captions) defaultsQuery.set("captions", "srt");
+  if (stems) defaultsQuery.set("stems", "true");
+  const defaultsPath = `/projects/${encodeURIComponent(projectId)}/export-defaults?${defaultsQuery}`;
+  const [destination, setDestination] = useState<ExportDefaults | null>(
+    () => shownDefaults.get(defaultsPath) ?? null,
+  );
+  const outputFolder = directory ?? destination?.directory ?? "";
+  useLayoutEffect(() => {
+    showLocationEnd(location.current);
+  }, [outputFolder, hasJob, visible]);
   useEffect(() => {
     if (!visible || hasJob) return;
     let current = true;
     setLoading(true);
     setDestinationError("");
-    const query = new URLSearchParams({ filename: baseFilename });
-    if (directory !== null) query.set("directory", directory);
-    if (chapters) query.set("chapters", "true");
-    if (captions) query.set("captions", "srt");
-    if (stems) query.set("stems", "true");
-    void api(
-      `/projects/${encodeURIComponent(projectId)}/export-defaults?${query}`,
-      ExportDefaultsSchema,
-    )
+    void api(defaultsPath, ExportDefaultsSchema)
       .then((destination) => {
+        shownDefaults.set(defaultsPath, destination);
         if (current) setDestination(destination);
       })
       .catch((error: unknown) => {
@@ -605,16 +614,7 @@ function ExportDialog({
     return () => {
       current = false;
     };
-  }, [
-    projectId,
-    baseFilename,
-    directory,
-    hasJob,
-    visible,
-    chapters,
-    captions,
-    stems,
-  ]);
+  }, [defaultsPath, hasJob, visible]);
   // A job's range is in its own frames; the dialog's is in the composition's.
   const framesFps = job ? job.fps : (timeline?.fps ?? { num: 30, den: 1 });
   const loop =
@@ -645,13 +645,9 @@ function ExportDialog({
       setError(error instanceof Error ? error.message : String(error)),
     );
   };
-  const cannotExport =
-    loading ||
-    !!destinationError ||
-    !choice ||
-    !frames ||
-    invalidLoop ||
-    invalidBitrate;
+  const unready =
+    !!destinationError || !choice || !frames || invalidLoop || invalidBitrate;
+  const cannotExport = loading || unready;
   const displayedFilename =
     filename?.value ??
     stripExportExtOnce(destination?.filename ?? baseFilename);
@@ -761,7 +757,11 @@ function ExportDialog({
     <>
       <Modal
         title="Export"
-        className="modal-export"
+        className={
+          job || resolveExport
+            ? "modal-export modal-export-job"
+            : "modal-export"
+        }
         onClose={onClose}
         initialFocus={forResolve ? undefined : filenameInput}
       >
@@ -1376,7 +1376,7 @@ function ExportDialog({
                 <>
                   <button
                     type="button"
-                    className="secondary-button"
+                    className="secondary-button export-stop"
                     disabled={!job.jobId || job.status === "cancelling"}
                     onClick={() => void cancelExport()}
                   >
@@ -1448,7 +1448,7 @@ function ExportDialog({
                 <button
                   type="button"
                   className="primary-button"
-                  aria-disabled={cannotExport}
+                  aria-disabled={destination ? unready : cannotExport}
                   onClick={submit}
                 >
                   {forResolve

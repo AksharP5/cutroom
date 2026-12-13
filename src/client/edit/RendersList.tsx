@@ -23,9 +23,14 @@ const when = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
+/** Each project's list as last read, so a reopened dialog keeps its height while the list reloads. */
+const shownRenders = new Map<string, RenderFile[]>();
+
 /** The project's past renders, wherever they were saved, to open, show or delete. */
 export function RendersList({ projectId }: { projectId: string }) {
-  const [renders, setRenders] = useState<RenderFile[]>([]);
+  const [renders, setRenders] = useState(
+    () => shownRenders.get(projectId) ?? [],
+  );
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
   const [loads, setLoads] = useState(0);
@@ -33,6 +38,7 @@ export function RendersList({ projectId }: { projectId: string }) {
     let current = true;
     void listRenders(projectId).then(
       (renders) => {
+        shownRenders.set(projectId, renders);
         if (current) setRenders(renders);
       },
       (error: unknown) => {
