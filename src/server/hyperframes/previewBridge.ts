@@ -1723,6 +1723,7 @@ function installPreviewBridge(
   const SCRUB_REST_MS = 60;
   let retired = false;
   let pictureVersion = 0;
+  let seeks = 0;
   const frameStatus = (error: string | null) =>
     parent.postMessage(
       { source: "cutroom-preview", type: "frame-status", error },
@@ -4313,6 +4314,7 @@ function installPreviewBridge(
             positionFrame = requestAnimationFrame(writePosition);
           return;
         case "timing": {
+          const seeksBefore = seeks;
           // A seek still settling belongs to its record, including its late writes.
           if (recording) {
             await win.__hfWaitForSeekCompletion?.().catch(() => {});
@@ -5129,6 +5131,9 @@ function installPreviewBridge(
             pictureTable = pictures.readPictureTable(
               "pictures" in data ? data.pictures : null,
             );
+            // A seek that arrived during the update is newer than the time the update carries.
+            if (seeks !== seeksBefore)
+              throw new Error("The preview timing update was superseded.");
             seekRuntime(data.time);
             document
               .querySelector('meta[name="cutroom-mix-signature"]')
@@ -5301,6 +5306,7 @@ function installPreviewBridge(
             data.time < 0
           )
             return;
+          seeks += 1;
           for (const [video, hold] of holds)
             if (hold.canvas.hasAttribute("data-cutroom-playback-hold"))
               cancelRelease(video);
