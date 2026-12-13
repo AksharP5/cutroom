@@ -157,17 +157,27 @@ const historyControls = (projectId: string) =>
     : confirmedHistory;
 const TimelineEditsSchema = TimelineViewSchema.pick({ clipEdits: true }).extend(
   {
-    humanCuts: z.array(CutMarkSchema).optional(),
+    humanCuts: z
+      .array(
+        z.object({
+          clipIds: z.array(z.string()),
+          marks: z.array(CutMarkSchema),
+        }),
+      )
+      .optional(),
   },
 );
 export function readReviewEntries(
   projectId: string,
   composition: string,
   entries: readonly string[],
-  signal?: AbortSignal,
+  {
+    signal,
+    includeShifts = false,
+  }: { signal?: AbortSignal; includeShifts?: boolean } = {},
 ) {
   return api(`${project(projectId)}/review/changes`, TimelineEditsSchema, {
-    ...json("POST", { composition, entries }),
+    ...json("POST", { composition, entries, includeShifts }),
     signal,
   });
 }
@@ -720,12 +730,10 @@ async function noticeOutside(
   const known = new Set(before.reviewEntries);
   const entries = after.reviewEntries?.filter((entry) => !known.has(entry));
   const details = entries?.length
-    ? await readReviewEntries(
-        projectId,
-        after.composition,
-        entries,
+    ? await readReviewEntries(projectId, after.composition, entries, {
         signal,
-      ).catch(() => null)
+        includeShifts: true,
+      }).catch(() => null)
     : null;
   if (signal?.aborted || !isOpen(projectId, after.composition)) return;
   if (details?.clipEdits)

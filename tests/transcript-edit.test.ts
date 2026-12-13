@@ -2439,10 +2439,11 @@ test("a Script cut keeps a ducked bed continuous and moves its volume points wit
   }
 });
 
-test("a Script cut reports only the outside change to a shifted title", async () => {
-  const { service, fixture, project, index } = await wordsProject(
+test("a Script cut reports only outside changes, even if track settings changed between reads", async () => {
+  const { service, fixture, project, index, commands } = await wordsProject(
     "Ripple attribution",
-    '<div id="title" class="clip" data-start="20" data-duration="2" data-track-index="2">Title</div>',
+    '<div id="fixed" class="clip" data-start="20" data-duration="2" data-track-index="2">Fixed</div>' +
+      '<div id="title" class="clip" data-start="22" data-duration="2" data-track-index="3">Title</div>',
   );
   const base = `/projects/${project.id}`;
   const read = async () =>
@@ -2451,13 +2452,16 @@ test("a Script cut reports only the outside change to a shifted title", async ()
     );
   try {
     const before = await read();
+    await commands([
+      { type: "setTrack", index: 2, autoSelect: false, syncLock: false },
+    ]);
     const [transcript] = (await service.list(project)).transcripts;
     const response = await fixture.request(
       `${base}/transcripts/${transcript!.id}/cuts`,
       "POST",
       {
         action: "cut",
-        wordIds: ["w5", "w10"],
+        wordIds: ["w5"],
       },
     );
     expect(response.ok).toBe(true);
@@ -2471,9 +2475,19 @@ test("a Script cut reports only the outside change to a shifted title", async ()
       false,
     );
     const html = await readFile(index, "utf8");
-    await writeFile(index, html.replace(">Title<", ">Credits<"));
+    await writeFile(
+      index,
+      html
+        .replace(">Title<", ">Credits<")
+        .replace('data-start="20"', 'data-start="19.1"'),
+    );
     const change = outsideChanges(before, { ...(await read()), ...details });
-    expect([...change.changes]).toEqual([["title", "updated"]]);
+    expect(change.changes).toEqual(
+      new Map([
+        ["title", "updated"],
+        ["fixed", "moved"],
+      ]),
+    );
   } finally {
     await service.dispose();
     await fixture.close();

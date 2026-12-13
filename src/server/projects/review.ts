@@ -235,6 +235,9 @@ export function createReviewService(store: ProjectStore) {
     string,
     { raw: string | null; ledgerRaw: string | null; state: ReviewFile }
   >();
+  // Only a live save can vouch for which clips followed these cuts. Losing the
+  // snapshot drops this evidence rather than guessing from another revision.
+  const shiftedByCut = new WeakMap<CutMark[], ReadonlySet<string>>();
   const remember = (
     project: Project,
     raw: string | null,
@@ -775,6 +778,7 @@ export function createReviewService(store: ProjectStore) {
     composition: string,
     detail: boolean,
     keys?: ReadonlySet<string>,
+    includeShifts = false,
   ) => {
     try {
       const {
@@ -793,7 +797,7 @@ export function createReviewService(store: ProjectStore) {
       const agentChanges = new Set<string>();
       const agentMarks: AgentMark[] = [];
       const reviewEntries: string[] = [];
-      const humanCuts: CutMark[] = [];
+      const humanCuts: { clipIds: string[]; marks: CutMark[] }[] = [];
       const clipEdits: ReturnType<typeof describeMember>[] = [];
       const latest = new Map<
         string | null,
@@ -806,9 +810,17 @@ export function createReviewService(store: ProjectStore) {
         if (keys && !keys.has(entry.id)) continue;
         const local = compositionsOf(ledger, entry).has(path);
         if (local) reviewEntries.push(entry.id);
-        if (keys && local && entry.by === "human")
-          for (const { frame, length } of entry.marks ?? [])
-            if (length) humanCuts.push({ frame, length });
+        if (includeShifts && local && entry.marks) {
+          const shifted = shiftedByCut.get(entry.marks);
+          if (shifted)
+            humanCuts.push({
+              clipIds: [...shifted],
+              marks: entry.marks.map(({ frame, length }) => ({
+                frame,
+                length,
+              })),
+            });
+        }
         if (
           !detail &&
           (!local || entry.by !== "agent" || entry.accepted === true)
@@ -1059,13 +1071,16 @@ export function createReviewService(store: ProjectStore) {
           for (const [id, sig] of after)
             if (before.get(id) !== sig) changed.add(id);
           for (const id of before.keys()) if (!after.has(id)) changed.add(id);
-          for (const id of options.shiftedClipIds?.(value) ?? [])
-            changed.delete(id);
+          const shifted = options.shiftedClipIds?.(value);
+          for (const id of shifted ?? []) changed.delete(id);
           if (!changed.size) return value;
           const cutClipIds = options.cutClipIds?.(value);
           const cut = [...changed].filter(
             (id): id is string => id !== null && !!cutClipIds?.has(id),
           );
+          const marks = options.marks?.(value);
+          if (!actor && shifted?.size && marks?.every((mark) => mark.length))
+            shiftedByCut.set(marks, shifted);
           await recordEdits(
             project,
             state,
@@ -1079,7 +1094,7 @@ export function createReviewService(store: ProjectStore) {
             options.batchLabels?.(value),
             options.origin,
             options.frame?.(value),
-            options.marks?.(value),
+            marks,
             cut,
           );
         } catch (error) {
@@ -1109,6 +1124,7 @@ export function createReviewService(store: ProjectStore) {
       project: Project,
       composition: string,
       entries: ReadonlySet<string>,
+      includeShifts = true,
     ) =>
       serialize(project, async () => {
         const { clipEdits = [], humanCuts } = await clipChanges(
@@ -1116,6 +1132,7 @@ export function createReviewService(store: ProjectStore) {
           composition,
           true,
           entries,
+          includeShifts,
         );
         return { clipEdits, humanCuts };
       }),
