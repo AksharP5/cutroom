@@ -26,8 +26,16 @@ import {
 } from "../review";
 import { loadTimeline, useTimeline } from "../edit/timeline";
 import { acceptChangeRow } from "../edit/reviewChanges";
-import type { ReviewChanges } from "../../shared/timeline/reviewChanges";
-import { ChangeRow } from "../edit/inspector/ChangeList";
+import type {
+  InspectorChange,
+  ReviewChanges,
+} from "../../shared/timeline/reviewChanges";
+import { ChangeRow, revealClip } from "../edit/inspector/ChangeList";
+import {
+  blurPointerButton,
+  focusByKeyboard,
+  reachedByKeyboard,
+} from "../keymap";
 import { Modal } from "./Modal";
 import { TimecodeText } from "./TimecodeText";
 
@@ -305,6 +313,76 @@ export function ReviewPanel({
     changes: [],
   };
   const [accepting, setAccepting] = useState<string | null>(null);
+  // While the pointer or focus is in the panel, the agent's rows stay where they are: a row that
+  // leaves review keeps its place with what became of it, and new rows wait behind "N new".
+  const panel = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [pointerInside, setPointerInside] = useState(false);
+  const [focusInside, setFocusInside] = useState(false);
+  const hold = pointerInside || focusInside;
+  const [held, setHeld] = useState<InspectorChange[] | null>(null);
+  const [outcomes, setOutcomes] = useState(new Map<string, string>());
+  if (hold && !held && reviewChanges) setHeld(changes);
+  if (!hold && held) {
+    setHeld(null);
+    setOutcomes(new Map());
+  }
+  const settle = (groupIds: string[], outcome: string) =>
+    setOutcomes((current) => {
+      const next = new Map(current);
+      for (const id of groupIds) next.set(id, outcome);
+      return next;
+    });
+  useEffect(() => {
+    // Native listeners, like the inspector's: React never sees the events of a removed node.
+    const element = panel.current!;
+    const enter = () => setPointerInside(true);
+    const leave = () => setPointerInside(false);
+    const focusIn = () => setFocusInside(true);
+    const focusOut = (event: FocusEvent) => {
+      if (element.contains(event.relatedTarget as Node | null)) return;
+      const target = event.target as HTMLElement;
+      const row = target.closest("li");
+      // Removal blurs before the node leaves, so wait for the commit to tell it from a move.
+      queueMicrotask(() => {
+        if (
+          target.isConnected ||
+          !reachedByKeyboard(target) ||
+          document.activeElement !== document.body
+        )
+          return setFocusInside(false);
+        // A control the keyboard was on that left with its row's outcome hands focus on to the nearest change waiting.
+        const rows = row?.parentElement ? [...row.parentElement.children] : [];
+        const at = rows.findIndex((li) => li === row);
+        const accept = [
+          ...rows.slice(at + 1),
+          ...rows.slice(0, at).toReversed(),
+        ]
+          .map((li) => li.querySelector<HTMLElement>(".inspector-accept"))
+          .find(Boolean);
+        const next = accept ?? heading.current;
+        if (next?.isConnected) focusByKeyboard(next);
+        else setFocusInside(false);
+      });
+    };
+    element.addEventListener("pointerenter", enter);
+    element.addEventListener("pointerleave", leave);
+    element.addEventListener("focusin", focusIn);
+    element.addEventListener("focusout", focusOut);
+    return () => {
+      element.removeEventListener("pointerenter", enter);
+      element.removeEventListener("pointerleave", leave);
+      element.removeEventListener("focusin", focusIn);
+      element.removeEventListener("focusout", focusOut);
+    };
+  }, []);
+  const live = new Map(changes.map((change) => [change.groupId, change]));
+  const shown = held ?? changes;
+  const arrived = held
+    ? changes.filter(
+        ({ groupId }) => !held.some((row) => row.groupId === groupId),
+      )
+    : [];
   // Leaving the project cancels a reload an Accept started, like the inspector's own rows.
   const closing = useRef(new AbortController());
   useEffect(() => {
@@ -573,7 +651,7 @@ export function ReviewPanel({
   }
 
   return (
-    <section className="review-panel" aria-label="Review notes">
+    <section className="review-panel" aria-label="Review notes" ref={panel}>
       {(error || reviewError) && (
         <p className="inline-error" role="alert">
           {error || reviewError}
@@ -590,58 +668,122 @@ export function ReviewPanel({
         );
         const review = title === "To review";
         // The agent's passes lead "To review", newest first as in the inspector, above the notes it answered.
-        const passes = review ? changes.toReversed() : [];
-        const count = members.length + passes.length;
-        if (!count && !(review && hasChanges)) return null;
+        const passes = review ? shown.toReversed() : [];
+        const count = members.length + (review ? changes.length : 0);
+        if (!count && !passes.length && !(review && hasChanges)) return null;
         return (
           <section
             className="review-group"
             key={title}
             aria-label={`${title} notes`}
           >
-            <header className="review-group-head">
-              <h3>
+            <header className="review-group-head" onClick={blurPointerButton}>
+              <h3
+                ref={review ? heading : undefined}
+                tabIndex={review ? -1 : undefined}
+              >
                 <span>{title}</span>
                 {count > 0 && <span className="mono">{count}</span>}
               </h3>
-              {review && hasChanges && (
+              {/* Accept all would take changes not yet seen, so they are shown first. */}
+              {review && arrived.length > 0 ? (
                 <button
+                  key="arrived"
                   className="text-button"
-                  title="Accepts every waiting agent change in this project, in every timeline, not only the rows listed here"
-                  onClick={() => void run(onAcceptChanges)}
+                  onClick={(event) => {
+                    const keyboard = !event.detail;
+                    setHeld(changes);
+                    if (keyboard)
+                      requestAnimationFrame(() =>
+                        focusByKeyboard(
+                          panel.current?.querySelector<HTMLElement>(
+                            ".review-changes .inspector-accept",
+                          ),
+                        ),
+                      );
+                  }}
                 >
-                  Accept all agent changes
+                  Show {arrived.length} new
                 </button>
+              ) : (
+                review &&
+                hasChanges && (
+                  <button
+                    key="accept-all"
+                    className="text-button"
+                    title="Accepts every waiting agent change in this project, in every timeline, not only the rows listed here"
+                    onClick={() =>
+                      void run(async () => {
+                        await onAcceptChanges();
+                        settle(
+                          shown.map(({ groupId }) => groupId),
+                          "Accepted",
+                        );
+                      })
+                    }
+                  >
+                    Accept all agent changes
+                  </button>
+                )
               )}
             </header>
             {passes.length > 0 && (
               <ol
                 className="inspector-changes review-changes"
                 aria-label="Agent changes"
+                onClick={blurPointerButton}
               >
-                {passes.map((pass) => (
-                  <ChangeRow
-                    key={pass.groupId}
-                    projectId={projectId}
-                    edit={pass}
-                    accepting={accepting !== null}
-                    onAccept={() =>
-                      void run(async () => {
-                        setAccepting(pass.groupId);
-                        try {
-                          await acceptChangeRow(
-                            projectId,
-                            pass,
-                            pass.composition,
-                          );
-                          await loadTimeline(projectId, closing.current.signal);
-                        } finally {
-                          setAccepting(null);
-                        }
-                      })
-                    }
-                  />
-                ))}
+                {passes.map((row) => {
+                  const pass = live.get(row.groupId);
+                  const edit = pass ?? row;
+                  return (
+                    <ChangeRow
+                      key={row.groupId}
+                      projectId={projectId}
+                      edit={edit}
+                      // Only a clip still in the open timeline; a removed one has nothing to show.
+                      clip={
+                        view?.composition === edit.composition
+                          ? view.timeline.clips.find(
+                              ({ id }) => id === edit.revealClipId,
+                            )
+                          : undefined
+                      }
+                      onReveal={(clipId, frame) =>
+                        view && revealClip(view.timeline, clipId, frame)
+                      }
+                      // Accepted shows at once; Undo can be refused, so it shows once the row is gone.
+                      settled={
+                        pass
+                          ? outcomes.get(row.groupId) === "Accepted"
+                            ? "Accepted"
+                            : undefined
+                          : (outcomes.get(row.groupId) ?? "")
+                      }
+                      accepting={accepting !== null}
+                      onUndo={() => settle([row.groupId], "Undone")}
+                      onAccept={() =>
+                        void run(async () => {
+                          setAccepting(row.groupId);
+                          try {
+                            await acceptChangeRow(
+                              projectId,
+                              edit,
+                              edit.composition,
+                            );
+                            settle([row.groupId], "Accepted");
+                            await loadTimeline(
+                              projectId,
+                              closing.current.signal,
+                            );
+                          } finally {
+                            setAccepting(null);
+                          }
+                        })
+                      }
+                    />
+                  );
+                })}
               </ol>
             )}
             {members.map(row)}
