@@ -330,6 +330,31 @@ test("V1 is the storyline, upper tracks are lanes and each audio track keeps its
   );
 });
 
+test("cutting both ramps of a punch-in keeps the XML position and scale keys at their source times", () => {
+  const keys = (...cuts: number[]) => {
+    const { fcpxml } = edit([
+      { type: "remove", clipIds: ["inset"] },
+      {
+        type: "setClip",
+        clipId: "b",
+        region: {
+          effect: "zoom",
+          box: { x: 0.6, y: 0.1, width: 0.2, height: 0.2 },
+          in: 30,
+          out: 20,
+        },
+      },
+      ...cuts.map((at) => ({ type: "split" as const, at })),
+    ]);
+    return (
+      fcpxml.match(/<keyframe time="[^"]+" value="[^"]+"\/>/g) ?? []
+    ).sort();
+  };
+  const original = keys();
+  expect(original.length).toBeGreaterThan(0);
+  expect(keys(140, 260)).toEqual(original);
+});
+
 test("transforms carry in Resolve's units and eased keyframes are drawn frame by frame", () => {
   const { fcpxml } = edit();
   const inset = fcpxml.slice(fcpxml.indexOf('lane="1"'));
@@ -353,6 +378,80 @@ test("transforms carry in Resolve's units and eased keyframes are drawn frame by
   expect(scale).toBeGreaterThan(20);
   expect(scale).toBeLessThan(62);
 });
+
+const zoom = (
+  track: number,
+  at: number,
+  duration: number,
+  width: number,
+  ramps: { in?: number; out?: number } = {},
+): CommandInput => {
+  const inset = (1 - width) / 2;
+  return {
+    type: "insert",
+    track,
+    at,
+    clip: {
+      id: `zoom-${track}`,
+      kind: "adjustment",
+      duration,
+      region: {
+        effect: "zoom",
+        in: 0,
+        out: 0,
+        ...ramps,
+        box: { x: inset, y: inset, width, height: width },
+      },
+    },
+  };
+};
+
+function zoomedScale(...zooms: CommandInput[]) {
+  const { fcpxml } = edit(
+    [
+      { type: "remove", clipIds: ["inset"] },
+      { type: "setTiming", clipId: "a", mediaStart: 0 },
+      ...zooms,
+    ],
+    0,
+    { num: 30, den: 1 },
+  );
+  return fcpxml.match(/<param name="scale"[\s\S]*?<\/param>/)![0];
+}
+
+test.each([
+  [1, 2],
+  [2, 1],
+])(
+  "a zoom on track %i ends when the zoom on track %i starts",
+  (first, second) => {
+    const scale = zoomedScale(
+      zoom(first, 0, 90, 0.5),
+      zoom(second, 30, 30, 0.25),
+    );
+    expect(scale).toContain('<keyframe time="967/1000s" value="2 2"/>');
+    expect(scale).toContain('<keyframe time="3001/3000s" value="4 4"/>');
+    expect(scale).toContain('<keyframe time="1967/1000s" value="4 4"/>');
+    expect(scale).toContain('<keyframe time="6001/3000s" value="1 1"/>');
+  },
+);
+
+test.each([
+  ["in", 90, 10],
+  ["out", 60, 50],
+] as const)(
+  "a zoom cut off during its ramp %s holds full strength, as playback does",
+  (ramp, duration, next) => {
+    const scale = zoomedScale(
+      zoom(1, 0, duration, 0.5, { [ramp]: 20 }),
+      zoom(2, next, 30, 0.25),
+    );
+    const values = new Set(
+      [...scale.matchAll(/<keyframe [^>]*value="([^"]+)"/g)].map((m) => m[1]),
+    );
+    expect(values).toEqual(new Set(["2 2", "4 4", "1 1"]));
+  },
+);
 
 test("the marker EDL remains available and the importer retains the full marker", () => {
   const { fcpxml, markers, timelineMarkers, notes } = edit();

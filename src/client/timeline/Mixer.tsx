@@ -44,6 +44,7 @@ import type { MixScope } from "../edit/preview";
 import { editTimeline, useTimeline } from "../edit/timeline";
 import { transport } from "../edit/transport";
 import { openFile } from "../edit/code/code";
+import { focusByKeyboard } from "../keymap";
 import { showToast, useWorkspace } from "../workspace";
 import { meterHeight, meterPainter } from "./meters";
 import type { Row } from "./math";
@@ -174,6 +175,7 @@ export function Mixer({
   const [rack, setRack] = useState<{
     key: string;
     open?: string;
+    keyboard?: boolean;
   } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const closeRack = useCallback(() => setRack(null), []);
@@ -415,7 +417,9 @@ export function Mixer({
       scope={scope}
       renaming={model.bus !== undefined && renaming === model.bus.id}
       onRenaming={(active) => setRenaming(active ? model.bus!.id : null)}
-      onRack={(open) => setRack({ key: model.key, open })}
+      onRack={(event, open) =>
+        setRack({ key: model.key, open, keyboard: event.detail === 0 })
+      }
       onClose={model.kind === "main" ? onClose : undefined}
       rootRef={root}
     />
@@ -469,6 +473,7 @@ export function Mixer({
           name={open.name}
           fx={open.fx}
           open={rack.open}
+          keyboard={rack.keyboard}
           disabled={!!open.locked}
           onChange={open.onFx}
           onClose={closeRack}
@@ -503,7 +508,7 @@ function Strip({
   scope: MixScope;
   renaming: boolean;
   onRenaming(active: boolean): void;
-  onRack(open?: string): void;
+  onRack(event: MouseEvent, open?: string): void;
   onClose?(): void;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -605,7 +610,7 @@ function Strip({
             title={fxName(node)}
             data-bypassed={node.enabled ? undefined : ""}
             disabled={!!model.locked}
-            onClick={() => onRack(node.id)}
+            onClick={(event) => onRack(event, node.id)}
           >
             {fxName(node)}
           </button>
@@ -615,7 +620,7 @@ function Strip({
             type="button"
             className="quiet"
             disabled={!!model.locked}
-            onClick={() => onRack()}
+            onClick={(event) => onRack(event)}
           >
             +{more} more
           </button>
@@ -624,7 +629,7 @@ function Strip({
           <button
             type="button"
             className="quiet mixer-add"
-            onClick={() => onRack("add")}
+            onClick={(event) => onRack(event, "add")}
           >
             Add effect
           </button>
@@ -799,7 +804,7 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
     // The editor shows an edit it takes at once; one it refused leaves the saved gain. A refusal
     // from the server later changes the props, which sends the saved gain again.
     requestAnimationFrame(() => {
-      if (shownVolume.current !== next) reset();
+      if (shownVolume.current === volume) reset();
     });
   };
 
@@ -1121,6 +1126,7 @@ function Rack({
   name,
   fx,
   open,
+  keyboard,
   disabled,
   onChange,
   onClose,
@@ -1129,6 +1135,7 @@ function Rack({
   name: string;
   fx: readonly FxNode[];
   open?: string;
+  keyboard?: boolean;
   disabled: boolean;
   onChange(label: string, fx: FxInput[]): void;
   onClose(): void;
@@ -1139,11 +1146,18 @@ function Rack({
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element || !anchor) return;
+    const opener = anchor.querySelector<HTMLElement>(":focus");
     element.showPopover();
     const box = anchor.getBoundingClientRect();
     const mixer = anchor.closest(".mixer")?.getBoundingClientRect() ?? box;
     element.style.left = `${Math.max(0, box.left - element.offsetWidth)}px`;
     element.style.top = `${mixer.top}px`;
+    const controls = "button:enabled:not([tabindex='-1']), input:enabled";
+    if (keyboard && open !== "add")
+      focusByKeyboard(
+        element.querySelector<HTMLElement>(".inspector-field :enabled") ??
+          element.querySelector<HTMLElement>(controls),
+      );
     // A manual popover, so choosing from the rack's own menus, which float outside it, keeps it
     // open. A press anywhere else or Esc closes it.
     const menu = ".select-menu, .context-menu";
@@ -1156,11 +1170,31 @@ function Rack({
         close.current();
     };
     const key = (event: globalThis.KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        !document.querySelector(`:is(${menu}):popover-open`)
-      )
+      if (event.key !== "Escape" && event.key !== "Tab") return;
+      if (document.querySelector(`:is(${menu}):popover-open`)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
         close.current();
+        focusByKeyboard(
+          opener?.isConnected
+            ? opener
+            : anchor.querySelector<HTMLElement>(".mixer-fx button"),
+        );
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const active = document.activeElement;
+      const items = element.querySelectorAll<HTMLElement>(controls);
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (
+        active !== opener &&
+        active !== document.body &&
+        active !== (event.shiftKey ? first : last)
+      )
+        return;
+      event.preventDefault();
+      focusByKeyboard(event.shiftKey ? last : first);
     };
     document.addEventListener("pointerdown", press, true);
     document.addEventListener("keydown", key);
@@ -1168,7 +1202,7 @@ function Rack({
       document.removeEventListener("pointerdown", press, true);
       document.removeEventListener("keydown", key);
     };
-  }, [anchor]);
+  }, [anchor, keyboard, open]);
   return (
     <div
       ref={panel}

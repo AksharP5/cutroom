@@ -8,6 +8,7 @@ import "./select-menu.css";
 export function SelectMenu<const Value extends string>({
   id,
   label,
+  placeholder,
   value,
   options,
   onChange,
@@ -18,6 +19,7 @@ export function SelectMenu<const Value extends string>({
 }: {
   id?: string;
   label: string;
+  placeholder?: string;
   value: Value;
   options: readonly { value: Value; label: string }[];
   onChange(value: Value): void;
@@ -125,7 +127,10 @@ export function SelectMenu<const Value extends string>({
           show(true);
         }}
       >
-        <span>{options.find((option) => option.value === value)?.label}</span>
+        <span>
+          {options.find((option) => option.value === value)?.label ??
+            placeholder}
+        </span>
         <CaretDown size={10} />
       </button>
       <div

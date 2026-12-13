@@ -3495,6 +3495,30 @@ test("slide into a gap shrinks it and stops at the next clip", () => {
   );
 });
 
+test("slide cannot jump a clip even when the landing is clear on both tracks", () => {
+  const state = timeline(
+    [
+      clip("left", 0, 25, 2),
+      ...talk("b", 30, 2, 0),
+      clip("right", 1, 33, 2, { kind: "audio", hasAudio: true }),
+    ],
+    avTracks,
+  );
+  const slide = (by: number) =>
+    run(state, { type: "slide", clipIds: ["b"], by });
+  expect(() => slide(-7)).toThrow("can slide at most 3 frames earlier");
+  expect(failure(() => slide(5))).toBe("out_of_bounds");
+  expect(positions(slide(1))).toMatchObject({
+    b: [0, 31, 2],
+    "b-sound": [1, 31, 2],
+  });
+  expect(
+    positions(
+      run(state, { type: "move", mode: "place", clipIds: ["b"], by: 5 }),
+    ),
+  ).toMatchObject({ b: [0, 35, 2], "b-sound": [1, 35, 2] });
+});
+
 test("unlink separates picture and sound, link joins them again with any partners", () => {
   const state = timeline(talk("a", 0, 30, 0), avTracks);
   const apart = run(state, { type: "unlink", clipIds: ["a"] });
@@ -4692,6 +4716,70 @@ test("setScene cuts the take at its edges and places both angles of a side by si
     crop: null,
   });
   expect(shown.get("scr-2")!.enabled).toBe(false);
+});
+
+test("Inset keeps the camera full frame before and after the linked screen", () => {
+  const state = take([
+    clip("cam", 1, 0, 600, { src: "camera.mp4", link: "g" }),
+    clip("scr", 0, 204, 276, { src: "screen.mp4", link: "g" }),
+    clip("voice", 2, 0, 600, { kind: "audio", src: "camera.mp4", link: "g" }),
+  ]);
+  state.fps = { num: 60, den: 1 };
+  state.sources["screen.mp4"].take.offset = 3.4;
+  const after = placeIn(state, {
+    type: "setScene",
+    from: 0,
+    to: 600,
+    scene: "inset",
+  });
+  const camera = after.clips.filter((item) => item.track === 1);
+  expect(
+    camera.map(({ start, duration, mediaStart, x }) => [
+      start,
+      duration,
+      mediaStart,
+      x,
+    ]),
+  ).toEqual([
+    [0, 204, 0, null],
+    [204, 276, 3.4, 680],
+    [480, 120, 8, null],
+  ]);
+  expect(camera.every((item) => item.enabled && item.scene === "inset")).toBe(
+    true,
+  );
+  expect(
+    after.clips
+      .filter((item) => item.kind === "audio")
+      .map((item) => item.link),
+  ).toEqual(camera.map((item) => item.link));
+  expect(syncOffsets(after).size).toBe(0);
+});
+
+test("a locked sound bridging the cut doesn't hide the screen after the camera ends", () => {
+  const state = take([
+    clip("cam", 1, 0, 120, { src: "camera.mp4", link: "g" }),
+    clip("scr", 0, 0, 300, { src: "screen.mp4", link: "g" }),
+    clip("sound", 2, 0, 300, { kind: "audio", src: "screen.mp4", link: "g" }),
+  ]);
+  state.tracks[2]!.locked = true;
+  const after = placeIn(state, {
+    type: "setScene",
+    from: 0,
+    to: 300,
+    scene: "camera",
+  });
+  expect(
+    after.clips
+      .filter((item) => item.track === 0)
+      .map(({ start, enabled }) => [start, enabled]),
+  ).toEqual([
+    [0, false],
+    [120, true],
+  ]);
+  expect(after.clips.filter((item) => item.track === 2)).toEqual([
+    state.clips[2]!,
+  ]);
 });
 
 test("a scene piece without the other angle shows its own angle full frame", () => {

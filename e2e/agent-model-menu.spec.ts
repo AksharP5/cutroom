@@ -42,6 +42,35 @@ async function mockModels(page: Page) {
   return () => reads;
 }
 
+test("the model menu opens instantly by keyboard and fades in again by pointer", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Browse models" },
+      })
+    ).json(),
+  );
+  await mockModels(page);
+  await page.goto(`/#project/${project.id}`);
+  const trigger = page.getByRole("button", { name: /^Model:/ });
+  const menu = page.getByRole("dialog", { name: "Model and effort" });
+  const duration = () =>
+    menu.evaluate((el) => getComputedStyle(el).transitionDuration);
+  await expect(trigger).toBeEnabled();
+  for (const key of ["ArrowUp", "ArrowDown", "Enter", "Space"]) {
+    await trigger.press(key);
+    await expect(menu.getByRole("option", { selected: true })).toBeFocused();
+    expect(await duration()).toBe("0s");
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  }
+  await trigger.click();
+  expect(await duration()).not.toBe("0s");
+});
+
 test("change model and effort on the open chat with the keyboard", async ({
   page,
   request,

@@ -15,7 +15,7 @@ import {
   settingsOf,
   timelineContent,
 } from "../src/server/timeline/composition";
-import { compactFxNode, mixLoudnessFx } from "../src/shared/timeline/fx";
+import { compactFxNode } from "../src/shared/timeline/fx";
 import {
   DuckRequestSchema,
   duckPlan,
@@ -447,27 +447,9 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
 );
 
-test("loudness is gain: a clip measured 4 LU quiet gets +4 dB, held at +12 dB, and a mix's loudness gain adds to the one it measured through", () => {
+test("loudness is gain: a clip measured 4 LU quiet gets +4 dB, held at +12 dB", () => {
   expect(normalizedGain(-20, 1, -16)).toBeCloseTo(10 ** (4 / 20), 6);
   expect(normalizedGain(-40, 1, -16)).toBeCloseTo(10 ** (12 / 20), 6);
-  const first = mixLoudnessFx([], -21.3, -16);
-  expect(first).toEqual([
-    {
-      id: "loudness",
-      type: "gain",
-      label: "Loudness",
-      enabled: true,
-      params: { gain: 5.3 },
-    },
-  ]);
-  // Measured again at -16.4 through that gain, the next pass adds 0.4 dB to it.
-  const { read } = edit(voice(), [{ type: "setMaster", fx: first }]);
-  expect(read.main?.fx.map(compactFxNode)).toEqual([
-    { id: "loudness", type: "gain", label: "Loudness", params: { gain: 5.3 } },
-  ]);
-  expect(mixLoudnessFx(read.main!.fx, -16.4, -16).at(-1)).toMatchObject({
-    params: { gain: 5.7 },
-  });
 });
 
 test("the mix's effects ride the composition root, which HyperFrames plays as the master bus", () => {

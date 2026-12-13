@@ -611,6 +611,11 @@ test("a Script cut shows from its reply, without waiting for the panel's refresh
   // Hold it, so only the cut's own reply can show the change.
   const held: (() => Promise<void>)[] = [];
   const list = `**/api/cutroom/projects/${project.id}/transcripts`;
+  const notebook = `**/api/cutroom/projects/${project.id}/notebook`;
+  await page.route(notebook, (route) => {
+    held.push(() => route.continue().catch(() => {}));
+  });
+  const refresh = page.waitForRequest(list);
   await page.route(list, (route) => {
     // A refresh the panel aborted is already handled, so there is nothing to release.
     held.push(() => route.continue().catch(() => {}));
@@ -620,8 +625,13 @@ test("a Script cut shows from its reply, without waiting for the panel's refresh
     await panel.getByRole("button", { name: action, exact: true }).click();
     if (action === "Cut") await expect(word("two")).toHaveClass(/word-cut/);
     else await expect(word("two")).not.toHaveClass(/word-cut/);
+    await expect(
+      panel.getByRole("button", { name: "Refresh media clips" }),
+    ).toBeEnabled();
   }
+  await refresh;
   expect(held.length).toBeGreaterThan(0);
+  await page.unroute(notebook);
   await page.unroute(list);
   await Promise.all(held.map((release) => release()));
   // The refreshes that began before the restore's reply leave the script as the reply had it.

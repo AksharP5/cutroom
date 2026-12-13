@@ -399,7 +399,6 @@
   --duration-fullscreen-out: 120ms;
   --duration-hud-out: 140ms;
   --duration-panel-in: 140ms; /* menus and popovers; 0 when opened by a key */
-  --duration-modal-out: 140ms;
   --duration-fade: 160ms;
   --duration-window: 160ms; /* the rail's window after a zoom key or Fit: the one thing that moves */
   --duration-fullscreen-in: 160ms;

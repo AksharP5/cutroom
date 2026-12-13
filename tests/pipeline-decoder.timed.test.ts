@@ -157,6 +157,22 @@ test("a picture request runs before the rest of an already-running lookahead", a
   }
 });
 
+test("playback that overtakes lookahead does not rewind to finish it", async () => {
+  const codecs = fakeCodecs();
+  const decoder = track(120, 120)();
+  try {
+    decoder.prefetch(1, 8);
+    await codecs.started;
+    (await decoder.frame(50)).close();
+    await until(() => !decoder.busy);
+    (await decoder.frame(51)).close();
+    expect(codecs.decoded.filter((frame) => frame === 0)).toHaveLength(1);
+  } finally {
+    decoder.close();
+    codecs.restore();
+  }
+});
+
 test("the frame after a parked one decodes on from it, not again from the keyframe", async () => {
   const codecs = fakeCodecs(3);
   const decoder = track(90, 30)();

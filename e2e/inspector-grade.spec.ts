@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -718,6 +718,166 @@ test("the Look section says when a look is on and stays open across selections",
   await expect(
     look.getByRole("combobox", { name: "LUT", exact: true }),
   ).toBeVisible();
+});
+
+test("Match grades every piece from a still and keeps earlier looks through undo and redo", async ({
+  page,
+  request,
+  baseURL,
+}, info) => {
+  const { project, steps, grade } = await gradeProject(
+    request,
+    [
+      "drawbox=x=200:y=60:w=240:h=240:color=0xcf8865:t=fill",
+      "lutyuv=u=val+9:v=val-6",
+    ],
+    true,
+  );
+  const luts = join(project.path, "luts");
+  await mkdir(luts, { recursive: true });
+  const custom = join(luts, "match-grey.cube");
+  const warm = `LUT_3D_SIZE 2
+0.03 0 0
+1 0 0
+0.03 1 0
+1 1 0
+0.03 0 0.96
+1 0 0.96
+0.03 1 0.96
+1 1 0.96
+`;
+  await writeFile(custom, warm);
+  const still = join(project.path, "reference.png");
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-i",
+    join(project.path, "grey.mp4"),
+    "-frames:v",
+    "1",
+    "-vf",
+    `lutyuv=u=val-9:v=val+6,scale=in_color_matrix=bt709,format=rgb24,lut3d=${custom}`,
+    still,
+  ]);
+  const { stdout } = await promisify(execFile)(
+    "ffmpeg",
+    ["-v", "error", "-i", still, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+    { encoding: "buffer" },
+  );
+  const columns = [0.5, 0.1];
+  const reference = columns.map((x) => {
+    const offset = 3 * (180 * 640 + 640 * x);
+    return [...stdout.subarray(offset, offset + 3)];
+  });
+  await page.addInitScript(() =>
+    localStorage.setItem("cutroom.footagePipeline", "true"),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  await page
+    .getByRole("complementary", { name: "Inspector" })
+    .locator("summary", { hasText: /^Colour/ })
+    .click();
+  await page.getByRole("radio", { name: "All of grey.mp4" }).click();
+  await page.keyboard.press("g");
+  const parade = page.getByRole("img", { name: "RGB parade" });
+  await expect(parade).toBeVisible();
+  const samples = async () =>
+    (await picturePixels(page, columns)).map(({ red, green, blue }) => [
+      red,
+      green,
+      blue,
+    ]);
+  const before = await samples();
+  const traces = () =>
+    parade.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  const original = await traces();
+  const count = await steps();
+  await page.getByRole("combobox", { name: "Match" }).click();
+  await page.getByRole("option", { name: "reference.png" }).click();
+  const first = { lut: { src: "luts/match-grey-2.cube" } };
+  await expect.poll(() => grade("b")).toEqual(first);
+  expect(await steps()).toBe(count + 1);
+  await expect.poll(traces).not.toBe(original);
+  const error = (values: number[][]) =>
+    Math.max(
+      ...values.flatMap((rgb, i) =>
+        rgb.map((v, j) => Math.abs(v - reference[i][j])),
+      ),
+    );
+  expect(error(before)).toBeGreaterThan(10);
+  await expect.poll(async () => error(await samples())).toBeLessThanOrEqual(4);
+  await info.attach("Match", {
+    body: JSON.stringify({ before, reference, after: await samples() }),
+    contentType: "application/json",
+  });
+  const bytes = await readFile(join(project.path, first.lut.src));
+  await historyStep(page, "Undo");
+  await expect.poll(() => grade("a")).toBeNull();
+  await expect.poll(samples).toEqual(before);
+  await historyStep(page, "Redo");
+  await expect.poll(() => grade("a")).toEqual(first);
+  await page.getByRole("combobox", { name: "Preset" }).click();
+  await page.getByRole("option", { name: "Warm Daylight" }).click();
+  await expect.poll(async () => (await grade("a"))?.adjust).toBeDefined();
+  const prior = await grade("a");
+  const second = { lut: { src: "luts/match-grey-3.cube" } };
+  const client = new Client({ name: "grade-match-test", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
+      requestInit: { headers: { origin: baseURL! } },
+    }),
+  );
+  try {
+    const result = await client.callTool({
+      name: "grade_match",
+      arguments: {
+        projectId: project.id,
+        src: "grey.mp4",
+        reference: "reference.png",
+      },
+    });
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      result: {
+        path: "luts/match-grey-3.cube",
+        anchors: {
+          skin: {
+            before: { L: expect.any(Array) },
+            after: { L: expect.any(Array) },
+          },
+          rest: {
+            before: { a: expect.any(Number) },
+            after: { a: expect.any(Number) },
+          },
+        },
+      },
+    });
+    await info.attach("MCP", {
+      body: JSON.stringify(result.structuredContent),
+      contentType: "application/json",
+    });
+    expect(await grade("a")).toEqual(second);
+    for (const [name, look] of [
+      ["history_undo", prior],
+      ["history_redo", second],
+    ] as const) {
+      const change = await client.callTool({
+        name,
+        arguments: { projectId: project.id },
+      });
+      expect(change.isError, JSON.stringify(change.content)).not.toBe(true);
+      expect(await grade("a")).toEqual(look);
+    }
+  } finally {
+    await client.close();
+  }
+  await page.reload();
+  await waitForPreview(page);
+  expect(await grade("a")).toEqual(second);
+  expect(await readFile(custom, "utf8")).toBe(warm);
+  expect(await readFile(join(project.path, first.lut.src))).toEqual(bytes);
 });
 
 test("the footage pipeline draws a grade draft and bypass from the same paused frame", async ({

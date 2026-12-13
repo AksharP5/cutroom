@@ -225,6 +225,10 @@
 .export-check-slot {
   min-height: 36px;
 }
+.export-check:has(:disabled) {
+  color: var(--text-secondary);
+  cursor: default;
+}
 .export-summary {
   display: grid;
   grid-template-columns: 96px 1fr;
@@ -256,10 +260,6 @@
 }
 .export-error-details summary::-webkit-details-marker {
   display: none;
-}
-.export-error-details summary svg {
-  color: var(--text-tertiary);
-  transition: transform var(--duration-hover) var(--ease-out);
 }
 .export-error-details[open] summary svg {
   transform: rotate(90deg);
@@ -345,6 +345,14 @@
 .export-result {
   margin-top: var(--space-2);
   color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.export-result .export-flash {
+  display: flex;
+  margin-top: var(--space-1);
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .export-indicator {
   position: relative;

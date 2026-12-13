@@ -29,7 +29,7 @@ import { stopServingAndClose } from "@hyperframes/studio-server/history-host";
 /** File contents stored once by sha256, text and binary alike. */
 export interface BlobStore {
   /** Copies the file in (a clone where the file system can, for all but small files) and returns the copy's hash. */
-  put(absPath: string): Promise<string>;
+  put(absPath: string, beforeStore?: () => void): Promise<string>;
   reference(absPath: string): Promise<string>;
   has(hash: string): boolean;
   read(hash: string): Promise<Buffer>;
@@ -80,13 +80,28 @@ async function readIfSmall(
   }
 }
 
-async function cloneOrStream(from: string, to: string): Promise<void> {
+async function cloneOrStream(
+  from: string,
+  to: string,
+  beforeStore?: () => void,
+): Promise<void> {
   try {
     await copyFile(from, to, constants.COPYFILE_FICLONE_FORCE);
   } catch {
-    const { mode } = await stat(from);
-    await pipeline(createReadStream(from), createWriteStream(to, { mode }));
+    const source = await open(from, "r");
+    try {
+      beforeStore?.();
+      const { mode } = await source.stat();
+      await pipeline(
+        source.createReadStream(),
+        createWriteStream(to, { mode }),
+      );
+    } finally {
+      await source.close();
+    }
+    return;
   }
+  beforeStore?.();
 }
 
 export type InPlaceOutcome = "restored" | "mismatch" | "failed";
@@ -233,17 +248,22 @@ export async function openBlobStore(dir: string): Promise<BlobStore> {
   };
 
   return {
-    async put(absPath) {
+    async put(absPath, beforeStore) {
       const small = await readIfSmall(absPath);
-      if (small) return putBytes(small.bytes, small.mode);
+      if (small) {
+        beforeStore?.();
+        return putBytes(small.bytes, small.mode);
+      }
       // Hash the copy, not the source, so a write racing the copy can never file bytes under the wrong hash.
       const temp = join(dir, `incoming-${randomUUID()}`);
       // Recreated if removed while open, so a missing folder is never mistaken for a deleted project file.
       await mkdir(dir, { recursive: true });
-      await cloneOrStream(absPath, temp).catch(async (error) => {
+      try {
+        await cloneOrStream(absPath, temp, beforeStore);
+      } catch (error) {
         await rm(temp, { force: true });
         throw error;
-      });
+      }
       const hash = await hashFile(temp);
       if (sizes.has(hash)) {
         await rm(temp, { force: true });

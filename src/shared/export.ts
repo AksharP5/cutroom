@@ -1,10 +1,14 @@
 import { z } from "zod";
 import { FpsSchema } from "./timeline/schema.ts";
 import type { Fps, Timeline } from "./timeline/schema";
+import { frameTime } from "./timeline/time.ts";
+import { SCENES } from "./timeline/scene.ts";
 import { VariableValuesSchema } from "./variables.ts";
 
-export const exportFormats = ["mp4", "mov", "webm", "gif"] as const;
+export const exportFormats = ["mp4", "mov", "webm", "gif", "wav"] as const;
 export const ExportFormatSchema = z.enum(exportFormats);
+export const ExportSceneSchema = z.enum(SCENES).exclude(["half"]);
+export type ExportScene = z.infer<typeof ExportSceneSchema>;
 export type ExportFormat = z.infer<typeof ExportFormatSchema>;
 export const GifLoopSchema = z.number().int().min(0).max(65535);
 /** What each format carries. MOV and WebM keep transparency, for overlays in another editor. */
@@ -13,6 +17,7 @@ export const exportFormatDetails: Record<ExportFormat, string> = {
   mov: "ProRes 4444 with alpha / AAC",
   webm: "VP9 with alpha / Opus",
   gif: "Animated, no sound",
+  wav: "sound only",
 };
 
 export const ExportRangeSchema = z
@@ -22,21 +27,51 @@ export const ExportRangeSchema = z
   })
   .refine(({ start, end }) => end > start, "Out must follow In.");
 
+/** Integrated loudness an export's sound is gained to, in LUFS, before a true-peak limiter at -1.5 dBTP. */
+export const exportLoudnessTargets = [-16, -14] as const;
+export const ExportLoudnessSchema = z.literal(exportLoudnessTargets);
+export type ExportLoudness = z.infer<typeof ExportLoudnessSchema>;
+
 const FilenameSchema = z.string().trim().min(1).max(200);
-const videoFilename = /^[^/\\\x00-\x1f]+\.(mp4|mov|webm|gif)$/i;
-const videoFilenameMessage =
-  "Use an MP4, MOV, WebM or GIF file name without folders.";
+const mediaFilename = /^[^/\\\x00-\x1f]+\.(mp4|mov|webm|gif|wav)$/i;
+const mediaFilenameMessage =
+  "Use an MP4, MOV, WebM, GIF or WAV file name without folders.";
 /** One path segment that can't climb out of the chosen folder or be hidden or trimmed by the system. */
 const folderName = /^(?!\.)[^/\\\x00-\x1f\x7f]+(?<!\.)$/;
 
+const sidecars = {
+  stems: z
+    .boolean()
+    .optional()
+    .describe(
+      "WAV only: also save the dialogue, music and effects mixes before Main, one WAV per role. Each bus must feed a single stem",
+    ),
+  chapters: z
+    .boolean()
+    .optional()
+    .describe(
+      "Write a .chapters.txt file from at least 3 named markers in the range, spaced at least 10 seconds apart",
+    ),
+  captions: z
+    .literal("srt")
+    .optional()
+    .describe(
+      "Write the captions track as an SRT file timed to the exported range",
+    ),
+};
+
 /** Extra intent on the existing Studio render request. Omit it for Studio's usual defaults. */
 export const ExportOptionsSchema = z.object({
-  filename: FilenameSchema.regex(videoFilename, videoFilenameMessage),
+  ...sidecars,
+  scene: ExportSceneSchema.optional(),
+  filename: FilenameSchema.regex(mediaFilename, mediaFilenameMessage),
   directory: z.string().trim().min(1),
   /** In the composition's frames. */
   range: ExportRangeSchema.nullable(),
   /** Encode on the GPU when the export is drawn wholly from its sources and NVENC works. */
   gpu: z.boolean().default(true),
+  /** Integrated loudness the sound is delivered at, in LUFS; unset leaves the mix as it is. */
+  loudness: ExportLoudnessSchema.optional(),
 });
 export type ExportOptions = z.infer<typeof ExportOptionsSchema>;
 
@@ -46,6 +81,12 @@ export const ExportDestinationSchema = ExportOptionsSchema.pick({
 });
 
 export type ExportDestination = z.infer<typeof ExportDestinationSchema>;
+
+/** Where the next export goes, and the loudness the Export dialog last used for the project. */
+export const ExportDefaultsSchema = ExportDestinationSchema.extend({
+  loudness: ExportLoudnessSchema.nullable(),
+});
+export type ExportDefaults = z.infer<typeof ExportDefaultsSchema>;
 
 export const exportQualities = ["draft", "standard", "high"] as const;
 export const ExportQualitySchema = z.enum(exportQualities);
@@ -122,8 +163,12 @@ export function retimeFrames(
 
 export const ExportStartSchema = ExportDestinationSchema.partial()
   .extend({
+    ...sidecars,
+    scene: ExportSceneSchema.optional().describe(
+      "Video only: show every camera and screen piece in this layout without editing the timeline. Omit for As cut. Requires a timeline with scenes.",
+    ),
     filename: FilenameSchema.optional().describe(
-      "The video's file name, or for resolve the package folder's name",
+      "The video or WAV file name, or for resolve the package folder's name",
     ),
     composition: z
       .string()
@@ -166,16 +211,46 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
     maxBitrate: ExportMaxBitrateSchema.optional().describe(
       "MP4 only: the most megabits per second the picture may use, on top of quality, for upload limits; omit for none",
     ),
+    loudness: ExportLoudnessSchema.optional().describe(
+      "Deliver the sound at -16 or -14 LUFS integrated: one gain measured over the exported range, then a true-peak limiter at -1.5 dBTP; Main and WAV stems are unchanged. Omit to leave the mix as it is. Not for GIF or resolve",
+    ),
     variables: VariableValuesSchema.optional().describe(
       "Composition variable overrides by id, as variables_list declares them, like hyperframes render --variables. Each value must fit its declaration; omitted variables render their defaults. The preview's overrides are not applied unless passed here",
     ),
   })
-  .superRefine(({ format, filename, maxBitrate }, context) => {
+  .superRefine((input, context) => {
+    const { format, filename, maxBitrate, loudness } = input;
+    if (input.scene && (format === "wav" || format === "resolve"))
+      context.addIssue({
+        code: "custom",
+        path: ["scene"],
+        message: "Choose a video format to override the scene.",
+      });
+    if (input.stems && format !== "wav")
+      context.addIssue({
+        code: "custom",
+        path: ["stems"],
+        message: "Stems need a WAV export.",
+      });
+    if (
+      (format === "resolve" || format === "wav") &&
+      (input.chapters || input.captions)
+    )
+      context.addIssue({
+        code: "custom",
+        message: "Chapters and captions files need a video export.",
+      });
     if (maxBitrate !== undefined && format !== "mp4")
       context.addIssue({
         code: "custom",
         path: ["maxBitrate"],
         message: "A bitrate limit applies to MP4 only.",
+      });
+    if (loudness !== undefined && (format === "gif" || format === "resolve"))
+      context.addIssue({
+        code: "custom",
+        path: ["loudness"],
+        message: "A loudness target applies to MP4, MOV, WebM and WAV.",
       });
     if (filename === undefined) return;
     if (format === "resolve") {
@@ -188,11 +263,11 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
         });
       return;
     }
-    if (!videoFilename.test(filename))
+    if (!mediaFilename.test(filename))
       context.addIssue({
         code: "custom",
         path: ["filename"],
-        message: videoFilenameMessage,
+        message: mediaFilenameMessage,
       });
   });
 
@@ -300,9 +375,50 @@ export const ExportCaptureNoteSchema = z.object({
 });
 export type ExportCaptureNote = z.infer<typeof ExportCaptureNoteSchema>;
 
+/** What a loudness target took: the gain applied, and the most the limiter then lowered a peak. */
+export const ExportDeliveryGainSchema = z.object({
+  gainDb: z.number(),
+  limitedDb: z.number(),
+});
+export type ExportDeliveryGain = z.infer<typeof ExportDeliveryGainSchema>;
+export const ExportDeliveredLoudnessSchema = ExportDeliveryGainSchema.extend({
+  lufs: z.number(),
+  truePeak: z.number(),
+});
+export type ExportDeliveredLoudness = z.infer<
+  typeof ExportDeliveredLoudnessSchema
+>;
+
+const ExportChecksSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("checking") }),
+  z.object({ status: z.literal("failed"), error: z.string() }),
+  z.object({
+    status: z.literal("complete"),
+    codec: z.string(),
+    width: z.int().positive(),
+    height: z.int().positive(),
+    fps: FpsSchema,
+    videoStart: z.number().nullable(),
+    audio: z
+      .object({
+        codec: z.string(),
+        start: z.number(),
+        streamStart: z.number().nullable(),
+      })
+      .nullable(),
+    expectedFrames: z.int().positive(),
+    frames: z.int().positive(),
+    /** Zero-based frames at the export rate, including the range offset. */
+    flashes: z.array(z.int().nonnegative()),
+  }),
+]);
+export type ExportChecks = z.infer<typeof ExportChecksSchema>;
+
 export const ExportJobSchema = z.object({
   jobId: z.string(),
   projectId: z.string(),
+  composition: z.string().optional(),
+  checks: ExportChecksSchema.optional(),
   name: z.string(),
   status: z.enum(["rendering", "complete", "failed", "cancelled"]),
   progress: z.number().min(0).max(100),
@@ -315,8 +431,11 @@ export const ExportJobSchema = z.object({
     .object({ milliseconds: z.number(), stage: z.string() })
     .nullable(),
   outputPath: z.string(),
+  files: z.array(z.string()).optional(),
   sizeBytes: z.number().nonnegative().nullable(),
   audioLoweredDb: z.number().optional(),
+  /** The finished file's sound as measured, with the gain and limiting a loudness target took. */
+  loudness: ExportDeliveredLoudnessSchema.optional(),
   error: z.string().nullable(),
   startedAt: z.number(),
   finishedAt: z.number().nullable(),
@@ -372,3 +491,31 @@ export const defaultExportRange = (timeline: Pick<Timeline, "range">) =>
   timeline.range.in !== null && timeline.range.out !== null
     ? "marks"
     : "timeline";
+
+export function exportChapters(
+  timeline: Pick<Timeline, "markers" | "fps">,
+  range: z.infer<typeof ExportRangeSchema>,
+) {
+  const chapters = timeline.markers
+    .filter(
+      ({ frame, name }) =>
+        frame >= range.start && frame < range.end && name.trim(),
+    )
+    .map(({ frame, name }) => ({
+      frame: frame - range.start,
+      name: name.trim(),
+    }))
+    .sort((a, b) => a.frame - b.frame);
+  if (chapters.length < 3)
+    return { problem: "Needs 3 named markers in range." };
+  if (chapters[0]!.frame !== 0) chapters.unshift({ frame: 0, name: "Intro" });
+  for (let i = 1; i < chapters.length; i++) {
+    if (
+      frameTime(chapters[i]!.frame - chapters[i - 1]!.frame, timeline.fps) < 10
+    )
+      return { problem: "Leave 10 seconds between chapters." };
+  }
+  return { chapters };
+}
+
+export const noCaptions = "Add a captions track first.";

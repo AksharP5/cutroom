@@ -1,9 +1,9 @@
-import { MixLoudness } from "./MixLoudness";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import {
   compositionExportName,
   defaultExportRange,
+  exportChapters,
   exportFormatDetails,
   exportFormats,
   exportFps,
@@ -12,16 +12,22 @@ import {
   exportSize,
   exportSizes,
   ExportOptionsSchema,
-  ExportDestinationSchema,
+  ExportDefaultsSchema,
+  ExportLoudnessSchema,
+  ExportSceneSchema,
+  exportLoudnessTargets,
   GifLoopSchema,
   ExportMaxBitrateSchema,
   exportRange,
   exportFilename,
+  noCaptions,
 } from "../../shared/export";
 import type {
-  ExportDestination,
+  ExportDefaults,
   ExportFormat,
+  ExportLoudness,
   ExportQuality,
+  ExportScene,
   ExportSize,
   ResolveExport,
 } from "../../shared/export";
@@ -43,8 +49,12 @@ import {
 } from "./export";
 import type { ExportJob } from "./export";
 import { formatTimecode } from "../../shared/timeline/timecode";
+import { stemProblem } from "../../shared/timeline/loudness";
+import { SCENE_NAMES } from "../../shared/timeline/scene";
 import { TimecodeText } from "../components/TimecodeText";
 import { useTimeline } from "./timeline";
+import { transport } from "./transport";
+import { showSource } from "./source";
 import { captureFrame } from "./capture";
 import {
   ExportVariables,
@@ -54,11 +64,14 @@ import {
 import { RendersList, formatBytes } from "./RendersList";
 import "./export.css";
 
+type LoudnessChoice = "off" | `${ExportLoudness}`;
+
 const formatNames: Record<ExportFormat, string> = {
   mp4: "MP4",
   mov: "MOV",
   webm: "WebM",
   gif: "GIF",
+  wav: "WAV",
 };
 const sizeNames: Record<ExportSize, string> = {
   project: "Project",
@@ -70,7 +83,7 @@ const rateLabel = (fps: { num: number; den: number }) =>
   `${Number((fps.num / fps.den).toFixed(3))} fps`;
 
 const stripExportExtOnce = (name: string) =>
-  name.replace(/\.(mp4|mov|webm|gif)\s*$/i, "");
+  name.replace(/\.(mp4|mov|webm|gif|wav)\s*$/i, "");
 
 const withFormatExt = (stem: string, format: ExportFormat) => {
   const clean = stem.trim();
@@ -185,10 +198,19 @@ export function ExportControl({
   const job = useExport((state) => state.job);
   const active = exportActive(job);
   const observedProject =
-    active && job ? job.projectId : ready ? projectId : null;
+    job && (active || job.checks?.status === "checking")
+      ? job.projectId
+      : ready
+        ? projectId
+        : null;
   useEffect(() => {
     if (observedProject) return observeExports(observedProject);
   }, [observedProject]);
+  useEffect(() => {
+    const { job } = useExport.getState();
+    if (job && !exportActive(job) && job.projectId !== projectId)
+      useExport.setState({ job: null, controlError: "" });
+  }, [projectId]);
   useEffect(() => {
     void exportGpuAvailable();
   }, []);
@@ -243,6 +265,11 @@ export function ExportControl({
           projectId={projectId}
           projectName={projectName}
           onCapture={capture}
+          onSeek={(frame) => {
+            showSource(false);
+            transport.seek(frame);
+            setDialog("hidden");
+          }}
           onSetup={() => useExport.setState({ job: null, controlError: "" })}
           onClose={() => {
             const job = useExport.getState().job;
@@ -260,12 +287,108 @@ export function ExportControl({
   );
 }
 
+function SidecarCheck({
+  label,
+  problem,
+  checked,
+  onChange,
+}: {
+  label: string;
+  problem?: string;
+  checked: boolean;
+  onChange(checked: boolean): void;
+}) {
+  const hintId = useId();
+  return (
+    <label className="export-check">
+      <input
+        type="checkbox"
+        aria-label={label}
+        aria-describedby={problem ? hintId : undefined}
+        disabled={!!problem}
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      {label}
+      {problem && (
+        <span id={hintId} className="export-hint">
+          {problem}
+        </span>
+      )}
+    </label>
+  );
+}
+
+function VideoChecks({
+  job,
+  onSeek,
+}: {
+  job: ExportJob;
+  onSeek(frame: number): void;
+}) {
+  const view = useTimeline((state) =>
+    state.projectId === job.projectId &&
+    state.view?.composition === job.composition
+      ? state.view
+      : null,
+  );
+  const { checks, fps } = job;
+  if (!checks) return null;
+  if (checks.status === "checking")
+    return (
+      <p className="export-result" role="status">
+        Checking saved video…
+      </p>
+    );
+  if (checks.status === "failed")
+    return (
+      <p className="export-result" role="status">
+        Could not check the saved video. {checks.error}
+      </p>
+    );
+  const { frames, expectedFrames, videoStart, audio, flashes } = checks;
+  return (
+    <div className="export-result" role="status">
+      {frames === expectedFrames
+        ? `Checked ${frames.toLocaleString()} frames.`
+        : `Read ${frames.toLocaleString()} frames, expected ${expectedFrames.toLocaleString()}.`}{" "}
+      {videoStart === 0 && audio?.start === 0
+        ? "Picture and sound start at zero."
+        : `Picture starts at ${videoStart === null ? "an unknown time" : `${videoStart.toFixed(3)} s`}. ${audio ? `Sound starts at ${audio.start.toFixed(3)} s.` : "No sound track."}`}{" "}
+      {flashes.length === 0 && "No single-frame flashes detected."}
+      {flashes.map((frame) => {
+        const target =
+          view &&
+          Math.floor(
+            (frame * fps.den * view.timeline.fps.num) /
+              (fps.num * view.timeline.fps.den),
+          );
+        return (
+          <button
+            type="button"
+            className="text-button export-flash"
+            key={frame}
+            disabled={
+              !view || target === null || target >= view.timeline.duration
+            }
+            onClick={() => target !== null && onSeek(target)}
+          >
+            Possible flash at{" "}
+            <TimecodeText timecode={formatTimecode(frame, fps)} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function ExportDialog({
   visible,
   projectId,
   projectName,
   onSetup,
   onCapture,
+  onSeek,
   onClose,
 }: {
   visible: boolean;
@@ -273,6 +396,7 @@ function ExportDialog({
   projectName: string;
   onSetup(): void;
   onCapture(): void;
+  onSeek(frame: number): void;
   onClose(): void;
 }) {
   const timeline = useTimeline((state) => state.view?.timeline);
@@ -290,15 +414,20 @@ function ExportDialog({
       ? current.error
       : "";
   const job = current?.status === "failed" ? null : current;
+  const checked = job?.checks?.status === "complete" ? job.checks : null;
+  const renderedSize = checked ?? job?.size;
   const controlError = useExport((state) => state.controlError);
-  const [choice, setChoice] = useState<"timeline" | "marks">(
-    timeline ? defaultExportRange(timeline) : "timeline",
-  );
+  const defaultChoice = timeline && defaultExportRange(timeline);
+  const [choice, setChoice] = useState<typeof defaultChoice>(defaultChoice);
+  if (!choice && defaultChoice) setChoice(defaultChoice);
   const [quality, setQuality] = useState<ExportQuality>("standard");
   const [target, setTarget] = useState<ExportFormat | "resolve">("mp4");
   const forResolve = target === "resolve";
   // A Resolve export links the media and renders its layers as MOV, so the file settings rest.
   const format: ExportFormat = forResolve ? "mov" : target;
+  const video = !forResolve && format !== "wav";
+  const [scene, setScene] = useState<ExportScene | "cut">("cut");
+  const hasScenes = video && timeline?.clips.some((clip) => clip.scene);
   const [copyMedia, setCopyMedia] = useState(false);
   const [resolveExport, setResolveExport] = useState<
     "working" | ResolveExport | null
@@ -309,6 +438,10 @@ function ExportDialog({
       : null;
   const [gifLoop, setGifLoop] = useState("0");
   const [maxBitrate, setMaxBitrate] = useState("");
+  const [chosenLoudness, setChosenLoudness] = useState<ExportLoudness | null>();
+  const [wantChapters, setWantChapters] = useState(false);
+  const [wantCaptions, setWantCaptions] = useState(false);
+  const [wantStems, setWantStems] = useState(false);
   const [sizeChoice, setSizeChoice] = useState<ExportSize>("project");
   const [rate, setRate] = useState<RateChoice>("project");
   const [gpu, setGpu] = useState(true);
@@ -339,9 +472,7 @@ function ExportDialog({
     null,
   );
   const [directory, setDirectory] = useState<string | null>(null);
-  const [destination, setDestination] = useState<ExportDestination | null>(
-    null,
-  );
+  const [destination, setDestination] = useState<ExportDefaults | null>(null);
   const [destinationError, setDestinationError] = useState("");
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
@@ -358,36 +489,9 @@ function ExportDialog({
     if (visible && !hasJob && !resolveExport && !forResolve)
       filenameInput.current?.focus({ preventScroll: true });
   }, [visible, hasJob, resolveExport, forResolve]);
-  useEffect(() => {
-    if (!visible || hasJob) return;
-    let current = true;
-    setLoading(true);
-    setDestinationError("");
-    const query = new URLSearchParams({ filename: baseFilename });
-    if (directory !== null) query.set("directory", directory);
-    void api(
-      `/projects/${encodeURIComponent(projectId)}/export-defaults?${query}`,
-      ExportDestinationSchema,
-    )
-      .then((destination) => {
-        if (current) setDestination(destination);
-      })
-      .catch((error: unknown) => {
-        if (current)
-          setDestinationError(
-            error instanceof Error ? error.message : String(error),
-          );
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [projectId, baseFilename, directory, hasJob, visible]);
   const active = exportActive(job);
   const projectSize =
-    composition?.width && composition.height
+    video && composition?.width && composition.height
       ? { width: composition.width, height: composition.height }
       : null;
   // The options that fit this composition: 1080p or 4K only when they differ from its own size.
@@ -405,14 +509,16 @@ function ExportDialog({
         ];
       })
     : [];
-  const outputSize =
-    sizeOptions.find((option) => option.value === sizeChoice)?.size ??
-    projectSize;
+  const outputSize = sizeOptions.find(
+    (option) => option.value === sizeChoice,
+  )?.size;
   const outputFps =
     timeline &&
     exportFps(
       format,
-      rate === "project" ? timeline.fps : { num: Number(rate), den: 1 },
+      !video || rate === "project"
+        ? timeline.fps
+        : { num: Number(rate), den: 1 },
     );
   const rateOptions = timeline
     ? [
@@ -432,15 +538,13 @@ function ExportDialog({
           })),
       ]
     : [];
-  const fps = job ? job.fps : outputFps;
-  const size = job ? job.size : outputSize;
   // A range that can't export is shown in the dialog, never thrown during render.
   const range = ((): {
     frames: { start: number; end: number } | null;
     problem: string;
   } => {
     if (job) return { frames: job.frames, problem: "" };
-    if (!timeline) return { frames: null, problem: "" };
+    if (!timeline || !choice) return { frames: null, problem: "" };
     if (forResolve && choice === "marks")
       return {
         frames: null,
@@ -460,6 +564,57 @@ function ExportDialog({
     }
   })();
   const frames = range.frames;
+  const chapterProblem =
+    !job && timeline && frames
+      ? exportChapters(timeline, frames).problem
+      : "Choose a valid range first.";
+  const captionProblem = timeline?.clips.some((clip) => clip.captions)
+    ? undefined
+    : noCaptions;
+  const chapters = video && !chapterProblem && wantChapters;
+  const captions = video && !captionProblem && wantCaptions;
+  const busProblem =
+    format === "wav" && !job && timeline ? stemProblem(timeline) : undefined;
+  const stems = format === "wav" && !busProblem && wantStems;
+  useEffect(() => {
+    if (!visible || hasJob) return;
+    let current = true;
+    setLoading(true);
+    setDestinationError("");
+    const query = new URLSearchParams({ filename: baseFilename });
+    if (directory !== null) query.set("directory", directory);
+    if (chapters) query.set("chapters", "true");
+    if (captions) query.set("captions", "srt");
+    if (stems) query.set("stems", "true");
+    void api(
+      `/projects/${encodeURIComponent(projectId)}/export-defaults?${query}`,
+      ExportDefaultsSchema,
+    )
+      .then((destination) => {
+        if (current) setDestination(destination);
+      })
+      .catch((error: unknown) => {
+        if (current)
+          setDestinationError(
+            error instanceof Error ? error.message : String(error),
+          );
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [
+    projectId,
+    baseFilename,
+    directory,
+    hasJob,
+    visible,
+    chapters,
+    captions,
+    stems,
+  ]);
   // A job's range is in its own frames; the dialog's is in the composition's.
   const framesFps = job ? job.fps : (timeline?.fps ?? { num: 30, den: 1 });
   const loop =
@@ -472,15 +627,31 @@ function ExportDialog({
       ? ExportMaxBitrateSchema.safeParse(Number(maxBitrate))
       : null;
   const invalidBitrate = bitrate?.success === false;
+  const loudness =
+    format === "gif"
+      ? undefined
+      : ((chosenLoudness === undefined
+          ? destination?.loudness
+          : chosenLoudness) ?? undefined);
+  const chooseLoudness = (choice: LoudnessChoice) => {
+    const next =
+      choice === "off" ? null : ExportLoudnessSchema.parse(Number(choice));
+    setChosenLoudness(next);
+    void api(
+      `/projects/${encodeURIComponent(projectId)}/export-defaults`,
+      ExportDefaultsSchema.pick({ loudness: true }),
+      { method: "PUT", body: JSON.stringify({ loudness: next }) },
+    ).catch((error: unknown) =>
+      setError(error instanceof Error ? error.message : String(error)),
+    );
+  };
   const cannotExport =
     loading ||
     !!destinationError ||
-    !timeline ||
+    !choice ||
     !frames ||
     invalidLoop ||
     invalidBitrate;
-  const marksDisabled =
-    timeline?.range.in === null || timeline?.range.out === null;
   const displayedFilename =
     filename?.value ??
     stripExportExtOnce(destination?.filename ?? baseFilename);
@@ -522,6 +693,11 @@ function ExportDialog({
       directory: directory ?? destination?.directory,
       range: null,
       gpu,
+      loudness,
+      chapters: chapters || undefined,
+      captions: captions ? "srt" : undefined,
+      stems: stems || undefined,
+      scene: hasScenes && scene !== "cut" ? scene : undefined,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0].message);
@@ -549,9 +725,8 @@ function ExportDialog({
       gifLoop: loop?.data,
       fps: outputFps,
       maxBitrate: bitrate?.data,
-      size: outputSize,
-      resolution: sizeOptions.find((option) => option.value === sizeChoice)
-        ?.size.resolution,
+      size: outputSize ?? projectSize,
+      resolution: outputSize?.resolution,
     }).catch((error: unknown) =>
       setError(error instanceof Error ? error.message : String(error)),
     );
@@ -643,6 +818,7 @@ function ExportDialog({
                         type="radio"
                         name={rangeName}
                         checked={choice === "timeline"}
+                        disabled={!timeline}
                         onChange={() => setChoice("timeline")}
                       />
                       Whole timeline
@@ -652,7 +828,7 @@ function ExportDialog({
                         type="radio"
                         name={rangeName}
                         checked={choice === "marks"}
-                        disabled={marksDisabled}
+                        disabled={defaultChoice !== "marks"}
                         onChange={() => setChoice("marks")}
                       />
                       In to out
@@ -736,6 +912,23 @@ function ExportDialog({
                       ]}
                     />
                   </label>
+                  {hasScenes && (
+                    <label className="export-field">
+                      <span className="export-label">Scene</span>
+                      <SelectMenu<ExportScene | "cut">
+                        label="Scene"
+                        value={scene}
+                        onChange={setScene}
+                        options={[
+                          { value: "cut", label: "As cut" },
+                          ...ExportSceneSchema.options.map((value) => ({
+                            value,
+                            label: SCENE_NAMES[value],
+                          })),
+                        ]}
+                      />
+                    </label>
+                  )}
                   {forResolve && (
                     <label className="export-check">
                       <input
@@ -761,7 +954,7 @@ function ExportDialog({
                       />
                     </label>
                   )}
-                  {!forResolve && sizeOptions.length > 0 && (
+                  {sizeOptions.length > 0 && (
                     <label className="export-field">
                       <span className="export-label">Size</span>
                       <SelectMenu<ExportSize>
@@ -773,7 +966,7 @@ function ExportDialog({
                       />
                     </label>
                   )}
-                  {!forResolve && (
+                  {video && (
                     <label className="export-field">
                       <span className="export-label">Frame rate</span>
                       <SelectMenu<RateChoice>
@@ -813,6 +1006,47 @@ function ExportDialog({
                           ? "Enter a number of Mbps above 0."
                           : "Mbps"}
                       </p>
+                    </>
+                  )}
+                  {!forResolve && format !== "gif" && (
+                    <label className="export-field">
+                      <span className="export-label">Loudness</span>
+                      <SelectMenu<LoudnessChoice>
+                        label="Loudness"
+                        value={loudness === undefined ? "off" : `${loudness}`}
+                        onChange={chooseLoudness}
+                        options={[
+                          { value: "off", label: "Off" },
+                          ...exportLoudnessTargets.map((target) => ({
+                            value: `${target}` as const,
+                            label: `${target} LUFS`,
+                          })),
+                        ]}
+                      />
+                    </label>
+                  )}
+                  {format === "wav" && (
+                    <SidecarCheck
+                      label="Stems"
+                      problem={busProblem}
+                      checked={stems}
+                      onChange={setWantStems}
+                    />
+                  )}
+                  {video && (
+                    <>
+                      <SidecarCheck
+                        label="Chapters file"
+                        problem={chapterProblem}
+                        checked={chapters}
+                        onChange={setWantChapters}
+                      />
+                      <SidecarCheck
+                        label="Captions file"
+                        problem={captionProblem}
+                        checked={captions}
+                        onChange={setWantCaptions}
+                      />
                     </>
                   )}
                   {!forResolve && format === "gif" && (
@@ -1003,15 +1237,19 @@ function ExportDialog({
                         )}
                       />
                     </dd>
-                    {fps && (
-                      <>
-                        <dt>Output</dt>
-                        <dd className="mono">
-                          {size ? `${size.width} × ${size.height} · ` : ""}
-                          {rateLabel(fps)}
-                        </dd>
-                      </>
-                    )}
+                    <dt>Output</dt>
+                    <dd className="mono">
+                      {job.format === "wav" ? (
+                        "48 kHz · 24-bit stereo"
+                      ) : (
+                        <>
+                          {renderedSize
+                            ? `${renderedSize.width} × ${renderedSize.height} · `
+                            : ""}
+                          {rateLabel(checked?.fps ?? job.fps)}
+                        </>
+                      )}
+                    </dd>
                     {(job.format === "mp4" || job.format === "webm") && (
                       <>
                         <dt>Quality</dt>
@@ -1024,18 +1262,27 @@ function ExportDialog({
                         <dd className="mono">{formatBytes(job.sizeBytes)}</dd>
                       </>
                     )}
+                    {job.status === "complete" && job.loudness && (
+                      <>
+                        <dt>Loudness</dt>
+                        <dd className="mono">
+                          {`${job.loudness.lufs.toFixed(1)} LUFS, peaks ${job.loudness.truePeak.toFixed(1)} dBTP`}
+                          {job.loudness.limitedDb >= 0.05 &&
+                            `, limited by up to ${job.loudness.limitedDb.toFixed(1)} dB`}
+                        </dd>
+                      </>
+                    )}
                   </dl>
                 )}
-                <p className="export-path">{job.outputPath}</p>
-                {job.status === "complete" &&
-                  job.jobId &&
-                  !job.range &&
-                  job.projectId === projectId && (
-                    <MixLoudness projectId={projectId} jobId={job.jobId} />
-                  )}
+                {(job.files ?? [job.outputPath]).map((path) => (
+                  <p key={path} className="export-path">
+                    {path}
+                  </p>
+                ))}
                 {active || job.status === "complete" ? (
                   <JobProgress job={job} />
                 ) : null}
+                {job.checks && <VideoChecks job={job} onSeek={onSeek} />}
                 {job.status !== "rendering" &&
                   job.status !== "starting" &&
                   job.status !== "cancelling" &&

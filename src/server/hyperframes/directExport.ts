@@ -43,7 +43,12 @@ import {
   validSourcePart,
 } from "./sourcePartCache.ts";
 import type { DirectPlan, Placement, SourceSegment } from "./directSchema.ts";
-import { contentRect, placeOnFrame, visibleRect } from "./directPlacement.ts";
+import {
+  contentRect,
+  placeOnFrame,
+  visibleRect,
+  wholePixels,
+} from "./directPlacement.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import type { ExportStage } from "../../shared/export.ts";
 import { frames, pictureAt, sourceAt } from "../../shared/timeline/piece.ts";
@@ -77,16 +82,19 @@ type MediaInput = {
   };
 };
 /** A run with its file on disk and, when graded, the baked grade FFmpeg reads. */
-type Piece = SourceSegment &
+/** A run as one picture; the pictures beneath it are pieces of their own. */
+type Picture = Omit<SourceSegment, "under" | "overlays">;
+type Piece = Picture &
   MediaInput & {
     /** Lookups for the clip's grade, and the adjustments above it when they follow at once. */
     cubes: string[];
-    /** The overlays' layers, in track order. */
-    foregrounds?: TitleLayer[];
+    /** Captured layer ids and cutouts, in track order. */
+    overlays?: (string | Piece)[];
+    foregrounds?: (TitleLayer | Piece)[];
     adjustmentCubes: string[];
     overTitleCubes: string[];
-    /** The covering picture a dissolve fades this one over. */
-    under?: Piece;
+    /** The pictures beneath this one that still show, bottom-up. */
+    under?: Piece[];
   };
 /** An overlay captured on its own transparent layer, over the export's frames start to end. */
 export type TitleLayer = {
@@ -109,7 +117,11 @@ function partition(pieces: Piece[]) {
   let inputs = 0;
   for (const piece of pieces)
     for (let start = piece.start; start < piece.end;) {
-      const opens = piece.under ? 2 : 1;
+      // A dissolve opens the pictures above the fading one twice.
+      const layers = [...(piece.under ?? []), piece];
+      const fade = layers.findIndex((layer) => layer.dissolve);
+      const opens =
+        layers.length + (fade === -1 ? 0 : layers.length - fade - 1);
       if (
         frames === PART_FRAMES ||
         inputs + opens > PART_INPUTS ||
@@ -129,7 +141,9 @@ function partition(pieces: Piece[]) {
         start,
         end,
         clipStart: piece.clipStart ?? piece.start,
-        ...(piece.under && { under: { ...piece.under, start, end } }),
+        ...(piece.under && {
+          under: piece.under.map((layer) => ({ ...layer, start, end })),
+        }),
       });
       frames += end - start;
       inputs += opens;
@@ -141,7 +155,7 @@ function partition(pieces: Piece[]) {
 
 /**
  * Checks every source the plan uses. Returns why the browser must draw it instead: FFmpeg reads
- * only indexed SDR video without alpha at the composition's own aspect ratio.
+ * only indexed SDR video at the composition's own aspect ratio. Only prepared cutouts carry alpha.
  */
 export async function prepareDirectExport(
   plan: DirectPlan,
@@ -158,19 +172,26 @@ export async function prepareDirectExport(
   const cacheSources = new Set(
     cacheEnabled ? segments.filter(plainVideo).map(({ src }) => src) : [],
   );
-  // A dissolve's covering picture draws over the same frames as the run that fades over it.
+  // The pictures beneath a run draw over the same frames as the one on top.
   const beneath = ({
     start,
     end,
-    dissolve,
-  }: SourceSegment): SourceSegment | undefined =>
-    dissolve && { kind: "source", start, end, ...dissolve.under };
-  const layers = segments.flatMap((segment) => {
-    const under = beneath(segment);
-    return under ? [segment, under] : [segment];
-  });
+    under = [],
+  }: SourceSegment): SourceSegment[] =>
+    under.map((layer) => ({ kind: "source", start, end, ...layer }));
+  const overlaysOf = ({ start, end, overlays }: SourceSegment) =>
+    overlays?.map((layer) =>
+      typeof layer === "string"
+        ? layer
+        : { ...layer, kind: "source" as const, start, end },
+    );
+  const layers: SourceSegment[] = segments.flatMap((segment) => [
+    ...beneath(segment),
+    segment,
+    ...(overlaysOf(segment) ?? []).filter((layer) => typeof layer !== "string"),
+  ]);
   const sources = new Map<string, MediaInput>();
-  for (const { src, still } of layers) {
+  for (const { src, still, cutout } of layers) {
     if (sources.has(src)) continue;
     // The browser asks the capture server for the decoded path, which this same boundary checks.
     const path = await Promise.resolve()
@@ -196,11 +217,16 @@ export async function prepareDirectExport(
       return { reason: `${src} has a different aspect ratio` };
     if (
       isHdrColorSpace(metadata.colorSpace) ||
-      metadata.hasAlpha ||
-      ["vp8", "vp9", "prores"].includes(metadata.videoCodec)
+      (cutout
+        ? !metadata.hasAlpha || metadata.videoCodec !== "prores"
+        : metadata.hasAlpha ||
+          ["vp8", "vp9", "prores"].includes(metadata.videoCodec))
     )
       return { reason: `${src} needs HDR or alpha compositing` };
-    const source = await sourcePictures(path, { projectDir, signal });
+    const source = await sourcePictures(path, {
+      projectDir: cutout ? undefined : projectDir,
+      signal,
+    });
     if (!source) return { reason: `${src} has no presentation index` };
     const after =
       before && (await readPictureRevision(path).catch(() => undefined));
@@ -257,6 +283,7 @@ export async function prepareDirectExport(
       !!metadata &&
       !segment.placement &&
       !segment.dissolve &&
+      !segment.under &&
       !segment.zoom &&
       metadata.width === plan.width &&
       metadata.height === plan.height;
@@ -340,7 +367,7 @@ export async function prepareDirectExport(
     }
     return paths;
   };
-  const piece = async (segment: SourceSegment): Promise<Piece> => {
+  const piece = async (segment: Picture): Promise<Piece> => {
     const { cubes, adjustmentCubes, overTitleCubes } = stacksOf(segment);
     return {
       ...segment,
@@ -352,16 +379,21 @@ export async function prepareDirectExport(
   };
   const pieces: Piece[] = [];
   for (const segment of segments) {
-    const under = beneath(segment);
+    const under = [];
+    for (const layer of beneath(segment)) under.push(await piece(layer));
+    const overlays = [];
+    for (const layer of overlaysOf(segment) ?? [])
+      overlays.push(typeof layer === "string" ? layer : await piece(layer));
     pieces.push({
       ...(await piece(segment)),
-      ...(under && { under: await piece(under) }),
+      ...(under.length && { under }),
+      ...(overlays.length && { overlays }),
     });
   }
   return { pieces };
 }
 
-function directPiece(segment: SourceSegment, fps: Fps, source: SourcePictures) {
+function directPiece(segment: Picture, fps: Fps, source: SourcePictures) {
   const seconds = (frame: number) => (frame * fps.den) / fps.num;
   return picturePiece(
     {
@@ -392,11 +424,11 @@ const graphPath = (path: string) =>
 const gradeLookup = (cube: string) =>
   `lut3d=file=${graphPath(cube)}:interp=trilinear`;
 
-const gradeFilters = (cubes: string[]) =>
+const gradeFilters = (cubes: string[], cutout = false) =>
   cubes.length
     ? [
         "scale=flags=accurate_rnd+full_chroma_int",
-        "format=gbrp",
+        cutout ? "format=gbrap" : "format=gbrp",
         ...cubes.map(gradeLookup),
       ]
     : [];
@@ -452,40 +484,62 @@ const delivered = [deliveryMatrix, deliveryFormat, deliveryTags];
 /**
  * The filter graph that draws a placed picture as the browser composites it: cropped in its box,
  * scaled, rotated and moved about the frame's centre, faded by its opacity, over the page colour
- * beneath it. It works in RGB, as the browser does; `after` continues from the composited RGB
- * frame, so it delivers it like the plain parts or composites more over it. The graph ends
- * unlabelled, for the caller to name. An ungraded picture reaches RGB as a graded one does, rounded
- * and with chroma interpolated as the browser decodes it. Only numbers and validated colours reach
- * the graph.
+ * beneath it, or over the RGB composite labelled `onto`. It works in RGB, as the browser does;
+ * `after` continues from the composited RGB frame, so it delivers it like the plain parts or
+ * composites more over it. The graph ends unlabelled, for the caller to name. An ungraded picture
+ * reaches RGB as a graded one does, rounded and with chroma interpolated as the browser decodes
+ * it. `hold` runs on the placed picture before it composites. Only numbers and validated colours
+ * reach the graph.
  */
-function placed(
-  index: number,
-  fit: "contain" | "cover" | "fill",
-  picture: { width: number; height: number },
-  placement: Placement,
-  frame: { width: number; height: number },
-  rate: string,
-  after: string[],
-  before: string[] = [],
-  grading: string[] = [],
-  adjustments: string[] = [],
-  stream: number | "v" = "v",
-) {
+function placed({
+  index,
+  fit,
+  picture,
+  placement,
+  frame,
+  rate,
+  after,
+  before = [],
+  grading = [],
+  adjustments = [],
+  hold = [],
+  stream = "v",
+  onto,
+}: {
+  index: number;
+  fit: "contain" | "cover" | "fill";
+  picture: { width: number; height: number };
+  placement: Placement;
+  frame: { width: number; height: number };
+  rate: string;
+  after: string[];
+  before?: string[];
+  grading?: string[];
+  adjustments?: string[];
+  hold?: string[];
+  stream?: number | "v";
+  onto?: string;
+}) {
   const content = contentRect(fit, picture, frame);
   const shown = visibleRect(content, placement.crop, frame);
   if (!shown)
     throw new Error("A placed clip with nothing visible was planned.");
   const across = (content.right - content.left) / picture.width;
   const down = (content.bottom - content.top) / picture.height;
-  // The picture's own pixels that show, which the planner checked are whole.
+  // Round each source edge independently. An Inset can cut between samples even though
+  // its destination below lands on whole pixels.
+  const x = Math.round((shown.left - content.left) / across);
+  const y = Math.round((shown.top - content.top) / down);
   const crop = {
-    x: Math.round((shown.left - content.left) / across),
-    y: Math.round((shown.top - content.top) / down),
-    width: Math.round((shown.right - shown.left) / across),
-    height: Math.round((shown.bottom - shown.top) / down),
+    x,
+    y,
+    width: Math.round((shown.right - content.left) / across) - x,
+    height: Math.round((shown.bottom - content.top) / down) - y,
   };
+  // Unrotated on whole pixels, it is resized to its box and laid there with no warp.
+  const target = wholePixels(placement, shown, frame);
   // Resample once to about the size it is drawn at, so the warp below moves it by less than a pixel.
-  const size = {
+  const size = target ?? {
     width: Math.max(
       1,
       Math.round((shown.right - shown.left) * placement.scaleX),
@@ -534,21 +588,62 @@ function placed(
     ...(size.width !== crop.width || size.height !== crop.height
       ? [`scale=${size.width}:${size.height}:flags=bicubic`]
       : []),
-    `pad=${canvas.width}:${canvas.height}:${MARGIN}:${MARGIN}:color=black@0`,
-    `perspective=x0=${x0}:y0=${y0}:x1=${x1}:y1=${y1}:x2=${x2}:y2=${y2}:x3=${x3}:y3=${y3}:sense=destination`,
-    `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
+    ...(target
+      ? []
+      : [
+          `pad=${canvas.width}:${canvas.height}:${MARGIN}:${MARGIN}:color=black@0`,
+          `perspective=x0=${x0}:y0=${y0}:x1=${x1}:y1=${y1}:x2=${x2}:y2=${y2}:x3=${x3}:y3=${y3}:sense=destination`,
+          `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
+        ]),
     // The clip is now where it paints in the lower composite. Keep its alpha
     // while grading so the page backdrop shows through with its own colour.
     ...adjustments,
     ...(placement.opacity < 1
       ? [`colorchannelmixer=aa=${placement.opacity}`]
       : []),
+    ...hold,
   ];
   return [
     `[${index}:${stream}]${picturePart.join(",")}[q${index}]`,
-    `color=c=${beneath}:s=${frame.width}x${frame.height}:r=${rate},format=gbrp[b${index}]`,
-    `[b${index}][q${index}]${["overlay=format=gbrp:shortest=1", ...after].join(",")}`,
+    ...(onto
+      ? []
+      : [
+          `color=c=${beneath}:s=${frame.width}x${frame.height}:r=${rate},format=gbrp[b${index}]`,
+        ]),
+    // The page colour never ends, so the picture ends the composite. Over a composite, a still's
+    // last frame has no duration, so the composite beneath ends it.
+    `[${onto ?? `b${index}`}][q${index}]${[`overlay=format=gbrp${target ? `:x=${target.left}:y=${target.top}` : ""}${onto ? "" : ":shortest=1"}`, ...after].join(",")}`,
   ].join(";");
+}
+
+/**
+ * Where an opaque, ungraded video placed on whole, even pixels lands: it composites in the
+ * delivery's 4:2:0 YUV, as a plain cut does, without the trip through RGB. Null otherwise.
+ */
+function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
+  const { placement } = piece;
+  if (
+    !placement ||
+    piece.still ||
+    piece.cutout ||
+    piece.cubes.length ||
+    placement.opacity < 1
+  )
+    return null;
+  const box = { left: 0, top: 0, right: frame.width, bottom: frame.height };
+  const shown = visibleRect(box, placement.crop, frame);
+  const target = shown && wholePixels(placement, shown, frame);
+  if (!shown || !target) return null;
+  const crop = {
+    left: shown.left,
+    top: shown.top,
+    width: shown.right - shown.left,
+    height: shown.bottom - shown.top,
+  };
+  const even = [...Object.values(crop), ...Object.values(target)].every(
+    (value) => value % 2 === 0,
+  );
+  return even ? { crop, target } : null;
 }
 
 export type VideoEncoder = "libx264" | "h264_nvenc";
@@ -629,7 +724,7 @@ type EncodePart = {
   cache?: NonNullable<Awaited<ReturnType<typeof sourcePartCache>>>;
 };
 
-function plainVideo(piece: SourceSegment) {
+function plainVideo(piece: SourceSegment | Piece) {
   return (
     !piece.overlays &&
     !piece.still &&
@@ -637,6 +732,7 @@ function plainVideo(piece: SourceSegment) {
     !piece.grade &&
     !piece.adjustments?.length &&
     !piece.dissolve &&
+    !piece.under &&
     !piece.zoom
   );
 }
@@ -675,8 +771,8 @@ async function encodePartAttempt(
   report: (frames: number) => void,
 ) {
   const { fps, width, height, pieces } = input;
-  // Each picture opens its own input: the pieces in order, then the pictures a dissolve reveals
-  // and the title layers, as they come.
+  // Each picture opens its own input: the pieces in order, then the pictures beneath them and the
+  // title layers, as they come.
   const inputs: string[][] = [];
   const sources: string[] = [];
   const chains: string[] = [];
@@ -685,17 +781,19 @@ async function encodePartAttempt(
   const frame = { width, height };
   let opened = pieces.length;
   /**
-   * One picture's run from input `index`, graded, resized and placed, then the lower composite's
-   * `adjustments`, unlabelled: in RGB for more compositing, or delivered.
+   * One picture's run from input `index`, graded, resized and placed, over the RGB composite
+   * labelled `onto` when it has one, then the lower composite's `adjustments`, unlabelled: in RGB
+   * for more compositing, or delivered.
    */
   const draw = (
     piece: Piece,
     index: number,
     adjustments: string[],
     rgb: boolean,
+    onto?: string,
   ) => {
     const frames = piece.end - piece.start;
-    const grade = gradeFilters(piece.cubes);
+    const grade = gradeFilters(piece.cubes, piece.cutout);
     const finish = rgb ? [] : delivered;
     sources[index] = piece.src;
     if (piece.zoom && (piece.still || piece.placement))
@@ -705,24 +803,25 @@ async function encodePartAttempt(
       if (!placement || !still.width || !still.height)
         throw new Error(`${piece.src} was planned without its size.`);
       inputs[index] = ["-framerate", rate, "-i", piece.path];
-      // A still is drawn once, then held for the run.
-      return placed(
+      // A still is drawn once, then held for the run: alone, as its composite over the page colour.
+      const hold = [
+        "trim=end_frame=1",
+        `loop=loop=${frames - 1}:size=1:start=0`,
+        "setpts=N/FRAME_RATE/TB",
+      ];
+      return placed({
         index,
-        still.fit,
-        { width: still.width, height: still.height },
+        fit: still.fit,
+        picture: { width: still.width, height: still.height },
         placement,
         frame,
         rate,
-        [
-          ...finish,
-          "trim=end_frame=1",
-          `loop=loop=${frames - 1}:size=1:start=0`,
-          "setpts=N/FRAME_RATE/TB",
-        ],
-        [],
-        grade,
+        after: onto ? finish : [...finish, ...hold],
+        grading: grade,
         adjustments,
-      );
+        hold: onto ? hold : [],
+        onto,
+      });
     }
     // Resizing first can make older FFmpeg versions infer a different source matrix.
     // For plain footage, do the colour conversion at source size and resize afterwards.
@@ -809,51 +908,156 @@ async function encodePartAttempt(
       adjustments.length || piece.zoom
         ? [...composite, deliveryMatrix, deliveryFormat]
         : [deliveryMatrix, ...format];
+    const even = !rgb && !adjustments.length && evenPlacement(piece, frame);
+    if (even) {
+      const { crop, target } = even;
+      // The page colour is converted once and held, one frame longer than the picture's run.
+      const canvas = `color=c=${(piece.placement!.beneath ?? "#000000").replace("#", "0x")}:s=${width}x${height}:r=${rate},format=gbrp,${deliveryMatrix},${deliveryFormat},trim=end_frame=1,loop=loop=${frames}:size=1[b${index}];[b${index}]`;
+      return [
+        `[${index}:${source.stream}]${[
+          ...layer,
+          deliveryMatrix,
+          deliveryFormat,
+          `crop=${crop.width}:${crop.height}:${crop.left}:${crop.top}`,
+          ...(target.width !== crop.width || target.height !== crop.height
+            ? [`scale=${target.width}:${target.height}:flags=bicubic`]
+            : []),
+        ].join(",")}[q${index}]`,
+        `${onto ? `[${onto}]` : canvas}[q${index}]${[`overlay=x=${target.left}:y=${target.top}${onto ? "" : ":shortest=1"}`, ...trim, deliveryTags].join(",")}`,
+      ].join(";");
+    }
     if (piece.placement)
-      return placed(
+      return placed({
         index,
-        "fill",
-        frame,
-        piece.placement,
+        fit: "fill",
+        picture: frame,
+        placement: piece.placement,
         frame,
         rate,
-        [...finish, ...trim],
-        layer,
-        grade,
+        after: [...finish, ...trim],
+        before: layer,
+        grading: grade,
         adjustments,
-        source.stream,
-      );
+        stream: source.stream,
+        onto,
+      });
+    if (onto) throw new Error(`${piece.src} was planned over another picture.`);
     return `[${index}:${source.stream}]${[...layer, ...grade, ...(rgb ? composite : [...delivery, deliveryTags]), ...trim].join(",")}`;
+  };
+  /**
+   * The pictures composited bottom-up, each from its own input: the lowest drawn whole or over
+   * the RGB composite labelled `onto`, each above placed over the ones before it. Unlabelled, like
+   * `draw`. Delivered, several composite in YUV when every placed picture can.
+   */
+  const stack = (
+    layers: { piece: Piece; input: number }[],
+    adjustments: string[],
+    rgb: boolean,
+    onto?: string,
+  ) => {
+    const [only] = layers;
+    if (layers.length === 1)
+      return draw(only!.piece, only!.input, adjustments, rgb, onto);
+    const yuv =
+      !rgb &&
+      !adjustments.length &&
+      layers.every(({ piece }) =>
+        piece.placement ? evenPlacement(piece, frame) : !piece.still,
+      );
+    const composite = layers.reduce<string | undefined>(
+      (below, { piece, input }) => {
+        if (below === undefined)
+          return draw(piece, input, adjustments, !yuv, onto);
+        chains.push(`${below}[c${input}]`);
+        return draw(piece, input, adjustments, !yuv, `c${input}`);
+      },
+      undefined,
+    )!;
+    return yuv || rgb ? composite : `${composite},${delivered.join(",")}`;
   };
   for (const [index, piece] of pieces.entries()) {
     const adjustments = piece.adjustmentCubes.map(gradeLookup);
-    if (piece.dissolve && piece.under) {
-      // The browser fades the picture on top with a linear opacity ramp over the one beneath, in
-      // RGB, then grades the blend. blend's T counts this run's frames from 0 on every FFmpeg.
-      const { start, frames, edge } = piece.dissolve;
+    const layers = [
+      ...(piece.under ?? []).map((layer) => ({
+        piece: layer,
+        input: opened++,
+      })),
+      { piece, input: index },
+    ];
+    const fade = layers.findIndex((layer) => layer.piece.dissolve);
+    const fading = layers[fade];
+    if (fading?.piece.dissolve) {
+      // The browser fades one picture with a linear opacity ramp over the ones beneath it, in
+      // RGB, then grades the blend: the stack drawn with that picture, blended with the stack
+      // drawn without it. The pictures above it open again for the second. blend's T counts this
+      // run's frames from 0 on every FFmpeg.
+      const { start, frames, edge } = fading.piece.dissolve;
       const ramp = `(${piece.start - start}+floor(T*${fps.num}/${fps.den}+0.5))/${frames}`;
       const opacity = edge === "in" ? ramp : `(1-${ramp})`;
+      const lower = stack(layers.slice(0, fade), [], true);
+      const above = layers.slice(fade + 1);
+      const covering = !fading.piece.placement && !fading.piece.still;
       chains.push(
-        `${draw(piece, index, [], true)}[a${index}]`,
-        `${draw(piece.under, opened++, [], true)}[u${index}]`,
-        `[a${index}][u${index}]${[`blend=all_expr=A*${opacity}+B*(1-${opacity})+0.5`, ...adjustments, ...delivered].join(",")}[p${index}]`,
+        covering
+          ? `${lower}[m${index}]`
+          : `${lower},split[l${index}][m${index}]`,
+        `${stack([fading, ...above], [], true, covering ? undefined : `l${index}`)}[a${index}]`,
+      );
+      const without = above.length ? `u${index}` : `m${index}`;
+      if (above.length)
+        chains.push(
+          `${stack(
+            above.map((layer) => ({ ...layer, input: opened++ })),
+            [],
+            true,
+            `m${index}`,
+          )}[u${index}]`,
+        );
+      chains.push(
+        `[a${index}][${without}]${[`blend=all_expr=A*${opacity}+B*(1-${opacity})+0.5`, ...adjustments, ...delivered].join(",")}[p${index}]`,
       );
       continue;
     }
-    // Grades above a title see the footage and title together, so they composite in RGB, as
-    // the browser does and as an untitled frame grades. Otherwise a title blends in matching
+    // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
     const overTitle = piece.overTitleCubes.map(gradeLookup);
-    const rgb = !!piece.foregrounds && overTitle.length > 0;
-    const base = draw(piece, index, adjustments, rgb);
+    const rgb =
+      !!piece.foregrounds &&
+      (overTitle.length > 0 ||
+        piece.foregrounds.some((layer) => !("overlay" in layer)));
+    // Upper adjustments grade the transparent track composite, not the page behind it.
+    const page = overTitle.length ? layers[0]!.piece.placement?.beneath : null;
+    if (page)
+      chains.push(
+        `color=c=black@0:s=${width}x${height}:r=${rate},format=gbrap,trim=end_frame=${piece.end - piece.start}[clear${index}]`,
+      );
+    const base = stack(
+      layers,
+      adjustments,
+      rgb,
+      page ? `clear${index}` : undefined,
+    );
     if (!piece.foregrounds) {
       chains.push(`${base}[p${index}]`);
       continue;
     }
     chains.push(`${base}[s${index}_0]`);
+    const finish = rgb
+      ? [...overTitle, ...(page ? ["format=gbrap"] : delivered)].join(",")
+      : deliveryTags;
     // Each overlay draws over the ones below it, as the browser stacks their tracks.
     for (const [order, foreground] of piece.foregrounds.entries()) {
       const layer = opened++;
+      const below = `s${index}_${order}`;
+      const last = order === piece.foregrounds.length - 1;
+      const above = last
+        ? `,${finish}[${page ? "graded" : "p"}${index}]`
+        : `[s${index}_${order + 1}]`;
+      if (!("overlay" in foreground)) {
+        const cutout = draw(foreground, layer, [], true, below);
+        chains.push(`${cutout}${above}`);
+        continue;
+      }
       const offset = piece.start - foreground.start;
       // The layer is intra-frame. Seek to its packet, not a fractional frame that can round back.
       inputs[layer] = [
@@ -864,22 +1068,24 @@ async function encodePartAttempt(
         foreground.path,
       ];
       const title = `[${layer}:v]trim=end_frame=${piece.end - piece.start},settb=1/${fps.num},setpts=N*${fps.den}`;
-      const below = `[s${index}_${order}]`;
-      const last = order === piece.foregrounds.length - 1;
-      const above = last ? `[p${index}]` : `[s${index}_${order + 1}]`;
       // The title layer is limited-range BT.709 with straight alpha; naming the matrix keeps the
       // conversion from depending on how FFmpeg carries the tag.
       if (rgb)
         chains.push(
           `${title},scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap[title${index}_${order}]`,
-          `${below}[title${index}_${order}]${["overlay=shortest=1:format=gbrp:alpha=straight", ...(last ? [...overTitle, ...delivered] : [])].join(",")}${above}`,
+          `[${below}][title${index}_${order}]overlay=shortest=1:format=gbrp:alpha=straight${above}`,
         );
       else
         chains.push(
           `${title},${deliveryMatrix},format=yuva420p[title${index}_${order}]`,
-          `${below}[title${index}_${order}]overlay=shortest=1:format=yuv420:alpha=straight${last ? `,${deliveryTags}` : ""}${above}`,
+          `[${below}][title${index}_${order}]overlay=shortest=1:format=yuv420:alpha=straight${above}`,
         );
     }
+    if (page)
+      chains.push(
+        `color=c=${page.replace("#", "0x")}:s=${width}x${height}:r=${rate},format=gbrp[page${index}]`,
+        `[page${index}][graded${index}]overlay=shortest=1:format=gbrp,${delivered.join(",")}[p${index}]`,
+      );
   }
   const total = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0);
   // Each piece is tagged BT.709 limited-range 4:2:0, as the capture path writes.
@@ -929,7 +1135,10 @@ async function encodePartAttempt(
       fresh,
       valid,
     ).catch(() => false);
-    input.signal.throwIfAborted();
+    if (input.signal.aborted) {
+      await rm(input.outputPath, { force: true }).catch(() => {});
+      input.signal.throwIfAborted();
+    }
     if (restored) {
       report(total);
       return new Map<number, { ordinal: number; src: string }>();
@@ -951,7 +1160,10 @@ async function encodePartAttempt(
       for (const decode of checks.values()) decode.read(chunk);
     },
   });
-  input.signal.throwIfAborted();
+  if (input.signal.aborted) {
+    await rm(input.outputPath, { force: true }).catch(() => {});
+    input.signal.throwIfAborted();
+  }
   const mismatches = new Map(
     [...checks].flatMap(([index, decode]) => {
       const ordinal = decode.unverified();
@@ -998,6 +1210,52 @@ type Encoding = {
 };
 
 /**
+ * An AbortController that forwards aborts from `parent` and returns an `unlink`
+ * cleanup so `parent` never retains the listener after the scope settles.
+ */
+function linkAbort(parent: AbortSignal) {
+  const controller = new AbortController();
+  if (parent.aborted) {
+    controller.abort(parent.reason);
+    return { controller, unlink: () => {} };
+  }
+  const forward = () => controller.abort(parent.reason);
+  parent.addEventListener("abort", forward, { once: true });
+  return {
+    controller,
+    unlink: () => parent.removeEventListener("abort", forward),
+  };
+}
+
+/**
+ * Awaits `titles` unless `signal` aborts first, removing the abort listener as
+ * soon as `titles` settles.
+ */
+function awaitTitles(
+  titles: Promise<TitleLayer[]>,
+  signal: AbortSignal,
+): Promise<TitleLayer[]> {
+  if (signal.aborted) {
+    titles.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<TitleLayer[]>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    titles.then(
+      (layers) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(layers);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
  * Encodes the plan's source runs a few parts at once, each one closed GOP, so they join with
  * each other and with captured parts without re-encoding. With `gpu`, NVENC encodes them; if any
  * part fails, libx264 encodes every part again, so an export never mixes the two encoders. A
@@ -1015,6 +1273,7 @@ export async function encodeSourceParts(
   /** Why NVENC failed, when libx264 encoded the parts instead. */
   gpuFailure?: string;
 }> {
+  input.signal.throwIfAborted();
   const { plan, fps } = input;
   const partsDir = join(input.workDir, "parts");
   await mkdir(partsDir, { recursive: true });
@@ -1025,18 +1284,24 @@ export async function encodeSourceParts(
     path: join(partsDir, `source-${String(index).padStart(4, "0")}.mp4`),
   }));
   const titled = (part: (typeof parts)[number]) =>
-    part.pieces.some((piece) => piece.overlays);
+    part.pieces.some((piece) =>
+      piece.overlays?.some((layer) => typeof layer === "string"),
+    );
   // Untitled parts go first, so they encode while the title layers are captured.
   const queue = [
     ...parts.filter((part) => !titled(part)),
     ...parts.filter(titled),
   ];
-  const layered = async (part: (typeof parts)[number]) => {
-    if (!titled(part)) return part.pieces;
-    const layers = (await input.titles) ?? [];
+  const layered = async (part: (typeof parts)[number], signal: AbortSignal) => {
+    const layers =
+      titled(part) && input.titles
+        ? await awaitTitles(input.titles, signal)
+        : [];
     return part.pieces.map((piece) => {
       if (!piece.overlays) return piece;
       const foregrounds = piece.overlays.map((overlay) => {
+        if (typeof overlay !== "string")
+          return { ...overlay, start: piece.start, end: piece.end };
         const layer = layers.find(
           (layer) =>
             layer.overlay === overlay &&
@@ -1053,68 +1318,79 @@ export async function encodeSourceParts(
   const encodeAll = async (encoder: VideoEncoder) => {
     const options = sourceEncoder(input, encoder);
     // The first failure stops the other parts; every FFmpeg has exited once they settle.
-    const failed = new AbortController();
-    const signal = AbortSignal.any([input.signal, failed.signal]);
-    const cache =
-      encoder === "libx264" &&
-      input.partCache &&
-      parts.some(({ pieces }) => pieces.every(cacheablePiece))
-        ? await sourcePartCache(
-            input.partCache.dir,
-            input.partCache.projectDir,
-            signal,
-          ).catch(() => undefined)
-        : undefined;
-    input.signal.throwIfAborted();
-    let next = 0;
+    const { controller: failed, unlink } = linkAbort(input.signal);
+    const { signal } = failed;
+    let firstFailure: PromiseRejectedResult | undefined;
     let encoded = 0;
-    const results = await Promise.allSettled(
-      Array.from(
-        {
-          length: Math.min(input.encoders ?? PARALLEL_ENCODES, parts.length),
-        },
-        async () => {
-          while (next < queue.length && !signal.aborted) {
-            const part = queue[next++]!;
-            await layered(part)
-              .then((pieces) =>
-                encodePart({
-                  pieces,
-                  outputPath: part.path,
-                  fps,
-                  width: plan.width,
-                  height: plan.height,
-                  encoder: options,
-                  signal,
-                  timeout: input.engineConfig.ffmpegEncodeTimeout,
-                  cache:
-                    cache && part.pieces.every(cacheablePiece)
-                      ? cache
-                      : undefined,
-                  onFrames: (frames) => {
-                    encoded += frames;
-                    input.onFrames(frames);
-                  },
-                }),
-              )
-              .catch((error: unknown) => {
-                failed.abort();
-                throw error;
-              });
-          }
-        },
-      ),
-    );
+    let results: PromiseSettledResult<void>[];
+    try {
+      const cache =
+        encoder === "libx264" &&
+        input.partCache &&
+        parts.some(({ pieces }) => pieces.every(cacheablePiece))
+          ? await sourcePartCache(
+              input.partCache.dir,
+              input.partCache.projectDir,
+              signal,
+            ).catch(() => undefined)
+          : undefined;
+      input.signal.throwIfAborted();
+      let next = 0;
+      results = await Promise.allSettled(
+        Array.from(
+          {
+            length: Math.min(input.encoders ?? PARALLEL_ENCODES, parts.length),
+          },
+          async () => {
+            while (next < queue.length && !signal.aborted) {
+              const part = queue[next++]!;
+              await layered(part, signal)
+                .then((pieces) =>
+                  encodePart({
+                    pieces,
+                    outputPath: part.path,
+                    fps,
+                    width: plan.width,
+                    height: plan.height,
+                    encoder: options,
+                    signal,
+                    timeout: input.engineConfig.ffmpegEncodeTimeout,
+                    cache:
+                      cache && part.pieces.every(cacheablePiece)
+                        ? cache
+                        : undefined,
+                    onFrames: (frames) => {
+                      encoded += frames;
+                      input.onFrames(frames);
+                    },
+                  }),
+                )
+                .catch((error: unknown) => {
+                  if (!signal.aborted) {
+                    firstFailure ??= { status: "rejected", reason: error };
+                    failed.abort();
+                  }
+                  throw error;
+                });
+            }
+          },
+        ),
+      );
+    } finally {
+      unlink();
+    }
     input.signal.throwIfAborted();
     const rejected = results.filter(
       (result): result is PromiseRejectedResult => result.status === "rejected",
     );
     // The lane that failed, not a sibling its failure stopped.
     const failure =
+      firstFailure ??
       rejected.find(
         ({ reason }) =>
           !(reason instanceof Error && reason.name === "AbortError"),
-      ) ?? rejected[0];
+      ) ??
+      rejected[0];
     return { failure, encoded };
   };
   const done = (encoder: VideoEncoder) => ({
@@ -1126,7 +1402,7 @@ export async function encodeSourceParts(
     const nvenc = await encodeAll("h264_nvenc");
     if (!nvenc.failure) return done("h264_nvenc");
     // A failed title capture is not the encoder's failure: it stops the export here.
-    await input.titles;
+    if (input.titles) await awaitTitles(input.titles, input.signal);
     const { reason } = nvenc.failure;
     if (input.nvencOnly)
       throw new NvencError(
@@ -1157,6 +1433,7 @@ export async function exportDirect(
   },
 ) {
   const { plan, fps, signal, engineConfig } = input;
+  signal.throwIfAborted();
   const frames = plan.frames.end - plan.frames.start;
   let pendingAudio = true;
   let videoFinished = false;
@@ -1168,7 +1445,25 @@ export async function exportDirect(
       stageProgress: update.stageProgress,
     });
   let encoded = 0;
+  const audioWork = join(input.workDir, "audio", "plan", "work");
+  await mkdir(audioWork, { recursive: true });
+  const masterFxChain = parseMasterFxChain(input.html);
+  const audios = input.collectAudio(input.html);
+  signal.throwIfAborted();
+
+  const { controller: branches, unlink } = linkAbort(signal);
+  const branchSignal = branches.signal;
+  // Record the first sibling failure before aborting its peers, so the real
+  // failure is surfaced instead of an aborted sibling's AbortError.
+  let firstFailure: ExportStageError | undefined;
+  let settled = false;
+  const fail = (stage: "encode" | "process_audio", error: unknown) => {
+    if (settled || signal.aborted || branchSignal.aborted) return;
+    firstFailure ??= new ExportStageError(stage, error);
+    branches.abort();
+  };
   const report = (done: number) => {
+    if (branchSignal.aborted) return;
     encoded += done;
     input.progress({
       progress: 5 + (90 * encoded) / frames,
@@ -1177,49 +1472,82 @@ export async function exportDirect(
     });
   };
   report(0);
-  const video = encodeSourceParts({ ...input, onFrames: report }).then(
-    (result) => {
-      videoFinished = true;
-      if (pendingAudio && audioProgress) reportAudio(audioProgress);
-      return result;
-    },
-  );
-  const audioWork = join(input.workDir, "audio", "plan", "work");
-  await mkdir(audioWork, { recursive: true });
-  const onProgress = rangeAudioProgress(95, 98, (update) => {
-    audioProgress = update;
-    if (videoFinished) reportAudio(update);
-  });
-  const masterFxChain = parseMasterFxChain(input.html);
-  const audio = mixRangeAudio(
-    {
-      composition: {
-        audios: input.collectAudio(input.html),
-        masterFxChain,
+
+  let videoResult: PromiseSettledResult<
+    Awaited<ReturnType<typeof encodeSourceParts>>
+  >;
+  let audioResult: PromiseSettledResult<
+    Awaited<ReturnType<typeof input.audioStage>>
+  >;
+  try {
+    // If title capture fails while untitled parts or audio are still running,
+    // stop both branches right away instead of waiting to reach a titled part.
+    input.titles?.then(undefined, (error: unknown) => {
+      fail("encode", error);
+    });
+    const video = encodeSourceParts({
+      ...input,
+      signal: branchSignal,
+      onFrames: report,
+    }).then(
+      (result) => {
+        videoFinished = true;
+        if (pendingAudio && audioProgress && !branchSignal.aborted)
+          reportAudio(audioProgress);
+        return result;
       },
-      totalFrames: plan.durationFrames,
-      workDir: audioWork,
-    },
-    { fps, frames: plan.frames },
-    (stage) =>
-      input.audioStage({
-        ...stage,
-        masterFxChain,
-        projectDir: input.projectDir,
+      (error: unknown) => {
+        fail("encode", error);
+        throw error;
+      },
+    );
+    const onProgress = rangeAudioProgress(95, 98, (update) => {
+      if (branchSignal.aborted) return;
+      audioProgress = update;
+      if (videoFinished) reportAudio(update);
+    });
+    const audio = mixRangeAudio(
+      {
+        composition: {
+          audios,
+          masterFxChain,
+        },
+        totalFrames: plan.durationFrames,
         workDir: audioWork,
-        ffmpegProcessTimeout: engineConfig.ffmpegProcessTimeout,
-        audioGain: engineConfig.audioGain,
-        abortSignal: signal,
-        assertNotAborted: () => signal.throwIfAborted(),
-        onProgress,
-      }),
-  ).then((result) => {
-    pendingAudio = false;
-    return result;
-  });
-  // Settle both before reading either, so a failed encode never leaves the mix running.
-  const [videoResult, audioResult] = await Promise.allSettled([video, audio]);
+      },
+      { fps, frames: plan.frames },
+      (stage) =>
+        input.audioStage({
+          ...stage,
+          masterFxChain,
+          projectDir: input.projectDir,
+          workDir: audioWork,
+          ffmpegProcessTimeout: engineConfig.ffmpegProcessTimeout,
+          audioGain: engineConfig.audioGain,
+          abortSignal: branchSignal,
+          assertNotAborted: () => branchSignal.throwIfAborted(),
+          onProgress,
+        }),
+    ).then(
+      (result) => {
+        pendingAudio = false;
+        if (result.audioError && !result.hasAudio)
+          fail("process_audio", result.audioError);
+        return result;
+      },
+      (error: unknown) => {
+        fail("process_audio", error);
+        throw error;
+      },
+    );
+    // Settle both before reading either, so every FFmpeg process has exited.
+    [videoResult, audioResult] = await Promise.allSettled([video, audio]);
+  } finally {
+    settled = true;
+    unlink();
+  }
   signal.throwIfAborted();
+  if (firstFailure) throw firstFailure;
   if (videoResult.status === "rejected")
     throw new ExportStageError("encode", videoResult.reason);
   if (audioResult.status === "rejected")

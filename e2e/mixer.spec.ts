@@ -162,6 +162,7 @@ test("bus solo and Main gain are saved, named in the export notice and heard in 
       return [timeline.authoredAudioGroups?.[0]?.solo, timeline.main?.volume];
     })
     .toEqual([true, expect.closeTo(0.501187, 5)]);
+  await expect(main.locator(".mixer-value")).toHaveText("-6.0");
   // A1 is silent because Voices is soloed: its meter dims.
   await expect(
     mixer.getByRole("group", { name: "A1 Audio 1" }),
@@ -416,6 +417,55 @@ test("a strip's rack stays open while an effect is chosen from its menu, and clo
   await expect(rack.getByRole("slider", { name: "Evenness" })).toBeVisible();
   await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
   await expect(rack).toBeHidden();
+});
+
+test("Enter edits the chosen strip effect and Escape returns to it", async ({
+  page,
+  request,
+}) => {
+  const { project, source, read } = await bench(request, "Mixer effect keys");
+  await writeFile(
+    join(project.path, "index.html"),
+    source.replace(
+      "<hf-audio-group ",
+      `<hf-audio-group data-fx-chain='{"version":1,"nodes":[{"id":"trim","type":"gain"},{"id":"level","type":"compressor"}]}' `,
+    ),
+  );
+  const mixer = await openMixer(page, project.id);
+  const voices = mixer.getByRole("group", { name: "Voices" });
+  const opener = voices.getByRole("button", { name: "Compressor" });
+  const rack = page.getByRole("dialog", { name: "Voices effects" });
+  const evenness = rack.getByRole("slider", { name: "Evenness" });
+  await opener.press("Enter");
+  await expect(evenness).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Tab");
+  await expect(rack.getByRole("button", { name: "Advanced" })).toBeFocused();
+  await expect
+    .poll(
+      async () =>
+        (await read()).authoredAudioGroups?.[0]?.fx[1]?.params.threshold,
+    )
+    .toBe(-30);
+  await page.keyboard.press("Shift+Tab");
+  await expect(evenness).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu", { name: "Add effect" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rack.getByRole("button", { name: "Add effect" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(rack.getByRole("button", { name: "Bypass Gain" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(rack.getByRole("button", { name: "Add preset" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(rack).toBeHidden();
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await expect(evenness).toBeVisible();
+  await expect(opener).toBeFocused();
 });
 
 test("track solo and bus solo add together, and the strips they silence dim", async ({

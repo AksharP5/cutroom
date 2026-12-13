@@ -93,6 +93,21 @@ test("a keyframe turns the static value into keyframes and the HTML draws them i
   );
 });
 
+test("editing one crop edge keeps the other edges and ease on the saved keyframe", () => {
+  const key = {
+    type: "setKeyframe",
+    clipId: "a",
+    property: "crop",
+    frame: 0,
+  } as const;
+  const value = { top: 108, right: 240, bottom: 72, left: 320 };
+  const keyed = edit(page(shot), [{ ...key, value, ease: "ease-out" }]);
+  const { timeline } = edit(keyed.html, [{ ...key, value: { right: 324.25 } }]);
+  expect(clipOf(timeline, "a").keyframes?.crop).toEqual([
+    { frame: 0, value: { ...value, right: 324.25 }, ease: "ease-out" },
+  ]);
+});
+
 test("removing the last keyframe leaves its value static and drops the stylesheet", () => {
   const keyed = edit(page(shot), fadeUp).html;
   const { html, timeline } = edit(keyed, [

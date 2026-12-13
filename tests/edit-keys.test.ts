@@ -7,7 +7,12 @@ import type {
   Timeline,
   Track,
 } from "../src/shared/timeline/schema";
-import { editKeys, matchFrame, editedPlayhead } from "../src/client/edit/keys";
+import {
+  editKeys,
+  matchFrame,
+  editedPlayhead,
+  selectedScenes,
+} from "../src/client/edit/keys";
 import { countingIds } from "./clip-ids";
 
 const clip = (
@@ -475,4 +480,80 @@ test("Alt+\\ joins the cut at the playhead, a selected cut, or the cut between s
     "Nothing to join.",
   );
   expect(() => press("editM2JoinClip", cut, 41)).toThrow("Nothing to join.");
+});
+
+test("scene keys paint forward from the playhead like a switcher, or set the selected runs", () => {
+  const angle = { scene: "camera" as const, link: "g" };
+  const take = {
+    ...sequence(),
+    clips: [
+      clip("cam", 1, 0, 300, { ...angle, src: "camera.mp4" }),
+      clip("scr", 0, 0, 300, { ...angle, src: "screen.mp4" }),
+      clip("voice", 2, 0, 300, { link: "g", src: "camera.mp4" }),
+    ],
+    sources: {
+      "camera.mp4": { role: "camera" as const },
+      "screen.mp4": { role: "screen" as const },
+    },
+  };
+  const tap = (
+    timeline: Timeline,
+    key: keyof typeof editKeys,
+    frame: number,
+    selected: string[] = [],
+  ) => {
+    const commands = press(key, timeline, frame, selected);
+    expect(commands.length).toBeLessThanOrEqual(1);
+    return apply(timeline, commands);
+  };
+  const cameraScenes = (timeline: Timeline) =>
+    timeline.clips
+      .filter((item) => item.src === "camera.mp4" && item.kind === "video")
+      .toSorted((a, b) => a.start - b.start)
+      .map((item) => [item.start, item.scene]);
+  const painted = tap(
+    tap(tap(take, "cutroomSceneScreen", 60), "cutroomSceneCamera", 120),
+    "cutroomSceneSide",
+    180,
+  );
+  expect(cameraScenes(painted)).toEqual([
+    [0, "camera"],
+    [60, "screen"],
+    [120, "camera"],
+    [180, "side"],
+  ]);
+  // The screen's pieces switch with the camera's.
+  expect(
+    painted.clips
+      .filter((item) => item.src === "screen.mp4")
+      .map((item) => item.scene),
+  ).toEqual(["camera", "screen", "camera", "side"]);
+  // A tap that changes nothing adds no cut and no undo step.
+  expect(press("cutroomSceneSide", painted, 240)).toEqual([]);
+  const voice = painted.clips.find(
+    (item) => item.kind === "audio" && item.start === 60,
+  )!;
+  expect(selectedScenes(painted, [voice]).scenes).toEqual(new Set(["screen"]));
+  expect(press("cutroomSceneNone", painted, 240, [voice.id])).toEqual([
+    { type: "setScene", from: 60, to: 120, scene: null },
+  ]);
+  const locked = {
+    ...take,
+    tracks: sequence([{ index: 0, locked: true }]).tracks,
+  };
+  const side = tap(locked, "cutroomSceneSide", 60);
+  expect(press("cutroomSceneSide", side, 120)).toEqual([]);
+
+  const screenRun = painted.clips.find(
+    (item) => item.src === "camera.mp4" && item.start === 60,
+  )!;
+  expect(
+    press("cutroomSceneInset", painted, 0, [screenRun.id, "voice"]),
+  ).toEqual([{ type: "setScene", from: 0, to: 120, scene: "inset" }]);
+  expect(press("cutroomSceneNone", painted, 0, [screenRun.id])).toEqual([
+    { type: "setScene", from: 60, to: 120, scene: null },
+  ]);
+  expect(() => press("cutroomSceneScreen", sequence(), 60)).toThrow(
+    "Move the playhead onto a camera clip to set its scene.",
+  );
 });

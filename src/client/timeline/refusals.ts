@@ -83,7 +83,10 @@ function namedBy(command: Command): string[] {
   )
     return [command.from, command.to];
   if (command.type === "setTransitions")
-    return command.cuts.flatMap(({ from, to }) => [from, to]);
+    return [
+      ...command.cuts.flatMap(({ from, to }) => [from, to]),
+      ...command.fades.map(({ clipId }) => clipId),
+    ];
   return [];
 }
 

@@ -21,9 +21,12 @@ import type { VariableValues } from "../../shared/variables";
 
 export interface ExportJob {
   projectId: string;
+  composition?: string;
+  checks?: z.infer<typeof ExportJobSchema>["checks"];
   name: string;
   jobId: string | null;
   outputPath: string;
+  files?: string[];
   /** The export's own rate, which its frames count in. */
   fps: Fps;
   /** The rendered frame. */
@@ -51,6 +54,7 @@ export interface ExportJob {
   finishedAt: number | null;
   notice: string;
   sizeBytes: number | null;
+  loudness?: z.infer<typeof ExportJobSchema>["loudness"];
 }
 
 export const useExport = create(() => ({
@@ -88,6 +92,12 @@ function receiveExport(job: z.infer<typeof ExportJobSchema>) {
   if (current?.status === "starting") return;
   // The server sends every job rendering before it finishes, so an unknown finished job is one the editor already dismissed.
   if (!sameJob && job.status !== "rendering") return;
+  if (
+    sameJob &&
+    current.status === "complete" &&
+    (job.status === "rendering" || current.checks?.status !== "checking")
+  )
+    return;
   const open = useTimeline.getState();
   const timeline =
     open.projectId === job.projectId ? open.view?.timeline : undefined;
@@ -152,7 +162,7 @@ export function observeExports(projectId: string) {
     if (
       current?.projectId === projectId &&
       current.jobId &&
-      exportActive(current)
+      (exportActive(current) || current.checks?.status === "checking")
     ) {
       observe(
         await renderApi(
@@ -303,6 +313,7 @@ export async function exportProject(
     controlError: "",
     job: {
       projectId,
+      composition,
       name,
       jobId: null,
       outputPath: `${options.directory}/${options.filename}`,

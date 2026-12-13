@@ -40,7 +40,7 @@ import {
   editCaptions,
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
-import { queueNoteChange } from "../edit/noteStore";
+import { queueNoteChange, scriptEdits } from "../edit/noteStore";
 import { compositionName, ROOT_COMPOSITION } from "../edit/timeline";
 import { DRAG_THRESHOLD } from "../timeline/gesture";
 import { ValueCell } from "../edit/inspector/ValueField";
@@ -498,24 +498,35 @@ export const ScriptPanel = memo(function ScriptPanel({
     setAlsoCut(null);
     try {
       // An Undo pressed before the reply waits for it, so it takes back this cut.
-      const { removed, ...view } = await queueNoteChange(
+      const edit = queueNoteChange(projectId, async () => {
+        const source = await api(
+          `/projects/${projectId}/source?path=${encodeURIComponent(active.sourceFile)}`,
+          SourceSchema,
+        );
+        return api(
+          `/projects/${projectId}/transcripts/${active.id}/cuts`,
+          TranscriptEditSchema,
+          json("POST", {
+            ...input,
+            ...(selected.length && { wordIds: selected }),
+            expectedVersion: source.version,
+          }),
+        );
+      });
+      scriptEdits.setState({
         projectId,
-        async () => {
-          const source = await api(
-            `/projects/${projectId}/source?path=${encodeURIComponent(active.sourceFile)}`,
-            SourceSchema,
-          );
-          return api(
-            `/projects/${projectId}/transcripts/${active.id}/cuts`,
-            TranscriptEditSchema,
-            json("POST", {
-              ...input,
-              ...(selected.length && { wordIds: selected }),
-              expectedVersion: source.version,
-            }),
-          );
-        },
-      );
+        composition: active.sourceFile,
+        saved: edit.then(
+          ({ removed }) => input.action === "restore" || removed.length > 0,
+          (error: unknown) =>
+            error instanceof ApiError &&
+            error.status >= 400 &&
+            error.status < 500
+              ? false
+              : null,
+        ),
+      });
+      const { removed, ...view } = await edit;
       // The reply is the script after the cut, so it shows now rather than after the refresh
       // the edit starts, which waits behind the timeline and preview reloads.
       cutReplies.current++;
@@ -535,7 +546,6 @@ export const ScriptPanel = memo(function ScriptPanel({
         return also ? [timecode(at)] : [];
       });
       if (also.length) setAlsoCut({ at: also, wordIds });
-      await onChange();
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {

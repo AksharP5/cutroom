@@ -55,9 +55,8 @@ export function createViewport(
   /** A ripple preserves the zoom last established by Fit even when the current fit changes. */
   let fittedScale = 0;
   /**
-   * The Fit scale a zoom key just left. The canvas keeps drawing the clips Fit gave it until two
-   * frames have shown the new zoom, so that first frame mounts no clip boxes; then the boxes
-   * take over. At 1,000 clips mounting them in the key's frame took about 56 ms.
+   * Keep drawing dense clips on the canvas for two frames after leaving Fit. Mounting their
+   * boxes on the first zoom step took about 56 ms at 1,000 clips.
    */
   let leftFit = 0;
   let handoff = 0;
@@ -128,6 +127,7 @@ export function createViewport(
     leftFit = scale;
     handoff = requestAnimationFrame(() => {
       handoff = requestAnimationFrame(() => {
+        if (wheel) return holdCanvas(scale);
         handoff = 0;
         leftFit = 0;
         notify(false);
@@ -142,10 +142,9 @@ export function createViewport(
   function zoom(
     target: number,
     anchor: number,
-    keyed: boolean,
-    notifyGesture = true,
+    source: "key" | "wheel" | "direct",
   ) {
-    if (notifyGesture) onZoomGesture?.();
+    if (source !== "wheel") onZoomGesture?.();
     // Fit is the widest zoom asked for. An edit that shortened the timeline can leave the
     // view wider than that, and zooming out from there stays where it is.
     const next = clampPpf(target, Math.min(fit, ppf));
@@ -155,8 +154,14 @@ export function createViewport(
     const frame = (exact + anchor) / ppf;
     const left = next === fit ? 0 : scrollForAnchor(frame, anchor, next);
     const leaving = fittedScale || leftFit;
+    const keyed = source === "key";
     write(next);
-    if (keyed && leaving && next !== fit) holdCanvas(leaving);
+    if (
+      leaving &&
+      next !== fit &&
+      (keyed || (source === "wheel" && !gesturing))
+    )
+      holdCanvas(leaving);
     else release();
     // Setting even an unchanged scroll offset would lay out the new zoom synchronously.
     if (left === at) {
@@ -199,7 +204,7 @@ export function createViewport(
       if (!wheel) return;
       const { factor, x } = wheel;
       wheel = null;
-      zoom(ppf * factor, x, false, false);
+      zoom(ppf * factor, x, "wheel");
     });
   }
   function onScroll() {
@@ -349,17 +354,17 @@ export function createViewport(
     measure,
     /** Multiplies the zoom around a pixel offset in the lanes, tracking the input directly. */
     zoomBy: (factor: number, anchor: number) =>
-      zoom(ppf * factor, anchor, false),
+      zoom(ppf * factor, anchor, "direct"),
     /** Zooms by key or slider, holding the playhead still when it is on screen. */
     zoomTo: (target: number, playhead: number, keyed = true) =>
-      zoom(target, anchorNear(playhead), keyed),
-    fit: (playhead: number) => zoom(fit, anchorNear(playhead), true),
+      zoom(target, anchorNear(playhead), keyed ? "key" : "direct"),
+    fit: (playhead: number) => zoom(fit, anchorNear(playhead), "key"),
     /** Fits the whole timeline; pressed again while fitted, returns to the zoom it left. */
     toggleFit(playhead: number) {
       if (!fitted) {
         beforeFit = ppf;
-        zoom(fit, anchorNear(playhead), true);
-      } else if (beforeFit) zoom(beforeFit, anchorNear(playhead), true);
+        zoom(fit, anchorNear(playhead), "key");
+      } else if (beforeFit) zoom(beforeFit, anchorNear(playhead), "key");
     },
     /** Keeps the zoom and scroll through the next change of width, so the frames stay put. */
     hold() {
@@ -440,6 +445,7 @@ export function createViewport(
       );
     },
     destroy() {
+      wheel = null;
       cancelAnimationFrame(handoff);
       resized.disconnect();
       events.abort();

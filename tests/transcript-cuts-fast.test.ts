@@ -1,0 +1,536 @@
+import { expect, test } from "bun:test";
+import { apply } from "../src/shared/timeline/apply";
+import {
+  ClipSchema,
+  CommandSchema,
+  TimelineSchema,
+  type Clip,
+  type Timeline,
+} from "../src/shared/timeline/schema";
+import {
+  cutCommands,
+  cutEdges,
+  cutMarks,
+  restoreCommands,
+  tightenCommands,
+  transcriptView,
+  type PlayedTranscript,
+} from "../src/server/transcript/cuts";
+
+const FPS = { num: 30, den: 1 } as const;
+
+function makeClip(
+  overrides: Partial<Clip> &
+    Pick<Clip, "id" | "kind" | "track" | "start" | "duration">,
+): Clip {
+  return ClipSchema.parse({
+    src: null,
+    mediaStart: null,
+    sourceDuration: null,
+    playbackRate: 1,
+    hasAudio: overrides.kind !== "element",
+    volume: 1,
+    enabled: true,
+    opacity: 1,
+    startRef: null,
+    label: overrides.id,
+    link: null,
+    fadeIn: 0,
+    fadeOut: 0,
+    ...overrides,
+  });
+}
+
+function makeTimeline(
+  duration: number,
+  clips: Clip[],
+  lockedTracks: readonly number[] = [],
+): Timeline {
+  const locked = new Set(lockedTracks);
+  const trackKinds = new Map<number, "video" | "audio">();
+  for (const clip of clips) {
+    if (!trackKinds.has(clip.track))
+      trackKinds.set(clip.track, clip.kind === "audio" ? "audio" : "video");
+  }
+  const tracks = [...trackKinds.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([index, kind]) => ({
+      index,
+      kind,
+      name: `${kind === "video" ? "V" : "A"}${index + 1}`,
+      locked: locked.has(index),
+      enabled: true,
+      muted: false,
+      solo: false,
+      autoSelect: true,
+      syncLock: true,
+    }));
+  return TimelineSchema.parse({
+    fps: FPS,
+    duration,
+    tracks,
+    clips,
+    markers: [],
+    range: { in: null, out: null },
+  });
+}
+
+function applyAll(
+  timeline: Timeline,
+  commands: ReturnType<typeof restoreCommands>,
+) {
+  let state = timeline;
+  for (const command of commands) {
+    state = apply(state, CommandSchema.parse(command));
+  }
+  return state;
+}
+
+test("cutCommands and restoreCommands handle overlapping pieces, razors in pauses, and unsorted words", () => {
+  const words = [
+    { id: "w3", text: "four", start: 4.1, end: 4.6 },
+    { id: "w0", text: "one", start: 0.2, end: 0.7 },
+    { id: "w2", text: "three", start: 2.2, end: 2.8 },
+    { id: "w1", text: "two", start: 1.0, end: 1.5 },
+    { id: "w4", text: "five", start: 5.0, end: 5.5 },
+  ];
+  // Cold open repeats w1..w2 before the main take, and a razor splits the main take inside a pause.
+  const base = makeTimeline(300, [
+    makeClip({
+      id: "cold",
+      kind: "audio",
+      track: 2,
+      start: 0,
+      duration: 60,
+      src: "take.mp4",
+      mediaStart: 0.9,
+      sourceDuration: 10,
+      hasAudio: true,
+    }),
+    makeClip({
+      id: "take-v",
+      kind: "video",
+      track: 0,
+      start: 60,
+      duration: 210,
+      src: "take.mp4",
+      mediaStart: 0,
+      sourceDuration: 10,
+      hasAudio: false,
+      link: "lk-1",
+    }),
+    makeClip({
+      id: "take-a",
+      kind: "audio",
+      track: 1,
+      start: 60,
+      duration: 210,
+      src: "take.mp4",
+      mediaStart: 0,
+      sourceDuration: 10,
+      hasAudio: true,
+      link: "lk-1",
+    }),
+    makeClip({
+      id: "bed",
+      kind: "audio",
+      track: 3,
+      start: 60,
+      duration: 210,
+      src: "bed.m4a",
+      mediaStart: 0,
+      sourceDuration: 30,
+      hasAudio: true,
+    }),
+  ]);
+  const razored = apply(
+    base,
+    CommandSchema.parse({ type: "split", at: 112, clipIds: ["take-v"] }),
+  );
+  const transcript: PlayedTranscript = {
+    id: "t1",
+    mediaPath: "take.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([
+      ["take.mp4", "take.mp4"],
+      ["bed.m4a", "bed.m4a"],
+    ]),
+  };
+
+  // Cutting w1 and w2 takes them from both the cold open (`also: true`) and the main take (`also: false`).
+  const cut = cutCommands(transcript, razored, new Set(["w1", "w2"]));
+  expect(cut.removed.map(({ also }) => also)).toEqual([true, false]);
+
+  const marks = cutMarks(cut.removed, razored, [transcript]);
+  expect(marks.map(({ words }) => words)).toEqual(["two three", "two three"]);
+
+  const afterCut = applyAll(razored, cut.commands);
+  const notes = cutEdges(razored, afterCut, cut.removed, new Set());
+  // Restore w2 first, then w1: restoring in reverse order still brings both back in the main take.
+  let seq = 0;
+  const restore2 = restoreCommands(
+    transcript,
+    afterCut,
+    new Set(["w2"]),
+    (name) => `${name}-r${seq++}`,
+    undefined,
+    notes,
+  );
+  const afterR2 = applyAll(afterCut, restore2);
+  const viewAfterR2 = transcriptView(transcript, afterR2);
+  expect(viewAfterR2.words.find((w) => w.id === "w2")?.cut).toBe(false);
+  expect(viewAfterR2.words.find((w) => w.id === "w1")?.cut).toBe(true);
+
+  const restore1 = restoreCommands(
+    transcript,
+    afterR2,
+    new Set(["w1"]),
+    (name) => `${name}-r${seq++}`,
+    undefined,
+    notes,
+  );
+  const afterR1 = applyAll(afterR2, restore1);
+  const viewAfterR1 = transcriptView(transcript, afterR1);
+  expect(viewAfterR1.words.every((w) => !w.cut)).toBe(true);
+});
+
+test("cutEdges matches touching ranges, razored joins, and unsorted direct input", () => {
+  const before = makeTimeline(200, [
+    makeClip({
+      id: "join-left",
+      kind: "video",
+      track: 0,
+      start: 0,
+      duration: 50,
+      src: "a.mp4",
+      mediaStart: 0,
+      sourceDuration: 10,
+      hasAudio: false,
+    }),
+    makeClip({
+      id: "join-right",
+      kind: "video",
+      track: 0,
+      start: 50,
+      duration: 50,
+      src: "a.mp4",
+      mediaStart: 50 / 30,
+      sourceDuration: 10,
+      hasAudio: false,
+    }),
+    makeClip({
+      id: "title-end",
+      kind: "element",
+      track: 1,
+      start: 10,
+      duration: 30,
+      hasAudio: false,
+    }),
+    makeClip({
+      id: "title-both",
+      kind: "element",
+      track: 2,
+      start: 35,
+      duration: 60,
+      hasAudio: false,
+    }),
+  ]);
+  const after = makeTimeline(150, [
+    makeClip({
+      id: "join-left",
+      kind: "video",
+      track: 0,
+      start: 0,
+      duration: 40,
+      src: "a.mp4",
+      mediaStart: 0,
+      sourceDuration: 10,
+      hasAudio: false,
+    }),
+    makeClip({
+      id: "join-right",
+      kind: "video",
+      track: 0,
+      start: 40,
+      duration: 40,
+      src: "a.mp4",
+      mediaStart: 60 / 30,
+      sourceDuration: 10,
+      hasAudio: false,
+    }),
+    makeClip({
+      id: "title-end",
+      kind: "element",
+      track: 1,
+      start: 10,
+      duration: 20,
+      hasAudio: false,
+    }),
+    makeClip({
+      id: "title-both",
+      kind: "element",
+      track: 2,
+      start: 25,
+      duration: 25,
+      hasAudio: false,
+    }),
+  ]);
+
+  const sortedRemoved = [
+    { from: 30, to: 40, also: false, words: new Set(["w1"]) },
+    { from: 40, to: 60, also: false, words: new Set(["w2"]) },
+    { from: 85, to: 95, also: false, words: new Set(["w3"]) },
+  ];
+  const sortedEdges = cutEdges(before, after, sortedRemoved, new Set());
+  // join-left and join-right meet at frame 50 inside [40, 60], so both sides of that razor join are excluded.
+  expect(sortedEdges).toEqual([
+    {
+      words: ["w1"],
+      edges: [
+        {
+          clipId: "title-end",
+          edge: "end",
+          frames: 10,
+          duration: 20,
+          mediaStart: null,
+          playbackRate: 1,
+        },
+        {
+          clipId: "title-both",
+          edge: "start",
+          frames: 5,
+          duration: 25,
+          mediaStart: null,
+          playbackRate: 1,
+        },
+      ],
+    },
+    {
+      words: ["w3"],
+      edges: [
+        {
+          clipId: "title-both",
+          edge: "end",
+          frames: 10,
+          duration: 25,
+          mediaStart: null,
+          playbackRate: 1,
+        },
+      ],
+    },
+  ]);
+
+  // Direct callers passing unsorted ranges hit the fallback and preserve their range order.
+  const reversedEdges = cutEdges(
+    before,
+    after,
+    [...sortedRemoved].reverse(),
+    new Set(),
+  );
+  expect(reversedEdges).toEqual([...sortedEdges].reverse());
+});
+
+test("cutCommands and tightenCommands enforce locked linked tracks and sourceRestrictions", () => {
+  const words = [
+    { id: "w0", text: "hello", start: 0.2, end: 0.6 },
+    { id: "w1", text: "world", start: 2.0, end: 2.4 },
+    { id: "w2", text: "done", start: 3.0, end: 3.4 },
+  ];
+  const transcript: PlayedTranscript = {
+    id: "t-lock",
+    mediaPath: "take.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([["take.mp4", "take.mp4"]]),
+  };
+  const lockedPartner = makeTimeline(
+    150,
+    [
+      makeClip({
+        id: "take-v",
+        kind: "video",
+        track: 0,
+        start: 0,
+        duration: 120,
+        src: "take.mp4",
+        mediaStart: 0,
+        sourceDuration: 10,
+        hasAudio: false,
+        link: "lk-1",
+      }),
+      makeClip({
+        id: "take-a",
+        kind: "audio",
+        track: 1,
+        start: 0,
+        duration: 120,
+        src: "take.mp4",
+        mediaStart: 0,
+        sourceDuration: 10,
+        hasAudio: true,
+        link: "lk-1",
+      }),
+    ],
+    [0],
+  );
+  expect(() => cutCommands(transcript, lockedPartner, new Set(["w1"]))).toThrow(
+    "cut these words",
+  );
+  expect(() => tightenCommands(transcript, lockedPartner, 0.3)).toThrow(
+    "tighten these pauses",
+  );
+
+  const restricted = makeTimeline(150, [
+    makeClip({
+      id: "take-v",
+      kind: "video",
+      track: 0,
+      start: 0,
+      duration: 120,
+      src: "take.mp4",
+      mediaStart: 0,
+      sourceDuration: 10,
+      hasAudio: false,
+      link: "lk-1",
+      sourceRestrictions: {
+        copy: "cannot split styled clip",
+        remove: "cannot delete styled clip",
+      },
+    }),
+    makeClip({
+      id: "take-a",
+      kind: "audio",
+      track: 1,
+      start: 0,
+      duration: 120,
+      src: "take.mp4",
+      mediaStart: 0,
+      sourceDuration: 10,
+      hasAudio: true,
+      link: "lk-1",
+    }),
+  ]);
+  expect(() => cutCommands(transcript, restricted, new Set(["w1"]))).toThrow(
+    "cannot split styled clip",
+  );
+});
+
+test("cutCommands, cutEdges, cutMarks, tightenCommands, and restoreCommands scale to 10,000 words", () => {
+  const words: { id: string; text: string; start: number; end: number }[] = [];
+  let t = 0.2;
+  for (let i = 0; i < 10_000; i++) {
+    const start = Math.round(t * 1000) / 1000;
+    const end = Math.round((start + 0.25) * 1000) / 1000;
+    words.push({ id: `w${i}`, text: `word${i}`, start, end });
+    t = end + (i % 25 === 12 ? 0.9 : 0.05);
+  }
+  const totalSeconds = Math.ceil(t + 2);
+  const totalFrames = totalSeconds * 30;
+  const initial = makeTimeline(totalFrames, [
+    makeClip({
+      id: "take-v",
+      kind: "video",
+      track: 0,
+      start: 0,
+      duration: totalFrames,
+      src: "interview.mp4",
+      mediaStart: 0,
+      sourceDuration: totalSeconds,
+      hasAudio: false,
+      link: "lk-take",
+    }),
+    makeClip({
+      id: "take-a",
+      kind: "audio",
+      track: 1,
+      start: 0,
+      duration: totalFrames,
+      src: "interview.mp4",
+      mediaStart: 0,
+      sourceDuration: totalSeconds,
+      hasAudio: true,
+      link: "lk-take",
+    }),
+    makeClip({
+      id: "bed",
+      kind: "audio",
+      track: 2,
+      start: 0,
+      duration: totalFrames,
+      src: "bed.m4a",
+      mediaStart: 0,
+      sourceDuration: totalSeconds + 60,
+      hasAudio: true,
+    }),
+  ]);
+  const transcript: PlayedTranscript = {
+    id: "t-large",
+    mediaPath: "interview.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([
+      ["interview.mp4", "interview.mp4"],
+      ["bed.m4a", "bed.m4a"],
+    ]),
+  };
+
+  // Pre-fragment with 500 scattered cuts (~1,000 take pieces).
+  const preCutIds = new Set<string>();
+  for (let i = 0; i < 500; i++) preCutIds.add(`w${5 + i * 20}`);
+  const preCut = cutCommands(transcript, initial, preCutIds);
+  const fragmented = applyAll(initial, preCut.commands);
+  const preNotes = cutEdges(initial, fragmented, preCut.removed, new Set());
+
+  const nextCutIds = new Set<string>();
+  for (let i = 0; i < 350; i++) {
+    nextCutIds.add(`w${10 + i * 28}`);
+    nextCutIds.add(`w${11 + i * 28}`);
+  }
+  const tCut = performance.now();
+  const nextCut = cutCommands(transcript, fragmented, nextCutIds);
+  const cutMs = performance.now() - tCut;
+  expect(nextCut.removed).toHaveLength(350);
+  expect(cutMs).toBeLessThan(200);
+
+  const afterNext = applyAll(fragmented, nextCut.commands);
+  const tEdges = performance.now();
+  const edges = cutEdges(fragmented, afterNext, nextCut.removed, new Set());
+  const edgesMs = performance.now() - tEdges;
+  expect(Array.isArray(edges)).toBe(true);
+  expect(edgesMs).toBeLessThan(50);
+
+  const tMarks = performance.now();
+  const marks = cutMarks(nextCut.removed, fragmented, [transcript]);
+  const marksMs = performance.now() - tMarks;
+  expect(marks).toHaveLength(350);
+  expect(marksMs).toBeLessThan(100);
+
+  const tTighten = performance.now();
+  const tightened = tightenCommands(transcript, fragmented, 0.3);
+  const tightenMs = performance.now() - tTighten;
+  expect(tightened.removed.length).toBeGreaterThan(300);
+  expect(tightenMs).toBeLessThan(200);
+
+  const restoreIds = new Set<string>();
+  for (let i = 0; i < 50; i++) restoreIds.add(`w${5 + i * 200}`);
+  let seq = 0;
+  const tRestore = performance.now();
+  const restoredCmds = restoreCommands(
+    transcript,
+    fragmented,
+    restoreIds,
+    (base) => `${base}-r${seq++}`,
+    undefined,
+    preNotes,
+  );
+  const restoreMs = performance.now() - tRestore;
+  expect(restoredCmds.length).toBeGreaterThanOrEqual(50);
+  expect(restoreMs).toBeLessThan(1_000);
+});

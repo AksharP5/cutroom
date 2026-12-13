@@ -130,6 +130,7 @@ interface PreviewWindow extends DiagnosticWindow {
   __clipManifest?: unknown;
   /** Without `videoFrames`, it settles everything except native video decodes. */
   __hfDiscoverAdapters?: () => void;
+  __hfApplyPositionEdit?: (element: HTMLVideoElement) => void;
   /** Swaps changed scenes in from a document of their parts and its scene manifest. */
   __hfSwapScenes?: (html: string) => Promise<void>;
   __hfWaitForSeekCompletion?: (options?: {
@@ -392,6 +393,24 @@ function installPreviewBridge(
         settleRecording(generation);
       }
     }
+  };
+  const sceneManifest = (next: Record<string, string>) => {
+    const meta = document.querySelector('meta[name="hf-scene-parts"]');
+    const live: unknown = JSON.parse(meta?.getAttribute("content") ?? "null");
+    if (
+      !meta ||
+      !live ||
+      typeof live !== "object" ||
+      !("scenes" in live) ||
+      !live.scenes ||
+      typeof live.scenes !== "object"
+    )
+      throw new Error("The preview scenes cannot be swapped.");
+    return {
+      meta,
+      scenes: live.scenes,
+      content: JSON.stringify({ ...live, scenes: { ...live.scenes, ...next } }),
+    };
   };
   /** Faders a saved gain sets in place: Cutroom's track buses and buses without automation. */
   const FADERS =
@@ -1704,6 +1723,7 @@ function installPreviewBridge(
   const SCRUB_REST_MS = 60;
   let retired = false;
   let pictureVersion = 0;
+  let seeks = 0;
   const frameStatus = (error: string | null) =>
     parent.postMessage(
       { source: "cutroom-preview", type: "frame-status", error },
@@ -2996,6 +3016,7 @@ function installPreviewBridge(
         `${capability}scrub?path=${encodeURIComponent(path)}`,
       );
       if (response.status === 202) {
+        await response.arrayBuffer().catch(() => {});
         source.retryAfter = performance.now() + SCRUB_RETRY_MS;
         return true;
       }
@@ -3843,15 +3864,27 @@ function installPreviewBridge(
         const start = Number(video.getAttribute("data-media-start") ?? "0");
         const at = framePosition(video, start + 1e-5);
         const atTarget = () => Math.abs(proxy.currentTime - at) <= 1e-4;
+        const path = scrubPath(video);
+        const source = path ? knownSources.get(path) : null;
         const draw = () => {
           if (!waiting()) return;
           if (ready()) return exact();
           if (proxy.error || proxy.seeking || !atTarget()) return;
           try {
-            if (reveal()) {
-              showHold(video, new VideoFrame(proxy), true);
-              releasePlaying(video);
+            const frame = new VideoFrame(proxy);
+            // Chromium can end the proxy's seek while it still holds the previous picture.
+            if (
+              source &&
+              pictures.presentedPicture(source.index, frame.timestamp) !==
+                pictures.timePicture(source.index, at)
+            ) {
+              frame.close();
+              requestVideoFrame.call(proxy, draw);
+              return;
             }
+            if (!reveal()) return frame.close();
+            showHold(video, frame, true);
+            releasePlaying(video);
           } catch {}
         };
         if (atTarget() && !proxy.seeking) draw();
@@ -4026,6 +4059,21 @@ function installPreviewBridge(
     if (!scrub && data.action !== "paint") applySeeks();
     void (async () => {
       switch (data.action) {
+        case "caption-font": {
+          if (
+            !("name" in data) ||
+            typeof data.name !== "string" ||
+            !("preload" in data) ||
+            typeof data.preload !== "string" ||
+            win.__player?.isPlaying()
+          )
+            throw new Error("Cannot prepare the paused caption.");
+          const text = document.querySelector(
+            `[data-hf-scene="${CSS.escape(data.name)}"] .caption-group:not([data-hf-clip-hidden])`,
+          )?.textContent;
+          if (text) await document.fonts.load(data.preload, text);
+          break;
+        }
         case "track-gains": {
           const changes = "gains" in data ? trackGains(data.gains) : null;
           if (
@@ -4266,6 +4314,7 @@ function installPreviewBridge(
             positionFrame = requestAnimationFrame(writePosition);
           return;
         case "timing": {
+          const seeksBefore = seeks;
           // A seek still settling belongs to its record, including its late writes.
           if (recording) {
             await win.__hfWaitForSeekCompletion?.().catch(() => {});
@@ -4285,18 +4334,80 @@ function installPreviewBridge(
               "The live preview document changed or requires a reload.",
             );
           if (
-            !("timing" in data) ||
-            !data.timing ||
-            typeof data.timing !== "object" ||
-            !("mixSignature" in data) ||
-            typeof data.mixSignature !== "string" ||
-            !("gains" in data) ||
             !("expectedRevision" in data) ||
             data.expectedRevision !== timingRevision ||
             !("time" in data) ||
             typeof data.time !== "number" ||
             !Number.isFinite(data.time) ||
             data.time < 0
+          )
+            throw new Error("The preview timing revision changed.");
+          if (
+            "caption" in data &&
+            data.caption &&
+            typeof data.caption === "object"
+          ) {
+            const caption = data.caption;
+            if (
+              !("name" in caption) ||
+              typeof caption.name !== "string" ||
+              !("hash" in caption) ||
+              typeof caption.hash !== "string" ||
+              !("css" in caption) ||
+              typeof caption.css !== "string" ||
+              !("style" in caption) ||
+              typeof caption.style !== "string" ||
+              !("font" in caption) ||
+              !(caption.font === null || typeof caption.font === "string") ||
+              !win.__hfDiscoverAdapters
+            )
+              throw new Error("The caption preview changed.");
+            const scene = `[data-hf-scene="${CSS.escape(caption.name)}"]`;
+            const sheet = document.querySelector(`style${scene}`);
+            const root = document.querySelector(
+              `${scene} > [data-hf-inner-root][data-cutroom-captions]`,
+            );
+            const file = root?.parentElement?.getAttribute(
+              "data-composition-file",
+            );
+            const next = { ...timingScenes, [caption.name]: caption.hash };
+            const { meta, content, scenes } = sceneManifest(next);
+            if (
+              !sheet ||
+              !root ||
+              !file ||
+              document.querySelectorAll(
+                `[data-composition-file="${CSS.escape(file)}"]`,
+              ).length !== 1 ||
+              Reflect.get(scenes, caption.name) !== timingScenes[caption.name]
+            )
+              throw new Error("The caption scene changed.");
+            stopRecording();
+            seekAttributes.clear();
+            sheet.textContent = caption.css;
+            root.setAttribute("data-caption-style", caption.style);
+            if (caption.font === null)
+              root.removeAttribute("data-caption-font");
+            else root.setAttribute("data-caption-font", caption.font);
+            meta.setAttribute("content", content);
+            document
+              .querySelector('meta[name="cutroom-mix-signature"]')
+              ?.removeAttribute("content");
+            win.__hfDiscoverAdapters();
+            seekRuntime(win.__player.getTime());
+            confirmedStructure = liveStructure();
+            timingScenes = next;
+            resumeAdjustment?.();
+            await paint();
+            break;
+          }
+          if (
+            !("timing" in data) ||
+            !data.timing ||
+            typeof data.timing !== "object" ||
+            !("mixSignature" in data) ||
+            typeof data.mixSignature !== "string" ||
+            !("gains" in data)
           )
             throw new Error("The preview timing revision changed.");
           // The parent validates the server snapshot. Check again at the isolated boundary,
@@ -4476,9 +4587,17 @@ function installPreviewBridge(
             return { id, element: element!, space };
           });
           const removed = new Set(change.remove);
-          // Added clips come from saved markup, parsed inertly. Animation and Position state
-          // are initialized through a fresh document instead of this live insertion path.
+          // Added clips come from saved markup, parsed inertly.
           const added = new Map<string, Element>();
+          const applyPosition = win.__hfApplyPositionEdit;
+          const placed: HTMLVideoElement[] = [];
+          const sceneVideo = (element: Element): element is HTMLVideoElement =>
+            element instanceof HTMLVideoElement &&
+            element.hasAttribute("data-cutroom-scene");
+          const sceneEdit = removals.some(({ element }) => sceneVideo(element));
+          const linkedSound = (element: Element) =>
+            element instanceof HTMLAudioElement &&
+            element.hasAttribute("data-link");
           const animatedInserts = new Set<Element>();
           const inserts = change.insert.map(({ id, after, before }) => {
             const html = markup.get(id);
@@ -4504,8 +4623,19 @@ function installPreviewBridge(
               )
             )
               throw new Error("The added clip cannot be placed.");
-            if (["data-x", "data-y"].some((name) => element.hasAttribute(name)))
-              throw new Error("A positioned clip needs a fresh document.");
+            if (
+              element.hasAttribute("data-x") ||
+              element.hasAttribute("data-y")
+            ) {
+              if (
+                !applyPosition ||
+                !sceneVideo(element) ||
+                !element.hasAttribute("data-hf-edit-base-x") ||
+                !element.hasAttribute("data-hf-edit-base-y")
+              )
+                throw new Error("A positioned clip needs a fresh document.");
+              placed.push(element);
+            }
             if (
               element.hasAttribute("data-var-src") ||
               element.querySelector("[data-var-src]")
@@ -4514,6 +4644,7 @@ function installPreviewBridge(
                 "A variable-bound source needs a fresh document.",
               );
             if (
+              !(sceneEdit && linkedSound(element)) &&
               [...element.attributes].some(({ name }) =>
                 name.startsWith("data-transition-"),
               )
@@ -4723,8 +4854,15 @@ function installPreviewBridge(
               const nodes = space
                 ? [document.createTextNode(space), element]
                 : [element];
-              // Load it now; the runtime would raise its preload only on its own schedule.
-              if (element instanceof HTMLMediaElement)
+              // A switch can add hundreds of videos. Leave future pieces to the preload window.
+              if (
+                element instanceof HTMLMediaElement &&
+                (!sceneVideo(element) ||
+                  (Number(element.dataset.start) <= data.time &&
+                    Number(element.dataset.start) +
+                      Number(element.dataset.duration) >
+                      data.time))
+              )
                 write(element, "preload", "auto");
               // A new video stays hidden until its first decoded frame is held.
               if (element instanceof HTMLVideoElement) {
@@ -4765,6 +4903,7 @@ function installPreviewBridge(
                 canonicalWords(text.replace(/[\t\n\f\r ]+/g, " ")),
               ]);
             }
+            for (const element of placed) applyPosition!(element);
             write(root, "data-duration", nextDuration);
             if (nextLookDuration !== null)
               write(look!, "data-duration", nextLookDuration);
@@ -4981,24 +5120,8 @@ function installPreviewBridge(
             if (swapScenes && sceneSwaps.length) {
               // The server matched everything outside the scenes, and the clips now have its
               // timing, so the swap may keep the page's own hash of the rest of the film.
-              const live: unknown = JSON.parse(
-                document
-                  .querySelector('meta[name="hf-scene-parts"]')
-                  ?.getAttribute("content") ?? "null",
-              );
-              if (
-                !live ||
-                typeof live !== "object" ||
-                !("scenes" in live) ||
-                !live.scenes ||
-                typeof live.scenes !== "object"
-              )
-                throw new Error("The preview scenes cannot be swapped.");
-              const manifest = JSON.stringify({
-                ...live,
-                scenes: { ...live.scenes, ...nextScenes },
-              })
-                .replaceAll("&", "&amp;")
+              const manifest = sceneManifest(nextScenes)
+                .content.replaceAll("&", "&amp;")
                 .replaceAll('"', "&quot;");
               await swapScenes(
                 `<!doctype html><html><head><meta name="hf-scene-parts" content="${manifest}"></head><body>${sceneSwaps.join("")}</body></html>`,
@@ -5008,6 +5131,9 @@ function installPreviewBridge(
             pictureTable = pictures.readPictureTable(
               "pictures" in data ? data.pictures : null,
             );
+            // A seek that arrived during the update is newer than the time the update carries.
+            if (seeks !== seeksBefore)
+              throw new Error("The preview timing update was superseded.");
             seekRuntime(data.time);
             document
               .querySelector('meta[name="cutroom-mix-signature"]')
@@ -5180,6 +5306,7 @@ function installPreviewBridge(
             data.time < 0
           )
             return;
+          seeks += 1;
           for (const [video, hold] of holds)
             if (hold.canvas.hasAttribute("data-cutroom-playback-hold"))
               cancelRelease(video);

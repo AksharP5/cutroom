@@ -1,6 +1,6 @@
 # MCP tools
 
-Cutroom serves MCP over local HTTP at `/mcp` and accepts only loopback origins. Settings shows the endpoint and the stdio bridge command; the bridge forwards to the running Cutroom server.
+In **Settings → Agents**, copy the **MCP address** for HTTP or choose **Copy command** for the stdio bridge. Use the bridge for `media_import`. Keep Cutroom running for either connection. The HTTP endpoint at `/mcp` accepts only loopback origins.
 
 | Tool                                                            | Behavior                                                                       |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -36,7 +36,7 @@ Cutroom serves MCP over local HTTP at `/mcp` and accepts only loopback origins. 
 | `variables_instance_read`, `variables_instance_set`             | Read or save variable overrides on one mounted scene clip.                     |
 | `fonts_list`, `fonts_add`                                       | List the project's and Google's fonts; download a Google font into it.         |
 | `library_search`, `library_add`                                 | Find HyperFrames library items; add one as a scene clip with its files.        |
-| `luts_list`, `lut_import`, `grade_save_lut`                     | List the project's LUTs, import a `.cube`, or bake a clip's grade into one.    |
+| `luts_list`, `lut_import`, `grade_save_lut`, `grade_match`      | List, import or bake LUTs, or match a source to a reference still.             |
 | `matte_status`, `matte_cancel`, `matte_download`                | Follow or stop background removal, or download its model.                      |
 | `history_list`, `history_undo`, `history_redo`                  | Read project history and undo or redo this MCP session's edits.                |
 | `timeline_read`, `timeline_edit`                                | Read the timeline in frames and apply a batch of commands.                     |
@@ -54,9 +54,11 @@ Cutroom serves MCP over local HTTP at `/mcp` and accepts only loopback origins. 
 | `clip_version_show`, `clip_version_keep`                        | Show another version, or keep one and drop the rest.                           |
 | `export_start`, `export_status`, `export_cancel`, `export_list` | Start, follow, and cancel the editor's render jobs, and list past renders.     |
 | `export_frame`                                                  | Save one frame as a full-size PNG.                                             |
-| `audio_duck`, `audio_carve`, `audio_loudness`                   | Duck or carve a bed under the voice; normalize clips or the mix to LUFS.       |
+| `audio_duck`, `audio_carve`, `audio_loudness`                   | Duck or carve a bed under the voice; normalize clips; measure the mix.         |
 
 Start with `projects_list` and keep the returned project ID. Before saving an existing file, `source_read` it and pass its exact version to `source_write`; a stale version is refused. To create a file and its parent folders, pass `expectedVersion: null`; an existing path is refused with 409.
+
+Wait for saves to finish before moving a project folder. If `source_write` reports that the folder changed, reopen the original project and check its source and history before retrying. The write may already have landed. On Linux the save stays bound to the open folder. On macOS and Windows Cutroom checks for replacement but cannot prevent a move between a check and a file operation.
 
 `source_write` only creates or edits `.html`, `.htm`, `.css`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`, `.svg` and `.json` files. Hidden paths, agent instruction files and tooling configuration such as `package.json`, `tsconfig.json` or `vite.config.js` are refused with 403, including through symlinks, whatever the approval. History cannot undo or restore them either.
 
@@ -94,15 +96,23 @@ A timeline approval lists the commands in order, with clip names and timecodes w
 
 ## Project format
 
-`project_create` takes `width`, `height` and `fps`, defaulting to 1920 × 1080 at 30 fps. Width and height are even, 240 to 7680 pixels, up to 7680 × 4320 in total. Pass FPS as integers, such as `{"num":60000,"den":1001}` for 59.94 fps. The new timeline is empty; its first clips set its length unless you pass `duration` in seconds.
+`project_create` requires `name`. The optional `width`, `height` and `fps` default to 1920 × 1080 at 30 fps. Width and height are even, 240 to 7680 pixels, up to 7680 × 4320 in total. Pass FPS as integers, such as `{"num":60000,"den":1001}` for 59.94 fps. The new timeline is empty; its first clips set its length unless you pass `duration` in seconds.
 
 To change an existing project's format, read `revision` from `timeline_read`, then pass it as `expectedRevision` to `timeline_format_preview` with `format: {width, height, fps}`. The preview writes nothing and returns `movedEdges` and `maxShiftMs`, or names the timing that cannot fit. Apply it with one `timeline_edit` command such as `{"type":"setFormat","width":1080,"height":1920,"fps":{"num":60000,"den":1001}}`. Clip edges snap to the nearest new frame, ties to the later one, and inward where the source would run out. Media keeps its source timing. The reply carries the full timeline, and the change is one undo step.
 
 ## Timeline
 
-A project's timelines are its root-level compositions. `index.html` is the main one, and `project_read` lists them all as `timelineFiles`, `index.html` first. Every timeline tool takes `composition`. `timeline_duplicate` copies one (`index.html` by default) with its tracks, markers, In and Out, view settings, transcripts and captions, and returns `{ composition, historyId }`. Its `name` defaults to `<name> copy`, and a taken name gets the next number. Duplicate before a risky experiment and edit the copy. `timeline_create` adds an empty timeline at the main timeline's size and rate, named `Timeline 2` and on without `name`. `timeline_rename` takes `composition` and `name`; tracks, markers, In and Out, view settings, transcripts, captions, review notes and any timeline that plays it as a scene follow the new name. It refuses `index.html` (400), a name in use (409) and a timeline being exported (409). [Details](editing.md#timelines).
+A project's timelines are its root-level compositions. `index.html` is the main one, and `project_read` lists them all as `timelineFiles`, `index.html` first.
+
+`timeline_create` takes `projectId` and an optional `name` without `.html`. It adds an empty timeline at the main timeline's size and frame rate. For example, `name: "Intro"` creates `Intro.html`. Omit `name` for `Timeline 2`, `Timeline 3` and so on. Use the returned `composition` with `timeline_read` and `timeline_edit`.
+
+`timeline_duplicate` copies a `composition` (`index.html` by default) with its tracks, markers, In and Out, view settings, transcripts and captions, and returns `{ composition, historyId }`. Its `name` defaults to `<name> copy`, and a taken name gets the next number. Duplicate before a risky experiment and edit the copy.
+
+`timeline_rename` takes `composition` and `name`; tracks, markers, In and Out, view settings, transcripts, captions, review notes and any timeline that plays it as a scene follow the new name. It refuses `index.html` (400), a name in use (409) and a timeline being exported (409). [Details](editing.md#timelines).
 
 Keep root timelines to clip markup and timing data, the starter stylesheet and the local GSAP script tag. Set clip style and motion with `timeline_edit`, and add fonts with `fonts_add`. Put custom stylesheets, scripts and event handlers in a scene under `compositions/` and place it as a clip. `project_lint` lists this advice as notes, not warnings, so a stock HyperFrames folder lints as `hyperframes lint` does.
+
+`project_lint` also warns, on a timeline, about edits that read as mistakes, each message naming the timecode: `sliver_gap` for one to three empty frames between clips on a track, listed once per gap with the clip after it; `scene_head_cropped` when a scene's camera box cannot show a head box set with `setSource`, once per file and scene with how many pieces share it; and `scene_empty_lead_in` when a run of Camera half pieces starts more than 0.25 s before a clip on a higher video track appears over it, or nothing does. Adjustment layers and captions do not count as that graphic.
 
 `timeline_edit` never rewrites animation scripts. Root GSAP tweens sit at absolute composition seconds, so moving or cutting a clip can leave its animation behind. When that happens, the server sends the MCP caller a `notifications/message` warning from logger `cutroom.animation` with `event: "animation-left-behind"`, `projectId`, the originating `requestId`, `revision`, `composition`, and the clips' ids and labels. When you make such an edit in the editor, your tab shows a notice with **Ask agent**, which adds a review note. Detection is best-effort. Put bespoke animation in a clip-local scene instead, as [Animated titles](#animated-titles) shows.
 
@@ -182,7 +192,7 @@ A ripple refuses with `unsupported` when it would take a whole clip off a partic
 
 Script cuts (`transcript_edit`) are one ripple `removeRanges` over the words' frames, so other tracks move as that range delete moves them. Restoring words is a ripple trim of the piece beside them. The reply ends with the Changes row's sentence, such as "Cut script words, also cut A2 in 1 place".
 
-`closeGap` closes the gap around a frame on a track and refuses if a participating clip is in the gap. `removeRange` cuts the marked time on unlocked auto-select tracks and, with `ripple`, closes it on sync-locked tracks too. `removeRanges` takes several ranges in one command, each in the frames before the edit; with `ripple`, pass clip IDs in `shortenThrough` to trim their tails instead of splitting them where they span a whole range. `join` puts a razored clip and its linked partners back together when the second piece continues the first's source unchanged. `slip` shows later source with a positive `by`, with linked partners unless `linked: false`. `slide` moves clips between their neighbours, which trim to follow. Both refuse with how far the clip can go, and keyframes and volume points follow slipped content.
+`closeGap` closes the gap around a frame on a track and refuses if a participating clip is in the gap. `removeRange` cuts the marked time on unlocked auto-select tracks and, with `ripple`, closes it on sync-locked tracks too. `removeRanges` takes several ranges in one command, each in the frames before the edit; with `ripple`, pass clip IDs in `shortenThrough` to trim their tails instead of splitting them where they span a whole range. `join` puts a razored clip and its linked partners back together when the second piece continues the first's source unchanged. `slip` shows later source with a positive `by`, with linked partners unless `linked: false`. `slide` moves clips between their neighbours, which trim to follow. Both refuse with how far the clip can go, and keyframes and volume points follow slipped content. A slide never passes a neighbour, even when the clips would land in empty space; `move` with `mode: "place"` changes their order.
 
 A linked picture and sound that play different moments of their file carry `syncOffset`, the frames the clip plays its source later than its partner; moving it by `-syncOffset`, or slipping it by `syncOffset`, puts it back in sync.
 
@@ -301,7 +311,13 @@ An entry is an effect, `{ type, params, enabled, label, id }`, or a preset, `{ p
 
 `audio_carve` makes room for the voice without lowering the whole bed: it cuts the bed only in the bands the voices speak in, keeping its low end and air. `bed` and `voices` work as for `audio_duck`, and `strength`, 0 to 1 (default 0.25), sets how deep and how many cuts. The cuts are peaking effects in the bed's `fx`, marked `carve`, replacing any earlier carve. The reply's `measured` gives each cut's `freq`, `gainDb` and `q`. One undo step.
 
-`audio_loudness` normalizes with an EBU R128 meter, as gain only. With `clipIds`, it sets each clip's gain so it reaches `target` LUFS (default -16), up to +12 dB; `measured.clips` gives each one's measured loudness, true peak and resulting level. With `jobId`, it measures a finished whole-timeline export from `export_start` and sets a Loudness gain effect (id `loudness`) on Main so the next export reaches `target`; export again to deliver it. A range export is refused. One undo step.
+`audio_loudness` measures with an EBU R128 meter. With `clipIds`, it measures the source at unity gain and replaces clip gains in one undo step, up to +12 dB. By default it sets each clip to reach `target` LUFS (default -16). `measured.clips` gives each one's measured loudness, true peak and resulting level.
+
+Pass `clipIds` and `mode: "even"` to reduce loudness differences across up to 1,000 clips. Cutroom moves each clip halfway to the duration-weighted median loudness, by at most 6 dB. Clips shorter than 0.4 seconds or below the meter's gate follow the nearest measurable clip selected on their track. Include at least one measurable clip of 0.4 seconds or longer per track. A common trim of up to 12 dB targets -3 dBFS at the 95th percentile of sample peaks. Individual gains then come down as needed to keep peaks at or below -2 dBFS. `target` does not apply.
+
+In even mode, each entry in `measured.clips` gives `clipId`, source LUFS `measured`, `samplePeak` in dBFS (`null` for silence), `gainDb`, linear `volume` and resulting LUFS `reaches`. `measured.spread.before` and `.after` give the standard deviation of clip LUFS, excluding clips with no loudness reading.
+
+With `jobId`, `audio_loudness` changes nothing and measures a finished export's file: `lufs` (integrated) and `truePeak` (dBTP). To deliver a mix at a loudness, pass `loudness` to [`export_start`](#export).
 
 With neither `clipIds` nor `jobId`, `audio_loudness` changes nothing and measures the timeline's mix, the same figures the Mixer's Main strip shows: `lufs` (integrated), `range` (LRA) and `truePeak` (dBTP) after Main; `loudest` and `quietest`, up to three 3-second stretches above -50 LUFS as `{start, end, lufs}` in frames; and `stems.dialogue`, `stems.music` and `stems.effects` before Main, each with `lufs`, `peak` and its `tracks`. A track's role picks its stem; without one, voice and camera sound is dialogue and other sound is music. `truePeak` is the mix before the export's peak guard. The first call on a long timeline waits for its sound to render; later fader or Main changes measure again in seconds.
 
@@ -440,6 +456,8 @@ The stages run in that order on display-referred BT.709 RGB ([details](architect
 
 `lut_import` copies a `.cube` 3D LUT from a full path on this computer into `luts/` and returns its path for `grade.lut.src`. It takes up to 65 points per axis and 16 MB, every value a finite number within ±4. `luts_list` lists the LUTs in `luts/`. `grade_save_lut` bakes a clip's whole grade into a new LUT there, at `size` 33 or 65, to reuse the look on other clips or in another editor.
 
+`grade_match` takes `projectId`, `src` as in `clip.src`, a project-relative still path in `reference`, and optionally `composition` (default `index.html`). It compares the ungraded middle frame of the first clip of that source with the still and replaces the source grade in one undo step. Clip overrides stay in place. The reply gives the new `revision`, `path` of the 33-point LUT (`luts/match-camera.cube` for `camera.mkv`, numbered if taken), and Lab `anchors`. Each of `skin` and `rest` gives `before` (source) and `after` (target): `L` at the 5th, 50th and 95th percentiles and mean `a` and `b`. If either group covers less than 2% of either picture, `whole` replaces both.
+
 To grade the whole timeline, titles included, set its look: `{ "type": "setLook", "grade": { "adjust": { "temperature": 0.2 } } }`. `setLook.grade` changes `timeline.look` as `setClip.grade` changes a clip, and `null` removes it. The look runs after every clip and track and always covers every frame, whatever you cut. It is not listed as a clip or track. To turn an adjustment layer into the look, send `setLook` with its grade, `remove` the layer and `removeTrack` its emptied track in one call, as the layer menu's **Make this the look** does. A DaVinci Resolve export leaves the look out and says so in its notes.
 
 To grade several clips together, or part of the timeline, insert a clip with `kind: "adjustment"` and no `region`, and set its grade with `setClip.grade`. Each lower clip's own grade runs first.
@@ -458,6 +476,8 @@ A video clip's `background` is null while it keeps its background. Once removed,
 
 The edit is one undo step, and the matte job runs after it. Setting `{"mode": "remove"}` again on a failed clip retries it. Shrink and soften take whole source pixels, 0 to 8. Audio, titles, scenes, images and adjustment layers have no background.
 
+To put words behind the subject, place the video on V1, a title on V2 and the same stretch of video on V3. Remove the background on V3 only. At the timeline's size and rate, `export_start` can composite the cutout over the title in MP4 without whole-frame capture.
+
 `matte_status` reports the model (`ready`, `missing` with `bytes`, `downloading` or `failed`), every matte job in the project with its progress, and each video clip's `background`. Poll it when you need the cutout before rendering; an export waits for missing mattes by itself. `matte_cancel` stops a job and keeps the frames already made; the clip stays `mode: "remove"` until set back. `matte_download` fetches the 168 MB model, once, and always asks first.
 
 ### Transitions
@@ -475,7 +495,7 @@ A transition sits on a cut between two video, image or audio clips on one track.
 
 `kind` is `dissolve` (the default) or `dip`, to black and back. `duration` is in frames. `alignment` is `center` (the default), `start`, which begins on the cut, or `end`, which finishes on it. `transition: null` removes it. Linked partners that meet at the same frame get the same transition, so a shot's sound crossfades with its picture; `linked: false` sets only the named cut. Sound always crossfades on equal-power curves.
 
-`setTransitions` sets several cuts in one command: `cuts` is a list of `{from, to, transition}` with a complete `transition`. List picture and sound cuts separately to set both. If one fails, nothing changes.
+`setTransitions` sets several cuts in one command: `cuts` is a list of `{from, to, transition}` with a complete `transition`. List picture and sound cuts separately to set both. An optional `fades` list of `{clipId, fadeIn, fadeOut}` in frames adds fades on clip edges without a transition, after the cuts. If one fails, nothing changes.
 
 `timeline_add_transitions` adds default transitions, as Ctrl+T and Shift+T do in the editor. Pass `clipIds`, `expectedRevision` and a `scope` of `both`, `video` or `audio`; `both` includes linked partners. Each cut between two of those clips on an unlocked track gets one second on picture and a 2-frame crossfade on sound, except where the sound runs straight on in the same file. A selected sound clip whose start or end touches nothing fades in or out over 3 frames. Pass `fades: {in, cross, out}` in frames to change the sound lengths, or 0 to skip one. Existing transitions and fades stay. The reply's `measured` counts `added`, `kept`, `skipped` (no room), `shortened`, `fadesIn` and `fadesOut`. It is one undo step, named Batch fades for scope `audio`.
 
@@ -493,7 +513,7 @@ The reply's `measured.synced` lists each other file's `offset` in seconds after 
 
 ### Scenes
 
-A synced camera and screen switch between five scenes. `setScene {from, to, scene}` sets one from frame `from` to frame `to` (exclusive), as one undo step:
+A synced camera and screen switch between five scenes. `setScene {from, to, scene}` sets one from frame `from` to frame `to` (exclusive). To match **Inspector > Scene** on a selection with gaps, send one command per selected run in a single `timeline_edit` batch. The whole batch is one undo step.
 
 ```json
 { "type": "setScene", "from": 1800, "to": 2400, "scene": "side" }
@@ -507,7 +527,7 @@ A synced camera and screen switch between five scenes. `setScene {from, to, scen
 | `inset`  | 480 by 360 box, 40 px from the right and bottom, on top | full frame                              |
 | `half`   | right half, full height                                 | hidden                                  |
 
-On unlocked tracks, the take's linked groups are cut at `from` and `to`, and every video clip in between whose file has a `role` gets the scene, saved as `data-cutroom-scene`. Its position, scale, crop and enabled follow from the scene, the file's role and picture size, and the frame, so stock HyperFrames plays the same film; a hidden angle is disabled. The screen always shows its whole capture. The camera covers its box, moves in toward one source pixel per frame pixel while the head box with 10% to spare still fits, and centres on the head. A piece whose linked group lacks the other angle shows the angle it has, full frame. `timeline_read` returns `clip.scene`, omitted on a clip placed by hand.
+On unlocked tracks, the take's linked groups are cut at `from` and `to`, and every video clip in between whose file has a `role` gets the scene, saved as `data-cutroom-scene`. Its position, scale, crop and enabled follow from the scene, the file's role and picture size, and the frame, so stock HyperFrames plays the same film; a hidden angle is disabled. The screen always shows its whole capture. The camera covers its box, moves in toward one source pixel per frame pixel while the head box with 10% to spare still fits, and centres on the head. When you apply a scene, `setScene` also cuts the linked pieces where the other angle starts or ends inside the range. Where only one angle plays, it fills the frame. To update an existing Inset with a late screen start, apply Inset again. `timeline_read` returns `clip.scene`, omitted on a clip placed by hand.
 
 `setSource {src, head: {x, y, width, height}}` sets where the camera's head and headphones sit, as fractions of its picture; the default is 0.33, 0.10, 0.34, 0.65. A role needs a file with a picture. A file's pieces start on the Camera scene when it first gets a role, except pieces a scene cannot place, and are released when its role is cleared. Changing a role, the head box or the project size places every scene clip again. When a role change leaves a take's camera on the lower of two picture tracks that hold only its camera and screen, the two tracks trade pieces.
 
@@ -586,7 +606,7 @@ Fields left out of `region` take the effect's defaults: a 0.5 s `ease-in-out` ra
 { "type": "setClip", "clipId": "adjustment-2", "region": { "box": { "x": 0.25, "y": 0.1, "width": 0.3, "height": 0.3 } } }
 ```
 
-Blur and highlight only work on an adjustment layer. An adjustment layer has no position, transform, style or keyframes. Ramps stay at the clip's edges through moves and trims, and a razor keeps the ramp in on the first piece and the ramp out on the second. Where two zooms over one picture overlap, the later one takes over.
+Blur and highlight only work on an adjustment layer. An adjustment layer has no position, transform, style or keyframes. Ramps stay at the clip's edges through moves and trims, and a razor keeps the ramp in on the first piece and the ramp out on the second. Splitting a clip during its own zoom preserves the original motion on both sides, and later trims and rolls keep each piece on it. A speed change on a piece that ends at a cut retimes its part of the motion with it, and setting the speed back restores the motion. A ramp set on a cut edge starts from that edge. Where two zooms over one picture overlap, the later one takes over.
 
 ### Versions
 
@@ -701,7 +721,7 @@ Each call is one undo step and returns what `captions_list` does: the captions c
 
 The captions file is `compositions/captions.html` beside the composition (`captions-2.html` and so on when taken), a HyperFrames scene with one `<div class="caption-group clip">` per line. Its host clip carries `data-track-kind="captions"`, which HyperFrames reads as the caption track.
 
-Lines break at sentence ends, at pauses of half a second, and at the end of each imported subtitle cue. Longer phrases split into the fewest even lines that fit 42 characters (24 on a vertical frame), preferring a clause end. A line stays up 0.6 s after its last word unless the next starts sooner; an imported cue keeps its own end. Lines sit at the bottom of the title-safe area, 10% in from each edge, and 28% up on a vertical frame.
+Lines break at sentence ends, at pauses of half a second, and at the end of each imported subtitle cue. Longer phrases split into the fewest even lines that fit the caption box, preferring a clause end: 42 characters on a 16:9 or wider frame, 24 on a square or vertical one, and in proportion to the frame's width in between, such as 32 at 4:3. A line stays up 0.6 s after its last word unless the next starts sooner; an imported cue keeps its own end. Lines sit at the bottom of the title-safe area, 10% in from each edge, and 28% up on a vertical frame.
 
 Captions follow edits:
 
@@ -750,15 +770,20 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 
 `export_frame` takes `projectId`, a zero-based `frame` and optional `composition` (`index.html` by default). It saves a full-size PNG of the saved composition in `.cutroom/renders`, as Save Frame does in the editor, and returns its `path` and `filename`.
 
-`export_start` takes `projectId` and optional `composition`, `range`, `format`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
+`export_start` takes `projectId` and optional `composition`, `range`, `format`, `scene`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `loudness`, `stems`, `chapters`, `captions`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
 
 - Omit `composition` to render `index.html`. Name a scene, such as `compositions/intro.html`, to render it alone at its own length, size and rate, named after the project and the scene (`Launch intro.mp4`). Another root timeline exports as `index.html` does.
 - Omit `range` to export In to Out when both are marked, otherwise the whole timeline. `"marks"` requires both marks, `"timeline"` exports everything, and `{ "start": 30, "end": 90 }` exports those frames, Out exclusive.
-- `format` is `"mp4"` (H.264 and AAC, the default), `"mov"` (ProRes 4444 with alpha and AAC), `"webm"` (VP9 with alpha and Opus), `"gif"` (no sound, on-or-off transparency, 30 fps at most) or `"resolve"`. MOV, WebM and GIF are transparent wherever the composition draws nothing, so `{ "format": "mov" }` exports a title for compositing over footage; hide any full-frame background clip first.
+- On a timeline with [scenes](#scenes), pass `"scene": "camera"`, `"screen"`, `"side"` or `"inset"` to use that layout for all camera and screen pieces in the video, including locked tracks. Where only one angle plays, it fills the frame. The edit, other footage, captions and mix stay unchanged. Omit `scene` to export as cut.
+- `format` is `"mp4"` (H.264 and AAC, the default), `"mov"` (ProRes 4444 with alpha and AAC), `"webm"` (VP9 with alpha and Opus), `"gif"` (no sound, on-or-off transparency, 30 fps at most), `"wav"` (sound only) or `"resolve"`. MOV, WebM and GIF are transparent wherever the composition draws nothing, so `{ "format": "mov" }` exports a title for compositing over footage; hide any full-frame background clip first.
+- `"wav"` saves the mix after Main as 48 kHz, 24-bit stereo. `{ "format": "wav", "stems": true }` also saves `<name> dialogue.wav`, `<name> music.wav` and `<name> effects.wav` over the same range, before Main and `loudness`. If a bus combines different stems, `export_start` names the bus. Use `routeAudioGroup` to separate the roles or omit `stems` to export just the mix. `export_start` and `export_status` list absolute paths in `files`, mix first. Wait for `complete` before opening them.
 - `quality` is `"draft"`, `"standard"` (the default) or `"high"`, for MP4 and WebM.
 - `size` is `"project"` (the default), `"1080p"` or `"4k"`, in the composition's orientation. The page is drawn at that size, so a 4K export of a 1080p project has sharp text. A size that isn't the composition's shape is refused.
 - `fps` is 24, 25, 30 or 60, or the composition's own rate when omitted. `range` is in project frames; `export_status` reports it in the export's frames.
 - `maxBitrate` caps an MP4's picture at that many Mbps, as the dialog's Bitrate limit does. Other formats refuse it.
+- `loudness` is -16 or -14: the export measures the exported range's mix, applies one gain to reach that integrated LUFS and holds peaks under -1.5 dBTP with a true-peak limiter, as the dialog's Loudness does. Main is not changed. Omit it to leave the mix as it is, whatever the dialog last used. GIF and Resolve refuse it.
+- `chapters: true` writes `<name>.chapters.txt` from at least three named markers in the range. The first line is `0:00 Intro` unless a named marker starts the export. Chapter starts must be at least 10 seconds apart.
+- `captions: "srt"` writes `<name>.srt` from the captions track, clipped to the range. Both files use time relative to the start of the video. Request either or both with a video format. `export_start` and `export_status` then include `files`, an array of absolute paths with the video first. Wait for `complete` before opening them.
 - `gpu` (default true) encodes an MP4 drawn straight from its sources with NVENC when it works on this machine; `false` uses libx264.
 - `gifLoop` is the GIF loop count, 0 to 65535; 0 loops forever.
 - `variables` overrides the exported composition's variables, under the [same checks](#variables) as `variables_preview`. The viewer's preview overrides apply only when passed here.
@@ -768,7 +793,15 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 
 One export runs at a time across all projects, from the editor or MCP. A second start is refused with the running export's project, filename and job ID.
 
-`export_status` takes `jobId`, or `projectId` alone for that project's latest export, and returns `status` (`complete`, `failed` or `cancelled` when done), `stage`, `progress` from 0 to 100, `estimate` (`{ milliseconds, stage }` or null), `outputPath`, `sizeBytes`, `error` with a next step, `format`, `size`, `fps`, `range`, and once an export drawn from its sources finishes, `encoder`, with `gpuFailure` when NVENC failed and libx264 took over. When a span needs the whole frame captured, such as a dip or blur over footage, `captureNotes` lists it with the reason. Finished jobs stay readable for five minutes. Jobs started in the editor show here too, and agent jobs show in the editor's Export indicator.
+When an MP4 export draws overlays separately, `export_status` includes the same counts as the editor in `notes`, for example `"Overlays: 1 rendered, 3 reused."`.
+
+`export_status` takes `jobId`, or `projectId` alone for that project's latest export, and returns `status` (`complete`, `failed` or `cancelled` when done), `stage`, `progress` from 0 to 100, `estimate` (`{ milliseconds, stage }` or null), `outputPath`, `sizeBytes`, `error` with a next step, `format`, `size`, `fps`, `range`, and once an export drawn from its sources finishes, `encoder`, with `gpuFailure` when NVENC failed and libx264 took over. An export started with `loudness` returns `loudness`: `lufs` and `truePeak` (dBTP) measured from the file, the `gainDb` applied, and `limitedDb`, the most the limiter lowered a peak. Up to four videos and stills placed with `x`, `y`, `scale` and `crop` draw from their sources too. When a span needs the whole frame captured, such as a dip or blur over footage or a picture rotated, faded or zoomed over another, `captureNotes` lists it with the reason. Finished jobs stay readable for five minutes. Jobs started in the editor show here too, and agent jobs show in the editor's Export indicator.
+
+For MP4, MOV and WebM, `status: "complete"` means the file is ready to open. Keep polling `export_status` by `jobId` while `checks.status` is `"checking"` to get the saved file's results:
+
+- `"complete"` reports `codec`, `width`, `height`, `fps`, decoded `frames` and `expectedFrames` for the exported range. `videoStart`, `audio.streamStart` and `audio.start` are in seconds. `audio.start` is the first decoded timestamp after priming, not the first audible sound. `audio` is null without a sound track.
+- `checks.flashes` lists possible single-frame flashes. Like `range`, these are zero-based frames at the job's rate, including the In offset. For example, file frame 20 in a range starting at 12 is frame 32. These are places to review, not confirmed errors.
+- `"failed"` includes `checks.error`. The saved export stays complete.
 
 `export_cancel` takes `jobId` and returns `cancelled` once the render has stopped and its partial file is removed. A file already published stays. A native Cutroom agent can start and cancel exports only for its own run's project.
 

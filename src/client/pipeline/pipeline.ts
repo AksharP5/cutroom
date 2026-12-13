@@ -11,6 +11,7 @@ import {
   versionSourceAt,
 } from "../../shared/timeline/versions";
 import { framesBefore } from "../../shared/timeline/transition";
+import { angleOf, SCENE_LAYOUT } from "../../shared/timeline/scene";
 import { startReadyAudition, useVersions } from "../edit/versions";
 import { localMediaPath } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
@@ -32,7 +33,7 @@ import { openRanges, readVideoTrack } from "./mp4";
 import { appearances, coversFrame, frameLayersAt } from "./layers";
 import type { Appearance, Shown } from "./layers";
 import { sourceCache } from "./sources";
-import { drawsHtml, usePipeline } from "./setting";
+import { drawsHtml, usePipeline, type PipelineStill } from "./setting";
 import { chromeColourGuess } from "../../shared/videoColour";
 import { secondsOf } from "../../shared/timeline/piece";
 import type { SourceTime } from "../../shared/timeline/piece";
@@ -117,10 +118,15 @@ async function openSource(
   {
     colour,
     scrubProxy = false,
-  }: { colour?: FootageColour; scrubProxy?: boolean } = {},
+    allowInitialDelay = false,
+  }: {
+    colour?: FootageColour;
+    scrubProxy?: boolean;
+    allowInitialDelay?: boolean;
+  } = {},
 ) {
   const { read, size } = await openRanges(url, signal);
-  const track = await readVideoTrack(read, size);
+  const track = await readVideoTrack(read, size, { allowInitialDelay });
   if (!scrubProxy && track.width * track.height > FOOTAGE_PIXEL_LIMIT)
     throw new Error(
       `The playing file is ${track.width} × ${track.height}, above the pipeline's 1080p limit.`,
@@ -185,16 +191,51 @@ export function attachPipeline(
     { signal: closing.signal },
   );
   let plan: Plan | null = null;
+  let still: PipelineStill | null = null;
   /** The saved source the plan was read from, and the timeline revision it describes. */
-  let planned: { source: string; timeline: string } | null = null;
+  let planned: { source: string; timeline: string; view: TimelineView } | null =
+    null;
+  /**
+   * The last planned view, drawn at the playhead while an edit shows an angle the plan never
+   * classified, until the edit's document draws its own picture. A failed plan only keeps its reason.
+   */
+  let holding: { view: TimelineView; reason: string | null } | null = null;
+  let skippedBehind = false;
+  const viewToHold = (view: TimelineView) => {
+    if (!plan || !planned || planned.view.composition !== view.composition)
+      return;
+    const known = new Set<string>();
+    for (const clip of planned.view.timeline.clips)
+      if (
+        clip.kind === "video" &&
+        clip.src &&
+        (Object.hasOwn(plan.drawable, clip.id) ||
+          Object.hasOwn(plan.hyperframes, clip.id))
+      )
+        known.add(clip.src);
+    const newAngle = view.timeline.clips.some((clip) => {
+      if (!clip.scene || !clip.src || known.has(clip.src)) return false;
+      const angle = angleOf(view.timeline, clip);
+      return angle && SCENE_LAYOUT[clip.scene][angle.role];
+    });
+    return newAngle ? planned.view : undefined;
+  };
   const sourceColours = new Map<string, FootageColour>();
   const explained = new Set<string>();
-  const stop = (reason: string) => {
+  const stop = (
+    reason: string | null,
+    fallback: PipelineStill | null = null,
+  ) => {
     // Why the composition stays with HyperFrames, for whoever tries the setting, said once.
-    if (!closing.signal.aborted && usePipeline.getState().stopped !== reason)
+    if (
+      reason &&
+      !closing.signal.aborted &&
+      usePipeline.getState().stopped !== reason
+    )
       console.info(`[pipeline] off: ${reason}`);
-    usePipeline.setState({ active: false, stopped: reason });
+    usePipeline.setState({ active: false, stopped: reason, fallback });
     aboveCanvas.hidden = true;
+    skippedBehind = false;
   };
 
   // The range reader, index and proxies of a local file share one lifetime.
@@ -276,7 +317,9 @@ export function attachPipeline(
         throw new Error("a video is being prepared for editing");
       }
       if (!response.ok) throw error;
-      return openSource(url, signal);
+      return openSource(url, signal, {
+        allowInitialDelay: /\.mkv$/i.test(path),
+      });
     });
     // A long recording's first scan takes seconds. Draw its frames at their own times until
     // the index comes.
@@ -740,8 +783,9 @@ export function attachPipeline(
       generation === footageGeneration &&
       plan === drawingPlan &&
       !closing.signal.aborted;
-    const { view, selection } = useTimeline.getState();
+    const { view: current, selection } = useTimeline.getState();
     const { frame, state } = useTransport.getState();
+    const view = holding?.view ?? current;
     if (!view || !isTimelinePath(view.composition)) return;
     const saved = planned;
     nextDraw();
@@ -942,6 +986,18 @@ export function attachPipeline(
         auditionAtDraw.hovered !== currentAudition.hovered
       )
         return;
+      // Taking over during Play, the first picture decoded from a cold start is already behind
+      // the preview's. Skip it once: the next draw starts from the frames decoded on from it.
+      if (
+        playing &&
+        !usePipeline.getState().active &&
+        !skippedBehind &&
+        useTransport.getState().frame - frame > 1
+      ) {
+        skippedBehind = true;
+        return;
+      }
+      skippedBehind = false;
       // An opaque full-frame shot without its own grade needs no intermediate copy.
       const single = effects?.[0];
       const fused =
@@ -987,6 +1043,10 @@ export function attachPipeline(
       }
       // HyperFrames keeps the picture if this upload lost its drawing context.
       if (!canPaint()) return;
+      still =
+        state.kind === "stopped" && !standIn
+          ? { revision: view.revision, frame }
+          : null;
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
@@ -1003,7 +1063,12 @@ export function attachPipeline(
         !current.active ||
         current.htmlUngraded.join("\0") !== htmlUngraded.join("\0")
       )
-        usePipeline.setState({ active: true, stopped: null, htmlUngraded });
+        usePipeline.setState({
+          active: true,
+          stopped: null,
+          fallback: null,
+          htmlUngraded,
+        });
       if (
         state.kind === "stopped" &&
         auditionAtDraw.hovered !== null &&
@@ -1170,6 +1235,16 @@ export function attachPipeline(
       plan = null;
       return stop("only a timeline plays through it, not a scene");
     }
+    const giveBack = (reason: string) => {
+      if (holding) {
+        holding.reason = reason;
+        return;
+      }
+      plan = null;
+      const keep =
+        usePipeline.getState().active && still?.revision === view.revision;
+      stop(reason, keep ? still : null);
+    };
     let response: ReturnType<typeof PipelineResponseSchema.parse>;
     try {
       const request = await fetch(
@@ -1179,8 +1254,7 @@ export function attachPipeline(
       response = PipelineResponseSchema.parse(await request.json());
     } catch (error) {
       if (!isCurrent()) return;
-      plan = null;
-      return stop(error instanceof Error ? error.message : String(error));
+      return giveBack(error instanceof Error ? error.message : String(error));
     }
     if (!isCurrent()) return;
     const { plan: next, colours, sourceRefusals: refusals } = response;
@@ -1190,19 +1264,18 @@ export function attachPipeline(
         explained.add(reason);
         console.info(`[pipeline] HyperFrames draws a clip: ${reason}`);
       }
-    if ("reason" in next) {
-      plan = null;
-      return stop(next.reason);
-    }
+    if ("reason" in next) return giveBack(next.reason);
     sourceColours.clear();
     for (const [src, colour] of Object.entries(colours)) {
       const path = localMediaPath(view.composition, src);
       if (path !== null) sourceColours.set(path, colour);
     }
+    holding = null;
     plan = next;
     planned = {
       source: response.revision,
       timeline: response.timelineRevision,
+      view,
     };
     const drawn = Object.keys(next.drawable);
     const native = Object.keys(next.hyperframes);
@@ -1231,6 +1304,7 @@ export function attachPipeline(
     refreshMatteFootage(initialMattes.status?.revisions ?? {});
   void refresh();
 
+  let lastActivity = -Infinity;
   const unsubscribe = [
     useVersions.subscribe((state, previous) => {
       if (state.open !== previous.open || state.hovered !== previous.hovered) {
@@ -1260,11 +1334,28 @@ export function attachPipeline(
       if (state.inspector !== previous.inspector && scopesShown()) void draw();
     }),
     useTransport.subscribe((state, previous) => {
-      if (state.frame !== previous.frame || state.state !== previous.state)
-        void draw();
+      if (state.frame === previous.frame && state.state === previous.state)
+        return;
+      const now = performance.now();
+      if (usePipeline.getState().active && now - lastActivity >= 1000) {
+        lastActivity = now;
+        void fetch("/api/cutroom/media/viewer-active", {
+          method: "POST",
+          signal: closing.signal,
+        }).catch(() => {});
+      }
+      void draw();
     }),
     useTimeline.subscribe((state, previous) => {
       if (state.view === previous.view) return;
+      // The edit's document decodes the new angle itself until a plan can take it over.
+      const held =
+        state.view && usePipeline.getState().active
+          ? viewToHold(state.view)
+          : undefined;
+      // Leaving the new angle, as Undo does, also leaves the plan asked for it.
+      if (holding && !held) planRequest++;
+      holding = held ? (holding ?? { view: held, reason: null }) : null;
       // The shown view already holds the edit: draw it once the timeline has shown it, and let
       // the server's plan follow.
       void afterPaint().then(draw);
@@ -1276,6 +1367,20 @@ export function attachPipeline(
     }),
   ];
   return {
+    get still() {
+      return still;
+    },
+    get holding() {
+      return holding !== null;
+    },
+    /** The edit's document draws a picture of its own; it takes over unless a plan did first. */
+    release() {
+      if (!holding) return;
+      const { reason } = holding;
+      holding = null;
+      plan = null;
+      stop(reason);
+    },
     refreshDependencies() {
       plan = null;
       usePipeline.setState({ active: false });
@@ -1289,7 +1394,7 @@ export function attachPipeline(
       aboveCanvas.hidden = true;
       grades.dispose();
       for (const stop of unsubscribe) stop();
-      usePipeline.setState({ active: false, stopped: null });
+      usePipeline.setState({ active: false, stopped: null, fallback: null });
       for (const path of lifetimes.keys()) discardFootage(path);
     },
   };

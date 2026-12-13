@@ -19,7 +19,7 @@ import type { RenderFile } from "../../shared/export";
 
 const INDEX = ".cutroom/renders.json";
 const DEFAULT_DIRECTORY = ".cutroom/renders";
-const RENDER = /\.(mp4|mov|webm|gif)$/i;
+const RENDER = /\.(mp4|mov|webm|gif|wav)$/i;
 const LAYER = /^V\d+(?:-\d+)?\.mov$/;
 
 /** What a published file looked like, so a file replaced or edited since is no longer Cutroom's. */
@@ -40,7 +40,8 @@ const identity = (path: string, info: Stats): Identity => ({
   size: info.size,
   mtimeMs: info.mtimeMs,
 });
-const same = (a: Identity, b: Identity) =>
+type RenderStats = Omit<Identity, "path">;
+export const sameRender = (a: RenderStats, b: RenderStats) =>
   a.dev === b.dev &&
   a.ino === b.ino &&
   a.size === b.size &&
@@ -132,7 +133,7 @@ export function createRenderIndex() {
         .filter((render) => dirname(render.path) !== directory)
         .map(async (render) => {
           const info = await fileAt(render.path);
-          return info && same(identity(render.path, info), render)
+          return info && sameRender(info, render)
             ? { path: render.path, info }
             : undefined;
         }),

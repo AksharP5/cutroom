@@ -378,6 +378,7 @@ export const ClipSchema = z.object({
     .object({ frames, rate: z.number().positive(), phase: z.number() })
     .optional(),
   src: z.string().nullable(),
+  captions: z.literal(true).optional(),
   /** Length of the source media in seconds when it could be probed; video and audio only. */
   sourceDuration: z.number().positive().nullable(),
   /** The source restarts at the clip's In point when it reaches its end. */
@@ -1113,7 +1114,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe("Frames to move the clips; negative is earlier"),
     })
     .describe(
-      "Slide clips between their neighbours: they move as one block, keeping their source in and out, while the clip that ends where the block starts and the clip that starts where it ends trim to follow, with those neighbours' linked partners, so nothing else moves. A gap beside the block shrinks or grows instead of a neighbour. Refused when a neighbour or its partner would run out of source or below one frame, a clip would cover another, or a transition on a changed cut would no longer fit, saying how far it can go; and when a clip that is not named sits between named ones.",
+      "Slide clips between their neighbours: they move as one block, keeping their source in and out, while the clip that ends where the block starts and the clip that starts where it ends trim to follow, with those neighbours' linked partners, so nothing else moves. A gap beside the block shrinks or grows instead of a neighbour. Refused when a neighbour or its partner would run out of source or below one frame, a clip would cover or pass another, or a transition on a changed cut would no longer fit, saying how far it can go; and when a clip that is not named sits between named ones. To reorder without overwriting, use move with mode 'place'.",
     ),
   z
     .object({
@@ -1304,8 +1305,8 @@ export const CommandSchema = z.discriminatedUnion("type", [
       value: z
         .union([
           z.number(),
-          z.object({ x: z.number().optional(), y: z.number().optional() }),
-          CropSchema.partial(),
+          z.strictObject({ x: z.number(), y: z.number() }).partial(),
+          CropSchema.partial().strict(),
         ])
         .optional()
         .describe(
@@ -1378,11 +1379,27 @@ export const CommandSchema = z.discriminatedUnion("type", [
             transition: TransitionSchema,
           }),
         )
-        .min(1)
         .max(MAX_REMOVE_RANGES),
+      fades: z
+        .array(
+          z.object({
+            clipId,
+            fadeIn: frames.optional(),
+            fadeOut: frames.optional(),
+          }),
+        )
+        .max(MAX_REMOVE_RANGES)
+        .default([])
+        .describe(
+          "Fade lengths in frames to add on clip edges without a transition, applied after the cuts",
+        ),
     })
+    .refine(
+      ({ cuts, fades }) => cuts.length > 0 || fades.length > 0,
+      "Give at least one cut or fade.",
+    )
     .describe(
-      "Set transitions on several explicit cuts in one pass. Each cut must be on one track, and each transition must fit exactly. To choose default transitions between selected clips and skip cuts without handles, use timeline_add_transitions.",
+      "Set transitions on several explicit cuts, and fades on several clip edges, in one pass. Each cut must be on one track, and each transition must fit exactly. To choose default transitions between selected clips and skip cuts without handles, use timeline_add_transitions.",
     ),
   z
     .object({

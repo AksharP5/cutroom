@@ -193,6 +193,7 @@ export async function mixRangeAudio<
     fps: Fps;
     audios: AudioElement[];
     keepDeliverySource: true;
+    loudnessWindow: { start: number; end: number };
   }) => Promise<Result>,
 ) {
   const mix = rangeMix({
@@ -202,12 +203,18 @@ export async function mixRangeAudio<
     startSample: audioFrameSample(range.frames.start, range.fps),
     endSample: audioFrameSample(range.frames.end, range.fps),
   });
+  const second = (frame: number) =>
+    (audioFrameSample(frame, range.fps) - mix.startSample) / AUDIO_SAMPLE_RATE;
   // The audio stage reads fps only to turn totalFrames into seconds.
   const result = await run({
     totalFrames: mix.sampleCount,
     fps: { num: AUDIO_SAMPLE_RATE, den: 1 },
     audios: mix.audios,
     keepDeliverySource: true,
+    loudnessWindow: {
+      start: second(range.frames.start),
+      end: second(range.frames.end),
+    },
   });
   // The planner removes its work folder before the stitch. renderSpan's own
   // work folder, two levels up, lasts until the export is written.
