@@ -705,7 +705,7 @@ test("a flash in a retimed export seeks to the marked timeline frame", async ({
   await page.getByRole("option", { name: "24 fps", exact: true }).click();
   await dialog.getByRole("button", { name: "Export MP4" }).click();
   const flash = dialog.getByRole("button", {
-    name: /Possible flash.*frame 32/,
+    name: "Possible flash at 00:00:01:08",
   });
   await expect(flash).toBeVisible({ timeout: 40_000 });
   await expect(dialog).toContainText("Checked 48 frames.");

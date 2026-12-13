@@ -374,8 +374,7 @@ function VideoChecks({
             onClick={() => target !== null && onSeek(target)}
           >
             Possible flash at{" "}
-            <TimecodeText timecode={formatTimecode(frame, fps)} /> · frame{" "}
-            {frame}
+            <TimecodeText timecode={formatTimecode(frame, fps)} />
           </button>
         );
       })}
@@ -1248,8 +1247,6 @@ function ExportDialog({
                             ? `${renderedSize.width} × ${renderedSize.height} · `
                             : ""}
                           {rateLabel(checked?.fps ?? job.fps)}
-                          {checked &&
-                            ` · ${[checked.codec, checked.audio?.codec].filter(Boolean).join(" / ")}`}
                         </>
                       )}
                     </dd>
