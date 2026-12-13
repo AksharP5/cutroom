@@ -803,6 +803,10 @@ option {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+.media-row:is(:hover, :focus, [aria-current="true"]) .media-name {
+  color: var(--text-primary);
 }
 .media-filename {
   direction: rtl;

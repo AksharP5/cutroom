@@ -168,7 +168,7 @@ Ctrl+Alt+Shift+V starts recording a voiceover at the playhead, even with no trac
 
 ## Source viewer
 
-Double-click a file in Media, press Enter on it, or choose Open in source viewer from its menu to load it in the viewer. While the viewer shows a source, the playback, playhead and mark keys drive it: I and O mark the part you want, and Up and Down move between its marks and ends. Alt+Q, or Timeline and Source in the header, switches the viewer between the source and the timeline. Each file keeps its own marks across reloads, outside undo, and reopens at its In mark. A still runs five seconds.
+Double-click a file in Media, press Enter on it, or choose Open in source viewer from its menu to load it in the viewer. While the viewer shows a source, the playback, playhead and mark keys drive it: I and O mark the part you want, and Up and Down move between its marks and ends. Alt+Q, or Timeline and Source beside the clock, switches the viewer between the source and the timeline. Each file keeps its own marks across reloads, outside undo, and reopens at its In mark. A still runs five seconds.
 
 F9 inserts the marked part at the timeline's playhead and F10 overwrites with it, whichever the viewer shows. With no marks they place the whole file. The viewer then shows the timeline and the playhead moves to the end of the new clip, so the next F9 or F10 follows on. F11 replaces the clip under the playhead on the destination track, lining up the source and timeline playheads and keeping the clip's length, so the source needs enough media on both sides. F12 places the marked part on a free track above the video destination, adding a track if needed. A source with only sound goes on a free audio track below the audio destination.
 
@@ -192,7 +192,7 @@ While text is selected in chat, notes, code or a field, Ctrl+A, Ctrl+C and Ctrl+
 
 ## Editing
 
-Each key press is one undo step and acts on the clips that were on screen when you pressed it. If an agent changed those clips first, nothing happens and the header says "An agent changed those clips first. Press it again." When an edit is refused, the header says why.
+Each key press is one undo step and acts on the clips that were on screen when you pressed it. If an agent changed those clips first, nothing happens and the notice says "An agent changed those clips first. Press it again." When an edit is refused, the notice says why.
 
 Q, W, E and Ctrl+\ act on the selected clips under the playhead, or, when none is selected there, on the clips under it on unlocked auto-select tracks. At a cut the playhead is on the incoming clip. Q and W ripple trim one clip and its linked partners, picture first, and every other auto-select track loses the same time so sync holds. If that would take a whole clip off another track, such as a short title, the trim is refused and a red bracket marks the clip in the way. Turn auto-select off on a track to leave it alone. Q leaves the playhead on the clip's new start and W at the cut. E and Ctrl+\ razor only where the playhead is inside a clip.
 
@@ -200,7 +200,7 @@ Shift+[ and Shift+] trim the start or end of every clip under the playhead on un
 
 X and Backspace lift the selection and leave a gap. Shift+X and Delete ripple delete it. A ripple delete that would take an unselected whole clip off another track is refused, the clips in the way get a red bracket, and the viewer says what it would remove and, when one long selected clip such as a music bed causes it, which clip to deselect. With a gap selected, all four keys close it.
 
-With nothing selected and both In and Out marked, X and Shift+X take In to Out off every unlocked auto-select track, so I, O, Shift+X cuts out a pause. The marks clear, the playhead parks on In, and one undo puts it all back. The header says when the range removed a whole clip from another track, and a ripple delete is refused when it would remove a clip from a track that only follows through sync lock. With only one mark set, the header says which one is missing.
+With nothing selected and both In and Out marked, X and Shift+X take In to Out off every unlocked auto-select track, so I, O, Shift+X cuts out a pause. The marks clear, the playhead parks on In, and one undo puts it all back. The notice says when the range removed a whole clip from another track, and a ripple delete is refused when it would remove a clip from a track that only follows through sync lock. With only one mark set, the notice says which one is missing.
 
 Ctrl+Shift+X copies the selected clips and ripple deletes them, so Ctrl+V or Ctrl+Shift+V puts them back elsewhere.
 

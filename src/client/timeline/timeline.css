@@ -522,12 +522,15 @@
   border: 0;
   border-radius: inherit;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font: inherit;
   overflow: hidden;
   font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tl-head:is(:hover, :focus-within) .tl-head-name {
+  color: var(--text-primary);
 }
 .tl-head-name::placeholder {
   color: var(--text-secondary);
