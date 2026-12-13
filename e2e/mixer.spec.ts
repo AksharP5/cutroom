@@ -836,3 +836,46 @@ async function encodedPeak(path: string, time: number) {
     peak = Math.max(peak, Math.abs(stdout.readFloatLE(at)));
   return peak;
 }
+
+test("faders tell assistive tech a finite range, the level in dB, and Silent at the bottom", async ({
+  page,
+  request,
+}) => {
+  const { project } = await bench(request, "Mixer fader range");
+  const mixer = await openMixer(page, project.id);
+  const voices = mixer.getByRole("group", { name: "Voices" });
+  const cap = voices.getByRole("slider", { name: "Voices gain" });
+  const range = async () =>
+    Object.fromEntries(
+      await Promise.all(
+        [
+          "aria-valuemin",
+          "aria-valuemax",
+          "aria-valuenow",
+          "aria-valuetext",
+        ].map(async (name) => [name, await cap.getAttribute(name)] as const),
+      ),
+    );
+
+  await cap.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(cap).toHaveAttribute("aria-valuetext", "-1.1 dB");
+  expect(await range()).toEqual({
+    "aria-valuemin": "-60",
+    "aria-valuemax": "12",
+    "aria-valuenow": "-1.1",
+    "aria-valuetext": "-1.1 dB",
+  });
+
+  await voices.locator(".mixer-value").dblclick();
+  await page.keyboard.type("-inf");
+  await page.keyboard.press("Enter");
+  await expect(cap).toHaveAttribute("aria-valuetext", "Silent");
+  expect(await range()).toEqual({
+    "aria-valuemin": "-60",
+    "aria-valuemax": "12",
+    "aria-valuenow": "-60",
+    "aria-valuetext": "Silent",
+  });
+});
