@@ -94,6 +94,56 @@ test("an agent's keyframes play in the open viewer at the frames between them, a
   await expect.poll(shown).toEqual({ left: 220, opacity: 1 });
 });
 
+test("a held keyframe changes the picture on its own frame, where rounding its offset would land a frame late", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Held keyframe", width: 640, height: 360, duration: 4 },
+    box.replaceAll('data-duration="2"', 'data-duration="4"'),
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const { revision } = (await (
+    await request.get(`${base}/timeline`)
+  ).json()) as {
+    revision: string;
+  };
+  // 90 of 93 frames is 96.7741935%, which six decimals round up past frame 90.
+  const response = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { frame: 0, value: 1, ease: "hold" },
+        { frame: 90, value: 0, ease: "hold" },
+        { frame: 93, value: 1 },
+      ].map((keyframe) => ({
+        type: "setKeyframe",
+        clipId: "box",
+        property: "opacity",
+        ...keyframe,
+      })),
+    },
+  });
+  expect(response.ok()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="box"]')).toBeVisible();
+  const opacity = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#box")
+      .evaluate((element) => Number(getComputedStyle(element).opacity));
+  for (const [frame, shown] of [
+    [89, 1],
+    [90, 0],
+    [92, 0],
+    [93, 1],
+  ]) {
+    await seekFrame(page, frame!);
+    await expect.poll(opacity).toBe(shown);
+  }
+});
+
 test("the inspector keys Position at the playhead, shows the value between keyframes, and a diamond drags to retime", async ({
   page,
   request,

@@ -163,10 +163,14 @@ function keyframeRules(attribute: string, fps: Fps): string | null {
     // Each property holds its first and last value over the whole animation.
     return [
       ...(toSeconds(first.frame, fps) > at ? [`0%{${css(first.value)}}`] : []),
-      ...track.map(
-        (keyframe) =>
-          `${offset(keyframe.frame)}{${css(keyframe.value)};animation-timing-function:${TIMING[keyframe.ease]}}`,
-      ),
+      ...track.flatMap((keyframe, index) => [
+        // A held value changes half a frame early: a seek to the keyframe's own frame lands
+        // within rounding of its offset, on either side.
+        ...(track[index - 1]?.ease === "hold"
+          ? [`${offset(keyframe.frame - 0.5)}{${css(keyframe.value)}}`]
+          : []),
+        `${offset(keyframe.frame)}{${css(keyframe.value)};animation-timing-function:${TIMING[keyframe.ease]}}`,
+      ]),
       ...(toSeconds(last.frame, fps) < at + span
         ? [`100%{${css(last.value)}}`]
         : []),
