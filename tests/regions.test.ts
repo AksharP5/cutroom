@@ -323,6 +323,64 @@ test("a zoom above that cuts a punch-in's entrance short does so on both sides o
   expect(zoomScales(cut, 0, 60)).toEqual(zoomScales(uncut, 0, 60));
 });
 
+test("splitting a held zoom does not restart it under or after a later zoom", () => {
+  const uncut = edit(page(video("shot", 0, 2)), [
+    { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
+    {
+      type: "insert",
+      track: 1,
+      at: 5,
+      clip: {
+        kind: "adjustment",
+        duration: 25,
+        region: {
+          effect: "zoom",
+          box: { x: 0, y: 0, width: 0.25, height: 0.25 },
+          in: 5,
+          out: 0,
+        },
+      },
+    },
+  ]);
+  const before = zoomScales(uncut, 0, 60);
+  for (const at of [20, 35]) {
+    const cut = edit(uncut.html, [{ type: "split", at, clipIds: ["shot"] }]);
+    expect(zoomScales(cut, 0, 60)).toEqual(before);
+  }
+});
+
+test("after removing the adjustment, a hold cut still fits the exit to a shortened piece", () => {
+  const original = edit(page(video("shot", 0, 2)), [
+    { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
+  ]);
+  const cut = edit(original.html, [
+    {
+      type: "insert",
+      track: 1,
+      at: 5,
+      clip: { kind: "adjustment", duration: 20, region: { effect: "zoom" } },
+    },
+    { type: "split", at: 30, clipIds: ["shot"] },
+    { type: "remove", clipIds: ["adjustment"] },
+  ]);
+  const plain = edit(original.html, [{ type: "split", at: 30 }]);
+  const roll = (html: string) =>
+    edit(html, [{ type: "roll", from: "shot", to: "shot-2", by: 22 }]);
+  expect(zoomScales(roll(cut.html), 51, 60)).toEqual(
+    zoomScales(roll(plain.html), 51, 60),
+  );
+  const trim = (html: string) =>
+    edit(html, [{ type: "trim", clipId: "shot-2", edge: "end", to: 34 }]);
+  const trimmed = trim(cut.html);
+  expect(zoomScales(trimmed, 30, 34)).toEqual(
+    zoomScales(trim(plain.html), 30, 34),
+  );
+  const restored = edit(trimmed.html, [
+    { type: "trim", clipId: "shot-2", edge: "end", to: 60 },
+  ]);
+  expect(zoomScales(restored, 0, 60)).toEqual(zoomScales(original, 0, 60));
+});
+
 test("converting the project rate keeps both sides of a punch-in on the same curve", () => {
   const shot = edit(page(video("shot", 2.533333, 1.4)), [
     { type: "setClip", clipId: "shot", region: { effect: "zoom" } },
