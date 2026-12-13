@@ -175,19 +175,22 @@ export const zoomScale = (region: Region) => 1 / region.box.width;
 
 export function cutRegion(
   region: Region,
-  razor?: { offset: number; duration: number },
-): { left: Region; right: Region } {
+  side: "left" | "right",
+  razor?: { offset: number; duration: number; takenOver: () => boolean },
+): Region {
   const { zoomWindow, ...settings } = region;
-  const left: Region = { ...settings, out: 0 };
-  const right: Region = { ...settings, in: 0 };
-  // A cut in the hold needs no extra timing. Without an exit the entrance must
-  // finish on the left piece's last frame, not the frame after it.
+  const piece: Region =
+    side === "left" ? { ...settings, out: 0 } : { ...settings, in: 0 };
+  // Without an exit the entrance must finish on the left piece's last frame.
+  // In the hold, keep the original start on the right only if a later zoom
+  // took over. Otherwise this piece would restart the old zoom at the cut.
   if (
     razor &&
     region.effect === "zoom" &&
     (zoomWindow ||
       razor.offset <= region.in ||
-      razor.duration - razor.offset < region.out)
+      razor.duration - razor.offset < region.out ||
+      (side === "right" && razor.takenOver()))
   ) {
     const original = zoomWindow ?? {
       offset: 0,
@@ -195,10 +198,12 @@ export function cutRegion(
       in: region.in,
       out: region.out,
     };
-    left.zoomWindow = original;
-    right.zoomWindow = { ...original, offset: original.offset + razor.offset };
+    piece.zoomWindow =
+      side === "left"
+        ? original
+        : { ...original, offset: original.offset + razor.offset };
   }
-  return { left, right };
+  return piece;
 }
 
 type ZoomWindow = NonNullable<Region["zoomWindow"]>;
@@ -235,6 +240,7 @@ export function resizeZoomWindow(
   window: ZoomWindow,
   piece: Span,
   next: Span,
+  authoredOut = window.out,
 ): ZoomWindow {
   const zoom = windowSpan(window, piece);
   const ownsIn = zoom.start === piece.start;
@@ -244,12 +250,17 @@ export function resizeZoomWindow(
     end: ownsOut ? next.end : zoom.end,
   };
   const length = moved.end - moved.start;
+  // When the cut falls in the hold, the whole exit belongs to this piece.
+  // A shorter tail can fit that ramp without changing its neighbour.
+  const cutInHold = window.offset > window.in && next.start === piece.start;
   const ramps = {
     in:
       ownsIn && !ownsOut ? Math.min(window.in, length - window.out) : window.in,
     out:
       ownsOut && !ownsIn
-        ? Math.min(window.out, length - window.in)
+        ? cutInHold
+          ? Math.min(authoredOut, next.end - next.start)
+          : Math.min(window.out, length - window.in)
         : window.out,
   };
   const follows =
