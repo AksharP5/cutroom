@@ -2,11 +2,15 @@ import { useEffect, useRef } from "react";
 import { z } from "zod";
 import { api, subscribeProjectEvents } from "../api";
 import { CaptionsListSchema } from "../components/CaptionControls";
-import { editsLanding, useTimeline } from "../edit/timeline";
-import { frameTime } from "../../shared/timeline/time";
+import {
+  editsLanding,
+  hasPendingTimelineSaves,
+  useTimeline,
+} from "../edit/timeline";
+import { localMediaPath } from "../../shared/media";
 import type { Clip } from "../../shared/timeline/schema";
 
-/** One caption line, in seconds of its captions file, so it stays on its words as the clip moves or trims. */
+/** One caption line in timeline seconds, as the server lays it out over its captions clip. */
 export interface CaptionLine {
   start: number;
   end: number;
@@ -21,9 +25,10 @@ const FileChangeSchema = z.object({
 });
 
 /**
- * Reads the lines of the captions clips in `clips` and hands them to `show`. They are read when
- * the captions clips change and when a captions file does, so edits that leave captions alone,
- * and zooming or scrolling, read nothing.
+ * Reads the lines of the captions clips in `clips` and hands them to `show`. The server keeps
+ * only the lines inside a captions clip, so they are read again when a captions file changes and
+ * when a captions clip moves, trims or changes length. Other edits, zooming and scrolling read
+ * nothing.
  */
 export function useCaptionLines(
   projectId: string,
@@ -33,85 +38,92 @@ export function useCaptionLines(
 ) {
   const showRef = useRef(show);
   showRef.current = show;
-  const hosts = clips
-    .flatMap((clip) => (clip.captions ? [`${clip.id}\n${clip.src}`] : []))
+  const request = useRef(() => {});
+  const hosts = clips.filter((clip) => clip.captions && clip.src);
+  const files = hosts
+    .flatMap((clip) => localMediaPath(composition, clip.src!) ?? [])
+    .join("\n");
+  const placement = hosts
+    .map(
+      (clip) => `${clip.id} ${clip.start} ${clip.duration} ${clip.mediaStart}`,
+    )
     .join("\n");
 
   useEffect(() => {
-    if (!hosts) {
+    if (!files) {
       showRef.current(new Map());
       return;
     }
-    const files = new Set(hosts.split("\n").filter((_, index) => index % 2));
     const closing = new AbortController();
-    let reading: AbortController | null = null;
+    const watched = new Set(files.split("\n"));
     const versions = new Map<string, string | null>();
-    const shown = () => {
-      const { view } = useTimeline.getState();
-      return view?.composition === composition ? view.timeline : null;
-    };
-    const placements = () =>
-      shown()
-        ?.clips.filter((clip) => clip.captions)
-        .map((clip) => `${clip.id} ${clip.start} ${clip.mediaStart}`)
-        .join() ?? "";
-    // The lines are in timeline seconds as the server placed the clip, so they are read and placed
-    // once the edits on screen have their answers.
-    const landed = async () => {
-      await editsLanding(projectId, composition);
-    };
-    const load = async (): Promise<void> => {
-      reading?.abort();
-      const request = new AbortController();
-      reading = request;
-      const signal = AbortSignal.any([closing.signal, request.signal]);
-      await landed();
-      if (signal.aborted) return;
-      const sent = placements();
-      const { captions } = await api(
-        `/projects/${projectId}/captions`,
-        CaptionsListSchema,
-        { signal },
-      );
-      await landed();
-      if (signal.aborted) return;
-      if (placements() !== sent) return load();
-      const timeline = shown();
-      if (!timeline) return;
-      const byId = new Map(timeline.clips.map((clip) => [clip.id, clip]));
-      const lines = new Map<string, CaptionLine[]>();
-      for (const view of captions) {
-        const clip = byId.get(view.clipId);
-        if (view.sourceFile !== composition || !clip) continue;
-        const offset =
-          (clip.mediaStart ?? 0) - frameTime(clip.start, timeline.fps);
-        lines.set(
-          clip.id,
-          view.cues.map((cue) => ({
-            start: cue.start + offset,
-            end: cue.end + offset,
-            text: cue.text,
-          })),
-        );
+    // Edits on screen, including a held key's, land before a read, so it sees what they made.
+    const settled = async () => {
+      for (;;) {
+        await editsLanding(projectId, composition);
+        if (!hasPendingTimelineSaves() || closing.signal.aborted) return;
+        await new Promise<void>((resolve) => {
+          const stop = useTimeline.subscribe(() => {
+            stop();
+            resolve();
+          });
+          closing.signal.addEventListener("abort", () => resolve(), {
+            once: true,
+          });
+        });
       }
-      showRef.current(lines);
     };
-    const reload = () =>
-      void load().catch((error: unknown) => {
-        if (!closing.signal.aborted && !reading?.signal.aborted)
-          console.warn("Caption lines failed to load", error);
-      });
-    reload();
+    let reading = false;
+    /** Something changed after the read in flight was sent. */
+    let stale = false;
+    const read = async () => {
+      reading = true;
+      try {
+        for (;;) {
+          await settled();
+          if (closing.signal.aborted) return;
+          stale = false;
+          const { captions } = await api(
+            `/projects/${projectId}/captions`,
+            CaptionsListSchema,
+            { signal: closing.signal },
+          );
+          if (closing.signal.aborted) return;
+          if (stale) continue;
+          showRef.current(
+            new Map(
+              captions
+                .filter((view) => view.sourceFile === composition)
+                .map((view) => [view.clipId, view.cues]),
+            ),
+          );
+          return;
+        }
+      } finally {
+        reading = false;
+      }
+    };
+    request.current = () => {
+      if (reading) stale = true;
+      else
+        void read().catch((error: unknown) => {
+          if (!closing.signal.aborted)
+            console.warn("Caption lines failed to load", error);
+        });
+    };
+    request.current();
     const stop = subscribeProjectEvents(projectId, "file-change", (event) => {
       const change = FileChangeSchema.safeParse(JSON.parse(event.data)).data;
-      if (!change || !files.has(change.path)) return;
+      if (!change || !watched.has(change.path)) return;
       if (versions.get(change.path) === change.version) return;
       versions.set(change.path, change.version);
-      reload();
+      request.current();
     });
     return () => {
       closing.abort();
       stop();
+      request.current = () => {};
     };
-  }, [projectId, composition, hosts]);
+  }, [projectId, composition, files]);
+  useEffect(() => request.current(), [placement]);
 }

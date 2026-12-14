@@ -617,13 +617,14 @@ export function createBodies(
     }
 
     /**
-     * A captions clip's lines along the bottom of its body, from device pixel `x0` where the clip
-     * starts, each with its words where it is wide enough. Lines too narrow to tell apart join
-     * into stretches of speech, so the lane stays quiet zoomed out.
+     * A captions clip's lines along the bottom of its body, between device pixels `x0` and `x1`,
+     * each with its words where it is wide enough. `origin` is where the timeline's start is
+     * drawn. Lines too narrow to tell apart join into stretches of speech, so the lane stays quiet
+     * zoomed out.
      */
     function lines(
-      clip: Clip,
       shown: readonly CaptionLine[],
+      origin: number,
       x0: number,
       x1: number,
       y0: number,
@@ -633,11 +634,9 @@ export function createBodies(
       const xb = Math.min(x1, width);
       if (xb <= xa || y1 <= y0) return;
       const perSecond = (ppf * dpr * fps.num) / fps.den;
-      const start = clip.mediaStart ?? 0;
-      const at = (seconds: number) =>
-        Math.round(x0 + (seconds - start) * perSecond);
-      const from = start + (xa - x0) / perSecond;
-      const to = start + (xb - x0) / perSecond;
+      const at = (seconds: number) => Math.round(origin + seconds * perSecond);
+      const from = (xa - origin) / perSecond;
+      const to = (xb - origin) / perSecond;
       let low = 0;
       let high = shown.length;
       while (low < high) {
@@ -868,8 +867,8 @@ export function createBodies(
           const down = Math.round((shift?.y ?? 0) * dpr);
           dim(!clipVisible(placed, scene.mix));
           lines(
-            placed,
             shown,
+            Math.round((shift?.x ?? 0) * dpr) - originX,
             x0,
             x1,
             under(tokens.rail + tokens.nameStrip) + down,
