@@ -410,18 +410,13 @@ export async function addLibraryItem({
           let before = new Set<string>();
           const src = sourceUrl(input.composition, scenePath);
           const view = await timeline
-            .editInWindow(
-              project,
-              input.composition,
-              (latest: Timeline) => {
-                before = new Set(latest.clips.map((clip) => clip.id));
-                // The engine writes a clip as inserted, so its slip is a second edit in this entry.
-                return placement(latest, input, item, src, title).filter(
-                  ({ type }) => type !== "slip",
-                );
-              },
-              token !== undefined,
-            )
+            .editInWindow(project, input.composition, (latest: Timeline) => {
+              before = new Set(latest.clips.map((clip) => clip.id));
+              // The engine writes a clip as inserted, so its slip is a second edit in this entry.
+              return placement(latest, input, item, src, title).filter(
+                ({ type }) => type !== "slip",
+              );
+            })
             .catch((error: unknown) => {
               throw refusal(error);
             });
@@ -439,12 +434,9 @@ export async function addLibraryItem({
           const start = input.start;
           if (start)
             await timeline
-              .editInWindow(
-                project,
-                input.composition,
-                () => [{ type: "slip", clipId: clip.id, by: start }],
-                token !== undefined,
-              )
+              .editInWindow(project, input.composition, () => [
+                { type: "slip", clipId: clip.id, by: start },
+              ])
               .catch((error: unknown) => {
                 throw refusal(error);
               });

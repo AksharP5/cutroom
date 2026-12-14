@@ -438,7 +438,6 @@ export function createTranscriptService(
           project,
           sourceFile,
           () => commands,
-          true,
           captionIds,
         ).catch((error: unknown) => {
           throw error instanceof TimelineError

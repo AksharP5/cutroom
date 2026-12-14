@@ -265,7 +265,7 @@ Media drops overwrite the covered frames on the target track by default. Video w
 
 Drag media or move an existing picture clip above the top video track to create a video track. Audio below the last audio track creates an audio track. The clip and its new track form one undo step. The bands appear during media drags, or when a clip move reaches an edge. A drop at an incompatible edge refuses with the existing track-kind message; its ghost never silently disappears.
 
-Q and W ripple trim, E razors, X lifts, Shift+X ripple deletes, Alt+D turns clips off or on, and M adds a marker. See [Keyboard](keyboard.md) for which clips each key acts on. The timeline shows the edit immediately, and a line on each affected track marks where it landed. Undo and Redo show the same mark.
+Q and W ripple trim, E razors, X lifts, Shift+X ripple deletes, Alt+D turns clips off or on, and M adds a marker. See [Keyboard](keyboard.md) for which clips each key acts on. The timeline shows the edit immediately, and a line on each affected track marks where it landed. Undo and Redo show the same mark. When a ripple, including a speed change, also cuts or leaves a gap on another track, its Changes row says so, such as "Set speed to 200% for roll.mp4, also cut V1 in 1 place".
 
 If an agent changes the clips before your edit can apply, Cutroom takes back the pending edit and asks you to press the shortcut again. If the edit itself is refused, Cutroom shows the reason with the relevant track, timecode or clip name.
 
