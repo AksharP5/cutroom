@@ -2820,6 +2820,13 @@ export function mixCompositionInstances(
       ? [id]
       : [];
   });
+  // A compile marks each muted video `data-has-audio="false"`. Read that way, a video the mix
+  // muted has no sound to mute, and the mix would lift its mute.
+  html = rewriteElements(html, (attrs) =>
+    attrs.muted !== undefined && attrs["data-has-audio"] === "false"
+      ? [["data-has-audio", null]]
+      : [],
+  );
   for (const rootId of ids)
     html = applyTrackMix(
       parseComposition(html, settings, { rootId, mediaLengths }),
