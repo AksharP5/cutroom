@@ -9,7 +9,8 @@ import { TimelinePlaceSchema } from "../../shared/timeline/view";
 import { emptySelection } from "../timeline/selection";
 import type { Selection } from "../timeline/selection";
 import { api, json } from "../api";
-import { showToast } from "../workspace";
+import { showToast, useWorkspace } from "../workspace";
+import { CaptionsFilesSchema } from "../../shared/captions";
 import {
   ROOT_COMPOSITION,
   currentCompositionEpoch,
@@ -223,6 +224,44 @@ export function openHost(projectId: string, clip: Clip) {
     [...parents, composition],
     scene === null ? undefined : (fps) => frameShowing(scene, fps),
   );
+  return true;
+}
+
+let opening = 0;
+
+/**
+ * Opens a clip as double-click and Enter do. Captions files Cutroom generated open in Script, whose
+ * settings survive the next regeneration; other hosts open their composition. False when the clip
+ * hosts none.
+ */
+export async function openClip(projectId: string, clip: Clip) {
+  const request = ++opening;
+  if (!clip.captions) return openHost(projectId, clip);
+  const { composition } = useTimeline.getState();
+  const listed = await api(
+    `/projects/${projectId}/captions/files?composition=${encodeURIComponent(composition)}`,
+    CaptionsFilesSchema,
+  ).catch((error: unknown) => {
+    showToast(error instanceof Error ? error.message : String(error));
+    return null;
+  });
+  // A later open, or leaving this composition, wins over an answer that arrives late.
+  const state = useTimeline.getState();
+  if (
+    !listed ||
+    request !== opening ||
+    state.projectId !== projectId ||
+    state.composition !== composition
+  )
+    return true;
+  const file = hostedComposition(clip, composition);
+  const generated = listed.files.find((item) => item.file === file);
+  if (!generated) return openHost(projectId, clip);
+  useWorkspace.setState({
+    left: true,
+    leftPanel: "script",
+    scriptTranscript: generated.transcriptId,
+  });
   return true;
 }
 
