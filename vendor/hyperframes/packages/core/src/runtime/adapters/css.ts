@@ -1,4 +1,4 @@
-// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, and to seek hidden animations to the microsecond.
+// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, and to keep a finished animation in place when it plays.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
 import { isHtmlElement } from "../domRealm";
@@ -108,7 +108,11 @@ export function createCssAdapter(params?: {
   const playAnimations = (animations: Animation[]) => {
     for (const animation of animations) {
       try {
+        // play() rewinds a finished animation to its start, showing its first keyframe
+        // until the next seek; the clock alone places it.
+        const time = animation.currentTime;
         animation.play();
+        if (time !== null && animation.currentTime !== time) animation.currentTime = time;
       } catch (err) {
         // ignore animation edge-cases
         swallow("runtime.adapters.css.site3", err);

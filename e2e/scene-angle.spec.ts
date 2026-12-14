@@ -776,3 +776,94 @@ test("Camera chosen as Screen's document takes over keeps a whole picture", asyn
   ).toEqual([]);
   expect(pictures.at(-1)).toEqual({ angle: "cam", title: true });
 });
+
+test("Play after a switch to Screen never shows the Camera layout again", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Angle", width: 640, height: 360, duration: 16 },
+      })
+    ).json(),
+  );
+  for (const [name, color] of [
+    ["cam", "0xbc3748"],
+    ["screen", "0x12799b"],
+  ] as const)
+    await promisify(execFile)("ffmpeg", [
+      ...["-v", "error", "-f", "lavfi", "-i"],
+      `color=c=${color}:size=640x360:rate=30:duration=23`,
+      ...["-an", "-c:v", "libx264", "-preset", "veryfast", "-g", "90"],
+      ...["-pix_fmt", "yuv420p", join(project.path, `${name}.mp4`)],
+    ]);
+  const size = { width: 640, height: 360 };
+  await writeFile(
+    join(project.path, "cutroom.json"),
+    JSON.stringify({
+      schemaVersion: 2,
+      annotations: [],
+      transcripts: [],
+      timelines: {
+        "index.html": {
+          tracks: [],
+          markers: [],
+          range: { in: null, out: null },
+          sources: {
+            "cam.mp4": { role: "camera", size },
+            "screen.mp4": { role: "screen", size },
+          },
+        },
+      },
+    }),
+  );
+  const fill = "position:absolute;inset:0;width:100%;height:100%";
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#111111}</style></head><body>
+<main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="16" data-fps="30">
+<video id="screen" class="clip" muted src="screen.mp4" data-start="0" data-duration="16" data-media-start="6" data-track-index="0" data-link="take" data-cutroom-scene="camera" data-hidden style="${fill}"></video>
+<video id="cam" class="clip" muted src="cam.mp4" data-start="0" data-duration="16" data-media-start="2" data-track-index="1" data-link="take" data-cutroom-scene="camera" style="${fill}"></video>
+</main></body></html>`,
+  );
+  // Each preview document reports the camera's clip whenever a frame changes it.
+  await page.addInitScript(() => {
+    if (window.top === window) return;
+    let last = "";
+    const watch = () => {
+      const camera = document.querySelector("#cam[data-cutroom-keyframes]");
+      const clip = camera ? getComputedStyle(camera).clipPath : "";
+      if (clip && clip !== last) console.log(`[camera-clip] ${clip}`);
+      last = clip;
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  });
+  const clips: string[] = [];
+  page.on("console", (message) => {
+    const text = message.text();
+    if (text.startsWith("[camera-clip] ")) clips.push(text.slice(14));
+  });
+  await page.goto(`/#project/${project.id}`);
+  const stage = page.locator(".edit-stage");
+  const time = page.getByRole("button", { name: /^Current time/ });
+  await time.click();
+  const input = page.getByRole("textbox", { name: "Go to time", exact: true });
+  await input.pressSequentially("00000200");
+  await input.press("Enter");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const before = await stage.getAttribute("data-preview-ready");
+  await page.keyboard.press("2");
+  await expect(stage).not.toHaveAttribute("data-preview-ready", before!);
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect.poll(() => clips.at(-1)).toBe("inset(360px 0px 0px)");
+  const switched = clips.length;
+  await page.keyboard.press("Space");
+  await expect(time).toHaveText(/^00:00:0[3-9]/, { timeout: 15_000 });
+  await page.keyboard.press("Space");
+  // Past the switch the camera stays clipped away; its Camera layout would show it for a frame.
+  expect(
+    clips.slice(switched).filter((clip) => clip !== "inset(360px 0px 0px)"),
+  ).toEqual([]);
+});
