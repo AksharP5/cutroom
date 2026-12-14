@@ -103,6 +103,7 @@ export function Viewer({
   onZoom,
   mode,
   fullscreen,
+  inset,
   notes,
   onOpenNote,
   onSaveNote,
@@ -118,6 +119,8 @@ export function Viewer({
   onZoom(zoom: Zoom): void;
   mode: EditorMode;
   fullscreen: boolean;
+  /** What the shell takes from each side of the stage; a change places the picture before it paints. */
+  inset: number;
   notes: readonly ReviewItem[];
   onOpenNote(id: string): void;
   onSaveNote: SaveNote;
@@ -413,11 +416,29 @@ export function Viewer({
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
       const { width, height } = entry.contentRect;
-      setStageSize({ width, height });
+      // Placed within the frame that resized the stage, so the picture never paints off its place.
+      flushSync(() => setStageSize({ width, height }));
     });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // The shell's own change of the stage reaches the observer a frame late, so it is read here.
+  useLayoutEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    setStageSize({
+      width:
+        box.width -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight),
+      height:
+        box.height -
+        parseFloat(style.paddingTop) -
+        parseFloat(style.paddingBottom),
+    });
+  }, [inset]);
 
   const shownHandoff = useRef(handoff);
   const timingEligible = useRef(false);

@@ -2,9 +2,15 @@ import { toggleSpeedLines } from "../timeline/ClipSpeed";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { watchMattes } from "./mattes";
 import { watchPreparation } from "./preparation";
-import { useContext, useEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { CaretDown, CornersIn, CornersOut } from "@phosphor-icons/react";
 import { z } from "zod";
 import type { EditorContext } from "../../shared/editor";
@@ -257,7 +263,7 @@ export function EditPage({
     margin: number;
     covered: number;
   } | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const area = viewer.current;
     const tools = headTools.current;
     if (
@@ -274,7 +280,9 @@ export function EditPage({
       const picture = area
         .querySelector(".edit-picture")
         ?.getBoundingClientRect();
-      if (!stage || !picture?.width || !picture.height) return;
+      if (!stage) return;
+      // Before its first size the picture is the viewer's 16:9 default.
+      const aspect = picture?.height ? picture.width / picture.height : 16 / 9;
       // Measured as laid out now, risen or not, so the choice never feeds on itself.
       const risen = page.current!.dataset.head === "beside";
       const style = getComputedStyle(stage);
@@ -291,9 +299,7 @@ export function EditPage({
         (risen ? row + gap : 0);
       // Matches the viewer's fit: 12px above the picture and 12px either side.
       const fit = (w: number, h: number) =>
-        Math.floor(
-          Math.min(w - 24, ((h - 12) * picture.width) / picture.height),
-        );
+        Math.floor(Math.min(w - 24, (h - 12) * aspect));
       // The project's cell covers the head row's start while the left column is closed.
       const covered = Math.max(
         0,
@@ -316,7 +322,8 @@ export function EditPage({
       );
     };
     decide();
-    const observer = new ResizeObserver(decide);
+    // Settled within the frame that resized, so the picture never shows the old layout.
+    const observer = new ResizeObserver(() => flushSync(decide));
     observer.observe(area);
     const picture = area.querySelector(".edit-picture");
     if (picture) observer.observe(picture);
@@ -1137,6 +1144,7 @@ export function EditPage({
             onZoom={setZoom}
             mode={mode}
             fullscreen={fullscreen}
+            inset={beside?.margin ?? 0}
             notes={notes}
             onOpenNote={onOpenNote}
             onSaveNote={onSaveNote}
