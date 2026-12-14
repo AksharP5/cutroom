@@ -506,6 +506,19 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
     .getByRole("button", { name: "go", exact: true })
     .click({ modifiers: ["Shift"] });
   await expect(tighten(1)).toBeEnabled();
+  // Stepping the length past the selection's one pause keeps the field, to step back down.
+  await length.fill("0.9");
+  await length.press("Enter");
+  await length.press("Shift+ArrowUp");
+  await expect(length).toBeFocused();
+  await expect(length).toHaveValue("1 s");
+  await expect(tighten(0)).toBeDisabled();
+  await length.press("Shift+ArrowDown");
+  await expect(tighten(1)).toBeEnabled();
+  await length.press("Enter");
+  // A selection without a pause keeps the bar to its actions.
+  await panel.getByRole("button", { name: "we", exact: true }).click();
+  await expect(length).toBeHidden();
   await panel.getByRole("button", { name: "Clear", exact: true }).click();
 
   await length.fill("0.9");
@@ -692,9 +705,116 @@ test("Script Undo shows the restored words without waiting for the media list", 
   await page.keyboard.press("Delete");
   await expect(word("two")).toHaveClass(/word-cut/);
   // The media list is slow on a long project, and the words do not wait for it.
-  await page.route(`**${url}/media`, () => {});
+  let stalled = false;
+  await page.route(`**${url}/media`, async (route) => {
+    if (stalled) return route.continue();
+    stalled = true;
+  });
   await page.keyboard.press("Control+z");
   await expect(word("two")).not.toHaveClass(/word-cut/);
+  // Refreshing by hand starts the media list over rather than waiting on the one that never answered.
+  const media = page.waitForResponse(`**${url}/media`);
+  await panel.getByRole("button", { name: "Refresh media clips" }).click();
+  expect((await media).ok()).toBe(true);
+});
+
+test("a Script answer held after the server read it never leaves a word cut that a later Undo restored", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Late Script answer" },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=320x180:r=30",
+    "-t",
+    "3",
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    join(project.path, "take.webm"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="3"><video id="take" class="clip" src="take.webm" data-start="0" data-duration="3" data-track-index="0"></video></main></body></html>',
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${url}/transcripts/import`, {
+    data: {
+      mediaPath: "take.webm",
+      elementId: "take",
+      words: [
+        { id: "one", text: "One", start: 0, end: 1 },
+        { id: "two", text: "two", start: 1, end: 2 },
+        { id: "three", text: "three", start: 2, end: 3 },
+      ],
+    },
+  });
+  expect(imported.ok()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const word = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  await word("One").click();
+  await page.keyboard.press("Delete");
+  await expect(word("One")).toHaveClass(/word-cut/);
+
+  // The read that the next cut starts is answered by the server and then held, so it reaches the
+  // page only after an Undo has taken that cut back.
+  let answered!: () => void;
+  const read = new Promise<void>((resolve) => (answered = resolve));
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  await page.route(`**${url}/transcripts`, async (route) => {
+    const response = await route.fetch();
+    const twoCut = z
+      .object({
+        transcripts: z.array(
+          z.object({
+            words: z.array(z.object({ id: z.string(), cut: z.boolean() })),
+          }),
+        ),
+      })
+      .parse(await response.json())
+      .transcripts[0]?.words.find(({ id }) => id === "two")?.cut;
+    if (twoCut && !held) {
+      held = true;
+      answered();
+      await released;
+    }
+    await route.fulfill({ response });
+  });
+  await word("two").click();
+  await page.keyboard.press("Delete");
+  await expect(word("two")).toHaveClass(/word-cut/);
+  await read;
+  // The Undo's file change asks the Script again while the late answer is still held.
+  let undone = false;
+  page.on("response", (response) => {
+    if (response.url().endsWith(`${url}/history/undo`)) undone = true;
+  });
+  const asked = page.waitForResponse(
+    (response) => undone && response.url().endsWith(`${url}/captions`),
+  );
+  await page.keyboard.press("Control+z");
+  await asked;
+  release();
+
+  await expect(word("two")).not.toHaveClass(/word-cut/);
+  await expect(word("One")).toHaveClass(/word-cut/);
 });
 
 for (const laterNote of [false, true])

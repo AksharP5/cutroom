@@ -1,6 +1,28 @@
-.export-body {
+/* The top edge holds still across settings, progress and results: the dialog grows down and its body scrolls. */
+.modal-export[open] {
+  --export-top: max(32px, calc((100dvh - 640px) / 2));
   display: flex;
   flex-direction: column;
+  max-height: calc(100dvh - var(--export-top) - 32px);
+  margin-top: var(--export-top);
+  overflow: hidden;
+}
+/* Fits a typical finished export, so Stop, Hide and Open share one row from start to finish. */
+.modal-export-job[open] {
+  min-height: min(476px, calc(100dvh - var(--export-top) - 32px));
+}
+.export-dialog {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.export-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
   gap: var(--space-4);
   padding: 16px 20px 0;
 }
@@ -398,6 +420,9 @@
   cursor: default;
   opacity: 0.4;
   transform: none;
+}
+.modal-actions .export-stop {
+  margin-right: auto;
 }
 .modal-actions .export-still {
   margin-right: auto;

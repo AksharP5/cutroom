@@ -27,12 +27,15 @@ import {
   elements,
   key,
   pageColour,
+  heldPlacements,
+  isKeyframeSheet,
   placedClip,
   regionFrames,
   scriptAnchor,
   seconds,
 } from "./directPlan.ts";
-import type { Stacking } from "./directPlan.ts";
+import type { SceneSteps, Stacking } from "./directPlan.ts";
+import { KEYFRAMES_ATTRIBUTE } from "../timeline/keyframes.ts";
 
 type Element = DefaultTreeAdapterTypes.Element;
 
@@ -108,6 +111,8 @@ export function planPreviewPipeline(
   fps: Fps,
   libraries: ReadonlySet<string> = new Set(),
   footageRefusals: ReadonlyMap<string, string> = new Map(),
+  /** The layout steps of each held video, by id, as read back against its keyframes. */
+  held: ReadonlyMap<string, SceneSteps> = new Map(),
 ): PipelinePlan {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
@@ -158,6 +163,7 @@ export function planPreviewPipeline(
 
   const styles: string[] = [];
   let transitionSheet = false;
+  let keyframeSheet = false;
   let regions = false;
   for (const element of elements(head)) {
     if (element.tagName === "meta" || element.tagName === "title") continue;
@@ -168,6 +174,11 @@ export function planPreviewPipeline(
         text(element).trim() === TRANSITION_RULES
       ) {
         transitionSheet = true;
+        continue;
+      }
+      // Cutroom's keyframe sheet, which only held layouts may use: the pipeline places them itself.
+      if (isKeyframeSheet(element, root, fps)) {
+        keyframeSheet = true;
         continue;
       }
       // Cutroom's region sheet, as the timeline writes it: the pipeline draws its zooms and
@@ -202,7 +213,12 @@ export function planPreviewPipeline(
       ? Math.round(frame)
       : null;
   };
-  const videos: { id: string; element: Element }[] = [];
+  const videos: {
+    id: string;
+    element: Element;
+    first: number | null;
+    last: number | null;
+  }[] = [];
   const others: Element[] = [];
   const order: string[] = [];
   const fractional: string[] = [];
@@ -239,20 +255,31 @@ export function planPreviewPipeline(
         reason: `${id ?? element.tagName} has no fixed start, duration and id`,
       };
     const video = element.tagName === "video";
+    if (
+      attribute(element, KEYFRAMES_ATTRIBUTE) !== undefined &&
+      !(video && held.has(id))
+    )
+      return { reason: `the motion on ${id} needs HyperFrames` };
     const betweenFrames = frameAt(start) === null || frameAt(duration) === null;
     // Native layers keep their authored timing. GPU footage uses whole frames.
     if (video && (betweenFrames || frameAt(start + duration) === null))
       hyperframes[id] = `${id} starts or ends between frames`;
     if (betweenFrames) fractional.push(id);
     order.push(id);
-    if (video) videos.push({ id, element });
+    if (video)
+      videos.push({
+        id,
+        element,
+        first: frameAt(start),
+        last: frameAt(start + duration),
+      });
     else others.push(element);
   }
 
   // A video the pipeline cannot draw exactly is HyperFrames', as a title is.
   const fits: Record<string, "fill" | "contain" | "cover"> =
     Object.create(null);
-  for (const { id, element } of videos) {
+  for (const { id, element, first, last } of videos) {
     if (Object.hasOwn(hyperframes, id)) continue;
     const refusal = footageRefusals.get(attribute(element, "src") ?? "");
     if (refusal) {
@@ -285,24 +312,42 @@ export function planPreviewPipeline(
       hyperframes[id] = `${id} has a transition the pipeline cannot draw`;
       continue;
     }
-    const placed = placedClip(
-      {
-        ...element,
-        attrs: element.attrs.filter(
-          (entry) =>
-            !TRANSITION_ATTRIBUTE.test(entry.name) &&
-            // The pipeline draws the cutout and the zoom itself.
-            entry.name !== BACKGROUND_ATTRIBUTE &&
-            !(regions && entry.name === REGION_ATTRIBUTE) &&
-            !(entry.name === "class" && entry.value.trim() === "clip"),
-        ),
-      },
-      // The pipeline draws whatever lies beneath, so coverage never matters here.
-      { width, height, beneath: "#000000" },
-      colorGroups,
-    );
-    if ("reason" in placed) {
-      hyperframes[id] = placed.reason;
+    const place = (shown: Element) =>
+      placedClip(
+        {
+          ...shown,
+          attrs: shown.attrs.filter(
+            (entry) =>
+              !TRANSITION_ATTRIBUTE.test(entry.name) &&
+              // The pipeline draws the cutout and the zoom itself.
+              entry.name !== BACKGROUND_ATTRIBUTE &&
+              !(regions && entry.name === REGION_ATTRIBUTE) &&
+              !(entry.name === "class" && entry.value.trim() === "clip"),
+          ),
+        },
+        // The pipeline draws whatever lies beneath, so coverage never matters here.
+        { width, height, beneath: "#000000" },
+        colorGroups,
+      );
+    // A held layout is drawable when every interval's placement is, as the export draws it.
+    const motion = attribute(element, KEYFRAMES_ATTRIBUTE);
+    const steps = held.get(id);
+    const parts =
+      motion === undefined || !steps
+        ? [{ element }]
+        : keyframeSheet &&
+          first !== null &&
+          last !== null &&
+          heldPlacements(element, motion, steps, first, last, fps, height);
+    if (!parts) {
+      hyperframes[id] = `${id} moves in a way the pipeline cannot draw`;
+      continue;
+    }
+    const refused = parts
+      .map((part) => place(part.element))
+      .find((placed) => "reason" in placed);
+    if (refused && "reason" in refused) {
+      hyperframes[id] = refused.reason;
       continue;
     }
     fits[id] =

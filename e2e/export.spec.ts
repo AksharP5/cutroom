@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { expect, test } from "./fixtures";
 import { shownFrames } from "./timeline-picks";
 import { createPositionProject } from "./position-helpers";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { z } from "zod";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -1036,6 +1036,98 @@ test("Cancel stops the real render and removes a named partial file", async ({
   expect((await request.get(`/api/render/${jobId}/download`)).status()).toBe(
     404,
   );
+});
+
+test("Export holds its place from settings to finished and reopens with its folder", async ({
+  page,
+  request,
+}) => {
+  const { project, errors } = await exportable(page, request);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const close = dialog.getByRole("button", { name: "Close dialog" });
+  const box = async (locator: Locator) => {
+    const bounds = await locator.boundingBox();
+    if (!bounds) throw new Error("The control has no bounds.");
+    return bounds;
+  };
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const exportButton = dialog.getByRole("button", { name: "Export MP4" });
+  await expect(exportButton).toBeEnabled();
+  await dialog.evaluate((element) =>
+    Promise.all(element.getAnimations().map((animation) => animation.finished)),
+  );
+  const location = dialog.getByLabel("Folder", { exact: true });
+  const folder = await location.inputValue();
+  const top = (await box(dialog)).y;
+  const closeAt = await box(close);
+  const started = await box(exportButton);
+  await exportButton.click();
+
+  const stop = dialog.getByRole("button", { name: "Stop", exact: true });
+  const hide = dialog.getByRole("button", { name: "Hide", exact: true });
+  await expect(hide).toBeVisible();
+  expect((await box(dialog)).y).toBe(top);
+  expect(await box(close)).toEqual(closeAt);
+  // The next click where Export MP4 was can't land on Stop.
+  const stopAt = await box(stop);
+  expect(
+    stopAt.x + stopAt.width < started.x ||
+      stopAt.x > started.x + started.width ||
+      stopAt.y + stopAt.height < started.y ||
+      stopAt.y > started.y + started.height,
+  ).toBe(true);
+
+  await expect(dialog).toContainText("Finished", { timeout: 45_000 });
+  expect((await box(dialog)).y).toBe(top);
+  expect(await box(close)).toEqual(closeAt);
+
+  await page.keyboard.press("Escape");
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/export-defaults?**", async (route) => {
+    await gate;
+    await route.fulfill({ response: await route.fetch() });
+  });
+  let renders = 0;
+  page.on("request", (sent) => {
+    if (sent.method() === "POST" && sent.url().endsWith("/render")) renders++;
+  });
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(location).toHaveValue(folder);
+  await expect(location).toBeDisabled();
+  await expect(exportButton).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(250);
+  expect(renders).toBe(0);
+  await expect(exportButton).toBeVisible();
+  release();
+  await expect(exportButton).toBeEnabled();
+  await expect(dialog.getByLabel("File name", { exact: true })).toHaveValue(
+    "Export proof 2",
+  );
+  let releaseTyped = () => {};
+  const typed = new Promise<void>((resolve) => {
+    releaseTyped = resolve;
+  });
+  await page.unroute("**/export-defaults?**");
+  await page.route("**/export-defaults?**", async (route) => {
+    await typed;
+    await route.fulfill({ response: await route.fetch() });
+  });
+  await location.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await expect(location).toHaveValue("");
+  await page.keyboard.insertText(project.path);
+  await expect(location).toHaveValue(project.path);
+  releaseTyped();
+  await expect(exportButton).toBeEnabled();
+  await expect(location).toHaveValue(project.path);
+  expect(errors).toEqual([]);
 });
 
 test("Export explains a range it can't render instead of blanking the editor", async ({

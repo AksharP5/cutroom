@@ -1,7 +1,309 @@
 import type { Clip, Timeline } from "./schema";
+import { TimelineError } from "./errors.ts";
 
 export const SCENES = ["camera", "screen", "side", "inset", "half"] as const;
 export type Scene = (typeof SCENES)[number];
+type Steps = NonNullable<Clip["sceneSteps"]>;
+
+function frozen({ enabled, x, y, scaleX, scaleY, crop }: Clip) {
+  return { enabled, x, y, scaleX, scaleY, crop };
+}
+
+function values(clip: Clip): Steps {
+  return clip.sceneSteps ?? [{ frame: 0, value: clip.scene ?? frozen(clip) }];
+}
+
+function valueAt(steps: Steps, local: number) {
+  return (steps.findLast((step) => step.frame <= local) ?? steps[0]!).value;
+}
+
+export function sceneAt(clip: Clip, frame: number) {
+  const value = clip.sceneSteps
+    ? valueAt(clip.sceneSteps, frame - clip.start)
+    : clip.scene;
+  return typeof value === "string" ? value : undefined;
+}
+
+/** The scene of each stretch of a clip, in timeline frames; stretches released to a frozen placement have none. */
+export function sceneSpans(clip: Clip) {
+  const steps = values(clip);
+  return steps.flatMap(({ frame, value }, i) => {
+    const from = clip.start + Math.max(0, frame);
+    const to =
+      clip.start +
+      Math.min(clip.duration, steps[i + 1]?.frame ?? clip.duration);
+    return to > from && typeof value === "string"
+      ? [{ from, to, scene: value }]
+      : [];
+  });
+}
+
+function compact(steps: Steps) {
+  return steps.filter(
+    ({ value }, i) =>
+      !i || JSON.stringify(value) !== JSON.stringify(steps[i - 1]!.value),
+  );
+}
+
+const neutral = { x: null, y: null, scaleX: null, scaleY: null, crop: null };
+const NO_CROP = { top: 0, right: 0, bottom: 0, left: 0 };
+
+function withValues(clip: Clip, values: Steps): Clip {
+  const { scene: _, sceneSteps: __, ...rest } = clip;
+  const sceneSteps = compact(values);
+  const first = sceneSteps[0]!.value;
+  if (sceneSteps.length === 1) {
+    if (typeof first === "string") return { ...rest, scene: first };
+    if (!clip.hasAudio || first.enabled === clip.enabled)
+      return { ...rest, ...first };
+  }
+  return {
+    ...rest,
+    ...neutral,
+    enabled: !clip.hasAudio || clip.enabled,
+    sceneSteps,
+  };
+}
+
+/**
+ * A clip no scene owns any more keeps the picture its layout gave it as ordinary motion the user
+ * can edit: the placement itself, or Hold keyframes on position, scale and crop when it changes
+ * inside the clip. A hidden angle is cropped away, as in a held layout, so its sound keeps playing.
+ */
+export function released(clip: Clip, frame: Size): Clip {
+  const steps = clip.sceneSteps;
+  if (!steps || steps.some(({ value }) => typeof value === "string"))
+    return clip;
+  const placements = compact([
+    { frame: 0, value: valueAt(steps, 0) },
+    ...steps.filter((s) => s.frame > 0 && s.frame < clip.duration),
+  ]).flatMap(({ frame, value }) =>
+    typeof value === "string" ? [] : [{ frame, value }],
+  );
+  const crop = (p: Placement) =>
+    p.enabled ? (p.crop ?? null) : { ...NO_CROP, top: frame.height };
+  const { sceneSteps: _, ...rest } = clip;
+  if (placements.length === 1) {
+    const only = placements[0]!.value;
+    return { ...rest, ...only, enabled: rest.enabled, crop: crop(only) };
+  }
+  const keys = <V>(value: (p: Placement) => V) =>
+    placements.map(({ frame, value: p }) => ({
+      frame,
+      value: value(p),
+      ease: "hold" as const,
+    }));
+  return {
+    ...rest,
+    keyframes: {
+      ...rest.keyframes,
+      position: keys((p) => ({ x: p.x ?? 0, y: p.y ?? 0 })),
+      scale: keys((p) => ({ x: p.scaleX ?? 1, y: p.scaleY ?? 1 })),
+      crop: keys((p) => crop(p) ?? NO_CROP),
+    },
+  };
+}
+
+/** A uniform scene stays the scalar attribute older builds read. */
+function held(steps: Steps): Pick<Clip, "scene" | "sceneSteps"> {
+  const kept = compact(steps);
+  const only = kept.length === 1 ? kept[0]!.value : undefined;
+  return typeof only === "string"
+    ? { scene: only, sceneSteps: undefined }
+    : { scene: undefined, sceneSteps: kept };
+}
+
+export function windowScenes(
+  clip: Clip,
+  offset: number,
+  end: number,
+  split: boolean,
+) {
+  if (!clip.sceneSteps) return {};
+  const steps = clip.sceneSteps;
+  if (split && offset > 0)
+    return held([
+      { frame: 0, value: valueAt(steps, offset) },
+      ...steps
+        .filter((s) => s.frame > offset)
+        .map((s) => ({ ...s, frame: s.frame - offset })),
+    ]);
+  const kept = steps
+    .filter((s) => !split || s.frame < end)
+    .map(({ frame, value }, i) => ({
+      frame: i ? frame - offset : Math.min(0, frame - offset),
+      value,
+    }));
+  return split ? held(kept) : { sceneSteps: kept };
+}
+
+/**
+ * Moves each step to the first frame that samples the source moment it starts on. A step no frame
+ * samples shares its frame with the next step, which then shows there.
+ */
+export function retimeScenes(
+  steps: Steps,
+  frameOf: (frame: number) => number,
+): Steps {
+  const moved = steps.map(({ frame, value }, i) => ({
+    frame: i ? frameOf(frame) : Math.min(0, frameOf(frame)),
+    value,
+  }));
+  return moved.filter(
+    ({ frame }, i) => i === moved.length - 1 || frame < moved[i + 1]!.frame,
+  );
+}
+
+export function joinScenes(left: Clip, right: Clip) {
+  if (!left.sceneSteps && !right.sceneSteps) return {};
+  const offset = right.start - left.start;
+  const joined = held([
+    ...values(left).filter((s) => s.frame < offset),
+    { frame: offset, value: valueAt(values(right), 0) },
+    ...values(right)
+      .filter((s) => s.frame > 0)
+      .map((s) => ({ ...s, frame: s.frame + offset })),
+  ]);
+  return joined.sceneSteps
+    ? { ...joined, ...neutral, enabled: !left.hasAudio || left.enabled }
+    : joined;
+}
+
+export function sceneRuns(
+  timeline: Pick<Timeline, "clips" | "sources">,
+  frame: Size,
+  sizes?: ReadonlyMap<string, Size>,
+) {
+  const partners = scenePartners(timeline);
+  return (clip: Clip) => {
+    const angle = angleOf(timeline, clip);
+    const size = angle && (angle.size ?? sizes?.get(angle.src));
+    const others = angle ? partners(clip, angle.role) : [];
+    const steps = values(clip);
+    const boundaries = new Set([
+      0,
+      ...steps.map((s) => s.frame),
+      ...others
+        .flatMap((c) => [
+          c.start - clip.start,
+          c.start + c.duration - clip.start,
+        ])
+        .filter((f) => f > 0 && f < clip.duration),
+    ]);
+    return [...boundaries]
+      .sort((a, b) => a - b)
+      .map((local) => {
+        const value = valueAt(steps, local);
+        if (typeof value !== "string")
+          return { frame: local, value, placement: value };
+        if (!angle || !size)
+          throw new TimelineError(
+            "unsupported",
+            "Measure the camera and screen before changing their layout.",
+          );
+        const at = clip.start + local;
+        const effective = others.some(
+          (c) => c.start <= at && at < c.start + c.duration,
+        )
+          ? value
+          : angle.role;
+        const placement = scenePlacement(
+          effective,
+          angle.role,
+          angle.head ?? DEFAULT_HEAD,
+          size,
+          frame,
+        );
+        return {
+          frame: local,
+          value,
+          placement: {
+            enabled: placement.enabled,
+            x: placement.x ?? null,
+            y: placement.y ?? null,
+            scaleX: placement.scaleX ?? null,
+            scaleY: placement.scaleY ?? null,
+            crop: placement.crop ?? null,
+          },
+        };
+      });
+  };
+}
+
+function asHeld(clip: Clip): Clip {
+  const { scene, ...rest } = clip;
+  return {
+    ...rest,
+    ...neutral,
+    enabled: !clip.hasAudio || clip.enabled,
+    sceneSteps: [{ frame: 0, value: scene! }],
+  };
+}
+
+/**
+ * A scalar scene that cannot be written as one placement: the other angle covers only part of
+ * the clip, or the clip's own sound would be switched with its picture.
+ */
+export function holdIfNeeded(
+  clip: Clip,
+  timeline: Pick<Timeline, "clips" | "sources">,
+  partners: ReturnType<typeof scenePartners>,
+): Clip {
+  const angle = angleOf(timeline, clip);
+  if (!clip.scene || !angle) return clip;
+  const others = partners(clip, angle.role);
+  const end = clip.start + clip.duration;
+  const partial =
+    others.length > 0 &&
+    !others.some((c) => c.start <= clip.start && c.start + c.duration >= end);
+  const shown = others.length ? clip.scene : angle.role;
+  return partial ||
+    (clip.hasAudio && (!clip.enabled || !SCENE_LAYOUT[shown][angle.role]))
+    ? asHeld(clip)
+    : clip;
+}
+
+export function paintScene(
+  clip: Clip,
+  from: number,
+  to: number,
+  scene: Scene | null,
+  runs: ReturnType<typeof sceneRuns> | undefined,
+): Clip {
+  if (!scene && !clip.scene && !clip.sceneSteps) return clip;
+  const start = Math.max(0, from - clip.start);
+  const end = Math.min(clip.duration, to - clip.start);
+  if (!clip.sceneSteps && !start && end === clip.duration) {
+    const { scene: _, ...rest } = clip;
+    return scene ? { ...rest, scene } : rest;
+  }
+  const steps = values(clip);
+  const changes: Steps = [];
+  if (scene) changes.push({ frame: start, value: scene });
+  else {
+    if (!runs)
+      throw new TimelineError(
+        "unsupported",
+        "A frame size is required to release a layout.",
+      );
+    const placed = runs(clip);
+    changes.push({
+      frame: start,
+      value: placed.findLast((s) => s.frame <= start)!.placement,
+    });
+    for (const run of placed)
+      if (run.frame > start && run.frame < end)
+        changes.push({ frame: run.frame, value: run.placement });
+  }
+  return withValues(clip, [
+    ...steps.filter((s) => s.frame < start),
+    ...changes,
+    ...(end < clip.duration || steps.some((s) => s.frame >= end)
+      ? [{ frame: end, value: valueAt(steps, end) }]
+      : []),
+    ...steps.filter((s) => s.frame > end),
+  ]);
+}
 export const SCENE_NAMES: Record<Scene, string> = {
   camera: "Camera",
   screen: "Screen",
@@ -241,23 +543,21 @@ export function scenePartners(timeline: Pick<Timeline, "clips" | "sources">) {
   };
 }
 
-/**
- * The angle and scene each synced piece shows: its own scene, or its angle full frame when
- * the other linked angle doesn't overlap. Undefined for a clip without a scene or a role.
- */
+/** Each stretch of a synced clip's scenes as it shows: the angle alone, full frame, where its partner is missing. */
 export function shownScenes(timeline: Pick<Timeline, "clips" | "sources">) {
   const groups = indexRoleGroups(timeline);
   return (clip: Clip) => {
     const angle = angleOf(timeline, clip);
-    if (!clip.scene || !angle) return undefined;
+    if (!angle) return [];
     const group = clip.link ? groups.get(clip.link) : undefined;
     const otherRole: Role = angle.role === "camera" ? "screen" : "camera";
-    const scene =
-      group &&
-      hasOverlap(group[otherRole], clip.start, clip.start + clip.duration)
-        ? clip.scene
-        : angle.role;
-    return { ...angle, scene };
+    return sceneSpans(clip).map(({ from, to, scene }) => ({
+      ...angle,
+      from,
+      to,
+      scene:
+        group && hasOverlap(group[otherRole], from, to) ? scene : angle.role,
+    }));
   };
 }
 
@@ -294,33 +594,69 @@ export function placeScenes(
   sizes?: ReadonlyMap<string, Size>,
 ): Timeline {
   const { sources, clips } = timeline;
-  if (!frame || !sources) return timeline;
+  if (!frame) return timeline;
   let hasScene = false;
   for (let i = 0; i < clips.length; i++) {
-    if (clips[i]!.scene) {
+    if (clips[i]!.scene || clips[i]!.sceneSteps) {
       hasScene = true;
       break;
     }
   }
   if (!hasScene) return timeline;
-  const groups = indexRoleGroups(timeline);
+  const partners = scenePartners(timeline);
   const placements = new Map<string, Placement>();
+  let runs: ReturnType<typeof sceneRuns> | undefined;
+  // A layout that shows an angle hidden with its own sound keeps that sound off by muting it.
+  const shown = (clip: Clip): Clip =>
+    clip.hasAudio &&
+    !clip.enabled &&
+    (runs ??= sceneRuns(timeline, frame, sizes))(clip).some(
+      ({ placement }) => placement.enabled,
+    )
+      ? { ...clip, enabled: true, audioMuted: true }
+      : clip;
   let nextClips: Clip[] | undefined;
+  const replace = (i: number, clip: Clip) => {
+    if (!nextClips) nextClips = clips.slice();
+    nextClips[i] = clip;
+  };
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i]!;
-    if (!clip.scene || clip.kind !== "video" || clip.src === null) continue;
-    const source = sources[clip.src];
+    // A layout held as one scene goes back to the scene itself once nothing needs it held.
+    const kept = clip.sceneSteps && compact(clip.sceneSteps);
+    const only =
+      kept?.length === 1 && typeof kept[0]!.value === "string"
+        ? kept[0]!.value
+        : undefined;
+    if (clip.sceneSteps && !only) {
+      const free = released(shown(clip), frame);
+      if (free !== clip) replace(i, free);
+      continue;
+    }
+    const sceneOf = only ?? clip.scene;
+    if (!sceneOf || clip.kind !== "video" || clip.src === null) continue;
+    const source = sources?.[clip.src];
     const role = source?.role;
     if (!role) continue;
     const size = source.size ?? sizes?.get(clip.src);
     if (!size) continue;
-    const group = clip.link ? groups.get(clip.link) : undefined;
-    const otherRole: Role = role === "camera" ? "screen" : "camera";
-    const scene =
-      group &&
-      hasOverlap(group[otherRole], clip.start, clip.start + clip.duration)
-        ? clip.scene
-        : role;
+    const others = partners(clip, role);
+    const scene = others.length ? sceneOf : role;
+    const end = clip.start + clip.duration;
+    // Where the other angle covers only part of the clip, the angle shown alone fills the frame
+    // there, and a scene never turns sound off: both are drawn by a held layout.
+    if (
+      (others.length &&
+        !others.some(
+          (c) => c.start <= clip.start && c.start + c.duration >= end,
+        )) ||
+      (clip.hasAudio && clip.enabled && !SCENE_LAYOUT[scene][role])
+    ) {
+      if (!only) replace(i, asHeld(clip));
+      continue;
+    }
+    const { sceneSteps: _, ...rest } = clip;
+    const scalar = only ? { ...rest, scene: only } : clip;
     const cacheKey = `${scene}\0${clip.src}`;
     let placed = placements.get(cacheKey);
     if (!placed) {
@@ -333,9 +669,14 @@ export function placeScenes(
       );
       placements.set(cacheKey, placed);
     }
-    if (samePlacement(clip, placed)) continue;
-    if (!nextClips) nextClips = clips.slice();
-    nextClips[i] = { ...clip, ...placed };
+    if (!only && samePlacement(clip, placed)) continue;
+    replace(i, {
+      ...scalar,
+      ...placed,
+      ...(clip.hasAudio &&
+        !clip.enabled &&
+        placed.enabled && { audioMuted: true as const }),
+    });
   }
   return nextClips ? { ...timeline, clips: nextClips } : timeline;
 }

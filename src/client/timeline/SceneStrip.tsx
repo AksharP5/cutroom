@@ -1,12 +1,13 @@
-import { memo } from "react";
-import { clipEnd } from "../../shared/timeline/apply";
-import { angleOf, SCENE_NAMES } from "../../shared/timeline/scene";
+import { memo, useSyncExternalStore } from "react";
+import { formatTimecode } from "../../shared/timeline/timecode";
+import { angleOf, SCENE_NAMES, sceneSpans } from "../../shared/timeline/scene";
 import type { Scene } from "../../shared/timeline/scene";
 import type { Timeline } from "../../shared/timeline/schema";
 import { spanBox } from "./math";
 import type { FrameRange } from "./math";
 import { marqueeSelection } from "./selection";
 import type { Selection } from "./selection";
+import type { TimelineClock } from "./Timeline";
 import "./scene.css";
 
 export const SCENE_HEIGHT = 20;
@@ -15,21 +16,23 @@ type Piece = { track: number; scene: Scene };
 type Run = FrameRange & Piece;
 
 export function sceneRuns(timeline: Timeline) {
-  if (!timeline.clips.some((clip) => clip.scene)) return [];
   const cameras = new Set<Piece>();
   const screens = new Set<Piece>();
   const edges = timeline.clips.flatMap((clip) => {
-    if (!clip.scene) return [];
-    const active =
-      angleOf(timeline, clip)?.role === "camera" ? cameras : screens;
-    const piece = { track: clip.track, scene: clip.scene };
-    return [
-      { frame: clip.start, active, piece, start: true },
-      { frame: clipEnd(clip), active, piece, start: false },
-    ];
+    const role = angleOf(timeline, clip)?.role;
+    if (!role) return [];
+    const active = role === "camera" ? cameras : screens;
+    return sceneSpans(clip).flatMap(({ from, to, scene }) => {
+      const piece = { track: clip.track, scene };
+      return [
+        { frame: from, active, piece, start: true },
+        { frame: to, active, piece, start: false },
+      ];
+    });
   });
   const runs: Run[] = [];
-  edges.sort((a, b) => a.frame - b.frame);
+  // At a shared frame one piece ends before the next starts.
+  edges.sort((a, b) => a.frame - b.frame || +a.start - +b.start);
   for (const [i, { frame: from, active, piece, start }] of edges.entries()) {
     if (start) active.add(piece);
     else active.delete(piece);
@@ -49,34 +52,64 @@ export function sceneRuns(timeline: Timeline) {
   return runs;
 }
 
+/**
+ * The scene of each stretch of the take. A click selects that stretch, which the scene keys and
+ * the inspector's Scene then set, with the clips under it.
+ */
 export const SceneStrip = memo(function SceneStrip({
   timeline,
   runs,
   linked,
+  clock,
+  selected,
   onSelect,
 }: {
   timeline: Timeline;
   runs: Run[];
   linked: boolean;
+  clock: TimelineClock;
+  selected: FrameRange | undefined;
   onSelect(selection: Selection): void;
 }) {
+  const current = useSyncExternalStore(clock.subscribe, () => {
+    const frame = clock.frame();
+    return runs.findIndex((run) => run.from <= frame && frame < run.to);
+  });
   return (
     <div className="tl-scenes">
       <div className="tl-time">
-        {runs.map((run) => (
+        {runs.map((run, index) => (
           <button
             key={`${run.track}:${run.from}`}
-            aria-label={SCENE_NAMES[run.scene]}
+            aria-label={`${SCENE_NAMES[run.scene]}, ${formatTimecode(run.from, timeline.fps)} to ${formatTimecode(run.to, timeline.fps)}`}
+            aria-pressed={
+              !!selected && selected.from <= run.from && run.to <= selected.to
+            }
+            data-current={index === current || undefined}
             style={spanBox(run.from, run.to - run.from)}
             onClick={() =>
-              onSelect(
-                marqueeSelection(timeline, [run.track], run, undefined, linked),
-              )
+              onSelect({
+                ...marqueeSelection(
+                  timeline,
+                  [run.track],
+                  run,
+                  undefined,
+                  linked,
+                ),
+                scene: { from: run.from, to: run.to },
+              })
             }
           >
             <span>{SCENE_NAMES[run.scene]}</span>
           </button>
         ))}
+        {selected && (
+          <i
+            className="tl-scene-selected"
+            style={spanBox(selected.from, selected.to - selected.from)}
+            aria-hidden
+          />
+        )}
       </div>
     </div>
   );

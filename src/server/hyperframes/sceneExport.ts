@@ -14,7 +14,7 @@ export function sceneExport(
   mediaSizes: MediaFacts["sizes"],
 ) {
   const { timeline } = parsed;
-  if (!timeline.clips.some((clip) => clip.scene))
+  if (!timeline.clips.some((clip) => clip.scene || clip.sceneSteps))
     throw new HttpError(
       400,
       "Set a scene on this timeline before overriding it.",
@@ -41,7 +41,11 @@ export function sceneExport(
     const sounding = new Map(
       timeline.clips
         .filter(
-          (clip) => clip.enabled && clip.hasAudio && angleOf(timeline, clip),
+          (clip) =>
+            clip.enabled &&
+            clip.hasAudio &&
+            !clip.audioMuted &&
+            angleOf(timeline, clip),
         )
         .map((clip) => [clip.id, clip]),
     );

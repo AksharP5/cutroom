@@ -27,6 +27,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Play reverse at 4x                           | `Shift+J`                                                                                                      | `controlFastReverse`                                   |
 | Stop                                         | `K`                                                                                                            | `controlStop`                                          |
 | Play around the selection or playhead        | `/`                                                                                                            | `controlPlayAroundToPlayAroundCurrentSelection`        |
+| Play around the clip under the playhead      | `Shift+/`                                                                                                      | `controlPlayAroundToPlayAroundCurrentClip`             |
 | Previous frame                               | `Left`                                                                                                         | `controlStepReverse`                                   |
 | Next frame                                   | `Right`                                                                                                        | `controlStepForward`                                   |
 | Back one second                              | `Shift+Left`                                                                                                   | `controlLargeStepReverse`                              |
@@ -45,6 +46,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Timeline end                                 | `End`                                                                                                          | `controlTimelineEnd`                                   |
 | First frame                                  | `;`                                                                                                            | `controlFirstFrame`                                    |
 | Last frame                                   | `'`                                                                                                            | `controlLastFrame`                                     |
+| Go to a time                                 | `=`                                                                                                            | `controlGotoTimecode`                                  |
 | Mark in                                      | `I`                                                                                                            | `markIn`                                               |
 | Mark out                                     | `O`                                                                                                            | `markOut`                                              |
 | Clear in                                     | `Alt+I`                                                                                                        | `markResetIn`                                          |
@@ -85,7 +87,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Focus the inspector                          | `Ctrl+9`                                                                                                       | `viewActiveWindowSelectionInspector`                   |
 | Show or hide the mixer                       | `Shift+7`                                                                                                      | `workspacePrimaryWorkspaceAudio`                       |
 | Show or hide code                            | `Ctrl+Alt+C`                                                                                                   | `cutroomToggleCode`                                    |
-| Open the selected composition clip           | `Enter`                                                                                                        | `cutroomOpenComposition`                               |
+| Open the selected composition or captions    | `Enter`                                                                                                        | `cutroomOpenComposition`                               |
 | Show the source or the timeline              | `Alt+Q`                                                                                                        | `viewToggleSourceTimeline`                             |
 | Fullscreen viewer                            | `P`, `Ctrl+F`                                                                                                  | `workspaceViewerModeCinemaViewer`                      |
 | Fit the timeline, or return to the last zoom | `Shift+Z`                                                                                                      | `viewZoomSubZoomToFit`                                 |
@@ -160,7 +162,11 @@ Shift+S turns audio scrubbing on or off. It is on by default. While it is on, dr
 
 Space on the last frame plays from the start, or from In with Loop on.
 
+`=` opens the clock for a time: type its digits, which fill from the right, then Enter to go there or Esc to stay.
+
 `/` plays from two seconds before the selected clips, gap or cut to two seconds after them, or two seconds either side of the playhead when nothing is selected, then puts the playhead back. Press `/` again to restart the pass. With Loop on it repeats. Any other playback key or seek ends it.
+
+Shift+`/` does the same around the clip Q and W would act on, with its linked partners, whatever is selected. With no clip under the playhead it says so. In the source viewer it plays the whole source.
 
 Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom.
 
@@ -178,7 +184,7 @@ Timeline editing keys such as Q, W, E, X, Shift+X, M and the paste keys act on t
 
 ## Selecting
 
-Ctrl+A selects every clip on unlocked tracks, including tracks with auto-select off and clips that are off. Shift+A and Esc clear the selection. Inside a sub-composition, Esc with nothing selected returns to the composition above, and Enter opens the selected composition clip.
+Ctrl+A selects every clip on unlocked tracks, including tracks with auto-select off and clips that are off. Shift+A and Esc clear the selection. Inside a sub-composition, Esc with nothing selected returns to the composition above, and Enter opens the selected composition clip. On generated captions, Enter opens Script on their footage instead, as double-click does ([Captions](editing.md#captions)).
 
 Shift+V selects the clip Q and W would act on, with its linked partners, and every other clip under the playhead that fits within it, such as a title over the shot. A clip that runs past it, such as a music bed, stays out.
 
@@ -224,7 +230,7 @@ Alt+Shift+T adds a five-second lower-left title at the playhead on the first unl
 
 Ctrl+C copies the selected clips with their linked partners, and Ctrl+X copies and lifts them. Ctrl+V pastes at the playhead, overwriting only the copied spans, with picture and standalone sound on their original tracks. Ctrl+Shift+V inserts instead, opening the whole copied span, gaps included, and rippling the destination tracks and unlocked tracks with sync lock on. Both select what they pasted. The clipboard belongs to the project and lasts while the server runs, and the timeline you paste into must have the same frame rate.
 
-Alt+V pastes the copied clip's transform, keyframes, grade, region, gain, audio effects and constant speed onto the selected clips. A different speed resizes the clips and ripples what follows on unlocked tracks with sync lock on. If either clip has a speed ramp, the speed is skipped and a notice says so.
+Alt+V pastes the copied clip's transform, keyframes, grade, region, gain, audio effects and constant speed onto the selected clips. A different speed resizes the clips and ripples what follows on unlocked tracks with sync lock on. If either clip has a speed ramp, or the destination is linked to a composition, the speed is skipped and a notice says so.
 
 ## Transitions and fades
 

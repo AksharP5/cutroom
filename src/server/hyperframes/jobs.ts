@@ -44,6 +44,7 @@ import { measureLoudness } from "../timeline/audio";
 import { startMixWorker } from "../timeline/loudness";
 import type { MixInput } from "../timeline/loudnessWorker";
 import type { LoudnessStem } from "../../shared/timeline/loudness";
+import type { Clip } from "../../shared/timeline/schema";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { createJobMachine } from "../../shared/jobs";
@@ -89,6 +90,8 @@ export type ExportRequest = Omit<
   checkRange?: NonNullable<ExportOptions["range"]>;
   /** The export plays at a rate other than the composition's. */
   retimed?: boolean;
+  /** The layout steps of each held video in the rendered source, read back against its keyframes. */
+  heldLayouts?: ReadonlyMap<string, NonNullable<Clip["sceneSteps"]>>;
 };
 type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   projectId: string;
@@ -345,6 +348,7 @@ async function directPlan(
     output?.range ?? null,
     libraries,
     await sceneRefusals(html, options.project.dir, sources),
+    output?.heldLayouts,
   );
   const plan =
     "reason" in planned
