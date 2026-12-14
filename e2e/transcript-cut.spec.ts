@@ -506,6 +506,19 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
     .getByRole("button", { name: "go", exact: true })
     .click({ modifiers: ["Shift"] });
   await expect(tighten(1)).toBeEnabled();
+  // Stepping the length past the selection's one pause keeps the field, to step back down.
+  await length.fill("0.9");
+  await length.press("Enter");
+  await length.press("Shift+ArrowUp");
+  await expect(length).toBeFocused();
+  await expect(length).toHaveValue("1 s");
+  await expect(tighten(0)).toBeDisabled();
+  await length.press("Shift+ArrowDown");
+  await expect(tighten(1)).toBeEnabled();
+  await length.press("Enter");
+  // A selection without a pause keeps the bar to its actions.
+  await panel.getByRole("button", { name: "we", exact: true }).click();
+  await expect(length).toBeHidden();
   await panel.getByRole("button", { name: "Clear", exact: true }).click();
 
   await length.fill("0.9");

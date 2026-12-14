@@ -171,17 +171,23 @@ function TightenPauses({
       ),
     [words],
   );
-  const count = placed.filter((word, index) => {
+  const gaps = placed.flatMap((word, index) => {
     const next = placed[index + 1];
-    return (
-      next &&
-      (!selectedIds ||
-        (selectedIds.has(word.id) && selectedIds.has(next.id))) &&
-      tightenFrames(next.start - word.end, leave, rate) > 0
-    );
-  }).length;
+    return next &&
+      (!selectedIds || (selectedIds.has(word.id) && selectedIds.has(next.id)))
+      ? [next.start - word.end]
+      : [];
+  });
+  const count = gaps.filter(
+    (gap) => tightenFrames(gap, leave, rate) > 0,
+  ).length;
   const round = (value: number) => Math.round(value * 100) / 100;
-  if (selectedIds && !count) return null;
+  // A selection with no pause that any length could tighten leaves the bar to its actions.
+  if (
+    selectedIds &&
+    !gaps.some((gap) => tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0)
+  )
+    return null;
   return (
     <div className="script-tighten">
       <ValueCell
@@ -420,6 +426,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       )
       .sort((a, b) => a.start - b.start);
     let marked: Element | null = null;
+    let markedId: string | undefined;
     const mark = () => {
       const { frame, fps } = transport.use.getState();
       const time = frameTime(frame, fps);
@@ -430,14 +437,18 @@ export const ScriptPanel = memo(function ScriptPanel({
         if (placed[middle]!.start <= time) low = middle + 1;
         else high = middle;
       }
-      const word = placed[low - 1];
-      const current =
-        word &&
-        time < word.end &&
+      const found = placed[low - 1];
+      const word =
+        found &&
+        time < found.end &&
         useTimeline.getState().composition === active.sourceFile
-          ? list.querySelector(`[data-word-id="${CSS.escape(word.id)}"]`)
-          : null;
-      if (current === marked) return;
+          ? found
+          : undefined;
+      if (word?.id === markedId && (!marked || marked.isConnected)) return;
+      markedId = word?.id;
+      const current = word
+        ? list.querySelector(`[data-word-id="${CSS.escape(word.id)}"]`)
+        : null;
       marked?.removeAttribute("data-current");
       current?.setAttribute("data-current", "");
       marked = current;
