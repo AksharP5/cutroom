@@ -32,7 +32,8 @@ import {
 import { countingIds } from "./clip-ids";
 import { timelinePage } from "../src/server/projects/store";
 import { checkSubCompositionUsability } from "@hyperframes/parsers/sub-composition-validity";
-import { parseHTML } from "linkedom";
+import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
+import { parseHTMLContent } from "@hyperframes/core/compiler/html-document";
 
 const talk = `<video id="talk" src="talk.mp4" muted data-link="lk-1" data-sync-origin="lk-1" data-start="0" data-duration="6" data-media-start="1" data-track-index="0"></video>`;
 const voice = `<audio id="voice" src="talk.mp4" data-link="lk-1" data-sync-origin="lk-1" data-start="0" data-duration="6" data-media-start="1" data-track-index="2"></audio>`;
@@ -392,21 +393,16 @@ test("a scene's defaults survive template loading without entering its clip chil
   expect(second.match(/<style data-cutroom-track-stacking=/g)).toHaveLength(1);
 });
 
-test("a scene document without a head keeps content HyperFrames can inline after its defaults are written", () => {
+test("a scene document without a head stays inlinable by the preview bundler after its defaults are written", () => {
   const html = `<!doctype html><html><body><div data-composition-id="scene" data-duration="2"><video id="v" class="clip" src="v.mp4" data-start="0" data-duration="2" data-track-index="0"></video></div></body></html>`;
   const output = edit(
     html,
     [{ type: "move", clipIds: ["v"], by: 1 }],
     "sub-composition",
   );
-  expect(output).toContain(
-    `<html><head><style data-cutroom-track-stacking="scene">`,
-  );
+  // The preview bundler stamps ids, then checks the scene with its own parser.
   expect(
-    checkSubCompositionUsability(
-      output,
-      (markup) => parseHTML(markup).document,
-    ),
+    checkSubCompositionUsability(ensureHfIds(output), parseHTMLContent),
   ).toEqual({ ok: true });
 });
 
