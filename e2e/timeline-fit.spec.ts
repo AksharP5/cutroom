@@ -248,6 +248,60 @@ test(
       await page.keyboard.press("Escape");
     }
 
+    // Once a zoom out of Fit settles, clips are boxes with fractional edges. A right-click
+    // still acts on the clip drawn in the pixel column under the pointer.
+    const lanes = timeline.locator(".tl-lanes");
+    await lanes.evaluate(
+      (node, at) =>
+        node.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: -20,
+            ctrlKey: true,
+            clientX: at.x,
+            clientY: at.y,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      { x: first.x + 7, y: first.y },
+    );
+    await expect(clip("talk-145")).toHaveCount(1);
+    await expect(lanes.locator(".tl-scaled")).toHaveAttribute("style", "");
+    const zoomed = await point("talk-145");
+    const from = Math.round(zoomed.left);
+    const strip = await page.screenshot({
+      clip: { x: from, y: Math.round(zoomed.top), width: 24, height: 1 },
+    });
+    const dark = await page.evaluate(async (png) => {
+      const picture = new Image();
+      picture.src = `data:image/png;base64,${png}`;
+      await picture.decode();
+      const canvas = new OffscreenCanvas(picture.width, picture.height);
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(picture, 0, 0);
+      const pixels = ctx.getImageData(0, 0, picture.width, 1).data;
+      return Array.from(
+        { length: picture.width },
+        (_, x) => Math.max(...pixels.slice(x * 4, x * 4 + 3)) < 100,
+      );
+    }, strip.toString("base64"));
+    const drawn: [number, string][] = [];
+    owner = 145;
+    for (let x = 0; owner < 150 && x < dark.length; x++) {
+      drawn.push([from + x, `talk-${owner}`]);
+      if (dark[x]) owner++;
+    }
+    expect(owner).toBe(150);
+    for (const [x, id] of drawn) {
+      await page.mouse.click(x, zoomed.y, { button: "right" });
+      await expect(menu).toBeVisible();
+      await expect(outline(id)).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+    }
+    await page.getByRole("slider", { name: "Zoom", exact: true }).dblclick();
+    await waitForTimelineBodies(page);
+
     // A real gap in the upper lane keeps the menu on the empty timeline.
     const destination = await point("title-0");
     await page.mouse.click(destination.end + 12, destination.y, {
@@ -273,7 +327,6 @@ test(
 
     // A large ripple lands canvas-owned followers in one frame, so the next press picks a
     // follower where the edit put it.
-    const lanes = timeline.locator(".tl-lanes");
     await pick("talk-4");
     const rangeEnd = await point("talk-12");
     await page.keyboard.down("Shift");
