@@ -47,6 +47,13 @@
   font-display: block;
 }
 
+/* Registered, so the left column's default reads back as a length in px wherever it is set. */
+@property --width-left {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 320px;
+}
+
 :root {
   color-scheme: dark;
 
@@ -341,7 +348,8 @@
   --breakpoint-drawer: 1304px;
   --breakpoint-rail: 1024px;
   --breakpoint-short: 960px;
-  --width-left: 320px;
+  --width-left-base: 320px; /* Media above's column, and the most the project's cell takes, so its buttons keep their place */
+  --width-left: var(--width-left-base);
   --width-left-min: 300px;
   --width-left-max: 560px;
   --work-panel-min: 280px; /* the Agent panel's tabs, a few transcript lines and its composer */

@@ -557,7 +557,7 @@ option {
   grid-template:
     "media editor" auto
     "work editor" minmax(0, 1fr)
-    / var(--width-left) minmax(0, 1fr);
+    / var(--left-width, var(--width-left)) minmax(0, 1fr);
 }
 /* The handle spans both panes without taking width from the grid. */
 .workspace-divider {
@@ -3431,7 +3431,10 @@ button.chat-steps[data-finished]:hover {
 }
 @media (--rail) {
   .workspace {
-    grid-template-columns: var(--width-left-min) minmax(0, 1fr);
+    grid-template-columns: var(--left-width, var(--width-left-min)) minmax(
+        0,
+        1fr
+      );
   }
 }
 /* The inspector is a drawer here, so the editor's bar keeps its whole width and centres play in

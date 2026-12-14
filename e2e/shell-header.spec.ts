@@ -2,7 +2,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 import { menuRow, readRow } from "./menus";
 
-test("a notice stays readable beside the open code panel and covers no header control", async ({
+test("a notice stays readable beside the open code panel and covers no control or the picture", async ({
   page,
   request,
 }) => {
@@ -19,7 +19,7 @@ test("a notice stays readable beside the open code panel and covers no header co
   expect(await readRow(page, "Project", "Code")).toMatchObject({
     checked: true,
   });
-  // Insert with nothing loaded says why in the header.
+  // Insert with nothing loaded says why in a notice.
   await page.keyboard.press("F9");
   const notice = page.locator(".shell-notice .toast");
   await expect(notice).toContainText("Open a file from Media to place it.");
@@ -27,26 +27,33 @@ test("a notice stays readable beside the open code panel and covers no header co
   const layout = await notice.evaluate((toast) => {
     const box = toast.getBoundingClientRect();
     const text = toast.querySelector("span")!;
+    const meets = (other: DOMRect) =>
+      other.width > 0 &&
+      other.left < box.right &&
+      other.right > box.left &&
+      other.top < box.bottom &&
+      other.bottom > box.top;
     const covered = [
       ...document.querySelectorAll<HTMLElement>(
-        ".shell-head button, .shell-head [role=combobox]",
+        ".shell-head button, .shell-head-left button, .shell-bar button, .shell-bar [role=combobox]",
       ),
     ]
       .filter((control) => !toast.contains(control))
-      .filter((control) => {
-        const other = control.getBoundingClientRect();
-        return (
-          other.width > 0 && other.left < box.right && other.right > box.left
-        );
-      })
+      .filter((control) => meets(control.getBoundingClientRect()))
       .map(
         (control) => control.getAttribute("aria-label") ?? control.textContent,
       );
-    return { text: text.getBoundingClientRect().width, covered };
+    const picture = document.querySelector(".edit-picture")!;
+    return {
+      text: text.getBoundingClientRect().width,
+      covered,
+      onPicture: meets(picture.getBoundingClientRect()),
+    };
   });
   // Room for words, not a sliver with an ellipsis.
   expect(layout.text).toBeGreaterThan(120);
   expect(layout.covered).toEqual([]);
+  expect(layout.onPicture).toBe(false);
 });
 
 test("leaving fullscreen from the viewer's bar returns focus to the Fullscreen button", async ({
@@ -161,5 +168,67 @@ test("on a narrow stage the bar keeps Play centred and alone, and nothing in it 
     expect(layout.overlaps, `${width}px`).toEqual([]);
     expect(layout.cut, `${width}px`).toEqual([]);
     expect(layout.offCentre, `${width}px`).toBeLessThanOrEqual(1);
+  }
+});
+
+test("a code panel dragged as wide as it goes leaves every bar control whole, and folded ones in More", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Wide code" },
+      })
+    ).json(),
+  );
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
+  await (await menuRow(page, "Project", "Code")).click();
+  const split = page.getByRole("separator", { name: "Resize code" });
+  const grip = (await split.boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(1360, grip.y + grip.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const bar = page.getByRole("toolbar", { name: "Transport", exact: true });
+  const layout = await bar.evaluate((toolbar) => {
+    const whole = toolbar.getBoundingClientRect();
+    const boxes = [...toolbar.querySelectorAll("button")]
+      .map((button) => ({
+        name: button.getAttribute("aria-label") ?? button.textContent ?? "",
+        box: button.getBoundingClientRect(),
+      }))
+      .filter(({ box }) => box.width > 0);
+    return {
+      overlaps: boxes.flatMap((a, index) =>
+        boxes
+          .slice(index + 1)
+          .filter(({ box }) => a.box.left < box.right && box.left < a.box.right)
+          .map((b) => `${a.name} over ${b.name}`),
+      ),
+      outside: boxes
+        .filter(({ box }) => box.left < whole.left || box.right > whole.right)
+        .map(({ name }) => name),
+      shown: boxes.map(({ name }) => name),
+    };
+  });
+  expect(layout.overlaps).toEqual([]);
+  expect(layout.outside).toEqual([]);
+  // What the bar has no room for is a row in More, and choosing it works as the button does.
+  expect(layout.shown).not.toContain("Snapping");
+  const snapping = await menuRow(page, "More", "Snapping");
+  await expect(snapping).toBeVisible();
+  await snapping.click();
+  expect(await readRow(page, "More", "Snapping")).toMatchObject({
+    checked: false,
+  });
+  await page.keyboard.press("Escape");
+  if (!layout.shown.some((name) => name.startsWith("Blade"))) {
+    await (await menuRow(page, "More", "Blade")).click();
+    expect(await readRow(page, "More", "Blade")).toMatchObject({
+      checked: true,
+    });
   }
 });

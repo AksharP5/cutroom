@@ -1,12 +1,28 @@
-import { test as base } from "@playwright/test";
+import { test as base, type BrowserContext } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { addStarterClips } from "../tests/starter-clips";
 
+/** Seeds the left column's layout for a context made outside the fixture, unless one was chosen. */
+export const seedLeftLayout = (
+  context: BrowserContext,
+  layout: "focus" | "split",
+) =>
+  context.addInitScript((layout) => {
+    // Previews run in sandboxed frames, which have no storage.
+    if (window !== window.top) return;
+    if (localStorage.getItem("cutroom.leftLayout") === null)
+      localStorage.setItem("cutroom.leftLayout", layout);
+  }, layout);
+
 /** API test setup is a native client; browser Origin headers remain browser-owned. */
-export const test = base.extend({
+export const test = base.extend<{ leftLayout: "focus" | "split" | null }>({
+  // Specs written before the full-height left panel find Media above Agent, as they did then.
+  // A spec of the default left column sets this to null.
+  leftLayout: ["split", { option: true }],
   // CI installs no agent, and an unavailable agent turns the composer off. Specs that need
   // another answer route it on the page, which wins over this context route.
-  context: async ({ context }, use) => {
+  context: async ({ context, leftLayout }, use) => {
+    if (leftLayout) await seedLeftLayout(context, leftLayout);
     await context.route("**/api/cutroom/agents/capabilities?**", (route) =>
       route.fulfill({
         json: {
