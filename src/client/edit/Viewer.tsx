@@ -479,8 +479,9 @@ export function Viewer({
       )
         return resolve();
       const stops = [
-        attached.onStill((still) => {
-          if (still.revision === revision || attached.awaitsDocument) done();
+        attached.onChange(() => {
+          if (attached.still?.revision === revision || attached.awaitsDocument)
+            done();
         }),
         usePipeline.subscribe(({ active }) => {
           if (!active) done();
