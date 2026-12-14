@@ -56,8 +56,8 @@ export function createViewport(
   /** A ripple preserves the zoom last established by Fit even when the current fit changes. */
   let fittedScale = 0;
   /**
-   * Keep drawing dense clips on the canvas for two frames after leaving Fit or a wheel zoom
-   * step. Mounting their boxes on each step took about 56 ms at 1,000 clips.
+   * Keep drawing dense clips on the canvas for two frames after leaving Fit or a wheel step
+   * out. Mounting their boxes on each step took about 56 ms at 1,000 clips.
    */
   let leftFit = 0;
   let handoff = 0;
@@ -171,7 +171,9 @@ export function createViewport(
     const frame = (exact + anchor) / ppf;
     const left = next === fit ? 0 : scrollForAnchor(frame, anchor, next);
     const leaving =
-      fittedScale || leftFit || (source === "wheel" && !gesturing ? fit : 0);
+      fittedScale ||
+      leftFit ||
+      (source === "wheel" && !gesturing && next < ppf ? fit : 0);
     const keyed = source === "key";
     const stretch = source === "wheel" && !gesturing ? stretchFrom() : null;
     const scale = stretch && next / stretch.ppf;
