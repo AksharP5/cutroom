@@ -117,20 +117,20 @@ for (const scenario of [
         ? route.abort()
         : route.fulfill({ response });
     });
-    // Ahead of the preview's own listener, a document can be made to answer clock reads late.
+    // Ahead of the editor's own listener, everything one preview posts can be made to arrive late.
     await page.addInitScript(() => {
       const delayed = new WeakSet<Event>();
       window.addEventListener("message", (event) => {
-        const { inspectDelay } = window as { inspectDelay?: number };
-        const { data, origin, source } = event;
-        if (!inspectDelay || delayed.has(event) || data?.action !== "inspect")
+        const { lateFrom } = window as { lateFrom?: Window };
+        if (!lateFrom || event.source !== lateFrom || delayed.has(event))
           return;
         event.stopImmediatePropagation();
+        const { data, origin, source } = event;
         setTimeout(() => {
           const late = new MessageEvent("message", { data, origin, source });
           delayed.add(late);
           window.dispatchEvent(late);
-        }, inspectDelay);
+        }, 300);
       });
     });
     await page.goto(`/#project/${project.id}`);
@@ -175,13 +175,13 @@ for (const scenario of [
         .catch(() => {});
     });
     await session.send("Page.startScreencast", { format: "png" });
-    // The playing document is busy: it answers the editor's clock reads 300 ms late.
+    // The playing preview is busy: everything it posts reaches the editor 300 ms late.
     if (scenario === "busy")
-      await (await page.locator("iframe[data-live]").elementHandle())!
-        .contentFrame()
-        .then((frame) =>
-          frame!.evaluate(() => Object.assign(window, { inspectDelay: 300 })),
-        );
+      await page.evaluate(() => {
+        const playing = document.querySelector("iframe[data-live]");
+        if (playing instanceof HTMLIFrameElement)
+          Object.assign(window, { lateFrom: playing.contentWindow });
+      });
     switched = true;
     await page.keyboard.press("2");
     await asked.promise;
@@ -289,14 +289,22 @@ for (const scenario of [
       expect(
         rows.filter(({ at, angle }) => angle === "screen" && at > undone),
       ).toEqual([]);
-    // Its first picture is Screen at the playhead, neither the camera nor a stale frame. The
-    // replacement may start up to a quarter second ahead of the clock it takes over.
+    // Its first picture is Screen at the playhead, not a stale frame, and the camera never
+    // returns inside Screen's clip. The replacement's own picture can reach the screen a
+    // composited frame after the switch. It may start up to a quarter second ahead.
     if (scenario === "busy") {
-      const first = rows.find(({ at }) => at >= takeover.at)!;
+      const first = rows.find(
+        ({ at, angle }) => at >= takeover.at && angle === "screen",
+      )!;
       const moved = Math.ceil(((first.at - takeover.at) * 30) / 1000);
-      expect(first.angle).toBe("screen");
       expect(first.frame - 180).toBeGreaterThanOrEqual(takeover.frame - 1);
       expect(first.frame - 180).toBeLessThanOrEqual(takeover.frame + moved + 8);
+      expect(
+        rows.filter(
+          ({ at, angle, frame }) =>
+            at > first.at && angle === "cam" && frame - 60 < 270,
+        ),
+      ).toEqual([]);
     }
     const [h, m, s, f] = clock.split(":").map(Number);
     const seconds = (h! * 60 + m!) * 60 + s!;
