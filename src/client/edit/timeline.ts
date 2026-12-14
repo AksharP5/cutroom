@@ -2575,7 +2575,7 @@ export function clipboardEdit(
         );
         if (skippedSpeed && (accepted || noChanges))
           showToast(
-            "Speed skipped where the copied clip or a destination has a speed ramp.",
+            "Speed skipped where the copied clip or a destination has a speed ramp or a linked composition.",
             null,
             { tone: "info", transient: true },
           );
