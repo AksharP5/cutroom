@@ -944,7 +944,7 @@ export function updatePreviewSourceTiming(
   };
 }
 
-function fingerprint(path: string, ...parts: (string | Uint8Array)[]) {
+export function fingerprint(path: string, ...parts: (string | Uint8Array)[]) {
   const digest = createHash("sha256");
   for (const part of parts) digest.update(part);
   return `${path}\0${digest.digest("hex")}`;
