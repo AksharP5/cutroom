@@ -535,6 +535,7 @@ export function finishHeldEdit(physicalKey?: HeldKey) {
     const projected = applyAll(before, combined, {
       clipboards,
       composition: edit.composition,
+      frameSize: useTimeline.getState().view?.size,
       onCreate: () => {
         created = true;
       },
@@ -1035,6 +1036,7 @@ function name(
   commands: Command[],
   timeline: Timeline,
   composition: string,
+  frameSize: TimelineView["size"],
   onRippleCut?: ReturnType<typeof countRemovedClips>,
 ) {
   let current = timeline;
@@ -1054,7 +1056,7 @@ function name(
       command.type !== "move" &&
       command.type !== "setScene"
     ) {
-      current = apply(current, command, { onRippleCut });
+      current = apply(current, command, { frameSize, onRippleCut });
       return command;
     }
     const ids: Record<string, string[]> = { ...command.ids };
@@ -1065,6 +1067,7 @@ function name(
     current = apply(current, command, {
       composition,
       clipboards,
+      frameSize,
       onRippleCut,
       onCreate: (id, origin) => {
         creates.add(id);
@@ -1174,6 +1177,7 @@ function shown(projectId: string): TimelineView | null {
       timeline = applyAll(current, edit.commands, {
         clipboards,
         composition: edit.composition,
+        frameSize: size,
       });
       if (hold) {
         hold.before = current;
@@ -1756,6 +1760,7 @@ export async function editTimeline(
       input,
       from,
       view.composition,
+      view.size,
       from === view.timeline ? countRemovedClips(removed) : undefined,
     );
     const { commands, creates } = named;
@@ -1804,6 +1809,7 @@ export async function editTimeline(
         : applyAll(view.timeline, commands, {
             clipboards,
             composition: view.composition,
+            frameSize: view.size,
             onRippleCut: countRemovedClips(removed),
           });
     edit = {

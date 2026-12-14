@@ -9,6 +9,7 @@ import {
   parseComposition,
   patchComposition,
   settingsOf,
+  storedTimeline,
   timelineReadbackMatches,
 } from "../src/server/timeline/composition";
 import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
@@ -137,6 +138,15 @@ const sound = (t: Timeline) =>
       }),
     );
 const audioTags = (html: string) => html.match(/<audio[^>]*>/g);
+/** The camera's position, scale and crop on every frame, as the saved file's Hold keyframes draw it. */
+const layoutKeys = (t: Timeline) => {
+  const { position, scale, crop } = cam(t).keyframes ?? {};
+  return Array.from({ length: cam(t).duration }, (_, f) =>
+    [position, scale, crop].map(
+      (keys) => keys?.findLast((k) => k.frame <= f)?.value,
+    ),
+  );
+};
 
 test("a scene three frames before a dissolve changes no sound, FX, link or transition", () => {
   const base = setup();
@@ -218,13 +228,14 @@ test("clearing part of a layout freezes that interval and leaves the ranges eith
   expect(at(after, 130).value).toBe("screen");
   expect(sound(cleared.timeline)).toEqual(sound(base.timeline));
   expect(cam(cleared.timeline).opacity).toBe(cam(base.timeline).opacity);
-  // A held range edited with a placement of its own stays editable after the release.
+  // Clearing the role keeps the picture as the same Hold keyframes, now the clip's own.
   const removed = save(cleared.html, cleared.timeline, [
     { type: "setSource", src: "camera.mp4", role: null },
   ]);
-  const frozen = sceneRuns(removed.timeline, frameSize)(cam(removed.timeline));
-  for (const f of [0, 99, 110, 129, 149, 179])
-    expect(at(frozen, f).placement).toEqual(at(before, f).placement);
+  expect(cam(removed.timeline).sceneSteps).toBeUndefined();
+  expect(layoutKeys(removed.timeline)).toEqual(
+    layoutKeys(storedTimeline(cleared.timeline, frameSize)),
+  );
 });
 
 test("a whole-clip Screen keeps the camera's embedded sound playing and hides it by clipping", () => {
@@ -650,4 +661,108 @@ test("a piece with a picture dissolve still takes a layout change partway throug
     cam(dissolved.timeline).transitionOut,
   );
   expect(cam(held.timeline).transitionOut?.kind).toBe("dissolve");
+});
+
+test("a layout released to None everywhere, or by clearing the role, takes the next manual move", () => {
+  const base = setup(true);
+  const mixed = save(base.html, base.timeline, [
+    { type: "setScene", from: 60, to: 90, scene: "inset" },
+    { type: "setScene", from: 120, to: 150, scene: "screen" },
+  ]);
+  const shown = layoutKeys(storedTimeline(mixed.timeline, frameSize));
+  expect(shown[0]!.every((value) => value !== undefined)).toBe(true);
+  const nudge: CommandInput = {
+    type: "setKeyframe",
+    clipId: "cam",
+    property: "position",
+    frame: 100,
+    value: { x: 12, y: -8 },
+  };
+  // While any stretch still has a scene, the scene places the clip.
+  const partly = save(mixed.html, mixed.timeline, [
+    { type: "setScene", from: 0, to: 100, scene: null },
+  ]);
+  expect(() => save(partly.html, partly.timeline, [nudge])).toThrow(
+    "is placed by its scene",
+  );
+  // A whole-clip Screen released on a camera with its own sound stays hidden by cropping.
+  const screen = save(base.html, base.timeline, [
+    { type: "setScene", from: 0, to: 180, scene: "screen" },
+  ]);
+  const none = save(screen.html, screen.timeline, [
+    { type: "setScene", from: 0, to: 180, scene: null },
+  ]);
+  expect(cam(none.timeline)).toMatchObject({
+    enabled: true,
+    crop: { top: 1080, right: 0, bottom: 0, left: 0 },
+  });
+  expect(cam(none.timeline).sceneSteps).toBeUndefined();
+  expect(
+    cam(
+      save(none.html, none.timeline, [
+        { type: "setClip", clipId: "cam", x: 40 },
+      ]).timeline,
+    ).x,
+  ).toBe(40);
+  for (const release of [
+    { type: "setScene", from: 0, to: 180, scene: null },
+    { type: "setSource", src: "camera.mp4", role: null },
+  ] as CommandInput[]) {
+    const released = save(mixed.html, mixed.timeline, [release]);
+    const clip = cam(released.timeline);
+    expect(clip.scene ?? clip.sceneSteps).toBeUndefined();
+    expect(sound(released.timeline)).toEqual(sound(base.timeline));
+    expect(layoutKeys(released.timeline)).toEqual(shown);
+    const moved = save(released.html, released.timeline, [nudge]);
+    expect(
+      cam(moved.timeline).keyframes?.position?.find((k) => k.frame === 100)
+        ?.value,
+    ).toEqual({ x: 12, y: -8 });
+  }
+});
+
+test("an angle left alone by trimming its partner shows full frame in the file and the preview alike", () => {
+  const { html, timeline } = setup();
+  const trimmed = save(html, timeline, [
+    { type: "trim", clipId: "scr", edge: "end", to: 150, linked: false },
+  ]);
+  const stored = layoutKeys(storedTimeline(trimmed.timeline, frameSize));
+  const side = save(html, timeline, []).timeline;
+  const camera = save(html, timeline, [
+    { type: "setScene", from: 0, to: 180, scene: "camera" },
+  ]).timeline;
+  const placed = ({
+    x,
+    y,
+    scaleX,
+    scaleY,
+    crop,
+  }: Timeline["clips"][number]) => [
+    { x: x ?? 0, y: y ?? 0 },
+    { x: scaleX ?? 1, y: scaleY ?? 1 },
+    crop ?? { top: 0, right: 0, bottom: 0, left: 0 },
+  ];
+  expect(stored[149]).toEqual(placed(cam(side)));
+  expect(stored[150]).toEqual(placed(cam(camera)));
+  const plan = planPreviewPipeline(
+    trimmed.html,
+    { num: 30, den: 1 },
+    undefined,
+    undefined,
+    layouts(trimmed.timeline),
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  const drawn = (f: number) =>
+    placed(
+      visibleAt(trimmed.timeline, plan, f)!.find((s) => s.clip.id === "cam")!
+        .clip,
+    );
+  expect(stored[149]).toEqual(drawn(149));
+  expect(stored[150]).toEqual(drawn(150));
+  // Trimming the partner back hands the clip its plain scene again.
+  const back = save(trimmed.html, trimmed.timeline, [
+    { type: "trim", clipId: "scr", edge: "end", to: 180, linked: false },
+  ]);
+  expect(cam(back.timeline).scene).toBe("side");
+  expect(cam(back.timeline).sceneSteps).toBeUndefined();
 });

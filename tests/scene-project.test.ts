@@ -10,7 +10,8 @@ import {
   cutEdges,
   restoreCommands,
 } from "../src/server/transcript/cuts";
-import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
+import { sceneAt } from "../src/shared/timeline/scene";
+import { storedTimeline } from "../src/server/timeline/composition";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput, Timeline } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
@@ -199,11 +200,19 @@ ${video("cam", 1)}
     const released = await edit([
       { type: "setSource", src: "cam.mp4", role: null },
     ]);
-    const runs = (t: Timeline) =>
-      sceneRuns(t, { width: 1920, height: 1080 })(camera(t)).map(
-        ({ frame, placement }) => [frame, placement],
+    // The role's layout stays drawn as the same Hold keyframes, now the clip's own motion.
+    const shown = (t: Timeline) => {
+      const { position, scale, crop } = camera(t).keyframes ?? {};
+      return Array.from({ length: camera(t).duration }, (_, f) =>
+        [position, scale, crop].map(
+          (keys) => keys?.findLast((k) => k.frame <= f)?.value,
+        ),
       );
-    expect(runs(released)).toEqual(runs(cleared));
+    };
+    expect(camera(released).sceneSteps).toBeUndefined();
+    expect(shown(released)).toEqual(
+      shown(storedTimeline(cleared, { width: 1920, height: 1080 })),
+    );
   } finally {
     await client.close();
     server.stop(true);
