@@ -1,6 +1,6 @@
 import { renameSync } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { COLOR_GRADING_SOURCE_HIDDEN_ATTR } from "@hyperframes/core/color-grading";
 import { setRenderHost } from "@hyperframes/engine/render-host";
 import type {
@@ -9,6 +9,7 @@ import type {
   RenderProgress,
 } from "@hyperframes/engine/render-host";
 import { projectPath } from "../projects/path.ts";
+import { rootSceneSources } from "../projects/sceneSources.ts";
 import { HttpError } from "../../shared/errors.ts";
 import { transitionSourceTimes } from "../timeline/transitionSource.ts";
 import {
@@ -315,7 +316,7 @@ ${adjustment ? "window.__cutroomAdjustmentCapture = (" + adjustmentCapture.toStr
 
 /** Installs the render host and the remaining browser-launch hooks before loading the producer. */
 export function registerRenderIsolation(
-  sources: Record<string, string> = {},
+  project: { dir?: string; sources?: Record<string, string> } = {},
   range?: {
     range:
       { fps: Fps; frames: NonNullable<ExportOptions["range"]> } | undefined;
@@ -345,8 +346,14 @@ export function registerRenderIsolation(
     // rampSource imports the engine, so it loads only once the hooks below are registered.
     readRampAudio: async (read) =>
       (await import("./rampSource.ts")).readRampAudio(read),
-    transformSource: (path, read) =>
-      transitionSourceTimes(useFreezeExportSources(sources[path] ?? read())),
+    transformSource: (path, read) => {
+      const html = transitionSourceTimes(
+        useFreezeExportSources(project.sources?.[path] ?? read()),
+      );
+      return project.dir
+        ? rootSceneSources(html, project.dir, relative(project.dir, path))
+        : html;
+    },
     transformCompiledHtml: async (html, projectDir, entryFile, variables) => {
       const { rebaseCompiledImageVariables } =
         await import("./imageVariables.ts");

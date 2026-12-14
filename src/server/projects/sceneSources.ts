@@ -107,6 +107,37 @@ export function rebasePreviewSceneSources(
   return end ? parts.join("") + html.slice(end) : html;
 }
 
+/** Export reads scene paths from the project root, so a scene's sibling is named from there. */
+export function rootSceneSources(
+  html: string,
+  projectDir: string,
+  owner: string,
+) {
+  if (!html.includes("data-composition-src")) return html;
+  const parts: string[] = [];
+  let end = 0;
+  for (const { attributes } of scanHtmlOpeningTags(html)) {
+    const attr = attributes.find(({ name }) => name === "data-composition-src");
+    if (attr?.kind !== "value") continue;
+    const src = decodeAuthoredAttribute(attr.value);
+    const selected = resolvePreviewCompositionSrc(projectDir, owner, src);
+    if (!selected || selected.renderable || !existsSync(selected.file))
+      continue;
+    const quote = attr.quote || '"';
+    const path = relative(projectDir, selected.file)
+      .split(sep)
+      .join("/")
+      .replaceAll("&", "&amp;")
+      .replaceAll(quote, quote === '"' ? "&quot;" : "&#39;");
+    parts.push(
+      html.slice(end, attr.valueStart),
+      attr.quote ? path : `${quote}${path}${quote}`,
+    );
+    end = attr.valueEnd;
+  }
+  return end ? parts.join("") + html.slice(end) : html;
+}
+
 /**
  * The runtime resolves a fetched scene's plain relative paths from the page, not the scene.
  * Stylesheet links are the exception: it resolves those from the scene's own URL.
