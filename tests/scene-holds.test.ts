@@ -328,7 +328,7 @@ test("a frame rate change keeps held layouts on the same moments", () => {
   ]);
 });
 
-test("doubling the speed keeps held layouts on their source moments and other keyframes where they were", () => {
+test("a constant speed change shows each held layout on the source frames it was set on, and keyframes stay put", () => {
   const base = setup(true);
   const held = save(base.html, base.timeline, [
     { type: "setScene", from: 60, to: 120, scene: "inset" },
@@ -362,6 +362,23 @@ test("doubling the speed keeps held layouts on their source moments and other ke
   expect(cam(fast.timeline).keyframes?.opacity?.map((k) => k.frame)).toEqual(
     cam(held.timeline).keyframes?.opacity?.map((k) => k.frame),
   );
+  // At 3x frame 20 shows source frame 60 and frame 21 shows 63, so 61 is never shown.
+  for (const [from, shown] of [
+    [60, "inset"],
+    [61, "side"],
+  ] as const) {
+    const one = save(base.html, base.timeline, [
+      { type: "setScene", from, to: from + 1, scene: "inset" },
+    ]);
+    const third = save(one.html, one.timeline, [
+      { type: "setTiming", clipId: "cam", playbackRate: 3 },
+    ]);
+    expect([19, 20, 21].map((f) => sceneAt(cam(third.timeline), f))).toEqual([
+      "side",
+      shown,
+      "side",
+    ]);
+  }
 });
 
 test("a title or zoom inserted into a held take keeps later edits possible and the zoom drawn", () => {

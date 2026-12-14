@@ -2301,18 +2301,6 @@ function run(
             ...(clip.versions && {
               versions: shownVersionAt(clip, timing.mediaStart, fps),
             }),
-            ...(speedChanged &&
-              clip.sceneSteps &&
-              retimeScenes(
-                clip.sceneSteps,
-                (frame) =>
-                  groupStart +
-                  retimedFrames(head, clip.playbackRate, playbackRate, phase, {
-                    frames: frame,
-                    rate: clip.playbackRate,
-                  }) -
-                  start,
-              )),
             ...(speedChanged && {
               speedSpan: {
                 ...span,
@@ -2331,7 +2319,24 @@ function run(
             framesAfterOut(resized, fps) === -1
           )
             resized.duration -= 1;
-          return [clip.id, resized] as const;
+          if (!speedChanged || !clip.sceneSteps)
+            return [clip.id, resized] as const;
+          const before = resolveClip(clip, fps);
+          const after = resolveClip(resized, fps);
+          const sceneSteps = retimeScenes(
+            clip.sceneSteps,
+            (frame) =>
+              Number(
+                firstFrame(
+                  positionAtSource(
+                    after,
+                    sourceAt(before, frames(clip.start + frame, fps)),
+                  ),
+                  fps,
+                ),
+              ) - start,
+          );
+          return [clip.id, { ...resized, sceneSteps }] as const;
         }),
       );
       const retimed = clips.map((clip) => changed.get(clip.id) ?? clip);
