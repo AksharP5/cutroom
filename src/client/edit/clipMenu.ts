@@ -5,7 +5,7 @@ import type { Scene } from "../../shared/timeline/scene";
 import type { Action } from "../keymap";
 import { clipEnd } from "../../shared/timeline/apply";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
-import type { MenuItem } from "../components/menu";
+import type { MenuCommand, MenuGroup, MenuItem } from "../components/menu";
 import { isAudioKind } from "../../shared/timeline/schema";
 import {
   canAddVersion,
@@ -29,6 +29,7 @@ const sceneRows: [Action, Scene | null][] = [
 /**
  * The clip menu, shared by the timeline, the picture and the menu key. Its edits are keymap
  * actions, so each acts on the selection exactly as its key does; a right-click selects first.
+ * Everyday edits sit at the top; speed, scenes, sound and look open beside their group's row.
  */
 export function clipMenuItems({
   timeline,
@@ -117,30 +118,7 @@ export function clipMenuItems({
   const versionClip = versioned && versionOwner(timeline.clips, versioned);
   const bed = sound.find((clip) => clip.id === clicked?.id) ?? sound[0];
   const voices = sound.filter((clip) => clip !== bed);
-  return [
-    { action: "editCut", disabled: none },
-    { action: "editCopy", disabled: none },
-    { action: "editPaste", disabled: !clipboard },
-    { action: "editPasteAttributes", disabled: !clipboard || none },
-    { action: "editPasteInsert", disabled: !clipboard },
-    "separator",
-    {
-      action: "editM2SplitClip",
-      // With no selected clip under the playhead the key cuts other tracks' clips instead.
-      disabled: !clips.some(
-        (clip) => clip.start < frame && frame < clipEnd(clip),
-      ),
-    },
-    ...(freeze
-      ? [
-          {
-            label: "Freeze frame",
-            disabled:
-              !freeze.src || frame <= freeze.start || frame >= clipEnd(freeze),
-            run: () => onFreeze(freeze, frame),
-          },
-        ]
-      : []),
+  const speed: MenuCommand[] = [
     ...(pictures.length || sound.length
       ? [
           {
@@ -159,54 +137,19 @@ export function clipMenuItems({
           },
         ]
       : []),
-    ...(matteable.length
+    ...(freeze
       ? [
           {
-            label: removing ? "Remove background" : "Keep background",
-            run: () =>
-              onBackground(
-                matteable.filter((clip) => !clip.background === removing),
-                removing,
-              ),
+            label: "Freeze frame",
+            disabled:
+              !freeze.src || frame <= freeze.start || frame >= clipEnd(freeze),
+            run: () => onFreeze(freeze, frame),
           },
         ]
       : []),
-    { action: "editBackspace", disabled: none },
-    { action: "editDelete", disabled: none },
-    { action: "editClipEnabled", disabled: none },
-    ...(versionClip && mediaVersions(versionClip.kind)
-      ? [
-          {
-            label: "Add version",
-            run: () => onAddVersion(versionClip),
-            disabled: !canAddVersion(versionClip, timeline),
-          },
-        ]
-      : []),
-    {
-      action: "editLink",
-      disabled: clips.length < 2 && !clips.some((clip) => clip.link),
-      checked: clips.some((clip) => clip.link !== null),
-    },
-    ...(new Set(clips.map((clip) => clip.track)).size > 1 &&
-    new Set(clips.flatMap((clip) => clip.src ?? [])).size > 1
-      ? [{ label: "Sync by sound", run: () => onSync(clips) }]
-      : []),
-    ...(scenes.size
-      ? [
-          "separator" as const,
-          ...sceneRows.map(([action, scene]) => ({
-            action,
-            radio: true,
-            checked: scenes.size === 1 && scenes.has(scene),
-          })),
-        ]
-      : []),
-    "separator",
-    { action: "editSelectClipsSelectTrackAfter" },
-    "separator",
-    { action: "cutroomAddTitle" },
-    // Sound has no look, so style rows appear only for pictures.
+  ];
+  // Sound has no look, so style rows appear only for pictures.
+  const look: MenuCommand[] = [
     ...(styled.length
       ? [
           {
@@ -244,31 +187,100 @@ export function clipMenuItems({
             : []),
         ]
       : []),
-    ...(bed
+    ...(matteable.length
       ? [
-          "separator" as const,
           {
-            label: voices.length
-              ? "Duck under the selected voice"
-              : "Duck under voice",
-            run: () => onDuck(bed, voices),
-          },
-          {
-            label: voices.length
-              ? "Carve under the selected voice"
-              : "Carve under voice",
-            run: () => onCarve(bed, voices),
-          },
-          {
-            label: "Even out levels",
-            run: () => onNormalize(sound, "even"),
-          },
-          {
-            label: "Normalize loudness to -16 LUFS",
-            run: () => onNormalize(sound),
+            label: removing ? "Remove background" : "Keep background",
+            run: () =>
+              onBackground(
+                matteable.filter((clip) => !clip.background === removing),
+                removing,
+              ),
           },
         ]
       : []),
+  ];
+  const groups: MenuGroup[] = [
+    { label: "Speed", items: speed },
+    {
+      label: "Scene",
+      items: scenes.size
+        ? sceneRows.map(([action, scene]) => ({
+            action,
+            radio: true,
+            checked: scenes.size === 1 && scenes.has(scene),
+          }))
+        : [],
+    },
+    {
+      label: "Audio",
+      items: bed
+        ? [
+            {
+              label: voices.length
+                ? "Duck under the selected voice"
+                : "Duck under voice",
+              run: () => onDuck(bed, voices),
+            },
+            {
+              label: voices.length
+                ? "Carve under the selected voice"
+                : "Carve under voice",
+              run: () => onCarve(bed, voices),
+            },
+            {
+              label: "Even out levels",
+              run: () => onNormalize(sound, "even"),
+            },
+            {
+              label: "Normalize loudness to -16 LUFS",
+              run: () => onNormalize(sound),
+            },
+          ]
+        : [],
+    },
+    { label: "Look", items: look },
+  ].filter((group) => group.items.length > 0);
+  return [
+    { action: "editCut", disabled: none },
+    { action: "editCopy", disabled: none },
+    { action: "editPaste", disabled: !clipboard },
+    { action: "editPasteAttributes", disabled: !clipboard || none },
+    { action: "editPasteInsert", disabled: !clipboard },
+    "separator",
+    {
+      action: "editM2SplitClip",
+      // With no selected clip under the playhead the key cuts other tracks' clips instead.
+      disabled: !clips.some(
+        (clip) => clip.start < frame && frame < clipEnd(clip),
+      ),
+    },
+    { action: "editBackspace", disabled: none },
+    { action: "editDelete", disabled: none },
+    { action: "editClipEnabled", disabled: none },
+    "separator",
+    {
+      action: "editLink",
+      disabled: clips.length < 2 && !clips.some((clip) => clip.link),
+      checked: clips.some((clip) => clip.link !== null),
+    },
+    ...(new Set(clips.map((clip) => clip.track)).size > 1 &&
+    new Set(clips.flatMap((clip) => clip.src ?? [])).size > 1
+      ? [{ label: "Sync by sound", run: () => onSync(clips) }]
+      : []),
+    ...(versionClip && mediaVersions(versionClip.kind)
+      ? [
+          {
+            label: "Add version",
+            run: () => onAddVersion(versionClip),
+            disabled: !canAddVersion(versionClip, timeline),
+          },
+        ]
+      : []),
+    ...(groups.length ? ["separator" as const, ...groups] : []),
+    "separator",
+    { action: "editSelectClipsSelectTrackAfter" },
+    { action: "cutroomAddTitle" },
     "separator",
     {
       label: "Reveal media",
