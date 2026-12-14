@@ -557,9 +557,10 @@ test("the captions lane shows where each line plays and follows cuts, a trim and
     .toEqual([true, false, true, false, true]);
 
   // Nudging the captions clip half a second carries its lines with it, with no captions read.
-  await page.route(`**${path}/captions`, async (route) => {
-    if (route.request().method() !== "GET") await route.continue();
-  });
+  await page.route(
+    (url) => url.pathname === `${path}/captions/files`,
+    () => {},
+  );
   const startOf = async () =>
     TimelineViewSchema.parse(
       await (await request.get(`${path}/timeline`)).json(),
@@ -573,35 +574,21 @@ test("the captions lane shows where each line plays and follows cuts, a trim and
     .toEqual([true, true, true, true, true]);
 });
 
-test("a split captions clip shows its lines on both pieces, through a nudge, a trim, a reload and undo", async ({
-  page,
-  request,
-}) => {
-  const project = await footageProject(request, "Split caption lane");
-  const path = `/api/cutroom/projects/${project.id}`;
-  const imported = await request.post(`${path}/transcripts/subtitles`, {
-    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
-  });
-  const { id: transcriptId } = z
-    .object({ id: z.string() })
-    .parse(await imported.json());
-  const generated = await request.post(`${path}/captions`, {
-    data: { action: "generate", transcriptId },
-  });
-  const { clipId } = CaptionsViewSchema.parse(await generated.json());
-  await page.goto(`/#project/${project.id}`);
-  const first = page.locator(`.tl-clip[data-clip="${clipId}"]`);
-  await expect(first).toBeVisible();
-
-  const pieces = async () =>
+/** The captions clips of `path`'s project, by start, and whether the lane draws a line at given seconds on whichever plays there. */
+function captionPieces(page: Page, request: APIRequestContext, path: string) {
+  const pieces = async (composition = "index.html") =>
     TimelineViewSchema.parse(
-      await (await request.get(`${path}/timeline`)).json(),
+      await (
+        await request.get(
+          `${path}/timeline?composition=${encodeURIComponent(composition)}`,
+        )
+      ).json(),
     )
       .timeline.clips.filter((clip) => clip.captions)
       .sort((a, b) => a.start - b.start);
   /** Whether a caption line is drawn at each of `times`, in seconds, on whichever piece plays there. */
-  const lines = async (times: number[]) => {
-    const clips = await pieces();
+  const lines = async (times: number[], composition?: string) => {
+    const clips = await pieces(composition);
     return Promise.all(
       times.map(async (seconds) => {
         const clip = clips.find(
@@ -633,6 +620,30 @@ test("a split captions clip shows its lines on both pieces, through a nudge, a t
       }),
     );
   };
+  return { pieces, lines };
+}
+
+test("a split captions clip shows its lines on both pieces, through a nudge, a trim, a reload and undo", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Split caption lane");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  const { clipId } = CaptionsViewSchema.parse(await generated.json());
+  await page.goto(`/#project/${project.id}`);
+  const first = page.locator(`.tl-clip[data-clip="${clipId}"]`);
+  await expect(first).toBeVisible();
+
+  const { pieces, lines } = captionPieces(page, request, path);
   // The cues play 0.5-2, 2.5-4 and 4.5-6 s; the cut at 3 s crosses the second.
   const probes = [1.25, 2.75, 3.25, 4.25, 5.25];
   await expect
@@ -648,9 +659,10 @@ test("a split captions clip shows its lines on both pieces, through a nudge, a t
     .toEqual([true, true, true, false, true]);
 
   // The second piece moves half a second on its own, with no read of the captions.
-  await page.route(`**${path}/captions`, async (route) => {
-    if (route.request().method() !== "GET") await route.continue();
-  });
+  await page.route(
+    (url) => url.pathname === `${path}/captions/files`,
+    () => {},
+  );
   const [, second] = await pieces();
   await page.locator(`.tl-clip[data-clip="${second!.id}"]`).click();
   for (let step = 0; step < 3; step++) await page.keyboard.press("Shift+.");
@@ -660,7 +672,7 @@ test("a split captions clip shows its lines on both pieces, through a nudge, a t
   await expect
     .poll(() => lines([2.75, 3.25, 3.75, 4.75, 5.25]))
     .toEqual([true, false, true, false, true]);
-  await page.unroute(`**${path}/captions`);
+  await page.unrouteAll();
 
   // A trim of its end, after a reload, ends its lines there.
   const { revision } = TimelineViewSchema.parse(
@@ -687,6 +699,59 @@ test("a split captions clip shows its lines on both pieces, through a nudge, a t
   await expect.poll(async () => (await pieces()).length).toBe(1);
   await expect
     .poll(() => lines(probes))
+    .toEqual([true, true, true, false, true]);
+});
+
+test("each piece of a split captions clip shows its lines in a duplicate of the timeline, where each plays its own file", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Duplicated caption lane");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  const { clipId } = CaptionsViewSchema.parse(await generated.json());
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const split = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [{ type: "split", at: 3 * FPS, clipIds: [clipId] }],
+    },
+  });
+  expect(split.ok(), await split.text()).toBe(true);
+  const duplicated = await request.post(`${path}/timelines/duplicate`, {
+    data: { name: "Copy" },
+  });
+  expect(duplicated.ok(), await duplicated.text()).toBe(true);
+  const { pieces, lines } = captionPieces(page, request, path);
+  const copied = await pieces("Copy.html");
+  expect(new Set(copied.map((clip) => clip.src)).size).toBe(2);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByText("Media", { exact: true }).first().click();
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  await media.locator('[data-path="Copy.html"]').dblclick();
+  const opened = page.getByRole("navigation", { name: "Composition" });
+  await expect(opened).toHaveText("Copy");
+  // The cues play 0.5-2, 2.5-4 and 4.5-6 s; the cut at 3 s crosses the second.
+  const probes = [1.25, 2.75, 3.25, 4.25, 5.25];
+  await expect
+    .poll(() => lines(probes, "Copy.html"))
+    .toEqual([true, true, true, false, true]);
+  await page.reload();
+  await expect(opened).toHaveText("Copy");
+  await expect
+    .poll(() => lines(probes, "Copy.html"))
     .toEqual([true, true, true, false, true]);
 });
 

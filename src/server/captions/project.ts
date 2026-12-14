@@ -401,11 +401,6 @@ export function captionsView(
     fonts: timeline.fonts ?? [],
     stale,
     cues: captionCues(placed),
-    lines: placed.captions.groups.map((group) => ({
-      start: group.start,
-      end: group.end,
-      text: group.words.map((word) => word.text).join(" "),
-    })),
     edits: Object.fromEntries(edits),
     wordTransforms: placed.captions.wordTransforms,
   };

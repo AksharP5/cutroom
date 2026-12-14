@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { z } from "zod";
 import { api, subscribeProjectEvents } from "../api";
-import { CaptionsListSchema } from "../components/CaptionControls";
+import { CaptionsFilesSchema } from "../../shared/captions";
 import { localMediaPath } from "../../shared/media";
 import type { Clip } from "../../shared/timeline/schema";
 
@@ -61,15 +61,15 @@ export function useCaptionLines(
       try {
         do {
           stale = false;
-          const { captions } = await api(
-            `/projects/${projectId}/captions`,
-            CaptionsListSchema,
+          const { files } = await api(
+            `/projects/${projectId}/captions/files?composition=${encodeURIComponent(composition)}`,
+            CaptionsFilesSchema,
             { signal: closing.signal },
           );
           if (closing.signal.aborted) return;
           if (!stale)
             showRef.current(
-              new Map(captions.map((view) => [view.file, view.lines])),
+              new Map(files.map(({ file, lines }) => [file, lines])),
             );
         } while (stale);
       } finally {
