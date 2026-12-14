@@ -244,26 +244,33 @@ test(
     await page.goto(`/#project/${project.id}`);
     await waitForTimelineBodies(page);
 
-    /** One pinch step at the pointer, then the stretch and hover box two frames later. */
+    /**
+     * One pinch step at the pointer and, a frame later, the fingers still moving a little. Then
+     * the stretch and hover box in the frame that last step lands: a stretch rests 120 ms after
+     * its last step, which a slow frame can outlast.
+     */
     const pinch = async () => {
       const { x, y } = await timelinePick(page, clip);
       await page.mouse.move(x, y);
       await expect(page.locator(".tl-hover[data-hover]")).toHaveCount(1);
       return page.locator(".tl-lanes").evaluate(
         async (lanes, { x, y }) => {
-          lanes.dispatchEvent(
-            new WheelEvent("wheel", {
-              bubbles: true,
-              cancelable: true,
-              clientX: x,
-              clientY: y,
-              ctrlKey: true,
-              deltaY: -20,
-            }),
-          );
+          const step = (deltaY: number) =>
+            lanes.dispatchEvent(
+              new WheelEvent("wheel", {
+                bubbles: true,
+                cancelable: true,
+                clientX: x,
+                clientY: y,
+                ctrlKey: true,
+                deltaY,
+              }),
+            );
           const frame = () =>
             new Promise((resolve) => requestAnimationFrame(resolve));
+          step(-20);
           await frame();
+          step(-1);
           await frame();
           const hover = lanes
             .querySelector(".tl-hover")!
