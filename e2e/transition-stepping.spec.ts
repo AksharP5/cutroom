@@ -10,7 +10,8 @@ import { seekFrame } from "./position-helpers";
 import { expect, test } from "./fixtures";
 
 // A trace snapshots every frame after each step, which slows stepping enough to hide the race.
-test.use({ trace: "off" });
+// The reference page opens on a fresh context, so both pages use the default layout.
+test.use({ trace: "off", leftLayout: null });
 
 /**
  * The viewer's picture as a PNG once the preview rests on `frame`, and every element of the

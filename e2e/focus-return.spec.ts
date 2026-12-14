@@ -62,10 +62,10 @@ for (const [label, row] of [
       await expect(list).toBeVisible();
       if (dismiss === "choose") await choice.click();
       else
-        // The empty header between the editor's and the picture's tools.
+        // The empty head row beside Export, where no control sits.
         await page
-          .locator(".shell-head-stage")
-          .click({ position: { x: 450, y: 15 } });
+          .locator(".shell-head > .shell-notice")
+          .click({ position: { x: 20, y: 15 } });
       await expect(list).toBeHidden();
       await page.keyboard.press("Control+Alt+2");
       await expect(
