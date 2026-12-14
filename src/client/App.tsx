@@ -599,6 +599,13 @@ export function App() {
     ];
   };
 
+  const mediaPanel = project && (
+    <MediaPanel
+      key={project.id}
+      projectId={project.id}
+      projectPath={project.path}
+    />
+  );
   return (
     <div
       className="cutroom-app"
@@ -731,15 +738,19 @@ export function App() {
           </header>
           <WorkspaceDivider />
           <MediaDivider />
-          <MediaPanel
-            key={project.id}
-            projectId={project.id}
-            projectPath={project.path}
-          />
+          {leftLayout === "split" && mediaPanel}
           <section
             id="work-panel"
             className="work-panel"
             aria-label="Project workspace"
+            // Files dragged from outside open Media, which takes them with its own checks.
+            onDragEnter={(event) => {
+              if (
+                leftLayout === "focus" &&
+                event.dataTransfer.types.includes("Files")
+              )
+                showPanel("media");
+            }}
           >
             <nav className="workspace-tabs" aria-label="Workspace panels">
               <button
@@ -899,6 +910,8 @@ export function App() {
               />
             </EditorToolsContext.Provider>
           </section>
+          {/* Focus draws Media under the tabs, so it follows them in the keys' order. */}
+          {leftLayout === "focus" && mediaPanel}
           <section className="editor-workspace" aria-label="Video editor">
             <EditorToolsContext.Provider value={editorTools}>
               <EditorBoundary key={project.id} head={editorHead}>
