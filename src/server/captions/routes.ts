@@ -44,6 +44,7 @@ import {
   layoutCaptions,
   placedCaptions,
   createCaptionsFile,
+  transcriptCues,
 } from "./project";
 import type { PlacedCaptions } from "./project";
 import { cueWords, formatSubtitles, parseSubtitles } from "./subtitles";
@@ -386,8 +387,16 @@ export function createCaptionRoutes(
     const project = await store.get(c.req.param("id"));
     const format = parseInput(SubtitleFormatSchema, c.req.query("format"));
     const transcript = await transcriptOf(project, c.req.param("transcriptId"));
-    const view = await viewOf(project, transcript);
-    if (!view)
+    const { sourceFile } = transcript;
+    const { content } = await readSource(project, sourceFile);
+    const pieces = (
+      await placedCaptions(
+        project,
+        sourceFile,
+        await played(project, sourceFile, content),
+      )
+    ).filter((item) => item.captions.transcriptId === transcript.id);
+    if (!pieces.length)
       throw new HttpError(
         404,
         "This transcript has no captions. Add captions first.",
@@ -398,7 +407,7 @@ export function createCaptionRoutes(
     return c.json({
       format,
       filename: `${name}.${format}`,
-      text: formatSubtitles(view.cues, format),
+      text: formatSubtitles(transcriptCues(pieces), format),
     });
   });
   api.post("/projects/:id/transcripts/subtitles", async (c) => {

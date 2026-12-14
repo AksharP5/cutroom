@@ -355,6 +355,23 @@ export function captionCues(
   });
 }
 
+/**
+ * A transcript's lines across every piece of its captions, in composition time. A line a split
+ * divides stays one cue while its pieces still meet; moved apart, each part keeps its own time.
+ */
+export function transcriptCues(pieces: PlacedCaptions[]) {
+  const cues: ReturnType<typeof captionCues> = [];
+  for (const piece of pieces.toSorted((a, b) => a.start - b.start)) {
+    const [first, ...rest] = captionCues(piece);
+    const last = cues.at(-1);
+    if (first && last?.end === first.start && last.text === first.text)
+      last.end = first.end;
+    else if (first) cues.push(first);
+    cues.push(...rest);
+  }
+  return cues.toSorted((a, b) => a.start - b.start);
+}
+
 /** The editor's and agents' view of placed captions, with lines in composition time. */
 export function captionsView(
   placed: PlacedCaptions,

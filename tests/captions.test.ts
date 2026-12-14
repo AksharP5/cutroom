@@ -450,6 +450,56 @@ test("imported subtitles keep their cues as caption lines, timed as written, in 
   }
 });
 
+test("a split captions clip exports every piece, one cue where its pieces meet and each part at its own time once moved apart", async () => {
+  const { project, fixture, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/subtitles", "POST", {
+        mediaPath: "talk.mp4",
+        format: "srt",
+        text: "1\n00:00:00,500 --> 00:00:02,000\nMake room\n\n2\n00:00:02,500 --> 00:00:04,000\nCut these words\n\n3\n00:00:04,500 --> 00:00:06,000\nKeep the ending\n",
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const edit = async (commands: unknown[]) =>
+      json("/commands", "POST", {
+        expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+          .revision,
+        commands,
+      });
+    const srt = async () =>
+      z
+        .object({ text: z.string() })
+        .parse(await json(`/captions/${transcript.id}/export?format=srt`)).text;
+    const whole = await srt();
+    await edit([{ type: "split", at: 90, clipIds: [clipId] }]);
+    expect(await srt()).toBe(whole);
+    const { timeline } = TimelineViewSchema.parse(await json("/timeline"));
+    const later = timeline.clips.find(
+      (clip) => clip.kind === "composition" && clip.id !== clipId,
+    )!;
+    await edit([
+      { type: "move", clipIds: [later.id], by: 30 },
+      { type: "trim", clipId, edge: "end", to: 84 },
+    ]);
+    expect(await srt()).toBe(
+      [
+        "1\n00:00:00,500 --> 00:00:02,000\nMake room\n",
+        "2\n00:00:02,500 --> 00:00:02,800\nCut these words\n",
+        "3\n00:00:04,000 --> 00:00:05,000\nCut these words\n",
+        "4\n00:00:05,500 --> 00:00:07,000\nKeep the ending\n",
+      ].join("\n"),
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("restoring script words brings back their caption corrections", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
