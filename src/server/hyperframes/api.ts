@@ -1165,6 +1165,19 @@ export function createHyperframesApi(
     );
     return url.href;
   };
+  /** Another timeline is bundled as index.html is; a scene previews as its own document, as Studio's drill-in does. */
+  const previewComposition = async (
+    url: URL,
+    projectId: string,
+    composition: string,
+  ) => {
+    url.pathname = `/api/projects/${encodeURIComponent(projectId)}/preview`;
+    if (composition === "index.html") return;
+    if ((await listTimelines(await store.get(projectId))).includes(composition))
+      url.searchParams.set("entry", composition);
+    else
+      url.pathname += `/comp/${composition.split("/").map(encodeURIComponent).join("/")}`;
+  };
 
   const watchProject = async (project: ResolvedProject) => {
     const current = await store.get(project.id);
@@ -1555,11 +1568,21 @@ export function createHyperframesApi(
     runtimeUrl: "/api/runtime.js",
     gsapLocalRoot: "/api/vendor/npm",
     rendersDir: (project) => join(project.dir, ".cutroom", "renders"),
-    generateThumbnail: (options) =>
-      thumbnails.capture({
+    generateThumbnail: async (options) => {
+      // HyperFrames captures every composition but index.html through its scene page.
+      const url = new URL(options.previewUrl);
+      const scene = `/api/projects/${encodeURIComponent(options.project.id)}/preview/comp/`;
+      if (url.pathname.startsWith(scene))
+        await previewComposition(
+          url,
+          options.project.id,
+          decodeURIComponent(url.pathname.slice(scene.length)),
+        );
+      return thumbnails.capture({
         ...options,
-        previewUrl: isolatedPreview(options.project.id, options.previewUrl),
-      }),
+        previewUrl: isolatedPreview(options.project.id, url.href),
+      });
+    },
     startRender: (options) => {
       checkResolveJob();
       return renders.start(
@@ -1589,14 +1612,7 @@ export function createHyperframesApi(
       requested && posix.normalize(requested).replace(/^\/+/, "");
     if (composition && (composition === ".." || composition.startsWith("../")))
       throw new HttpError(400, "The composition must be inside the project.");
-    url.pathname = `/api/projects/${encodeURIComponent(id)}/preview`;
-    // Another timeline is bundled as index is; a scene previews as its own document, as Studio's drill-in does.
-    if (composition && composition !== "index.html") {
-      if ((await listTimelines(await store.get(id))).includes(composition))
-        url.searchParams.set("entry", composition);
-      else
-        url.pathname += `/comp/${composition.split("/").map(encodeURIComponent).join("/")}`;
-    }
+    await previewComposition(url, id, composition || "index.html");
     return c.redirect(isolatedPreview(id, url.href));
   });
   // The runtime marks its editing proxy requests with a priority header, which needs a preflight.
