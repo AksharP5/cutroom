@@ -1911,6 +1911,10 @@ function installPreviewBridge(
   const ROOT_COMPOSITION =
     "[data-composition-id]:not([data-composition-id] [data-composition-id])";
   const pipelineSheet = new CSSStyleSheet();
+  /** Keyframe rules for scene layouts taken in place during Play, by keyframes value. */
+  const liveLayoutSheet = new CSSStyleSheet();
+  const liveLayoutRules = new Map<string, string>();
+  let liveLayoutBase = "";
   let pipelineActive = false;
   let pipelineDrawn = new Set<string>();
   /** A video's timeline id: its id, or HyperFrames' own when it has none. */
@@ -4076,6 +4080,93 @@ function installPreviewBridge(
           )?.textContent;
           if (text) await document.fonts.load(data.preload, text);
           break;
+        }
+        case "layout": {
+          // Scene layouts change in place only on videos the footage pipeline draws: this page
+          // shows none of their pixels and plays none of their sound, so nothing audible moves.
+          const clips =
+            "clips" in data && data.clips && typeof data.clips === "object"
+              ? Object.entries(data.clips)
+              : [];
+          const writes: [Element, string, string | null][] = [];
+          const names = [
+            "data-cutroom-keyframes",
+            "data-cutroom-scene",
+            "data-cutroom-scene-steps",
+            "data-hidden",
+            "data-hf-id",
+          ];
+          const allowed = (
+            element: Element | null,
+          ): element is HTMLVideoElement =>
+            element instanceof HTMLVideoElement &&
+            parked.has(element) &&
+            drawnByPipeline(element) &&
+            element.hasAttribute("muted") &&
+            !element.hasAttribute("data-cutroom-audio-muted");
+          for (const [clipId, values] of clips) {
+            const element = document.getElementById(clipId);
+            if (!allowed(element) || !values || typeof values !== "object") {
+              writes.length = 0;
+              break;
+            }
+            for (const [name, value] of Object.entries(values))
+              if (
+                names.includes(name) &&
+                (value === null || typeof value === "string")
+              )
+                writes.push([element, name, value]);
+          }
+          if (
+            !pipelineActive ||
+            transforms.size ||
+            positions.size ||
+            !writes.length ||
+            !("shown" in data) ||
+            data.shown !== state().mixSignature ||
+            !("base" in data) ||
+            typeof data.base !== "string" ||
+            !("rules" in data) ||
+            !data.rules ||
+            typeof data.rules !== "object" ||
+            Object.values(data.rules).some(
+              (rule) => typeof rule !== "string",
+            ) ||
+            !("mixSignature" in data) ||
+            typeof data.mixSignature !== "string"
+          ) {
+            reply(id, undefined, { mixApplied: false });
+            return;
+          }
+          for (const [value, rule] of Object.entries(data.rules))
+            liveLayoutRules.set(value, String(rule));
+          for (const [element, name, value] of writes)
+            if (value === null) element.removeAttribute(name);
+            else element.setAttribute(name, value);
+          // The sheet holds only the values clips show now; the page's own holds the loaded ones.
+          const shown = new Set(
+            [...document.querySelectorAll("[data-cutroom-keyframes]")].map(
+              (element) => element.getAttribute("data-cutroom-keyframes"),
+            ),
+          );
+          for (const value of liveLayoutRules.keys())
+            if (!shown.has(value)) liveLayoutRules.delete(value);
+          liveLayoutBase ||= data.base;
+          liveLayoutSheet.replaceSync(
+            [liveLayoutBase, ...liveLayoutRules.values()].join("\n"),
+          );
+          if (!document.adoptedStyleSheets.includes(liveLayoutSheet))
+            document.adoptedStyleSheets = [
+              ...document.adoptedStyleSheets,
+              liveLayoutSheet,
+            ];
+          // Animations follow their new keyframes; media and their sound are left alone.
+          win.__hfDiscoverAdapters?.();
+          document
+            .querySelector('meta[name="cutroom-mix-signature"]')
+            ?.setAttribute("content", data.mixSignature);
+          reply(id, undefined, { mixApplied: true });
+          return;
         }
         case "track-gains": {
           const changes = "gains" in data ? trackGains(data.gains) : null;

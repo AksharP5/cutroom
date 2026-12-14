@@ -725,9 +725,18 @@ export function Viewer({
             (/\.html?$/i.test(change.path) ||
               change.path === PROJECT_DOCUMENT_PATH)
           ) {
+            // While playing over the footage pipeline, a scene key can keep this page and its sound.
+            const shownMix = preview.state.mixSignature;
+            const live =
+              shownMix &&
+              useTransport.getState().state.kind === "playing" &&
+              usePipeline.getState().active &&
+              !pipeline.current?.holding
+                ? `&cutroom-layout=${documentId.current}-${picture.gen}&cutroom-shown=${encodeURIComponent(shownMix)}`
+                : "";
             try {
               const response = await fetch(
-                `/api/projects/${encodeURIComponent(projectId)}/isolated-preview?cutroom-mix=1&v=${change.revision}${previewQuery(picture.gen)}`,
+                `/api/projects/${encodeURIComponent(projectId)}/isolated-preview?cutroom-mix=1&v=${change.revision}${previewQuery(picture.gen)}${live}`,
                 { signal: AbortSignal.any([signal, preview.signal]) },
               );
               if (!response.ok)
@@ -738,7 +747,10 @@ export function Viewer({
                 await response.json(),
               );
               if (signal.aborted || !isLatest()) return;
-              if (await preview.mix(snapshot, signal)) {
+              if (
+                (await preview.layout(snapshot, signal)) ||
+                (await preview.mix(snapshot, signal))
+              ) {
                 if (signal.aborted || !isLatest()) return;
                 setMixedRevision(change.revision);
                 transition({ type: "mixed", revision: change.revision });
