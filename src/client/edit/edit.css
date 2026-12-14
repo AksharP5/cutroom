@@ -536,6 +536,12 @@ input.edit-now {
 .edit-now .timecode-quiet {
   color: var(--text-tertiary);
 }
+/* The picture still shows an earlier frame. The clock dims gently and brightens the moment the
+   frame draws. */
+:is(.edit-now, .fs-time)[data-loading] {
+  color: var(--text-tertiary);
+  transition: color var(--duration-hover) var(--ease-out);
+}
 .edit-duration {
   min-width: 11ch;
   margin-right: var(--space-3);

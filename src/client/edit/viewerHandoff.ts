@@ -1,3 +1,5 @@
+import type { Transport } from "./transport";
+
 export interface Picture {
   gen: number;
   revision: number;
@@ -228,48 +230,43 @@ function advance(
   }
 }
 
-/** Keep brief waits off the picture, and clear a visible wait on the ready notification. */
-export function createViewerWait(
-  show: (message: string | null, announce: boolean) => void,
-) {
+/** A wait for the playhead's frame while the picture still shows an earlier one. */
+export const LOADING_FRAME = "Loading frame";
+
+/** Keep brief waits out of sight, and clear a visible wait on the ready notification. */
+export function createViewerWait(show: (message: string | null) => void) {
   let message: string | null = null;
-  let announcing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return (next: string | null, announce = false) => {
-    if (message === next && announcing === announce) return;
+  return (next: string | null) => {
+    if (message === next) return;
     const wasWaiting = message !== null;
     message = next;
-    announcing = announce;
     if (next === null) {
       clearTimeout(timer);
       timer = undefined;
-      show(null, false);
+      show(null);
     } else if (!wasWaiting) {
       timer = setTimeout(() => {
         timer = undefined;
-        show(message, announcing);
+        show(message);
       }, 300);
     } else if (timer === undefined) {
-      show(next, announcing);
+      show(next);
     }
   };
 }
 
+/** A loading frame dims the player's clock and leaves the picture clear; a notice shows on it. */
 export function paintViewerWait(
   label: HTMLElement | null,
+  player: Transport,
   message: string | null,
-  announce: boolean,
 ) {
+  const loadingFrame = message === LOADING_FRAME;
+  if (player.use.getState().loadingFrame !== loadingFrame)
+    player.use.setState({ loadingFrame });
   if (!label) return;
-  if (message !== null) {
-    if (announce) {
-      label.removeAttribute("aria-hidden");
-      label.setAttribute("role", "status");
-    } else {
-      label.setAttribute("aria-hidden", "true");
-      label.removeAttribute("role");
-    }
-    label.textContent = message;
-  }
-  label.hidden = message === null;
+  const notice = loadingFrame ? null : message;
+  if (notice !== null) label.textContent = notice;
+  label.hidden = notice === null;
 }

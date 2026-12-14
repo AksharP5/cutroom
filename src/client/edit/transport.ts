@@ -133,6 +133,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
      * too. Any playback or seek paints the playhead's frame again.
      */
     held: false as Hold,
+    /** The viewer still shows an earlier picture while the playhead's frame loads. */
+    loadingFrame: false,
     /** Counts frame steps, so a step's sound can follow it. */
     steps: 0,
   }));

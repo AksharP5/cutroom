@@ -158,7 +158,7 @@ async function seek(page: Page, time: string) {
   await page.keyboard.press("Enter");
 }
 
-test("a slow Source seek waits 300 ms and clears the text with the frame", async ({
+test("a slow Source seek dims the clock after 300 ms and brightens it with the frame", async ({
   page,
   request,
 }) => {
@@ -166,6 +166,7 @@ test("a slow Source seek waits 300 ms and clears the text with the frame", async
   await (await file("talk.mp4")).dblclick();
   const video = source.locator("video");
   const note = source.locator(".viewer-wait");
+  const clock = page.getByRole("button", { name: /^Current time/ });
   await expect.poll(() => colour(page, video)).toBe("red");
 
   const held = await video.evaluateHandle((element: HTMLVideoElement) => {
@@ -173,15 +174,18 @@ test("a slow Source seek waits 300 ms and clears the text with the frame", async
       HTMLMediaElement.prototype,
       "currentTime",
     )!;
-    const label =
-      element.parentElement!.querySelector<HTMLElement>(".viewer-wait")!;
+    const clock = document.querySelector<HTMLElement>("button.edit-now")!;
     let target = 0;
     let asked = 0;
     let shown = 0;
     const observer = new MutationObserver(() => {
-      if (asked && !label.hidden && !shown) shown = performance.now();
+      if (asked && clock.hasAttribute("data-loading") && !shown)
+        shown = performance.now();
     });
-    observer.observe(label, { attributes: true, attributeFilter: ["hidden"] });
+    observer.observe(clock, {
+      attributes: true,
+      attributeFilter: ["data-loading"],
+    });
     Object.defineProperty(element, "currentTime", {
       configurable: true,
       get: currentTime.get,
@@ -203,7 +207,7 @@ test("a slow Source seek waits 300 ms and clears the text with the frame", async
           Reflect.deleteProperty(element, "currentTime");
           // Source has already registered its callback for this frame.
           element.requestVideoFrameCallback(() =>
-            resolve(label.hidden === true),
+            resolve(!clock.hasAttribute("data-loading")),
           );
           element.currentTime = target;
         }),
@@ -211,15 +215,15 @@ test("a slow Source seek waits 300 ms and clears the text with the frame", async
   });
 
   await seek(page, "800");
+  await expect(clock).not.toHaveAttribute("data-loading");
+  await expect(clock).toHaveAttribute("data-loading");
   await expect(note).toBeHidden();
-  await expect(note).toHaveText("Loading frame 00:00:08:00");
-  await expect(note).toBeVisible();
   expect(await held.evaluate(({ delay }) => delay)).toBeGreaterThanOrEqual(290);
   await expect(source.getByRole("status")).toHaveCount(0);
   expect(await colour(page, video)).toBe("red");
   expect(await held.evaluate(({ release }) => release())).toBe(true);
   await expect.poll(() => colour(page, video)).toBe("blue");
-  await expect(note).toBeHidden();
+  await expect(clock).not.toHaveAttribute("data-loading");
   await held.dispose();
 });
 

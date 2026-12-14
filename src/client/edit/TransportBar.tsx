@@ -75,6 +75,7 @@ function Timecode({
   const [digits, setDigits] = useState<string | null>(null);
   const fps = player.use((state) => state.fps);
   const duration = player.use((state) => state.duration);
+  const loadingFrame = player.use((state) => state.loadingFrame);
   const loaded = useTimeline(
     (state) => player !== transport || state.view !== null,
   );
@@ -106,6 +107,7 @@ function Timecode({
         title={hint("controlGotoTimecode", "Type a time")}
         hidden={digits !== null}
         disabled={duration === 0}
+        data-loading={loadingFrame || undefined}
         onClick={() => setDigits("")}
       >
         <span ref={quiet} className="timecode-quiet" />
@@ -513,9 +515,8 @@ export function FullscreenControls({
   sourceShown: boolean;
   onExitFullscreen(): void;
 }) {
-  const { state, fps, duration, loop, muted, volume } = player.use(
-    useShallow(({ frame: _, ...rest }) => rest),
-  );
+  const { state, fps, duration, loop, muted, volume, loadingFrame } =
+    player.use(useShallow(({ frame: _, ...rest }) => rest));
   const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
   const effectiveVolume = muted ? 0 : volume;
   const percent = Math.round(effectiveVolume * 100);
@@ -791,7 +792,11 @@ export function FullscreenControls({
             </div>
           )}
         </div>
-        <span className="fs-time" aria-label="Current time">
+        <span
+          className="fs-time"
+          aria-label="Current time"
+          data-loading={loadingFrame || undefined}
+        >
           <span ref={quietRef} className="timecode-quiet" />
           <span ref={valueRef} />
         </span>
