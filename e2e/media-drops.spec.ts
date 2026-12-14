@@ -8,9 +8,11 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import { startMediaDrag } from "./media-drag";
+import { openMedia, startMediaDrag } from "./media-drag";
 import { expect, test } from "./fixtures";
 import { historyStep } from "./menus";
+
+test.use({ leftLayout: null });
 
 async function createMediaProject(
   request: APIRequestContext,
@@ -143,6 +145,7 @@ test("media overwrite, modifier insert and edge tracks match MCP and undo one st
   };
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(page.locator("iframe[data-live]")).toBeVisible();
     await expect(page.locator("[data-clip]")).toHaveCount(3);
     await hold("B-roll.mp4");
@@ -292,6 +295,7 @@ test("overwriting V2 previews and cuts A2 while preserving the V1/A1 pair", asyn
     TimelineViewSchema.parse(await (await request.get(path)).json()).timeline;
   const initial = await read();
   await page.goto(`/#project/${project.id}`);
+  await openMedia(page);
   await expect(page.locator("[data-clip]")).toHaveCount(5);
   await startMediaDrag(
     page,
@@ -362,6 +366,7 @@ test("the drop preview stays while a drag crosses the new track band into the la
 }) => {
   const project = await createMediaProject(request);
   await page.goto(`/#project/${project.id}`);
+  await openMedia(page);
   await expect(page.locator("[data-clip]")).toHaveCount(3);
   await startMediaDrag(
     page,

@@ -2,6 +2,7 @@ import { canAddVersion } from "../../shared/timeline/versions";
 import { ProjectFormatSchema } from "../../shared/projectFormat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
+import { flushSync } from "react-dom";
 import {
   FolderOpen,
   MagnifyingGlass,
@@ -672,12 +673,23 @@ export function MediaPanel({
   const picker = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
   // Its panel key lands on the list's current file, or on Import while there is none.
+  // A hidden Media shows first, so its key always lands on a visible row.
+  const reveal = () =>
+    flushSync(() =>
+      useWorkspace.setState((state) =>
+        state.leftLayout === "focus"
+          ? { left: true, leftPanel: "media" }
+          : { left: true },
+      ),
+    );
   useKeymap({
     viewActiveWindowSelectionEffects: () => {
+      reveal();
       openLibrary();
       setLibraryFocus((count) => count + 1);
     },
     viewActiveWindowSelectionMediaPoolClips: () => {
+      reveal();
       if (showing === "library") setView("media");
       focusMediaRow(
         panel.current?.querySelector<HTMLElement>('.media-row[tabindex="0"]') ??

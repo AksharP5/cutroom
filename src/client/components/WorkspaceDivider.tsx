@@ -3,6 +3,8 @@ import { Divider } from "./Divider";
 
 export function WorkspaceDivider() {
   const dockedInspector = useWorkspace((state) => state.inspector);
+  // Focus and Media above have their own default widths, so a switch lays the column out again.
+  const layout = useWorkspace((state) => state.leftLayout);
   return (
     <Divider
       axis="x"
@@ -11,7 +13,7 @@ export function WorkspaceDivider() {
       className="workspace-divider"
       label="Resize left panel"
       controls="work-panel"
-      refit={dockedInspector}
+      refit={`${dockedInspector} ${layout}`}
       pane={(workspace) => {
         const style = getComputedStyle(workspace);
         const token = (name: string) =>
@@ -42,11 +44,11 @@ export function WorkspaceDivider() {
           measure: () => width,
           apply(size) {
             if (size === null) {
-              workspace.style.removeProperty("grid-template-columns");
+              workspace.style.removeProperty("--left-width");
               return;
             }
             width = size;
-            workspace.style.gridTemplateColumns = `${width}px minmax(0, 1fr)`;
+            workspace.style.setProperty("--left-width", `${width}px`);
           },
         };
       }}
