@@ -12,3 +12,10 @@ export async function startMediaDrag(page: Page, row: Locator) {
   });
   await expect(page.locator(".tl-drop-above")).toBeVisible();
 }
+
+/** In Focus, the default left column, Media is the column's last tab. */
+export const openMedia = (page: Page) =>
+  page
+    .getByRole("navigation", { name: "Workspace panels" })
+    .getByRole("button", { name: "Media", exact: true })
+    .click();

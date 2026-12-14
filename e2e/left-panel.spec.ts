@@ -1,3 +1,8 @@
+import { execFile } from "node:child_process";
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 
@@ -146,4 +151,148 @@ test("the left column closes from the header and its keys, and Media's key opens
   ).toBeFocused();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect.poll(async () => (await work.boundingBox())?.width).toBe(400);
+});
+
+const covers = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true }).evaluate((button) => {
+    const control = button.getBoundingClientRect();
+    const picture = document
+      .querySelector(".edit-picture")!
+      .getBoundingClientRect();
+    return (
+      control.left < picture.right &&
+      picture.left < control.right &&
+      control.top < picture.bottom &&
+      picture.top < control.bottom
+    );
+  });
+
+test("Focus opens with the inspector closed, Export beside a picture as large as with it open, and keeps a saved choice", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "First Focus" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const work = page.getByRole("region", { name: "Project workspace" });
+  const toggle = page.getByRole("button", { name: "Inspector", exact: true });
+  const picture = page.locator(".edit-picture");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(async () => (await work.boundingBox())?.width).toBe(410);
+  // The picture takes the head row, and Export and the toggle sit beside it, over none of it.
+  await expect.poll(async () => (await picture.boundingBox())?.y).toBe(12);
+  const risen = (await picture.boundingBox())!;
+  expect(await covers(page, "Export")).toBe(false);
+  expect(await covers(page, "Inspector")).toBe(false);
+
+  await toggle.click();
+  await expect(page.locator(".clip-inspector")).toBeVisible();
+  await toggle.click();
+  await expect
+    .poll(async () => (await picture.boundingBox())?.width)
+    .toBe(risen.width);
+  expect(await covers(page, "Export")).toBe(false);
+
+  // A choice made before wins over the first-use default.
+  await page.evaluate(() => localStorage.setItem("cutroom.inspector", "true"));
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".clip-inspector")).toBeVisible();
+});
+
+test("files dragged from outside onto the Agent open Media and import there, and a text drag leaves the Agent alone", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Focus drop" },
+      })
+    ).json(),
+  );
+  const tone = join(project.path, "..", `${project.id}-tone.wav`);
+  await promisify(execFile)("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440",
+    "-t",
+    "1",
+    "-y",
+    tone,
+  ]);
+  const bytes = [...(await readFile(tone))];
+  await page.goto(`/#project/${project.id}`);
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const composer = page.getByRole("textbox", { name: "Message your agent" });
+  await composer.fill("Keep this draft");
+
+  const words = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", "a line of script");
+    return transfer;
+  });
+  await composer.dispatchEvent("dragenter", { dataTransfer: words });
+  await expect(media).toBeHidden();
+  await expect(composer).toBeVisible();
+
+  const files = await page.evaluateHandle((data) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(
+      new File([new Uint8Array(data)], "room tone.wav", { type: "audio/wav" }),
+    );
+    return transfer;
+  }, bytes);
+  await composer.dispatchEvent("dragenter", { dataTransfer: files });
+  await expect(media).toBeVisible();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Workspace panels" })
+      .getByRole("button", { name: "Media", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  // The rest of the drag lands on Media, which imports with its own checks.
+  await media.dispatchEvent("dragover", { dataTransfer: files });
+  await media.dispatchEvent("drop", { dataTransfer: files });
+  await expect(
+    media.getByRole("listitem").filter({ hasText: "room tone" }),
+  ).toBeVisible();
+  await stat(join(project.path, "assets", "room tone.wav"));
+
+  await page
+    .getByRole("navigation", { name: "Workspace panels" })
+    .getByRole("button", { name: "Agent", exact: true })
+    .click();
+  await expect(composer).toHaveValue("Keep this draft");
+});
+
+test("Tab from the Media tab goes into the Media it shows", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Focus keys" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const tab = page
+    .getByRole("navigation", { name: "Workspace panels" })
+    .getByRole("button", { name: "Media", exact: true });
+  await tab.click();
+  await tab.focus();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("region", { name: "Media", exact: true }).locator(":focus"),
+  ).toHaveCount(1);
 });
