@@ -1,0 +1,153 @@
+import { createHash } from "node:crypto";
+import { parse, serialize } from "parse5";
+import type { DefaultTreeAdapterTypes } from "parse5";
+import { parseFpsWithDefault } from "@hyperframes/core";
+import {
+  KEYFRAME_STYLE_ATTRIBUTE,
+  KEYFRAMES_ATTRIBUTE,
+  keyframeStyle,
+} from "../timeline/keyframes";
+import type { SceneLayoutUpdate } from "../../shared/preview";
+
+/** What a scene layout writes on a clip. The element's identity hashes its markup, so it follows. */
+const LAYOUT_ATTRIBUTES = [
+  KEYFRAMES_ATTRIBUTE,
+  "data-cutroom-scene",
+  "data-cutroom-scene-steps",
+  "data-hidden",
+] as const;
+const NAMES = [...LAYOUT_ATTRIBUTES, "data-hf-id"];
+
+type Values = Record<string, string | null>;
+export type SceneLayouts = NonNullable<ReturnType<typeof sceneLayouts>>;
+
+/**
+ * A served page split into its clips' scene layouts and everything else, or null when its
+ * keyframe rules are not exactly the block its clips' keyframes generate.
+ */
+export function sceneLayouts(html: string) {
+  const document = parse(html);
+  const elements: DefaultTreeAdapterTypes.Element[] = [];
+  const visit = (node: DefaultTreeAdapterTypes.ParentNode) => {
+    // Where the sheet was, the head keeps the line break around it, which shows nothing.
+    if ("tagName" in node && node.tagName === "head")
+      node.childNodes = node.childNodes.filter(
+        (child) => !("value" in child) || child.value.trim(),
+      );
+    // The project's manifests hash the page's own content, layouts included.
+    node.childNodes = node.childNodes.filter(
+      (child) =>
+        !(
+          "tagName" in child &&
+          child.tagName === "meta" &&
+          child.attrs.some(
+            ({ name, value }) =>
+              name === "name" &&
+              ["hyperframes-project-signature", "hf-scene-parts"].includes(
+                value,
+              ),
+          )
+        ),
+    );
+    for (const child of node.childNodes)
+      if ("tagName" in child) {
+        elements.push(child);
+        visit(child);
+      }
+  };
+  visit(document);
+  const value = (element: DefaultTreeAdapterTypes.Element, name: string) =>
+    element.attrs.find((attr) => attr.name === name)?.value ?? null;
+  const root = elements.find((element) =>
+    element.attrs.some((attr) => attr.name === "data-composition-id"),
+  );
+  const fps = parseFpsWithDefault(
+    root && (value(root, "data-fps") ?? undefined),
+  );
+  if (!fps.ok) return null;
+  const keyframes: string[] = [];
+  const clips = new Map<string, Values>();
+  for (const element of elements) {
+    const layout = value(element, KEYFRAMES_ATTRIBUTE);
+    if (layout !== null) keyframes.push(layout);
+    if (!LAYOUT_ATTRIBUTES.some((name) => value(element, name) !== null))
+      continue;
+    const id = value(element, "id");
+    if (!id || clips.has(id)) return null;
+    clips.set(
+      id,
+      Object.fromEntries(NAMES.map((name) => [name, value(element, name)])),
+    );
+    element.attrs = element.attrs.filter(({ name }) => !NAMES.includes(name));
+  }
+  // The source keeps the generated sheet as its own element. The compiler trims each head sheet
+  // and joins them with a blank line into the first one.
+  const style = keyframeStyle(keyframes, fps.value);
+  if (style) {
+    const block = style
+      .slice(style.indexOf(">") + 1, style.lastIndexOf("<"))
+      .trim();
+    const removed = elements.some((element) => {
+      if (element.tagName !== "style") return false;
+      const [text, ...rest] = element.childNodes;
+      if (!text || rest.length || !("value" in text)) return false;
+      if (
+        element.attrs.some(({ name }) => name === KEYFRAME_STYLE_ATTRIBUTE) &&
+        text.value.trim() === block
+      ) {
+        const parent = element.parentNode;
+        if (parent)
+          parent.childNodes = parent.childNodes.filter(
+            (node) => node !== element,
+          );
+        return true;
+      }
+      const without = [`${block}\n\n`, `\n\n${block}`].find((part) =>
+        text.value.includes(part),
+      );
+      if (without) text.value = text.value.replace(without, "");
+      return without !== undefined;
+    });
+    if (!removed) return null;
+  }
+  return {
+    rest: createHash("sha256").update(serialize(document)).digest("hex"),
+    clips,
+    fps: fps.value,
+  };
+}
+
+/**
+ * The writes that take a page from `shown` to `next` when they differ only in their clips' scene
+ * layouts, with the generated rules for each keyframes value written; null when they differ
+ * in anything else, or not at all.
+ */
+export function sceneLayoutUpdate(
+  shown: SceneLayouts,
+  next: SceneLayouts,
+): SceneLayoutUpdate | null {
+  // A clip that gains or loses a layout also changes the markup outside it.
+  if (shown.rest !== next.rest) return null;
+  const clips: Record<string, Values> = {};
+  for (const [id, after] of next.clips) {
+    const before = shown.clips.get(id);
+    if (!before) return null;
+    if (NAMES.some((name) => before[name] !== after[name])) clips[id] = after;
+  }
+  if (!Object.keys(clips).length) return null;
+  // Alone, a value generates the base rule every value shares, then its own rules.
+  const blocks = new Map<string, string[]>();
+  for (const values of Object.values(clips)) {
+    const value = values[KEYFRAMES_ATTRIBUTE];
+    const lines = value && keyframeStyle([value], next.fps)?.split("\n");
+    if (value && lines) blocks.set(value, lines.slice(1, -1));
+  }
+  const [base = ""] = blocks.values().next().value ?? [];
+  return {
+    clips,
+    base,
+    rules: Object.fromEntries(
+      [...blocks].map(([value, [, ...rules]]) => [value, rules.join("\n")]),
+    ),
+  };
+}
