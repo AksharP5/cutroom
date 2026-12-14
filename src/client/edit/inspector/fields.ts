@@ -192,6 +192,7 @@ export function stepField(value: number, delta: number, unit: FieldUnit) {
   }
   if (unit === "pixels" || unit === "degrees" || unit === "number")
     return Number((value + delta).toFixed(6));
+  if (unit === "seconds") return Number((value + delta * 0.01).toFixed(6));
   return unit === "timecode" || unit === "frames"
     ? Math.round(value + delta)
     : value + delta * 0.01;
