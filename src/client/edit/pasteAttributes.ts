@@ -117,8 +117,13 @@ export function pasteAttributes(
         continue;
       }
       const speed = speedSource.playbackRate;
-      if (linked.some(({ playbackRate }) => playbackRate !== speed))
-        commands.push({ type: "setTiming", clipId, playbackRate: speed });
+      if (!linked.some(({ playbackRate }) => playbackRate !== speed)) continue;
+      // A composition linked to the clip would take the speed too, and refuses it.
+      if (!linked.every(takesSpeed)) {
+        skippedSpeed++;
+        continue;
+      }
+      commands.push({ type: "setTiming", clipId, playbackRate: speed });
     }
   }
   if (!commands.length && !skippedSpeed)
