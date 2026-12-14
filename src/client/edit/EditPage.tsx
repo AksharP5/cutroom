@@ -3,6 +3,7 @@ import { isAudioKind } from "../../shared/timeline/schema";
 import { watchMattes } from "./mattes";
 import { watchPreparation } from "./preparation";
 import { useContext, useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { CaretDown, CornersIn, CornersOut } from "@phosphor-icons/react";
 import { z } from "zod";
@@ -247,6 +248,80 @@ export function EditPage({
   const sourceShown = useSource((state) => state.shown);
   /** The transport keys and bar drive what the viewer shows. */
   const player = sourceShown ? sourcePlayer : transport;
+  // With the inspector closed, the picture can rise into the head row with the stage narrowed on
+  // both sides by Export's width, so Export and its toggle sit in the free corner beside it. It
+  // rises only when that makes the fitted picture larger than keeping the row for Export. Both
+  // sizes come from the same measured stage, so the choice never flips back and forth.
+  const headTools = useRef<HTMLDivElement>(null);
+  const [beside, setBeside] = useState<{
+    margin: number;
+    covered: number;
+  } | null>(null);
+  useEffect(() => {
+    const area = viewer.current;
+    const tools = headTools.current;
+    if (
+      inspectorOpen ||
+      sourceShown ||
+      fullscreen ||
+      zoom !== "fit" ||
+      !area ||
+      !tools
+    )
+      return setBeside(null);
+    const decide = () => {
+      const stage = area.querySelector<HTMLElement>(".edit-stage");
+      const picture = area
+        .querySelector(".edit-picture")
+        ?.getBoundingClientRect();
+      if (!stage || !picture?.width || !picture.height) return;
+      // Measured as laid out now, risen or not, so the choice never feeds on itself.
+      const risen = page.current!.dataset.head === "beside";
+      const style = getComputedStyle(stage);
+      const full =
+        stage.clientWidth +
+        parseFloat(style.marginLeft) +
+        parseFloat(style.marginRight);
+      const [row = 0, gap = 0] = getComputedStyle(page.current!)
+        .gridTemplateRows.split(" ")
+        .map(parseFloat);
+      const low =
+        stage.clientHeight -
+        parseFloat(style.paddingBottom) -
+        (risen ? row + gap : 0);
+      // Matches the viewer's fit: 12px above the picture and 12px either side.
+      const fit = (w: number, h: number) =>
+        Math.floor(
+          Math.min(w - 24, ((h - 12) * picture.width) / picture.height),
+        );
+      // The project's cell covers the head row's start while the left column is closed.
+      const covered = Math.max(
+        0,
+        Math.ceil(
+          (document.querySelector(".shell-head-left")?.getBoundingClientRect()
+            .right ?? 0) - area.getBoundingClientRect().left,
+        ),
+      );
+      const margin = Math.ceil(
+        Math.max(tools.offsetWidth + 2 * gap, covered + gap),
+      );
+      const rises =
+        fit(full - 2 * margin, low + row + gap) > fit(full, low) + 1;
+      setBeside((current) =>
+        !rises
+          ? null
+          : current?.margin === margin && current.covered === covered
+            ? current
+            : { margin, covered },
+      );
+    };
+    decide();
+    const observer = new ResizeObserver(decide);
+    observer.observe(area);
+    const picture = area.querySelector(".edit-picture");
+    if (picture) observer.observe(picture);
+    return () => observer.disconnect();
+  }, [inspectorOpen, sourceShown, fullscreen, zoom, opened]);
   const shownPlayer = useRef(player);
   shownPlayer.current = player;
   const [jog] = useState(() => createJog(() => shownPlayer.current));
@@ -1018,6 +1093,15 @@ export function EditPage({
       className="edit-page"
       data-code={codeOpen}
       data-inspector={inspectorOpen}
+      data-head={beside === null ? undefined : "beside"}
+      style={
+        beside === null
+          ? undefined
+          : ({
+              "--beside-margin": `${beside.margin}px`,
+              "--beside-covered": `${beside.covered}px`,
+            } as CSSProperties)
+      }
     >
       {/* The project's own cell is over the left column; this one is over the inspector. The picture takes the stage's head. */}
       <div ref={setCodeNotice} className="shell-notice shell-code-notice" />
@@ -1025,6 +1109,7 @@ export function EditPage({
       <header className="shell-head" role="banner">
         <div ref={setHeadNotice} className="shell-notice" />
         <div
+          ref={headTools}
           className="shell-head-end"
           role="toolbar"
           aria-label="Project"

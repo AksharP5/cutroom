@@ -25,10 +25,14 @@ export const fileMissing = (
 
 /** Editor state the shell and the editor share. */
 export const useWorkspace = create(() => ({
-  /** Starts closed where it would take width from a narrow viewer (tokens.css --breakpoint-drawer). */
+  /**
+   * Starts closed beside the full-height Agent, so the picture has the room. With Media above, it
+   * starts open unless it would take width from a narrow viewer (tokens.css --breakpoint-drawer).
+   */
   inspector:
     localStorage.getItem("cutroom.inspector") === null
-      ? !matchMedia("(max-width: 1303px)").matches
+      ? localStorage.getItem("cutroom.leftLayout") === "split" &&
+        !matchMedia("(max-width: 1303px)").matches
       : localStorage.getItem("cutroom.inspector") !== "false",
   /** The left column shows, as one full-height panel or as Media above the work panel. */
   left: localStorage.getItem("cutroom.left") !== "false",

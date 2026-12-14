@@ -47,6 +47,13 @@
   font-display: block;
 }
 
+/* Registered, so the left column's default reads back as a length in px wherever it is set. */
+@property --width-left {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 320px;
+}
+
 :root {
   color-scheme: dark;
 

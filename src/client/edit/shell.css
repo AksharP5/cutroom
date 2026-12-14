@@ -57,6 +57,8 @@
 /* Focus: the left column is one full-height panel. Media, when chosen, takes its body under the
    tabs, inside the work panel's ring, so the column still reads as one panel. */
 .cutroom-app > .workspace[data-left="focus"] {
+  /* The full-height Agent reads at a comfortable measure; a narrow window keeps the picture's room. */
+  --width-left: round(clamp(var(--width-left-min), 30vw, 440px), 1px);
   grid-template-areas:
     "head editor"
     "work editor"
@@ -110,11 +112,14 @@
 .workspace[data-left="closed"] .edit-page > .shell-code-notice {
   display: none;
 }
-.workspace[data-left="closed"] .edit-page > .shell-head {
+.workspace[data-left="closed"] .edit-page:not([data-head]) > .shell-head {
   grid-area: 1 / 1 / 2 / -1;
   padding-left: var(--left-width, var(--width-left));
 }
-.cutroom-app .workspace[data-left="closed"] .edit-page > .edit-viewer {
+.cutroom-app
+  .workspace[data-left="closed"]
+  .edit-page:not([data-head])
+  > .edit-viewer {
   grid-area: 3 / 3 / 4 / 4;
 }
 
@@ -202,6 +207,45 @@
    inspector closed, Export keeps the head over the stage's corner, so the stage starts below it. */
 .cutroom-app .edit-page[data-inspector="true"] > .edit-viewer {
   grid-area: 1 / 3 / 4 / 4;
+}
+/* Beside: the inspector is closed and the risen picture leaves room, so Export and its toggle sit
+   in the stage's free corner, over no picture. */
+.cutroom-app .edit-page[data-head="beside"] > .edit-viewer {
+  grid-area: 1 / 3 / 4 / 4;
+}
+.cutroom-app .edit-page[data-head="beside"] > .shell-head {
+  grid-area: 1 / 3 / 4 / 4;
+  align-items: flex-start;
+  z-index: 1;
+  pointer-events: none;
+}
+.edit-page[data-head="beside"] > .shell-head > .shell-head-end {
+  height: var(--size-bar, 44px);
+}
+.edit-page[data-head="beside"] > .edit-viewer .edit-stage {
+  margin-inline: var(--beside-margin);
+}
+/* The notice takes the free corner on the other side of the picture, past the project's cell. */
+.edit-page[data-head="beside"] > .shell-head > .shell-notice {
+  flex: none;
+  width: calc(var(--beside-margin) - var(--beside-covered));
+  max-height: 100%;
+  margin: 0 auto 0 var(--beside-covered);
+  padding-top: 9px;
+  justify-content: flex-start;
+}
+/* The corner is narrow and tall, so a notice there wraps rather than cutting its words. */
+.edit-page[data-head="beside"] > .shell-head > .shell-notice .toast {
+  height: auto;
+  flex-wrap: wrap;
+  padding-block: var(--space-1);
+  white-space: normal;
+}
+.edit-page[data-head="beside"] > .shell-head > .shell-notice .toast span {
+  flex-basis: 100%;
+}
+.edit-page[data-head="beside"] > .shell-head > * {
+  pointer-events: auto;
 }
 .shell-head-end {
   display: flex;
