@@ -456,7 +456,7 @@ export const HF_AUDIO_FX: readonly HfAudioFxDef[] = [
     label: "Denoise",
     group: "dynamics",
     description:
-      "Lowers steady background noise, such as room tone, hum and hiss, by what it hears in the quietest moments of the last 1.5 s. Put it once on a dialogue track. Adds 10.7 ms of latency.",
+      "Lowers steady background noise, such as room tone, hum and hiss, by what it hears in the quietest moments of the last 1.6 s. Put it once on a dialogue track. Adds 10.7 ms of latency.",
     params: [
       {
         kind: "number",
