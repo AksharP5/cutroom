@@ -1531,18 +1531,20 @@ export function createHyperframesApi(
       url.searchParams.set("hf-proxy", "auto");
       return c.redirect(isolatedPreview(id, url.href));
     }
-    // A sub-composition previews as its own document, as Studio's drill-in does.
     const requested = url.searchParams.get("composition");
     url.searchParams.delete("composition");
     const composition =
       requested && posix.normalize(requested).replace(/^\/+/, "");
     if (composition && (composition === ".." || composition.startsWith("../")))
       throw new HttpError(400, "The composition must be inside the project.");
-    url.pathname = `/api/projects/${encodeURIComponent(id)}/preview${
-      composition && composition !== "index.html"
-        ? `/comp/${composition.split("/").map(encodeURIComponent).join("/")}`
-        : ""
-    }`;
+    url.pathname = `/api/projects/${encodeURIComponent(id)}/preview`;
+    // Another timeline is bundled as index is; a scene previews as its own document, as Studio's drill-in does.
+    if (composition && composition !== "index.html") {
+      if ((await listTimelines(await store.get(id))).includes(composition))
+        url.searchParams.set("entry", composition);
+      else
+        url.pathname += `/comp/${composition.split("/").map(encodeURIComponent).join("/")}`;
+    }
     return c.redirect(isolatedPreview(id, url.href));
   });
   // The runtime marks its editing proxy requests with a priority header, which needs a preflight.
@@ -1733,6 +1735,9 @@ export function createHyperframesApi(
     }
     const timingOnly = url.searchParams.has("cutroom-timing");
     url.searchParams.delete("cutroom-timing");
+    const entry = path === "preview" ? url.searchParams.get("entry") : null;
+    // Live timing, scene swaps, ramps and auditions read index.html; another timeline reloads.
+    const indexPage = path === "preview" && !entry;
     // The scene hashes the page shows: a timing reply carries only the scenes that differ.
     const shownScenes = new Set(url.searchParams.getAll("cutroom-scene"));
     url.searchParams.delete("cutroom-scene");
@@ -1751,6 +1756,12 @@ export function createHyperframesApi(
     if (timingOnly && (loaded?.projectId !== projectId || !loaded.allowed))
       return c.json({ error: "This document requires a reload." }, 409);
     const project = await store.get(projectId);
+    if (
+      entry !== null &&
+      (entry === "index.html" ||
+        !(await listTimelines(project)).includes(entry))
+    )
+      return c.notFound();
     const navigation =
       !!documentId &&
       documentId.length <= 100 &&
@@ -1760,7 +1771,7 @@ export function createHyperframesApi(
     // Preview variants still use the compiler, which applies their requested values.
     const sourceTimingRequest =
       (navigation || timingOnly) &&
-      path === "preview" &&
+      indexPage &&
       !url.searchParams.has("variables") &&
       !url.searchParams.has(AUDITION_PARAM) &&
       !url.searchParams.has("hf-capture");
@@ -1896,7 +1907,7 @@ export function createHyperframesApi(
     if (timingOnly) signatures.delete(project.path);
     const timingRead: TimingBuild | null = timingOnly ? {} : null;
     let response: Response;
-    let activeCompositionPath = "index.html";
+    let activeCompositionPath = entry ?? "index.html";
     let assetContentType: string | undefined;
     try {
       if (path.startsWith("preview/")) {
@@ -1978,12 +1989,11 @@ export function createHyperframesApi(
     // Concurrent readers share the upstream compilation, not its async-local context.
     // Reuse that build's source policy by input signature for guarded comparisons only.
     // Approval of an executing document still requires a finalized response.
-    const audition =
-      path === "preview" ? url.searchParams.get(AUDITION_PARAM) : null;
+    const audition = indexPage ? url.searchParams.get(AUDITION_PARAM) : null;
     // A document carrying a clip's other versions differs from the source, so it always reloads.
     const eligible =
       !audition &&
-      path === "preview" &&
+      indexPage &&
       (timingRead
         ? timingRead.allowed === true ||
           (timingRead.allowed !== false &&
@@ -2010,6 +2020,7 @@ export function createHyperframesApi(
       media &&
       response.ok &&
       !audition &&
+      !entry &&
       eligiblePreviews.has(compiled) &&
       !timingOnly &&
       !url.searchParams.has("cutroom-native-ramp") &&
