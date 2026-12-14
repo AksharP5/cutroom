@@ -134,6 +134,7 @@ import {
   livePictureTable,
   prepareLivePictures,
   previewDocument,
+  previewScene,
   withPreviewClipIdentities,
 } from "./previewBridge";
 import { readTrackMix, trackMixStamp } from "../timeline/mix";
@@ -2027,7 +2028,10 @@ export function createHyperframesApi(
     // page's bridge. Served as a page itself, it would run a second bridge inside the scene.
     if (!page) {
       pins?.release();
-      return new Response(served, { status: response.status, headers });
+      return new Response(previewScene(served), {
+        status: response.status,
+        headers,
+      });
     }
     // A sound copy plays what its video file does, so a page opened before the copy was made
     // still differs only in its faders.

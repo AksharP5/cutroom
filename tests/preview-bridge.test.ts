@@ -5,6 +5,7 @@ import type { DefaultTreeAdapterTypes } from "parse5";
 import { parseComposition } from "../src/server/timeline/composition";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import {
+  previewScene,
   withPreviewBridge,
   withPreviewClipIdentities,
 } from "../src/server/hyperframes/previewBridge";
@@ -21,6 +22,20 @@ function videoAttributes(source: string) {
     });
   return visit(parse(withPreviewBridge(source)).childNodes);
 }
+
+test("a scene file the runtime fetches keeps the page's media treatment without a bridge of its own", () => {
+  const scene =
+    previewScene(`<template><main data-composition-id="bed" data-fps="30">
+    <audio id="bed" src="bed.wav" data-start="0" data-duration="2"></audio>
+    <video id="split" data-start="3.366667" data-duration="0.033333" src="picture.mp4"></video>
+    </main></template>`);
+  expect(scene).toContain(
+    '<audio crossorigin="anonymous" preload="none" id="bed"',
+  );
+  expect(scene).toContain(`data-start="${101 / 30}"`);
+  expect(scene).not.toContain("<script");
+  expect(scene).not.toContain("data-hf-cutroom-clip-id");
+});
 
 test("served split boundaries use exact frames, keeping source offsets and authored fractional timing", () => {
   const [split, fractional] =
