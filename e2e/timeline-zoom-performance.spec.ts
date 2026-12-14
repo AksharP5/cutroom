@@ -51,6 +51,53 @@ test(
   },
 );
 
+test(
+  "a later wheel zoom hands the dense clips to the canvas again until it settles",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const project = await timelineWorkload(request, 1000);
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+    const body = page.locator('[data-clip="talk-245"]');
+    const canvas = page.locator('[data-clip-description="talk-245"]');
+    const steps = (count: number) =>
+      page.locator(".tl-lanes").evaluate(async (lanes, count) => {
+        const { left, width } = lanes.getBoundingClientRect();
+        const clientX = Math.round(left + width / 2);
+        const frame = () =>
+          new Promise((resolve) => requestAnimationFrame(resolve));
+        const drawn: boolean[] = [];
+        for (let step = 0; step < count; step++) {
+          lanes.dispatchEvent(
+            new WheelEvent("wheel", {
+              bubbles: true,
+              cancelable: true,
+              clientX,
+              ctrlKey: true,
+              deltaY: -20,
+            }),
+          );
+          await frame();
+          await frame();
+          drawn.push(
+            !!lanes.querySelector('[data-clip-description="talk-245"]'),
+          );
+        }
+        return drawn;
+      }, count);
+
+    await steps(3);
+    await expect(body).toHaveCount(1);
+    await expect(canvas).toHaveCount(0);
+
+    // Zooming in past what the stretched clips can show lays them out again, on the canvas.
+    expect(await steps(3)).toContain(true);
+    await expect(body).toHaveCount(1);
+    await expect(canvas).toHaveCount(0);
+  },
+);
+
 /** The zoom, the time layer and who draws `id`, as the page stands. Runs in the page. */
 function zoomShown(id: string) {
   const grid = document.querySelector<HTMLElement>(".tl-grid")!;
