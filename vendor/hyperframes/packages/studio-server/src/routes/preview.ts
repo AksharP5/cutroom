@@ -429,18 +429,20 @@ async function transformPreviewHtml(
 function resolveProjectMainHtml(
   projectDir: string,
   projectId: string,
+  entry = "index.html",
 ): { html: string; compositionPath: string } | null {
-  const indexPath = join(projectDir, "index.html");
-  const blockHtmlPath = join(projectDir, `${projectId}.html`);
-  recordPreviewRead(projectDir, indexPath);
-  recordPreviewRead(projectDir, blockHtmlPath);
-  if (existsSync(indexPath)) {
+  const entryPath = join(projectDir, entry);
+  // Only the main entry falls back to a block's own file: another entry that is gone stays gone.
+  const blockHtmlPath = entry === "index.html" ? join(projectDir, `${projectId}.html`) : null;
+  recordPreviewRead(projectDir, entryPath);
+  if (blockHtmlPath) recordPreviewRead(projectDir, blockHtmlPath);
+  if (existsSync(entryPath)) {
     return {
-      html: readFileSync(indexPath, "utf-8"),
-      compositionPath: "index.html",
+      html: readFileSync(entryPath, "utf-8"),
+      compositionPath: entry,
     };
   }
-  if (existsSync(blockHtmlPath)) {
+  if (blockHtmlPath && existsSync(blockHtmlPath)) {
     return {
       html: readFileSync(blockHtmlPath, "utf-8"),
       compositionPath: `${projectId}.html`,
@@ -515,15 +517,17 @@ export function registerPreviewRoutes(api: Hono, adapter: PreviewApiAdapter): vo
     builtKey: string,
     capture: boolean,
     signature: string,
+    entry: string,
   ): Promise<string | null> {
-    const diskMain = resolveProjectMainHtml(project.dir, project.id);
+    const diskMain = resolveProjectMainHtml(project.dir, project.id, entry);
 
     try {
       let bundled = await adapter.bundle(project.dir, {
         stampHfIds: true,
+        entryFile: entry,
         onRead: (filePath) => recordPreviewRead(project.dir, filePath),
       });
-      let mainCompositionPath = "index.html";
+      let mainCompositionPath = entry;
       if (!bundled) {
         if (!diskMain) return null;
         bundled = ensureHfIds(diskMain.html);
@@ -560,7 +564,7 @@ export function registerPreviewRoutes(api: Hono, adapter: PreviewApiAdapter): vo
     } catch {
       // Re-read disk on bundle failure so we serve the latest file content,
       // not the pre-request snapshot that may have been saved over.
-      const fallback = resolveProjectMainHtml(project.dir, project.id);
+      const fallback = resolveProjectMainHtml(project.dir, project.id, entry);
       if (fallback) {
         const fallbackHtml = withPreviewRuntime(
           withPreviewBase(ensureHfIds(fallback.html), project.id),
@@ -602,8 +606,19 @@ export function registerPreviewRoutes(api: Hono, adapter: PreviewApiAdapter): vo
     if (vars.error !== undefined) return c.json({ error: vars.error }, 400);
     const previewVariables = vars.values;
     const capture = c.req.query(PREVIEW_CAPTURE_PARAM) !== undefined;
+    // Another root composition, bundled as index.html is. It sits beside index.html, since the
+    // page's <base> is the project root.
+    const requestedEntry = c.req.query("entry");
+    if (requestedEntry !== undefined) {
+      const file = /^[^/\\]+\.html?$/i.test(requestedEntry)
+        ? resolveWithinProject(project.dir, requestedEntry)
+        : null;
+      if (!file || !existsSync(file) || !statSync(file).isFile()) return c.text("not found", 404);
+    }
+    const entry = requestedEntry ?? "index.html";
 
-    const etag = `"preview:${signature}${gsapEtagSalt}${variablesEtagSalt(vars.raw)}${capture ? ":capture" : ""}"`;
+    const entryEtag = requestedEntry === undefined ? "" : `entry:${encodeURIComponent(entry)}:`;
+    const etag = `"preview:${entryEtag}${signature}${gsapEtagSalt}${variablesEtagSalt(vars.raw)}${capture ? ":capture" : ""}"`;
     const ifNoneMatch = c.req.header("If-None-Match");
     if (ifNoneMatch === etag) {
       return new Response(null, {
@@ -619,9 +634,14 @@ export function registerPreviewRoutes(api: Hono, adapter: PreviewApiAdapter): vo
     }
     let pending = previewBuilds.get(builtKey);
     if (!pending) {
-      pending = buildPreview(project, previewVariables, builtKey, capture, signature).finally(() =>
-        previewBuilds.delete(builtKey),
-      );
+      pending = buildPreview(
+        project,
+        previewVariables,
+        builtKey,
+        capture,
+        signature,
+        entry,
+      ).finally(() => previewBuilds.delete(builtKey));
       previewBuilds.set(builtKey, pending);
     }
     const html = await pending;
