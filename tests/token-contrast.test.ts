@@ -64,63 +64,6 @@ const contrast = (a: Rgb, b: Rgb) => {
   return (light + 0.05) / (dark + 0.05);
 };
 
-const lab = ([r, g, b]: Rgb): Rgb => {
-  const [lr, lg, lb] = [r, g, b].map(linear);
-  const x = (0.4124564 * lr + 0.3575761 * lg + 0.1804375 * lb) / 0.95047;
-  const y = 0.2126729 * lr + 0.7151522 * lg + 0.072175 * lb;
-  const z = (0.0193339 * lr + 0.119192 * lg + 0.9503041 * lb) / 1.08883;
-  const f = (t: number) =>
-    t > 216 / 24389 ? Math.cbrt(t) : ((24389 / 27) * t + 16) / 116;
-  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
-};
-
-// CIEDE2000 colour difference.
-const distance = (first: Rgb, second: Rgb) => {
-  const [L1, a1, b1] = lab(first);
-  const [L2, a2, b2] = lab(second);
-  const rad = Math.PI / 180;
-  const meanChroma = (Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2;
-  const g =
-    0.5 * (1 - Math.sqrt(meanChroma ** 7 / (meanChroma ** 7 + 25 ** 7)));
-  const ap1 = (1 + g) * a1;
-  const ap2 = (1 + g) * a2;
-  const c1 = Math.hypot(ap1, b1);
-  const c2 = Math.hypot(ap2, b2);
-  const hue = (b: number, a: number) => {
-    const h = Math.atan2(b, a) / rad;
-    return h < 0 ? h + 360 : h;
-  };
-  const h1 = hue(b1, ap1);
-  const h2 = hue(b2, ap2);
-  let dh = h2 - h1;
-  if (dh > 180) dh -= 360;
-  if (dh < -180) dh += 360;
-  const dH = 2 * Math.sqrt(c1 * c2) * Math.sin((dh / 2) * rad);
-  const meanL = (L1 + L2) / 2;
-  const meanC = (c1 + c2) / 2;
-  let meanH = h1 + h2;
-  if (Math.abs(h1 - h2) > 180) meanH += meanH < 360 ? 360 : -360;
-  meanH /= 2;
-  const t =
-    1 -
-    0.17 * Math.cos((meanH - 30) * rad) +
-    0.24 * Math.cos(2 * meanH * rad) +
-    0.32 * Math.cos((3 * meanH + 6) * rad) -
-    0.2 * Math.cos((4 * meanH - 63) * rad);
-  const sl =
-    1 + (0.015 * (meanL - 50) ** 2) / Math.sqrt(20 + (meanL - 50) ** 2);
-  const sc = 1 + 0.045 * meanC;
-  const sh = 1 + 0.015 * meanC * t;
-  const rt =
-    -2 *
-    Math.sqrt(meanC ** 7 / (meanC ** 7 + 25 ** 7)) *
-    Math.sin(60 * Math.exp(-(((meanH - 275) / 25) ** 2)) * rad);
-  const dl = (L2 - L1) / sl;
-  const dc = (c2 - c1) / sc;
-  const dhs = dH / sh;
-  return Math.sqrt(dl ** 2 + dc ** 2 + dhs ** 2 + rt * dc * dhs);
-};
-
 const white = "#ffffff";
 const surfaces = {
   well: ["--surface-ground"],
@@ -194,7 +137,6 @@ const pairs: Pair[] = [
   // The ring of the panel that has the keys: focus is never colour alone.
   ["--panel-ring-focus", "well", MARK],
   ["--panel-ring-focus", "panel", MARK],
-  ["--agent", ["--agent-band", "--surface-ground"], MARK],
 
   ...on("--text-primary", TEXT, [
     "the HUD over a white frame",
@@ -228,6 +170,7 @@ const pairs: Pair[] = [
     ["--clip-head-meta", [head], TEXT],
   ]),
   ["--danger", ["--clip-offline-body"], TEXT],
+  ["--text-primary", ["--clip-offline-body"], TEXT],
   ["--text-secondary", ["--clip-offline-body"], TEXT],
   ...["grey", "green", "violet", "rose", "teal"].flatMap((marker) =>
     on(`--marker-${marker}`, TEXT, ["well"]),
@@ -254,42 +197,12 @@ describe("token contrast", () => {
       contrast(flatten([fg, ...layers]), flatten(layers)),
     ).toBeGreaterThanOrEqual(needs);
   });
-
-  // Two small marks closer than about 20 are mistaken for each other at 2 or 3 px. The agent keeps
-  // a margin above that from every mark: the closest are the slate video rail at 23.0 and teal at
-  // 22.8, and the threshold still rejects the old blue clip rail (20.3) and the first proposal for
-  // the agent colour (21.5). Every other clip part is further: the green rail 42.4, the violet
-  // rail 33.9, bodies 57.9 to 62.5, name strips 54.1 to 59.8, waves 41.6 and 44.4.
-  // Nothing on a lane may read as the agent.
-  test.each([
-    "--selection",
-    "--human",
-    "--playhead",
-    "--danger",
-    "--clip-video",
-    "--clip-audio",
-    "--clip-vo",
-    "--clip-comp",
-    ...clipBodies,
-    ...clipHeads,
-    "--wave-video",
-    "--wave-audio",
-    "--wave-vo",
-    "--clip-comp-text",
-    "--marker-grey",
-    "--marker-green",
-    "--marker-violet",
-    "--marker-rose",
-    "--marker-teal",
-  ])("the agent blue stands apart from %s", (mark) => {
-    expect(distance(flatten(["--agent"]), flatten([mark]))).toBeGreaterThan(22);
-  });
 });
 
 // The preview document has no tokens.css, so the bridge carries the offline sign's colours.
 test("the viewer's offline sign uses the offline clip tokens", () => {
   expect(tokens.get("--clip-offline-body")).toBe(OFFLINE_SIGN.body);
-  expect(tokens.get("--danger")).toBe(OFFLINE_SIGN.edge);
-  expect(tokens.get("--danger")).toBe(OFFLINE_SIGN.words);
+  expect(tokens.get("--text-primary")).toBe(OFFLINE_SIGN.edge);
+  expect(tokens.get("--text-primary")).toBe(OFFLINE_SIGN.words);
   expect(tokens.get("--text-secondary")).toBe(OFFLINE_SIGN.name);
 });

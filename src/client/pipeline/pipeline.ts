@@ -30,7 +30,13 @@ import { createCompositor } from "./compositor";
 import type { Layer } from "./compositor";
 import { SourceDecoder, nextDraw } from "./decoder";
 import { openRanges, readVideoTrack } from "./mp4";
-import { appearances, coversFrame, frameLayersAt } from "./layers";
+import {
+  appearances,
+  clipOwner,
+  coversFrame,
+  frameLayersAt,
+  scenePlacements,
+} from "./layers";
 import type { Appearance, Shown } from "./layers";
 import { sourceCache } from "./sources";
 import { drawsHtml, usePipeline, type PipelineStill } from "./setting";
@@ -199,7 +205,18 @@ export function attachPipeline(
    * The last planned view, drawn at the playhead while an edit shows an angle the plan never
    * classified, until the edit's document draws its own picture. A failed plan only keeps its reason.
    */
-  let holding: { view: TimelineView; reason: string | null } | null = null;
+  let holding: {
+    view: TimelineView;
+    reason: string | null;
+    /** The edit moves an angle the old document draws itself, which keeps its old place there. */
+    relaid: boolean;
+    /** Angles the edit moves that the old document hid: they hold unless the edit's plan draws them. */
+    revealed: Set<string>;
+    /** A plan arrived meanwhile and is read again once the edit's document is shown. */
+    replan: boolean;
+    /** The edit's plan, drawing its first picture; until it shows, the old plan is kept to return to. */
+    taking?: { plan: Plan; commit: () => void };
+  } | null = null;
   let skippedBehind = false;
   const viewToHold = (view: TimelineView) => {
     if (!plan || !planned || planned.view.composition !== view.composition)
@@ -218,7 +235,42 @@ export function attachPipeline(
       const angle = angleOf(view.timeline, clip);
       return angle && SCENE_LAYOUT[clip.scene][angle.role];
     });
-    return newAngle ? planned.view : undefined;
+    // The canvas places a changed scene at once, so it may only where it knows the files' sizes and
+    // draws every angle of the take: elsewhere the document still shows the old layout, and one
+    // half must not move alone.
+    const layout = (clip: Clip) =>
+      JSON.stringify([clip.scene, clip.sceneSteps]);
+    const before = new Map(
+      planned.view.timeline.clips.map((clip) => [clip.id, layout(clip)]),
+    );
+    const owner = clipOwner(view.timeline, plan);
+    const placedAt = scenePlacements(view.timeline, plan);
+    const order = new Set(plan.order);
+    const revealed = new Set<string>();
+    const native = (clip: Clip) => {
+      const verdict = owner(clip);
+      if (verdict !== null) return verdict === "hyperframes";
+      if (!before.has(clip.id) || order.has(clip.id)) return true;
+      revealed.add(clip.id);
+      return false;
+    };
+    const relaid = view.timeline.clips.some(
+      (clip) =>
+        (clip.scene || clip.sceneSteps) &&
+        layout(clip) !== before.get(clip.id) &&
+        (!placedAt(clip, clip.start) ||
+          view.timeline.clips.some(
+            (other) =>
+              (other === clip ||
+                (other.link !== null &&
+                  other.link === clip.link &&
+                  angleOf(view.timeline, other))) &&
+              native(other),
+          )),
+    );
+    return newAngle || relaid || revealed.size
+      ? { view: planned.view, relaid, revealed }
+      : undefined;
   };
   const sourceColours = new Map<string, FootageColour>();
   const explained = new Set<string>();
@@ -725,11 +777,19 @@ export function attachPipeline(
           await drawFrame(drawingPlan, generation);
         } catch (error) {
           if (
-            plan === drawingPlan &&
-            generation === footageGeneration &&
-            !closing.signal.aborted
+            plan !== drawingPlan ||
+            generation !== footageGeneration ||
+            closing.signal.aborted
           )
-            stop(error instanceof Error ? error.message : String(error));
+            continue;
+          // The edit's first picture failed: the old one stays until the edit's document shows.
+          if (holding?.taking) {
+            plan = holding.taking.plan;
+            holding.taking = undefined;
+            wanted = true;
+            continue;
+          }
+          stop(error instanceof Error ? error.message : String(error));
         }
       }
     } finally {
@@ -785,7 +845,7 @@ export function attachPipeline(
       !closing.signal.aborted;
     const { view: current, selection } = useTimeline.getState();
     const { frame, state } = useTransport.getState();
-    const view = holding?.view ?? current;
+    const view = holding && !holding.taking ? holding.view : current;
     if (!view || !isTimelinePath(view.composition)) return;
     const saved = planned;
     nextDraw();
@@ -986,6 +1046,14 @@ export function attachPipeline(
         auditionAtDraw.hovered !== currentAudition.hovered
       )
         return;
+      // Taking over at rest, a picture for a playhead that has since moved would cover the
+      // preview's newer one. The draw already waiting shows the new playhead.
+      if (
+        state.kind === "stopped" &&
+        !usePipeline.getState().active &&
+        useTransport.getState().frame !== frame
+      )
+        return;
       // Taking over during Play, the first picture decoded from a cold start is already behind
       // the preview's. Skip it once: the next draw starts from the frames decoded on from it.
       if (
@@ -1050,6 +1118,7 @@ export function attachPipeline(
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
+      if (holding?.taking && plan === drawingPlan) holding.taking.commit();
       tapScopes(
         aboveDrawn ? [canvas, aboveCanvas] : [canvas],
         playing || state.kind === "shuttle",
@@ -1105,7 +1174,13 @@ export function attachPipeline(
       void settle(pictures.map(({ standIn }) => standIn())).then(
         async (ready) => {
           try {
-            if (!arrived && !interrupted && (alternate || !wanted)) {
+            // A stand-in would end a hold whose exact picture can still fail.
+            if (
+              !arrived &&
+              !interrupted &&
+              (alternate || !wanted) &&
+              !holding?.taking
+            ) {
               provisional = paint(ready, true).catch(() => {});
               await provisional;
             }
@@ -1265,30 +1340,70 @@ export function attachPipeline(
         console.info(`[pipeline] HyperFrames draws a clip: ${reason}`);
       }
     if ("reason" in next) return giveBack(next.reason);
+    // Drawn now, the new layout would show beside the old document's native angles.
+    if (
+      holding &&
+      (holding.relaid ||
+        [...holding.revealed].some((id) => !Object.hasOwn(next.drawable, id)))
+    ) {
+      holding.replan = true;
+      return;
+    }
     sourceColours.clear();
     for (const [src, colour] of Object.entries(colours)) {
       const path = localMediaPath(view.composition, src);
       if (path !== null) sourceColours.set(path, colour);
     }
-    holding = null;
-    plan = next;
-    planned = {
-      source: response.revision,
-      timeline: response.timelineRevision,
-      view,
+    // The old picture stays until the canvas can open every angle it now draws; a file still
+    // being prepared leaves the edit to its document.
+    const revealed = holding?.revealed;
+    if (holding && revealed?.size) {
+      // A document that takes over first reads the plan again.
+      holding.replan = true;
+      const paths = new Set(
+        view.timeline.clips.flatMap((clip) =>
+          revealed.has(clip.id) && clip.src
+            ? (localMediaPath(view.composition, clip.src) ?? [])
+            : [],
+        ),
+      );
+      const opened = await Promise.all([...paths].map(sources.get)).then(
+        () => true,
+        () => false,
+      );
+      if (!isCurrent() || !holding || !opened) return;
+    }
+    const commit = () => {
+      holding = null;
+      planned = {
+        source: response.revision,
+        timeline: response.timelineRevision,
+        view,
+      };
+      const drawn = Object.keys(next.drawable);
+      const native = Object.keys(next.hyperframes);
+      const previous = usePipeline.getState();
+      usePipeline.setState({
+        drawn:
+          drawn.join("\n") === previous.drawn.join("\n")
+            ? previous.drawn
+            : drawn,
+        native:
+          native.join("\n") === previous.native.join("\n")
+            ? previous.native
+            : native,
+        sourceRefusals: refusals,
+      });
     };
-    const drawn = Object.keys(next.drawable);
-    const native = Object.keys(next.hyperframes);
-    const previous = usePipeline.getState();
-    usePipeline.setState({
-      drawn:
-        drawn.join("\n") === previous.drawn.join("\n") ? previous.drawn : drawn,
-      native:
-        native.join("\n") === previous.native.join("\n")
-          ? previous.native
-          : native,
-      sourceRefusals: refusals,
-    });
+    if (holding && revealed?.size && plan) holding.taking = { plan, commit };
+    else commit();
+    plan = next;
+    // An edit shown while this plan was on its way moved the view past the one it describes.
+    const shown = useTimeline.getState().view;
+    if (!holding && shown && shown !== view) {
+      const held = viewToHold(shown);
+      if (held) holding = { ...held, reason: null, replan: true };
+    }
     media.forgetFailures();
     sources.forgetFailures();
     // Read the index now: opening one mid-playback costs the clock a few frames.
@@ -1348,6 +1463,10 @@ export function attachPipeline(
     }),
     useTimeline.subscribe((state, previous) => {
       if (state.view === previous.view) return;
+      if (holding?.taking) {
+        plan = holding.taking.plan;
+        holding.taking = undefined;
+      }
       // The edit's document decodes the new angle itself until a plan can take it over.
       const held =
         state.view && usePipeline.getState().active
@@ -1355,7 +1474,10 @@ export function attachPipeline(
           : undefined;
       // Leaving the new angle, as Undo does, also leaves the plan asked for it.
       if (holding && !held) planRequest++;
-      holding = held ? (holding ?? { view: held, reason: null }) : null;
+      if (holding && held) {
+        holding.relaid ||= held.relaid;
+        for (const id of held.revealed) holding.revealed.add(id);
+      } else holding = held ? { ...held, reason: null, replan: false } : null;
       // The shown view already holds the edit: draw it once the timeline has shown it, and let
       // the server's plan follow.
       void afterPaint().then(draw);
@@ -1375,11 +1497,16 @@ export function attachPipeline(
     },
     /** The edit's document draws a picture of its own; it takes over unless a plan did first. */
     release() {
-      if (!holding) return;
-      const { reason } = holding;
-      holding = null;
-      plan = null;
-      stop(reason);
+      const held = holding;
+      if (!held) return;
+      // The old document can stay on screen for the frame the new one is shown in.
+      void afterPaint().then(() => {
+        if (holding !== held) return;
+        holding = null;
+        plan = null;
+        stop(held.reason);
+        if (held.replan) void refresh();
+      });
     },
     refreshDependencies() {
       plan = null;

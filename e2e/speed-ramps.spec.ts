@@ -8,6 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
+import { openMenuGroup } from "./menus";
 import { seekFrame } from "./position-helpers";
 
 /** The agent's Hero ramp from the design spec: 100% to 160% to 25% and back, over 6 s. */
@@ -152,6 +153,7 @@ test("speed points, eases, presets and reset each edit as one undo step", async 
   await page.keyboard.press("Control+z");
   await expect(points).toHaveCount(5);
   await page.locator('[data-clip="broll"]').click({ button: "right" });
+  await openMenuGroup(page, "Speed");
   await page.getByRole("menuitem", { name: "Reset speed" }).click();
   await expect(page.locator('[data-clip-speed="broll"]')).toHaveCount(0);
   await page.keyboard.press("Control+z");
@@ -378,6 +380,7 @@ test("Ctrl+R shows a constant clip's speed line, which drags its speed", async (
   await page.keyboard.press("Control+r");
   await expect(line).toBeVisible();
   await page.locator('[data-clip="plain"]').click({ button: "right" });
+  await openMenuGroup(page, "Speed");
   await expect(
     page.getByRole("menuitemcheckbox", { name: "Show speed curve" }),
   ).toHaveAttribute("aria-checked", "true");

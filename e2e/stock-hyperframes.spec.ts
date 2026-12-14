@@ -55,7 +55,7 @@ test("a folder that loads GSAP from the CDN, as stock HyperFrames examples do, p
     "matrix(1, 0, 0, 1, 100, 0)",
   );
   await expect(frame.locator("#words")).toHaveCSS("opacity", "0.5");
-  await expect(page.locator("header [role=alert]")).toHaveCount(0);
+  await expect(page.locator(".shell-notice [role=alert]")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("stock-example.png") });
   expect(await readFile(join(project.path, "index.html"), "utf8")).toBe(index);
 });

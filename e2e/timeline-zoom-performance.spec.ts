@@ -51,6 +51,62 @@ test(
   },
 );
 
+test(
+  "a later wheel zoom out hands the dense clips to the canvas again until it settles",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const project = await timelineWorkload(request, 1000);
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+    const body = page.locator('[data-clip="talk-245"]');
+    const canvas = page.locator('[data-clip-description="talk-245"]');
+    const fit = await page.evaluate(zoomShown, "talk-245");
+    const steps = (count: number, deltaY: number) =>
+      page.locator(".tl-lanes").evaluate(
+        async (lanes, { count, deltaY }) => {
+          const { left, width } = lanes.getBoundingClientRect();
+          const clientX = Math.round(left + width / 2);
+          const frame = () =>
+            new Promise((resolve) => requestAnimationFrame(resolve));
+          const drawn: boolean[] = [];
+          for (let step = 0; step < count; step++) {
+            lanes.dispatchEvent(
+              new WheelEvent("wheel", {
+                bubbles: true,
+                cancelable: true,
+                clientX,
+                ctrlKey: true,
+                deltaY,
+              }),
+            );
+            await frame();
+            await frame();
+            drawn.push(
+              !!lanes.querySelector('[data-clip-description="talk-245"]'),
+            );
+          }
+          return drawn;
+        },
+        { count, deltaY },
+      );
+
+    await steps(5, -20);
+    await expect(body).toHaveCount(1);
+    await expect(canvas).toHaveCount(0);
+    const zoomed = await page.evaluate(zoomShown, "talk-245");
+
+    // Zooming out past what the stretched clips can show, but not back to Fit, lays them out
+    // again on the canvas.
+    expect(await steps(3, 20)).toContain(true);
+    await expect(body).toHaveCount(1);
+    await expect(canvas).toHaveCount(0);
+    const settled = await page.evaluate(zoomShown, "talk-245");
+    expect(Number(settled.ppf)).toBeLessThan(Number(zoomed.ppf));
+    expect(Number(settled.ppf)).toBeGreaterThan(Number(fit.ppf));
+  },
+);
+
 /** The zoom, the time layer and who draws `id`, as the page stands. Runs in the page. */
 function zoomShown(id: string) {
   const grid = document.querySelector<HTMLElement>(".tl-grid")!;
@@ -175,5 +231,80 @@ test(
     await expect(body).toHaveCount(1);
     await expect(canvas).toHaveCount(0);
     expect(await boxes.count()).toBeGreaterThan(fit.boxes);
+  },
+);
+
+test(
+  "the hover box stays on the clip under the pointer while a pinch stretches the clips",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const project = await timelineWorkload(request, 1000);
+    const clip = await timelineClip(request, project.id, "talk-245");
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+
+    /**
+     * One pinch step at the pointer and, a frame later, the fingers still moving a little. Then
+     * the stretch and hover box in the frame that last step lands: a stretch rests 120 ms after
+     * its last step, which a slow frame can outlast.
+     */
+    const pinch = async () => {
+      const { x, y } = await timelinePick(page, clip);
+      await page.mouse.move(x, y);
+      await expect(page.locator(".tl-hover[data-hover]")).toHaveCount(1);
+      return page.locator(".tl-lanes").evaluate(
+        async (lanes, { x, y }) => {
+          const step = (deltaY: number) =>
+            lanes.dispatchEvent(
+              new WheelEvent("wheel", {
+                bubbles: true,
+                cancelable: true,
+                clientX: x,
+                clientY: y,
+                ctrlKey: true,
+                deltaY,
+              }),
+            );
+          const frame = () =>
+            new Promise((resolve) => requestAnimationFrame(resolve));
+          step(-20);
+          await frame();
+          step(-1);
+          await frame();
+          const hover = lanes
+            .querySelector(".tl-hover")!
+            .getBoundingClientRect();
+          const box = lanes
+            .querySelector('[data-clip="talk-245"]')
+            ?.getBoundingClientRect();
+          return {
+            x,
+            stretch:
+              lanes.querySelector<HTMLElement>(".tl-scaled")!.style.transform,
+            canvas: !!lanes.querySelector('[data-clip-description="talk-245"]'),
+            hover: { left: hover.left, right: hover.right },
+            box: box && { left: box.left, right: box.right },
+          };
+        },
+        { x, y },
+      );
+    };
+
+    // Leaving Fit, the canvas still draws the clip.
+    const fromFit = await pinch();
+    expect(fromFit.stretch).toContain("scaleX");
+    expect(fromFit.canvas).toBe(true);
+    expect(fromFit.hover.left).toBeLessThanOrEqual(fromFit.x);
+    expect(fromFit.hover.right).toBeGreaterThanOrEqual(fromFit.x);
+
+    // Zoomed in, the clip has its own box.
+    for (let step = 0; step < 4; step++)
+      await page.keyboard.press("Control+Equal");
+    await expect(page.locator('[data-clip="talk-245"]')).toHaveCount(1);
+    const zoomed = await pinch();
+    expect(zoomed.stretch).toContain("scaleX");
+    expect(zoomed.hover.left).toBeCloseTo(zoomed.box!.left, 0);
+    expect(zoomed.hover.right).toBeCloseTo(zoomed.box!.right, 0);
   },
 );

@@ -92,7 +92,7 @@ async function scan() {
   const progress = (stage: string, progress: number) => {
     if (wav) send({ type: "progress", stage, progress });
   };
-  registerRenderIsolation(input.sources);
+  registerRenderIsolation({ dir: input.projectDir, sources: input.sources });
   // They import the engine, so they load only once the isolation hooks are registered.
   const { compileForRender } = await import("@hyperframes/producer");
   const {

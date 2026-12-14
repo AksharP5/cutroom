@@ -4,6 +4,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
+import { openMenuGroup } from "./menus";
 import { waitForPreview } from "./preview-ready";
 
 const HistorySchema = z.object({
@@ -175,7 +176,7 @@ test("Copy style and Paste style carry one shape's look to other clips in one un
     await page
       .locator(`.tl-lanes [data-clip="${clip}"]`)
       .click({ button: "right" });
-    return page.getByRole("menu");
+    return openMenuGroup(page, "Look");
   };
   await page.locator('.tl-lanes [data-clip="badge"]').click();
   await page

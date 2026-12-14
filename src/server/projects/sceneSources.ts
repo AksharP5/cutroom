@@ -9,6 +9,7 @@ import {
 } from "@hyperframes/core/compiler";
 import { resolveSubCompositionContent } from "@hyperframes/parsers/sub-composition-validity";
 import { readProjectFile } from "@hyperframes/parsers/asset-resolution";
+import { rewriteAssetPath } from "@hyperframes/parsers/asset-paths";
 import {
   decodeAuthoredAttribute,
   encodeUrlPath,
@@ -81,11 +82,15 @@ export function sceneSources(projectDir: string) {
   };
 }
 
-/** Studio's standalone preview loads its children from the project URL in the browser. */
+/**
+ * Studio's standalone preview loads its children from the project URL in the browser. Export
+ * reads every path from the project root, so it names only scenes found in the owner's folder.
+ */
 export function rebasePreviewSceneSources(
   html: string,
   projectDir: string,
   owner: string,
+  { siblingsOnly = false } = {},
 ) {
   if (!html.includes("data-composition-src")) return html;
   const parts: string[] = [];
@@ -95,13 +100,57 @@ export function rebasePreviewSceneSources(
     if (attr?.kind !== "value") continue;
     const src = decodeAuthoredAttribute(attr.value);
     const selected = resolvePreviewCompositionSrc(projectDir, owner, src);
-    if (!selected || !existsSync(selected.file)) continue;
+    if (
+      !selected ||
+      (siblingsOnly && selected.renderable) ||
+      !existsSync(selected.file)
+    )
+      continue;
     const path = encodeUrlPath(
       relative(projectDir, selected.file).split(sep).join("/"),
     );
     if (path === src) continue;
     parts.push(html.slice(end, attr.valueStart), path);
     end = attr.valueEnd;
+  }
+  return end ? parts.join("") + html.slice(end) : html;
+}
+
+/**
+ * The runtime resolves a fetched scene's plain relative paths from the page, not the scene.
+ * Stylesheet links are the exception: it resolves those from the scene's own URL.
+ */
+export function rebaseSceneMediaSources(
+  html: string,
+  projectDir: string,
+  scene: string,
+) {
+  if (!scene.includes("/")) return html;
+  const parts: string[] = [];
+  let end = 0;
+  for (const { name, attributes } of scanHtmlOpeningTags(html)) {
+    if (name === "link") continue;
+    for (const attr of attributes) {
+      if (
+        attr.kind !== "value" ||
+        (attr.name !== "src" && attr.name !== "href")
+      )
+        continue;
+      const value = decodeAuthoredAttribute(attr.value).trim();
+      const next = rewriteAssetPath(scene, value, (path) =>
+        existsSync(join(projectDir, path)),
+      );
+      if (next === value) continue;
+      const quote = attr.quote || '"';
+      const encoded = next
+        .replaceAll("&", "&amp;")
+        .replaceAll(quote, quote === '"' ? "&quot;" : "&#39;");
+      parts.push(
+        html.slice(end, attr.valueStart),
+        attr.quote ? encoded : `${quote}${encoded}${quote}`,
+      );
+      end = attr.valueEnd;
+    }
   }
   return end ? parts.join("") + html.slice(end) : html;
 }

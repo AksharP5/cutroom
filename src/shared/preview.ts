@@ -3,6 +3,17 @@ import { z } from "zod";
 
 export type EditFrame = { clipId: string; time: number };
 
+/**
+ * Scene layouts the playing page takes in place: each changed clip's layout attributes, and the
+ * generated rules for each keyframes value they write after the rule all of them share.
+ */
+export const SceneLayoutUpdateSchema = z.object({
+  clips: z.record(z.string(), z.record(z.string(), z.string().nullable())),
+  base: z.string(),
+  rules: z.record(z.string(), z.string()),
+});
+export type SceneLayoutUpdate = z.infer<typeof SceneLayoutUpdateSchema>;
+
 export const TrackGainPreviewSchema = z.object({
   compositions: z.array(z.string()),
   signature: z.string(),
@@ -12,6 +23,7 @@ export const TrackGainPreviewSchema = z.object({
       volume: z.number().nonnegative().max(MAX_AUDIO_GAIN),
     }),
   ),
+  layout: SceneLayoutUpdateSchema.optional(),
 });
 export type TrackGainPreview = z.infer<typeof TrackGainPreviewSchema>;
 
@@ -146,6 +158,8 @@ export const PreviewReplySchema = z.object({
   source: z.literal("cutroom-preview"),
   id: z.string().optional(),
   state: PreviewStateSchema,
+  /** Absolute performance time the state was read, shared across the opaque iframe and editor. */
+  at: z.number().nonnegative().finite().optional(),
   error: z.string().optional(),
   hits: z.array(PictureHitSchema).optional(),
   boxes: z.array(ShownClipSchema).optional(),

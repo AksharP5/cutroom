@@ -557,10 +557,15 @@ test("each strip reads its highest peak since play under its meter, keeps it thr
   request,
 }) => {
   const { project } = await bench(request, "Mixer peaks");
+  // Until anything is measured, Main's loudness and every peak read as no reading, not silence.
+  await page.route("**/api/projects/*/loudness?**", () => {});
   const mixer = await openMixer(page, project.id);
+  await expect(
+    mixer.getByRole("button", { name: "Loudness stretches" }),
+  ).toHaveText("\u2013 LUFS\u2013 dBTP");
   const a1 = mixer.getByRole("group", { name: "A1 Audio 1" });
   const peak = a1.getByRole("button", { name: "Clear A1 peak" });
-  await expect(peak).toHaveText(/-inf$/);
+  await expect(peak).toHaveText(/\u2013$/);
   await expect(peak).toHaveAttribute("data-tip", "Clear peak");
 
   // Every strip with switches has them flush under its name, with no band between.
@@ -584,6 +589,12 @@ test("each strip reads its highest peak since play under its meter, keeps it thr
   await expect(play).toHaveAttribute("aria-pressed", "false");
   await expect(peak).toHaveText(/-18\.1$/);
   await peak.click();
+  await expect(peak).toHaveText(/\u2013$/);
+  // Played past its tone, A1 measures silence.
+  await seekFrame(page, 90);
+  await play.click();
+  await expect(peak).toHaveText(/-inf$/);
+  await play.click();
   await expect(peak).toHaveText(/-inf$/);
 });
 
@@ -655,7 +666,10 @@ test("strips collapse empty FX and members bands, grow together across Main, and
   expect(new Set(empty.strips.map((s) => s.switchesTop)).size).toBe(1);
 
   const newBus = mixer.getByRole("button", { name: "New bus" });
-  await expect(newBus).toHaveAttribute("data-tip", "New bus");
+  await expect(newBus).toHaveAttribute(
+    "data-tip",
+    "New bus from selected clips",
+  );
   await expect(newBus).toBeDisabled();
 
   // Route a clip through a bus and add two effects, then four (+2 more): every strip stays level.
@@ -836,3 +850,46 @@ async function encodedPeak(path: string, time: number) {
     peak = Math.max(peak, Math.abs(stdout.readFloatLE(at)));
   return peak;
 }
+
+test("faders tell assistive tech a finite range, the level in dB, and Silent at the bottom", async ({
+  page,
+  request,
+}) => {
+  const { project } = await bench(request, "Mixer fader range");
+  const mixer = await openMixer(page, project.id);
+  const voices = mixer.getByRole("group", { name: "Voices" });
+  const cap = voices.getByRole("slider", { name: "Voices gain" });
+  const range = async () =>
+    Object.fromEntries(
+      await Promise.all(
+        [
+          "aria-valuemin",
+          "aria-valuemax",
+          "aria-valuenow",
+          "aria-valuetext",
+        ].map(async (name) => [name, await cap.getAttribute(name)] as const),
+      ),
+    );
+
+  await cap.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(cap).toHaveAttribute("aria-valuetext", "-1.1 dB");
+  expect(await range()).toEqual({
+    "aria-valuemin": "-60",
+    "aria-valuemax": "12",
+    "aria-valuenow": "-1.1",
+    "aria-valuetext": "-1.1 dB",
+  });
+
+  await voices.locator(".mixer-value").dblclick();
+  await page.keyboard.type("-inf");
+  await page.keyboard.press("Enter");
+  await expect(cap).toHaveAttribute("aria-valuetext", "Silent");
+  expect(await range()).toEqual({
+    "aria-valuemin": "-60",
+    "aria-valuemax": "12",
+    "aria-valuenow": "-60",
+    "aria-valuetext": "Silent",
+  });
+});

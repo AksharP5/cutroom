@@ -10,7 +10,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { test, expect } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
-import { historyStep, menuRow } from "./menus";
+import { historyStep, menuRow, openMenuGroup } from "./menus";
 
 const ffmpeg = promisify(execFile);
 const width = 640;
@@ -626,6 +626,7 @@ test("Make this the look turns an adjustment layer into the look in one undo ste
     .toMatchObject([expect.anything(), [72, 104, 24], [236, 64, 160]]);
 
   await page.locator('.tl-lanes [data-clip="look"]').click({ button: "right" });
+  await openMenuGroup(page, "Look");
   await page.getByRole("menuitem", { name: "Make this the look" }).click();
   await expect
     .poll(async () => {
@@ -677,6 +678,7 @@ test("Make this the look turns an adjustment layer into the look in one undo ste
     .poll(async () => (await viewerPixels(page))[2])
     .not.toEqual([236, 64, 160]);
   await page.locator('.tl-lanes [data-clip="look"]').click({ button: "right" });
+  await openMenuGroup(page, "Look");
   await expect(
     page.getByRole("menuitem", { name: "Make this the look" }),
   ).toBeDisabled();

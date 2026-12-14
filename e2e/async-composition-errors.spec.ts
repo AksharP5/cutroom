@@ -98,7 +98,7 @@ for (const scenario of scenarios)
       });
       expect(save.isError).not.toBe(true);
       await page.goto(`/#project/${project.id}`);
-      const notice = page.locator("header [role=alert]");
+      const notice = page.locator(".shell-notice [role=alert]");
       const message = scenario.unknown
         ? "Unattributed rejection"
         : "Late nested boom";

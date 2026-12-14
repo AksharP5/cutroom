@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -128,12 +128,12 @@ for (const kind of [
       expect(JSON.stringify(view.content)).toContain(message);
       const startup = kind.endsWith("startup");
       // A failed startup stays reported until the file is fixed.
-      const headerAlert = page.locator("header [role=alert]");
-      await expect(headerAlert).toContainText(file);
-      await expect(headerAlert).toContainText(message);
+      const noticeAlert = page.locator(".shell-notice [role=alert]");
+      await expect(noticeAlert).toContainText(file);
+      await expect(noticeAlert).toContainText(message);
       await page.screenshot({ path: testInfo.outputPath("notice.png") });
       if (!startup) {
-        await headerAlert.getByRole("button", { name: "Dismiss" }).click();
+        await noticeAlert.getByRole("button", { name: "Dismiss" }).click();
         await page.getByRole("button", { name: "Play", exact: true }).click();
         await expect(
           page.getByRole("button", {
@@ -141,7 +141,7 @@ for (const kind of [
           }),
         ).not.toHaveText("00:00:00:00");
         await page.getByRole("button", { name: "Play", exact: true }).click();
-        await expect(headerAlert).toHaveCount(0);
+        await expect(noticeAlert).toHaveCount(0);
       }
       await write(original.content);
       await expect(page.locator("iframe[data-live]")).toHaveCount(1);
@@ -157,8 +157,44 @@ for (const kind of [
           ),
         )
         .toBe(false);
-      await expect(headerAlert).toHaveCount(0);
+      await expect(noticeAlert).toHaveCount(0);
     } finally {
       await client.close();
     }
   });
+
+test("a scene that fails to load stays reported after the outside edit that added it", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Outside scene", duration: 2, width: 320, height: 240 },
+      })
+    ).json(),
+  );
+  await mkdir(join(project.path, "compositions"));
+  await writeFile(
+    join(project.path, "compositions/broken.html"),
+    '<template><div id="root" data-composition-id="broken" data-width="320" data-height="240">Static title</div><script>throw new Error("Title setup exploded")</script></template>',
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toHaveCount(1);
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      "</main>",
+      '<div id="broken" class="clip" data-composition-id="broken" data-composition-src="compositions/broken.html" data-start="0" data-duration="2" data-track-index="3" data-width="320" data-height="240"></div></main>',
+    ),
+  );
+  const outside = page
+    .getByRole("status")
+    .filter({ hasText: "Outside edit added 1 clip." });
+  await expect(outside).toBeVisible();
+  await expect(outside).toHaveCount(0);
+  await expect(page.locator(".shell-notice [role=alert]")).toContainText(
+    "compositions/broken.html: Error: Title setup exploded",
+  );
+});

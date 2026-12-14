@@ -1045,9 +1045,9 @@ test("paused holds match native object-fit, transforms, opacity and stacking, th
 }, testInfo) => {
   // Leave a 972 × 547 picture so the resampling bounds compare the same pixels
   // after the programme rail takes 12 px of picture height, the panels sit 6 px apart and
-  // the status bar's row goes to the picture.
+  // the picture rises into the head row.
   await page.addInitScript(() =>
-    localStorage.setItem("cutroom.timelineHeight", "361"),
+    localStorage.setItem("cutroom.timelineHeight", "411"),
   );
   const { seek } = await openMedia(page, request, {
     pattern: true,
@@ -2016,7 +2016,7 @@ for (const action of ["play", "resume", "pause"] as const) {
   });
 }
 
-test("a distant seek holds the old picture, waits 300 ms and clears on the ready frame", async ({
+test("a distant seek holds the old picture, marks the clock as loading after 300 ms and clears it on the ready frame", async ({
   page,
   request,
 }) => {
@@ -2059,45 +2059,56 @@ test("a distant seek holds the old picture, waits 300 ms and clears on the ready
   await page.goto(`/#project/${project.id}`);
   const stage = page.locator(".edit-stage");
   const note = stage.locator(".edit-preparing");
+  const clock = page.getByRole("button", { name: /^Current time/ });
   const picture = stage.locator("iframe[data-live]");
   const old = picture.contentFrame().locator("#old-picture");
   const next = picture.contentFrame().locator("#new-picture");
   await expect(stage).toHaveAttribute("data-preview-ready");
   await expect(old).toBeVisible();
-  const observed = await stage.evaluateHandle((element) => {
-    const timing = { pending: 0, notice: 0, hiddenAtReady: false };
+  const observed = await page.evaluateHandle(() => {
+    const timing = { pending: 0, loading: 0, ready: 0, cleared: 0 };
     const observer = new MutationObserver(() => {
-      const preview = element.querySelector("iframe[data-live]");
-      const label = element.querySelector<HTMLElement>(".edit-preparing");
+      const stage = document.querySelector(".edit-stage");
+      const preview = stage?.querySelector("iframe[data-live]");
+      const loading = document
+        .querySelector(".edit-now")
+        ?.hasAttribute("data-loading");
       if (preview?.hasAttribute("data-seek-pending") && !timing.pending)
         timing.pending = performance.now();
-      if (timing.pending && label && !label.hidden && !timing.notice)
-        timing.notice = performance.now();
-      if (timing.notice && element.hasAttribute("data-preview-ready")) {
-        timing.hiddenAtReady = label?.hidden === true;
+      if (timing.pending && loading && !timing.loading)
+        timing.loading = performance.now();
+      if (timing.loading && stage?.hasAttribute("data-preview-ready"))
+        timing.ready ||= performance.now();
+      if (timing.ready && !loading) {
+        timing.cleared = performance.now();
         observer.disconnect();
       }
     });
-    observer.observe(element, {
+    observer.observe(document.body, {
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-seek-pending", "data-preview-ready", "hidden"],
+      attributeFilter: [
+        "data-seek-pending",
+        "data-preview-ready",
+        "data-loading",
+      ],
     });
     return timing;
   });
-  await page.getByRole("button", { name: /^Current time/ }).click();
+  const views = page.locator(".shell-views");
+  const settled = await views.boundingBox();
+  await clock.click();
   const field = page.getByRole("textbox", { name: "Go to time" });
   await field.pressSequentially("00200000");
   await field.press("Enter");
+  await expect(clock).not.toHaveAttribute("data-loading");
+  await expect(clock).toHaveAttribute("data-loading");
+  await expect(clock).toHaveAccessibleDescription("Loading frame");
+  await expect(clock.locator(".clock-loading")).toBeVisible();
+  expect(await views.boundingBox()).toEqual(settled);
   await expect(note).toBeHidden();
-  await expect(note).toHaveText("Loading frame 00:20:00:00");
-  await expect(note).toBeVisible();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Loading frame" }),
-  ).toHaveCount(0);
-  await expect(note).toHaveCSS("height", "26px");
   expect(
-    await observed.evaluate(({ pending, notice }) => notice - pending),
+    await observed.evaluate(({ pending, loading }) => loading - pending),
   ).toBeGreaterThanOrEqual(290);
   await expect(old).toBeVisible();
   await expect(next).toBeHidden();
@@ -2106,8 +2117,11 @@ test("a distant seek holds the old picture, waits 300 ms and clears on the ready
   );
   await expect(next).toBeVisible();
   await expect(stage).toHaveAttribute("data-preview-ready");
-  expect(await observed.evaluate(({ hiddenAtReady }) => hiddenAtReady)).toBe(
-    true,
-  );
+  await expect(clock).not.toHaveAttribute("data-loading");
+  await expect(clock).not.toHaveAccessibleDescription(/Loading/);
+  await expect(clock.locator(".clock-loading")).toHaveCount(0);
+  expect(
+    await observed.evaluate(({ ready, cleared }) => cleared - ready),
+  ).toBeLessThan(17);
   await expect(note).toBeHidden();
 });

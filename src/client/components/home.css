@@ -140,7 +140,7 @@
 .home-length:empty {
   display: none;
 }
-/* Agent work waiting: the agent's square and its count, in its blue. */
+/* Agent work waiting: the agent's hatched square and its count. */
 .home-review {
   flex: none;
   display: inline-flex;
@@ -155,7 +155,8 @@
   content: "";
   width: var(--size-chat-mark);
   height: var(--size-chat-mark);
-  background: currentColor;
+  background: var(--agent-hatch);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--agent);
 }
 .home-path,
 .home-unreadable {

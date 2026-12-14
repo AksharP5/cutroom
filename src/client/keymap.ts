@@ -84,6 +84,11 @@ export const keymap = {
     label: "Play around the selection or playhead",
     keys: ["/"],
   },
+  controlPlayAroundToPlayAroundCurrentClip: {
+    area: "Playback",
+    label: "Play around the clip under the playhead",
+    keys: ["Shift+/"],
+  },
   controlStepReverse: {
     area: "Playhead",
     label: "Previous frame",
@@ -180,6 +185,11 @@ export const keymap = {
   },
   controlFirstFrame: { area: "Playhead", label: "First frame", keys: [";"] },
   controlLastFrame: { area: "Playhead", label: "Last frame", keys: ["'"] },
+  controlGotoTimecode: {
+    area: "Playhead",
+    label: "Go to a time",
+    keys: ["="],
+  },
   markIn: { area: "Marks", label: "Mark in", keys: ["I"] },
   markOut: { area: "Marks", label: "Mark out", keys: ["O"] },
   markResetIn: { area: "Marks", label: "Clear in", keys: ["Alt+I"] },
@@ -294,6 +304,12 @@ export const keymap = {
   },
   editUndo: { area: "Edit", label: "Undo", keys: ["Ctrl+Z", "`"] },
   editRedo: { area: "Edit", label: "Redo", keys: ["Ctrl+Shift+Z"] },
+  cutroomFocusLeftPanel: {
+    area: "Panels",
+    label: "Focus the left panel's tabs",
+    keys: ["Ctrl+1"],
+    fields: true,
+  },
   viewActiveWindowSelectionMediaPoolClips: {
     area: "Panels",
     label: "Focus Media",
@@ -343,7 +359,7 @@ export const keymap = {
   },
   cutroomOpenComposition: {
     area: "View",
-    label: "Open the selected composition clip",
+    label: "Open the selected composition or captions",
     keys: ["Enter"],
   },
   viewToggleSourceTimeline: {

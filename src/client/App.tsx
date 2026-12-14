@@ -17,8 +17,11 @@ import {
   Folders,
   GearSix,
   Plus,
+  Rows,
+  SidebarSimple,
   WarningCircle,
 } from "@phosphor-icons/react";
+import { flushSync } from "react-dom";
 import { z } from "zod";
 import { ProjectSchema, type Project } from "../shared/project";
 import {
@@ -54,7 +57,13 @@ import { Toast } from "./components/Toast";
 import { Tooltip } from "./components/Tooltip";
 import { MediaDivider, WorkspaceDivider } from "./components/WorkspaceDivider";
 import { clearToasts, showToast, useWorkspace } from "./workspace";
-import { focusPanel, keymap, runAction, useKeymap } from "./keymap";
+import {
+  focusByKeyboard,
+  focusPanel,
+  keymap,
+  runAction,
+  useKeymap,
+} from "./keymap";
 import { MenuButton } from "./components/MenuButton";
 import type { MenuItem } from "./components/menu";
 import { useProblems } from "./lint";
@@ -168,18 +177,38 @@ export function App() {
   const [mode, setMode] = useState<EditorMode>("select");
   const editorTools = { mode, setMode };
   const [sourceRevision, setSourceRevision] = useState(0);
-  const [panel, setPanel] = useState<"review" | "script">("review");
   const reviewTab = useRef<HTMLButtonElement>(null);
+  const panelTabs = useRef<HTMLElement>(null);
   const [promptState, setPromptState] = useState<{
     projectId: string;
     text: string;
   } | null>(null);
   const prompt = promptState?.projectId === projectId ? promptState.text : null;
-  const [workPanel, setWorkPanel] = useState<"agent" | "notebook">("agent");
-  const chatVisible = workPanel === "agent";
-  const notebookVisible = workPanel === "notebook";
+  const leftOpen = useWorkspace((state) => state.left);
+  const leftLayout = useWorkspace((state) => state.leftLayout);
+  const chosenPanel = useWorkspace((state) => state.leftPanel);
+  // Split keeps Media above, so its own panel there is the Agent.
+  const leftPanel =
+    leftLayout === "split" && chosenPanel === "media" ? "agent" : chosenPanel;
+  const showPanel = (panel: typeof chosenPanel) =>
+    useWorkspace.setState({ left: true, leftPanel: panel });
+  // Chromium offers an image dragged within the page as Files too; only a drag from outside imports.
+  const pageDrag = useRef(false);
+  useEffect(() => {
+    const start = () => (pageDrag.current = true);
+    const end = () => (pageDrag.current = false);
+    document.addEventListener("dragstart", start);
+    document.addEventListener("dragend", end);
+    document.addEventListener("drop", end, true);
+    return () => {
+      document.removeEventListener("dragstart", start);
+      document.removeEventListener("dragend", end);
+      document.removeEventListener("drop", end, true);
+    };
+  }, []);
+  const chatVisible = leftOpen && leftPanel === "agent";
   const scriptVisibleRef = useRef(false);
-  scriptVisibleRef.current = panel === "script" && notebookVisible;
+  scriptVisibleRef.current = leftOpen && leftPanel === "script";
   const footagePipeline = usePipeline((state) => state.enabled);
   const holdShuttle = useHoldShuttle((state) => state.enabled);
   const audioScrubbing = useWorkspace((state) => state.audioScrubbing);
@@ -188,7 +217,7 @@ export function App() {
     (item) => item.review.status === "open",
   );
   // The Review tab says what waits on you, one number at a time: the agent's work (passes you have
-  // not accepted, and notes it answered or asked about) in its blue, or once none of that waits,
+  // not accepted, and notes it answered or asked about) on a chip, or once none of that waits,
   // your unsent notes in paper.
   const reviewChanges = useProjectReviewChanges(projectId ?? "", !!projectId);
   const agentWaiting =
@@ -213,6 +242,12 @@ export function App() {
     // Home is already the project list.
     fileProjectManager: () => {
       if (activeProjectId.current) setDialog("projects");
+    },
+    cutroomFocusLeftPanel: () => {
+      flushSync(() => useWorkspace.setState({ left: true }));
+      focusByKeyboard(
+        panelTabs.current?.querySelector<HTMLElement>("[aria-pressed=true]"),
+      );
     },
   });
   const [picker, setPicker] = useState<"file" | "directory" | null>(null);
@@ -452,8 +487,7 @@ export function App() {
   }, []);
   /** Shows a note in the Review panel, as a click on its timeline pin does. */
   const openReview = useCallback((id: string) => {
-    setPanel("review");
-    setWorkPanel("notebook");
+    useWorkspace.setState({ left: true, leftPanel: "review" });
     requestAnimationFrame(() =>
       document
         .getElementById(`review-note-${id}`)
@@ -494,7 +528,7 @@ export function App() {
     (value: string) => {
       if (!projectId || activeProjectId.current !== projectId) return;
       setPromptState({ projectId, text: value });
-      setWorkPanel("agent");
+      useWorkspace.setState({ left: true, leftPanel: "agent" });
     },
     [projectId],
   );
@@ -593,6 +627,13 @@ export function App() {
     ];
   };
 
+  const mediaPanel = project && (
+    <MediaPanel
+      key={project.id}
+      projectId={project.id}
+      projectPath={project.path}
+    />
+  );
   return (
     <div
       className="cutroom-app"
@@ -677,7 +718,11 @@ export function App() {
           />
         ))
       ) : (
-        <main className="workspace">
+        <main
+          className="workspace"
+          data-left={leftOpen ? leftLayout : "closed"}
+          data-panel={leftPanel}
+        >
           {/* The header's first cell sits over the left column; the editor draws the rest. */}
           <header className="shell-head-left">
             <button
@@ -690,25 +735,89 @@ export function App() {
             </button>
             <span className="header-divider" />
             <ProjectSwitcher project={project} items={projectMenu} />
+            {leftOpen && (
+              <button
+                className="icon-button shell-left-split"
+                aria-label="Media above"
+                data-tip="Media above"
+                aria-pressed={leftLayout === "split"}
+                onClick={() =>
+                  useWorkspace.setState({
+                    leftLayout: leftLayout === "split" ? "focus" : "split",
+                  })
+                }
+              >
+                <Rows
+                  size={16}
+                  weight={leftLayout === "split" ? "fill" : "regular"}
+                />
+              </button>
+            )}
+            <button
+              className="icon-button shell-left-toggle"
+              aria-label="Left panel"
+              data-tip="Left panel"
+              aria-controls="work-panel"
+              aria-pressed={leftOpen}
+              onClick={() => useWorkspace.setState({ left: !leftOpen })}
+            >
+              <SidebarSimple size={16} weight={leftOpen ? "fill" : "regular"} />
+            </button>
           </header>
           <WorkspaceDivider />
           <MediaDivider />
-          <MediaPanel
-            key={project.id}
-            projectId={project.id}
-            projectPath={project.path}
-          />
+          {leftLayout === "split" && mediaPanel}
           <section
             id="work-panel"
             className="work-panel"
             aria-label="Project workspace"
+            // Files dragged from outside open Media, which takes them with its own checks.
+            onDragEnter={(event) => {
+              if (
+                leftLayout === "focus" &&
+                !pageDrag.current &&
+                event.dataTransfer.types.includes("Files")
+              )
+                showPanel("media");
+            }}
           >
-            <nav className="workspace-tabs" aria-label="Workspace panels">
+            <nav
+              ref={panelTabs}
+              className="workspace-tabs"
+              aria-label="Workspace panels"
+              onKeyDown={(event) => {
+                const tabs = [
+                  ...event.currentTarget.querySelectorAll("button"),
+                ];
+                const at = tabs.indexOf(event.target as HTMLButtonElement);
+                const to: Record<string, number> = {
+                  ArrowLeft: at - 1,
+                  ArrowRight: at + 1,
+                  Home: 0,
+                  End: tabs.length - 1,
+                };
+                const index = to[event.key];
+                if (
+                  at < 0 ||
+                  index === undefined ||
+                  event.altKey ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.shiftKey
+                )
+                  return;
+                event.preventDefault();
+                const next = tabs[(index + tabs.length) % tabs.length];
+                next.focus();
+                next.click();
+              }}
+            >
               <button
-                className={chatVisible ? "active" : ""}
-                aria-pressed={chatVisible}
+                className={leftPanel === "agent" ? "active" : ""}
+                aria-pressed={leftPanel === "agent"}
+                tabIndex={leftPanel === "agent" ? 0 : -1}
                 title="Agent"
-                onClick={() => setWorkPanel("agent")}
+                onClick={() => showPanel("agent")}
               >
                 Agent
               </button>
@@ -716,47 +825,52 @@ export function App() {
                 ref={reviewTab}
                 aria-label="Review"
                 title="Review"
-                className={
-                  notebookVisible && panel === "review" ? "active" : ""
-                }
-                aria-pressed={notebookVisible && panel === "review"}
-                onClick={() => {
-                  setPanel("review");
-                  setWorkPanel("notebook");
-                }}
+                className={leftPanel === "review" ? "active" : ""}
+                aria-pressed={leftPanel === "review"}
+                tabIndex={leftPanel === "review" ? 0 : -1}
+                onClick={() => showPanel("review")}
               >
                 Review
-                {reviewCount && (
-                  <span className="note-count" data-tone={reviewCount.tone}>
-                    {reviewCount.count}
-                  </span>
-                )}
+                <span className="note-count-slot">
+                  {reviewCount && (
+                    <span className="note-count" data-tone={reviewCount.tone}>
+                      {reviewCount.count}
+                    </span>
+                  )}
+                </span>
               </button>
               <button
-                className={
-                  notebookVisible && panel === "script" ? "active" : ""
-                }
-                aria-pressed={notebookVisible && panel === "script"}
+                className={leftPanel === "script" ? "active" : ""}
+                aria-pressed={leftPanel === "script"}
+                tabIndex={leftPanel === "script" ? 0 : -1}
                 title="Script"
-                onClick={() => {
-                  setPanel("script");
-                  setWorkPanel("notebook");
-                }}
+                onClick={() => showPanel("script")}
               >
                 Script
               </button>
+              {leftLayout === "focus" && (
+                <button
+                  className={leftPanel === "media" ? "active" : ""}
+                  aria-pressed={leftPanel === "media"}
+                  tabIndex={leftPanel === "media" ? 0 : -1}
+                  title="Media"
+                  onClick={() => showPanel("media")}
+                >
+                  Media
+                </button>
+              )}
             </nav>
             <aside
               key={`notebook:${project.id}`}
               className="notebook"
-              hidden={!notebookVisible}
+              hidden={leftPanel !== "review" && leftPanel !== "script"}
             >
               <div className="notebook-content">
-                <div hidden={panel !== "review"}>
+                <div hidden={leftPanel !== "review"}>
                   <ReviewPanel
                     key={project.id}
                     projectId={project.id}
-                    visible={panel === "review" && notebookVisible}
+                    visible={leftOpen && leftPanel === "review"}
                     reviewChanges={reviewChanges}
                     items={projectDocument.items}
                     reviewError={projectDocument.reviewError}
@@ -798,12 +912,12 @@ export function App() {
                     onSend={() => ask("")}
                   />
                 </div>
-                <div hidden={panel !== "script"}>
+                <div hidden={leftPanel !== "script"}>
                   <ScriptPanel
                     key={project.id}
                     projectId={project.id}
                     revision={`${projectDocument.transcriptVersion}:${sourceRevision}`}
-                    visible={panel === "script" && notebookVisible}
+                    visible={leftOpen && leftPanel === "script"}
                     onChange={refreshDocument}
                     onSeek={seek}
                     onAsk={ask}
@@ -842,8 +956,7 @@ export function App() {
                 waitingNotes={newNotes}
                 toReview={reviewChanges?.pending ?? 0}
                 onOpenReview={() => {
-                  setPanel("review");
-                  setWorkPanel("notebook");
+                  showPanel("review");
                   reviewTab.current?.focus();
                 }}
                 onOpenNote={(note) => {
@@ -862,6 +975,8 @@ export function App() {
               />
             </EditorToolsContext.Provider>
           </section>
+          {/* Focus draws Media under the tabs, so it follows them in the keys' order. */}
+          {leftLayout === "focus" && mediaPanel}
           <section className="editor-workspace" aria-label="Video editor">
             <EditorToolsContext.Provider value={editorTools}>
               <EditorBoundary key={project.id} head={editorHead}>

@@ -27,6 +27,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Play reverse at 4x                           | `Shift+J`                                                                                                      | `controlFastReverse`                                   |
 | Stop                                         | `K`                                                                                                            | `controlStop`                                          |
 | Play around the selection or playhead        | `/`                                                                                                            | `controlPlayAroundToPlayAroundCurrentSelection`        |
+| Play around the clip under the playhead      | `Shift+/`                                                                                                      | `controlPlayAroundToPlayAroundCurrentClip`             |
 | Previous frame                               | `Left`                                                                                                         | `controlStepReverse`                                   |
 | Next frame                                   | `Right`                                                                                                        | `controlStepForward`                                   |
 | Back one second                              | `Shift+Left`                                                                                                   | `controlLargeStepReverse`                              |
@@ -45,6 +46,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Timeline end                                 | `End`                                                                                                          | `controlTimelineEnd`                                   |
 | First frame                                  | `;`                                                                                                            | `controlFirstFrame`                                    |
 | Last frame                                   | `'`                                                                                                            | `controlLastFrame`                                     |
+| Go to a time                                 | `=`                                                                                                            | `controlGotoTimecode`                                  |
 | Mark in                                      | `I`                                                                                                            | `markIn`                                               |
 | Mark out                                     | `O`                                                                                                            | `markOut`                                              |
 | Clear in                                     | `Alt+I`                                                                                                        | `markResetIn`                                          |
@@ -77,6 +79,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Move clips down a track                      | `Alt+Down`                                                                                                     | `editMoveClipsDown`                                    |
 | Undo                                         | `Ctrl+Z`, `` ` ``                                                                                              | `editUndo`                                             |
 | Redo                                         | `Ctrl+Shift+Z`                                                                                                 | `editRedo`                                             |
+| Focus the left panel's tabs                  | `Ctrl+1`                                                                                                       | `cutroomFocusLeftPanel`                                |
 | Focus Media                                  | `Ctrl+2`                                                                                                       | `viewActiveWindowSelectionMediaPoolClips`              |
 | Focus the Library                            | `Ctrl+6`                                                                                                       | `viewActiveWindowSelectionEffects`                     |
 | Focus the viewer on the source               | `Ctrl+3`                                                                                                       | `viewActiveWindowSelectionSourceViewer`                |
@@ -85,7 +88,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Focus the inspector                          | `Ctrl+9`                                                                                                       | `viewActiveWindowSelectionInspector`                   |
 | Show or hide the mixer                       | `Shift+7`                                                                                                      | `workspacePrimaryWorkspaceAudio`                       |
 | Show or hide code                            | `Ctrl+Alt+C`                                                                                                   | `cutroomToggleCode`                                    |
-| Open the selected composition clip           | `Enter`                                                                                                        | `cutroomOpenComposition`                               |
+| Open the selected composition or captions    | `Enter`                                                                                                        | `cutroomOpenComposition`                               |
 | Show the source or the timeline              | `Alt+Q`                                                                                                        | `viewToggleSourceTimeline`                             |
 | Fullscreen viewer                            | `P`, `Ctrl+F`                                                                                                  | `workspaceViewerModeCinemaViewer`                      |
 | Fit the timeline, or return to the last zoom | `Shift+Z`                                                                                                      | `viewZoomSubZoomToFit`                                 |
@@ -160,7 +163,11 @@ Shift+S turns audio scrubbing on or off. It is on by default. While it is on, dr
 
 Space on the last frame plays from the start, or from In with Loop on.
 
+`=` opens the clock for a time: type its digits, which fill from the right, then Enter to go there or Esc to stay.
+
 `/` plays from two seconds before the selected clips, gap or cut to two seconds after them, or two seconds either side of the playhead when nothing is selected, then puts the playhead back. Press `/` again to restart the pass. With Loop on it repeats. Any other playback key or seek ends it.
+
+Shift+`/` does the same around the clip Q and W would act on, with its linked partners, whatever is selected. With no clip under the playhead it says so. In the source viewer it plays the whole source.
 
 Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom.
 
@@ -168,7 +175,7 @@ Ctrl+Alt+Shift+V starts recording a voiceover at the playhead, even with no trac
 
 ## Source viewer
 
-Double-click a file in Media, press Enter on it, or choose Open in source viewer from its menu to load it in the viewer. While the viewer shows a source, the playback, playhead and mark keys drive it: I and O mark the part you want, and Up and Down move between its marks and ends. Alt+Q, or Timeline and Source in the header, switches the viewer between the source and the timeline. Each file keeps its own marks across reloads, outside undo, and reopens at its In mark. A still runs five seconds.
+Double-click a file in Media, press Enter on it, or choose Open in source viewer from its menu to load it in the viewer. While the viewer shows a source, the playback, playhead and mark keys drive it: I and O mark the part you want, and Up and Down move between its marks and ends. Alt+Q, or Timeline and Source beside the clock, switches the viewer between the source and the timeline. Each file keeps its own marks across reloads, outside undo, and reopens at its In mark. A still runs five seconds.
 
 F9 inserts the marked part at the timeline's playhead and F10 overwrites with it, whichever the viewer shows. With no marks they place the whole file. The viewer then shows the timeline and the playhead moves to the end of the new clip, so the next F9 or F10 follows on. F11 replaces the clip under the playhead on the destination track, lining up the source and timeline playheads and keeping the clip's length, so the source needs enough media on both sides. F12 places the marked part on a free track above the video destination, adding a track if needed. A source with only sound goes on a free audio track below the audio destination.
 
@@ -178,7 +185,7 @@ Timeline editing keys such as Q, W, E, X, Shift+X, M and the paste keys act on t
 
 ## Selecting
 
-Ctrl+A selects every clip on unlocked tracks, including tracks with auto-select off and clips that are off. Shift+A and Esc clear the selection. Inside a sub-composition, Esc with nothing selected returns to the composition above, and Enter opens the selected composition clip.
+Ctrl+A selects every clip on unlocked tracks, including tracks with auto-select off and clips that are off. Shift+A and Esc clear the selection. Inside a sub-composition, Esc with nothing selected returns to the composition above, and Enter opens the selected composition clip. On generated captions, Enter opens Script on their footage instead, as double-click does ([Captions](editing.md#captions)).
 
 Shift+V selects the clip Q and W would act on, with its linked partners, and every other clip under the playhead that fits within it, such as a title over the shot. A clip that runs past it, such as a music bed, stays out.
 
@@ -192,7 +199,7 @@ While text is selected in chat, notes, code or a field, Ctrl+A, Ctrl+C and Ctrl+
 
 ## Editing
 
-Each key press is one undo step and acts on the clips that were on screen when you pressed it. If an agent changed those clips first, nothing happens and the header says "An agent changed those clips first. Press it again." When an edit is refused, the header says why.
+Each key press is one undo step and acts on the clips that were on screen when you pressed it. If an agent changed those clips first, nothing happens and the notice says "An agent changed those clips first. Press it again." When an edit is refused, the notice says why.
 
 Q, W, E and Ctrl+\ act on the selected clips under the playhead, or, when none is selected there, on the clips under it on unlocked auto-select tracks. At a cut the playhead is on the incoming clip. Q and W ripple trim one clip and its linked partners, picture first, and every other auto-select track loses the same time so sync holds. If that would take a whole clip off another track, such as a short title, the trim is refused and a red bracket marks the clip in the way. Turn auto-select off on a track to leave it alone. Q leaves the playhead on the clip's new start and W at the cut. E and Ctrl+\ razor only where the playhead is inside a clip.
 
@@ -200,7 +207,7 @@ Shift+[ and Shift+] trim the start or end of every clip under the playhead on un
 
 X and Backspace lift the selection and leave a gap. Shift+X and Delete ripple delete it. A ripple delete that would take an unselected whole clip off another track is refused, the clips in the way get a red bracket, and the viewer says what it would remove and, when one long selected clip such as a music bed causes it, which clip to deselect. With a gap selected, all four keys close it.
 
-With nothing selected and both In and Out marked, X and Shift+X take In to Out off every unlocked auto-select track, so I, O, Shift+X cuts out a pause. The marks clear, the playhead parks on In, and one undo puts it all back. The header says when the range removed a whole clip from another track, and a ripple delete is refused when it would remove a clip from a track that only follows through sync lock. With only one mark set, the header says which one is missing.
+With nothing selected and both In and Out marked, X and Shift+X take In to Out off every unlocked auto-select track, so I, O, Shift+X cuts out a pause. The marks clear, the playhead parks on In, and one undo puts it all back. The notice says when the range removed a whole clip from another track, and a ripple delete is refused when it would remove a clip from a track that only follows through sync lock. With only one mark set, the notice says which one is missing.
 
 Ctrl+Shift+X copies the selected clips and ripple deletes them, so Ctrl+V or Ctrl+Shift+V puts them back elsewhere.
 
@@ -224,7 +231,7 @@ Alt+Shift+T adds a five-second lower-left title at the playhead on the first unl
 
 Ctrl+C copies the selected clips with their linked partners, and Ctrl+X copies and lifts them. Ctrl+V pastes at the playhead, overwriting only the copied spans, with picture and standalone sound on their original tracks. Ctrl+Shift+V inserts instead, opening the whole copied span, gaps included, and rippling the destination tracks and unlocked tracks with sync lock on. Both select what they pasted. The clipboard belongs to the project and lasts while the server runs, and the timeline you paste into must have the same frame rate.
 
-Alt+V pastes the copied clip's transform, keyframes, grade, region, gain, audio effects and constant speed onto the selected clips. A different speed resizes the clips and ripples what follows on unlocked tracks with sync lock on. If either clip has a speed ramp, the speed is skipped and a notice says so.
+Alt+V pastes the copied clip's transform, keyframes, grade, region, gain, audio effects and constant speed onto the selected clips. A different speed resizes the clips and ripples what follows on unlocked tracks with sync lock on. If either clip has a speed ramp, or the destination is linked to a composition, the speed is skipped and a notice says so.
 
 ## Transitions and fades
 
@@ -246,8 +253,9 @@ On home, the arrow keys, Home and End move between projects, Enter opens one, an
 
 ## Panels
 
-The panel keys move the keyboard between panels from anywhere in the editor, even from a text field, which keeps its value or draft. Dialogs, menus and popovers keep the keyboard until they close. Ctrl+1 and Ctrl+7 show the unsupported shortcut notice.
+The panel keys move the keyboard between panels from anywhere in the editor, even from a text field, which keeps its value or draft. Dialogs, menus and popovers keep the keyboard until they close. Ctrl+7 shows the unsupported shortcut notice.
 
+- Ctrl+1 shows the left panel and focuses its current tab. Left and Right, Home and End switch between Agent, Review, Script and Media, and focus stays on the tab, so Tab goes on into the panel it shows. A draft in the composer stays where you left it.
 - Ctrl+2 returns to the last focused file in Media, or the first file. Up, Down, Home and End move between files. Enter opens the file in the source viewer. If Compositions is open, Ctrl+2 focuses that list instead. Use Up and Down to choose a composition and Enter to open it.
 - Ctrl+3 and Ctrl+5 focus the viewer, showing the loaded source or the timeline. With no file loaded, Ctrl+3 says so.
 - Ctrl+4 focuses the timeline and shows it in the viewer.
@@ -258,9 +266,9 @@ A line along the top edge marks the panel with the keyboard.
 
 ## Menus
 
-Right-click a clip, an empty lane, a track header, a file in Media, the picture or a project on home to open its menu. The menu key and Shift+F10 open it from the keyboard for the selected clips or the focused header, file or project. Up and Down move between rows, Home and End jump, letters search, Enter or Space chooses, and Esc closes the menu. A click outside closes it without acting on what is under it. A row with a shortcut shows its key and does the same as the key. Unavailable rows stay in the menu, dimmed, and are skipped.
+Right-click a clip, an empty lane, a track header, a file in Media, the picture or a project on home to open its menu. The menu key and Shift+F10 open it from the keyboard for the selected clips or the focused header, file or project. Up and Down move between rows, Home and End jump, letters search, Enter or Space chooses, and Esc closes the menu. A click outside closes it without acting on what is under it. A row with a shortcut shows its key and does the same as the key. Unavailable rows stay in the menu, dimmed, and are skipped. The clip menu keeps everyday edits, Reveal media and Inspector at the top and gathers the rest under Speed, Scene, Audio and Look. Point at one of these, or press Right, Enter or Space on it, to open its rows beside it; Left or Esc goes back to the group.
 
-A right-click on a clip selects it with its linked partners unless it is already selected, so the menu acts on the whole selection. A right-click on an empty lane clears the selection. On the picture, with Select, a right-click picks the clip under the pointer. With synced camera or screen pieces selected, the clip menu lists the scenes and No scene, with the selected pieces' scene checked.
+A right-click on a clip selects it with its linked partners unless it is already selected, so the menu acts on the whole selection. A right-click on an empty lane clears the selection. On the picture, with Select, a right-click picks the clip under the pointer. With synced camera or screen pieces selected, the clip menu's Scene group lists the scenes and No scene, with the selected pieces' scene checked.
 
 With dialogue clips selected, press Shift+F10 and choose **Even out levels** to reduce loudness differences in one undo step.
 
@@ -304,4 +312,4 @@ Press Enter on an effect to focus its first setting. Tab and Shift+Tab cycle thr
 
 On an audio track, the R button arms the microphone, and the microphone icon chooses the input. The armed header shows a level meter and a Record button. Record, or Ctrl+Alt+Shift+V, plays and records from the playhead. A take stops at the end of the timeline or after 30 minutes and goes on empty space on the armed track, or on a new audio track where it would overlap. One undo removes it.
 
-Drag the divider beside the left column (300 to 560 px, kept across reloads and new windows), the seam above the timeline, or the seam under Media to resize them. Focused, the arrow keys move them, Home and End jump to the limits, and Enter or a double-click restores the default. Drag the bottom border of a track header to resize that track, or focus it and use Up and Down. Esc cancels a height drag. Compact, Normal and Tall in the bar's More menu set every track and clear single-track sizes.
+Drag the divider beside the left column (300 to 560 px, kept across reloads and new windows), the seam above the timeline, or the seam under Media while it sits above the Agent to resize them. Focused, the arrow keys move them, Home and End jump to the limits, and Enter or a double-click restores the default. Drag the bottom border of a track header to resize that track, or focus it and use Up and Down. Esc cancels a height drag. Compact, Normal and Tall in the bar's More menu set every track and clear single-track sizes.
