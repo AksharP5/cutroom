@@ -1,5 +1,9 @@
 // Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
+import {
+  decodeAuthoredAttribute,
+  scanHtmlOpeningTags,
+} from "@hyperframes/parsers/html-attribute-spans";
 // fallow-ignore-file code-duplication complexity
 /**
  * HTML Compiler for Producer
@@ -214,14 +218,41 @@ class EmptyCompositionError extends Error {
   }
 }
 
-/** The html with each data-composition-src as the project-relative path it names (%xx decoded, no leading /). */
+/**
+ * The html with each data-composition-src as the project-relative file it names (%xx decoded, no leading /).
+ * Authored references are URLs; from here on they are file paths, read with compositionFile and never decoded again.
+ * A reference outside the project is refused here: left as authored, it would later be read as a file path.
+ */
 function normalizeCompositionSrcs(html: string, projectDir: string): string {
-  return html.replace(/(\bdata-composition-src=)(["'])([^"']*)\2/g, (whole, name, quote, value) => {
-    if (!value.includes("%") && !value.startsWith("/")) return whole;
-    const file = resolveCompositionSrc(projectDir, value);
-    if (file === null) return whole;
-    return `${name}${quote}${relative(projectDir, file).split(sep).join("/")}${quote}`;
-  });
+  if (!html.includes("data-composition-src")) return html;
+  let normalized = "";
+  let end = 0;
+  const outside: Array<{ srcPath: string; detail: string }> = [];
+  for (const { attributes } of scanHtmlOpeningTags(html)) {
+    const attr = attributes.find(({ name }) => name === "data-composition-src");
+    if (attr?.kind !== "value") continue;
+    const srcPath = decodeAuthoredAttribute(attr.value);
+    const file = resolveCompositionSrc(projectDir, srcPath);
+    if (file === null) {
+      outside.push({ srcPath, detail: "it is outside the project folder" });
+      continue;
+    }
+    const quote = attr.quote || '"';
+    const path = relative(projectDir, file)
+      .split(sep)
+      .join("/")
+      .replaceAll("&", "&amp;")
+      .replaceAll(quote, quote === '"' ? "&quot;" : "&#39;");
+    normalized += html.slice(end, attr.valueStart) + (attr.quote ? path : `"${path}"`);
+    end = attr.valueEnd;
+  }
+  if (outside.length) throw new EmptyCompositionError(outside);
+  return normalized + html.slice(end);
+}
+
+function compositionFile(projectDir: string, path: string): string | null {
+  const file = resolve(projectDir, path);
+  return isPathInside(file, projectDir) ? file : null;
 }
 
 /**
@@ -253,7 +284,7 @@ function assertSubCompositionsUsable(
     if (!srcPath) continue;
     if (isUnresolvedAssetPlaceholder(srcPath)) continue; // __UPPER__ placeholder or unresolved templating token — not a real reference (shared with lint via @hyperframes/parsers)
 
-    const filePath = resolveCompositionSrc(projectDir, srcPath);
+    const filePath = compositionFile(projectDir, srcPath);
     if (filePath === null) {
       problems.push({ srcPath, detail: "it is outside the project folder" });
       continue;
@@ -296,7 +327,11 @@ function assertSubCompositionsUsable(
     const nestedVisited = new Set(visited);
     nestedVisited.add(filePath);
     try {
-      assertSubCompositionsUsable(fileHtml, projectDir, nestedVisited);
+      assertSubCompositionsUsable(
+        normalizeCompositionSrcs(fileHtml, projectDir),
+        projectDir,
+        nestedVisited,
+      );
     } catch (err) {
       if (err instanceof EmptyCompositionError) {
         problems.push(...err.problems);
@@ -794,7 +829,7 @@ async function parseSubCompositions(
     const srcPath = el.getAttribute("data-composition-src");
     if (!srcPath) continue;
 
-    const filePath = resolveCompositionSrc(projectDir, srcPath);
+    const filePath = compositionFile(projectDir, srcPath);
     if (filePath === null) continue;
 
     // Circular reference guard
@@ -1026,10 +1061,14 @@ function inlineSubCompositions(
       resolveHtml: (srcPath: string) => {
         let compHtml = subCompositions.get(srcPath) || null;
         if (!compHtml) {
-          const filePath = resolveCompositionSrc(projectDir, srcPath);
+          const filePath = compositionFile(projectDir, srcPath);
           const read = filePath ? readProjectFile(filePath) : null;
           if (read?.kind === "file") {
-            compHtml = rewriteUnresolvableGsapToCdn(read.text, projectDir, srcPath);
+            compHtml = rewriteUnresolvableGsapToCdn(
+              normalizeCompositionSrcs(read.text, projectDir),
+              projectDir,
+              srcPath,
+            );
           }
         }
         return compHtml;
