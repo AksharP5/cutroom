@@ -77,6 +77,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Move clips down a track                      | `Alt+Down`                                                                                                     | `editMoveClipsDown`                                    |
 | Undo                                         | `Ctrl+Z`, `` ` ``                                                                                              | `editUndo`                                             |
 | Redo                                         | `Ctrl+Shift+Z`                                                                                                 | `editRedo`                                             |
+| Focus the left panel's tabs                  | `Ctrl+1`                                                                                                       | `cutroomFocusLeftPanel`                                |
 | Focus Media                                  | `Ctrl+2`                                                                                                       | `viewActiveWindowSelectionMediaPoolClips`              |
 | Focus the Library                            | `Ctrl+6`                                                                                                       | `viewActiveWindowSelectionEffects`                     |
 | Focus the viewer on the source               | `Ctrl+3`                                                                                                       | `viewActiveWindowSelectionSourceViewer`                |
@@ -246,8 +247,9 @@ On home, the arrow keys, Home and End move between projects, Enter opens one, an
 
 ## Panels
 
-The panel keys move the keyboard between panels from anywhere in the editor, even from a text field, which keeps its value or draft. Dialogs, menus and popovers keep the keyboard until they close. Ctrl+1 and Ctrl+7 show the unsupported shortcut notice.
+The panel keys move the keyboard between panels from anywhere in the editor, even from a text field, which keeps its value or draft. Dialogs, menus and popovers keep the keyboard until they close. Ctrl+7 shows the unsupported shortcut notice.
 
+- Ctrl+1 shows the left panel and focuses its current tab. Left and Right, Home and End switch between Agent, Review, Script and Media, and focus stays on the tab, so Tab goes on into the panel it shows. A draft in the composer stays where you left it.
 - Ctrl+2 returns to the last focused file in Media, or the first file. Up, Down, Home and End move between files. Enter opens the file in the source viewer. If Compositions is open, Ctrl+2 focuses that list instead. Use Up and Down to choose a composition and Enter to open it.
 - Ctrl+3 and Ctrl+5 focus the viewer, showing the loaded source or the timeline. With no file loaded, Ctrl+3 says so.
 - Ctrl+4 focuses the timeline and shows it in the viewer.

@@ -294,6 +294,12 @@ export const keymap = {
   },
   editUndo: { area: "Edit", label: "Undo", keys: ["Ctrl+Z", "`"] },
   editRedo: { area: "Edit", label: "Redo", keys: ["Ctrl+Shift+Z"] },
+  cutroomFocusLeftPanel: {
+    area: "Panels",
+    label: "Focus the left panel's tabs",
+    keys: ["Ctrl+1"],
+    fields: true,
+  },
   viewActiveWindowSelectionMediaPoolClips: {
     area: "Panels",
     label: "Focus Media",
