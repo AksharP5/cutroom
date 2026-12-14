@@ -146,6 +146,8 @@ export const PreviewReplySchema = z.object({
   source: z.literal("cutroom-preview"),
   id: z.string().optional(),
   state: PreviewStateSchema,
+  /** Absolute performance time the state was read, shared across the opaque iframe and editor. */
+  at: z.number().nonnegative().finite().optional(),
   error: z.string().optional(),
   hits: z.array(PictureHitSchema).optional(),
   boxes: z.array(ShownClipSchema).optional(),
