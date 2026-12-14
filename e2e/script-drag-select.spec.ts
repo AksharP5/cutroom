@@ -330,3 +330,29 @@ test(
     expect(medianP95).toBeLessThan(1000 / 60);
   },
 );
+
+test("the script reads in timed sentences and marks the word under the playhead", async ({
+  page,
+  request,
+}) => {
+  // Sentences end at w4, w14 … w94: the one from w75 to w84 runs past the 80th word.
+  const panel = await openScript(
+    page,
+    request,
+    (index) => `w${index}${index % 10 === 4 || index === 99 ? "." : ""}`,
+    100,
+    0.5,
+  );
+  const sentence = (name: string) =>
+    panel.locator(".transcript-sentence", {
+      has: page.getByRole("button", { name, exact: true }),
+    });
+  await expect(sentence("w79")).toContainText("w75 w76 w77 w78 w79 w80");
+  await expect(sentence("w79")).toHaveAttribute("data-time", "0:38");
+  await expect(panel.locator(".transcript-sentence")).toHaveCount(11);
+
+  await panel.getByRole("button", { name: "w12", exact: true }).click();
+  await expect(panel.locator("[data-current]")).toHaveText("w12");
+  await panel.getByRole("button", { name: "w30", exact: true }).click();
+  await expect(panel.locator("[data-current]")).toHaveText("w30");
+});
