@@ -67,6 +67,13 @@ export const hasRamp = (
   clip: Pick<Clip, "automation" | "mediaStart" | "playbackRate">,
 ) => !!clip.automation?.includes('"rate"') && !!readClipSource(clip).lane;
 
+/**
+ * Whether a speed edit can retime the clip. Speed belongs to video and sound: the timed parts of a
+ * composition play at their own times whatever rate its host carries.
+ */
+export const takesSpeed = (clip: Pick<Clip, "kind" | "mediaStart">) =>
+  clip.mediaStart !== null && clip.kind !== "composition";
+
 /** The clip's ramp points, or null when it plays at a constant speed. */
 export function speedPoints(clip: Clip, fps: Fps): SpeedPoint[] | null {
   const { lane } = readClipSource(clip);

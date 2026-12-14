@@ -13,9 +13,12 @@ import {
   regionStyle,
 } from "../../shared/timeline/regionStyle";
 import { isAudioKind } from "../../shared/timeline/schema";
-import type { Clip } from "../../shared/timeline/schema";
+import type { Clip, Timeline } from "../../shared/timeline/schema";
 import {
   compositionSize,
+  SCENE_ATTRIBUTE,
+  storedTimeline,
+  STEPS,
   scopeElements,
   trackStackingStyle,
 } from "./composition";
@@ -28,8 +31,35 @@ import {
 import { declaredFonts, titleStyle } from "./titles";
 import { transitionStyle } from "./transitions";
 import { VERSIONS_ATTRIBUTE } from "./versions";
+import { writeClipStyle } from "./style";
 
 type SourceElement = ParsedComposition["root"];
+
+const scenePlaced = () => [
+  SCENE_ATTRIBUTE,
+  STEPS,
+  "data-x",
+  "data-y",
+  "data-hf-edit-base-x",
+  "data-hf-edit-base-y",
+];
+
+/** Attributes a scene writes from its own value, which the scene fields compare instead. */
+function withoutScenePlacement(
+  attrs: Record<string, string>,
+  clip: Clip,
+): Record<string, string> {
+  if (!clip.scene && !clip.sceneSteps) return attrs;
+  const placed = scenePlaced();
+  const rest = Object.fromEntries(
+    Object.entries(attrs).filter(
+      ([name]) =>
+        !placed.includes(name) && (clip.hasAudio || name !== "data-hidden"),
+    ),
+  );
+  const style = writeClipStyle(attrs.style, { scale: null, "clip-path": null });
+  return style === null ? rest : { ...rest, style };
+}
 
 // Only declarations that do not use the pieces' identity, timing, or position in
 // the document can take part in a source join. Cutroom's generated sheets are
@@ -118,7 +148,10 @@ export function generatedTimelineStyles(parsed: ParsedComposition) {
     ),
     transitionStyle(),
     keyframeStyle(
-      clips.flatMap(
+      storedTimeline(
+        parsed.timeline,
+        compositionSize(parsed.root),
+      ).clips.flatMap(
         (clip) =>
           keyframesAttribute(elementClip(clip, fps).keyframes, fps) ?? [],
       ),
@@ -282,9 +315,11 @@ export function rejoinSourceCheck(
     }
     return null;
   };
-  const attrsOf = (element: SourceElement) =>
+  const attrsOf = (element: SourceElement, clip: Clip) =>
     Object.fromEntries(
-      Object.entries(element.attrs).filter(([name]) => !rejoinWindow.has(name)),
+      Object.entries(withoutScenePlacement(element.attrs, clip)).filter(
+        ([name]) => !rejoinWindow.has(name),
+      ),
     );
   return (left: Clip, right: Clip): boolean => {
     const a = sourceOf(left.id);
@@ -297,7 +332,8 @@ export function rejoinSourceCheck(
       !b.doc.nodes[b.element.index]?.own[1]
     )
       return false;
-    if (!Bun.deepEquals(attrsOf(a.element), attrsOf(b.element))) return false;
+    if (!Bun.deepEquals(attrsOf(a.element, left), attrsOf(b.element, right)))
+      return false;
     const aOrigin = a.element.attrs["data-sync-origin"];
     const bOrigin = b.element.attrs["data-sync-origin"];
     if (
@@ -398,6 +434,7 @@ export function joinSourceCheck(
       )
     );
   };
+  let stored: Timeline | undefined;
   return (pairs: readonly [Clip, Clip][]) => {
     for (const [from, to] of pairs) {
       const refuse = (reason: string) =>
@@ -422,13 +459,13 @@ export function joinSourceCheck(
         return refuse(
           "the source must be adjacent, plain media elements in the same composition",
         );
-      const attrsOf = (element: SourceElement) =>
+      const attrsOf = (element: SourceElement, clip: Clip) =>
         Object.fromEntries(
-          Object.entries(element.attrs).filter(
+          Object.entries(withoutScenePlacement(element.attrs, clip)).filter(
             ([name]) => !joinWindow.has(name),
           ),
         );
-      if (!Bun.deepEquals(attrsOf(a), attrsOf(b)))
+      if (!Bun.deepEquals(attrsOf(a, from), attrsOf(b, to)))
         return refuse(
           "the source elements have different classes, styles, or other attributes",
         );
@@ -488,7 +525,10 @@ export function joinSourceCheck(
       // Each element is checked against the clip it was read as: an earlier command in the batch,
       // such as the ripple trim a Script restore makes before rejoining, may have moved it since.
       const read = (clip: Clip) =>
-        parsed.timeline.clips.find(({ id }) => id === clip.id) ?? clip;
+        (stored ??= storedTimeline(
+          parsed.timeline,
+          compositionSize(parsed.root),
+        )).clips.find(({ id }) => id === clip.id) ?? clip;
       if (!sameWindow(a.attrs, read(from)) || !sameWindow(b.attrs, read(to)))
         return refuse(
           "the source timing, fades, or animation do not match the timeline cut",
