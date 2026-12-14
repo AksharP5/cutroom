@@ -109,6 +109,9 @@ function exportFailure(raw: string) {
   return raw;
 }
 
+/** The folder the last open suggested, shown greyed while a reopened dialog asks again. Never submitted. */
+let lastFolder: { projectId: string; directory: string } | null = null;
+
 function showLocationEnd(input: HTMLInputElement | null) {
   if (input?.isConnected && document.activeElement !== input)
     input.scrollLeft = input.scrollWidth;
@@ -140,6 +143,11 @@ function JobProgress({ job }: { job: ExportJob }) {
     job.stageProgress?.total !== undefined
       ? `frame ${job.stageProgress.done.toLocaleString()} of ${job.stageProgress.total.toLocaleString()}`
       : null;
+  const stageCounts =
+    stageFrames !== null &&
+    job.stage.includes(
+      `${job.stageProgress?.done}/${job.stageProgress?.total}`,
+    );
   return (
     <div className="export-progress">
       <div className="export-progress-label">
@@ -151,7 +159,7 @@ function JobProgress({ job }: { job: ExportJob }) {
                 ? "Finished"
                 : job.stage}
           </span>
-          {stageFrames && (
+          {stageFrames && !stageCounts && (
             <span className="export-progress-frames mono">{stageFrames}</span>
           )}
         </span>
@@ -483,9 +491,16 @@ function ExportDialog({
   const filenameInput = useRef<HTMLInputElement>(null);
   const location = useRef<HTMLInputElement>(null);
   const outputFolder = directory ?? destination?.directory ?? "";
+  const shownFolder =
+    directory === null &&
+    !destination &&
+    loading &&
+    lastFolder?.projectId === projectId
+      ? lastFolder.directory
+      : outputFolder;
   useLayoutEffect(() => {
     showLocationEnd(location.current);
-  }, [outputFolder, hasJob, visible]);
+  }, [shownFolder, hasJob, visible]);
   useEffect(() => {
     if (visible && !hasJob && !resolveExport && !forResolve)
       filenameInput.current?.focus({ preventScroll: true });
@@ -592,7 +607,9 @@ function ExportDialog({
       ExportDefaultsSchema,
     )
       .then((destination) => {
-        if (current) setDestination(destination);
+        if (!current) return;
+        lastFolder = { projectId, directory: destination.directory };
+        setDestination(destination);
       })
       .catch((error: unknown) => {
         if (current)
@@ -762,7 +779,11 @@ function ExportDialog({
     <>
       <Modal
         title="Export"
-        className="modal-export"
+        className={
+          job || resolveExport
+            ? "modal-export modal-export-job"
+            : "modal-export"
+        }
         onClose={onClose}
         initialFocus={forResolve ? undefined : filenameInput}
       >
@@ -857,7 +878,7 @@ function ExportDialog({
               </div>
             )}
             {range.problem && (
-              <p className="export-error" role="alert">
+              <p className="export-hint" role="status">
                 {range.problem}
               </p>
             )}
@@ -1160,10 +1181,10 @@ function ExportDialog({
                         <input
                           id="export-folder"
                           ref={location}
-                          value={outputFolder}
+                          value={shownFolder}
                           dir="ltr"
                           className="export-location"
-                          title={outputFolder}
+                          title={shownFolder}
                           onBlur={({ currentTarget }) =>
                             requestAnimationFrame(() =>
                               showLocationEnd(currentTarget),
@@ -1177,12 +1198,12 @@ function ExportDialog({
                           placeholder="Absolute folder path"
                           required
                         />
-                        {outputFolder && (
+                        {shownFolder && (
                           <span
                             className="export-location-display"
                             aria-hidden="true"
                           >
-                            <bdi dir="ltr">{outputFolder}</bdi>
+                            <bdi dir="ltr">{shownFolder}</bdi>
                           </span>
                         )}
                       </div>
@@ -1377,7 +1398,7 @@ function ExportDialog({
                 <>
                   <button
                     type="button"
-                    className="secondary-button"
+                    className="secondary-button export-stop"
                     disabled={!job.jobId || job.status === "cancelling"}
                     onClick={() => void cancelExport()}
                   >

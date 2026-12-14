@@ -7,7 +7,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
 import { expect, test } from "./fixtures";
-import { historyStep } from "./menus";
+import { historyStep, openMenuGroup } from "./menus";
 
 const HistorySchema = z.object({
   entries: z.array(z.object({ undone: z.boolean() })),
@@ -350,7 +350,7 @@ test("Copy style and Paste style give several titles one title's look in one und
     await page
       .locator(`.tl-lanes [data-clip="${id}"]`)
       .click({ button: "right" });
-    return page.getByRole("menu");
+    return openMenuGroup(page, "Look");
   };
 
   await page.goto(`/#project/${project.id}`);

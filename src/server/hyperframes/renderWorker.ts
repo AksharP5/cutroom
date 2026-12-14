@@ -267,7 +267,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
   const entryPath = join(batch.projectDir, batch.entryFile);
 
   registerRenderIsolation(
-    activeSources,
+    { dir: batch.projectDir, sources: activeSources },
     {
       range: undefined,
       progress: () => {},
@@ -826,7 +826,7 @@ try {
   // The span runs again when NVENC fails, so the last mix's gain is the delivered one.
   let deliveredGain: ExportDeliveryGain | undefined;
   registerRenderIsolation(
-    input.sources,
+    { dir: input.projectDir, sources: input.sources },
     {
       range: range ? { fps: input.options.fps, frames: range } : undefined,
       progress: (job) => spanProgress(job),

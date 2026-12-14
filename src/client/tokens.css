@@ -210,7 +210,7 @@
   --clip-comp-text: #e4dcf6; /* a title's own words. 12.8 on its body */
   --clip-head-text: var(--text-primary); /* a run's name on its family's strip */
   --clip-head-meta: #d0d0d0; /* a length on a strip, 8.8 or more */
-  --clip-offline-body: #1a1414; /* a clip whose file is gone, with a --danger rail and name (7.2) */
+  --clip-offline-body: #141414; /* a clip whose file is gone, with a --danger rail and name (7.5); the viewer's sign reads --text-primary on it */
   --clip-name-backing: var(--surface-hud); /* only where a name has no family: a tight run, an offline clip */
   --clip-filmstrip-seam: rgb(0 0 0 / 0.55);
   --rail-pending: rgb(255 255 255 / 0.16); /* the part of a rail whose footage is not prepared yet */

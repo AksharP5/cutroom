@@ -11,7 +11,7 @@ import { expect, test } from "./fixtures";
 
 const TAKE = "assets/interview-take-03.mp4";
 /** --clip-offline-body, the sign's fill. */
-const SIGN = [0x1a, 0x14, 0x14];
+const SIGN = [0x14, 0x14, 0x14];
 
 /** The colour the viewer shows at a point of the picture, as fractions of its size. */
 async function shownAt(page: Page, x: number, y: number) {
