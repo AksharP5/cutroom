@@ -2782,38 +2782,29 @@ button.chat-steps[data-finished]:hover {
   font-size: var(--type-xs);
   font-weight: var(--weight-medium);
 }
+.script-source {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
 .script-controls .select-trigger {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 28px;
   padding: 0 8px;
   background: var(--surface-raised);
   font-size: var(--type-sm);
 }
-.script-file-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.script-file-actions .text-button {
+.script-import {
+  align-self: flex-start;
   margin-left: -8px;
-}
-.script-meta {
-  margin: 12px 0 0;
-  padding: 8px 0;
-  border-top: var(--stroke-hair) solid var(--line-subtle);
-  color: var(--text-secondary);
-  font-family: var(--font-num);
-  font-size: var(--type-xs);
-  font-variant-numeric: tabular-nums;
 }
 .script-captions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
-  padding-bottom: 8px;
+  padding: 8px 0 12px;
 }
 .script-captions > .text-button:first-child {
   margin-left: -8px;
@@ -2825,8 +2816,6 @@ button.chat-steps[data-finished]:hover {
 }
 .script-captions-export {
   margin-left: auto;
-  color: var(--text-secondary);
-  font-weight: var(--weight-regular);
 }
 .script-captions-stale {
   display: flex;
@@ -2887,18 +2876,33 @@ button.chat-steps[data-finished]:hover {
   justify-content: flex-end;
   grid-column: 1 / -1;
 }
-.transcript-chunk {
+/* Each sentence starts on its own line, after the time it plays from. */
+.transcript-sentence {
+  display: grid;
+  grid-template-columns: var(--time-width) minmax(0, 1fr);
+  gap: 0 10px;
+  padding-bottom: 8px;
   content-visibility: auto;
-  contain-intrinsic-size: auto 480px;
+  contain-intrinsic-size: auto 56px;
+}
+.transcript-sentence::before {
+  content: attr(data-time);
+  color: var(--text-tertiary);
+  font-family: var(--font-num);
+  font-size: var(--type-2xs);
+  font-variant-numeric: tabular-nums;
+}
+.transcript-sentence p {
+  margin: 0;
 }
 .transcript-words {
-  font-size: var(--type-md);
+  font-size: var(--type-lg);
   line-height: 24px;
 }
 /* Words sit one plain space apart, as in prose. Highlights reach into that space with a shadow,
    so a selected run reads as one band and nothing moves. */
 .transcript-words button {
-  --hover-inset: 0 -2px;
+  --hover-inset: 0 -0.15em;
   padding: 1px 0;
   border-radius: var(--radius-clip);
   text-align: left;
@@ -2910,9 +2914,14 @@ button.chat-steps[data-finished]:hover {
 .transcript-words button.word-selected {
   background: var(--text-primary);
   box-shadow:
-    -2px 0 var(--text-primary),
-    2px 0 var(--text-primary);
+    -0.15em 0 var(--text-primary),
+    0.15em 0 var(--text-primary);
   color: var(--surface-ground);
+}
+.transcript-words button[data-current] {
+  text-decoration: underline;
+  text-decoration-thickness: var(--stroke-hair);
+  text-underline-offset: 4px;
 }
 .transcript-words button.word-cut {
   color: var(--text-secondary);
@@ -2934,7 +2943,12 @@ button.chat-steps[data-finished]:hover {
 .script-selection-bar > span {
   padding: 0 6px;
   color: var(--text-secondary);
+  font-family: var(--font-num);
   font-size: var(--type-xs);
+  font-variant-numeric: tabular-nums;
+}
+.script-selection-bar .icon-button {
+  --size-icon-button: 24px;
 }
 .script-tighten {
   display: flex;
