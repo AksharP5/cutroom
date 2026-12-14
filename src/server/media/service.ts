@@ -98,6 +98,8 @@ type MediaJob = {
   work?: ProxyWork;
   film?: FilmWork;
   ready?: ReturnType<typeof Promise.withResolvers<boolean>>;
+  /** Settles when the job stops, made or not. */
+  finished: ReturnType<typeof Promise.withResolvers<void>>;
   /** A ramp run an export waits for: it goes ahead of the background passes. */
   foreground?: boolean;
 };
@@ -779,6 +781,7 @@ export function createMediaService(
       sequence: requestSequence,
       machine,
       ready: ramp ? Promise.withResolvers<boolean>() : undefined,
+      finished: Promise.withResolvers<void>(),
       foreground: ramp?.foreground,
       run: async () => {
         let scratch: string | undefined;
@@ -964,6 +967,7 @@ export function createMediaService(
           if (machine.state.status === "failed")
             job.retryAt = Date.now() + (options.failureTtlMs ?? 30_000);
           else jobs.delete(directory);
+          job.finished.resolve();
         }
       },
     };

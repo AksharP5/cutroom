@@ -309,7 +309,7 @@ export function createTimelineMedia(
   }
 
   const frameUrl = (src: string, time: number) =>
-    route("frame", src, `&time=${time}`);
+    route("frame", src, `&time=${time}&wait`);
   const peakUrl = (src: string, level: number, chunk: number) => {
     const seconds = peakLevels[level]! / mediaSettings.peakSampleRate;
     // Half a bucket inside each end, so rounding cannot widen the range by one.

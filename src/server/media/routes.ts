@@ -66,6 +66,44 @@ function headers(etag: string, type: string) {
     etag,
   };
 }
+
+/** The longest a frame request waits for its extraction before answering that it is still on its way. */
+const FRAME_WAIT_MS = 2000;
+/** A waiting frame is asked for again this often, so it keeps its place as a polled one does. */
+const FRAME_ASK_MS = 200;
+
+type MediaResult = Awaited<ReturnType<MediaService["request"]>>;
+
+/** Answers with the frame once it is made, until the wait runs out or the request goes away. */
+async function waitForFrame(
+  result: MediaResult,
+  ask: () => Promise<MediaResult>,
+  signal: AbortSignal,
+) {
+  const until = performance.now() + FRAME_WAIT_MS;
+  while (
+    !result.artifact &&
+    result.job &&
+    result.state.status !== "failed" &&
+    !signal.aborted &&
+    performance.now() < until
+  ) {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const timer = setTimeout(
+      resolve,
+      Math.min(FRAME_ASK_MS, until - performance.now()),
+    );
+    const abort = () => resolve();
+    signal.addEventListener("abort", abort, { once: true });
+    void result.job.finished.promise.then(resolve);
+    await promise;
+    clearTimeout(timer);
+    signal.removeEventListener("abort", abort);
+    if (!signal.aborted) result = await ask();
+  }
+  return result;
+}
+
 export function createMediaRoutes(
   store: ProjectStore,
   media: MediaService = createMediaService(),
@@ -105,7 +143,7 @@ export function createMediaRoutes(
           : undefined;
       const time =
         kind === "frame" ? TimeSchema.parse(c.req.query("time")) : undefined;
-      const result = await media
+      let result = await media
         .request(project, path, kind, time)
         .catch(async (error: unknown) => {
           if (
@@ -121,6 +159,13 @@ export function createMediaRoutes(
             );
           throw error;
         });
+      // A timeline frame in view waits for its extraction instead of asking again later.
+      if (kind === "frame" && query.wait !== undefined)
+        result = await waitForFrame(
+          result,
+          () => media.request(project, path, kind, time),
+          c.req.raw.signal,
+        );
       if (!result.artifact && result.state.status === "failed")
         return c.json({ key: result.key, job: result.state }, 422);
       const etag = `"${result.key}"`;
