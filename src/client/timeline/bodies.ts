@@ -805,20 +805,22 @@ export function createBodies(
     )
       return null;
     const { ppf } = view;
+    const dpr = devicePixelRatio;
+    const hair = Math.max(1, Math.round(dpr));
+    const pixelX = Math.floor(x * dpr);
+    const pixelY = Math.floor(y * dpr);
+    // A clip owns the device pixels paint() fills for it, so the pointer picks the clip it is over.
     function hitBox(box: CanvasClipBox) {
-      // Chromium resolves left and width in 1/64 CSS pixels before applying any transform.
-      // Hit testing then encloses the displayed box in viewport pixels, independently of DPR.
-      const origin = box.clip.start * ppf;
-      const x = Math.floor(origin * 64) / 64 + (box.left - origin);
-      const width = Math.floor(box.width * 64) / 64;
+      const x0 = Math.round(box.left * dpr);
+      const x1 = Math.max(x0 + hair, Math.round((box.left + box.width) * dpr));
       if (
-        clientX < Math.floor(left + x) ||
-        clientX >= Math.ceil(left + x + width) ||
-        clientY < Math.floor(top + box.top) ||
-        clientY >= Math.ceil(top + box.top + box.height)
+        pixelX < x0 ||
+        pixelX >= x1 ||
+        pixelY < Math.round(box.top * dpr) ||
+        pixelY >= Math.round((box.top + box.height) * dpr)
       )
         return null;
-      return { ...box, left: x, width };
+      return box;
     }
     let found: CanvasClipBox | null = null;
     for (const row of rowsBetween(scene.rows, y - 1, y + 1)) {
