@@ -1612,3 +1612,53 @@ test("round trips through saved constant speeds preserve a clip's source width a
     .clips;
   expect([shot.duration, next.start]).toEqual([104, 104]);
 });
+
+test("linked footage keeps a centred sound dissolve through speed changes", () => {
+  let html = composition(
+    `${talk}${voice}<audio id="room" src="room.wav" data-start="6" data-duration="4" data-media-start="2" data-track-index="2"></audio>`,
+  );
+  const dissolve = {
+    kind: "dissolve",
+    duration: 24,
+    alignment: "center",
+  } as const;
+  html = edit(html, [
+    {
+      type: "setTransitions",
+      cuts: [{ from: "voice", to: "room", transition: dissolve }],
+    },
+  ]);
+  for (const [playbackRate, duration] of [
+    [2, 90],
+    [1, 180],
+  ]) {
+    html = edit(html, [{ type: "setTiming", clipId: "talk", playbackRate }]);
+    const clips = parseComposition(html, emptyTimelineSettings()).timeline
+      .clips;
+    expect(
+      clips.map(({ id, start, duration, mediaStart, transitionOut }) => ({
+        id,
+        start,
+        duration,
+        mediaStart,
+        transitionOut,
+      })),
+    ).toEqual([
+      { id: "talk", start: 0, duration, mediaStart: 1, transitionOut: null },
+      {
+        id: "voice",
+        start: 0,
+        duration,
+        mediaStart: 1,
+        transitionOut: dissolve,
+      },
+      {
+        id: "room",
+        start: duration,
+        duration: 120,
+        mediaStart: 2,
+        transitionOut: null,
+      },
+    ]);
+  }
+});

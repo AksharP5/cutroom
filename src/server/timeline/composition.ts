@@ -2383,10 +2383,13 @@ function clipChanges(
         : "data-media-start",
       String(mediaStart),
     ]);
+  // Recorded against the clip's length: the element less the media it plays under its transitions.
   const speedSpan = (clip: Clip) =>
     clip.speedSpan
       ? [
-          clip.duration,
+          clip.duration -
+            (clip.transitionIn ? framesBefore(clip.transitionIn) : 0) -
+            (clip.transitionOut ? framesAfter(clip.transitionOut) : 0),
           clip.playbackRate,
           clip.speedSpan.frames,
           clip.speedSpan.rate,
