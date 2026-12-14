@@ -1579,9 +1579,12 @@ export function Viewer({
   );
   const armed = mode === "draw" || mode === "comment";
   // The next candidate mounts once a dropped one has left: never more than two documents.
+  // Moving an iframe reloads its document, so the slots keep mount order through retirement.
   const slots = [
     ...new Set([handoff.confirmed?.gen, handoff.retiring ?? candidate?.gen]),
-  ].filter((gen): gen is number => gen != null);
+  ]
+    .filter((gen): gen is number => gen != null)
+    .sort((a, b) => a - b);
 
   const handlePictureDoubleClick = (
     event: React.MouseEvent<HTMLDivElement>,
