@@ -13,7 +13,7 @@ import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import { TimelineError } from "../../shared/timeline/errors";
 import { activeVersion } from "../../shared/timeline/versions";
 import { hasRamp } from "../../shared/timeline/speed";
-import { angleOf } from "../../shared/timeline/scene";
+import { angleOf, sceneAt } from "../../shared/timeline/scene";
 import type { Scene } from "../../shared/timeline/scene";
 import type {
   Clip,
@@ -24,6 +24,7 @@ import type { Action } from "../keymap";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { autoSelectAt, clipsAtEditPoint } from "../timeline/selection";
 import type { EditPoint, Gap } from "../timeline/selection";
+import type { FrameRange } from "../timeline/math";
 import { showHudAction } from "./hud";
 import type { Transport } from "./transport";
 
@@ -52,6 +53,8 @@ export interface EditTarget {
   linked?: boolean;
   /** A selected gap, which Delete and Backspace close. */
   gap?: Gap;
+  /** A stretch picked on the scene strip, which the scene keys set in place of its clips. */
+  scene?: FrameRange;
   /** With the Trim tool, what comma and period do to the selected clips, switched with S. */
   trim?: "slip" | "slide";
 }
@@ -260,13 +263,26 @@ function editableAngles(timeline: Timeline) {
   );
 }
 
-export function selectedScenes(timeline: Timeline, clips: readonly Clip[]) {
-  const { runs, onlySynced } = selectedRuns(timeline, clips);
+export function selectedScenes(
+  timeline: Timeline,
+  clips: readonly Clip[],
+  stretch?: FrameRange,
+) {
+  const { runs, onlySynced } = stretch
+    ? { runs: [[stretch.from, stretch.to] as const], onlySynced: true }
+    : selectedRuns(timeline, clips);
   const scenes = new Set<Scene | null>();
   if (runs.length)
     for (const clip of editableAngles(timeline))
-      if (runs.some(([from, to]) => clip.start < to && clipEnd(clip) > from))
-        scenes.add(clip.scene ?? null);
+      for (const [from, to] of runs) {
+        const start = Math.max(from, clip.start);
+        const end = Math.min(to, clipEnd(clip));
+        if (start >= end) continue;
+        scenes.add(sceneAt(clip, start) ?? null);
+        for (const { frame, value } of clip.sceneSteps ?? [])
+          if (clip.start + frame > start && clip.start + frame < end)
+            scenes.add(typeof value === "string" ? value : null);
+      }
   return { scenes, onlySynced };
 }
 
@@ -286,9 +302,18 @@ export function sceneCommands(
       (clip) =>
         clip.start >= to ||
         clipEnd(clip) <= from ||
-        (clip.scene ?? null) === scene,
+        ((sceneAt(clip, Math.max(clip.start, from)) ?? null) === scene &&
+          !clip.sceneSteps?.some(
+            (step) =>
+              step.frame > 0 &&
+              step.frame < clip.duration &&
+              clip.start + step.frame > from &&
+              clip.start + step.frame < to,
+          )),
     );
-  const { runs } = selectedRuns(timeline, selectedIn(timeline, target));
+  const { runs } = target.scene
+    ? { runs: [[target.scene.from, target.scene.to] as const] }
+    : selectedRuns(timeline, selectedIn(timeline, target));
   if (runs.length) {
     return runs
       .filter(([from, to]) => !settled(from, to))
@@ -307,15 +332,23 @@ export function sceneCommands(
       undefined,
       [],
     );
-  const current = lead.scene ?? null;
-  let to = clipEnd(lead);
+  const current = sceneAt(lead, frame) ?? null;
+  const runEnd = (clip: Clip) =>
+    Math.min(
+      clipEnd(clip),
+      clip.start +
+        (clip.sceneSteps?.find(
+          (step) => step.frame > 0 && clip.start + step.frame > frame,
+        )?.frame ?? clip.duration),
+    );
+  let to = runEnd(lead);
   for (const clip of cameras.toSorted((a, b) => a.start - b.start))
     if (
       clip.src === lead.src &&
       clip.start === to &&
-      (clip.scene ?? null) === current
+      (sceneAt(clip, to) ?? null) === current
     )
-      to = clipEnd(clip);
+      to = runEnd(clip);
   return settled(frame, to)
     ? []
     : [{ type: "setScene", from: frame, to, scene }];

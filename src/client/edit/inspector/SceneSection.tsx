@@ -6,6 +6,7 @@ import { sceneCommands, selectedScenes } from "../keys";
 import { editTimeline } from "../timeline";
 import { transport } from "../transport";
 import { FieldRow } from "./ValueField";
+import type { FrameRange } from "../../timeline/math";
 
 const options: { value: Scene | "none" | "mixed"; label: string }[] = [
   { value: "none", label: "None" },
@@ -17,12 +18,15 @@ export function SceneSection({
   projectId,
   timeline,
   clips,
+  stretch,
 }: {
   projectId: string;
   timeline: Timeline;
   clips: readonly Clip[];
+  /** A stretch picked on the scene strip, set in place of the clips. */
+  stretch?: FrameRange;
 }) {
-  const { scenes, onlySynced } = selectedScenes(timeline, clips);
+  const { scenes, onlySynced } = selectedScenes(timeline, clips, stretch);
   if (!onlySynced || !scenes.size) return null;
   const [first] = scenes;
   const value = first ?? "none";
@@ -44,7 +48,7 @@ export function SceneSection({
             void editTimeline(projectId, "Set scene", (current) =>
               sceneCommands(
                 current,
-                { selection, frame },
+                { selection, frame, scene: stretch },
                 next === "none" ? null : next,
               ),
             );
