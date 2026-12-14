@@ -275,3 +275,25 @@ test("Shift+/ plays around the clip under the playhead, not the selection, and s
   await expect(notice).toContainText("No clip under the playhead.");
   await expect(clock).toHaveText("00:00:04:00");
 });
+
+test.describe("in a narrow bar", () => {
+  test.use({ leftLayout: "focus", viewport: { width: 800, height: 600 } });
+
+  test("the time field leaves out the zeros the clock hides, so the view switch stays clear of Play", async ({
+    page,
+    request,
+  }) => {
+    await open(page, request);
+    await page.keyboard.press("=");
+    const entry = page.getByRole("textbox", { name: "Go to time" });
+    await expect(entry).toHaveValue("00");
+    await page.keyboard.type("412");
+    await expect(entry).toHaveValue("04:12");
+    const views = (await page.locator(".shell-views").boundingBox())!;
+    const play = (await page
+      .getByRole("toolbar", { name: "Transport" })
+      .getByRole("button", { name: "Play", exact: true })
+      .boundingBox())!;
+    expect(views.x + views.width).toBeLessThanOrEqual(play.x);
+  });
+});
