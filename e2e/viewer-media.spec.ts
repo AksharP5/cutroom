@@ -2016,7 +2016,7 @@ for (const action of ["play", "resume", "pause"] as const) {
   });
 }
 
-test("a distant seek holds the old picture, dims the clock after 300 ms and brightens it on the ready frame", async ({
+test("a distant seek holds the old picture, marks the clock as loading after 300 ms and clears it on the ready frame", async ({
   page,
   request,
 }) => {
@@ -2095,13 +2095,17 @@ test("a distant seek holds the old picture, dims the clock after 300 ms and brig
     });
     return timing;
   });
+  const views = page.locator(".shell-views");
+  const settled = await views.boundingBox();
   await clock.click();
   const field = page.getByRole("textbox", { name: "Go to time" });
   await field.pressSequentially("00200000");
   await field.press("Enter");
   await expect(clock).not.toHaveAttribute("data-loading");
   await expect(clock).toHaveAttribute("data-loading");
-  await expect(clock).toHaveCSS("color", "rgb(138, 138, 138)");
+  await expect(clock).toHaveAccessibleDescription("Loading frame");
+  await expect(clock.locator(".clock-loading")).toBeVisible();
+  expect(await views.boundingBox()).toEqual(settled);
   await expect(note).toBeHidden();
   expect(
     await observed.evaluate(({ pending, loading }) => loading - pending),
@@ -2114,6 +2118,8 @@ test("a distant seek holds the old picture, dims the clock after 300 ms and brig
   await expect(next).toBeVisible();
   await expect(stage).toHaveAttribute("data-preview-ready");
   await expect(clock).not.toHaveAttribute("data-loading");
+  await expect(clock).not.toHaveAccessibleDescription(/Loading/);
+  await expect(clock.locator(".clock-loading")).toHaveCount(0);
   expect(
     await observed.evaluate(({ ready, cleared }) => cleared - ready),
   ).toBeLessThan(17);

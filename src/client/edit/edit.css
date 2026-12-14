@@ -536,11 +536,25 @@ input.edit-now {
 .edit-now .timecode-quiet {
   color: var(--text-tertiary);
 }
-/* The picture still shows an earlier frame. The clock dims gently and brightens the moment the
-   frame draws. */
+/* The picture still shows an earlier frame. The clock dims gently, with an hourglass after it,
+   and brightens the moment the frame draws. */
 :is(.edit-now, .fs-time)[data-loading] {
   color: var(--text-tertiary);
   transition: color var(--duration-hover) var(--ease-out);
+}
+/* The hourglass takes no width, so the clock and everything after it stay put. It sits in the
+   space the clock keeps after its digits: at least 18px in the bar until a narrow bar draws it
+   over the dim leading zeros instead, and the fullscreen clock's own end padding. */
+.clock-loading {
+  --mark: var(--icon-sm);
+  --mark-gap: 3px;
+  display: inline-block;
+  flex: none;
+  width: var(--mark);
+  height: var(--mark);
+  margin-inline: var(--mark-gap) calc(-1 * (var(--mark) + var(--mark-gap)));
+  color: var(--text-secondary);
+  vertical-align: -1px;
 }
 .edit-duration {
   min-width: 11ch;
@@ -1047,6 +1061,7 @@ input.edit-now {
   white-space: nowrap;
 }
 .fs-time {
+  padding-inline-end: calc(var(--icon-sm) + 3px);
   color: var(--text-primary);
 }
 .fs-duration {

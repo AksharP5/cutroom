@@ -158,7 +158,7 @@ async function seek(page: Page, time: string) {
   await page.keyboard.press("Enter");
 }
 
-test("a slow Source seek dims the clock after 300 ms and brightens it with the frame", async ({
+test("a slow Source seek marks the clock as loading after 300 ms and clears it with the frame", async ({
   page,
   request,
 }) => {
@@ -217,6 +217,8 @@ test("a slow Source seek dims the clock after 300 ms and brightens it with the f
   await seek(page, "800");
   await expect(clock).not.toHaveAttribute("data-loading");
   await expect(clock).toHaveAttribute("data-loading");
+  await expect(clock).toHaveAccessibleDescription("Loading frame");
+  await expect(clock.locator(".clock-loading")).toBeVisible();
   await expect(note).toBeHidden();
   expect(await held.evaluate(({ delay }) => delay)).toBeGreaterThanOrEqual(290);
   await expect(source.getByRole("status")).toHaveCount(0);
