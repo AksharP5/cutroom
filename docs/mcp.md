@@ -730,7 +730,7 @@ Captions follow edits:
 - Other edits that change where the words play, such as a ripple delete, move, trim or mute of the footage, rewrite the captions in the same undo step. A razor leaves them alone. On a locked Captions track, or one with sync lock off, they stay put and `captions_list` reports `stale: true`; call `generate` again, or choose **Update captions** in the Script panel.
 - Regenerating rewrites the file, replacing hand edits to it, and keeps word corrections, the style, the font and the clip's look. A captions file Cutroom cannot read back is refused rather than overwritten.
 
-`captions_export` returns `{ format, filename, text }` for `format` `srt` or `vtt`: one cue per line, in the composition's seconds, clipped to the captions clip if it was trimmed.
+`captions_export` returns `{ format, filename, text }` for `format` `srt` or `vtt`: one cue per line, in the composition's seconds, from every piece of a split captions clip and clipped to each piece's edges. A line a split divides stays one cue while its pieces meet, and becomes one cue per part once they are moved apart.
 
 `transcript_import` and `transcription_start` take `mediaPath`, the file as `media_list` names it, and `sourceFile`, the timeline whose clips play it (`index.html` by default). A file has one script per timeline, and a clip that plays it through a link plays its words. Importing again replaces the words, keeps the transcript's id, and clears its captions' corrections and transforms. The reply's `replaced` and `captionCorrectionsCleared` say whether that happened.
 
