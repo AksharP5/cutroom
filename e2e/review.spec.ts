@@ -790,3 +790,98 @@ test("Review holds the agent's rows while you read them and hands keyboard focus
     await client.close();
   }
 });
+
+test("Review's Undo sends one undo until its row leaves review, and works again after a failed one", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Review undo once" },
+      })
+    ).json(),
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const client = new Client({ name: "review-undo", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
+      requestInit: { headers: { origin: baseURL! } },
+    }),
+  );
+  const addTitle = async (label: string) => {
+    const { revision, timeline } = TimelineViewSchema.parse(
+      await (await request.get(`${base}/timeline`)).json(),
+    );
+    const edited = await client.callTool({
+      name: "timeline_edit",
+      arguments: {
+        projectId: project.id,
+        expectedRevision: revision,
+        label,
+        commands: [
+          {
+            type: "insert",
+            track: 0,
+            at: Math.max(
+              0,
+              ...timeline.clips.map((clip) => clip.start + clip.duration),
+            ),
+            clip: { kind: "title", text: label, duration: 30 },
+          },
+        ],
+      },
+    });
+    expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+  };
+  try {
+    await addTitle("First title");
+    await addTitle("Second title");
+    await page.goto(`/#project/${project.id}`);
+    await page.getByRole("button", { name: "Review", exact: true }).click();
+    const rows = page
+      .getByRole("list", { name: "Agent changes" })
+      .getByRole("listitem");
+    await expect(rows).toHaveCount(2);
+    const undo = rows.nth(0).getByRole("button", { name: /^Undo/ });
+    const undos: string[] = [];
+    page.on("request", (sent) => {
+      if (sent.method() === "POST" && sent.url().endsWith("/history/undo"))
+        undos.push(sent.url());
+    });
+
+    // A request that never answers leaves the row as it was, ready for another try.
+    await page.route("**/history/undo", (route) => route.abort(), {
+      times: 1,
+    });
+    await undo.click();
+    await expect.poll(() => undos.length).toBe(1);
+    await expect(rows.nth(0)).toContainText("Second title");
+
+    // A double-click lands one Undo. Clicks while the list catches up do nothing.
+    let refresh = () => {};
+    const refreshed = new Promise<void>((resolve) => (refresh = resolve));
+    await page.route(`**${base}/timeline/changes**`, async (route) => {
+      await refreshed;
+      await route.continue();
+    });
+    const answered = page.waitForResponse(
+      (response) => response.url().endsWith("/history/undo") && response.ok(),
+    );
+    await undo.dblclick();
+    await answered;
+    await undo.click({ force: true });
+    refresh();
+    await expect(rows.nth(0)).toContainText("Undone");
+    expect(undos).toHaveLength(2);
+    await expect(
+      page.getByText("The selected history action is no longer available."),
+    ).toHaveCount(0);
+    await expect(
+      rows.nth(1).getByRole("button", { name: "Accept", exact: true }),
+    ).toBeVisible();
+  } finally {
+    await client.close();
+  }
+});
