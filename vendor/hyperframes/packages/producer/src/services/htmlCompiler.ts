@@ -221,16 +221,22 @@ class EmptyCompositionError extends Error {
 /**
  * The html with each data-composition-src as the project-relative file it names (%xx decoded, no leading /).
  * Authored references are URLs; from here on they are file paths, read with compositionFile and never decoded again.
+ * A reference outside the project is refused here: left as authored, it would later be read as a file path.
  */
 function normalizeCompositionSrcs(html: string, projectDir: string): string {
   if (!html.includes("data-composition-src")) return html;
   let normalized = "";
   let end = 0;
+  const outside: Array<{ srcPath: string; detail: string }> = [];
   for (const { attributes } of scanHtmlOpeningTags(html)) {
     const attr = attributes.find(({ name }) => name === "data-composition-src");
     if (attr?.kind !== "value") continue;
-    const file = resolveCompositionSrc(projectDir, decodeAuthoredAttribute(attr.value));
-    if (file === null) continue;
+    const srcPath = decodeAuthoredAttribute(attr.value);
+    const file = resolveCompositionSrc(projectDir, srcPath);
+    if (file === null) {
+      outside.push({ srcPath, detail: "it is outside the project folder" });
+      continue;
+    }
     const quote = attr.quote || '"';
     const path = relative(projectDir, file)
       .split(sep)
@@ -240,6 +246,7 @@ function normalizeCompositionSrcs(html: string, projectDir: string): string {
     normalized += html.slice(end, attr.valueStart) + (attr.quote ? path : `"${path}"`);
     end = attr.valueEnd;
   }
+  if (outside.length) throw new EmptyCompositionError(outside);
   return normalized + html.slice(end);
 }
 

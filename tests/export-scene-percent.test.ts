@@ -37,6 +37,8 @@ test("export plays the scene whose file name holds a literal %20, as the timelin
     );
     await writeFile(join(project, "d%20x", "img.png"), "scene");
     await writeFile(join(project, "img.png"), "root");
+    await mkdir(join(project, "%2e%2e"));
+    await writeFile(join(project, "%2e%2e", "out.html"), scene("dotted"));
 
     const literal = await compile("scenes/a%2520b.html");
     expect(literal).toContain('id="literal"');
@@ -46,6 +48,9 @@ test("export plays the scene whose file name holds a literal %20, as the timelin
     expect(await compile("scenes/50%2520%23x.html")).toContain('id="hashed"');
     expect(await compile("d%2520x/s.html")).toMatch(
       /<img[^>]* id="pic" src="d%2520x\/img\.png">/,
+    );
+    await expect(compile("%2e%2e/out.html")).rejects.toThrow(
+      "%2e%2e/out.html: it is outside the project folder",
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
