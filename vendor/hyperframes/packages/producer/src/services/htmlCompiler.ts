@@ -304,7 +304,8 @@ function assertSubCompositionsUsable(
       continue;
     }
 
-    const fileHtml = read.text;
+    // The host's source, as parseSubCompositions reads it, so preflight checks what compiles.
+    const fileHtml = renderHost().transformSource?.(filePath, () => read.text) ?? read.text;
     const validity = checkSubCompositionUsability(fileHtml, parseSubCompHtmlForValidity);
     if (!validity.ok) {
       problems.push({
