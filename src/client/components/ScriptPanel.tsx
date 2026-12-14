@@ -262,35 +262,38 @@ export const ScriptPanel = memo(function ScriptPanel({
     const request = new AbortController();
     refreshRequest.current = request;
     const replies = cutReplies.current;
-    try {
-      const [clips, scripts, placed] = await Promise.all([
-        api(`/projects/${projectId}/media`, MediaListSchema, {
-          signal: request.signal,
-        }),
-        api(`/projects/${projectId}/transcripts`, TranscriptListSchema, {
-          signal: request.signal,
-        }),
-        api(`/projects/${projectId}/captions`, CaptionsListSchema, {
-          signal: request.signal,
-        }),
-      ]);
-      if (request.signal.aborted) return;
-      setMedia(clips.media);
-      if (replies === cutReplies.current) {
-        setViews(scripts.transcripts);
-        setUnreadable(scripts.unreadable);
-      }
-      setCaptions(placed.captions);
-      const completed = scripts.transcripts.find(
-        (transcript) => transcript.id === pendingTranscript.current,
-      );
-      if (completed) {
-        setSelectedClipKey(clipKey(completed));
-        pendingTranscript.current = null;
-      }
-    } catch (error) {
+    const read = <T,>(
+      path: string,
+      schema: z.ZodType<T>,
+      show: (value: T) => void,
+    ) =>
+      api(`/projects/${projectId}${path}`, schema, {
+        signal: request.signal,
+      }).then((value) => {
+        if (!request.signal.aborted) show(value);
+      });
+    // Each part shows as it arrives, so a struck word clears without waiting for the media list.
+    await Promise.all([
+      read("/media", MediaListSchema, (clips) => setMedia(clips.media)),
+      read("/transcripts", TranscriptListSchema, (scripts) => {
+        if (replies === cutReplies.current) {
+          setViews(scripts.transcripts);
+          setUnreadable(scripts.unreadable);
+        }
+        const completed = scripts.transcripts.find(
+          (transcript) => transcript.id === pendingTranscript.current,
+        );
+        if (completed) {
+          setSelectedClipKey(clipKey(completed));
+          pendingTranscript.current = null;
+        }
+      }),
+      read("/captions", CaptionsListSchema, (placed) =>
+        setCaptions(placed.captions),
+      ),
+    ]).catch((error: unknown) => {
       if (!request.signal.aborted) throw error;
-    }
+    });
   }, [projectId]);
 
   useEffect(() => {

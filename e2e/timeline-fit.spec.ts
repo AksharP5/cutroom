@@ -217,13 +217,36 @@ test(
     ).toBeFocused();
     await page.keyboard.press("Escape");
 
-    // The box's leading pixel remains pickable even when its CSS left is fractional.
+    // The box's leading painted pixel, the nearest to its fractional CSS left, picks it.
     await page.keyboard.press("Escape");
     const edge = await point("talk-7");
-    await page.mouse.click(Math.floor(edge.left), edge.y, { button: "right" });
+    await page.mouse.click(Math.round(edge.left), edge.y, { button: "right" });
     await expect(menu).toBeVisible();
     await expect(outline("talk-7")).toHaveCount(1);
     await page.keyboard.press("Escape");
+
+    // Each pixel column picks the clip drawn there; a clip's rail ends in a one-pixel notch.
+    await page.keyboard.press("Escape");
+    const first = await point("talk-145");
+    const owners: [number, string][] = [];
+    let owner = 145;
+    for (
+      let x = Math.round(first.left);
+      owner < 150 && x < first.left + 20;
+      x++
+    ) {
+      owners.push([x, `talk-${owner}`]);
+      if (Math.max(...(await pixel(x, first.top + 1)).slice(0, 3)) < 100)
+        owner++;
+    }
+    expect(owner).toBe(150);
+    for (const [x, id] of owners) {
+      await page.mouse.click(x, first.y, { button: "right" });
+      await expect(menu).toBeVisible();
+      await expect(outline(id)).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+    }
 
     // A real gap in the upper lane keeps the menu on the empty timeline.
     const destination = await point("title-0");

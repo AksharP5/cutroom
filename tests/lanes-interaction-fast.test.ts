@@ -289,6 +289,7 @@ function mountLaneHarness(init: HarnessOptions): MountedHarness {
     }),
     frameAtClient: (clientX: number) =>
       Math.max(0, Math.round((clientX - 100 + scrollX) / ppf)),
+    clipsPpf: () => ppf,
   } as unknown as TimelineViewport;
   viewportRef.current = viewportStub;
 

@@ -251,6 +251,9 @@ export function TransportBar({
   mode,
   onMode,
   zoomSlot,
+  views,
+  picture,
+  noticeSlot,
 }: {
   player: Transport;
   /** Recording belongs to the timeline, so the source's bar has none. */
@@ -259,6 +262,12 @@ export function TransportBar({
   onMode(mode: EditorMode): void;
   /** Receives the place the timeline shows its zoom slider in. */
   zoomSlot(element: HTMLElement | null): void;
+  /** Which picture the viewer shows, beside the clock that reads its time. */
+  views: ReactNode;
+  /** The picture's own controls, beside Play under the picture. */
+  picture: ReactNode;
+  /** Receives the bar's free middle, where the notice can show without covering anything. */
+  noticeSlot(element: HTMLElement | null): void;
 }) {
   // Everything but the frame, so playback does not re-render the bar.
   const { state, range, fps, loop, muted } = player.use(
@@ -272,11 +281,45 @@ export function TransportBar({
   // The timeline's marks are on its ruler; a source's have no other place on screen.
   const marks =
     player !== transport && (range.in !== null || range.out !== null);
+  const tools = armedPicture ? [...timelineTools, armedPicture] : timelineTools;
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const switchesRef = useRef<HTMLDivElement>(null);
+  const pictureRef = useRef<HTMLDivElement>(null);
   const more = (): MenuItem[] => {
     const { audioScrubbing, mixer } = useWorkspace.getState();
+    // A narrow bar folds its tools and switches away; here they stay in reach.
+    const folded = (element: HTMLElement | null) =>
+      element !== null && element.offsetParent === null;
+    const narrow: MenuItem[] = [
+      ...(folded(toolsRef.current)
+        ? tools.map((tool): MenuItem => ({
+            action: tool.action,
+            radio: true,
+            checked: mode === tool.mode,
+          }))
+        : []),
+      ...(folded(
+        pictureRef.current?.querySelector<HTMLElement>(
+          '[aria-label="Fullscreen"]',
+        ) ?? null,
+      )
+        ? [{ action: "workspaceViewerModeCinemaViewer" } as const]
+        : []),
+      ...(folded(switchesRef.current)
+        ? [
+            { action: "editSnapping", checked: snapping } as const,
+            {
+              action: "editLinkedSelection",
+              checked: linkedSelection,
+            } as const,
+          ]
+        : []),
+    ];
     const { density, heights } = useViewSettings.getState();
     const sized = Object.keys(heights).length > 0;
     return [
+      ...narrow,
+      ...(narrow.length ? ["separator" as const] : []),
       { action: "controlClipPrev" },
       { action: "controlClipNext" },
       "separator",
@@ -333,16 +376,7 @@ export function TransportBar({
     >
       <div className="shell-bar-start">
         <Timecode player={player} voiceover={voiceover} />
-        <ToolButtons
-          tools={
-            armedPicture ? [...timelineTools, armedPicture] : timelineTools
-          }
-          mode={mode}
-          // The armed picture tool's own press puts it down and goes back to Select.
-          onMode={(next) =>
-            onMode(next === armedPicture?.mode ? "select" : next)
-          }
-        />
+        {views}
       </div>
       <div className="shell-transport">
         <button
@@ -360,6 +394,15 @@ export function TransportBar({
         </span>
       </div>
       <div className="shell-bar-end">
+        <div
+          ref={pictureRef}
+          className="shell-picture"
+          role="group"
+          aria-label="Picture"
+        >
+          {picture}
+        </div>
+        <div ref={noticeSlot} className="shell-notice" />
         {marks && (
           <span className="edit-range">
             {range.in !== null && (
@@ -377,6 +420,16 @@ export function TransportBar({
             )}
           </span>
         )}
+        <div ref={toolsRef} className="shell-tools">
+          <ToolButtons
+            tools={tools}
+            mode={mode}
+            // The armed picture tool's own press puts it down and goes back to Select.
+            onMode={(next) =>
+              onMode(next === armedPicture?.mode ? "select" : next)
+            }
+          />
+        </div>
         {/* Before the switches, so turning it on moves nothing else. */}
         {loop && (
           <button
@@ -390,26 +443,28 @@ export function TransportBar({
             <Repeat weight="fill" />
           </button>
         )}
-        <button
-          className="edit-icon shell-switch"
-          aria-label="Snapping"
-          aria-pressed={snapping}
-          data-tip={keymap.editSnapping.label}
-          data-tip-keys={keymap.editSnapping.keys.join(", ")}
-          onClick={() => useTimeline.setState({ snapping: !snapping })}
-        >
-          <Magnet weight="fill" />
-        </button>
-        <button
-          className="edit-icon shell-switch"
-          aria-label="Linked selection"
-          aria-pressed={linkedSelection}
-          data-tip={keymap.editLinkedSelection.label}
-          data-tip-keys={keymap.editLinkedSelection.keys.join(", ")}
-          onClick={() => runAction("editLinkedSelection")}
-        >
-          <LinkSimple />
-        </button>
+        <div ref={switchesRef} className="shell-switches">
+          <button
+            className="edit-icon shell-switch"
+            aria-label="Snapping"
+            aria-pressed={snapping}
+            data-tip={keymap.editSnapping.label}
+            data-tip-keys={keymap.editSnapping.keys.join(", ")}
+            onClick={() => useTimeline.setState({ snapping: !snapping })}
+          >
+            <Magnet weight="fill" />
+          </button>
+          <button
+            className="edit-icon shell-switch"
+            aria-label="Linked selection"
+            aria-pressed={linkedSelection}
+            data-tip={keymap.editLinkedSelection.label}
+            data-tip-keys={keymap.editLinkedSelection.keys.join(", ")}
+            onClick={() => runAction("editLinkedSelection")}
+          >
+            <LinkSimple />
+          </button>
+        </div>
         <span ref={zoomSlot} className="shell-zoom">
           {!loaded && <span className="tl-zoom" aria-hidden="true" />}
         </span>

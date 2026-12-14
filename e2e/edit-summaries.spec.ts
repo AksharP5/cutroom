@@ -93,6 +93,7 @@ test("Review and chat keep factual outcomes beside literal agent labels, one row
     await page
       .getByRole("button", { name: "Accept all agent changes" })
       .click();
+    await page.mouse.move(0, 0);
     await expect(rows).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Accept all agent changes" }),
