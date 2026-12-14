@@ -4,7 +4,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 
-test("a looping clip in a trimmed mount plays from its in-point where the mount opens, as export does", async ({
+test("a looping clip in a trimmed mount plays from its in-point where the mount opens, as export does, on the timeline and its copy", async ({
   page,
   request,
 }, info) => {
@@ -48,39 +48,56 @@ test("a looping clip in a trimmed mount plays from its in-point where the mount 
       <div id="mount" data-composition-id="bed-scene" data-composition-src="scenes/bed.html" data-start="2" data-duration="5" data-media-start="1.5" data-track-index="0"></div>
     </main>`,
   );
+  // The copy fetches the scene file itself instead of inlining it under the mount.
+  const duplicated = await request.post(
+    `/api/cutroom/projects/${project.id}/timelines/duplicate`,
+    { data: { name: "Copy" } },
+  );
+  expect(duplicated.ok(), await duplicated.text()).toBe(true);
   await page.goto(`/#project/${project.id}`);
   const stage = page.locator(".edit-stage");
-  await expect(stage).toHaveAttribute("data-preview-ready");
-  await seekFrame(page, 60);
-  await page.getByRole("button", { name: "Play", exact: true }).click();
-  const readings = await page
-    .frameLocator("iframe[data-live]")
-    .locator("#bed")
-    .evaluate(async (element) => {
-      const { __player: player } = window as Window & {
-        __player?: { getTime(): number };
-      };
-      if (!player) throw new Error("The playback runtime is missing.");
-      const media = element as HTMLAudioElement;
-      const readings: { time: number; source: number }[] = [];
-      while (readings.length < 40) {
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => resolve()),
-        );
-        const time = player.getTime();
-        // Stop before the wrap at 5 s: the viewer's own loop wrap is checked separately.
-        if (time > 2.2 && time < 4.8 && !media.paused)
-          readings.push({ time, source: media.currentTime });
-      }
-      return readings;
-    });
-  await page.getByRole("button", { name: "Play", exact: true }).click();
-  await writeFile(
-    info.outputPath("loop-readings.json"),
-    JSON.stringify(readings, null, 2),
-  );
-  const drift = Math.max(
-    ...readings.map(({ time, source }) => Math.abs(source - (time - 1))),
-  );
-  expect(drift).toBeLessThan(0.06);
+  for (const timeline of ["index", "Copy"]) {
+    if (timeline === "Copy") {
+      await page.getByText("Media", { exact: true }).first().click();
+      const media = page.getByRole("region", { name: "Media", exact: true });
+      await media.getByRole("button", { name: /^Compositions/ }).click();
+      await media.locator('[data-path="Copy.html"]').dblclick();
+      await expect(
+        page.getByRole("navigation", { name: "Composition" }),
+      ).toHaveText("Copy");
+    }
+    await expect(stage).toHaveAttribute("data-preview-ready");
+    await seekFrame(page, 60);
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    const readings = await page
+      .frameLocator("iframe[data-live]")
+      .locator("#bed")
+      .evaluate(async (element) => {
+        const { __player: player } = window as Window & {
+          __player?: { getTime(): number };
+        };
+        if (!player) throw new Error("The playback runtime is missing.");
+        const media = element as HTMLAudioElement;
+        const readings: { time: number; source: number }[] = [];
+        while (readings.length < 40) {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+          const time = player.getTime();
+          // Stop before the wrap at 5 s: the viewer's own loop wrap is checked separately.
+          if (time > 2.2 && time < 4.8 && !media.paused)
+            readings.push({ time, source: media.currentTime });
+        }
+        return readings;
+      });
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await writeFile(
+      info.outputPath(`loop-readings-${timeline}.json`),
+      JSON.stringify(readings, null, 2),
+    );
+    const drift = Math.max(
+      ...readings.map(({ time, source }) => Math.abs(source - (time - 1))),
+    );
+    expect(drift, timeline).toBeLessThan(0.06);
+  }
 });

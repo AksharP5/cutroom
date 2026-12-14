@@ -6,6 +6,7 @@ import type { DiagnosticWindow } from "./diagnostics";
 import { parse } from "parse5";
 import { parseHTML } from "linkedom";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
+import { resolveSubCompositionContent } from "@hyperframes/parsers/sub-composition-validity";
 import {
   MAX_PLAYBACK_RATE,
   MIN_PLAYBACK_RATE,
@@ -5613,6 +5614,8 @@ function servedMarkupEdits(
     node: DefaultTreeAdapterTypes.Element,
     attributes: Map<string, string>,
   ) => void,
+  /** The in-point of the trimmed host that mounts this scene file, when it is one. */
+  hostInPoint = 0,
 ) {
   const edits: PreviewEdit[] = [];
   const writeTiming = (
@@ -5696,10 +5699,17 @@ function servedMarkupEdits(
     node: DefaultTreeAdapterTypes.Element;
     changes: readonly (readonly [string, string | number])[];
   }[] = [];
-  visit(document.childNodes);
+  visit(document.childNodes, undefined, hostInPoint > 0);
   // Export's placement of the document's media, read once for the loops and the pictures.
+  // A scene file is placed inside a host carrying the in-point of the mount that fetched it.
   const placement =
-    loops.length || html.includes("<video") ? placedMedia(html) : null;
+    loops.length || html.includes("<video")
+      ? placedMedia(
+          hostInPoint > 0
+            ? `<div data-composition-id="page"><div data-composition-id="host" data-media-start="${hostInPoint}">${resolveSubCompositionContent(html, parseHTML(html).document).contentHtml}</div></div>`
+            : html,
+        )
+      : null;
   // The runtime counts a loop from the element's own start. Export restarts it where a
   // trimmed mount lets it through, so the served loop starts there.
   if (placement && loops.length) {
@@ -5720,10 +5730,12 @@ function servedMarkupEdits(
 }
 
 /** A scene file a page's runtime fetches: the page's media and timing treatment, but no bridge. */
-export function previewScene(html: string) {
+export function previewScene(html: string, hostInPoint = 0) {
   const { edits } = servedMarkupEdits(
     html,
     parse(html, { sourceCodeLocationInfo: true }),
+    undefined,
+    hostInPoint,
   );
   return applyPreviewEdits(html, edits);
 }

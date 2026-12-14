@@ -39,6 +39,7 @@ import { checkProjectVariableValues } from "../projects/variables";
 import {
   affectedCompositions,
   rebasePreviewSceneSources,
+  SCENE_IN_POINT_PARAM,
   rebaseSceneMediaSources,
 } from "../projects/sceneSources";
 import { watch } from "node:fs";
@@ -2033,7 +2034,8 @@ export function createHyperframesApi(
     // page's bridge. Served as a page itself, it would run a second bridge inside the scene.
     if (!page) {
       pins?.release();
-      return new Response(previewScene(served), {
+      const inPoint = Number(url.searchParams.get(SCENE_IN_POINT_PARAM)) || 0;
+      return new Response(previewScene(served, inPoint), {
         status: response.status,
         headers,
       });

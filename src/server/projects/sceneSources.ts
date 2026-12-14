@@ -15,6 +15,7 @@ import {
   encodeUrlPath,
   scanHtmlOpeningTags,
 } from "@hyperframes/parsers";
+import { hostInPointSeconds } from "@hyperframes/core/media-timing";
 import { parseDeclarations } from "../../shared/variables.ts";
 import { isTimelinePath } from "../../shared/sourcePaths.ts";
 import { rootHtmlFiles } from "./path.ts";
@@ -82,6 +83,9 @@ export function sceneSources(projectDir: string) {
   };
 }
 
+/** Names a trimmed host's in-point on the scene file it fetches, which the scene alone cannot know. */
+export const SCENE_IN_POINT_PARAM = "cutroom-in";
+
 /** Studio's standalone preview loads its children from the project URL in the browser. */
 export function rebasePreviewSceneSources(
   html: string,
@@ -97,9 +101,17 @@ export function rebasePreviewSceneSources(
     const src = decodeAuthoredAttribute(attr.value);
     const selected = resolvePreviewCompositionSrc(projectDir, owner, src);
     if (!selected || !existsSync(selected.file)) continue;
-    const path = encodeUrlPath(
-      relative(projectDir, selected.file).split(sep).join("/"),
-    );
+    const inPoint = hostInPointSeconds({
+      getAttribute: (name) => {
+        const found = attributes.find((attribute) => attribute.name === name);
+        return found?.kind === "value"
+          ? decodeAuthoredAttribute(found.value)
+          : null;
+      },
+    });
+    const path =
+      encodeUrlPath(relative(projectDir, selected.file).split(sep).join("/")) +
+      (inPoint > 0 ? `?${SCENE_IN_POINT_PARAM}=${inPoint}` : "");
     if (path === src) continue;
     parts.push(html.slice(end, attr.valueStart), path);
     end = attr.valueEnd;
