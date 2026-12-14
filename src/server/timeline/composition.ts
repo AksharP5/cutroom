@@ -41,6 +41,8 @@ import {
   canonicalText,
   firstTextLine,
   isAudioKind,
+  KeyframesSchema,
+  SceneStepsSchema,
 } from "../../shared/timeline/schema";
 import { fpsToFfmpegArg, parseFpsWithDefault } from "@hyperframes/core";
 import {
@@ -67,7 +69,8 @@ import {
   regionStyle,
 } from "../../shared/timeline/regionStyle";
 import { LOOK_ATTRIBUTE, LOOK_ID, lookTrack } from "../../shared/timeline/look";
-import { SCENES } from "../../shared/timeline/scene";
+import { SCENES, sceneRuns } from "../../shared/timeline/scene";
+import { clipName } from "../../shared/timeline/labels";
 import { readRegion, regionAttribute } from "./regions";
 import {
   CUTROOM_AUDIO_GROUP_PREFIX,
@@ -1559,6 +1562,10 @@ function projectMarkup(
       kind === "video"
         ? SCENES.find((name) => name === element.attrs[SCENE_ATTRIBUTE])
         : undefined;
+    const steps =
+      kind === "video" &&
+      element.attrs[SCENE_ATTRIBUTE] === undefined &&
+      readSteps(element.attrs[STEPS]);
     const clip: Clip = {
       id,
       track: read.trackIndex,
@@ -1647,6 +1654,7 @@ function projectMarkup(
           ? readBackground(element.attrs[BACKGROUND_ATTRIBUTE])
           : null,
       ...(scene && { scene }),
+      ...(steps && { sceneSteps: steps }),
       enabled:
         element.attrs["data-hidden"] === undefined ||
         element.attrs["data-cutroom-track-hidden"] !== undefined,
@@ -1694,7 +1702,7 @@ function projectMarkup(
           0,
         ),
     tracks: settings.tracks,
-    clips,
+    clips: adoptLayouts(clips, settings.sources, compositionSize(root)),
     markers: settings.markers.map(({ time, duration, ...marker }) => ({
       ...marker,
       frame: toFrames(time, fps),
@@ -2024,6 +2032,115 @@ const isManagedAudioGroup = (element: SourceElement) =>
   element.attrs["data-cutroom-track"] !== undefined;
 const ROUTED_AUDIO_GROUP = "data-cutroom-audio-group";
 export const SCENE_ATTRIBUTE = "data-cutroom-scene";
+export const STEPS = "data-cutroom-scene-steps";
+
+function readSteps(text?: string): Clip["sceneSteps"] {
+  if (!text) return;
+  try {
+    const parsed = SceneStepsSchema.safeParse(JSON.parse(text));
+    if (parsed.success && JSON.stringify(parsed.data) === text)
+      return parsed.data;
+  } catch {
+    return;
+  }
+}
+
+const stepsText = (clip: Clip) =>
+  clip.sceneSteps ? JSON.stringify(clip.sceneSteps) : null;
+
+const MAX_KEYFRAMES = 1_000;
+const NO_CROP = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
+ * A held clip's layout as Hold keyframes on position, scale and crop, one key per run inside the
+ * clip, which builds without layout steps draw as ordinary motion. A hidden angle is cropped away
+ * from the top, so its own sound keeps playing.
+ */
+function layoutKeyframes(
+  runs: ReturnType<typeof sceneRuns>,
+  clip: Clip,
+  frame: { width: number; height: number },
+) {
+  const shown = runs(clip).filter(
+    (run) => run.frame >= 0 && run.frame < clip.duration,
+  );
+  if (shown.length > MAX_KEYFRAMES)
+    throw new TimelineError(
+      "unsupported",
+      `${clipName(clip)} would change layout ${shown.length} times; a clip holds at most ${MAX_KEYFRAMES.toLocaleString("en-US")} changes.`,
+    );
+  const keys = <V>(value: (p: (typeof shown)[number]["placement"]) => V) =>
+    shown.map(({ frame, placement }) => ({
+      frame,
+      value: value(placement),
+      ease: "hold" as const,
+    }));
+  return KeyframesSchema.parse({
+    position: keys((p) => ({ x: p.x ?? 0, y: p.y ?? 0 })),
+    scale: keys((p) => ({ x: p.scaleX ?? 1, y: p.scaleY ?? 1 })),
+    crop: keys((p) =>
+      p.enabled ? (p.crop ?? NO_CROP) : { ...NO_CROP, top: frame.height },
+    ),
+  });
+}
+
+/**
+ * The timeline as saved files hold it: each held clip also carries its layout as Hold keyframes on
+ * position, scale and crop, compiled from its steps, beside any keyframes of its own.
+ */
+export function storedTimeline<T extends Pick<Timeline, "clips" | "sources">>(
+  timeline: T,
+  size: { width: number; height: number },
+): T {
+  if (!timeline.clips.some((c) => c.sceneSteps)) return timeline;
+  const runs = sceneRuns(timeline, size);
+  return {
+    ...timeline,
+    clips: timeline.clips.map((clip) =>
+      clip.sceneSteps
+        ? {
+            ...clip,
+            keyframes: {
+              ...clip.keyframes,
+              ...layoutKeyframes(runs, clip, size),
+            },
+          }
+        : clip,
+    ),
+  };
+}
+
+/**
+ * Trusts a saved layout label only while the clip's position, scale and crop keyframes are exactly
+ * what it compiles to, then keeps just the clip's own keyframes. Otherwise something else edited
+ * that motion, and the clip reads as the ordinary keyframed clip it shows.
+ */
+function adoptLayouts(
+  clips: Clip[],
+  sources: Timeline["sources"],
+  size: { width: number; height: number },
+): Clip[] {
+  if (!clips.some((c) => c.sceneSteps)) return clips;
+  const runs = sceneRuns({ clips, sources }, size);
+  return clips.map((clip) => {
+    if (!clip.sceneSteps) return clip;
+    const { position, scale, crop, ...own } = clip.keyframes ?? {};
+    const matches = (() => {
+      try {
+        return (
+          JSON.stringify({ position, scale, crop }) ===
+          JSON.stringify(layoutKeyframes(runs, clip, size))
+        );
+      } catch {
+        return false;
+      }
+    })();
+    if (matches)
+      return { ...clip, keyframes: Object.keys(own).length ? own : null };
+    const { sceneSteps: _, ...plain } = clip;
+    return plain;
+  });
+}
 const MAIN_GAIN_ATTRIBUTE = "data-cutroom-main-gain";
 const COLOR_GROUP_ATTRIBUTE = "data-color-group";
 /** Marks Cutroom's `<hf-color-group>` for one source file and names the file. */
@@ -2250,6 +2367,9 @@ function clipChanges(
     changes.push(["data-cutroom-speed-span", speedSpan(after)]);
   if (before.scene !== after.scene)
     changes.push([SCENE_ATTRIBUTE, after.scene ?? null]);
+  // A label that no longer matches its keyframes was dropped on read; the write removes it.
+  if ((element.attrs[STEPS] ?? null) !== stepsText(after))
+    changes.push([STEPS, stepsText(after)]);
   if (before.playbackRate !== after.playbackRate)
     changes.push(["data-playback-rate", String(after.playbackRate)]);
   if (before.x !== after.x || before.y !== after.y)
@@ -3355,6 +3475,7 @@ function insertMarkup(
     ["data-track-index", String(clip.track)],
     ...(clip.link ? [["data-link", clip.link] as const] : []),
     ...(clip.scene ? [[SCENE_ATTRIBUTE, clip.scene] as const] : []),
+    ...(clip.sceneSteps ? [[STEPS, stepsText(clip)] as const] : []),
     ...(!clip.enabled || mixHides(mix, clip)
       ? [["data-hidden", ""] as const]
       : []),
@@ -3745,10 +3866,11 @@ function generatedStyleEdits(
  * added or removed, and nothing else in the document is touched.
  */
 export function refreshGeneratedStyles(parsed: ParsedComposition) {
+  const size = compositionSize(parsed.root);
   const edits = generatedStyleEdits(
     parsed,
-    parsed.timeline,
-    regionStyle(parsed.timeline, compositionSize(parsed.root)),
+    storedTimeline(parsed.timeline, size),
+    regionStyle(parsed.timeline, size),
   ).filter((edit) => edit.start < edit.end && edit.text);
   return edits.length ? applyEdits(parsed.html, edits) : null;
 }
@@ -4074,7 +4196,7 @@ function patchElementTagMarkup(
 
 export function patchComposition(
   parsed: ParsedComposition,
-  after: Timeline,
+  edited: Timeline,
   origins: ReadonlyMap<string, ClipOrigin>,
   clipboards: ReadonlyMap<string, ParsedComposition> = new Map(),
   /** The compositions new hosts play, by `src`. */
@@ -4085,7 +4207,18 @@ export function patchComposition(
   /** The media facts the caller reads the written source back with, so the two reads share one projection. */
   _readBack?: Pick<ProjectionOptions, "silentMedia" | "mediaFiles">,
 ): string {
-  const { html, timeline: before } = parsed;
+  const { html } = parsed;
+  for (const c of edited.clips)
+    if (
+      c.sceneSteps &&
+      (c.keyframes?.position || c.keyframes?.scale || c.keyframes?.crop)
+    )
+      throw new TimelineError(
+        "unsupported",
+        "This layout needs video without animated geometry.",
+      );
+  const before = storedTimeline(parsed.timeline, compositionSize(parsed.root));
+  const after = storedTimeline(edited, format ?? compositionSize(parsed.root));
   const { fps } = after;
   const rewriteTiming = fps !== before.fps;
   const hostedComposition = (src: string) => {

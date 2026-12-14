@@ -1103,6 +1103,11 @@ export function createHyperframesApi(
         ...cutroom,
         sidecars,
         sourceSnapshot,
+        heldLayouts: new Map(
+          (scene?.clips ?? timeline.clips).flatMap((clip) =>
+            clip.sceneSteps ? [[clip.id, clip.sceneSteps]] : [],
+          ),
+        ),
         directory,
         range,
         checkRange:

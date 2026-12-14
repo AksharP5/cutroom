@@ -21,6 +21,7 @@ import { encode, frames } from "../src/shared/timeline/piece";
 import { editLabel } from "../src/shared/timeline/labels";
 import { countingIds } from "./clip-ids";
 import { syncOffsets } from "../src/shared/timeline/sync";
+import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
 import { volumePoints, withVolumePoints } from "../src/shared/timeline/mix";
 import { valueAt } from "../src/shared/timeline/keyframes";
 import { editKeys } from "../src/client/edit/keys";
@@ -4660,7 +4661,12 @@ const placed = ({ enabled, x, y, scaleX, crop }: Clip) => ({
   crop,
 });
 
-test("setScene cuts the take at its edges and places both angles of a side by side", () => {
+const runsOf = (timeline: Timeline, id: string) =>
+  sceneRuns(timeline, { width: 1920, height: 1080 })(
+    timeline.clips.find((c) => c.id === id)!,
+  );
+
+test("setScene places both angles of a side by side only inside the range, without cutting the take", () => {
   const state = take([
     clip("cam", 1, 0, 300, { src: "camera.mp4", link: "g" }),
     clip("scr", 0, 0, 300, { src: "screen.mp4", link: "g" }),
@@ -4672,34 +4678,30 @@ test("setScene cuts the take at its edges and places both angles of a side by si
     to: 180,
     scene: "side",
   });
-  expect(positions(after)).toEqual({
-    cam: [1, 0, 90],
-    "cam-2": [1, 90, 90],
-    "cam-3": [1, 180, 120],
-    scr: [0, 0, 90],
-    "scr-2": [0, 90, 90],
-    "scr-3": [0, 180, 120],
-    voice: [2, 0, 90],
-    "voice-2": [2, 90, 90],
-    "voice-3": [2, 180, 120],
-  });
-  const byId = new Map(after.clips.map((item) => [item.id, item]));
-  expect(byId.get("cam")!.scene).toBeUndefined();
-  expect(placed(byId.get("scr-2")!)).toEqual({
+  expect(positions(after)).toEqual(positions(state));
+  expect(after.clips.map((c) => c.link)).toEqual(["g", "g", "g"]);
+  const cam = after.clips.find((c) => c.id === "cam")!;
+  expect([89, 90, 179, 180].map((frame) => sceneAt(cam, frame))).toEqual([
+    undefined,
+    "side",
+    "side",
+    undefined,
+  ]);
+  expect(runsOf(after, "scr")[1]!.placement).toMatchObject({
     enabled: true,
     x: -320,
     y: null,
     scaleX: 0.6667,
     crop: null,
   });
-  expect(placed(byId.get("cam-2")!)).toEqual({
+  expect(runsOf(after, "cam")[1]!.placement).toMatchObject({
     enabled: true,
     x: 640,
     y: null,
     scaleX: null,
     crop: { top: 0, right: 640, bottom: 0, left: 640 },
   });
-  expect(byId.get("voice-2")!.scene).toBeUndefined();
+  expect(after.clips.find((c) => c.id === "voice")).toEqual(state.clips[2]);
 
   const camera = placeIn(after, {
     type: "setScene",
@@ -4707,15 +4709,23 @@ test("setScene cuts the take at its edges and places both angles of a side by si
     to: 180,
     scene: "camera",
   });
-  const shown = new Map(camera.clips.map((item) => [item.id, item]));
-  expect(placed(shown.get("cam-2")!)).toEqual({
+  expect(runsOf(camera, "cam")[1]!.placement).toMatchObject({
     enabled: true,
     x: null,
     y: null,
     scaleX: null,
     crop: null,
   });
-  expect(shown.get("scr-2")!.enabled).toBe(false);
+  expect(
+    runsOf(camera, "scr").map(({ frame, placement }) => [
+      frame,
+      placement.enabled,
+    ]),
+  ).toEqual([
+    [0, true],
+    [90, false],
+    [180, true],
+  ]);
 });
 
 test("Inset keeps the camera full frame before and after the linked screen", () => {
@@ -4733,21 +4743,26 @@ test("Inset keeps the camera full frame before and after the linked screen", () 
     scene: "inset",
   });
   const camera = after.clips.filter((item) => item.track === 1);
+  expect(camera).toHaveLength(1);
+  expect(camera[0]).toMatchObject({ mediaStart: 0, start: 0, duration: 600 });
+  const runs = runsOf(after, "cam").filter(
+    (r) => r.frame >= 0 && r.frame < 600,
+  );
   expect(
-    camera.map(({ start, duration, mediaStart, x }) => [
-      start,
-      duration,
-      mediaStart,
-      x,
+    runs.map(({ frame, placement }, i) => [
+      frame,
+      (runs[i + 1]?.frame ?? 600) - frame,
+      frame / 60,
+      placement.x,
     ]),
   ).toEqual([
     [0, 204, 0, null],
     [204, 276, 3.4, 680],
     [480, 120, 8, null],
   ]);
-  expect(camera.every((item) => item.enabled && item.scene === "inset")).toBe(
-    true,
-  );
+  expect(
+    runs.every((item) => item.placement.enabled && item.value === "inset"),
+  ).toBe(true);
   expect(
     after.clips
       .filter((item) => item.kind === "audio")
@@ -4769,10 +4784,12 @@ test("a locked sound bridging the cut doesn't hide the screen after the camera e
     to: 300,
     scene: "camera",
   });
+  expect(positions(after)).toEqual(positions(state));
   expect(
-    after.clips
-      .filter((item) => item.track === 0)
-      .map(({ start, enabled }) => [start, enabled]),
+    runsOf(after, "scr").map(({ frame, placement }) => [
+      frame,
+      placement.enabled,
+    ]),
   ).toEqual([
     [0, false],
     [120, true],

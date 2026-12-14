@@ -14,7 +14,7 @@ export function sceneExport(
   mediaSizes: MediaFacts["sizes"],
 ) {
   const { timeline } = parsed;
-  if (!timeline.clips.some((clip) => clip.scene))
+  if (!timeline.clips.some((clip) => clip.scene || clip.sceneSteps))
     throw new HttpError(
       400,
       "Set a scene on this timeline before overriding it.",

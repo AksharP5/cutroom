@@ -26,6 +26,7 @@ import {
 } from "../../shared/timeline/regionStyle.ts";
 import {
   SCENE_ATTRIBUTE,
+  STEPS,
   parseComposition,
   trackStackingStyle,
 } from "../timeline/composition.ts";
@@ -38,6 +39,15 @@ import { staticPageStyle } from "./foregroundTitle.ts";
 import { readPosition } from "../timeline/position.ts";
 import { readRegion } from "../timeline/regions.ts";
 import { readClipStyle } from "../timeline/style.ts";
+import {
+  KEYFRAMES_ATTRIBUTE,
+  KEYFRAME_STYLE_ATTRIBUTE,
+  keyframeStyle,
+  keyframesAttribute,
+  readKeyframes,
+} from "../timeline/keyframes.ts";
+import { keyframeCss } from "../../shared/timeline/keyframes.ts";
+import type { Clip } from "../../shared/timeline/schema.ts";
 import {
   TRANSITION_STYLE_ATTRIBUTE,
   transitionStyle,
@@ -920,6 +930,8 @@ export function planDirectExport(
   libraries?: ReadonlySet<string>,
   /** Why a scene needs the whole frame, by host id. */
   scenes?: ReadonlyMap<string, string>,
+  /** The layout steps of each held video, by id, as read back against its keyframes. */
+  held?: ReadonlyMap<string, SceneSteps>,
 ): DirectPlan | DirectPlanRefusal {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
@@ -978,6 +990,7 @@ export function planDirectExport(
   const styles: string[] = [];
   let transitions = false;
   let regions = false;
+  let keyframed = false;
   const effects: (Frames & Refusal)[] = [];
   const zoomSpans: (Frames & Refusal)[] = [];
   let zoomed:
@@ -1026,6 +1039,10 @@ export function planDirectExport(
             transitionStyle()
         ) {
           transitions = true;
+          continue;
+        }
+        if (isKeyframeSheet(element, root, fps)) {
+          keyframed = true;
           continue;
         }
         if (marker.name === REGION_STYLE_ATTRIBUTE && marker.value === "1") {
@@ -1082,6 +1099,8 @@ export function planDirectExport(
     end: number;
     order: number;
     level: number;
+    /** Where the clip starts, when this entry is one held placement within it. */
+    origin: number;
     track: number;
     trackAttr: string;
     id: string | undefined;
@@ -1143,6 +1162,14 @@ export function planDirectExport(
       };
     end = Math.max(end, last);
     if (element.tagName === "audio") continue;
+    const motion = keyframed
+      ? attribute(element, KEYFRAMES_ATTRIBUTE)
+      : undefined;
+    const steps = id === undefined ? undefined : held?.get(id);
+    if (motion !== undefined && (!steps || element.tagName !== "video"))
+      return {
+        reason: `the motion on ${id ?? element.tagName} needs the browser`,
+      };
     if (element.tagName === "video" || element.tagName === "img")
       pictures.push(element);
     if (
@@ -1191,19 +1218,26 @@ export function planDirectExport(
       continue;
     }
     const trackAttr = attribute(element, "data-track-index");
-    visual.push({
-      element,
-      start: first,
-      end: last,
-      order: visual.length,
-      level: 0,
-      track: Number(trackAttr),
-      trackAttr: trackAttr ?? "",
-      id,
-      name: attribute(element, "data-timeline-label") ?? id ?? element.tagName,
-      overlay: overlayClips.has(element),
-      cutout: cutouts.has(element),
-    });
+    const name =
+      attribute(element, "data-timeline-label") ?? id ?? element.tagName;
+    const parts =
+      motion === undefined || !steps
+        ? [{ element, start: first, end: last }]
+        : heldPlacements(element, motion, steps, first, last, fps, height);
+    if (!parts) return { reason: `the motion on ${name} needs the browser` };
+    for (const part of parts)
+      visual.push({
+        ...part,
+        origin: first,
+        order: visual.length,
+        level: 0,
+        track: Number(trackAttr),
+        trackAttr: trackAttr ?? "",
+        id,
+        name,
+        overlay: overlayClips.has(element),
+        cutout: cutouts.has(element),
+      });
     if (transitions) {
       for (const edge of ["in", "out"] as const) {
         const kind = attribute(element, `data-transition-${edge}`);
@@ -1596,7 +1630,7 @@ export function planDirectExport(
           overlays.push({
             ...cutout,
             cutout: true,
-            clipStart: clip.start,
+            clipStart: clip.origin,
           });
         }
       }
@@ -1621,7 +1655,7 @@ export function planDirectExport(
       drawn.length > 1
         ? drawn
             .slice(0, -1)
-            .map(({ clip, ...layer }) => ({ ...layer, clipStart: clip.start }))
+            .map(({ clip, ...layer }) => ({ ...layer, clipStart: clip.origin }))
         : [];
     // A fully covering picture hides every lower grade, so the grades between it and the title,
     // or above it when there is none, see only that picture. Grades above a title see both.
@@ -1644,7 +1678,7 @@ export function planDirectExport(
       start,
       end,
       ...layer,
-      ...(picture.start !== start && { clipStart: picture.start }),
+      ...(picture.origin !== start && { clipStart: picture.origin }),
       ...(under.length && { under }),
       ...(overlays && { overlays }),
       ...(grades.length && { adjustments: grades }),
@@ -1657,6 +1691,120 @@ export function planDirectExport(
       captures: segments.filter((segment) => segment.kind === "capture"),
     };
   return { width, height, durationFrames, frames, segments };
+}
+
+/** Whether `style` is Cutroom's keyframe sheet exactly as the root's clips generate it. */
+export function isKeyframeSheet(style: Element, root: Element, fps: Fps) {
+  const [marker] = style.attrs;
+  if (style.attrs.length !== 1 || marker?.name !== KEYFRAME_STYLE_ATTRIBUTE)
+    return false;
+  const css = style.childNodes
+    .filter(defaultTreeAdapter.isTextNode)
+    .map((node) => node.value)
+    .join("")
+    .trim();
+  return (
+    `<style ${marker.name}="${marker.value}">\n${css}\n</style>` ===
+    keyframeStyle(
+      elements(root).flatMap(
+        (element) => attribute(element, KEYFRAMES_ATTRIBUTE) ?? [],
+      ),
+      fps,
+    )
+  );
+}
+
+const HELD = new Set(["position", "scale", "crop"]);
+export type SceneSteps = NonNullable<Clip["sceneSteps"]>;
+
+/**
+ * A held video, whose only motion is the Hold keyframes on position, scale and crop its layout
+ * compiles to, as the clip in each interval between its keyframes with that interval's placement
+ * written statically, leaving out intervals cropped away entirely. Null for any other motion.
+ */
+export function heldPlacements(
+  element: Element,
+  motion: string,
+  steps: SceneSteps,
+  first: number,
+  last: number,
+  fps: Fps,
+  height: number,
+) {
+  const keyframes = readKeyframes(motion, fps);
+  if (!keyframes || keyframesAttribute(keyframes, fps) !== motion) return null;
+  const tracks = Object.entries(keyframes);
+  if (
+    tracks.some(
+      ([property, track]) =>
+        !HELD.has(property) ||
+        track.slice(0, -1).some(({ ease }) => ease !== "hold"),
+    )
+  )
+    return null;
+  const style = attribute(element, "style") ?? "";
+  const still = readClipStyle(style);
+  if (
+    still.scaleX !== null ||
+    still.crop !== null ||
+    still.rotation !== null ||
+    attribute(element, "data-x") !== undefined ||
+    attribute(element, "data-y") !== undefined
+  )
+    return null;
+  const at = <T extends { frame: number }>(list: readonly T[], frame: number) =>
+    list.findLast((entry) => entry.frame <= frame) ?? list[0]!;
+  const changes = [
+    ...new Set([
+      0,
+      ...tracks.flatMap(([, track]) => track.map((k) => k.frame)),
+    ]),
+  ]
+    .filter((frame) => frame >= 0 && frame < last - first)
+    .sort((a, b) => a - b);
+  const kept = element.attrs.filter(
+    ({ name }) =>
+      name !== KEYFRAMES_ATTRIBUTE && name !== STEPS && name !== "style",
+  );
+  return changes.flatMap((frame, index) => {
+    const position = keyframes.position && at(keyframes.position, frame).value;
+    const scale = keyframes.scale && at(keyframes.scale, frame).value;
+    const crop = keyframes.crop && at(keyframes.crop, frame).value;
+    if (crop && crop.top + crop.bottom >= height) return [];
+    // The interval's scene decides how its crop may round, as a scene clip's does.
+    const scene = at(steps, frame).value;
+    const placed = [
+      style,
+      ...(scale ? [keyframeCss("scale", scale).join(": ")] : []),
+      ...(crop ? [keyframeCss("crop", crop).join(": ")] : []),
+    ]
+      .filter(Boolean)
+      .join("; ");
+    return [
+      {
+        element: {
+          ...element,
+          attrs: [
+            ...kept,
+            { name: "style", value: placed },
+            ...(position
+              ? [
+                  { name: "data-x", value: String(position.x) },
+                  { name: "data-hf-edit-base-x", value: "0" },
+                  { name: "data-y", value: String(position.y) },
+                  { name: "data-hf-edit-base-y", value: "0" },
+                ]
+              : []),
+            ...(typeof scene === "string"
+              ? [{ name: SCENE_ATTRIBUTE, value: scene }]
+              : []),
+          ],
+        },
+        start: first + frame,
+        end: first + (changes[index + 1] ?? last - first),
+      },
+    ];
+  });
 }
 
 /** A `background` or `background-color` that paints one opaque colour, as `#rrggbb`. */

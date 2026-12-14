@@ -37,6 +37,7 @@ import type { ClipMedia } from "./plan";
 import { probeMedia } from "./probe";
 import type { MediaFacts } from "./probe";
 import { oneLine, wellFormed } from "./text";
+import { storedTimeline } from "../timeline/composition";
 
 /** A name Cutroom writes inside the export folder: one path segment, no hidden or control characters. */
 export const safeName = (name: string, fallback: string) =>
@@ -255,7 +256,7 @@ const describeRate = ({ num, den }: { num: number; den: number }) =>
  * what could not be carried. Nothing is written outside the new folder.
  */
 export async function exportResolve(
-  source: ResolveSource,
+  read: ResolveSource,
   options: {
     directory?: string;
     /** The new folder's name; `<name> Resolve` when omitted. */
@@ -282,6 +283,11 @@ export async function exportResolve(
     ) => Promise<string | null>;
   },
 ): Promise<ResolveExport> {
+  // A layout that changes inside a clip goes to Resolve as the Hold keyframes saved files hold.
+  const source = {
+    ...read,
+    timeline: storedTimeline(read.timeline, read.size),
+  };
   if (options.directory !== undefined && !isAbsolute(options.directory))
     throw new HttpError(400, "Enter an absolute output folder.");
   const renders = ".cutroom/renders";

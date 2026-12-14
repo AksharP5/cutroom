@@ -82,6 +82,30 @@ export const CropSchema = z.object({
   left: cropEdge,
 });
 
+export const SceneStepsSchema = z
+  .array(
+    z.strictObject({
+      frame: z.int(),
+      value: z.union([
+        z.enum(SCENES),
+        z.strictObject({
+          enabled: z.boolean(),
+          x: position,
+          y: position,
+          scaleX: scale.nullable(),
+          scaleY: scale.nullable(),
+          crop: CropSchema.strict().nullable(),
+        }),
+      ]),
+    }),
+  )
+  .nonempty()
+  .refine((steps) =>
+    steps.every(({ frame }, i) =>
+      i ? frame > steps[i - 1]!.frame : frame <= 0,
+    ),
+  );
+
 export const KEYFRAME_PROPERTIES = [
   "position",
   "scale",
@@ -481,6 +505,9 @@ export const ClipSchema = z.object({
     .describe(
       "A video's background is removed: only the subject shows, over the tracks below, with its edge pulled in by shrink and feathered by soften, in source pixels. null keeps the background. Change it with setClip.background; the matte is made after the edit, and stock HyperFrames shows the original picture.",
     ),
+  sceneSteps: SceneStepsSchema.optional().describe(
+    "Present instead of scene when a synced camera or screen clip's layout changes inside it: ordered changes at clip-local frames, each a scene name or a frozen placement left by releasing that interval, held until the next. Frames before 0 are kept for trimming back. Change it with setScene",
+  ),
   scene: z
     .enum(SCENES)
     .optional()
@@ -1704,7 +1731,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     })
     .refine(({ from, to }) => to > from, "to must be after from.")
     .describe(
-      "Set the scene of every synced camera and screen video clip from frame from to frame to (exclusive) on unlocked tracks, cutting their linked groups at both frames. null releases the clips and leaves their position, scale, crop and enabled as they stand. A piece whose linked group lacks the other angle shows the angle it has, full frame.",
+      "Set the picture layout of synced camera and screen video on unlocked tracks from frame from to frame to (exclusive), without cutting media. null freezes the current placement and visibility there. Without the other linked angle, the available angle shows full frame.",
     ),
 ]);
 

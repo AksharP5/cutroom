@@ -518,6 +518,7 @@ export function Inspector({
       : null;
   // A title's look is its own; the Style section is for every other visual clip.
   const titled = !!clip && isTitle(clip);
+  const placedByScene = !!clip && (!!clip.scene || !!clip.sceneSteps);
   const name =
     clip &&
     (clip.label?.trim() ||
@@ -597,6 +598,7 @@ export function Inspector({
             projectId={projectId}
             timeline={timeline}
             clips={selected}
+            stretch={selection.scene}
           />
           {sound.length > 0 && (
             <details
@@ -796,6 +798,7 @@ export function Inspector({
             projectId={projectId}
             timeline={timeline}
             clips={selected}
+            stretch={selection.scene}
           />
           {sources.map((src) => (
             <SourceSection
@@ -829,7 +832,7 @@ export function Inspector({
                     (value) => value === null,
                   ) ||
                   track?.track.locked ||
-                  !!clip.scene
+                  placedByScene
                 }
                 onClick={() => {
                   // Keyframed rows have no static value; their keyframes stay.
@@ -852,7 +855,7 @@ export function Inspector({
               >
                 <ArrowCounterClockwise size={12} aria-hidden />
               </button>
-              {clip.scene ? (
+              {placedByScene ? (
                 <p className="inspector-reason">Placed by its scene</p>
               ) : (
                 <PositionFields
@@ -862,7 +865,7 @@ export function Inspector({
                   disabled={track?.track.locked}
                 />
               )}
-              {clip.scene ? null : clip.sourceRestrictions?.transform ? (
+              {placedByScene ? null : clip.sourceRestrictions?.transform ? (
                 <p className="inspector-reason">
                   {clip.sourceRestrictions.transform}
                 </p>

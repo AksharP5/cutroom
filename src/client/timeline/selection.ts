@@ -15,6 +15,8 @@ export interface Selection {
   gap?: Gap;
   /** A selected cut, gap edge or end of a track. */
   editPoint?: EditPoint;
+  /** A stretch picked on the scene strip, which the scene keys set instead of its whole clips. */
+  scene?: FrameRange;
 }
 
 export interface EditPoint {
@@ -38,9 +40,10 @@ export function clipsAtEditPoint(timeline: Timeline, point: EditPoint) {
 /** The frames a selection covers: its clips, gap, or cut. Null when nothing is selected. */
 export function selectedSpan(
   timeline: Timeline,
-  { ids, gap, editPoint }: Selection,
+  { ids, gap, editPoint, scene }: Selection,
 ): FrameRange | null {
   if (gap) return { from: gap.from, to: gap.to };
+  if (scene) return scene;
   if (editPoint) {
     const sides = clipsAtEditPoint(timeline, editPoint);
     const at = sides?.to?.start ?? (sides?.from && clipEnd(sides.from));
