@@ -435,6 +435,84 @@ test("a delayed caption face keeps the line visible and cannot undo a later font
   await expect(line).toHaveText("Cut these words");
 });
 
+test("the captions lane shows where each line plays and follows a script cut and its undo", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Caption lane");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  const { clipId } = CaptionsViewSchema.parse(await generated.json());
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const host = page.locator(`.tl-clip[data-clip="${clipId}"]`);
+  await expect(host).toBeVisible();
+
+  /** Whether a caption line is drawn at `seconds` of the timeline, along the bottom of the lane. */
+  const lineAt = async (seconds: number) => {
+    const { timeline } = TimelineViewSchema.parse(
+      await (await request.get(`${path}/timeline`)).json(),
+    );
+    const clip = timeline.clips.find(({ id }) => id === clipId)!;
+    const start = clip.start / FPS;
+    const end = (clip.start + clip.duration) / FPS;
+    if (seconds < start || seconds >= end) return false;
+    return host.evaluate(
+      (clip, { at }) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(".tl-bodies");
+        if (!canvas) throw new Error("The timeline is not drawn.");
+        const box = canvas.getBoundingClientRect();
+        const lane = clip.getBoundingClientRect();
+        const scale = canvas.width / box.width;
+        const alpha = canvas
+          .getContext("2d")!
+          .getImageData(
+            Math.round((lane.left + at * lane.width - box.left) * scale),
+            Math.round((lane.bottom - 2 - box.top) * scale),
+            1,
+            1,
+          ).data[3];
+        return alpha === 255;
+      },
+      { at: (seconds - start) / (end - start) },
+    );
+  };
+  const lines = (times: number[]) =>
+    Promise.all(times.map((seconds) => lineAt(seconds)));
+  // The cues play 0.5-2, 2.5-4 and 4.5-6 s, apart by half a second each.
+  const probes = [1.25, 2.25, 3.25, 4.25, 5.25];
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, true, false, true]);
+
+  // Cutting the second cue's words ripples the rest 1.5 s earlier, and its line goes with them.
+  await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
+  await page
+    .locator(".transcript-words button", { hasText: /^words/ })
+    .click({ modifiers: ["Shift"] });
+  await page
+    .locator(".script-selection-bar")
+    .getByRole("button", { name: "Cut", exact: true })
+    .click();
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, true, true, false]);
+
+  await page.getByRole("region", { name: "Viewer", exact: true }).click();
+  await page.keyboard.press("Control+z");
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, true, false, true]);
+});
+
 test("correcting a word redraws only its line while the scene waits on fonts", async ({
   page,
   request,
