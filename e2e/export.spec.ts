@@ -185,15 +185,17 @@ test("the dialog exports a folder for DaVinci Resolve with its layers rendered",
   await dialog.getByRole("combobox", { name: "Format" }).click();
   await page.getByRole("option", { name: /^DaVinci Resolve/ }).click();
   const button = dialog.getByRole("button", { name: "Export for Resolve" });
-  await expect(dialog.getByRole("alert")).toHaveText(
-    "A DaVinci Resolve export covers the whole timeline. Choose Whole timeline, or pick another format to export In to out.",
-  );
+  const guidance = dialog.getByRole("status").filter({
+    hasText:
+      "A DaVinci Resolve export covers the whole timeline. Choose Whole timeline, or pick another format to export In to out.",
+  });
+  await expect(guidance).toBeVisible();
   await expect(button).toBeDisabled();
   await dialog.screenshot({
     path: info.outputPath("resolve-marked-after.png"),
   });
   await dialog.getByRole("radio", { name: "Whole timeline" }).check();
-  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(guidance).toHaveCount(0);
   await expect(button).toBeEnabled();
   // A Resolve export takes the whole timeline at its own rate, and names its own folder.
   await expect(dialog.getByRole("textbox", { name: "File name" })).toHaveCount(
@@ -1059,9 +1061,10 @@ test("Export explains a range it can't render instead of blanking the editor", a
   await page.getByRole("region", { name: "Viewer" }).click();
   await page.keyboard.press("Shift+8");
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });
-  await expect(dialog.getByRole("alert")).toContainText(
-    "The timeline is empty.",
-  );
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "The timeline is empty." }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(
     dialog.getByRole("button", { name: "Export MP4" }),
   ).toBeDisabled();
