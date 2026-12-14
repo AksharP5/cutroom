@@ -1,6 +1,6 @@
 # Editing behavior
 
-The left column is one panel at full height: the Agent, with its conversation over the composer, or Review, Script or Media from the tabs at its top. Two buttons at the top of the column, beside the project menu, change it: **Media above** puts Media back over the Agent, Review and Script panel, and **Left panel** hides the column so the picture and timeline take the window. Ctrl+2 and Ctrl+6 open it again on Media or the Library. Both choices stay in this browser. Drag the gap above the toolbar to resize the timeline, or the gap beside the left column to widen it. Timeline edits, Script edits and annotations share the project's history.
+The left column is one panel at full height: the Agent, with its conversation over the composer, or Review, Script or Media from the tabs at its top. Two buttons at the top of the column, beside the project menu, change it: **Media above** puts Media back over the Agent, Review and Script panel, and **Left panel** hides the column so the picture and timeline take the window. Ctrl+2 and Ctrl+6 open it again on Media or the Library. Both choices stay in this browser. The column starts wide enough to read the conversation comfortably, and the inspector starts closed beside it; **Inspector**, beside Export, opens it, and the editor remembers your choice. While the inspector is closed, Export and Inspector sit in the free space beside the picture when there is room, so the picture keeps its size. Drag the gap above the toolbar to resize the timeline, or the gap beside the left column to widen it. Timeline edits, Script edits and annotations share the project's history.
 
 **Draw footage on the GPU**, under **Settings > Playback**, is on by default. Footage the GPU cannot draw, such as sources above 1080p, plays through HyperFrames.
 
@@ -245,7 +245,7 @@ Cut a clip during its own zoom and the motion continues through the cut at the s
 
 ### Media files
 
-Drop video, audio, or image files into Media or use **Import media**. The desktop app hard-links files on the same filesystem when possible. Files from other drives are copied with a progress readout and **Cancel import**. Cutroom records the completed batch in project history. Undoing a clip placement leaves the imported files in Media. Browser uploads are limited to 500 MB at a time.
+Drop video, audio, or image files into Media or use **Import media**. Files dragged onto the left column open Media to take them. The desktop app hard-links files on the same filesystem when possible. Files from other drives are copied with a progress readout and **Cancel import**. Cutroom records the completed batch in project history. Undoing a clip placement leaves the imported files in Media. Browser uploads are limited to 500 MB at a time.
 
 Use **Search media** to filter the project's files by name or folder path. Down Arrow goes to the first result. Escape clears the search.
 
