@@ -124,8 +124,7 @@ async function scan() {
     compiled.subCompositions,
   );
   const master = compiled.masterFxChain;
-  const samples = audioFrameSample(input.durationFrames, input.fps);
-  const seconds = samples / AUDIO_SAMPLE_RATE;
+  const duration = audioFrameSample(input.durationFrames, input.fps);
 
   // Each bus renders once, before its fader, so moving a fader re-renders nothing. Sound
   // outside a bus renders with the rest of its stem.
@@ -164,6 +163,32 @@ async function scan() {
     unit.votes[stem] += audio.end - audio.start;
     if (clip) unit.tracks.add(clip.track);
   }
+  const range = wav?.range;
+  const first = range ? audioFrameSample(range.start, input.fps) : 0;
+  const last = range ? audioFrameSample(range.end, input.fps) : duration;
+  let samples = duration;
+  let offset = 0;
+  const unit = units.size === 1 ? units.values().next().value : undefined;
+  if (
+    range &&
+    unit &&
+    unit.elements.every((a) => a.src === unit.elements[0]!.src)
+  ) {
+    const { rangeMix } = await import("../hyperframes/rangeAudio.ts");
+    const window = rangeMix({
+      audios: unit.elements,
+      masterFxChain: master,
+      durationSamples: duration,
+      startSample: first,
+      endSample: last,
+    });
+    if (window.audios.length) {
+      unit.elements = window.audios;
+      samples = window.sampleCount;
+      offset = window.startSample;
+    }
+  }
+  const seconds = samples / AUDIO_SAMPLE_RATE;
   const files = new Map<string, Promise<unknown>>();
   const fileStamp = (src: string) => {
     const stamp =
@@ -212,11 +237,12 @@ async function scan() {
   await mkdir(unitsDir, { recursive: true });
   const signal = abort.signal;
   const unitPath = (key: string) => join(unitsDir, `${key}.wav`);
+  const total = planned.reduce((n, unit) => n + unit.elements.length, 0);
   let prepared = 0;
   const advance = (count: number) => {
-    const before = Math.floor((45 * prepared) / audios.length);
+    const before = Math.floor((45 * prepared) / total);
     prepared += count;
-    const after = Math.floor((45 * prepared) / audios.length);
+    const after = Math.floor((45 * prepared) / total);
     if (after > before) progress("Rendering tracks", 10 + after);
   };
   await Promise.all(
@@ -345,10 +371,8 @@ async function scan() {
         ).path
       : summed;
   if (wav) {
-    const start = wav.range ? audioFrameSample(wav.range.start, input.fps) : 0;
-    const end = wav.range
-      ? audioFrameSample(wav.range.end, input.fps)
-      : samples;
+    const start = first - offset;
+    const end = last - offset;
     const write = (
       source: string | undefined,
       path: string,

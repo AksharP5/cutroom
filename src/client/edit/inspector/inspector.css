@@ -178,13 +178,13 @@
   justify-content: space-between;
   gap: var(--space-2);
 }
-.inspector-change-more {
-  flex: none;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
 .inspector-clip time {
   font-family: var(--font-num);
+}
+.inspector-clip-action {
+  grid-column: 2;
+  justify-self: start;
+  margin-inline-start: calc(-1 * var(--space-2));
 }
 .inspector-section {
   position: relative;
@@ -292,9 +292,9 @@
   min-height: var(--size-ledger-row);
   padding-right: var(--space-3);
 }
-/* Agent work waiting for review carries the agent's rule until it is accepted. */
+/* Agent work waiting for review carries the agent's dashed rule until it is accepted. */
 .inspector-changes li[data-pending] {
-  box-shadow: inset var(--stroke-rail) 0 var(--agent);
+  background: var(--agent-dash-y) left / var(--stroke-rail) 100% no-repeat;
 }
 :is(.clip-inspector, .review-panel)
   :is(.inspector-change, .inspector-markers button) {
@@ -317,20 +317,15 @@
 .inspector-change-text {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 .inspector-change-text strong {
   font-weight: var(--weight-medium);
   color: var(--text-primary);
 }
-/* An agent row is two lines: the agent's words, then its name and what it touched. */
-:is(.clip-inspector, .review-panel)
-  .inspector-changes
-  li[data-by="agent"]
-  .inspector-change {
+/* What changed, then the rest of the batch and whose it was on a quieter second line. */
+:is(.clip-inspector, .review-panel) .inspector-changes .inspector-change {
   flex-wrap: wrap;
   row-gap: 0;
   padding-block: var(--space-1);
@@ -338,11 +333,18 @@
 .inspector-change-detail {
   flex-basis: 100%;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--text-tertiary);
   font-size: var(--type-xs);
+}
+/* A narrow inspector wraps instead of cutting the clip or its time. */
+.clip-inspector :is(.inspector-change-text, .inspector-change-detail) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.clip-inspector .inspector-change-text {
+  -webkit-line-clamp: 3;
 }
 .inspector-change-detail strong {
   font-weight: inherit;
@@ -369,6 +371,10 @@
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }
+:is(.clip-inspector, .review-panel) .inspector-accept[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.4;
+}
 /* Your settled changes, after the agent work that waits on you. */
 .inspector-subhead {
   margin: var(--space-2) 0 0;
@@ -383,6 +389,7 @@
   font-size: var(--type-xs);
 }
 .inspector-number {
+  white-space: nowrap;
   font-family: var(--font-num);
   font-size: var(--type-sm);
 }

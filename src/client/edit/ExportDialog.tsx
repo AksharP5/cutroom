@@ -435,7 +435,8 @@ function ExportDialog({
   const format: ExportFormat = forResolve ? "mov" : target;
   const video = !forResolve && format !== "wav";
   const [scene, setScene] = useState<ExportScene | "cut">("cut");
-  const hasScenes = video && timeline?.clips.some((clip) => clip.scene);
+  const hasScenes =
+    video && timeline?.clips.some((clip) => clip.scene || clip.sceneSteps);
   const [copyMedia, setCopyMedia] = useState(false);
   const [resolveExport, setResolveExport] = useState<
     "working" | ResolveExport | null

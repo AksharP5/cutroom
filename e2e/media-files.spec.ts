@@ -18,7 +18,10 @@ import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { openMedia } from "./media-drag";
 import { seekFrame } from "./position-helpers";
+
+test.use({ leftLayout: null });
 
 const exec = promisify(execFile);
 
@@ -91,6 +94,7 @@ async function open(page: Page, request: APIRequestContext) {
   await page.goto(`/#project/${project.id}`);
   const timeline = page.getByRole("region", { name: "Timeline" });
   await expect(timeline.locator("[data-clip]")).toHaveCount(2);
+  await openMedia(page);
   const media = page.getByRole("region", { name: "Media", exact: true });
   const row = (name: string) =>
     media.getByRole("listitem").filter({ hasText: name });
@@ -262,6 +266,7 @@ test("Media search finds an unused file and MCP places that same file", async ({
   }
   await expect(timeline.locator('[data-clip="found-slate"]')).toBeVisible();
   await timeline.locator('[data-clip="found-slate"]').click();
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await expect(
     inspector.getByText(/^Added Day 2 # slate; cut\.svg/),
@@ -288,7 +293,7 @@ test("Down Arrow brings the first search result into view in a scrolled Media li
   const assets = join(project.path, "assets");
   await mkdir(assets, { recursive: true });
   await Promise.all(
-    Array.from({ length: 30 }, (_, index) =>
+    Array.from({ length: 60 }, (_, index) =>
       writeFile(
         join(assets, `Slate ${String(index).padStart(2, "0")}.svg`),
         '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"/>',
@@ -296,11 +301,12 @@ test("Down Arrow brings the first search result into view in a scrolled Media li
     ),
   );
   await page.goto(`/#project/${project.id}`);
+  await openMedia(page);
   const media = page.getByRole("region", { name: "Media", exact: true });
   await media.getByRole("button", { name: "Search media" }).click();
   const search = media.getByRole("searchbox", { name: "Search media" });
   await search.fill("slate");
-  await expect(media.getByRole("listitem")).toHaveCount(30);
+  await expect(media.getByRole("listitem")).toHaveCount(60);
   const first = media.getByRole("listitem", {
     name: "assets/Slate 00.svg",
     exact: true,
@@ -318,7 +324,7 @@ test("Down Arrow brings the first search result into view in a scrolled Media li
   await expect(first).not.toBeInViewport();
   await page.keyboard.press("Delete");
   await expect(first).toBeInViewport({ ratio: 1 });
-  await expect(media.getByRole("listitem")).toHaveCount(30);
+  await expect(media.getByRole("listitem")).toHaveCount(60);
   expect((await stat(join(assets, "Slate 00.svg"))).isFile()).toBe(true);
 });
 
@@ -682,6 +688,7 @@ test("a clip using a directory alias keeps the original Media row online", async
     ),
   );
   await page.reload();
+  await openMedia(page);
   await expect(media.getByRole("listitem")).toHaveCount(4);
   await expect(row("still.png")).not.toContainText("Offline");
   await expect(timeline.locator('[data-clip="aliased-still"]')).not.toHaveClass(
@@ -701,6 +708,7 @@ test("Escape twice in an empty Media bin clears the query first and then closes 
     ).json(),
   );
   await page.goto(`/#project/${project.id}`);
+  await openMedia(page);
   const media = page.getByRole("region", { name: "Media", exact: true });
   const searchButton = media.getByRole("button", { name: "Search media" });
   const search = media.getByRole("searchbox", { name: "Search media" });
@@ -776,6 +784,7 @@ test("acting on a video row before its probe returns still opens or places it, w
 
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(timeline.locator("[data-clip]")).toHaveCount(3);
     await expect(row("talk.mp4")).toBeVisible();
     await expect(row("talk.mp4")).toHaveAttribute("draggable", "false");
@@ -899,6 +908,7 @@ test("pending probe placement snapshots the click frame, discards replaced files
 
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(timeline.locator("[data-clip]")).toHaveCount(3);
 
     // 1. Overwrite clicked at 00:00:00:00, playhead moved to 00:00:04:00 before probe releases -> lands at frame 0.
@@ -1042,6 +1052,7 @@ test("pending probe source open respects source session epoch in both directions
 
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(timeline.locator("[data-clip]")).toHaveCount(2);
     await expect(row("delayed-a.mp4")).toHaveAttribute("draggable", "false");
 
@@ -1142,6 +1153,7 @@ test("leaving and returning to a composition cancels queued pending probe placem
 
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(timeline.locator('[data-clip="intro"]')).toBeVisible();
     await expect(row("queued.mp4")).toHaveAttribute("draggable", "false");
 
@@ -1243,6 +1255,7 @@ test("pending overwrite snapshots destination tracks at click time", async ({
 
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(timeline.locator("[data-clip]")).toHaveCount(2);
     await expect(row("incoming.mp4")).toHaveAttribute("draggable", "false");
     await expect(
@@ -1360,6 +1373,7 @@ test("pending overwrite clicked while a nested composition is loading does not l
 
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(timeline.locator('[data-clip="intro"]')).toBeVisible();
     await expect(row("queued.mp4")).toHaveAttribute("draggable", "false");
 
@@ -1466,6 +1480,7 @@ test("out-of-order pending probe overwrites commit in click order", async ({
 
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(timeline.locator("[data-clip]")).toHaveCount(3);
     await expect(row("first.mp4")).toHaveAttribute("draggable", "false");
     await expect(row("second.mp4")).toHaveAttribute("draggable", "false");
@@ -1580,6 +1595,7 @@ test("replacing a file on disk before watcher SSE arrives cancels stale pending 
 
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(timeline.locator("[data-clip]")).toHaveCount(3);
     await expect(row("swapped.mp4")).toBeVisible();
     await expect(row("swapped.mp4")).toHaveAttribute("draggable", "false");
@@ -1678,6 +1694,8 @@ test("transient 503 recovers in place and temporary 422 recovers across project 
     media.getByRole("listitem").filter({ hasText: name });
 
   await page.goto(`/#project/${projectA.id}`);
+
+  await openMedia(page);
   await first503.promise;
   await first422.promise;
   // Single transient 503 recovers automatically without needing a remount.
@@ -1690,9 +1708,13 @@ test("transient 503 recovers in place and temporary 422 recovers across project 
   await expect(row("retry422.mp4")).toHaveAttribute("draggable", "false");
 
   await page.goto(`/#project/${projectB.id}`);
+
+  await openMedia(page);
   await expect(media.getByText("Drop footage here.")).toBeVisible();
 
   await page.goto(`/#project/${projectA.id}`);
+
+  await openMedia(page);
   await expect(row("retry422.mp4")).toHaveAttribute("draggable", "true");
   await expect(row("retry422.mp4").locator(".media-duration")).toHaveText(
     "0:02",
@@ -1744,6 +1766,7 @@ test("pressing Ctrl+5 after double-clicking a pending video keeps Timeline activ
 
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(timeline.locator("[data-clip]")).toHaveCount(3);
     await expect(row("ready.mp4")).toHaveAttribute("draggable", "true");
     await expect(row("pending.mp4")).toHaveAttribute("draggable", "false");
@@ -1837,6 +1860,7 @@ test("menu resolved while open still checks file version after replacement befor
 
   try {
     await page.goto(`/#project/${project.id}`);
+    await openMedia(page);
     await expect(timeline.locator("[data-clip]")).toHaveCount(3);
     await expect(row("swap.mp4")).toHaveAttribute("draggable", "false");
 

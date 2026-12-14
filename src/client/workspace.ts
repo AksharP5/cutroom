@@ -25,11 +25,24 @@ export const fileMissing = (
 
 /** Editor state the shell and the editor share. */
 export const useWorkspace = create(() => ({
-  /** Starts closed where it would take width from a narrow viewer (tokens.css --breakpoint-drawer). */
+  /**
+   * Starts closed beside the full-height Agent, so the picture has the room. With Media above, it
+   * starts open unless it would take width from a narrow viewer (tokens.css --breakpoint-drawer).
+   */
   inspector:
     localStorage.getItem("cutroom.inspector") === null
-      ? !matchMedia("(max-width: 1303px)").matches
+      ? localStorage.getItem("cutroom.leftLayout") === "split" &&
+        !matchMedia("(max-width: 1303px)").matches
       : localStorage.getItem("cutroom.inspector") !== "false",
+  /** The left column shows, as one full-height panel or as Media above the work panel. */
+  left: localStorage.getItem("cutroom.left") !== "false",
+  leftLayout: (localStorage.getItem("cutroom.leftLayout") === "split"
+    ? "split"
+    : "focus") as "focus" | "split",
+  /** The left column's panel. Media is one of them only in focus; split keeps it above. */
+  leftPanel: "agent" as "agent" | "review" | "script" | "media",
+  /** The transcript Script switches to once it has read it, as opening its captions clip asks. */
+  scriptTranscript: null as string | null,
   /** The code panel: the project's files and the open one's source. */
   code: localStorage.getItem("cutroom.code") === "true",
   /** The viewer's safe-zone boxes and thirds grid, drawn over the picture only. */
@@ -96,6 +109,8 @@ let foregroundToast: Toast | null = null;
 /** A plain notice that arrived while a toast with an action held the foreground. */
 let waitingToast: Toast | null = null;
 let backgroundToast: Toast | null = null;
+/** A background warning that stands until dismissed, such as a scene that failed to load. */
+let standingToast: Toast | null = null;
 let visibleToast: Toast | null = null;
 let visibleSince = 0;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -111,11 +126,13 @@ function dismissToast(toast: Toast | null) {
   if (foregroundToast === toast) foregroundToast = null;
   if (waitingToast === toast) waitingToast = null;
   if (backgroundToast === toast) backgroundToast = null;
+  if (standingToast === toast) standingToast = null;
   publishToast();
 }
 
 function publishToast() {
-  const toast = foregroundToast ?? waitingToast ?? backgroundToast;
+  const toast =
+    foregroundToast ?? waitingToast ?? backgroundToast ?? standingToast;
   if (toast === visibleToast) return;
   // A notice covered after half its hold has had its turn. Left waiting, it would come back
   // once the toast over it is gone and read as the newer of the two.
@@ -168,7 +185,10 @@ export const showToast = (
     transient: options.transient ?? false,
   };
   // Outside notices wait behind owner feedback, including while their hold timer runs.
-  if (options.priority === "background") backgroundToast = toast;
+  if (options.priority === "background") {
+    if (toast.transient) backgroundToast = toast;
+    else standingToast = toast;
+  }
   // A toast with an action keeps its place until it is used, dismissed or expires. A plain
   // notice waits behind it; an error is the answer to a press and shows at once.
   else if (
@@ -206,6 +226,8 @@ export const reportEditorError = (side: EditorErrorSide, error: unknown) =>
 
 useWorkspace.subscribe((state, previous) => {
   for (const key of [
+    "left",
+    "leftLayout",
     "inspector",
     "code",
     "safeZones",

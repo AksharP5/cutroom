@@ -40,13 +40,14 @@ export type ViewPlacement = Omit<TimelinePlace, "frame">;
  *
  * `onChange` runs after every zoom, scroll and resize. With `flush` it must mount what the new
  * view shows before returning. `keyed` marks a zoom by key, slider or Fit, which the programme
- * rail shows by easing its window.
+ * rail shows by easing its window. `stretching` marks a wheel or pinch step whose clips are still
+ * laid out for an earlier zoom: only what is outside the clip layer needs to follow it.
  */
 export function createViewport(
   scroller: HTMLElement,
   grid: HTMLElement,
   header: HTMLElement,
-  onChange: (flush: boolean, keyed?: boolean) => void,
+  onChange: (flush: boolean, keyed?: boolean, stretching?: boolean) => void,
   onZoomGesture?: () => void,
 ) {
   let ppf = 0;
@@ -55,8 +56,8 @@ export function createViewport(
   /** A ripple preserves the zoom last established by Fit even when the current fit changes. */
   let fittedScale = 0;
   /**
-   * Keep drawing dense clips on the canvas for two frames after leaving Fit. Mounting their
-   * boxes on the first zoom step took about 56 ms at 1,000 clips.
+   * Keep drawing dense clips on the canvas for two frames after leaving Fit or a wheel step
+   * out. Mounting their boxes on each step took about 56 ms at 1,000 clips.
    */
   let leftFit = 0;
   let handoff = 0;
@@ -80,10 +81,26 @@ export function createViewport(
   /** The scroll offsets last published to `onChange`, so matching browser scroll events do not re-notify. */
   let publishedScroll = 0;
   let publishedTop = 0;
-  const notify = (flush: boolean, keyed?: boolean) => {
+  /**
+   * During a wheel or pinch zoom the clips keep the layout they had, and their layer is scaled to
+   * the new zoom; text, marks and the ruler follow the zoom itself. The clips are laid out again
+   * when the zoom rests, or sooner once the stretch would show.
+   */
+  let stretched: { layer: HTMLElement; ppf: number } | null = null;
+  let resting: ReturnType<typeof setTimeout> | undefined;
+  const unstretch = () => {
+    clearTimeout(resting);
+    if (!stretched) return;
+    stretched.layer.style.width = "";
+    stretched.layer.style.transform = "";
+    stretched.layer.style.willChange = "";
+    stretched = null;
+  };
+  const notify = (flush: boolean, keyed?: boolean, stretching = false) => {
     publishedScroll = scroll;
     publishedTop = top;
-    onChange(flush, keyed);
+    if (!stretching) unstretch();
+    onChange(flush, keyed, stretching);
   };
   let wheel: { factor: number; x: number } | null = null;
   /** The zoom Shift+Z left, to return to on the next press. */
@@ -130,7 +147,7 @@ export function createViewport(
         if (wheel) return holdCanvas(scale);
         handoff = 0;
         leftFit = 0;
-        notify(false);
+        notify(false, false, stretched !== null);
       });
     });
   };
@@ -153,8 +170,14 @@ export function createViewport(
     const at = scroller.scrollLeft;
     const frame = (exact + anchor) / ppf;
     const left = next === fit ? 0 : scrollForAnchor(frame, anchor, next);
-    const leaving = fittedScale || leftFit;
+    const leaving =
+      fittedScale ||
+      leftFit ||
+      (source === "wheel" && !gesturing && next < ppf ? fit : 0);
     const keyed = source === "key";
+    const stretch = source === "wheel" && !gesturing ? stretchFrom() : null;
+    const scale = stretch && next / stretch.ppf;
+    const stretching = !!scale && scale <= 1.5 && scale >= 0.8;
     write(next);
     if (
       leaving &&
@@ -168,7 +191,22 @@ export function createViewport(
       scroll = at;
       exact = at;
     } else scrollTo(left);
-    notify(false, keyed);
+    if (stretching) {
+      stretch.layer.style.transform = `scaleX(${scale})`;
+      clearTimeout(resting);
+      resting = setTimeout(() => notify(false), 120);
+    }
+    notify(false, keyed, stretching);
+  }
+  /** The clip layer, held at the size it was laid out at, and the zoom it was laid out for. */
+  function stretchFrom() {
+    if (stretched) return stretched;
+    const layer = grid.querySelector<HTMLElement>(".tl-lanes .tl-scaled");
+    if (!layer) return null;
+    layer.style.width = `${layer.offsetWidth}px`;
+    layer.style.willChange = "transform";
+    stretched = { layer, ppf };
+    return stretched;
   }
 
   /** Brings a frame to the middle of the view, or as near as the timeline's length allows. */
@@ -229,7 +267,7 @@ export function createViewport(
     if (!active) return;
     wheel = null;
     // A press hits clip boxes, so they mount at once.
-    if (release()) notify(false);
+    if (release() || stretched) notify(false);
   }
 
   let pointer: number | null = null;
@@ -392,6 +430,8 @@ export function createViewport(
       notify(true);
     },
     fittedScale: () => fittedScale || leftFit,
+    /** The zoom the clip layer is laid out at, which trails `ppf` while a wheel or pinch stretches it. */
+    clipsPpf: () => stretched?.ppf ?? ppf,
     state: (): ViewState => ({
       ppf,
       fit,
@@ -446,6 +486,7 @@ export function createViewport(
     },
     destroy() {
       wheel = null;
+      clearTimeout(resting);
       cancelAnimationFrame(handoff);
       resized.disconnect();
       events.abort();

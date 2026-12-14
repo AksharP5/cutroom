@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import sharp from "sharp";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
@@ -267,6 +268,26 @@ test("video clip duration sits on a dark pill over white footage and turns paper
   );
   await expect(length).toHaveCSS("background-color", "rgb(237, 237, 237)");
   await expect(length).toHaveCSS("color", "rgb(61, 61, 61)");
+
+  // The outline holds on the white picture: a dark line runs inside its paper edge.
+  const outline = (await page
+    .locator('[data-clip-outline="w"]')
+    .boundingBox())!;
+  const column = async () => {
+    const shot = await page.screenshot({
+      clip: {
+        x: Math.round(outline.x + outline.width / 2),
+        y: Math.round(outline.y + outline.height) - 6,
+        width: 1,
+        height: 6,
+      },
+    });
+    return [...(await sharp(shot).greyscale().raw().toBuffer())];
+  };
+  await expect.poll(async () => (await column())[0]).toBeGreaterThan(240);
+  const [, , , , inner, edge] = await column();
+  expect(inner).toBeLessThan(120);
+  expect(edge).toBeGreaterThan(220);
 
   // On a 220px clip with a long name, the duration pill stays unclipped while the name truncates.
   await page.locator('[data-clip="w"]').evaluate((clip) => {

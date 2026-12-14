@@ -18,7 +18,14 @@ const bits = Array.from(
 /** From 4 s on, the camera shows its source from frame 180 and the screen from frame 300. */
 const earliest = { cam: 180, screen: 300 };
 
-for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
+for (const scenario of [
+  "fails",
+  "undo",
+  "late",
+  "slow",
+  "busy",
+  "cut",
+] as const) {
   test(`a Screen angle shown during Play keeps a picture until Screen draws: ${scenario}`, async ({
     page,
     request,
@@ -110,6 +117,22 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
         ? route.abort()
         : route.fulfill({ response });
     });
+    // Ahead of the editor's own listener, everything one preview posts can be made to arrive late.
+    await page.addInitScript(() => {
+      const delayed = new WeakSet<Event>();
+      window.addEventListener("message", (event) => {
+        const { lateFrom } = window as { lateFrom?: Window };
+        if (!lateFrom || event.source !== lateFrom || delayed.has(event))
+          return;
+        event.stopImmediatePropagation();
+        const { data, origin, source } = event;
+        setTimeout(() => {
+          const late = new MessageEvent("message", { data, origin, source });
+          delayed.add(late);
+          window.dispatchEvent(late);
+        }, 300);
+      });
+    });
     await page.goto(`/#project/${project.id}`);
     const script = page.getByRole("region", { name: "Script editor" });
     if (scenario === "cut") {
@@ -122,6 +145,13 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
     const canvas = page.locator(".edit-pipeline");
     await expect(stage).toHaveAttribute("data-pipeline", "on");
     const time = page.getByRole("button", { name: /^Current time/ });
+    const clockFrame = async () => {
+      const [h, m, s, f] = (await time.innerText())
+        .replace(/\s/g, "")
+        .split(":")
+        .map(Number);
+      return ((h! * 60 + m!) * 60 + s!) * 30 + f!;
+    };
     await time.click();
     const input = page.getByRole("textbox", {
       name: "Go to time",
@@ -145,6 +175,13 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
         .catch(() => {});
     });
     await session.send("Page.startScreencast", { format: "png" });
+    // The playing preview is busy: everything it posts reaches the editor 300 ms late.
+    if (scenario === "busy")
+      await page.evaluate(() => {
+        const playing = document.querySelector("iframe[data-live]");
+        if (playing instanceof HTMLIFrameElement)
+          Object.assign(window, { lateFrom: playing.contentWindow });
+      });
     switched = true;
     await page.keyboard.press("2");
     await asked.promise;
@@ -154,8 +191,12 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
       undone = Date.now() + 300;
     }
     // Screen plays without the pipeline before its plan arrives.
-    const late = scenario === "late" || scenario === "slow";
+    const late =
+      scenario === "late" || scenario === "slow" || scenario === "busy";
     if (late) await expect(stage).toHaveAttribute("data-pipeline", "off");
+    // When Screen's document takes over, the playhead is still inside its clip.
+    const takeover = { frame: await clockFrame(), at: Date.now() };
+    if (scenario === "busy") expect(takeover.frame).toBeLessThan(270);
     // A Script cut while paused, before Screen draws, replaces the held picture.
     if (scenario === "cut") {
       await page.keyboard.press("Space");
@@ -248,6 +289,26 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
       expect(
         rows.filter(({ at, angle }) => angle === "screen" && at > undone),
       ).toEqual([]);
+    // Its first picture is Screen at the playhead, not a stale frame, and the camera never
+    // returns inside Screen's clip. Screen's preview draws in its own process, so the old
+    // picture can stay for one composited frame after the switch, and no longer. The
+    // replacement may start up to a quarter second ahead.
+    if (scenario === "busy") {
+      const after = rows.filter(({ at }) => at >= takeover.at);
+      const shown = after.findIndex(({ angle }) => angle === "screen");
+      expect(shown).toBeGreaterThanOrEqual(0);
+      expect(shown).toBeLessThanOrEqual(1);
+      const first = after[shown]!;
+      const moved = Math.ceil(((first.at - takeover.at) * 30) / 1000);
+      expect(first.frame - 180).toBeGreaterThanOrEqual(takeover.frame - 1);
+      expect(first.frame - 180).toBeLessThanOrEqual(takeover.frame + moved + 8);
+      expect(
+        after.filter(
+          ({ at, angle, frame }) =>
+            at > first.at && angle === "cam" && frame - 60 < 270,
+        ),
+      ).toEqual([]);
+    }
     const [h, m, s, f] = clock.split(":").map(Number);
     const seconds = (h! * 60 + m!) * 60 + s!;
     const target =
@@ -263,3 +324,107 @@ for (const scenario of ["fails", "undo", "late", "slow", "cut"] as const) {
     ).toBeLessThanOrEqual(1);
   });
 }
+
+test("Camera after Screen during Play keeps a picture while the camera plays its own sound", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Angle", width: 640, height: 360, duration: 16 },
+      })
+    ).json(),
+  );
+  // The camera's sound keeps it with HyperFrames; the silent screen goes to the canvas.
+  for (const [name, color, sound] of [
+    ["cam", "0xbc3748", true],
+    ["screen", "0x12799b", false],
+  ] as const)
+    await promisify(execFile)("ffmpeg", [
+      ...["-v", "error", "-f", "lavfi", "-i"],
+      `color=c=${color}:size=640x360:rate=30:duration=23`,
+      ...(sound
+        ? ["-f", "lavfi", "-i", "anoisesrc=d=23:c=white:r=48000:a=0.1"]
+        : []),
+      "-vf",
+      ["drawbox=x=32:y=18:w=576:h=42:c=black:t=fill", ...bits].join(","),
+      ...(sound ? ["-c:a", "aac", "-shortest"] : ["-an"]),
+      ...["-c:v", "libx264", "-preset", "veryfast", "-g", "90"],
+      ...["-pix_fmt", "yuv420p", join(project.path, `${name}.mp4`)],
+    ]);
+  const size = { width: 640, height: 360 };
+  await writeFile(
+    join(project.path, "cutroom.json"),
+    JSON.stringify({
+      schemaVersion: 2,
+      annotations: [],
+      transcripts: [],
+      timelines: {
+        "index.html": {
+          tracks: [],
+          markers: [],
+          range: { in: null, out: null },
+          sources: {
+            "cam.mp4": { role: "camera", size },
+            "screen.mp4": { role: "screen", size },
+          },
+        },
+      },
+    }),
+  );
+  const fill = "position:absolute;inset:0;width:100%;height:100%";
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#111111}</style></head><body>
+<main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="16" data-fps="30">
+<video id="screen" class="clip" src="screen.mp4" data-start="0" data-duration="16" data-media-start="6" data-track-index="0" data-link="take" data-cutroom-scene="camera" data-hidden style="${fill}"></video>
+<video id="cam" class="clip" src="cam.mp4" data-start="0" data-duration="16" data-media-start="2" data-track-index="1" data-link="take" data-cutroom-scene="camera" style="${fill}"></video>
+<div id="title" class="clip" data-start="0" data-duration="16" data-track-index="2" style="position:absolute;left:456px;top:285px;width:160px;height:52px;background:#36db89"></div>
+</main></body></html>`,
+  );
+  // Camera's document comes late, so the plan for it always arrives first.
+  let slow = false;
+  await page.route("**/isolated-preview?v=*", async (route) => {
+    if (slow) await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.fallback();
+  });
+  await page.goto(`/#project/${project.id}`);
+  const stage = page.locator(".edit-stage");
+  const time = page.getByRole("button", { name: /^Current time/ });
+  await time.click();
+  const input = page.getByRole("textbox", { name: "Go to time", exact: true });
+  await input.pressSequentially("00000200");
+  await input.press("Enter");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const box = (await page.locator("iframe[data-live]").boundingBox())!;
+  const read = async () => {
+    const rgb = await sharp(await page.screenshot({ clip: box }))
+      .resize(640, 360)
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    const sample = (x: number, y: number) =>
+      rgb.subarray((640 * y + x) * 3, (640 * y + x) * 3 + 3);
+    const [red, , blue] = sample(160, 270);
+    const angle =
+      red! > blue! + 60 ? "cam" : blue! > red! + 60 ? "screen" : "none";
+    return { angle, title: sample(480, 310)[1]! > 185 };
+  };
+  await page.keyboard.press("Space");
+  await page.keyboard.press("2");
+  await expect.poll(async () => (await read()).angle).toBe("screen");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(stage).toHaveAttribute("data-handoff", "showing");
+  slow = true;
+  await page.keyboard.press("1");
+  const pictures = [];
+  for (let shown = await read(); shown.angle !== "cam"; shown = await read())
+    pictures.push(shown);
+  // Screen stays whole until the camera's document draws it.
+  expect(
+    pictures.filter(({ angle, title }) => angle !== "screen" || !title),
+  ).toEqual([]);
+  expect(pictures.length).toBeGreaterThan(5);
+  await page.keyboard.press("Space");
+});

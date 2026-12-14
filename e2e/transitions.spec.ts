@@ -183,11 +183,11 @@ test("selected cuts get transitions by scope in one edit and skip missing handle
         .map(({ id }) => id)
         .sort(),
     ).toEqual(ids);
-    await expect(page.getByRole("banner").getByRole("status")).toContainText(
+    await expect(page.locator(".shell-notice [role=status]")).toContainText(
       `${skipped} too little media`,
     );
     await page.keyboard.press(key);
-    await expect(page.getByRole("banner").getByRole("status")).toContainText(
+    await expect(page.locator(".shell-notice [role=status]")).toContainText(
       `Kept ${ids.length} existing transitions.`,
     );
     await page.keyboard.press("Control+z");

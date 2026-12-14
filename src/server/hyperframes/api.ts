@@ -38,7 +38,9 @@ import {
 import { checkProjectVariableValues } from "../projects/variables";
 import {
   affectedCompositions,
+  playedCompositions,
   rebasePreviewSceneSources,
+  rebaseSceneMediaSources,
 } from "../projects/sceneSources";
 import { watch } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
@@ -70,6 +72,7 @@ import {
 } from "./imageVariables";
 import type { lintHyperframeHtml } from "@hyperframes/core/lint";
 import { createLinter } from "./lint";
+import { declaredFonts } from "../timeline/titles";
 import {
   PREVIEW_BUNDLE_OPTIONS,
   STUDIO_SIGNATURE_MANIFEST_PATHS,
@@ -128,11 +131,13 @@ import {
   updatePreviewSourceTiming,
 } from "./previewTiming";
 import type { SourceTimingRead } from "./previewTiming";
+import { captionDataUpdate } from "./captionScenes";
 import type { PreviewTiming, TrackGainPreview } from "../../shared/preview";
 import {
   livePictureTable,
   prepareLivePictures,
   previewDocument,
+  previewScene,
   withPreviewClipIdentities,
 } from "./previewBridge";
 import { readTrackMix, trackMixStamp } from "../timeline/mix";
@@ -374,7 +379,11 @@ export function createHyperframesApi(
       const html = await c.res.clone().text();
       const { path } = await store.get(c.req.param("id"));
       const rebased = rebasePreviewSceneSources(
-        rebaseSceneImageDeclarations(html, path, composition),
+        rebaseSceneMediaSources(
+          rebaseSceneImageDeclarations(html, path, composition),
+          path,
+          composition,
+        ),
         path,
         composition,
       );
@@ -1103,6 +1112,11 @@ export function createHyperframesApi(
         ...cutroom,
         sidecars,
         sourceSnapshot,
+        heldLayouts: new Map(
+          (scene?.clips ?? timeline.clips).flatMap((clip) =>
+            clip.sceneSteps ? [[clip.id, clip.sceneSteps]] : [],
+          ),
+        ),
         directory,
         range,
         checkRange:
@@ -1467,17 +1481,67 @@ export function createHyperframesApi(
               () => "",
             )
           : "";
-      const results = await Promise.all(
-        files.map((file) =>
-          open === undefined || open === file
-            ? full(file)
-            : lintTimelineFile(dir, file, settingsHash).then((result) => [
-                { file, result },
-              ]),
-        ),
+      const results = (
+        await Promise.all(
+          files.map((file) =>
+            open === undefined || open === file
+              ? full(file)
+              : lintTimelineFile(dir, file, settingsHash).then((result) => [
+                  { file, result },
+                ]),
+          ),
+        )
+      ).flat();
+      // A scene the lints above left uncovered gets the inline @font-face families declared
+      // by every timeline that plays it, scenes included, as HyperFrames does for index.html.
+      const covered = new Set(results.map(({ file }) => file));
+      const sources = new Map<string, Promise<string | undefined>>();
+      const source = (file: string) => {
+        const known = sources.get(file);
+        if (known) return known;
+        const read = readFile(join(dir, file), "utf8").catch(() => undefined);
+        sources.set(file, read);
+        return read;
+      };
+      const hosted = new Map<string, { html: string; families: string[] }>();
+      await Promise.all(
+        files.map(async (timeline) => {
+          const played = [...(await playedCompositions(dir, timeline))].filter(
+            (file) => file.endsWith(".html"),
+          );
+          const htmls = await Promise.all(played.map(source));
+          const families = htmls.flatMap((html) =>
+            html
+              ? declaredFonts(html).map((family) => family.toLowerCase())
+              : [],
+          );
+          for (const [index, file] of played.entries()) {
+            const html = htmls[index];
+            if (covered.has(file) || html === undefined) continue;
+            const known = hosted.get(file)?.families;
+            hosted.set(file, {
+              html,
+              families: known
+                ? known.filter((family) => families.includes(family))
+                : families,
+            });
+          }
+        }),
+      );
+      const scenes = await Promise.all(
+        [...hosted].map(async ([file, { html, families }]) => ({
+          file,
+          result: await linter.html(html, {
+            filePath: file,
+            isSubComposition: true,
+            compSrcPath: file,
+            host: "studio",
+            projectFontFamilies: families,
+          }),
+        })),
       );
       return {
-        results: results.flat().map(({ file, result }) => ({
+        results: [...results, ...scenes].map(({ file, result }) => ({
           file,
           result: {
             ...result,
@@ -1814,7 +1878,43 @@ export function createHyperframesApi(
               shownScenes,
             )
           : undefined;
-      if (timing && (unchanged || caption)) {
+      // A Script edit rewrites generated captions: their scene is rebuilt rather than compiled.
+      const captions =
+        !unchanged && !caption
+          ? await captionDataUpdate(
+              project,
+              sourceBefore.content,
+              prior,
+              dependenciesBefore,
+            )
+          : undefined;
+      const retimed =
+        captions &&
+        previewSourceTiming(captions.page, prior.ids, prior.authored.shapes);
+      const rebuilt =
+        retimed &&
+        updatePreviewSourceTiming(
+          prior.authored.timing,
+          retimed,
+          prior.compiled,
+          prior.served.html,
+        );
+      const live =
+        rebuilt && captions
+          ? {
+              timing: {
+                ...rebuilt,
+                scenes: { ...rebuilt.scenes, ...captions.hashes },
+                revision: createHash("sha256")
+                  .update(rebuilt.revision + JSON.stringify(captions.hashes))
+                  .digest("hex"),
+              },
+              parts: new Map([...prior.sceneParts, ...captions.parts]),
+            }
+          : timing && (unchanged || caption)
+            ? { timing, parts: prior.sceneParts }
+            : undefined;
+      if (live) {
         const [source, dependencies, mixStamp] = await Promise.all([
           readEntry(),
           previewDependencies(project.path, "index.html"),
@@ -1827,6 +1927,7 @@ export function createHyperframesApi(
         ) {
           c.header("Cache-Control", "no-store");
           if (caption) return c.json({ caption });
+          const { timing, parts } = live;
           const mix =
             timing === prior.compiled
               ? prior.mix
@@ -1834,7 +1935,7 @@ export function createHyperframesApi(
           return c.json({
             version: sourceBefore.version,
             timing,
-            scenes: changedScenes(timing, prior.sceneParts),
+            scenes: changedScenes(timing, parts),
             pictures: livePictureTable(prior.served, timing),
             mix,
             live: true,
@@ -1925,6 +2026,7 @@ export function createHyperframesApi(
     if (!headers.get("content-type")?.includes("text/html"))
       return new Response(response.body, { status: response.status, headers });
     const compiled = await response.text();
+    const page = path === "preview" || path.startsWith("preview/comp/");
     // Concurrent readers share the upstream compilation, not its async-local context.
     // Reuse that build's source policy by input signature for guarded comparisons only.
     // Approval of an executing document still requires a finalized response.
@@ -1964,7 +2066,7 @@ export function createHyperframesApi(
       !timingOnly &&
       !url.searchParams.has("cutroom-native-ramp") &&
       !url.searchParams.has("hf-capture") &&
-      (path === "preview" || path.startsWith("preview/comp/"))
+      page
         ? await prepareRampPreview(html, url, prefix, project, media)
         : null;
     if (ramp) {
@@ -1973,20 +2075,25 @@ export function createHyperframesApi(
     }
     // A document that may become the open preview keeps what it names.
     const pins = ramp?.pins ?? (timingOnly ? undefined : media?.rampPins());
+    const unsounded = ramp?.html ?? html;
     // After the ramps, whose prepared runs replace the sound of the clips they play.
     const served =
       media && response.ok && !url.searchParams.has("hf-capture")
-        ? await soundPreview(
-            ramp?.html ?? html,
-            url,
-            prefix,
-            project,
-            media,
-            pins,
-          )
-        : (ramp?.html ?? html);
+        ? await soundPreview(unsounded, url, prefix, project, media, pins)
+        : unsounded;
+    // A scene file the runtime fetches mounts inside the page that asked for it, under that
+    // page's bridge. Served as a page itself, it would run a second bridge inside the scene.
+    if (!page) {
+      pins?.release();
+      return new Response(previewScene(served), {
+        status: response.status,
+        headers,
+      });
+    }
+    // A sound copy plays what its video file does, so a page opened before the copy was made
+    // still differs only in its faders.
     const mix = trackGainPreview(
-      served,
+      unsounded,
       activeCompositionPath,
       Boolean(audition),
     );

@@ -1561,6 +1561,8 @@ function installPreviewBridge(
    * runs on this rather than on the runtime, and the posts come back when the hold ends.
    */
   let playRequested = false;
+  /** A replacement's start waiting for its page time. Pause and seek cancel it. */
+  let scheduledStart: AbortController | null = null;
   /** A group's mixer strip: `track:<index>` for a Cutroom track bus, `bus:<id>` for a bus. */
   const stripOf = (id: string) => {
     const group = document.getElementById(id);
@@ -1683,6 +1685,7 @@ function installPreviewBridge(
         source: "cutroom-preview",
         id,
         state: state(),
+        at: performance.timeOrigin + performance.now(),
         ...(timingRevision ? { timingRevision, timingScenes } : {}),
         error,
         hits,
@@ -5252,6 +5255,23 @@ function installPreviewBridge(
           break;
         }
         case "play": {
+          scheduledStart?.abort();
+          const at = "at" in data ? data.at : undefined;
+          if (typeof at === "number") {
+            const scheduled = new AbortController();
+            scheduledStart = scheduled;
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(
+                resolve,
+                at - performance.timeOrigin - performance.now(),
+              );
+              scheduled.signal.addEventListener("abort", () => {
+                clearTimeout(timer);
+                reject(new Error("The replacement playback was cancelled."));
+              });
+            });
+            if (scheduledStart === scheduled) scheduledStart = null;
+          }
           const startup =
             "handoff" in data && data.handoff === true
               ? {
@@ -5286,6 +5306,7 @@ function installPreviewBridge(
           break;
         }
         case "pause":
+          scheduledStart?.abort();
           playRequested = false;
           win.__player?.pause();
           clearInterval(residency);
@@ -5307,6 +5328,7 @@ function installPreviewBridge(
           )
             return;
           seeks += 1;
+          scheduledStart?.abort();
           for (const [video, hold] of holds)
             if (hold.canvas.hasAttribute("data-cutroom-playback-hold"))
               cancelRelease(video);
@@ -5566,10 +5588,9 @@ export function withPreviewClipIdentities(
   );
 }
 
-function applyPreviewEdits(
-  html: string,
-  edits: { at: number; end: number; text: string }[],
-) {
+type PreviewEdit = { at: number; end: number; text: string };
+
+function applyPreviewEdits(html: string, edits: PreviewEdit[]) {
   const chunks: string[] = [];
   let cursor = 0;
   for (const { at, end, text } of edits.sort((a, b) => a.at - b.at)) {
@@ -5580,37 +5601,20 @@ function applyPreviewEdits(
   return chunks.join("");
 }
 
-export function previewDocument(
+/**
+ * Edits that make served markup play as export does: frame-snapped clip windows, loops that
+ * restart where a trimmed mount opens, and media the opaque frame can route through Web Audio.
+ * Pages and the scene files their runtime fetches both get them; only pages get the bridge.
+ */
+function servedMarkupEdits(
   html: string,
-  composition = "index.html",
-  dependencies: string | null = null,
-  mixSignature?: string,
-  rampPending = false,
-  rampWindows: [src: string, seconds: number][] = [],
-  capture = false,
-  /** The source's zoom stylesheet text, so its timing can change in place. */
-  regionCss: string | null = null,
+  document: DefaultTreeAdapterTypes.Document,
+  visitElement?: (
+    node: DefaultTreeAdapterTypes.Element,
+    attributes: Map<string, string>,
+  ) => void,
 ) {
-  if (!html.includes("data-hf-cutroom-clip-id="))
-    html = withPreviewClipIdentities(html);
-  const document = parse(html, { sourceCodeLocationInfo: true });
-  const root = document.childNodes.find((node) => node.nodeName === "html");
-  const head =
-    root && "childNodes" in root
-      ? root.childNodes.find((node) => node.nodeName === "head")
-      : undefined;
-  const location = head && "tagName" in head ? head.sourceCodeLocation : null;
-  const offset = location?.startTag?.endOffset ?? html.length;
-  const sourceTexts: [string, string[]][] = [];
-  const { sources, edits: scriptEdits } = compositionScriptSources(
-    document,
-    composition,
-  );
-  const edits = scriptEdits.map(({ offset, end, text }) => ({
-    at: offset,
-    end,
-    text,
-  }));
+  const edits: PreviewEdit[] = [];
   const writeTiming = (
     node: DefaultTreeAdapterTypes.Element,
     changes: readonly (readonly [string, string | number])[],
@@ -5647,35 +5651,7 @@ export function previewDocument(
         trimmed ||
         (node.attrs.some(({ name }) => HOST_ATTRIBUTES.includes(name)) &&
           hostInPointSeconds({ getAttribute }) > 0);
-      const id = timing.get("data-hf-cutroom-clip-id");
-      if (id && timing.has("data-start")) {
-        const text = node.childNodes
-          .map((child) =>
-            "value" in child
-              ? child.value
-              : "tagName" in child && child.tagName === "br"
-                ? "\n"
-                : "",
-          )
-          .join("");
-        sourceTexts.push([
-          id,
-          [
-            canonicalText(text),
-            canonicalText(
-              node.childNodes
-                .map((child) =>
-                  "value" in child
-                    ? child.value.replace(/[\t\n\f\r ]+/g, " ")
-                    : "tagName" in child && child.tagName === "br"
-                      ? "\n"
-                      : "",
-                )
-                .join(""),
-            ),
-          ],
-        ]);
-      }
+      visitElement?.(node, timing);
       const {
         fps: nodeFps,
         start,
@@ -5740,6 +5716,81 @@ export function previewDocument(
       writeTiming(node, played?.length ? played : changes);
     }
   }
+  return { edits, placement };
+}
+
+/** A scene file a page's runtime fetches: the page's media and timing treatment, but no bridge. */
+export function previewScene(html: string) {
+  const { edits } = servedMarkupEdits(
+    html,
+    parse(html, { sourceCodeLocationInfo: true }),
+  );
+  return applyPreviewEdits(html, edits);
+}
+
+export function previewDocument(
+  html: string,
+  composition = "index.html",
+  dependencies: string | null = null,
+  mixSignature?: string,
+  rampPending = false,
+  rampWindows: [src: string, seconds: number][] = [],
+  capture = false,
+  /** The source's zoom stylesheet text, so its timing can change in place. */
+  regionCss: string | null = null,
+) {
+  if (!html.includes("data-hf-cutroom-clip-id="))
+    html = withPreviewClipIdentities(html);
+  const document = parse(html, { sourceCodeLocationInfo: true });
+  const root = document.childNodes.find((node) => node.nodeName === "html");
+  const head =
+    root && "childNodes" in root
+      ? root.childNodes.find((node) => node.nodeName === "head")
+      : undefined;
+  const location = head && "tagName" in head ? head.sourceCodeLocation : null;
+  const offset = location?.startTag?.endOffset ?? html.length;
+  const sourceTexts: [string, string[]][] = [];
+  const { sources, edits: scriptEdits } = compositionScriptSources(
+    document,
+    composition,
+  );
+  const { edits, placement } = servedMarkupEdits(
+    html,
+    document,
+    (node, timing) => {
+      const id = timing.get("data-hf-cutroom-clip-id");
+      if (id && timing.has("data-start")) {
+        const text = node.childNodes
+          .map((child) =>
+            "value" in child
+              ? child.value
+              : "tagName" in child && child.tagName === "br"
+                ? "\n"
+                : "",
+          )
+          .join("");
+        sourceTexts.push([
+          id,
+          [
+            canonicalText(text),
+            canonicalText(
+              node.childNodes
+                .map((child) =>
+                  "value" in child
+                    ? child.value.replace(/[\t\n\f\r ]+/g, " ")
+                    : "tagName" in child && child.tagName === "br"
+                      ? "\n"
+                      : "",
+                )
+                .join(""),
+            ),
+          ],
+        ]);
+      }
+    },
+  );
+  for (const { offset, end, text } of scriptEdits)
+    edits.push({ at: offset, end, text });
   const normalized = applyPreviewEdits(html, edits);
   const served =
     dependencies === null

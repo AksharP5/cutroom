@@ -2,7 +2,7 @@
 
 A local video editor for HyperFrames projects. Edit the timeline yourself, or work with Codex and Claude Code through the same project files and undo history.
 
-![Cutroom with a talking head, B-roll, a title, captions and a music bed](docs/editor.png)
+![Cutroom with the script open beside a talking head, B-roll, a title, captions and a music bed](docs/editor.png)
 
 - Cut and mix footage, match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions.
 - Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Paused scene changes can update in place. Inset shows the camera full frame before the screen starts and after it ends. Click a scene above the video tracks to select its clips. [Export](docs/editing.md#export) one view throughout without changing the cut.

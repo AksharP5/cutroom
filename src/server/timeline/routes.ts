@@ -630,6 +630,12 @@ export function createTimelineRoutes(
           : undefined,
       );
     }
+    // A speed change can cut other tracks without naming them, so its row says where, as an agent's does.
+    const ripples =
+      agent ||
+      batch.commands.some(
+        ({ type }) => type === "setTiming" || type === "setSpeed",
+      );
     // Each command reads and writes the source map at the clip’s current frame.
     const edited = canonicalTimeline(
       (plan && format && placeScenes(plan.timeline, format, sizes)) ??
@@ -639,14 +645,14 @@ export function createTimelineRoutes(
           rippleTakes,
           canRejoin: rejoinSourceCheck(current.parsed, origins, snapshots),
           onCreate: (id, origin) => origins.set(id, origin),
-          onRippleShorten: agent
+          onRippleShorten: ripples
             ? ({ track, id }) =>
                 shortened.set(
                   track,
                   (shortened.get(track) ?? new Set()).add(id),
                 )
             : undefined,
-          onRippleCut: agent
+          onRippleCut: ripples
             ? (track, name, framesRemoved) => {
                 const previous = cuts.get(track);
                 cuts.set(track, {
@@ -657,7 +663,7 @@ export function createTimelineRoutes(
                 });
               }
             : undefined,
-          onRippleGap: agent
+          onRippleGap: ripples
             ? (track, name) =>
                 gaps.set(track, {
                   name,
@@ -1237,7 +1243,12 @@ export function createTimelineRoutes(
       );
       const changes = passes
         .filter((pass) => !pass.noteIds?.some((id) => holding.has(id)))
-        .map(({ members, ...pass }) => pass);
+        .map(({ members, ...pass }) => {
+          // A row can show its clip only when the pass changed exactly one.
+          const clips = new Set(members.flatMap(({ clipId }) => clipId ?? []));
+          const [revealClipId] = clips.size === 1 ? clips : [];
+          return { ...pass, revealClipId };
+        });
       return c.json({
         hasChanges: passes.length > 0,
         pending: changes.length,
@@ -1398,6 +1409,11 @@ export function createTimelineRoutes(
           parsed.timeline.fps,
           libraries,
           footageRefusals,
+          new Map(
+            parsed.timeline.clips.flatMap((clip) =>
+              clip.sceneSteps ? [[clip.id, clip.sceneSteps]] : [],
+            ),
+          ),
         ),
       });
     } catch (error) {

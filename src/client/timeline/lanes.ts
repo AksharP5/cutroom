@@ -20,6 +20,7 @@ import {
   speedCurve,
   speedLevel,
   speedPoints,
+  takesSpeed,
 } from "../../shared/timeline/speed";
 import { speedLineTitle, speedPath } from "./ClipSpeed";
 import { transport } from "../edit/transport";
@@ -1180,7 +1181,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
     const escapedId = CSS.escape(clip.id);
     const speedEl =
-      layer === "speed" && !isAudioKind(clip.kind) && clip.mediaStart !== null
+      layer === "speed" && !isAudioKind(clip.kind) && takesSpeed(clip)
         ? lanes.current?.querySelector(`[data-clip-speed="${escapedId}"]`)
         : null;
     if (speedEl) {
@@ -1413,9 +1414,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
         }
       }
     }
+    const toLayer = (viewport.current?.clipsPpf() ?? ppf) / ppf;
     const pickCanvas = (at: number, native: Hit | null) => {
       const box = bodies.current?.pick({
-        clientX: at,
+        clientX: laneOrigin.left + (at - laneOrigin.left) * toLayer,
         clientY,
         left: laneOrigin.left,
         top: laneOrigin.top,
@@ -1434,8 +1436,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
         return native;
       return {
         clip: box.clip,
-        x: clientX - (laneOrigin.left + box.left),
-        width: box.width,
+        x: clientX - (laneOrigin.left + box.left / toLayer),
+        width: box.width / toLayer,
         strip: clientY - (laneOrigin.top + box.top) < nameStrip(),
         canvasBox: box,
       };
@@ -1534,8 +1536,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
       // Controls take precedence. Ordinary boxes stack in row and start order, even if
       // their one-pixel minimum or a slide puts them over one another.
       if (!lane || (element && !plain(element))) return native;
+      const toLayer = ppf ? (viewport.current?.clipsPpf() ?? ppf) / ppf : 1;
       const box = bodies.current?.pick({
-        clientX: at,
+        clientX: lane.left + (at - lane.left) * toLayer,
         clientY,
         left: lane.left,
         top: lane.top,
@@ -1554,8 +1557,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
         return native;
       return {
         clip: box.clip,
-        x: clientX - (lane.left + box.left),
-        width: box.width,
+        x: clientX - (lane.left + box.left / toLayer),
+        width: box.width / toLayer,
         strip: clientY - (lane.top + box.top) < nameStrip(),
         canvasBox: box,
       };
@@ -1610,6 +1613,30 @@ export function useLaneGestures(options: LaneGestureOptions) {
         .elementFromPoint(clientX - 1, clientY)
         ?.closest<HTMLElement>(boxes) ?? null;
     return pick(clientX - 1, seam, fromElement(seam));
+  }
+
+  /**
+   * The clip a right-click acts on: the one painted under the pointer. Chromium paints a clip box
+   * from its nearest CSS pixel but hit-tests its unrounded left edge, so a clip's last painted
+   * pixel can hit the next box. The centre of the pointer's CSS pixel lies in the box painting it.
+   */
+  function menuHitAt(event: {
+    target: EventTarget | null;
+    clientX: number;
+    clientY: number;
+  }) {
+    const hit = hitAt(event, false);
+    const lanesBox = latest.current.viewport.current?.bounds().lanes;
+    const ppf = view()?.ppf;
+    if (!hit || hit.canvasBox || hit.mix || hit.speed || !lanesBox || !ppf)
+      return hit;
+    const scroll = scrolled();
+    const centre = Math.floor(event.clientX) + 0.5;
+    const origin = {
+      left: lanesBox.left - scroll.x,
+      top: lanesBox.top - scroll.y,
+    };
+    return domClipHitAt(centre, event.clientY, origin, ppf, false) ?? hit;
   }
 
   function drawMarquee() {
@@ -2045,11 +2072,15 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const shift = clipOffset(latest.current.lanes.current, clip.id);
     if (tag && bare)
       tag.style.transform = `translate(${clip.start * ppf + (shift?.x ?? 0)}px, ${row.top + (shift?.y ?? 0)}px)`;
+    // The clip layer may still be laid out at an earlier zoom while a wheel or pinch stretches it.
+    const toLayer = canvasBox
+      ? 1
+      : (latest.current.viewport.current?.clipsPpf() ?? ppf) / ppf;
     const box = canvasBox ?? clipBox(clip, ppf);
-    const left = box.left + (canvasBox ? 0 : (shift?.x ?? 0));
+    const left = box.left * toLayer + (canvasBox ? 0 : (shift?.x ?? 0));
     const top =
       (canvasBox?.top ?? row.top + 1) + (canvasBox ? 0 : (shift?.y ?? 0));
-    const width = box.width;
+    const width = box.width * toLayer;
     const height = canvasBox?.height ?? row.height - 2;
     const transform = `translate(${left}px, ${top}px) scale(${width}, ${height})`;
     if (hoverTransform.current !== transform) {
@@ -2836,6 +2867,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       hoverTag,
     },
     hitAt,
+    menuHitAt,
     /** The view scrolled or zoomed: a drag or resting hover is updated from where the pointer is. */
     refresh() {
       if (gesture.current.phase === "idle") {

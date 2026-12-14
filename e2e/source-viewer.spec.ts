@@ -11,7 +11,7 @@ import { isMissing } from "../src/server/projects/path";
 import { ProjectSchema } from "../src/shared/project";
 import { z } from "zod";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import { expect, test } from "./fixtures";
+import { expect, seedLeftLayout, test } from "./fixtures";
 import { boxFrames } from "./timeline-picks";
 
 const exec = promisify(execFile);
@@ -1047,6 +1047,7 @@ for (const failure of ["network", "503", "503-after-ready", "409"] as const) {
       baseURL,
       viewport: { width: 1720, height: 1050 },
     });
+    await seedLeftLayout(context, "split");
     const page = await context.newPage();
     let server = start();
     const ready = async () =>

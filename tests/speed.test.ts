@@ -525,3 +525,66 @@ test("two points on one frame are refused, and an omitted ease keeps a custom sh
     ease: "custom",
   });
 });
+
+test("a composition refuses new speeds and resets only when that cuts nothing beside it", () => {
+  const scene = (extra: Partial<Clip> = {}) =>
+    clip({
+      id: "captions",
+      kind: "composition",
+      track: 1,
+      start: 15,
+      duration: 165,
+      src: "compositions/captions.html",
+      sourceDuration: null,
+      ...extra,
+    });
+  const talk = clip({ id: "talk", start: 0, duration: 240 });
+  for (const command of [
+    { speed: 2 },
+    { preset: "speed-through" },
+    {
+      points: [
+        { frame: 0, speed: 1 },
+        { frame: 90, speed: 2 },
+      ],
+    },
+  ])
+    expect(() =>
+      edit(timeline([talk, scene()]), { clipId: "captions", ...command }),
+    ).toThrow("Clip captions is a composition.");
+  expect(() =>
+    applyAll(
+      timeline([talk, scene()]),
+      [
+        CommandSchema.parse({
+          type: "setTiming",
+          clipId: "captions",
+          playbackRate: 2,
+        }),
+      ],
+      { newId: countingIds },
+    ),
+  ).toThrow("Clip captions is a composition.");
+
+  const reset = edit(
+    timeline([talk, scene({ duration: 83, playbackRate: 2 })]),
+    {
+      clipId: "captions",
+      speed: 1,
+    },
+  );
+  expect(reset.clips.find(({ id }) => id === "captions")).toMatchObject({
+    playbackRate: 1,
+    duration: 166,
+  });
+  // The footage plays on through the opened time instead of being cut.
+  expect(reset.clips.filter(({ id }) => id !== "captions")).toMatchObject([
+    { id: "talk", start: 0, mediaStart: 0, playbackRate: 1 },
+  ]);
+  expect(() =>
+    edit(timeline([talk, scene({ duration: 165, playbackRate: 0.5 })]), {
+      clipId: "captions",
+      speed: 1,
+    }),
+  ).toThrow("would shorten it and cut the clips beside it");
+});
