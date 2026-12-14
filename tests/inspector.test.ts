@@ -675,6 +675,14 @@ test("position fields accept signed pixels and step at composition scale", () =>
     expect(() => parseField(input, "pixels", fps)).toThrow();
 });
 
+test("seconds fields step in hundredths without float noise", () => {
+  expect(formatField(stepField(0.3, 4, "seconds"), "seconds", fps)).toBe(
+    "0.34 s",
+  );
+  expect(stepField(0.64, -22, "seconds")).toBe(0.42);
+  expect(stepField(0.123, 0.1, "seconds")).toBe(0.124);
+});
+
 test("position round-trips native baselines, preserves CSS and linked audio, and undoes as one step", async () => {
   const fixture = await projectFixture();
   const routes = createTimelineRoutes(fixture.store, fixture.review);
