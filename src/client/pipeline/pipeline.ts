@@ -1174,7 +1174,13 @@ export function attachPipeline(
       void settle(pictures.map(({ standIn }) => standIn())).then(
         async (ready) => {
           try {
-            if (!arrived && !interrupted && (alternate || !wanted)) {
+            // A stand-in would end a hold whose exact picture can still fail.
+            if (
+              !arrived &&
+              !interrupted &&
+              (alternate || !wanted) &&
+              !holding?.taking
+            ) {
               provisional = paint(ready, true).catch(() => {});
               await provisional;
             }

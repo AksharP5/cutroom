@@ -447,8 +447,13 @@ for (const [reads, title] of [
     "slow",
     "whose file opens after Screen's document shows draws on the canvas again",
   ],
+  [
+    "stand-in",
+    "keeps the camera when Screen's proxy draws but its exact frame fails",
+  ],
 ] as const)
   test(`Screen while stopped ${title}`, async ({ page, request }) => {
+    test.setTimeout(90_000);
     const project = ProjectSchema.parse(
       await (
         await request.post("/api/cutroom/projects", {
@@ -466,6 +471,13 @@ for (const [reads, title] of [
         "-vf",
         ["drawbox=x=32:y=18:w=576:h=42:c=black:t=fill", ...bits].join(","),
         ...["-an", "-c:v", "libx264", "-preset", "veryfast", "-g", "90"],
+        // Padded, so a frame far from the first one shown is read from the server again.
+        ...(reads === "stand-in" && name === "screen"
+          ? [
+              ...["-x264-params", "nal-hrd=cbr:filler=1", "-b:v", "3M"],
+              ...["-minrate", "3M", "-maxrate", "3M", "-bufsize", "1M"],
+            ]
+          : []),
         ...["-pix_fmt", "yuv420p", join(project.path, `${name}.mp4`)],
       ]);
     const size = { width: 640, height: 360 };
@@ -513,6 +525,11 @@ for (const [reads, title] of [
         return route.fallback();
       screenReads++;
       if (reads === "slow" && screenReads === 1) await shown.promise;
+      // The exact frame fails after Screen's scrub proxy has drawn its stand-in.
+      if (reads === "stand-in") {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        return route.abort();
+      }
       await route.fallback();
     });
     await page.goto(`/#project/${project.id}`);
@@ -527,6 +544,10 @@ for (const [reads, title] of [
     await input.pressSequentially("00000200");
     await input.press("Enter");
     await expect(stage).toHaveAttribute("data-preview-ready");
+    const at =
+      reads === "stand-in"
+        ? { time: "00001200", cam: 420, screen: 540 }
+        : { time: "00000200", cam: 120, screen: 240 };
     const box = (await page.locator("iframe[data-live]").boundingBox())!;
     const read = async () => {
       const rgb = await sharp(await page.screenshot({ clip: box }))
@@ -548,7 +569,37 @@ for (const [reads, title] of [
         title: sample(480, 310)[1]! > 185,
       };
     };
-    expect(await read()).toEqual({ angle: "cam", frame: 120, title: true });
+    if (reads === "stand-in") {
+      // Screen's scrub proxy is made while the viewer rests, and opens on the next draw.
+      let warm = false;
+      page.on("response", (response) => {
+        if (
+          response.url().includes("scrub?path=screen.mp4") &&
+          response.status() === 206
+        )
+          warm = true;
+      });
+      await page.keyboard.press("2");
+      await expect.poll(async () => (await read()).angle).toBe("screen");
+      await expect
+        .poll(
+          async () => {
+            await page.keyboard.press("ArrowRight");
+            await page.keyboard.press("ArrowLeft");
+            return warm;
+          },
+          { intervals: [12_000, 4_000], timeout: 40_000 },
+        )
+        .toBe(true);
+      await page.keyboard.press("1");
+      await expect.poll(async () => (await read()).angle).toBe("cam");
+      await expect(stage).toHaveAttribute("data-pipeline", "on");
+      await time.click();
+      await input.pressSequentially(at.time);
+      await input.press("Enter");
+      await expect(stage).toHaveAttribute("data-preview-ready");
+    }
+    expect(await read()).toEqual({ angle: "cam", frame: at.cam, title: true });
     const before = await stage.getAttribute("data-preview-ready");
     held = true;
     await page.keyboard.press("2");
@@ -562,16 +613,25 @@ for (const [reads, title] of [
     // The camera stays whole until the canvas draws Screen at the playhead, with the old document still on screen.
     expect(
       pictures.filter(
-        ({ angle, frame, title }) => angle !== "cam" || frame !== 120 || !title,
+        ({ angle, frame, title }) =>
+          angle !== "cam" || frame !== at.cam || !title,
       ),
     ).toEqual([]);
     if (reads === "drawn")
-      expect(picture).toEqual({ angle: "screen", frame: 240, title: true });
+      expect(picture).toEqual({
+        angle: "screen",
+        frame: at.screen,
+        title: true,
+      });
     else expect(picture.angle).toBe("cam");
     letGo.resolve();
     await expect(stage).not.toHaveAttribute("data-preview-ready", before!);
     await expect(stage).toHaveAttribute("data-preview-ready");
-    expect(await read()).toEqual({ angle: "screen", frame: 240, title: true });
+    expect(await read()).toEqual({
+      angle: "screen",
+      frame: at.screen,
+      title: true,
+    });
     if (reads !== "slow") return;
     shown.resolve();
     await expect(stage).toHaveAttribute("data-pipeline", "on");
