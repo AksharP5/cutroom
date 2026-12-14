@@ -1,5 +1,6 @@
 // Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 import { decodedUrlPath } from "@hyperframes/parsers/asset-paths";
+import { decodeAuthoredAttribute } from "@hyperframes/parsers/html-attribute-spans";
 // fallow-ignore-file code-duplication complexity
 /**
  * HTML Compiler for Producer
@@ -214,13 +215,22 @@ class EmptyCompositionError extends Error {
   }
 }
 
-/** The html with each data-composition-src as the project-relative path it names (%xx decoded, no leading /). */
+/**
+ * The html with each data-composition-src as the project-relative path it names (%xx decoded, no leading /).
+ * Every later lookup decodes the value again, so a literal %xx in the file's name stays escaped as %25xx.
+ */
 function normalizeCompositionSrcs(html: string, projectDir: string): string {
   return html.replace(/(\bdata-composition-src=)(["'])([^"']*)\2/g, (whole, name, quote, value) => {
     if (!value.includes("%") && !value.startsWith("/")) return whole;
-    const file = resolveCompositionSrc(projectDir, value);
+    const file = resolveCompositionSrc(projectDir, decodeAuthoredAttribute(value));
     if (file === null) return whole;
-    return `${name}${quote}${relative(projectDir, file).split(sep).join("/")}${quote}`;
+    const path = relative(projectDir, file)
+      .split(sep)
+      .join("/")
+      .replace(/%(?=[0-9A-Fa-f]{2})/g, "%25")
+      .replaceAll("&", "&amp;")
+      .replaceAll(quote, quote === '"' ? "&quot;" : "&#39;");
+    return `${name}${quote}${path}${quote}`;
   });
 }
 
