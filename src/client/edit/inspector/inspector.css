@@ -292,9 +292,9 @@
   min-height: var(--size-ledger-row);
   padding-right: var(--space-3);
 }
-/* Agent work waiting for review carries the agent's rule until it is accepted. */
+/* Agent work waiting for review carries the agent's dashed rule until it is accepted. */
 .inspector-changes li[data-pending] {
-  box-shadow: inset var(--stroke-rail) 0 var(--agent);
+  background: var(--agent-dash-y) left / var(--stroke-rail) 100% no-repeat;
 }
 :is(.clip-inspector, .review-panel)
   :is(.inspector-change, .inspector-markers button) {
@@ -368,6 +368,10 @@
   flex: none;
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
+}
+:is(.clip-inspector, .review-panel) .inspector-accept[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.4;
 }
 /* Your settled changes, after the agent work that waits on you. */
 .inspector-subhead {
