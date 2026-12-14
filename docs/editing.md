@@ -41,13 +41,13 @@ An MP4 draws footage straight from its sources and lays titles, captions and Lib
 
 MOV, WebM and GIF leave areas the composition doesn't draw transparent. Hide or remove full-frame background clips to export a transparent title or overlay. MP4 and WebM offer Draft, Standard and High quality. Export at the composition's size or at a compatible 1080p or 4K size. Frame rate can match the composition or use 24, 25, 30 or 60 fps; changing it keeps the times set by In and Out.
 
-Progress names the current step. A time estimate, when shown, covers that step, not the whole export.
+Progress names the current step. A time estimate, when shown, covers that step, not the whole export. The dialog keeps its place while an export runs: its top edge stays put, and Stop sits on the left, away from where you clicked to start. **Hide** closes the dialog and keeps the export running.
 
 You can open a finished MP4, MOV or WebM while Cutroom checks the saved file. The dialog shows the dimensions and frame rate it read, compares the decoded frame count with the exported range and reports whether picture and sound start at zero. That checks timestamps, not lip sync.
 
 Click a **Possible flash** time to move the playhead there in the exported timeline. Cutroom looks for one frame that differs sharply from two similar neighbours. It can flag intentional flashes and miss a stray frame between different shots. A warning or an incomplete check leaves the saved file alone.
 
-**Cancel export** stops the render and removes its partial file. If it fails, the dialog shows why and keeps your settings. **Renders** lists finished exports. Open a video or WAV to play it, or reveal the exported file or package in the desktop app. Deleting a render removes the file from disk and cannot be undone. A DaVinci Resolve package appears as one entry. Use your file manager to remove a package. Cutroom does not list external files it did not write or exports that have changed on disk. Agents can start, follow and cancel the same exports through [MCP](mcp.md#export).
+**Stop** ends the render and removes its partial file. If it fails, the dialog shows why and keeps your settings. **Renders** lists finished exports. Open a video or WAV to play it, or reveal the exported file or package in the desktop app. Deleting a render removes the file from disk and cannot be undone. A DaVinci Resolve package appears as one entry. Use your file manager to remove a package. Cutroom does not list external files it did not write or exports that have changed on disk. Agents can start, follow and cancel the same exports through [MCP](mcp.md#export).
 
 To finish an edit in DaVinci Resolve, choose DaVinci Resolve as the format. Cutroom writes a new folder with an FCPXML timeline, a marker EDL and `Summary.txt`. The timeline links the original media unless you check **Copy media into the folder**. Titles, scenes, captions, region effects and speed ramps that need rendering arrive as movable clips in the transparent `Layers` files. A scene change inside a piece arrives as hold keyframes on the clip's position, scale and crop.
 
