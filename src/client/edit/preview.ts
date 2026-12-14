@@ -805,9 +805,33 @@ export function connectPreview(
       ).mixApplied === true
     );
   };
+  /** Takes an edit that changes only scene layouts the footage pipeline draws, keeping playback. */
+  const layout = async (
+    snapshot: TrackGainPreview,
+    signal = closing.signal,
+  ) => {
+    const shown = state.mixSignature;
+    if (
+      !snapshot.layout ||
+      !shown ||
+      snapshot.compositions.some((path) => path !== "index.html")
+    )
+      return false;
+    const applied =
+      (
+        await request(
+          "layout",
+          { ...snapshot.layout, shown, mixSignature: snapshot.signature },
+          signal,
+        )
+      ).mixApplied === true;
+    if (applied) state = { ...state, mixSignature: snapshot.signature };
+    return applied;
+  };
   return {
     player,
     mix,
+    layout,
     /** Whether the footage pipeline draws root videos beneath this document, and which. */
     pipeline: (
       active: boolean,

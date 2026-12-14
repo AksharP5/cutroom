@@ -4077,6 +4077,75 @@ function installPreviewBridge(
           if (text) await document.fonts.load(data.preload, text);
           break;
         }
+        case "layout": {
+          // Scene layouts change in place only on videos the footage pipeline draws: this page
+          // shows none of their pixels and plays none of their sound, so nothing audible moves.
+          const clips =
+            "clips" in data && data.clips && typeof data.clips === "object"
+              ? Object.entries(data.clips)
+              : [];
+          const writes: [Element, string, string | null][] = [];
+          const names = [
+            "data-cutroom-keyframes",
+            "data-cutroom-scene",
+            "data-cutroom-scene-steps",
+            "data-hidden",
+            "data-hf-id",
+          ];
+          const allowed = (
+            element: Element | null,
+          ): element is HTMLVideoElement =>
+            element instanceof HTMLVideoElement &&
+            parked.has(element) &&
+            drawnByPipeline(element) &&
+            element.hasAttribute("muted") &&
+            !element.hasAttribute("data-cutroom-audio-muted");
+          for (const [clipId, values] of clips) {
+            const element = document.getElementById(clipId);
+            if (!allowed(element) || !values || typeof values !== "object") {
+              writes.length = 0;
+              break;
+            }
+            for (const [name, value] of Object.entries(values))
+              if (
+                names.includes(name) &&
+                (value === null || typeof value === "string")
+              )
+                writes.push([element, name, value]);
+          }
+          if (
+            !pipelineActive ||
+            transforms.size ||
+            positions.size ||
+            !writes.length ||
+            !("shown" in data) ||
+            data.shown !== state().mixSignature ||
+            !("rules" in data) ||
+            typeof data.rules !== "string" ||
+            !("mixSignature" in data) ||
+            typeof data.mixSignature !== "string"
+          ) {
+            reply(id, undefined, { mixApplied: false });
+            return;
+          }
+          let sheet = document.querySelector("style[data-cutroom-live-layout]");
+          if (!sheet) {
+            sheet = document.createElement("style");
+            sheet.setAttribute("data-cutroom-live-layout", "");
+            document.head.append(sheet);
+          }
+          sheet.append(data.rules + "\n");
+          for (const [element, name, value] of writes)
+            if (value === null) element.removeAttribute(name);
+            else element.setAttribute(name, value);
+          // Animations follow their new keyframes; media and their sound are left alone.
+          win.__hfDiscoverAdapters?.();
+          document
+            .querySelector('meta[name="cutroom-mix-signature"]')
+            ?.setAttribute("content", data.mixSignature);
+          reply(id, undefined, { mixApplied: true });
+          return;
+        }
         case "track-gains": {
           const changes = "gains" in data ? trackGains(data.gains) : null;
           if (

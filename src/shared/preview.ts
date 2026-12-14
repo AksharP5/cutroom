@@ -3,6 +3,13 @@ import { z } from "zod";
 
 export type EditFrame = { clipId: string; time: number };
 
+/** Scene layouts the playing page takes in place: each changed clip's layout attributes and the rules they need. */
+export const SceneLayoutUpdateSchema = z.object({
+  clips: z.record(z.string(), z.record(z.string(), z.string().nullable())),
+  rules: z.string(),
+});
+export type SceneLayoutUpdate = z.infer<typeof SceneLayoutUpdateSchema>;
+
 export const TrackGainPreviewSchema = z.object({
   compositions: z.array(z.string()),
   signature: z.string(),
@@ -12,6 +19,7 @@ export const TrackGainPreviewSchema = z.object({
       volume: z.number().nonnegative().max(MAX_AUDIO_GAIN),
     }),
   ),
+  layout: SceneLayoutUpdateSchema.optional(),
 });
 export type TrackGainPreview = z.infer<typeof TrackGainPreviewSchema>;
 

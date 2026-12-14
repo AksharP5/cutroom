@@ -163,6 +163,8 @@ import {
 } from "../../shared/timeline/schema";
 import type { Clip } from "../../shared/timeline/schema";
 import { trackGainPreview } from "./trackGainPreview";
+import { sceneLayoutUpdate, sceneLayouts } from "./sceneLayouts";
+import type { SceneLayouts } from "./sceneLayouts";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
 import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
@@ -314,6 +316,8 @@ export function createHyperframesApi(
     served: { html: string; document?: Document };
     /** The served markup of each scene the page can swap in place. */
     sceneParts: ReadonlyMap<string, string>;
+    /** The page's scene layouts, as loaded or last sent during Play, under its mix signature then. */
+    layouts?: { signature: string; layouts: SceneLayouts };
   };
   const sourceTimings = new Map<string, SourceTiming>();
   const rememberSourceTiming = (id: string, timing: SourceTiming) => {
@@ -2100,7 +2104,21 @@ export function createHyperframesApi(
     if (url.searchParams.get("cutroom-mix") === "1") {
       pins?.release();
       headers.set("Content-Type", "application/json");
-      return new Response(JSON.stringify(mix), {
+      // A playing page asks whether the edit changes only scene layouts it already shows.
+      const shownPage = sourceTimings.get(
+        url.searchParams.get("cutroom-layout") ?? "",
+      );
+      const shownMix = url.searchParams.get("cutroom-shown");
+      const shown =
+        shownPage?.layouts && shownMix === shownPage.layouts.signature
+          ? shownPage.layouts.layouts
+          : null;
+      // Like the mix, from before sound copies: a copy plays what its file does.
+      const next = shown && !audition && !ramp && sceneLayouts(unsounded);
+      const layout = next && sceneLayoutUpdate(shown, next);
+      if (shownPage && next && layout)
+        shownPage.layouts = { signature: mix.signature, layouts: next };
+      return new Response(JSON.stringify(layout ? { ...mix, layout } : mix), {
         status: response.status,
         headers,
       });
@@ -2143,7 +2161,7 @@ export function createHyperframesApi(
       const ids = new Set(compiled.clips.map(({ id }) => id));
       const authored = previewSourceTiming(sourceBefore.content, ids);
       if (authored?.timing.clips.length !== ids.size) return;
-      return {
+      const timing: SourceTiming = {
         version: sourceVersion,
         ids,
         dependencies,
@@ -2154,6 +2172,13 @@ export function createHyperframesApi(
         served: { html: served },
         sceneParts: document.sceneParts,
       };
+      // Off the response's path, for a scene key during Play.
+      if (!audition && !ramp)
+        setTimeout(() => {
+          const layouts = sceneLayouts(unsounded);
+          if (layouts) timing.layouts ??= { signature: mix.signature, layouts };
+        });
+      return timing;
     };
     if (timingOnly) {
       c.header("Cache-Control", "no-store");
