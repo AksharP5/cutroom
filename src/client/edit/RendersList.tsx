@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RenderFile } from "../../shared/export";
 import { deleteRender, listRenders } from "./export";
 
@@ -23,9 +23,13 @@ const when = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
+/** The height the last list took, kept free while a reopened dialog reads the list again. */
+let lastList: { projectId: string; height: number } | null = null;
+
 /** The project's past renders, wherever they were saved, to open, show or delete. */
 export function RendersList({ projectId }: { projectId: string }) {
-  const [renders, setRenders] = useState<RenderFile[]>([]);
+  const [renders, setRenders] = useState<RenderFile[] | null>(null);
+  const section = useRef<HTMLElement>(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
   const [loads, setLoads] = useState(0);
@@ -52,13 +56,21 @@ export function RendersList({ projectId }: { projectId: string }) {
         setError(error instanceof Error ? error.message : String(error)),
     );
   };
-  if (!renders.length && !error) return null;
+  useLayoutEffect(() => {
+    if (renders)
+      lastList = { projectId, height: section.current?.offsetHeight ?? 0 };
+  }, [projectId, renders]);
+  if (!renders && !error) {
+    const height = lastList?.projectId === projectId ? lastList.height : 0;
+    return height ? <div aria-hidden="true" style={{ height }} /> : null;
+  }
+  if (!renders?.length && !error) return null;
   const desktop = window.cutroomDesktop;
   return (
-    <section className="export-renders" aria-label="Renders">
+    <section ref={section} className="export-renders" aria-label="Renders">
       <h3>Renders</h3>
       <ul>
-        {renders.map((render) => {
+        {renders?.map((render) => {
           const name = render.path.split(/[/\\]/).at(-1) ?? render.path;
           return (
             <li key={render.path}>
