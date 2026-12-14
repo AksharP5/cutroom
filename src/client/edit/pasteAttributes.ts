@@ -6,6 +6,7 @@ import type {
   Timeline,
 } from "../../shared/timeline/schema";
 import { takesGrade } from "../../shared/timeline/grade";
+import { takesSpeed } from "../../shared/timeline/speed";
 import { TimelineError } from "../../shared/timeline/errors";
 
 /** A clipboard snapshot supplies the main clip plus any linked picture and sound. */
@@ -96,9 +97,14 @@ export function pasteAttributes(
           })),
         }),
       });
-    const speedSource = video && video.mediaStart !== null ? video : audio;
+    const speedSource = video && takesSpeed(video) ? video : audio;
     const key = clip.link ? `link:${clip.link}` : `clip:${clip.id}`;
-    if (speedSource && clip.mediaStart !== null && !timing.has(key)) {
+    if (
+      speedSource &&
+      takesSpeed(speedSource) &&
+      takesSpeed(clip) &&
+      !timing.has(key)
+    ) {
       timing.add(key);
       const linked = clip.link
         ? timeline.clips.filter((item) => item.link === clip.link)
@@ -111,8 +117,13 @@ export function pasteAttributes(
         continue;
       }
       const speed = speedSource.playbackRate;
-      if (linked.some(({ playbackRate }) => playbackRate !== speed))
-        commands.push({ type: "setTiming", clipId, playbackRate: speed });
+      if (!linked.some(({ playbackRate }) => playbackRate !== speed)) continue;
+      // A composition linked to the clip would take the speed too, and refuses it.
+      if (!linked.every(takesSpeed)) {
+        skippedSpeed++;
+        continue;
+      }
+      commands.push({ type: "setTiming", clipId, playbackRate: speed });
     }
   }
   if (!commands.length && !skippedSpeed)

@@ -1413,7 +1413,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe("false leaves linked partners as they are"),
     })
     .describe(
-      "Set the constant speed or source in (seconds) of a clip and its linked partners. Speed preserves the source span to the nearest timeline frame, resizes the clips, and ripples following time on participating tracks; a faster speed that would remove a whole clip on any track is refused, so lift or remove it first. A source in edit alone keeps duration. A speed ramp takes setSpeed. Refuses non-media clips or insufficient source media.",
+      "Set the constant speed or source in (seconds) of a clip and its linked partners. Speed preserves the source span to the nearest timeline frame, resizes the clips, and ripples following time on participating tracks; a faster speed that would remove a whole clip on any track is refused, so lift or remove it first. A source in edit alone keeps duration. A speed ramp takes setSpeed. Refuses non-media clips, compositions (captions included) or insufficient source media; a composition already off 100% can only reset to 1, and not when that would shorten it.",
     ),
   z
     .object({
@@ -1466,7 +1466,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       "Give one of speed, points or preset.",
     )
     .describe(
-      "Set a clip's speed: a constant, ramp points, or a preset, with its linked partners in one undo step. A ramp keeps the clip's length and first frame, so the source Out moves. Refuses a ramp that would run past the end of the source, naming the frame and the most speed the edited point can take",
+      "Set a clip's speed: a constant, ramp points, or a preset, with its linked partners in one undo step. A ramp keeps the clip's length and first frame, so the source Out moves. Refuses a ramp that would run past the end of the source, naming the frame and the most speed the edited point can take. Compositions, captions included, take only speed 1, a reset",
     ),
   z
     .object({

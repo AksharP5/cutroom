@@ -20,6 +20,7 @@ import {
   speedCurve,
   speedLevel,
   speedPoints,
+  takesSpeed,
 } from "../../shared/timeline/speed";
 import { speedLineTitle, speedPath } from "./ClipSpeed";
 import { transport } from "../edit/transport";
@@ -1180,7 +1181,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
     const escapedId = CSS.escape(clip.id);
     const speedEl =
-      layer === "speed" && !isAudioKind(clip.kind) && clip.mediaStart !== null
+      layer === "speed" && !isAudioKind(clip.kind) && takesSpeed(clip)
         ? lanes.current?.querySelector(`[data-clip-speed="${escapedId}"]`)
         : null;
     if (speedEl) {
