@@ -39,6 +39,7 @@ import { checkProjectVariableValues } from "../projects/variables";
 import {
   affectedCompositions,
   rebasePreviewSceneSources,
+  rebaseSceneMediaSources,
 } from "../projects/sceneSources";
 import { watch } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
@@ -376,7 +377,11 @@ export function createHyperframesApi(
       const html = await c.res.clone().text();
       const { path } = await store.get(c.req.param("id"));
       const rebased = rebasePreviewSceneSources(
-        rebaseSceneImageDeclarations(html, path, composition),
+        rebaseSceneMediaSources(
+          rebaseSceneImageDeclarations(html, path, composition),
+          path,
+          composition,
+        ),
         path,
         composition,
       );
