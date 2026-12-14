@@ -1,3 +1,4 @@
+// Cutroom lets a host bundle another root composition as the preview entry.
 import type { CanvasResolution } from "@hyperframes/parsers";
 import type { RegistryItem } from "@hyperframes/core";
 import type { BundleOptions } from "@hyperframes/core/compiler";
