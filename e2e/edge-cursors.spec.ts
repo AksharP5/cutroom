@@ -208,7 +208,7 @@ test("timeline and scrub surfaces show the exact cursor for every drag, tool, lo
       pathSnippet: "M12 8v14M8 2h8v3l-4 3-4-3z",
     });
   }
-  await page.getByRole("button", { name: /Media/ }).click();
+  await page.getByRole("button", { name: "Media", exact: true }).click();
   await page.getByText("Clip.mp4").first().dblclick();
   const sourceScrub = page.locator(".edit-scrub").first();
   await expect(sourceScrub).toBeVisible();

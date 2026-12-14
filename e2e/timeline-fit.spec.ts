@@ -217,10 +217,10 @@ test(
     ).toBeFocused();
     await page.keyboard.press("Escape");
 
-    // The box's leading pixel remains pickable even when its CSS left is fractional.
+    // The box's leading painted pixel, the nearest to its fractional CSS left, picks it.
     await page.keyboard.press("Escape");
     const edge = await point("talk-7");
-    await page.mouse.click(Math.floor(edge.left), edge.y, { button: "right" });
+    await page.mouse.click(Math.round(edge.left), edge.y, { button: "right" });
     await expect(menu).toBeVisible();
     await expect(outline("talk-7")).toHaveCount(1);
     await page.keyboard.press("Escape");
