@@ -186,6 +186,11 @@
 .inspector-clip time {
   font-family: var(--font-num);
 }
+.inspector-clip-action {
+  grid-column: 2;
+  justify-self: start;
+  margin-inline-start: calc(-1 * var(--space-2));
+}
 .inspector-section {
   position: relative;
   border-bottom: var(--stroke-hair) solid var(--line-subtle);

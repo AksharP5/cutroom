@@ -360,6 +360,20 @@ export const ScriptPanel = memo(function ScriptPanel({
           },
     );
   }, [media, views]);
+  const choose = (key: string) => {
+    setSelectedClipKey(key);
+    setSelected([]);
+    setError("");
+    setNotice("");
+    setAlsoCut(null);
+  };
+  const asked = useWorkspace((state) => state.scriptTranscript);
+  const askedTranscript = views.find(({ id }) => id === asked);
+  useEffect(() => {
+    if (!askedTranscript) return;
+    choose(clipKey(askedTranscript));
+    useWorkspace.setState({ scriptTranscript: null });
+  }, [askedTranscript]);
   const selectedIds = useMemo(() => new Set(selected), [selected]);
   const selectedClip =
     clips.find((clip) => clipKey(clip) === selectedClipKey) ?? clips[0];
@@ -773,13 +787,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             label="Footage"
             value={selectedClip ? clipKey(selectedClip) : ""}
             disabled={busy || !clips.length}
-            onChange={(selected) => {
-              setSelectedClipKey(selected);
-              setSelected([]);
-              setError("");
-              setNotice("");
-              setAlsoCut(null);
-            }}
+            onChange={choose}
             options={
               clips.length
                 ? clips.map((clip) => ({

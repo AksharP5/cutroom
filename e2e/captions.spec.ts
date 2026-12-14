@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, FrameLocator, Page } from "@playwright/test";
@@ -832,6 +832,109 @@ test("the razor leaves generated captions whole until a person targets them", as
     talk: [0, 60, 150],
     captions: [15, 90, 150],
   });
+});
+
+test("opening generated captions goes to their footage's caption settings in Script, and an authored captions scene still opens", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Open captions");
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=0x7f5f3a:s=1920x1080:r=30:d=8",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=330:duration=8",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-shortest",
+    join(project.path, "screen.mp4"),
+  ]);
+  await mkdir(join(project.path, "compositions"));
+  await writeFile(
+    join(project.path, "compositions", "subtitles.html"),
+    `<template><div id="subtitles-root" data-composition-id="subtitles" data-width="1920" data-height="1080" data-duration="8"><div id="line" class="clip" data-start="0" data-duration="8" data-track-index="0">Typed by hand</div></div></template>`,
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      "</main>",
+      `<video id="screen" class="clip" src="screen.mp4" style="position:absolute;right:0;top:0;width:30%;height:30%" data-start="0" data-duration="8" data-track-index="2" data-has-audio="true"></video>
+<div id="subtitles" class="clip" data-composition-id="subtitles" data-composition-src="compositions/subtitles.html" data-start="0" data-duration="8" data-track-index="3" data-width="1920" data-height="1080" data-track-kind="captions"></div>
+</main>`,
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const footage = page.getByLabel("Footage", { exact: true });
+  for (const file of ["talk.mp4", "screen.mp4"]) {
+    await footage.click();
+    await page.getByRole("option", { name: file, exact: true }).click();
+    await expect(footage).toHaveText(file);
+    await page.locator('.script-panel input[type="file"]').setInputFiles({
+      name: "talk.srt",
+      mimeType: "text/plain",
+      buffer: Buffer.from(SRT),
+    });
+    await page.getByRole("button", { name: "Add captions" }).click();
+    await expect(
+      page.getByRole("combobox", { name: "Caption style" }),
+    ).toBeVisible();
+  }
+  const { captions } = z
+    .object({ captions: z.array(CaptionsViewSchema) })
+    .parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/captions`)
+      ).json(),
+    );
+  const transcripts = Object.fromEntries(
+    z
+      .object({
+        transcripts: z.array(
+          z.object({ id: z.string(), mediaPath: z.string() }),
+        ),
+      })
+      .parse(
+        await (
+          await request.get(`/api/cutroom/projects/${project.id}/transcripts`)
+        ).json(),
+      )
+      .transcripts.map(({ id, mediaPath }) => [mediaPath, id]),
+  );
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const host = (mediaPath: string) =>
+    timeline.locator(
+      `[data-clip="${captions.find((item) => item.transcriptId === transcripts[mediaPath])!.clipId}"]`,
+    );
+  const path = page.getByRole("navigation", { name: "Composition" });
+  const agent = page.getByRole("button", { name: "Agent", exact: true });
+
+  await agent.click();
+  await host("talk.mp4").dblclick();
+  await expect(footage).toBeVisible();
+  await expect(footage).toHaveText("talk.mp4");
+  await expect(path).toHaveCount(0);
+
+  await agent.click();
+  await host("screen.mp4").click();
+  await page.getByRole("button", { name: "Edit captions" }).click();
+  await expect(footage).toHaveText("screen.mp4");
+  await expect(path).toHaveCount(0);
+
+  await timeline.locator('[data-clip="subtitles"]').dblclick();
+  await expect(path).toContainText("subtitles");
+  await expect(timeline.locator('[data-clip="line"]')).toBeVisible();
 });
 
 test("an agent's captions render the same in the export as in the preview, and export as SRT", async ({
