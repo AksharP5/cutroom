@@ -37,7 +37,7 @@ import { combinedGainText, inspectorSubject, timingCommands } from "./fields";
 import type { TimingField } from "./fields";
 import { TransitionSection } from "./TransitionSection";
 import { SourceOut, SpeedRows } from "./SpeedRows";
-import { hasRamp } from "../../../shared/timeline/speed";
+import { hasRamp, takesSpeed } from "../../../shared/timeline/speed";
 import { FieldRow, ValueCell, ValueField } from "./ValueField";
 import { FxRack } from "./FxRack";
 import { AudioGroupRouting } from "./AudioGroupRouting";
@@ -1184,13 +1184,15 @@ export function Inspector({
                   />
                   <SourceOut clip={clip} fps={timeline.fps} />
                 </FieldRow>
-                <SpeedRows
-                  key={clip.id}
-                  projectId={projectId}
-                  clip={clip}
-                  fps={timeline.fps}
-                  disabled={track?.track.locked}
-                />
+                {takesSpeed(clip) && (
+                  <SpeedRows
+                    key={clip.id}
+                    projectId={projectId}
+                    clip={clip}
+                    fps={timeline.fps}
+                    disabled={track?.track.locked}
+                  />
+                )}
               </>
             )}
           </details>

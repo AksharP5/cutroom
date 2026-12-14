@@ -109,6 +109,7 @@ import {
   speedPoints,
   speedProjection,
   speedSourceLimit,
+  takesSpeed,
 } from "./speed";
 import { canHaveGrade, editGrade } from "./grade";
 import { canRemoveBackground, editBackground } from "./background";
@@ -2054,6 +2055,9 @@ function run(
             "unsupported",
             `Clip ${clip.id} has no source timing.`,
           );
+      const scene = targets.find((clip) => !takesSpeed(clip));
+      if (scene && (command.points || command.preset || command.speed !== 1))
+        throw compositionSpeed(scene);
       const at = command.at ?? Math.floor(target.duration / 2);
       if (command.preset === "slow-mo-hit" && (at < 0 || at >= target.duration))
         throw new TimelineError(
@@ -2169,6 +2173,19 @@ function run(
           throw new TimelineError(
             "unsupported",
             `Clip ${clip.id} has a speed ramp. Change it with setSpeed.`,
+          );
+        if (
+          takesSpeed(clip) ||
+          command.playbackRate === undefined ||
+          command.playbackRate === clip.playbackRate
+        )
+          continue;
+        if (command.playbackRate !== 1) throw compositionSpeed(clip);
+        // A reset that shortens the clip would ripple-cut what plays beside it.
+        if (clip.playbackRate < 1)
+          throw new TimelineError(
+            "unsupported",
+            `Resetting composition ${clip.id} to 100% would shorten it and cut the clips beside it. Trim it to the length you want instead.`,
           );
       }
       const fixed = new Set(group.map(({ id }) => id));
@@ -5326,6 +5343,12 @@ function removeTime(
       : clip,
   );
 }
+
+const compositionSpeed = (clip: Clip) =>
+  new TimelineError(
+    "unsupported",
+    `Clip ${clip.id} is a composition. Speed changes video and audio only; trim it to change its length.`,
+  );
 
 /** Graphics have no video or audio source frames to preserve after a gap, so time taken out of their middle shortens them. */
 const shortensThrough = (clip: Clip) =>

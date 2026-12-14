@@ -2962,6 +2962,24 @@ export function mixCompositionInstances(
       ? [id]
       : [];
   });
+  // A compile marks a muted video that does not declare its sound `data-has-audio="false"`. Read
+  // that way, a video the mix muted has no sound to mute, and the mix would lift its mute. An
+  // authored mute already reads as no sound, so it keeps the mark.
+  html = applyEdits(
+    html,
+    elements.flatMap((element) =>
+      element.attrs.muted !== undefined &&
+      element.attrs["data-has-audio"] === "false" &&
+      hasVideoAudio({
+        ...element,
+        attrs: { ...element.attrs, "data-has-audio": "true" },
+      })
+        ? openingTagEdits(html, element, element.attrs.id ?? element.tag, [
+            ["data-has-audio", null],
+          ])
+        : [],
+    ),
+  );
   for (const rootId of ids)
     html = applyTrackMix(
       parseComposition(html, settings, { rootId, mediaLengths }),

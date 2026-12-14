@@ -1,5 +1,6 @@
 import { parseHTML } from "linkedom";
 import { expect, test } from "bun:test";
+import { compileTimingAttrs } from "@hyperframes/core";
 import { parseAudioElements } from "@hyperframes/engine";
 import { applyAll } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
@@ -11,6 +12,7 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import { editLabel } from "../src/shared/timeline/labels";
 import { newTrack } from "../src/shared/timeline/tracks";
 import {
+  applyTrackMix,
   parseComposition,
   mixCompositionInstances,
   patchComposition,
@@ -62,6 +64,39 @@ test("preview readback applies each scene's mix to every bundled instance", () =
       new Map(),
     ),
   ).toBe(mixed);
+});
+
+test("the preview keeps a muted track's video silent after the compile marks it", () => {
+  const html = `<main id="main" data-composition-id="main" data-duration="4">
+<video id="screen" src="screen.mp4" data-start="0" data-duration="4" data-track-index="0"></video>
+<video id="broll" src="broll.mp4" muted data-start="0" data-duration="4" data-track-index="0"></video>
+</main>`;
+  const settings = (muted: boolean) => {
+    const next = emptyTimelineSettings();
+    next.tracks = [{ ...newTrack(0, "video"), muted }];
+    return next;
+  };
+  // The preview compiles the mixed source, then mixes the compiled document again.
+  const compiled = compileTimingAttrs(
+    applyTrackMix(parseComposition(html, settings(true))),
+  ).html;
+  const muted = (muted: boolean) => {
+    const { document } = parseHTML(
+      mixCompositionInstances(
+        compiled,
+        settings(muted),
+        "index.html",
+        "index.html",
+        new Map(),
+      ),
+    );
+    return ["screen", "broll"].map((id) =>
+      document.getElementById(id)!.hasAttribute("muted"),
+    );
+  };
+  expect(muted(true)).toEqual([true, true]);
+  // Unmuting the track before the next compile brings back the sound, never the authored mute.
+  expect(muted(false)).toEqual([false, true]);
 });
 
 test("track enable, mute and multiple solos persist exactly without changing clip gain or enable", () => {

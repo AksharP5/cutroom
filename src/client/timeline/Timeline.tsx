@@ -13,7 +13,7 @@ import { isAudioKind } from "../../shared/timeline/schema";
 import { voiceoverTrack } from "../../shared/voiceover";
 import { ClipMix, mixBody } from "./mix";
 import { ClipSpeed, useSpeedShown } from "./ClipSpeed";
-import { hasRamp } from "../../shared/timeline/speed";
+import { hasRamp, takesSpeed } from "../../shared/timeline/speed";
 import { TrackGain } from "./TrackGain";
 import { getAudioFxDef } from "@hyperframes/core/audio-fx";
 import { AudioMeters } from "./meters";
@@ -2344,7 +2344,7 @@ export function Timeline({
               onClipMenu(
                 event,
                 event.currentTarget,
-                gestures.hitAt(event, false)?.clip ?? null,
+                gestures.menuHitAt(event)?.clip ?? null,
               );
             }}
           >
@@ -2467,7 +2467,7 @@ export function Timeline({
                         .filter(
                           ({ clip }) =>
                             !isAudioKind(clip.kind) &&
-                            clip.mediaStart !== null &&
+                            takesSpeed(clip) &&
                             (hasRamp(clip) || speedShown.has(clip.id)),
                         )
                         .map(({ clip, row }) => (

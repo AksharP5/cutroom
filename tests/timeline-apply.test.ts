@@ -4181,6 +4181,41 @@ test("Paste Attributes replaces the animation tracks and skips speed ramps on ei
   }
 });
 
+test("Paste Attributes skips speed for a video linked to a composition and pastes the rest", () => {
+  const source = clip("source", 0, 0, 90, {
+    playbackRate: 2,
+    keyframes: {
+      position: [{ frame: 5, value: { x: 20, y: 10 }, ease: "linear" }],
+    },
+  });
+  const talk = clip("talk", 0, 90, 240, { link: "take" });
+  const captions = clip("captions", 1, 105, 165, {
+    kind: "composition",
+    src: "compositions/captions.html",
+    sourceDuration: null,
+    link: "take",
+  });
+  const state = timeline([talk, captions]);
+  const { commands, skippedSpeed } = pasteAttributes(
+    state,
+    [source],
+    source.id,
+    new Set([talk.id]),
+  );
+  expect(skippedSpeed).toBe(1);
+  const pasted = run(state, ...commands);
+  expect(pasted.clips).toMatchObject([
+    {
+      id: "talk",
+      start: 90,
+      duration: 240,
+      playbackRate: 1,
+      keyframes: source.keyframes,
+    },
+    { id: "captions", start: 105, duration: 165, playbackRate: 1 },
+  ]);
+});
+
 test("an agent ripple delete reports other tracks it cuts, not the target's linked sound", () => {
   const state = timeline(
     [

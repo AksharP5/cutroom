@@ -239,3 +239,63 @@ test("preset keys Cutroom lacks say so instead of nothing", async ({
   await page.keyboard.press("Control+F1");
   await expect(notice).toContainText("Shortcut not yet supported (Ctrl+F1).");
 });
+
+test("= opens the clock for a typed time, so its digits go to the clock instead of the keys", async ({
+  page,
+  request,
+}) => {
+  const { clock, notice } = await open(page, request);
+  await page.keyboard.press("=");
+  const entry = page.getByRole("textbox", { name: "Go to time" });
+  await expect(entry).toBeFocused();
+  await page.keyboard.type("412");
+  await page.keyboard.press("Enter");
+  await expect(clock).toHaveText("00:00:04:12");
+  await expect(entry).toHaveCount(0);
+  await expect(
+    notice.filter({ hasText: "Shortcut not yet supported" }),
+  ).toHaveCount(0);
+});
+
+test("Shift+/ plays around the clip under the playhead, not the selection, and says when there is none", async ({
+  page,
+  request,
+}) => {
+  const { clip, clock, notice, select } = await open(page, request);
+  await select("shot-1");
+  await seekFrame(page, 120);
+  await page.keyboard.press("Shift+Slash");
+  await expect(clock).toHaveText(/^00:00:0[12]:/);
+  await expect(clock).toHaveText("00:00:04:00", { timeout: 20_000 });
+  await select("shot-2");
+  await page.keyboard.press("x");
+  await expect.poll(() => clip("shot-2")).toBeUndefined();
+  await seekFrame(page, 120);
+  await page.keyboard.press("Shift+Slash");
+  await expect(notice).toContainText("No clip under the playhead.");
+  await expect(clock).toHaveText("00:00:04:00");
+});
+
+test.describe("in a narrow bar", () => {
+  test.use({ leftLayout: "focus", viewport: { width: 800, height: 600 } });
+
+  test("typing a full time keeps the view switch where it was, clear of Play", async ({
+    page,
+    request,
+  }) => {
+    await open(page, request);
+    const views = page.locator(".shell-views");
+    const rest = (await views.boundingBox())!;
+    await page.keyboard.press("=");
+    await page.keyboard.type("01234106");
+    await expect(page.getByRole("textbox", { name: "Go to time" })).toHaveValue(
+      "01:23:41:06",
+    );
+    expect((await views.boundingBox())!.x).toBeCloseTo(rest.x, 0);
+    const play = (await page
+      .getByRole("toolbar", { name: "Transport" })
+      .getByRole("button", { name: "Play", exact: true })
+      .boundingBox())!;
+    expect(rest.x + rest.width).toBeLessThanOrEqual(play.x);
+  });
+});

@@ -479,7 +479,7 @@ let confirmed: { projectId: string; view: TimelineView } | null = null;
 const answers = new Map<string, TimelineView>();
 /** Edits shown already and not yet answered, oldest first. */
 let pending: Edit[] = [];
-const pendingHistory = new Map<string, Set<Promise<void>>>();
+const pendingHistory = new Map<string, Set<Promise<unknown>>>();
 
 type RepeatedCommand = Extract<
   Command,
@@ -972,7 +972,7 @@ export function editsLanding(projectId: string, composition: string) {
 /** A preview of an intermediate save would compete with the remaining writes in a burst. */
 export async function afterEditBurst(projectId: string, composition: string) {
   for (;;) {
-    const writes = pending
+    const writes: Promise<unknown>[] = pending
       .filter(
         (edit) =>
           edit !== heldEdit?.edit &&
@@ -2043,6 +2043,7 @@ export async function editTimeline(
   }
 }
 
+/** Resolves true once the step lands; a refusal shows its toast and resolves otherwise. */
 export function stepHistory(
   projectId: string,
   step: "undo" | "redo",
@@ -2343,7 +2344,7 @@ export function stepHistory(
         } else {
           await refreshOpenTimeline(projectId, undefined, false);
         }
-        if (useTimeline.getState().projectId !== projectId) return;
+        if (useTimeline.getState().projectId !== projectId) return true;
         const redo = {
           label: "Redo",
           run: () => {
@@ -2413,6 +2414,7 @@ export function stepHistory(
             showToast(timelineNotice ?? elsewhere!, redo, { tone: "info" });
         } else if (timelineNotice ?? elsewhere)
           showToast(timelineNotice ?? elsewhere!, null, { tone: "info" });
+        return true;
       }),
     );
   });
@@ -2579,7 +2581,7 @@ export function clipboardEdit(
         );
         if (skippedSpeed && (accepted || noChanges))
           showToast(
-            "Speed skipped where the copied clip or a destination has a speed ramp.",
+            "Speed skipped where the copied clip or a destination has a speed ramp or a linked composition.",
             null,
             { tone: "info", transient: true },
           );
