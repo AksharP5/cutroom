@@ -3585,14 +3585,18 @@ function stylesheetLocation(roots: SourceElement[], scope: CompositionScope) {
   const head = template
     ? undefined
     : live.find((element) => element.tag === "head");
+  const html = live.find((element) => element.tag === "html");
   return {
     at:
       template?.openEnd ??
       head?.openEnd ??
-      live.find((element) => element.tag === "html")?.openEnd ??
+      html?.openEnd ??
       roots[0]?.start ??
       0,
-    needsHead: !template && !head && scope === "document",
+    // HyperFrames' preview bundler finds no body content in a scene with a <style> between <html>
+    // and <body> but no head, then skips inlining it.
+    needsHead:
+      !template && !head && (scope === "document" || html !== undefined),
   };
 }
 
@@ -3687,17 +3691,24 @@ function stackingEdits(
     return html.slice(at, blocks[0]!.end) === text
       ? []
       : [{ start: at, end: blocks[0]!.end, text }];
+  const removed = blocks.map((block) => ({
+    start: block.start,
+    end: block.end,
+    text: "",
+  }));
+  if (!needsHead)
+    return [...removed, { start: at, end: at, text: `${text}\n` }];
+  // Browsers already read what sits before <body> as head content, such as the stylesheets an
+  // earlier build wrote there, so the new head closes at <body> and keeps them in order.
+  const body = parsed.roots
+    .find((element) => element.tag === "html")
+    ?.children.find((element) => element.tag === "body");
+  if (!body || body.start === at)
+    return [...removed, { start: at, end: at, text: `<head>${text}</head>\n` }];
   return [
-    ...blocks.map((block) => ({
-      start: block.start,
-      end: block.end,
-      text: "",
-    })),
-    {
-      start: at,
-      end: at,
-      text: needsHead ? `<head>${text}</head>\n` : `${text}\n`,
-    },
+    ...removed,
+    { start: at, end: at, text: `<head>${text}` },
+    { start: body.start, end: body.start, text: "</head>" },
   ];
 }
 
