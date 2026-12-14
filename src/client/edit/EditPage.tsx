@@ -1,5 +1,6 @@
 import { toggleSpeedLines } from "../timeline/ClipSpeed";
 import { isAudioKind } from "../../shared/timeline/schema";
+import { takesSpeed } from "../../shared/timeline/speed";
 import { watchMattes } from "./mattes";
 import { watchPreparation } from "./preparation";
 import {
@@ -978,7 +979,7 @@ export function EditPage({
           .filter(
             (clip) =>
               selection.ids.has(clip.id) &&
-              clip.mediaStart !== null &&
+              takesSpeed(clip) &&
               !isAudioKind(clip.kind),
           )
           .map((clip) => clip.id),
