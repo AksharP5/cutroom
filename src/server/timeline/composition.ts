@@ -381,9 +381,36 @@ function clipKind(element: SourceElement): ClipKind {
 function hasVideoAudio({ tag, attrs }: SourceElement) {
   return (
     tag === "video" &&
-    (attrs.muted === undefined || attrs["data-cutroom-muted"] !== undefined) &&
+    (attrs.muted === undefined ||
+      attrs["data-cutroom-muted"] !== undefined ||
+      attrs[AUDIO_MUTED] !== undefined) &&
     (attrs["data-has-audio"] ?? "true") === "true"
   );
+}
+
+const AUDIO_MUTED = "data-cutroom-audio-muted";
+
+/**
+ * The mute attributes a video wants. Its own mute is a plain `muted`, so a writer that does not
+ * know the marker still keeps the sound off; a mute the mix or a hidden clip needs is marked too.
+ */
+function muteAttributes(
+  clip: Clip,
+  mix: TrackMix,
+  attrs: Readonly<Record<string, string>>,
+) {
+  const authored =
+    attrs.muted !== undefined &&
+    attrs["data-cutroom-muted"] === undefined &&
+    attrs[AUDIO_MUTED] === undefined;
+  const sound = clip.kind === "video" && clip.hasAudio;
+  const own = sound && clip.audioMuted === true;
+  const off = sound && (!clip.enabled || mixSilences(mix, clip));
+  return {
+    muted: authored || off,
+    "data-cutroom-muted": off && !authored && !own,
+    [AUDIO_MUTED]: own,
+  };
 }
 
 /** A title must have both valid settings and words that can be edited as plain text. */
@@ -1583,6 +1610,9 @@ function projectMarkup(
       ...((kind === "video" || isAudioKind(kind)) &&
         element.attrs.loop !== undefined && { loop: true }),
       hasAudio,
+      ...(kind === "video" &&
+        hasAudio &&
+        element.attrs[AUDIO_MUTED] !== undefined && { audioMuted: true }),
       link: element.attrs["data-link"] || null,
       label:
         element.attrs["data-timeline-label"] ??
@@ -2482,18 +2512,10 @@ function clipChanges(
   if (has("data-cutroom-track-hidden") !== trackHidden)
     changes.push(["data-cutroom-track-hidden", trackHidden ? "" : null]);
   // Muting embedded sound must keep the picture visible and preserve the authored mute.
-  const soundOff =
-    after.kind === "video" &&
-    after.hasAudio &&
-    (!after.enabled || mixSilences(mix, after));
-  const authoredMuted = has("muted") && !has("data-cutroom-muted");
-  if (has("muted") !== (authoredMuted || soundOff))
-    changes.push(["muted", authoredMuted || soundOff ? "" : null]);
-  if (has("data-cutroom-muted") !== (soundOff && !authoredMuted))
-    changes.push([
-      "data-cutroom-muted",
-      soundOff && !authoredMuted ? "" : null,
-    ]);
+  for (const [name, wanted] of Object.entries(
+    muteAttributes(after, mix, element.attrs),
+  ))
+    if (has(name) !== wanted) changes.push([name, wanted ? "" : null]);
   return changes;
 }
 
@@ -3482,11 +3504,9 @@ function insertMarkup(
     ...(clip.enabled && mixHides(mix, clip)
       ? [["data-cutroom-track-hidden", ""] as const]
       : []),
-    ...(clip.kind === "video" &&
-    clip.hasAudio &&
-    (!clip.enabled || mixSilences(mix, clip))
-      ? [["muted", ""] as const, ["data-cutroom-muted", ""] as const]
-      : []),
+    ...Object.entries(muteAttributes(clip, mix, {})).flatMap(([name, on]) =>
+      on ? [[name, ""] as const] : [],
+    ),
     ...(clip.mediaStart
       ? [
           [
@@ -4477,19 +4497,12 @@ export function patchComposition(
           element.attrs["data-cutroom-track-hidden"] !== undefined;
         const hidden = !clip.enabled || mixHides(mix, clip);
         const trackHidden = clip.enabled && mixHides(mix, clip);
-        const soundOff =
-          clip.kind === "video" &&
-          clip.hasAudio &&
-          (!clip.enabled || mixSilences(mix, clip));
-        const hasMuted = element.attrs.muted !== undefined;
-        const hasCutroomMuted =
-          element.attrs["data-cutroom-muted"] !== undefined;
-        const authoredMuted = hasMuted && !hasCutroomMuted;
         if (
           hasHidden === hidden &&
           hasTrackHidden === trackHidden &&
-          hasMuted === (authoredMuted || soundOff) &&
-          hasCutroomMuted === (soundOff && !authoredMuted)
+          Object.entries(muteAttributes(clip, mix, element.attrs)).every(
+            ([name, wanted]) => (element.attrs[name] !== undefined) === wanted,
+          )
         ) {
           if (!persistTrackMix) continue;
           const audioGroup = element.attrs["data-audio-group"];

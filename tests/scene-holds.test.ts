@@ -819,3 +819,59 @@ test("an angle left alone by trimming its partner shows full frame in the file a
   expect(cam(back.timeline).scene).toBe("side");
   expect(cam(back.timeline).sceneSteps).toBeUndefined();
 });
+
+test("a layout that shows an angle hidden with its own sound mutes that sound and keeps its settings", () => {
+  const html =
+    page(`<video id="scr" muted data-cutroom-muted data-hidden data-cutroom-scene="camera" data-volume="0.5" data-fx-chain='{"version":1,"nodes":[{"type":"highpass","id":"n1","params":{"frequency":80,"q":0.707,"poles":"2"}}]}' src="screen.mp4" data-link="take" data-start="0" data-duration="6" data-track-index="0" ${fitted}></video>
+<video id="cam" data-cutroom-scene="camera" src="camera.mp4" data-link="take" data-start="0" data-duration="6" data-track-index="1" ${fitted}></video>`);
+  const base = save(
+    html,
+    parseComposition(html, emptyTimelineSettings(), { mediaLengths }).timeline,
+    [
+      ...(["camera", "screen"] as const).map((role) => ({
+        type: "setSource" as const,
+        src: `${role}.mp4`,
+        role,
+        take: { id: "demo", offset: 0 },
+      })),
+    ],
+  );
+  const screen = (t: Timeline) => t.clips.find((c) => c.id === "scr")!;
+  expect(screen(base.timeline)).toMatchObject({
+    enabled: false,
+    hasAudio: true,
+  });
+  expect(screen(base.timeline).audioMuted).toBeUndefined();
+  const switched = save(base.html, base.timeline, [
+    { type: "setScene", from: 120, to: 180, scene: "screen" },
+  ]);
+  expect(screen(switched.timeline)).toMatchObject({
+    enabled: true,
+    hasAudio: true,
+    audioMuted: true,
+    volume: 0.5,
+  });
+  expect(screen(switched.timeline).fx).toEqual(screen(base.timeline).fx);
+  const element = switched.html.match(/<video id="scr"[^>]*>/)![0];
+  expect(element).not.toContain("data-hidden");
+  expect(element).not.toContain("data-cutroom-muted");
+  expect(element).toMatch(/\smuted[\s=]/);
+  const stored = screen(storedTimeline(switched.timeline, frameSize));
+  expect(
+    [0, 150].map(
+      (f) => stored.keyframes?.crop?.findLast((k) => k.frame <= f)?.value.top,
+    ),
+  ).toEqual([1080, 0]);
+  const toggled = save(switched.html, switched.timeline, [
+    { type: "setTrack", index: 0, muted: true },
+    { type: "setTrack", index: 0, muted: false },
+  ]);
+  expect(screen(toggled.timeline).audioMuted).toBe(true);
+  const unmuted = save(switched.html, switched.timeline, [
+    { type: "setClip", clipId: "scr", audioMuted: false },
+  ]);
+  expect(screen(unmuted.timeline).audioMuted).toBeUndefined();
+  expect(unmuted.html.match(/<video id="scr"[^>]*>/)![0]).not.toMatch(
+    /\smuted[\s=]/,
+  );
+});

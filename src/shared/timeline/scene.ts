@@ -605,6 +605,16 @@ export function placeScenes(
   if (!hasScene) return timeline;
   const partners = scenePartners(timeline);
   const placements = new Map<string, Placement>();
+  let runs: ReturnType<typeof sceneRuns> | undefined;
+  // A layout that shows an angle hidden with its own sound keeps that sound off by muting it.
+  const shown = (clip: Clip): Clip =>
+    clip.hasAudio &&
+    !clip.enabled &&
+    (runs ??= sceneRuns(timeline, frame, sizes))(clip).some(
+      ({ placement }) => placement.enabled,
+    )
+      ? { ...clip, enabled: true, audioMuted: true }
+      : clip;
   let nextClips: Clip[] | undefined;
   const replace = (i: number, clip: Clip) => {
     if (!nextClips) nextClips = clips.slice();
@@ -619,7 +629,7 @@ export function placeScenes(
         ? kept[0]!.value
         : undefined;
     if (clip.sceneSteps && !only) {
-      const free = released(clip, frame);
+      const free = released(shown(clip), frame);
       if (free !== clip) replace(i, free);
       continue;
     }
@@ -660,7 +670,13 @@ export function placeScenes(
       placements.set(cacheKey, placed);
     }
     if (!only && samePlacement(clip, placed)) continue;
-    replace(i, { ...scalar, ...placed });
+    replace(i, {
+      ...scalar,
+      ...placed,
+      ...(clip.hasAudio &&
+        !clip.enabled &&
+        placed.enabled && { audioMuted: true as const }),
+    });
   }
   return nextClips ? { ...timeline, clips: nextClips } : timeline;
 }

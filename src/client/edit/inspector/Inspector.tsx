@@ -43,7 +43,7 @@ import { FxRack } from "./FxRack";
 import { AudioGroupRouting } from "./AudioGroupRouting";
 import { TextField } from "./TextField";
 import { LayerTextFields } from "./LayerTextFields";
-import { TitleSection } from "./TitleSection";
+import { Row, TitleSection } from "./TitleSection";
 import { isTitle } from "../../../shared/timeline/title";
 import { clipName } from "../../../shared/timeline/labels";
 import { StyleSection } from "./StyleSection";
@@ -1043,6 +1043,27 @@ export function Inspector({
                     ]);
                   }}
                 />
+                {audio.kind === "video" && (
+                  <Row label="Mute">
+                    <input
+                      type="checkbox"
+                      aria-label="Mute clip audio"
+                      checked={audio.audioMuted === true}
+                      disabled={locked}
+                      onChange={(event) => {
+                        const audioMuted = event.target.checked;
+                        void editTimeline(
+                          projectId,
+                          audioMuted ? "Mute clip audio" : "Unmute clip audio",
+                          () => [
+                            { type: "setClip", clipId: audio.id, audioMuted },
+                          ],
+                        );
+                      }}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    />
+                  </Row>
+                )}
                 <FieldRow
                   label="Fade"
                   disabled={locked}

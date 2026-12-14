@@ -179,7 +179,7 @@ function soundCopies(
 ) {
   const files = new Map<string, NonNullable<MediaFacts["audio"]>>();
   for (const clip of clips) {
-    if (!clip.hasAudio || !clip.enabled) continue;
+    if (!clip.hasAudio || !clip.enabled || clip.audioMuted) continue;
     const entry = media.get(clip.id);
     if (entry?.kind !== "file") continue;
     const { audio, path } = entry.facts;

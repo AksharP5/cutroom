@@ -41,7 +41,11 @@ export function sceneExport(
     const sounding = new Map(
       timeline.clips
         .filter(
-          (clip) => clip.enabled && clip.hasAudio && angleOf(timeline, clip),
+          (clip) =>
+            clip.enabled &&
+            clip.hasAudio &&
+            !clip.audioMuted &&
+            angleOf(timeline, clip),
         )
         .map((clip) => [clip.id, clip]),
     );

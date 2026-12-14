@@ -2582,6 +2582,16 @@ function run(
           "unsupported",
           `${clipName(target)} has no sound to automate.`,
         );
+      if (
+        command.audioMuted !== undefined &&
+        (target.kind !== "video" || !target.hasAudio)
+      )
+        throw new TimelineError(
+          "unsupported",
+          target.kind === "video"
+            ? `${clipName(target)} has no sound to mute.`
+            : "Mute clip audio applies to a video's own sound. Mute an audio clip's track or set its gain instead.",
+        );
       for (const [fade, transition] of [
         [command.fadeIn, target.transitionIn],
         [command.fadeOut, target.transitionOut],
@@ -2665,6 +2675,8 @@ function run(
             }),
             region,
           };
+          if (command.audioMuted) edited.audioMuted = true;
+          if (command.audioMuted === false) delete edited.audioMuted;
           return command.keyframes === undefined
             ? edited
             : replaceKeyframes(edited, command.keyframes);

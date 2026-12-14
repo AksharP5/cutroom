@@ -567,6 +567,8 @@ export const ClipSchema = z.object({
   versionSilent: z.literal(true).optional(),
   /** False while `data-hidden` keeps the clip out of preview and render. */
   enabled: z.boolean(),
+  /** Set while a video's own sound is muted and its picture still shows. */
+  audioMuted: z.literal(true).optional(),
   /** Set while `data-start` names another clip and still resolves to `start`. */
   startRef: z.object({ clipId, offset: z.number().int() }).nullable(),
   /** Source restrictions are projected by the parser, never persisted in clip attributes. */
@@ -1314,6 +1316,12 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .boolean()
         .optional()
         .describe("False hides the clip from preview and render"),
+      audioMuted: z
+        .boolean()
+        .optional()
+        .describe(
+          "True mutes a video's own sound and keeps its picture, gain, fades, effects and automation; false plays it again",
+        ),
       region: RegionEditSchema.nullable()
         .optional()
         .describe(
