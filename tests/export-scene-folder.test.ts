@@ -58,7 +58,7 @@ test("export plays a scene named from its mounting scene's folder, as the timeli
   }
 }, 30_000);
 
-test("export refuses a scene whose file name has a %, rather than play another scene the decoded name matches", async () => {
+test("export plays the literal %20 file a sibling reference names, not the file with a space", async () => {
   const dir = await mkdtemp(join(tmpdir(), "cutroom-scene-folder-"));
   const project = join(dir, "project");
   const scene = (mark: string) =>
@@ -76,9 +76,9 @@ test("export refuses a scene whose file name has a %, rather than play another s
     await writeFile(join(project, "scenes", "a%20b.html"), scene("percent"));
     await writeFile(join(project, "scenes", "a b.html"), scene("space"));
 
-    expect(await compile(dir)).toEqual({
-      error: expect.stringContaining("a%2520b.html: the file does not exist"),
-    });
+    const { html } = await compile(dir);
+    expect(html).toContain('id="percent"');
+    expect(html).not.toContain('id="space"');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

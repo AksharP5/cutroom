@@ -9,7 +9,7 @@ import type {
   RenderProgress,
 } from "@hyperframes/engine/render-host";
 import { projectPath } from "../projects/path.ts";
-import { rootSceneSources } from "../projects/sceneSources.ts";
+import { rebasePreviewSceneSources } from "../projects/sceneSources.ts";
 import { HttpError } from "../../shared/errors.ts";
 import { transitionSourceTimes } from "../timeline/transitionSource.ts";
 import {
@@ -351,7 +351,12 @@ export function registerRenderIsolation(
         useFreezeExportSources(project.sources?.[path] ?? read()),
       );
       return project.dir
-        ? rootSceneSources(html, project.dir, relative(project.dir, path))
+        ? rebasePreviewSceneSources(
+            html,
+            project.dir,
+            relative(project.dir, path),
+            { siblingsOnly: true },
+          )
         : html;
     },
     transformCompiledHtml: async (html, projectDir, entryFile, variables) => {

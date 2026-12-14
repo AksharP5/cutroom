@@ -82,36 +82,15 @@ export function sceneSources(projectDir: string) {
   };
 }
 
-/** Studio's standalone preview loads its children from the project URL in the browser. */
+/**
+ * Studio's standalone preview loads its children from the project URL in the browser. Export
+ * reads every path from the project root, so it names only scenes found in the owner's folder.
+ */
 export function rebasePreviewSceneSources(
   html: string,
   projectDir: string,
   owner: string,
-) {
-  return rebaseSceneSources(html, projectDir, owner, encodeUrlPath);
-}
-
-/**
- * Export reads scene paths from the project root, so a scene found in its mounting scene's
- * folder is named from there. The renderer decodes %xx in these paths, so a file whose name has
- * a % is left as written and fails as missing instead of playing another file.
- */
-export function rootSceneSources(
-  html: string,
-  projectDir: string,
-  owner: string,
-) {
-  return rebaseSceneSources(html, projectDir, owner, (path, renderable) =>
-    renderable || path.includes("%") ? undefined : path,
-  );
-}
-
-/** Each scene path as `rename` writes the file preview resolves, from the project root. */
-function rebaseSceneSources(
-  html: string,
-  projectDir: string,
-  owner: string,
-  rename: (path: string, renderable: boolean) => string | undefined,
+  { siblingsOnly = false } = {},
 ) {
   if (!html.includes("data-composition-src")) return html;
   const parts: string[] = [];
@@ -121,20 +100,17 @@ function rebaseSceneSources(
     if (attr?.kind !== "value") continue;
     const src = decodeAuthoredAttribute(attr.value);
     const selected = resolvePreviewCompositionSrc(projectDir, owner, src);
-    if (!selected || !existsSync(selected.file)) continue;
-    const path = rename(
+    if (
+      !selected ||
+      (siblingsOnly && selected.renderable) ||
+      !existsSync(selected.file)
+    )
+      continue;
+    const path = encodeUrlPath(
       relative(projectDir, selected.file).split(sep).join("/"),
-      selected.renderable,
     );
-    if (path === undefined || path === src) continue;
-    const quote = attr.quote || '"';
-    const escaped = path
-      .replaceAll("&", "&amp;")
-      .replaceAll(quote, quote === '"' ? "&quot;" : "&#39;");
-    parts.push(
-      html.slice(end, attr.valueStart),
-      attr.quote ? escaped : `${quote}${escaped}${quote}`,
-    );
+    if (path === src) continue;
+    parts.push(html.slice(end, attr.valueStart), path);
     end = attr.valueEnd;
   }
   return end ? parts.join("") + html.slice(end) : html;
