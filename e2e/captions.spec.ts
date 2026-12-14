@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, FrameLocator, Page } from "@playwright/test";
@@ -438,6 +438,421 @@ test("a delayed caption face keeps the line visible and cannot undo a later font
   await expect(line).toHaveText("Cut these words");
 });
 
+test("the captions lane shows where each line plays and follows cuts, a trim and a nudge of the captions clip, and undo", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Caption lane");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  const { clipId } = CaptionsViewSchema.parse(await generated.json());
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const host = page.locator(`.tl-clip[data-clip="${clipId}"]`);
+  await expect(host).toBeVisible();
+
+  /** Whether a caption line is drawn at `seconds` of the timeline, along the bottom of the lane. */
+  const lineAt = async (seconds: number) => {
+    const { timeline } = TimelineViewSchema.parse(
+      await (await request.get(`${path}/timeline`)).json(),
+    );
+    const clip = timeline.clips.find(({ id }) => id === clipId)!;
+    const start = clip.start / FPS;
+    const end = (clip.start + clip.duration) / FPS;
+    if (seconds < start || seconds >= end) return false;
+    return host.evaluate(
+      (clip, { at }) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(".tl-bodies");
+        if (!canvas) throw new Error("The timeline is not drawn.");
+        const box = canvas.getBoundingClientRect();
+        const lane = clip.getBoundingClientRect();
+        const scale = canvas.width / box.width;
+        const alpha = canvas
+          .getContext("2d")!
+          .getImageData(
+            Math.round((lane.left + at * lane.width - box.left) * scale),
+            Math.round((lane.bottom - 2 - box.top) * scale),
+            1,
+            1,
+          ).data[3];
+        return alpha === 255;
+      },
+      { at: (seconds - start) / (end - start) },
+    );
+  };
+  const lines = (times: number[]) =>
+    Promise.all(times.map((seconds) => lineAt(seconds)));
+  // The cues play 0.5-2, 2.5-4 and 4.5-6 s, apart by half a second each.
+  const probes = [1.25, 2.25, 3.25, 4.25, 5.25];
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, true, false, true]);
+
+  // Cutting the second cue's words ripples the rest 1.5 s earlier, and its line goes with them.
+  await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
+  await page
+    .locator(".transcript-words button", { hasText: /^words/ })
+    .click({ modifiers: ["Shift"] });
+  await page
+    .locator(".script-selection-bar")
+    .getByRole("button", { name: "Cut", exact: true })
+    .click();
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, true, true, false]);
+
+  const viewer = page.getByRole("region", { name: "Viewer", exact: true });
+  await viewer.click();
+  await page.keyboard.press("Control+z");
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, true, false, true]);
+
+  // Cutting the opening words moves the captions clip's start, and every line stays on its words.
+  await page.locator(".transcript-words button", { hasText: /^Make/ }).click();
+  await page
+    .locator(".transcript-words button", { hasText: /^this/ })
+    .click({ modifiers: ["Shift"] });
+  await page
+    .locator(".script-selection-bar")
+    .getByRole("button", { name: "Cut", exact: true })
+    .click();
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, true, true, true, false]);
+  await viewer.click();
+  await page.keyboard.press("Control+z");
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, true, false, true]);
+
+  // Lines past a trimmed end come back when the trim is undone, even after a reload.
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const trimmed = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [{ type: "trim", clipId, edge: "end", to: 3 * FPS }],
+    },
+  });
+  expect(trimmed.ok(), await trimmed.text()).toBe(true);
+  await page.reload();
+  await expect(host).toBeVisible();
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, false, false, false]);
+  await viewer.click();
+  await page.keyboard.press("Control+z");
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, true, false, true]);
+
+  // Nudging the captions clip half a second carries its lines with it, with no captions read.
+  await page.route(
+    (url) => url.pathname === `${path}/captions/files`,
+    () => {},
+  );
+  const startOf = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${path}/timeline`)).json(),
+    ).timeline.clips.find(({ id }) => id === clipId)!.start;
+  const before = await startOf();
+  await host.click();
+  for (let step = 0; step < 3; step++) await page.keyboard.press("Shift+.");
+  await expect.poll(startOf).toBe(before + FPS / 2);
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, true, true, true, true]);
+});
+
+/** The captions clips of `path`'s project, by start, and whether the lane draws a line at given seconds on whichever plays there. */
+function captionPieces(page: Page, request: APIRequestContext, path: string) {
+  const pieces = async (composition = "index.html") =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(
+          `${path}/timeline?composition=${encodeURIComponent(composition)}`,
+        )
+      ).json(),
+    )
+      .timeline.clips.filter((clip) => clip.captions)
+      .sort((a, b) => a.start - b.start);
+  /** Whether a caption line is drawn at each of `times`, in seconds, on whichever piece plays there. */
+  const lines = async (times: number[], composition?: string) => {
+    const clips = await pieces(composition);
+    return Promise.all(
+      times.map(async (seconds) => {
+        const clip = clips.find(
+          ({ start, duration }) =>
+            seconds >= start / FPS && seconds < (start + duration) / FPS,
+        );
+        if (!clip) return false;
+        return page.locator(`.tl-clip[data-clip="${clip.id}"]`).evaluate(
+          (element, at) => {
+            const canvas =
+              document.querySelector<HTMLCanvasElement>(".tl-bodies");
+            if (!canvas) throw new Error("The timeline is not drawn.");
+            const box = canvas.getBoundingClientRect();
+            const lane = element.getBoundingClientRect();
+            const scale = canvas.width / box.width;
+            return (
+              canvas
+                .getContext("2d")!
+                .getImageData(
+                  Math.round((lane.left + at * lane.width - box.left) * scale),
+                  Math.round((lane.bottom - 2 - box.top) * scale),
+                  1,
+                  1,
+                ).data[3] === 255
+            );
+          },
+          (seconds - clip.start / FPS) / (clip.duration / FPS),
+        );
+      }),
+    );
+  };
+  return { pieces, lines };
+}
+
+test("a split captions clip shows its lines on both pieces, through a nudge, a trim, a reload and undo", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Split caption lane");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  const { clipId } = CaptionsViewSchema.parse(await generated.json());
+  await page.goto(`/#project/${project.id}`);
+  const first = page.locator(`.tl-clip[data-clip="${clipId}"]`);
+  await expect(first).toBeVisible();
+
+  const { pieces, lines } = captionPieces(page, request, path);
+  // The cues play 0.5-2, 2.5-4 and 4.5-6 s; the cut at 3 s crosses the second.
+  const probes = [1.25, 2.75, 3.25, 4.25, 5.25];
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, true, true, false, true]);
+
+  await first.click();
+  await seek(page, 3 * FPS);
+  await page.keyboard.press("e");
+  await expect.poll(async () => (await pieces()).length).toBe(2);
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, true, true, false, true]);
+
+  // The second piece moves half a second on its own, with no read of the captions.
+  await page.route(
+    (url) => url.pathname === `${path}/captions/files`,
+    () => {},
+  );
+  const [, second] = await pieces();
+  await page.locator(`.tl-clip[data-clip="${second!.id}"]`).click();
+  for (let step = 0; step < 3; step++) await page.keyboard.press("Shift+.");
+  await expect
+    .poll(async () => (await pieces())[1]!.start)
+    .toBe(second!.start + FPS / 2);
+  await expect
+    .poll(() => lines([2.75, 3.25, 3.75, 4.75, 5.25]))
+    .toEqual([true, false, true, false, true]);
+  await page.unrouteAll();
+
+  // A trim of its end, after a reload, ends its lines there.
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const trimmed = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { type: "trim", clipId: second!.id, edge: "end", to: 5 * FPS },
+      ],
+    },
+  });
+  expect(trimmed.ok(), await trimmed.text()).toBe(true);
+  await page.reload();
+  await expect(first).toBeVisible();
+  await expect
+    .poll(() => lines([2.75, 3.75, 4.25, 4.75, 5.25]))
+    .toEqual([true, true, true, false, false]);
+
+  // Undo takes back the trim, the nudges and the cut.
+  await page.getByRole("region", { name: "Viewer", exact: true }).click();
+  for (let step = 0; step < 5; step++) await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await pieces()).length).toBe(1);
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, true, true, false, true]);
+});
+
+test("each piece of a split captions clip shows its lines in a duplicate of the timeline, where each plays its own file", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Duplicated caption lane");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  const { clipId } = CaptionsViewSchema.parse(await generated.json());
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const split = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [{ type: "split", at: 3 * FPS, clipIds: [clipId] }],
+    },
+  });
+  expect(split.ok(), await split.text()).toBe(true);
+  const duplicated = await request.post(`${path}/timelines/duplicate`, {
+    data: { name: "Copy" },
+  });
+  expect(duplicated.ok(), await duplicated.text()).toBe(true);
+  const { pieces, lines } = captionPieces(page, request, path);
+  const copied = await pieces("Copy.html");
+  expect(new Set(copied.map((clip) => clip.src)).size).toBe(2);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByText("Media", { exact: true }).first().click();
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  await media.locator('[data-path="Copy.html"]').dblclick();
+  const opened = page.getByRole("navigation", { name: "Composition" });
+  await expect(opened).toHaveText("Copy");
+  // The cues play 0.5-2, 2.5-4 and 4.5-6 s; the cut at 3 s crosses the second.
+  const probes = [1.25, 2.75, 3.25, 4.25, 5.25];
+  await expect
+    .poll(() => lines(probes, "Copy.html"))
+    .toEqual([true, true, true, false, true]);
+  await page.reload();
+  await expect(opened).toHaveText("Copy");
+  await expect
+    .poll(() => lines(probes, "Copy.html"))
+    .toEqual([true, true, true, false, true]);
+});
+
+test("the captions lane inside a scene follows a script cut there", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Scene captions lane");
+  const path = `/api/cutroom/projects/${project.id}`;
+  await mkdir(join(project.path, "compositions"));
+  await writeFile(
+    join(project.path, "compositions", "scene.html"),
+    `<div id="scene-root" data-composition-id="scene" data-width="1920" data-height="1080" data-fps="30" data-duration="8" style="position:absolute;inset:0">
+    <video id="talk" class="clip" src="../talk.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="0" data-duration="8" data-track-index="1" data-has-audio="true"></video>
+</div>
+`,
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      /<video id="talk"[^\n]*<\/video>/,
+      '<div id="scene" class="clip" data-composition-id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="8" data-track-index="1" data-width="1920" data-height="1080"></div>',
+    ),
+  );
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: {
+      mediaPath: "talk.mp4",
+      sourceFile: "compositions/scene.html",
+      format: "srt",
+      text: SRT,
+    },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  // The scene's captions file sits beside it, so its clip names it relative to the scene.
+  const { clipId, file } = CaptionsViewSchema.parse(await generated.json());
+  expect(file).toBe("compositions/compositions/captions.html");
+  await page.goto(`/#project/${project.id}`);
+  await page.locator('.tl-clip[data-clip="scene"]').dblclick();
+  const host = page.locator(`.tl-clip[data-clip="${clipId}"]`);
+  await expect(host).toBeVisible();
+
+  /** Whether a caption line is drawn at each of `times`, in seconds of the scene. */
+  const lines = async (times: number[]) => {
+    const { timeline } = TimelineViewSchema.parse(
+      await (
+        await request.get(
+          `${path}/timeline?composition=compositions%2Fscene.html`,
+        )
+      ).json(),
+    );
+    const clip = timeline.clips.find(({ id }) => id === clipId)!;
+    const start = clip.start / FPS;
+    const end = (clip.start + clip.duration) / FPS;
+    return host.evaluate(
+      (clip, at) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(".tl-bodies");
+        if (!canvas) throw new Error("The timeline is not drawn.");
+        const box = canvas.getBoundingClientRect();
+        const lane = clip.getBoundingClientRect();
+        const scale = canvas.width / box.width;
+        const context = canvas.getContext("2d")!;
+        return at.map(
+          (share) =>
+            share >= 0 &&
+            share < 1 &&
+            context.getImageData(
+              Math.round((lane.left + share * lane.width - box.left) * scale),
+              Math.round((lane.bottom - 2 - box.top) * scale),
+              1,
+              1,
+            ).data[3] === 255,
+        );
+      },
+      times.map((seconds) => (seconds - start) / (end - start)),
+    );
+  };
+  const probes = [1.25, 2.25, 3.25, 4.25, 5.25];
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, true, false, true]);
+
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
+  await page
+    .locator(".transcript-words button", { hasText: /^words/ })
+    .click({ modifiers: ["Shift"] });
+  await page
+    .locator(".script-selection-bar")
+    .getByRole("button", { name: "Cut", exact: true })
+    .click();
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, false, true, true, false]);
+});
+
 test("correcting a word redraws only its line while the scene waits on fonts", async ({
   page,
   request,
@@ -832,6 +1247,171 @@ test("the razor leaves generated captions whole until a person targets them", as
     talk: [0, 60, 150],
     captions: [15, 90, 150],
   });
+});
+
+test("opening generated captions goes to their footage's caption settings in Script, and an authored captions scene still opens", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Open captions");
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=0x7f5f3a:s=1920x1080:r=30:d=8",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=330:duration=8",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-shortest",
+    join(project.path, "screen.mp4"),
+  ]);
+  await mkdir(join(project.path, "compositions"));
+  await writeFile(
+    join(project.path, "compositions", "subtitles.html"),
+    `<template><div id="subtitles-root" data-composition-id="subtitles" data-width="1920" data-height="1080" data-duration="8"><div id="line" class="clip" data-start="0" data-duration="8" data-track-index="0">Typed by hand</div></div></template>`,
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      "</main>",
+      `<video id="screen" class="clip" src="screen.mp4" style="position:absolute;right:0;top:0;width:30%;height:30%" data-start="0" data-duration="8" data-track-index="2" data-has-audio="true"></video>
+<div id="subtitles" class="clip" data-composition-id="subtitles" data-composition-src="compositions/subtitles.html" data-start="0" data-duration="8" data-track-index="3" data-width="1920" data-height="1080" data-track-kind="captions"></div>
+</main>`,
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const footage = page.getByLabel("Footage", { exact: true });
+  for (const file of ["talk.mp4", "screen.mp4"]) {
+    await footage.click();
+    await page.getByRole("option", { name: file, exact: true }).click();
+    await expect(footage).toHaveText(file);
+    await page.locator('.script-panel input[type="file"]').setInputFiles({
+      name: "talk.srt",
+      mimeType: "text/plain",
+      buffer: Buffer.from(SRT),
+    });
+    await page.getByRole("button", { name: "Add captions" }).click();
+    await expect(
+      page.getByRole("combobox", { name: "Caption style" }),
+    ).toBeVisible();
+  }
+  const { captions } = z
+    .object({ captions: z.array(CaptionsViewSchema) })
+    .parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/captions`)
+      ).json(),
+    );
+  const transcripts = Object.fromEntries(
+    z
+      .object({
+        transcripts: z.array(
+          z.object({ id: z.string(), mediaPath: z.string() }),
+        ),
+      })
+      .parse(
+        await (
+          await request.get(`/api/cutroom/projects/${project.id}/transcripts`)
+        ).json(),
+      )
+      .transcripts.map(({ id, mediaPath }) => [mediaPath, id]),
+  );
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const host = (mediaPath: string) =>
+    timeline.locator(
+      `[data-clip="${captions.find((item) => item.transcriptId === transcripts[mediaPath])!.clipId}"]`,
+    );
+  const path = page.getByRole("navigation", { name: "Composition" });
+  const agent = page.getByRole("button", { name: "Agent", exact: true });
+
+  await agent.click();
+  await host("talk.mp4").dblclick();
+  await expect(footage).toBeVisible();
+  await expect(footage).toHaveText("talk.mp4");
+  await expect(path).toHaveCount(0);
+
+  await agent.click();
+  await host("screen.mp4").click();
+  await page.getByRole("button", { name: "Edit captions" }).click();
+  await expect(footage).toHaveText("screen.mp4");
+  await expect(path).toHaveCount(0);
+
+  // A razor's second piece plays the same generated file, under a new id.
+  await agent.click();
+  await host("talk.mp4").click();
+  await seek(page, 90);
+  await page.keyboard.press("e");
+  const pieces = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    )
+      .timeline.clips.filter(
+        (clip) => clip.captions && clip.src === "compositions/captions.html",
+      )
+      .sort((a, b) => a.start - b.start)
+      .map((clip) => clip.id);
+  await expect.poll(async () => (await pieces()).length).toBe(2);
+  const [, second] = await pieces();
+  await timeline.locator(`[data-clip="${second}"]`).dblclick();
+  await expect(footage).toBeVisible();
+  await expect(footage).toHaveText("talk.mp4");
+  await expect(path).toHaveCount(0);
+
+  // A duplicate gives each piece its own generated file; Enter opens the copy's script too.
+  const { composition: copy } = z
+    .object({ composition: z.string() })
+    .parse(
+      await (
+        await request.post(
+          `/api/cutroom/projects/${project.id}/timelines/duplicate`,
+          { data: {} },
+        )
+      ).json(),
+    );
+  await page.getByRole("button", { name: "Compositions", exact: true }).click();
+  await page.getByText(copy.replace(/\.html$/, ""), { exact: true }).dblclick();
+  await expect(path).toContainText("Open captions copy");
+  await agent.click();
+  await timeline.locator(`[data-clip="${second}"]`).click();
+  await expect(
+    page.getByRole("button", { name: "Edit captions" }),
+  ).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(footage).toBeVisible();
+  await expect(footage).toHaveText("talk.mp4 (Open captions copy)");
+
+  // An answer that arrives after a later open does not take Script back.
+  let held = false;
+  await page.route("**/captions/files?**", async (route) => {
+    if (!held) {
+      held = true;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    await route.continue();
+  });
+  await agent.click();
+  await timeline.locator(`[data-clip="${second}"]`).dblclick();
+  await host("screen.mp4").dblclick();
+  await expect(footage).toHaveText("screen.mp4 (Open captions copy)");
+  await page.waitForTimeout(2000);
+  await expect(footage).toHaveText("screen.mp4 (Open captions copy)");
+
+  await timeline.locator('[data-clip="subtitles"]').dblclick();
+  await expect(path).toContainText("subtitles");
+  await expect(timeline.locator('[data-clip="line"]')).toBeVisible();
 });
 
 test("an agent's captions render the same in the export as in the preview, and export as SRT", async ({

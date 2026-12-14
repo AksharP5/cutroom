@@ -83,11 +83,18 @@ export function lintEdit(
   }
 
   const shown = shownScenes(timeline);
+  const spans = clips.flatMap((clip) =>
+    enabledTracks.has(clip.track)
+      ? shown(clip).map((angle) => ({ ...angle, clip }))
+      : [],
+  );
   const frame = compositionSize(root);
-  const cropped = new Map<string, { first: Clip; count: number }>();
-  for (const clip of clips) {
-    const angle = shown(clip);
-    if (angle?.role !== "camera" || !angle.head || !angle.size) continue;
+  const cropped = new Map<
+    string,
+    { first: (typeof spans)[number]; count: number }
+  >();
+  for (const angle of spans) {
+    if (angle.role !== "camera" || !angle.head || !angle.size) continue;
     const { crop, enabled } = scenePlacement(
       angle.scene,
       "camera",
@@ -95,7 +102,7 @@ export function lintEdit(
       angle.size,
       frame,
     );
-    if (!enabled || !enabledTracks.has(clip.track)) continue;
+    if (!enabled) continue;
     const fit = Math.min(
       frame.width / angle.size.width,
       frame.height / angle.size.height,
@@ -126,16 +133,15 @@ export function lintEdit(
       continue;
     const key = `${angle.src}\0${angle.scene}`;
     const known = cropped.get(key);
-    if (!known || clip.start < known.first.start)
-      cropped.set(key, { first: clip, count: (known?.count ?? 0) + 1 });
+    if (!known || angle.from < known.first.from)
+      cropped.set(key, { first: angle, count: (known?.count ?? 0) + 1 });
     else known.count++;
   }
   for (const { first, count } of cropped.values()) {
-    const angle = shown(first)!;
     warn(
       "scene_head_cropped",
-      first,
-      `${SCENE_NAMES[angle.scene]} crops the head in ${angle.src} on ${count} piece${count === 1 ? "" : "s"}, first at ${at(first.start)}.`,
+      first.clip,
+      `${SCENE_NAMES[first.scene]} crops the head in ${first.src} on ${count} piece${count === 1 ? "" : "s"}, first at ${at(first.from)}.`,
       "Check the source's head box or use a scene with a wider camera box.",
     );
   }
@@ -148,39 +154,38 @@ export function lintEdit(
       elements.get(clip.id)?.attrs["data-track-kind"] !== CAPTIONS_TRACK_KIND,
   );
   const leadIn = (LEAD_IN_SECONDS * fps.num) / fps.den;
-  for (const [track, pieces] of byTrack) {
-    if (!enabledTracks.has(track)) continue;
-    const halves = pieces.filter((clip) => {
-      const angle = shown(clip);
-      return angle?.role === "camera" && angle.scene === "half";
-    });
-    for (const [index, first] of halves.entries()) {
-      if (index > 0 && end(halves[index - 1]!) === first.start) continue;
-      let last = first;
-      for (const next of halves.slice(index + 1)) {
-        if (next.start !== end(last)) break;
-        last = next;
-      }
-      const entry = Math.min(
-        ...graphics
-          .filter(
-            (graphic) =>
-              graphic.track > track &&
-              graphic.start < end(last) &&
-              end(graphic) > first.start,
-          )
-          .map((graphic) => Math.max(graphic.start, first.start)),
-      );
-      if (entry - first.start <= leadIn) continue;
-      warn(
-        "scene_empty_lead_in",
-        first,
-        Number.isFinite(entry)
-          ? `Camera half at ${at(first.start)} waits ${(((entry - first.start) * fps.den) / fps.num).toFixed(2)} s for its graphic.`
-          : `Camera half at ${at(first.start)} has no graphic over it.`,
-        `Hold the Camera scene until ${LEAD_IN_SECONDS} s before the graphic enters.`,
-      );
+  const halves = spans
+    .filter((angle) => angle.role === "camera" && angle.scene === "half")
+    .sort((a, b) => a.clip.track - b.clip.track || a.from - b.from);
+  for (const [index, first] of halves.entries()) {
+    const { track } = first.clip;
+    const joins = (before: (typeof halves)[number], after: typeof before) =>
+      before.clip.track === after.clip.track && before.to === after.from;
+    if (index > 0 && joins(halves[index - 1]!, first)) continue;
+    let last = first;
+    for (const next of halves.slice(index + 1)) {
+      if (!joins(last, next)) break;
+      last = next;
     }
+    const entry = Math.min(
+      ...graphics
+        .filter(
+          (graphic) =>
+            graphic.track > track &&
+            graphic.start < last.to &&
+            end(graphic) > first.from,
+        )
+        .map((graphic) => Math.max(graphic.start, first.from)),
+    );
+    if (entry - first.from <= leadIn) continue;
+    warn(
+      "scene_empty_lead_in",
+      first.clip,
+      Number.isFinite(entry)
+        ? `Camera half at ${at(first.from)} waits ${(((entry - first.from) * fps.den) / fps.num).toFixed(2)} s for its graphic.`
+        : `Camera half at ${at(first.from)} has no graphic over it.`,
+      `Hold the Camera scene until ${LEAD_IN_SECONDS} s before the graphic enters.`,
+    );
   }
   return findings;
 }

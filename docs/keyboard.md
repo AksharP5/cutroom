@@ -88,7 +88,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Focus the inspector                          | `Ctrl+9`                                                                                                       | `viewActiveWindowSelectionInspector`                   |
 | Show or hide the mixer                       | `Shift+7`                                                                                                      | `workspacePrimaryWorkspaceAudio`                       |
 | Show or hide code                            | `Ctrl+Alt+C`                                                                                                   | `cutroomToggleCode`                                    |
-| Open the selected composition clip           | `Enter`                                                                                                        | `cutroomOpenComposition`                               |
+| Open the selected composition or captions    | `Enter`                                                                                                        | `cutroomOpenComposition`                               |
 | Show the source or the timeline              | `Alt+Q`                                                                                                        | `viewToggleSourceTimeline`                             |
 | Fullscreen viewer                            | `P`, `Ctrl+F`                                                                                                  | `workspaceViewerModeCinemaViewer`                      |
 | Fit the timeline, or return to the last zoom | `Shift+Z`                                                                                                      | `viewZoomSubZoomToFit`                                 |
@@ -185,7 +185,7 @@ Timeline editing keys such as Q, W, E, X, Shift+X, M and the paste keys act on t
 
 ## Selecting
 
-Ctrl+A selects every clip on unlocked tracks, including tracks with auto-select off and clips that are off. Shift+A and Esc clear the selection. Inside a sub-composition, Esc with nothing selected returns to the composition above, and Enter opens the selected composition clip.
+Ctrl+A selects every clip on unlocked tracks, including tracks with auto-select off and clips that are off. Shift+A and Esc clear the selection. Inside a sub-composition, Esc with nothing selected returns to the composition above, and Enter opens the selected composition clip. On generated captions, Enter opens Script on their footage instead, as double-click does ([Captions](editing.md#captions)).
 
 Shift+V selects the clip Q and W would act on, with its linked partners, and every other clip under the playhead that fits within it, such as a title over the shot. A clip that runs past it, such as a music bed, stays out.
 
@@ -231,7 +231,7 @@ Alt+Shift+T adds a five-second lower-left title at the playhead on the first unl
 
 Ctrl+C copies the selected clips with their linked partners, and Ctrl+X copies and lifts them. Ctrl+V pastes at the playhead, overwriting only the copied spans, with picture and standalone sound on their original tracks. Ctrl+Shift+V inserts instead, opening the whole copied span, gaps included, and rippling the destination tracks and unlocked tracks with sync lock on. Both select what they pasted. The clipboard belongs to the project and lasts while the server runs, and the timeline you paste into must have the same frame rate.
 
-Alt+V pastes the copied clip's transform, keyframes, grade, region, gain, audio effects and constant speed onto the selected clips. A different speed resizes the clips and ripples what follows on unlocked tracks with sync lock on. If either clip has a speed ramp, the speed is skipped and a notice says so.
+Alt+V pastes the copied clip's transform, keyframes, grade, region, gain, audio effects and constant speed onto the selected clips. A different speed resizes the clips and ripples what follows on unlocked tracks with sync lock on. If either clip has a speed ramp, or the destination is linked to a composition, the speed is skipped and a notice says so.
 
 ## Transitions and fades
 

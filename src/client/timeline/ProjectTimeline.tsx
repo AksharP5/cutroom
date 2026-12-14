@@ -32,7 +32,7 @@ import {
 import { transport, useTransport, velocity } from "../edit/transport";
 import { isTyping, keymap, useKeymap } from "../keymap";
 import type { HeldKey } from "../keymap";
-import { leaveComposition, openHost } from "../edit/compositions";
+import { leaveComposition, openClip } from "../edit/compositions";
 import { noteNumbers } from "../review";
 import type { Action } from "../keymap";
 import { showToast, useWorkspace } from "../workspace";
@@ -182,7 +182,7 @@ export function ProjectTimeline({
         revealTimeline();
         // The store's selection, not this render's: a click just before the key has not rendered.
         const {
-          selection: { ids, transition, gap, editPoint },
+          selection: { ids, transition, gap, editPoint, scene },
           linkedSelection: linked,
           trimKeys,
         } = useTimeline.getState();
@@ -191,6 +191,7 @@ export function ProjectTimeline({
           transition,
           gap,
           editPoint,
+          scene,
           linked,
           ...(tool === "trim" && { trim: trimKeys }),
           frame: clock.frame(),
@@ -501,11 +502,13 @@ export function ProjectTimeline({
       const { selection, view } = useTimeline.getState();
       const [id, ...others] = selection.ids;
       const clip = view?.timeline.clips.find((item) => item.id === id);
-      if (!clip || others.length || !openHost(projectId, clip))
+      const select = () =>
         showToast("Select one composition clip to open it.", null, {
           tone: "info",
           transient: true,
         });
+      if (!clip || others.length) return select();
+      void openClip(projectId, clip).then((opened) => opened || select());
     },
     trimToggleSlideMode: () => {
       const trimKeys =
@@ -888,7 +891,7 @@ export function ProjectTimeline({
         }}
         onOpenPin={onOpenNote}
         onOpenMarker={(marker, anchor) => setEditingMarker({ marker, anchor })}
-        onOpenClip={(clip) => openHost(projectId, clip)}
+        onOpenClip={(clip) => void openClip(projectId, clip)}
       />
       {editingMarker &&
         view.timeline.markers.some(

@@ -148,6 +148,88 @@ test("importing a script again in a duplicate replaces the words in every file o
   expect(expected).not.toContain("Keeps");
 });
 
+test("a Script cut in a duplicate retimes every file of its split captions, as in the original", async () => {
+  const transcript = TranscriptSchema.parse(
+    await json("/transcripts/import", "POST", {
+      mediaPath: "talk.mp4",
+      words,
+    }),
+  );
+  const { clipId } = CaptionsViewSchema.parse(
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    }),
+  );
+  const { revision } = TimelineViewSchema.parse(await json("/timeline"));
+  await json("/commands", "POST", {
+    expectedRevision: revision,
+    commands: [{ type: "split", at: 180, clipIds: [clipId] }],
+  });
+  const copy = await duplicate({ composition: "index.html" });
+  const copied = (await document()).transcripts.find(
+    (item) => item.sourceFile === copy.composition,
+  )!;
+  const captionsOf = async (composition: string) =>
+    Promise.all(
+      [
+        ...(await text(composition)).matchAll(
+          /data-composition-src="([^"]+)"/g,
+        ),
+      ].map(([, file]) => text(file!)),
+    );
+  const pieces = async (composition: string) =>
+    [
+      ...(await text(composition)).matchAll(
+        /<[^>]*data-track-kind="captions"[^>]*>/g,
+      ),
+    ].map(([host]) =>
+      ["data-start", "data-duration", "data-playback-start"].map(
+        (name) => host.match(new RegExp(`${name}="([^"]*)"`))?.[1] ?? null,
+      ),
+    );
+  // A word corrected by hand in the file of the second piece stays corrected, as in the original.
+  const files = async (composition: string) =>
+    [
+      ...(await text(composition)).matchAll(/data-composition-src="([^"]+)"/g),
+    ].map(([, file]) => file!);
+  for (const file of [
+    (await files("index.html"))[0]!,
+    (await files(copy.composition))[1]!,
+  ])
+    await writeFile(at(file), (await text(file)).replace(">going<", ">GOING<"));
+  await json(`/transcripts/${transcript.id}/cuts`, "POST", {
+    wordIds: ["w6"],
+    action: "cut",
+  });
+  const uncut = [
+    await text(copy.composition),
+    ...(await captionsOf(copy.composition)),
+  ];
+  await json(`/transcripts/${copied.id}/cuts`, "POST", {
+    wordIds: ["w6"],
+    action: "cut",
+  });
+  expect(await pieces(copy.composition)).toEqual(await pieces("index.html"));
+  const shape = (html: string) =>
+    html
+      .replaceAll(transcript.id, "transcript")
+      .replace(/captions(-\d+)?(?=[-"])/g, "captions");
+  const [expected] = (await captionsOf("index.html")).map(shape);
+  expect(expected).not.toContain(">Keep<");
+  expect(expected).toContain(">GOING<");
+  const copiedFiles = (await captionsOf(copy.composition)).map((html) =>
+    shape(html.replaceAll(copied.id, "transcript")),
+  );
+  expect(copiedFiles).toEqual([expected!, expected!]);
+
+  await json("/history/undo", "POST");
+  expect([
+    await text(copy.composition),
+    ...(await captionsOf(copy.composition)),
+  ]).toEqual(uncut);
+});
+
 test("a duplicate is one undo step that copies the timeline's settings, and gives its script and captions new ids", async () => {
   const transcript = TranscriptSchema.parse(
     await json("/transcripts/import", "POST", {
@@ -643,6 +725,64 @@ test("lint checks the open timeline's media and scenes in full, and every timeli
   expect(own).toContain("video_missing_muted");
   await writeFile(at(composition), source.replace("<video ", "<video muted "));
   expect(await lint("index.html")).not.toContain("video_missing_muted");
+});
+
+test("a scene's font is declared by the timelines that play it, not by another timeline", async () => {
+  fixture.app.route(
+    "/api",
+    createHyperframesApi(fixture.store, fixture.review),
+  );
+  const timeline = (families: string[], scenes: string[]) =>
+    source
+      .replace(
+        "<head></head>",
+        `<head><style>${families.map((family) => `@font-face{font-family:"${family}";src:url("font.woff2")}`).join("")}</style></head>`,
+      )
+      .replace(
+        "</main>",
+        `${scenes.map((scene) => `<div id="${scene}" class="clip" data-composition-id="${scene}" data-composition-src="compositions/${scene}.html" data-start="0" data-duration="2" data-track-index="1"></div>`).join("")}</main>`,
+      );
+  await writeFile(
+    at("index.html"),
+    timeline(["Brand Sans"], ["intro", "shared"]),
+  );
+  await writeFile(
+    at("Cut.html"),
+    timeline(["Brand Sans", "Cut Display"], ["cut", "shared"]),
+  );
+  await mkdir(at("compositions"));
+  for (const [scene, family] of [
+    ["intro", "Brand Sans"],
+    ["cut", "Brand Sans"],
+    // Only Cut.html declares it, and index.html plays this scene too.
+    ["shared", "Cut Display"],
+    // Played by no timeline.
+    ["loose", "Brand Sans"],
+  ])
+    await writeFile(
+      at(`compositions/${scene}.html`),
+      `<template><div data-composition-id="${scene}" data-duration="2"><style>p{font-family:"${family}",sans-serif}</style><p>Words</p></div></template>`,
+    );
+  const missingFonts = async (open?: string) =>
+    z
+      .object({
+        findings: z.array(z.object({ code: z.string(), file: z.string() })),
+      })
+      .parse(
+        await (
+          await fixture.app.request(
+            `/api/projects/${project.id}/lint${open ? `?composition=${encodeURIComponent(open)}` : ""}`,
+          )
+        ).json(),
+      )
+      .findings.filter(({ code }) => code === "font_family_without_font_face")
+      .map(({ file }) => file)
+      .sort();
+  for (const open of [undefined, "index.html", "Cut.html"])
+    expect(await missingFonts(open)).toEqual([
+      "compositions/loose.html",
+      "compositions/shared.html",
+    ]);
 });
 
 test("a font picked for a duplicate's split captions reaches every file they play", async () => {

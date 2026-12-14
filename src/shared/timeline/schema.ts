@@ -82,6 +82,30 @@ export const CropSchema = z.object({
   left: cropEdge,
 });
 
+export const SceneStepsSchema = z
+  .array(
+    z.strictObject({
+      frame: z.int(),
+      value: z.union([
+        z.enum(SCENES),
+        z.strictObject({
+          enabled: z.boolean(),
+          x: position,
+          y: position,
+          scaleX: scale.nullable(),
+          scaleY: scale.nullable(),
+          crop: CropSchema.strict().nullable(),
+        }),
+      ]),
+    }),
+  )
+  .nonempty()
+  .refine((steps) =>
+    steps.every(({ frame }, i) =>
+      i ? frame > steps[i - 1]!.frame : frame <= 0,
+    ),
+  );
+
 export const KEYFRAME_PROPERTIES = [
   "position",
   "scale",
@@ -481,6 +505,9 @@ export const ClipSchema = z.object({
     .describe(
       "A video's background is removed: only the subject shows, over the tracks below, with its edge pulled in by shrink and feathered by soften, in source pixels. null keeps the background. Change it with setClip.background; the matte is made after the edit, and stock HyperFrames shows the original picture.",
     ),
+  sceneSteps: SceneStepsSchema.optional().describe(
+    "Present instead of scene when a synced camera or screen clip's layout changes inside it: ordered changes at clip-local frames, each a scene name or a frozen placement left by releasing that interval, held until the next. Frames before 0 are kept for trimming back. Change it with setScene",
+  ),
   scene: z
     .enum(SCENES)
     .optional()
@@ -540,6 +567,8 @@ export const ClipSchema = z.object({
   versionSilent: z.literal(true).optional(),
   /** False while `data-hidden` keeps the clip out of preview and render. */
   enabled: z.boolean(),
+  /** Set while a video's own sound is muted and its picture still shows. */
+  audioMuted: z.literal(true).optional(),
   /** Set while `data-start` names another clip and still resolves to `start`. */
   startRef: z.object({ clipId, offset: z.number().int() }).nullable(),
   /** Source restrictions are projected by the parser, never persisted in clip attributes. */
@@ -1287,6 +1316,12 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .boolean()
         .optional()
         .describe("False hides the clip from preview and render"),
+      audioMuted: z
+        .boolean()
+        .optional()
+        .describe(
+          "True mutes a video's own sound and keeps its picture, gain, fades, effects and automation; false plays it again",
+        ),
       region: RegionEditSchema.nullable()
         .optional()
         .describe(
@@ -1413,7 +1448,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe("false leaves linked partners as they are"),
     })
     .describe(
-      "Set the constant speed or source in (seconds) of a clip and its linked partners. Speed preserves the source span to the nearest timeline frame, resizes the clips, and ripples following time on participating tracks; a faster speed that would remove a whole clip on any track is refused, so lift or remove it first. A source in edit alone keeps duration. A speed ramp takes setSpeed. Refuses non-media clips or insufficient source media.",
+      "Set the constant speed or source in (seconds) of a clip and its linked partners. Speed preserves the source span to the nearest timeline frame, resizes the clips, and ripples following time on participating tracks; a faster speed that would remove a whole clip on any track is refused, so lift or remove it first. A source in edit alone keeps duration. A speed ramp takes setSpeed. Refuses non-media clips, compositions (captions included) or insufficient source media; a composition already off 100% can only reset to 1, and not when that would shorten it.",
     ),
   z
     .object({
@@ -1466,7 +1501,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       "Give one of speed, points or preset.",
     )
     .describe(
-      "Set a clip's speed: a constant, ramp points, or a preset, with its linked partners in one undo step. A ramp keeps the clip's length and first frame, so the source Out moves. Refuses a ramp that would run past the end of the source, naming the frame and the most speed the edited point can take",
+      "Set a clip's speed: a constant, ramp points, or a preset, with its linked partners in one undo step. A ramp keeps the clip's length and first frame, so the source Out moves. Refuses a ramp that would run past the end of the source, naming the frame and the most speed the edited point can take. Compositions, captions included, take only speed 1, a reset",
     ),
   z
     .object({
@@ -1704,7 +1739,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     })
     .refine(({ from, to }) => to > from, "to must be after from.")
     .describe(
-      "Set the scene of every synced camera and screen video clip from frame from to frame to (exclusive) on unlocked tracks, cutting their linked groups at both frames. null releases the clips and leaves their position, scale, crop and enabled as they stand. A piece whose linked group lacks the other angle shows the angle it has, full frame.",
+      "Set the picture layout of synced camera and screen video on unlocked tracks from frame from to frame to (exclusive), without cutting media. null freezes the current placement and visibility there. Without the other linked angle, the available angle shows full frame.",
     ),
 ]);
 
