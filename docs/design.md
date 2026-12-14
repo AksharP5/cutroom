@@ -2,7 +2,7 @@
 
 Every surface is neutral grey (`R=G=B`), so nothing tints footage. Clip colours distinguish picture, sound and generated media.
 
-Three signals carry all chrome state. Paper is you: selection, marks, In and Out, and the primary commit button. Electric blue is unaccepted agent work. Red is now or an error. Nothing in the chrome is yellow.
+Three signals carry all chrome state. Paper is you: selection, marks, In and Out, and the primary commit button. Unaccepted agent work is never solid: small marks are hatched and long rules are sparse grey dashes, so it reads by shape. Red is now or an error. Nothing in the chrome is yellow, and nothing in the chrome is blue.
 
 ## Where values live
 
@@ -42,7 +42,7 @@ The only RGB spectrum in the app lives inside the Color Grading wheel (`--grade-
 | Signal                   | Meaning and use                                                                                                                                                                                                                      |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--selection`, `--human` | Paper. Selection outlines, brackets, armed tools, selected clip strips, In and Out, pencil marks, caret, primary button. Ink uses `--on-selection`, `--on-selection-meta`, and `--on-selection-quiet`.                               |
-| `--agent`                | Electric blue. Active or unaccepted agent work only: presence square, pending ruler span (`--agent-band`, `--agent-band-shown`), working pin hatch (`--agent-hatch`, static). Ink uses `--on-agent`. Never drawn on a timeline lane. |
+| `--agent`                | Paper ink, never solid: hatched (`--agent-hatch`) on status squares and working pins, sparse dashes (`--agent-dash-x`, `-y`) on the row rule, programme rail and ruler span. Count chip ink `--on-agent`; a ringed pin is to review. |
 | `--accepted`             | Accepted agent work turns neutral tertiary.                                                                                                                                                                                          |
 | `--playhead`             | Playhead head and stem, and audio meter clip.                                                                                                                                                                                        |
 | `--danger`               | Errors, refused-edit brackets, destructive actions, and offline media.                                                                                                                                                               |
@@ -91,7 +91,7 @@ Layers from back to front are `--z-clip`, `--z-clip-selected`, `--z-range-lines`
 
 ## Panels and sheets
 
-- **Agent chat.** Your messages sit in flat `--surface-raised` wells on the same column as the agent's replies, with a wider gap above each one so turns read apart. Panels 400px and wider read at 14/22 with 20px edges; narrower ones keep 13/20. The composer shares the wells' edges and radius, and its text starts on the reply column. Consecutive tool calls fold into collapsible step groups set a step quieter than the replies, in 12px tertiary; project edits stay primary. Pending agent edits surface through the Review tab handoff, linked to blue spans in the ruler.
+- **Agent chat.** Your messages sit in flat `--surface-raised` wells on the same column as the agent's replies, with a wider gap above each one so turns read apart. Panels 400px and wider read at 14/22 with 20px edges; narrower ones keep 13/20. The composer shares the wells' edges and radius, and its text starts on the reply column. Consecutive tool calls fold into collapsible step groups set a step quieter than the replies, in 12px tertiary; project edits stay primary. Pending agent edits surface through the Review tab handoff, linked to dashed spans in the ruler.
 - **Menus.** A press outside a menu closes it. A left press goes no further, so dismissing a menu never selects, seeks or focuses what is under it; a right press goes on and opens its own menu. Closed by the pointer, a menu fades to `--modal-scale` over `--duration-panel-out`; closed by a key, it goes in one frame.
 - **Sheets and dialogs.** Export, Settings, and Keyboard Shortcuts open as black-room dialogs on `--surface-panel` over `--scrim`, so their `--surface-raised` wells stay lighter than the dialog. [Modal.tsx](../src/client/components/Modal.tsx) dismisses the dialog and scrim immediately on Close, Cancel, a click outside or Escape, returning focus to the trigger so the next click or key reaches the editor.
 - **Tooltips.** Name an icon button with `data-tip`, and its shortcut with `data-tip-keys`; [Tooltip.tsx](../src/client/components/Tooltip.tsx) draws one shared popover on `--surface-float`. The first waits `--delay-tooltip`, the next opens at once, and a press, key or scroll removes it.
