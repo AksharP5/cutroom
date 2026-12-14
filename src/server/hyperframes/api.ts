@@ -60,7 +60,10 @@ import type { MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
-import { bundleToSingleHtml } from "@hyperframes/core/compiler";
+import {
+  bundleToSingleHtml,
+  isTemplateEntry,
+} from "@hyperframes/core/compiler";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
 import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { AUDITION_PARAM, auditionDocument } from "./audition";
@@ -1165,6 +1168,30 @@ export function createHyperframesApi(
     );
     return url.href;
   };
+  /** Another timeline is bundled as index.html is. A template holds a scene, even at the project's root. */
+  const bundledTimeline = async (
+    project: { path: string },
+    composition: string,
+  ) =>
+    composition !== "index.html" &&
+    (await listTimelines(project)).includes(composition) &&
+    readFile(join(project.path, composition), "utf8").then(
+      (html) => !isTemplateEntry(html),
+      () => false,
+    );
+  /** Points a preview at a composition; a scene previews as its own document, as Studio's drill-in does. */
+  const previewComposition = async (
+    url: URL,
+    projectId: string,
+    composition: string,
+  ) => {
+    url.pathname = `/api/projects/${encodeURIComponent(projectId)}/preview`;
+    if (composition === "index.html") return;
+    if (await bundledTimeline(await store.get(projectId), composition))
+      url.searchParams.set("entry", composition);
+    else
+      url.pathname += `/comp/${composition.split("/").map(encodeURIComponent).join("/")}`;
+  };
 
   const watchProject = async (project: ResolvedProject) => {
     const current = await store.get(project.id);
@@ -1353,7 +1380,8 @@ export function createHyperframesApi(
         },
       });
       const build = timingBuild.getStore();
-      if (build) {
+      // Live timing approves index.html's build alone: another timeline's says nothing about it.
+      if (build && (options?.entryFile ?? "index.html") === "index.html") {
         build.allowed = policy.contract() === "attributes";
         if (build.signature) {
           const key = `${dir}\0${build.signature}`;
@@ -1555,11 +1583,21 @@ export function createHyperframesApi(
     runtimeUrl: "/api/runtime.js",
     gsapLocalRoot: "/api/vendor/npm",
     rendersDir: (project) => join(project.dir, ".cutroom", "renders"),
-    generateThumbnail: (options) =>
-      thumbnails.capture({
+    generateThumbnail: async (options) => {
+      // HyperFrames captures every composition but index.html through its scene page.
+      const url = new URL(options.previewUrl);
+      const scene = `/api/projects/${encodeURIComponent(options.project.id)}/preview/comp/`;
+      if (url.pathname.startsWith(scene))
+        await previewComposition(
+          url,
+          options.project.id,
+          decodeURIComponent(url.pathname.slice(scene.length)),
+        );
+      return thumbnails.capture({
         ...options,
-        previewUrl: isolatedPreview(options.project.id, options.previewUrl),
-      }),
+        previewUrl: isolatedPreview(options.project.id, url.href),
+      });
+    },
     startRender: (options) => {
       checkResolveJob();
       return renders.start(
@@ -1583,18 +1621,13 @@ export function createHyperframesApi(
       url.searchParams.set("hf-proxy", "auto");
       return c.redirect(isolatedPreview(id, url.href));
     }
-    // A sub-composition previews as its own document, as Studio's drill-in does.
     const requested = url.searchParams.get("composition");
     url.searchParams.delete("composition");
     const composition =
       requested && posix.normalize(requested).replace(/^\/+/, "");
     if (composition && (composition === ".." || composition.startsWith("../")))
       throw new HttpError(400, "The composition must be inside the project.");
-    url.pathname = `/api/projects/${encodeURIComponent(id)}/preview${
-      composition && composition !== "index.html"
-        ? `/comp/${composition.split("/").map(encodeURIComponent).join("/")}`
-        : ""
-    }`;
+    await previewComposition(url, id, composition || "index.html");
     return c.redirect(isolatedPreview(id, url.href));
   });
   // The runtime marks its editing proxy requests with a priority header, which needs a preflight.
@@ -1785,6 +1818,9 @@ export function createHyperframesApi(
     }
     const timingOnly = url.searchParams.has("cutroom-timing");
     url.searchParams.delete("cutroom-timing");
+    const entry = path === "preview" ? url.searchParams.get("entry") : null;
+    // Live timing, scene swaps, ramps and auditions read index.html; another timeline reloads.
+    const indexPage = path === "preview" && !entry;
     // The scene hashes the page shows: a timing reply carries only the scenes that differ.
     const shownScenes = new Set(url.searchParams.getAll("cutroom-scene"));
     url.searchParams.delete("cutroom-scene");
@@ -1803,6 +1839,8 @@ export function createHyperframesApi(
     if (timingOnly && (loaded?.projectId !== projectId || !loaded.allowed))
       return c.json({ error: "This document requires a reload." }, 409);
     const project = await store.get(projectId);
+    if (entry !== null && !(await bundledTimeline(project, entry)))
+      return c.notFound();
     const navigation =
       !!documentId &&
       documentId.length <= 100 &&
@@ -1812,7 +1850,7 @@ export function createHyperframesApi(
     // Preview variants still use the compiler, which applies their requested values.
     const sourceTimingRequest =
       (navigation || timingOnly) &&
-      path === "preview" &&
+      indexPage &&
       !url.searchParams.has("variables") &&
       !url.searchParams.has(AUDITION_PARAM) &&
       !url.searchParams.has("hf-capture");
@@ -1948,7 +1986,7 @@ export function createHyperframesApi(
     if (timingOnly) signatures.delete(project.path);
     const timingRead: TimingBuild | null = timingOnly ? {} : null;
     let response: Response;
-    let activeCompositionPath = "index.html";
+    let activeCompositionPath = entry ?? "index.html";
     let assetContentType: string | undefined;
     try {
       if (path.startsWith("preview/")) {
@@ -2030,12 +2068,11 @@ export function createHyperframesApi(
     // Concurrent readers share the upstream compilation, not its async-local context.
     // Reuse that build's source policy by input signature for guarded comparisons only.
     // Approval of an executing document still requires a finalized response.
-    const audition =
-      path === "preview" ? url.searchParams.get(AUDITION_PARAM) : null;
+    const audition = indexPage ? url.searchParams.get(AUDITION_PARAM) : null;
     // A document carrying a clip's other versions differs from the source, so it always reloads.
     const eligible =
       !audition &&
-      path === "preview" &&
+      indexPage &&
       (timingRead
         ? timingRead.allowed === true ||
           (timingRead.allowed !== false &&
@@ -2062,6 +2099,7 @@ export function createHyperframesApi(
       media &&
       response.ok &&
       !audition &&
+      !entry &&
       eligiblePreviews.has(compiled) &&
       !timingOnly &&
       !url.searchParams.has("cutroom-native-ramp") &&
