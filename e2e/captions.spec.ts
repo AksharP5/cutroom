@@ -1364,10 +1364,50 @@ test("opening generated captions goes to their footage's caption settings in Scr
       .sort((a, b) => a.start - b.start)
       .map((clip) => clip.id);
   await expect.poll(async () => (await pieces()).length).toBe(2);
-  await timeline.locator(`[data-clip="${(await pieces())[1]}"]`).dblclick();
+  const [, second] = await pieces();
+  await timeline.locator(`[data-clip="${second}"]`).dblclick();
   await expect(footage).toBeVisible();
   await expect(footage).toHaveText("talk.mp4");
   await expect(path).toHaveCount(0);
+
+  // A duplicate gives each piece its own generated file; Enter opens the copy's script too.
+  const { composition: copy } = z
+    .object({ composition: z.string() })
+    .parse(
+      await (
+        await request.post(
+          `/api/cutroom/projects/${project.id}/timelines/duplicate`,
+          { data: {} },
+        )
+      ).json(),
+    );
+  await page.getByRole("button", { name: "Compositions", exact: true }).click();
+  await page.getByText(copy.replace(/\.html$/, ""), { exact: true }).dblclick();
+  await expect(path).toContainText("Open captions copy");
+  await agent.click();
+  await timeline.locator(`[data-clip="${second}"]`).click();
+  await expect(
+    page.getByRole("button", { name: "Edit captions" }),
+  ).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(footage).toBeVisible();
+  await expect(footage).toHaveText("talk.mp4 (Open captions copy)");
+
+  // An answer that arrives after a later open does not take Script back.
+  let held = false;
+  await page.route("**/captions/files?**", async (route) => {
+    if (!held) {
+      held = true;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    await route.continue();
+  });
+  await agent.click();
+  await timeline.locator(`[data-clip="${second}"]`).dblclick();
+  await host("screen.mp4").dblclick();
+  await expect(footage).toHaveText("screen.mp4 (Open captions copy)");
+  await page.waitForTimeout(2000);
+  await expect(footage).toHaveText("screen.mp4 (Open captions copy)");
 
   await timeline.locator('[data-clip="subtitles"]').dblclick();
   await expect(path).toContainText("subtitles");

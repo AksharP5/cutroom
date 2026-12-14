@@ -353,7 +353,7 @@ export const keymap = {
   },
   cutroomOpenComposition: {
     area: "View",
-    label: "Open the selected composition clip",
+    label: "Open the selected composition or captions",
     keys: ["Enter"],
   },
   viewToggleSourceTimeline: {
