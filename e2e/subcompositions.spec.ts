@@ -205,6 +205,33 @@ test("a delayed root failure stays off the valid scene's header", async ({
   }
 });
 
+test("a duplicated timeline loads its scene file as written, without a second preview page inside it", async ({
+  page,
+  request,
+}) => {
+  const { project } = await scenes(request);
+  const duplicated = await request.post(
+    `/api/cutroom/projects/${project.id}/timelines/duplicate`,
+    { data: { name: "Copy" } },
+  );
+  expect(duplicated.ok()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  const loaded = page.waitForResponse((response) =>
+    response.url().endsWith("/preview/compositions/intro.html"),
+  );
+  await media.locator('[data-path="Copy.html"]').dblclick();
+  const response = await loaded;
+  expect(await response.text()).toBe(scene);
+  expect(response.headers()["content-security-policy"]).toContain(
+    "sandbox allow-scripts",
+  );
+  await expect(
+    page.frameLocator(".edit-frame[data-live]").getByText("Northlight"),
+  ).toBeAttached();
+});
+
 test("media placed inside a scene is written from the scene's folder and plays there", async ({
   page,
   request,

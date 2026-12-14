@@ -76,6 +76,20 @@ export const CaptionsSchema = z.object({
   wordTransforms: wordTransforms.default({}),
 });
 
+/** The generated captions files a composition plays, each with its transcript and its lines in its own time, in seconds. */
+export const CaptionsFilesSchema = z.object({
+  files: z.array(
+    z.object({
+      file: z.string(),
+      transcriptId: z.string(),
+      lines: z.array(
+        z.object({ start: z.number(), end: z.number(), text: z.string() }),
+      ),
+    }),
+  ),
+});
+export type CaptionsFiles = z.infer<typeof CaptionsFilesSchema>;
+
 /** What the editor and agents read about one transcript's captions. */
 export const CaptionsViewSchema = z.object({
   transcriptId: z.string(),

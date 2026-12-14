@@ -12,6 +12,7 @@ import type {
   CaptionStyle,
   Captions,
   CaptionsEdit,
+  CaptionsFiles,
   CaptionsView,
 } from "../../shared/captions";
 import { TranscriptImportSchema } from "../../shared/project";
@@ -358,6 +359,28 @@ export function createCaptionRoutes(
       if (view) views.push(view);
     }
     return c.json({ captions: views });
+  });
+  api.get("/projects/:id/captions/files", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = c.req.query("composition") ?? "index.html";
+    const { content } = await readSource(project, composition);
+    const files = new Map<string, CaptionsFiles["files"][number]>();
+    for (const placed of await placedCaptions(
+      project,
+      composition,
+      await played(project, composition, content),
+    ))
+      if (!files.has(placed.file))
+        files.set(placed.file, {
+          file: placed.file,
+          transcriptId: placed.captions.transcriptId,
+          lines: placed.captions.groups.map((group) => ({
+            start: group.start,
+            end: group.end,
+            text: group.words.map((word) => word.text).join(" "),
+          })),
+        });
+    return c.json({ files: [...files.values()] } satisfies CaptionsFiles);
   });
   api.post("/projects/:id/captions", async (c) => {
     const project = await store.get(c.req.param("id"));
