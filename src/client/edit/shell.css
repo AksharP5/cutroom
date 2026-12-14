@@ -591,6 +591,9 @@
     width: auto;
     margin-right: var(--space-3);
   }
+  .shell-bar input.edit-now {
+    field-sizing: content;
+  }
 }
 @container shell-bar-start (width < 230px) {
   .shell-bar .edit-now .timecode-quiet {
