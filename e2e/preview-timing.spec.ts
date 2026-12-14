@@ -1199,6 +1199,83 @@ for (const pipeline of [false, true]) {
   });
 }
 
+for (const refused of [false, true]) {
+  test(`a timing read answered while an Undo is on its way ${refused ? "draws its edit once the server refuses the Undo" : "never draws the edit the Undo reverses"}`, async ({
+    page,
+    request,
+  }) => {
+    // Undo is sent with keepalive, which a route cannot hold, so the page holds it.
+    await page.addInitScript((refused) => {
+      if (window !== window.top) return;
+      const send = window.fetch;
+      const release = Promise.withResolvers<void>();
+      const hold = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (!url.endsWith("/history/undo")) return send(input, init);
+        document.documentElement.dataset.undoHeld = "";
+        await release.promise;
+        return refused
+          ? Response.json(
+              { error: "The history changed. Try again." },
+              { status: 409 },
+            )
+          : send(input, init);
+      };
+      Object.assign(window, { fetch: hold, sendUndo: release.resolve });
+    }, refused);
+    const { project, edit } = await fixture(request, page);
+    await seek(page, 40);
+    const original = await live(page);
+    const picture = page.locator("iframe[data-live]").contentFrame();
+    const frame = (await (await page
+      .locator("iframe[data-live]")
+      .elementHandle())!.contentFrame())!;
+    await frame.evaluate(() => {
+      new MutationObserver(() => {
+        if (!document.querySelector("#v1"))
+          document.documentElement.dataset.v1Left = "";
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    const read = Promise.withResolvers<void>();
+    const readHeld = Promise.withResolvers<void>();
+    await page.route(
+      /\/api\/projects\/[^/]+\/isolated-preview\?[^#]*\bcutroom-timing=1\b/,
+      async (route) => {
+        const response = await route.fetch();
+        readHeld.resolve();
+        await read.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const previous = await token(page);
+    await edit([{ type: "remove", clipIds: ["v1"], ripple: true }]);
+    await readHeld.promise;
+    // Undo targets the history the editor has read, which now ends with the ripple.
+    await expect(page.locator('[data-clip="v1"]')).toHaveCount(0);
+    await page.getByRole("button", { name: /^Current time/ }).focus();
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("html")).toHaveAttribute("data-undo-held");
+    read.resolve();
+    // Drawing the ripple's timing now would show the edit the Undo takes back.
+    await page.waitForTimeout(500);
+    await page.evaluate(() =>
+      (window as unknown as { sendUndo: () => void }).sendUndo(),
+    );
+    await waitForPreview(page, { after: previous });
+    await waitForPreview(page);
+    expect(await live(page)).toBe(original);
+    if (refused) {
+      await expect(picture.locator("#v1, #a1")).toHaveCount(0);
+      await matchesFresh(page, project.id, [40], "refused undo");
+      return;
+    }
+    await expect(picture.locator("#v1, #a1")).toHaveCount(2);
+    await expect(picture.locator("html")).not.toHaveAttribute("data-v1-left");
+    await matchesFresh(page, project.id, [40], "undo during a timing read");
+  });
+}
+
 test("ripple delete, lift, razor, turning clips off and every undo keep the document and match fresh pictures", async ({
   page,
   request,
