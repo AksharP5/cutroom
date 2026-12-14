@@ -251,6 +251,64 @@ test("a scene opened on its own loads the scene it plays as written, without a s
   ).toBeAttached();
 });
 
+test("a scene opened on its own plays the scene inside it without a load warning, and names one that is missing or empty", async ({
+  page,
+  request,
+}) => {
+  const { project } = await scenes(request);
+  await wrapIntro(project.path);
+  const thumbnail = (time: number) =>
+    request.get(
+      `/api/projects/${project.id}/thumbnail/compositions/wrap.html?t=${time}&format=png&output=source`,
+    );
+  expect((await thumbnail(1)).ok()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  const reads: string[] = [];
+  page.on("request", (sent) => {
+    if (sent.url().endsWith("/preview/compositions/intro.html"))
+      reads.push(sent.url());
+  });
+  await media.locator('[data-path="compositions/wrap.html"]').dblclick();
+  const viewer = page.frameLocator(".edit-frame[data-live]");
+  await expect(viewer.getByText("Northlight")).toBeVisible();
+  const frame = await (
+    await page.locator(".edit-frame[data-live]").elementHandle()
+  )?.contentFrame();
+  await expect
+    .poll(() => frame?.evaluate(() => Reflect.get(window, "__renderReady")))
+    .toBe(true);
+  expect(reads).toHaveLength(1);
+  const alert = page.locator(".shell-notice [role=alert]");
+  await expect(alert).toHaveCount(0);
+
+  await writeFile(join(project.path, "compositions", "empty.html"), "");
+  const wrap = join(project.path, "compositions", "wrap.html");
+  await writeFile(
+    wrap,
+    (await readFile(wrap, "utf8")).replace(
+      "</div>\n</template>",
+      ["absent", "empty"]
+        .map(
+          (name) =>
+            `<div id="wrap-${name}" data-composition-id="${name}" data-composition-src="compositions/${name}.html" data-start="0" data-duration="6" data-track-index="1" data-width="1920" data-height="1080"></div>`,
+        )
+        .join("") + "</div>\n</template>",
+    ),
+  );
+  for (const name of ["absent", "empty"])
+    await expect(alert).toContainText(
+      `compositions/${name}.html: Sub-composition could not be loaded.`,
+    );
+  await expect(alert).not.toContainText("intro.html");
+  await expect(viewer.getByText("Northlight")).toBeVisible();
+  const failed = await thumbnail(1);
+  expect(failed.status()).toBe(500);
+  expect(await failed.text()).toContain("compositions/absent.html");
+});
+
 test("a duplicated timeline plays a scene inside a scene, keeps its own edits apart from the original, and shows them again when reopened", async ({
   page,
   request,
