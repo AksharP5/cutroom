@@ -1492,8 +1492,8 @@ export function createHyperframesApi(
           ),
         )
       ).flat();
-      // A scene uses the @font-face rules of the timeline playing it, as HyperFrames lints
-      // index.html's scenes. One that several timelines play keeps only the families all declare.
+      // A scene the lints above left uncovered gets the inline @font-face families declared
+      // by every timeline that plays it, scenes included, as HyperFrames does for index.html.
       const covered = new Set(results.map(({ file }) => file));
       const sources = new Map<string, Promise<string | undefined>>();
       const source = (file: string) => {
@@ -1506,7 +1506,9 @@ export function createHyperframesApi(
       const hosted = new Map<string, { html: string; families: string[] }>();
       await Promise.all(
         files.map(async (timeline) => {
-          const played = [...(await playedCompositions(dir, timeline))];
+          const played = [...(await playedCompositions(dir, timeline))].filter(
+            (file) => file.endsWith(".html"),
+          );
           const htmls = await Promise.all(played.map(source));
           const families = htmls.flatMap((html) =>
             html
@@ -1515,12 +1517,7 @@ export function createHyperframesApi(
           );
           for (const [index, file] of played.entries()) {
             const html = htmls[index];
-            if (
-              covered.has(file) ||
-              !file.endsWith(".html") ||
-              html === undefined
-            )
-              continue;
+            if (covered.has(file) || html === undefined) continue;
             const known = hosted.get(file)?.families;
             hosted.set(file, {
               html,
