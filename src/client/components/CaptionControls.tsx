@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ClosedCaptioning } from "@phosphor-icons/react";
+import { ClosedCaptioning, DownloadSimple } from "@phosphor-icons/react";
 import { z } from "zod";
 import {
   CAPTION_STYLES,
@@ -120,9 +120,10 @@ export function CaptionControls({
         }
       />
       <MenuButton
-        className="text-button script-captions-export"
+        className="icon-button script-captions-export"
         label="Export captions"
         name="Export captions"
+        tip="Export captions"
         end
         items={() =>
           (["srt", "vtt"] as const).map((format) => ({
@@ -133,7 +134,7 @@ export function CaptionControls({
           }))
         }
       >
-        Export
+        <DownloadSimple size={14} />
       </MenuButton>
       {captions.stale && (
         <p className="script-captions-stale">
