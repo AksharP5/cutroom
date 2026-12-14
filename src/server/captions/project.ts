@@ -513,18 +513,16 @@ export async function followCaptions(
     .toSorted((a, b) => a.start - b.start);
   if (!placed) return null;
   const { fps } = timeline;
-  // A duplicated timeline gives each piece of split captions its own file. New words replace
-  // every one of them, or the others would show the old words by ids that now name others, and
-  // their pieces follow the new words as one clip's do.
-  const others = replaced
-    ? [
-        ...new Map(
-          pieces
-            .filter((piece) => piece.file !== placed.file)
-            .map((piece) => [piece.file, piece]),
-        ).values(),
-      ]
-    : [];
+  // A duplicated timeline gives each piece of split captions its own file. Every one of them
+  // gets the new layout, keeping corrections made in any of them, and its piece follows the
+  // words as one clip's pieces do, or it would go on playing the old lines.
+  const others = [
+    ...new Map(
+      pieces
+        .filter((piece) => piece.file !== placed.file)
+        .map((piece) => [piece.file, piece]),
+    ).values(),
+  ];
   const cleared = replaced
     ? new Set(
         [placed, ...others].flatMap(({ captions }) => [
@@ -539,7 +537,13 @@ export async function followCaptions(
       timeline,
     ),
     style ?? placed.captions.style,
-    replaced ? new Map() : captionEdits(placed.captions, transcript),
+    replaced
+      ? new Map()
+      : new Map(
+          [...others, placed].flatMap((file) => [
+            ...captionEdits(file.captions, transcript),
+          ]),
+        ),
     { fps, ...frame },
     replaced ? {} : placed.captions.wordTransforms,
   );
@@ -551,7 +555,6 @@ export async function followCaptions(
   const split = new Set<string>();
   const kept = [placed];
   for (const piece of pieces) {
-    if (piece.file !== placed.file && !replaced) continue;
     const start = toFrames(piece.start, fps);
     if (before && !before.has(piece.clipId)) split.add(piece.clipId);
     else if (!placement) kept.push(piece);
@@ -584,7 +587,9 @@ export async function followCaptions(
   const unchanged =
     !split.size &&
     !replaced &&
-    sameCaptions(layout.captions, placed.captions) &&
+    [placed, ...others].every((file) =>
+      sameCaptions(layout.captions, file.captions),
+    ) &&
     kept.every(({ clipId, start, duration, offset }, at) => {
       const span = spans.get(clipId);
       if (!span) return true;

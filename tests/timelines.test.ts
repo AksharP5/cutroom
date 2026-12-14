@@ -148,6 +148,88 @@ test("importing a script again in a duplicate replaces the words in every file o
   expect(expected).not.toContain("Keeps");
 });
 
+test("a Script cut in a duplicate retimes every file of its split captions, as in the original", async () => {
+  const transcript = TranscriptSchema.parse(
+    await json("/transcripts/import", "POST", {
+      mediaPath: "talk.mp4",
+      words,
+    }),
+  );
+  const { clipId } = CaptionsViewSchema.parse(
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    }),
+  );
+  const { revision } = TimelineViewSchema.parse(await json("/timeline"));
+  await json("/commands", "POST", {
+    expectedRevision: revision,
+    commands: [{ type: "split", at: 180, clipIds: [clipId] }],
+  });
+  const copy = await duplicate({ composition: "index.html" });
+  const copied = (await document()).transcripts.find(
+    (item) => item.sourceFile === copy.composition,
+  )!;
+  const captionsOf = async (composition: string) =>
+    Promise.all(
+      [
+        ...(await text(composition)).matchAll(
+          /data-composition-src="([^"]+)"/g,
+        ),
+      ].map(([, file]) => text(file!)),
+    );
+  const pieces = async (composition: string) =>
+    [
+      ...(await text(composition)).matchAll(
+        /<[^>]*data-track-kind="captions"[^>]*>/g,
+      ),
+    ].map(([host]) =>
+      ["data-start", "data-duration", "data-playback-start"].map(
+        (name) => host.match(new RegExp(`${name}="([^"]*)"`))?.[1] ?? null,
+      ),
+    );
+  // A word corrected by hand in the file of the second piece stays corrected, as in the original.
+  const files = async (composition: string) =>
+    [
+      ...(await text(composition)).matchAll(/data-composition-src="([^"]+)"/g),
+    ].map(([, file]) => file!);
+  for (const file of [
+    (await files("index.html"))[0]!,
+    (await files(copy.composition))[1]!,
+  ])
+    await writeFile(at(file), (await text(file)).replace(">going<", ">GOING<"));
+  await json(`/transcripts/${transcript.id}/cuts`, "POST", {
+    wordIds: ["w6"],
+    action: "cut",
+  });
+  const uncut = [
+    await text(copy.composition),
+    ...(await captionsOf(copy.composition)),
+  ];
+  await json(`/transcripts/${copied.id}/cuts`, "POST", {
+    wordIds: ["w6"],
+    action: "cut",
+  });
+  expect(await pieces(copy.composition)).toEqual(await pieces("index.html"));
+  const shape = (html: string) =>
+    html
+      .replaceAll(transcript.id, "transcript")
+      .replace(/captions(-\d+)?(?=[-"])/g, "captions");
+  const [expected] = (await captionsOf("index.html")).map(shape);
+  expect(expected).not.toContain(">Keep<");
+  expect(expected).toContain(">GOING<");
+  const copiedFiles = (await captionsOf(copy.composition)).map((html) =>
+    shape(html.replaceAll(copied.id, "transcript")),
+  );
+  expect(copiedFiles).toEqual([expected!, expected!]);
+
+  await json("/history/undo", "POST");
+  expect([
+    await text(copy.composition),
+    ...(await captionsOf(copy.composition)),
+  ]).toEqual(uncut);
+});
+
 test("a duplicate is one undo step that copies the timeline's settings, and gives its script and captions new ids", async () => {
   const transcript = TranscriptSchema.parse(
     await json("/transcripts/import", "POST", {
