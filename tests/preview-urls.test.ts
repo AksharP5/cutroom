@@ -1015,7 +1015,7 @@ describe("rewriteIsolatedPreviewUrls", () => {
     const html = await htmlRes.text();
     const prefix = new URL(location).pathname.slice(
       0,
-      new URL(location).pathname.indexOf("preview/"),
+      new URL(location).pathname.indexOf("preview"),
     );
     const doc = parse(html);
     let childHost: DefaultTreeAdapterTypes.Element | undefined;
