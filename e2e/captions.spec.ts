@@ -435,7 +435,7 @@ test("a delayed caption face keeps the line visible and cannot undo a later font
   await expect(line).toHaveText("Cut these words");
 });
 
-test("the captions lane shows where each line plays and follows cuts, a trim of the captions clip, and undo", async ({
+test("the captions lane shows where each line plays and follows cuts, a trim and a nudge of the captions clip, and undo", async ({
   page,
   request,
 }) => {
@@ -552,6 +552,22 @@ test("the captions lane shows where each line plays and follows cuts, a trim of 
   await expect
     .poll(() => lines(probes))
     .toEqual([true, false, true, false, true]);
+
+  // Nudging the captions clip half a second carries its lines with it, with no captions read.
+  await page.route(`**${path}/captions`, async (route) => {
+    if (route.request().method() !== "GET") await route.continue();
+  });
+  const startOf = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${path}/timeline`)).json(),
+    ).timeline.clips.find(({ id }) => id === clipId)!.start;
+  const before = await startOf();
+  await host.click();
+  for (let step = 0; step < 3; step++) await page.keyboard.press("Shift+.");
+  await expect.poll(startOf).toBe(before + FPS / 2);
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, true, true, true, true]);
 });
 
 test("the captions lane inside a scene follows a script cut there", async ({

@@ -401,6 +401,7 @@ export function captionsView(
     fonts: timeline.fonts ?? [],
     stale,
     cues: captionCues(placed),
+    origin: placed.start - placed.offset,
     edits: Object.fromEntries(edits),
     wordTransforms: placed.captions.wordTransforms,
   };

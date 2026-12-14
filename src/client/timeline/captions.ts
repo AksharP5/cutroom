@@ -10,7 +10,7 @@ import {
 import { localMediaPath } from "../../shared/media";
 import type { Clip } from "../../shared/timeline/schema";
 
-/** One caption line in timeline seconds, as the server lays it out over its captions clip. */
+/** One caption line, in seconds of its captions file, so it stays on its words as the clip moves. */
 export interface CaptionLine {
   start: number;
   end: number;
@@ -27,8 +27,8 @@ const FileChangeSchema = z.object({
 /**
  * Reads the lines of the captions clips in `clips` and hands them to `show`. The server keeps
  * only the lines inside a captions clip, so they are read again when a captions file changes and
- * when a captions clip moves, trims or changes length. Other edits, zooming and scrolling read
- * nothing.
+ * when a captions clip trims or changes length. Moving the clip carries its lines without a read.
+ * Other edits, zooming and scrolling read nothing.
  */
 export function useCaptionLines(
   projectId: string,
@@ -43,10 +43,8 @@ export function useCaptionLines(
   const files = hosts
     .flatMap((clip) => localMediaPath(composition, clip.src!) ?? [])
     .join("\n");
-  const placement = hosts
-    .map(
-      (clip) => `${clip.id} ${clip.start} ${clip.duration} ${clip.mediaStart}`,
-    )
+  const played = hosts
+    .map((clip) => `${clip.id} ${clip.duration} ${clip.mediaStart}`)
     .join("\n");
 
   useEffect(() => {
@@ -94,7 +92,14 @@ export function useCaptionLines(
             new Map(
               captions
                 .filter((view) => view.sourceFile === composition)
-                .map((view) => [view.clipId, view.cues]),
+                .map((view) => [
+                  view.clipId,
+                  view.cues.map((cue) => ({
+                    start: cue.start - view.origin,
+                    end: cue.end - view.origin,
+                    text: cue.text,
+                  })),
+                ]),
             ),
           );
           return;
@@ -125,5 +130,5 @@ export function useCaptionLines(
       request.current = () => {};
     };
   }, [projectId, composition, files]);
-  useEffect(() => request.current(), [placement]);
+  useEffect(() => request.current(), [played]);
 }

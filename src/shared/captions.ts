@@ -95,6 +95,8 @@ export const CaptionsViewSchema = z.object({
   cues: z.array(
     z.object({ start: z.number(), end: z.number(), text: z.string() }),
   ),
+  /** Where the captions file's own time 0 plays in the composition, in seconds, for the clip placement `cues` were laid out over. */
+  origin: z.number(),
   /** Corrections by transcript word id, including words currently cut from the captions. */
   edits: z.record(z.string(), z.string()),
   /** Geometry overrides by transcript word ID. */
