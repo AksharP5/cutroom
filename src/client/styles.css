@@ -2914,8 +2914,8 @@ button.chat-steps[data-finished]:hover {
 .transcript-words button.word-selected {
   background: var(--text-primary);
   box-shadow:
-    -0.15em 0 var(--text-primary),
-    0.15em 0 var(--text-primary);
+    -0.2em 0 var(--text-primary),
+    0.2em 0 var(--text-primary);
   color: var(--surface-ground);
 }
 .transcript-words button[data-current] {
