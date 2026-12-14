@@ -39,6 +39,7 @@ import { checkProjectVariableValues } from "../projects/variables";
 import {
   affectedCompositions,
   rebasePreviewSceneSources,
+  rebaseSceneMediaSources,
 } from "../projects/sceneSources";
 import { watch } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
@@ -134,6 +135,7 @@ import {
   livePictureTable,
   prepareLivePictures,
   previewDocument,
+  previewScene,
   withPreviewClipIdentities,
 } from "./previewBridge";
 import { readTrackMix, trackMixStamp } from "../timeline/mix";
@@ -375,7 +377,11 @@ export function createHyperframesApi(
       const html = await c.res.clone().text();
       const { path } = await store.get(c.req.param("id"));
       const rebased = rebasePreviewSceneSources(
-        rebaseSceneImageDeclarations(html, path, composition),
+        rebaseSceneMediaSources(
+          rebaseSceneImageDeclarations(html, path, composition),
+          path,
+          composition,
+        ),
         path,
         composition,
       );
@@ -1968,6 +1974,7 @@ export function createHyperframesApi(
     if (!headers.get("content-type")?.includes("text/html"))
       return new Response(response.body, { status: response.status, headers });
     const compiled = await response.text();
+    const page = path === "preview" || path.startsWith("preview/comp/");
     // Concurrent readers share the upstream compilation, not its async-local context.
     // Reuse that build's source policy by input signature for guarded comparisons only.
     // Approval of an executing document still requires a finalized response.
@@ -2007,7 +2014,7 @@ export function createHyperframesApi(
       !timingOnly &&
       !url.searchParams.has("cutroom-native-ramp") &&
       !url.searchParams.has("hf-capture") &&
-      (path === "preview" || path.startsWith("preview/comp/"))
+      page
         ? await prepareRampPreview(html, url, prefix, project, media)
         : null;
     if (ramp) {
@@ -2022,6 +2029,15 @@ export function createHyperframesApi(
       media && response.ok && !url.searchParams.has("hf-capture")
         ? await soundPreview(unsounded, url, prefix, project, media, pins)
         : unsounded;
+    // A scene file the runtime fetches mounts inside the page that asked for it, under that
+    // page's bridge. Served as a page itself, it would run a second bridge inside the scene.
+    if (!page) {
+      pins?.release();
+      return new Response(previewScene(served), {
+        status: response.status,
+        headers,
+      });
+    }
     // A sound copy plays what its video file does, so a page opened before the copy was made
     // still differs only in its faders.
     const mix = trackGainPreview(
