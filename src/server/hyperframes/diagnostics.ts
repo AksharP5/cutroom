@@ -3,6 +3,7 @@ import type { CompositionDiagnostic } from "../../shared/preview";
 
 export interface DiagnosticWindow extends Window {
   __hfStartupError?: unknown;
+  __renderReady?: boolean;
   __hfScriptState?: (state: string, file: string) => void;
   __cutroomReadDiagnostics?: () => CompositionDiagnostic[];
 }
@@ -219,7 +220,24 @@ function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
       event.reason,
     ),
   );
+  // Only index.html is bundled, which drops data-composition-src from each scene it inlines.
+  // Another timeline leaves every scene to the runtime, which empties a host it cannot load
+  // before it reports ready. A clip's other versions are left to the runtime (see audition.ts).
+  const bundled = entryFile === "index.html";
+  let scenesChecked = false;
+  const checkScenes = () => {
+    scenesChecked = true;
+    for (const host of document.querySelectorAll(
+      "[data-composition-src]:not([data-cutroom-version])",
+    ))
+      if (bundled || !host.firstElementChild)
+        report(
+          host.getAttribute("data-composition-src")!,
+          "Sub-composition could not be loaded.",
+        );
+  };
   win.__cutroomReadDiagnostics = () => {
+    if (!scenesChecked && win.__renderReady) checkScenes();
     if (win.__hfStartupError && win.__hfStartupError !== startupError) {
       startupError = win.__hfStartupError;
       const message = String(startupError);
@@ -241,21 +259,12 @@ function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
   document.addEventListener(
     "DOMContentLoaded",
     () => {
-      // The bundler removes data-composition-src only after successfully inlining a scene. A
-      // clip's other versions are left for the runtime to load (see audition.ts). Only
-      // index.html is bundled: another timeline leaves every scene to the runtime, which fails
-      // to load one only when it cannot fetch it.
-      for (const host of document.querySelectorAll(
-        "[data-composition-src]:not([data-cutroom-version])",
-      )) {
-        const src = host.getAttribute("data-composition-src")!;
-        const failed = () =>
-          report(src, "Sub-composition could not be loaded.");
-        if (entryFile === "index.html") failed();
-        else
-          void fetch(src).then((response) => response.ok || failed(), failed);
-      }
-      win.__cutroomReadDiagnostics?.();
+      if (bundled) checkScenes();
+      const read = () => {
+        win.__cutroomReadDiagnostics?.();
+        if (!scenesChecked && !win.__hfStartupError) setTimeout(read, 50);
+      };
+      read();
     },
     { once: true },
   );

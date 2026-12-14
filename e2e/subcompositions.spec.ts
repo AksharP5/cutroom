@@ -205,7 +205,7 @@ test("a delayed root failure stays off the valid scene's header", async ({
   }
 });
 
-test("a scene plays in a duplicated timeline without a load warning, and a missing one in it still warns", async ({
+test("a duplicated timeline loads its scene file as written, without a second preview page inside it", async ({
   page,
   request,
 }) => {
@@ -218,27 +218,75 @@ test("a scene plays in a duplicated timeline without a load warning, and a missi
   await page.goto(`/#project/${project.id}`);
   const media = page.getByRole("region", { name: "Media", exact: true });
   await media.getByRole("button", { name: /^Compositions/ }).click();
+  const loaded = page.waitForResponse((response) =>
+    response.url().endsWith("/preview/compositions/intro.html"),
+  );
+  await media.locator('[data-path="Copy.html"]').dblclick();
+  const response = await loaded;
+  expect(await response.text()).toBe(scene);
+  expect(response.headers()["content-security-policy"]).toContain(
+    "sandbox allow-scripts",
+  );
+  await expect(
+    page.frameLocator(".edit-frame[data-live]").getByText("Northlight"),
+  ).toBeAttached();
+});
+
+test("a scene plays in a duplicated timeline without a load warning or a second read, and a missing or empty one still warns", async ({
+  page,
+  request,
+}) => {
+  const { project } = await scenes(request);
+  const duplicated = await request.post(
+    `/api/cutroom/projects/${project.id}/timelines/duplicate`,
+    { data: { name: "Copy" } },
+  );
+  expect(duplicated.ok()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const reads: string[] = [];
+  page.on("request", (sent) => {
+    if (sent.url().endsWith("/preview/compositions/intro.html"))
+      reads.push(sent.url());
+  });
   await media.locator('[data-path="Copy.html"]').dblclick();
   await expect(
     page.getByRole("navigation", { name: "Composition" }),
   ).toHaveText("Copy");
   const viewer = page.frameLocator(".edit-frame[data-live]");
   await expect(viewer.getByText("Northlight")).toBeAttached();
+  await expect.poll(() => reads.length).toBeGreaterThan(0);
+  const frame = await (
+    await page.locator(".edit-frame[data-live]").elementHandle()
+  )?.contentFrame();
+  await expect
+    .poll(() => frame?.evaluate(() => Reflect.get(window, "__renderReady")))
+    .toBe(true);
+  expect(reads).toHaveLength(1);
+  const alert = page.locator(".shell-notice [role=alert]");
+  await expect(alert).toHaveCount(0);
 
+  await writeFile(join(project.path, "compositions", "empty.html"), "");
   const copy = join(project.path, "Copy.html");
   await writeFile(
     copy,
     (await readFile(copy, "utf8")).replace(
       "</main>",
-      `<div id="gone" class="clip" data-composition-id="gone" data-composition-src="compositions/absent.html" data-start="8" data-duration="2" data-track-index="1" data-width="1920" data-height="1080"></div></main>`,
+      ["absent", "empty"]
+        .map(
+          (name) =>
+            `<div id="${name}" class="clip" data-composition-id="${name}" data-composition-src="compositions/${name}.html" data-start="8" data-duration="2" data-track-index="1" data-width="1920" data-height="1080"></div>`,
+        )
+        .join("") + "</main>",
     ),
   );
-  const alert = page.locator(".shell-notice [role=alert]");
-  await expect(alert).toContainText(
-    "compositions/absent.html: Sub-composition could not be loaded.",
-  );
   await page.reload();
-  await expect(alert).toContainText("compositions/absent.html");
+  for (const name of ["absent", "empty"])
+    await expect(alert).toContainText(
+      `compositions/${name}.html: Sub-composition could not be loaded.`,
+    );
   await expect(viewer.getByText("Northlight")).toBeAttached();
   await expect(alert).not.toContainText("intro.html");
 });

@@ -128,7 +128,17 @@ import {
   valueAt,
 } from "./keyframes";
 import type { KeyframeValues } from "./keyframes";
-import { angleOf, placeScenes, scenePartners } from "./scene";
+import {
+  angleOf,
+  paintScene,
+  placeScenes,
+  scenePartners,
+  holdIfNeeded,
+  joinScenes,
+  sceneRuns,
+  retimeScenes,
+  windowScenes,
+} from "./scene";
 import type { Scene } from "./scene";
 import { formatTimecode } from "./timecode";
 
@@ -2326,7 +2336,24 @@ function run(
             framesAfterOut(resized, fps) === -1
           )
             resized.duration -= 1;
-          return [clip.id, resized] as const;
+          if (!speedChanged || !clip.sceneSteps)
+            return [clip.id, resized] as const;
+          const before = resolveClip(clip, fps);
+          const after = resolveClip(resized, fps);
+          const sceneSteps = retimeScenes(
+            clip.sceneSteps,
+            (frame) =>
+              Number(
+                firstFrame(
+                  positionAtSource(
+                    after,
+                    sourceAt(before, frames(clip.start + frame, fps)),
+                  ),
+                  fps,
+                ),
+              ) - start,
+          );
+          return [clip.id, { ...resized, sceneSteps }] as const;
         }),
       );
       const retimed = clips.map((clip) => changed.get(clip.id) ?? clip);
@@ -2422,7 +2449,7 @@ function run(
           `Audio clips have no ${transform ? "transform" : "position"}.`,
         );
       if (
-        target.scene &&
+        (target.scene || target.sceneSteps) &&
         (command.x !== undefined ||
           command.y !== undefined ||
           command.enabled !== undefined ||
@@ -2572,6 +2599,16 @@ function run(
           "unsupported",
           `${clipName(target)} has no sound to automate.`,
         );
+      if (
+        command.audioMuted !== undefined &&
+        (target.kind !== "video" || !target.hasAudio)
+      )
+        throw new TimelineError(
+          "unsupported",
+          target.kind === "video"
+            ? `${clipName(target)} has no sound to mute.`
+            : "Mute clip audio applies to a video's own sound. Mute an audio clip's track or set its gain instead.",
+        );
       for (const [fade, transition] of [
         [command.fadeIn, target.transitionIn],
         [command.fadeOut, target.transitionOut],
@@ -2655,6 +2692,8 @@ function run(
             }),
             region,
           };
+          if (command.audioMuted) edited.audioMuted = true;
+          if (command.audioMuted === false) delete edited.audioMuted;
           return command.keyframes === undefined
             ? edited
             : replaceKeyframes(edited, command.keyframes);
@@ -2676,7 +2715,7 @@ function run(
           "unsupported",
           target.sourceRestrictions.transform,
         );
-      if (target.scene && property !== "opacity")
+      if ((target.scene || target.sceneSteps) && property !== "opacity")
         throw new TimelineError(
           "unsupported",
           `${clipName(target)} is placed by its scene. Set the scene to None to place it by hand.`,
@@ -3073,6 +3112,10 @@ function run(
       const { [command.src]: current, ...others } = timeline.sources ?? {};
       const take = command.take === undefined ? current?.take : command.take;
       const role = command.role === undefined ? current?.role : command.role;
+      const runs =
+        !role && batch.frameSize
+          ? sceneRuns(timeline, batch.frameSize, batch.mediaSizes)
+          : undefined;
       const head = command.head === undefined ? current?.head : command.head;
       const size = batch.mediaSizes?.get(command.src) ?? current?.size;
       // The editor sets a role before the server has measured the file; the server's answer brings the size.
@@ -3111,7 +3154,22 @@ function run(
                   clip.src === command.src && clip.kind === "video"
                     ? scene(clip)
                     : undefined;
-                return to === undefined ? clip : withScene(clip, to);
+                if (to === undefined) return clip;
+                if (!to && clip.sceneSteps) {
+                  if (!runs)
+                    throw new TimelineError(
+                      "unsupported",
+                      "A frame size is required to release a layout.",
+                    );
+                  return {
+                    ...clip,
+                    sceneSteps: runs(clip).map(({ frame, placement }) => ({
+                      frame,
+                      value: placement,
+                    })),
+                  };
+                }
+                return paintScene(clip, clip.start, clipEnd(clip), to, runs);
               }),
             };
       return role === current?.role || !take
@@ -3122,64 +3180,69 @@ function run(
       const { from, to, scene } = command;
       const open = (clip: Clip) => !trackAt(clip.track)?.locked;
       const angle = (clip: Clip) => open(clip) && !!angleOf(timeline, clip);
-      const cut = (current: Clip[], at: number, ids?: Set<string>) => {
-        const spans = (clip: Clip) =>
-          open(clip) && clip.start < at && at < clipEnd(clip);
-        return splitClips(
-          current,
-          withPartners(
-            current,
-            current.filter(
-              (clip) => spans(clip) && (ids ? ids.has(clip.id) : angle(clip)),
-            ),
-          ).filter(spans),
-          at,
-          fps,
-          mint,
-        );
-      };
-      let pieces = cut(cut(clips, from), to);
-      const inScene = (clip: Clip) =>
-        clip.start >= from && clipEnd(clip) <= to && angle(clip);
-      const angles = pieces.filter(inScene);
+      const angles = clips.filter(
+        (c) => angle(c) && c.start < to && clipEnd(c) > from,
+      );
       if (!angles.length)
         throw new TimelineError(
           "not_found",
           `No synced camera or screen clip between ${formatTimecode(from, fps)} and ${formatTimecode(to, fps)}.`,
         );
-      if (scene !== null) {
-        const edges = new Map<number, Set<string>>();
-        const partners = scenePartners({ ...timeline, clips: pieces });
-        for (const clip of angles) {
-          const refusal = sceneRefusal(clip);
-          if (refusal) throw new TimelineError("unsupported", refusal);
-          const { role } = angleOf(timeline, clip)!;
-          for (const other of partners(clip, role)) {
-            if (
-              scene === "inset" &&
-              role === "camera" &&
+      const partners = scenePartners(timeline);
+      const changed = new Map<string, Clip>();
+      const runs =
+        !scene && batch.frameSize
+          ? sceneRuns(timeline, batch.frameSize, batch.mediaSizes)
+          : undefined;
+      for (const clip of angles) {
+        const refusal = sceneRefusal(clip);
+        if (scene && refusal) throw new TimelineError("unsupported", refusal);
+        const { role } = angleOf(timeline, clip)!;
+        if (
+          scene === "inset" &&
+          role === "camera" &&
+          partners(clip, role).some(
+            (other) =>
               open(other) &&
-              other.track > clip.track
-            )
-              throw new TimelineError(
-                "unsupported",
-                "Inset needs the camera above the screen.",
-              );
-            for (const at of [other.start, clipEnd(other)])
-              if (clip.start < at && at < clipEnd(clip))
-                edges.set(at, (edges.get(at) ?? new Set()).add(clip.id));
-          }
-        }
-        // A cut keeps the original id on the left, where earlier edges still need it.
-        for (const [at, ids] of [...edges].sort(([a], [b]) => b - a))
-          pieces = cut(pieces, at, ids);
+              other.track > clip.track &&
+              other.start < to &&
+              clipEnd(other) > from,
+          )
+        )
+          throw new TimelineError(
+            "unsupported",
+            "Inset needs the camera above the screen.",
+          );
+        changed.set(
+          clip.id,
+          holdIfNeeded(
+            paintScene(clip, from, to, scene, runs),
+            timeline,
+            partners,
+          ),
+        );
       }
-      return {
+      const next = {
         ...timeline,
-        clips: pieces.map((clip) =>
-          inScene(clip) && (clip.scene ?? null) !== scene
-            ? withScene(clip, scene)
-            : clip,
+        clips: clips.map((clip) => changed.get(clip.id) ?? clip),
+      };
+      // A held layout is saved as keyframes placed for each file's size, so the file keeps the
+      // sizes the server measured for angles set before sizes were recorded.
+      const { mediaSizes } = batch;
+      if (!mediaSizes || ![...changed.values()].some((c) => c.sceneSteps))
+        return next;
+      return {
+        ...next,
+        sources: Object.fromEntries(
+          Object.entries(timeline.sources ?? {}).map(([src, source]) => {
+            const size = mediaSizes.get(src);
+            return [
+              src,
+              source.role && !source.size && size
+                ? { ...source, size }
+                : source,
+            ];
+          }),
         ),
       };
     }
@@ -3212,9 +3275,6 @@ function sceneRefusal(clip: Clip) {
     return `${clipName(clip)} has its own box or fit. Reset its box and set its fit to Contain, or leave its scene at None.`;
   return null;
 }
-
-const withScene = ({ scene: _, ...clip }: Clip, scene: Scene | null): Clip =>
-  scene ? { ...clip, scene } : clip;
 
 /**
  * When a take's camera pictures sit on the track below its screen pictures and those two tracks
@@ -5605,6 +5665,7 @@ function samePiece(a: Clip, b: Clip): boolean {
         id: null,
         link: null,
         start: null,
+        sceneSteps: null,
         duration: null,
         mediaStart: null,
         keyframes: null,
@@ -6239,6 +6300,7 @@ function windowClip(
     }),
     // Keyframes stay on the frames of content they animate.
     keyframes: shiftKeyframes(clip.keyframes, start - clip.start),
+    ...windowScenes(clip, start - clip.start, end - clip.start, false),
     ...(region?.zoomWindow &&
       duration !== clip.duration && {
         region: {
@@ -6269,6 +6331,7 @@ const clipName = (clip: Clip) =>
 
 const joinedClip = (from: Clip, to: Clip): Clip => ({
   ...from,
+  ...joinScenes(from, to),
   duration: from.duration + to.duration,
   fadeOut: to.fadeOut,
   transitionOut: to.transitionOut,
@@ -6286,6 +6349,17 @@ const canonical = (value: unknown): unknown =>
             .map(([key, field]) => [key, canonical(field)]),
         )
       : value;
+
+/** A scene derives these fields; the scene itself is compared instead. */
+const placedBy = (clip: Clip) =>
+  (clip.scene || clip.sceneSteps) && {
+    ...(!clip.hasAudio && { enabled: null }),
+    x: null,
+    y: null,
+    scaleX: null,
+    scaleY: null,
+    crop: null,
+  };
 
 /**
  * Whether two adjacent pieces are one clip razored: the joined clip, razored at the cut, gives
@@ -6313,19 +6387,35 @@ function notThroughEdit(from: Clip, to: Clip, fps: Fps): string | null {
         mediaStart: 0,
         sourceRestrictions: undefined,
         ...(!animated && { keyframes: null, automation: null }),
+        ...placedBy(original),
       }),
     ) ===
       JSON.stringify(
         canonical({
           ...original,
+          ...placedBy(original),
           mediaStart: 0,
           sourceRestrictions: undefined,
           ...(!animated && { keyframes: null, automation: null }),
         }),
       );
   const pieces = (animated: boolean) =>
-    same(windowClip(whole, from.start, to.start, fps), from, animated) &&
-    same(windowClip(whole, to.start, clipEnd(to), fps), to, animated);
+    same(
+      {
+        ...windowClip(whole, from.start, to.start, fps),
+        ...windowScenes(whole, 0, from.duration, true),
+      },
+      from,
+      animated,
+    ) &&
+    same(
+      {
+        ...windowClip(whole, to.start, clipEnd(to), fps),
+        ...windowScenes(whole, from.duration, whole.duration, true),
+      },
+      to,
+      animated,
+    );
   if (pieces(true)) return null;
   return pieces(false)
     ? "their keyframes or volume points were changed after the cut"
@@ -6805,6 +6895,7 @@ function splitClips(
     onCreate(id, { copyOf: clip.id });
     return {
       ...windowClip(clip, at, clipEnd(clip), fps),
+      ...windowScenes(clip, at - clip.start, clip.duration, true),
       id,
       startRef: null,
       ...(clip.title && { title: cutTitle(clip.title).right }),
@@ -6817,6 +6908,7 @@ function splitClips(
       ids.has(clip.id)
         ? {
             ...windowClip(clip, clip.start, at, fps),
+            ...windowScenes(clip, 0, at - clip.start, true),
             ...(clip.title && { title: cutTitle(clip.title).left }),
             region: regionPiece(clip, "left"),
           }

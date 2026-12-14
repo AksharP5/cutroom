@@ -101,6 +101,7 @@ import type {
   TickStep,
 } from "./math";
 import { clipLook, createBodies } from "./bodies";
+import { useCaptionLines } from "./captions";
 import type { Bodies } from "./bodies";
 import type { Tool } from "./gesture";
 import { TransitionLength, TransitionMark } from "./TransitionMark";
@@ -1681,6 +1682,12 @@ export function Timeline({
       bodies.current = null;
     };
   }, [source.projectId, source.composition]);
+  useCaptionLines(
+    source.projectId,
+    source.composition,
+    timeline.clips,
+    (lines) => bodies.current?.captions(lines),
+  );
   useLayoutEffect(() => {
     bodies.current?.scene({
       rows: layout.rows,
@@ -2252,6 +2259,8 @@ export function Timeline({
               timeline={timeline}
               runs={scenes}
               linked={linkedSelection}
+              clock={clock}
+              selected={selection.scene}
               onSelect={onSelect}
             />
           )}

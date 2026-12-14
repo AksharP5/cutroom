@@ -1,0 +1,877 @@
+import { expect, test } from "bun:test";
+import { applyAll } from "../src/shared/timeline/apply";
+import {
+  CommandSchema,
+  emptyTimelineSettings,
+} from "../src/shared/timeline/schema";
+import type { CommandInput, Timeline } from "../src/shared/timeline/schema";
+import {
+  parseComposition,
+  patchComposition,
+  settingsOf,
+  storedTimeline,
+  timelineReadbackMatches,
+} from "../src/server/timeline/composition";
+import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
+import { planFormat } from "../src/server/timeline/format";
+import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
+import { visibleAt } from "../src/client/pipeline/layers";
+
+const fitted =
+  'style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"';
+const page = (
+  body: string,
+) => `<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-fps="30" data-duration="14" data-width="1920" data-height="1080">
+${body}
+</main></body></html>`;
+const takeHtml = (camAudio = false) =>
+  page(`<video id="scr" muted src="screen.mp4" data-link="take" data-start="0" data-duration="6" data-track-index="0" ${fitted}></video>
+<video id="cam"${camAudio ? "" : " muted"} src="camera.mp4" data-link="take" data-start="0" data-duration="6" data-track-index="1" ${fitted}></video>
+${
+  camAudio
+    ? ""
+    : `<audio id="voice" src="camera.mp4" data-link="take" data-start="0" data-duration="6" data-track-index="2"></audio>
+<audio id="next" src="camera.mp4" data-start="6" data-duration="6" data-media-start="9" data-track-index="2"></audio>`
+}`);
+const mediaLengths = new Map([
+  ["camera.mp4", 24],
+  ["screen.mp4", 24],
+]);
+const frameSize = { width: 1920, height: 1080 };
+let ids = 0;
+const origins = new Map();
+const run = (timeline: Timeline, commands: CommandInput[]) =>
+  applyAll(
+    timeline,
+    commands.map((c) => CommandSchema.parse(c)),
+    {
+      mediaLengths,
+      frameSize,
+      mediaSizes: new Map([
+        ["camera.mp4", { width: 1920, height: 1080 }],
+        ["screen.mp4", { width: 1280, height: 720 }],
+      ]),
+      newId: (base) => `${base}-${++ids}`,
+      onCreate: (id, origin) => origins.set(id, origin),
+    },
+  );
+/** Applies, writes the HTML and reads it back, as the editor's routes do. */
+function save(html: string, timeline: Timeline, commands: CommandInput[]) {
+  const parsed = parseComposition(html, settingsOf(timeline), { mediaLengths });
+  const after = run(parsed.timeline, commands);
+  const written = patchComposition(parsed, after, origins);
+  const reread = parseComposition(written, settingsOf(after), { mediaLengths });
+  expect(timelineReadbackMatches(reread.timeline, after)).toBe(true);
+  return { html: written, timeline: reread.timeline };
+}
+function setup(camAudio = false) {
+  const html = takeHtml(camAudio);
+  const { timeline } = parseComposition(html, emptyTimelineSettings(), {
+    mediaLengths,
+  });
+  return save(html, timeline, [
+    ...(["camera", "screen"] as const).map((role) => ({
+      type: "setSource" as const,
+      src: `${role}.mp4`,
+      role,
+      take: { id: "demo", offset: 0 },
+    })),
+    ...(camAudio
+      ? []
+      : [
+          {
+            type: "setClip" as const,
+            clipId: "voice",
+            fx: [{ preset: "voice-clean" }],
+          },
+          {
+            type: "setTransitions" as const,
+            cuts: [
+              {
+                from: "voice",
+                to: "next",
+                transition: {
+                  kind: "dissolve",
+                  duration: 24,
+                  alignment: "center",
+                },
+              },
+            ],
+          },
+        ]),
+    { type: "setScene", from: 0, to: 180, scene: "side" },
+  ] as CommandInput[]);
+}
+const cam = (t: Timeline) => t.clips.find((c) => c.id === "cam")!;
+/** Each held clip's steps, as the routes pass the planners what the read verified. */
+const layouts = (timeline: Timeline) =>
+  new Map(
+    timeline.clips.flatMap((clip) =>
+      clip.sceneSteps ? [[clip.id, clip.sceneSteps] as const] : [],
+    ),
+  );
+const sound = (t: Timeline) =>
+  t.clips
+    .filter((c) => c.kind === "audio" || c.hasAudio)
+    .map(
+      ({
+        id,
+        start,
+        duration,
+        mediaStart,
+        link,
+        fx,
+        transitionIn,
+        transitionOut,
+        enabled,
+      }) => ({
+        id,
+        start,
+        duration,
+        mediaStart,
+        link,
+        fx,
+        transitionIn,
+        transitionOut,
+        enabled,
+      }),
+    );
+const audioTags = (html: string) => html.match(/<audio[^>]*>/g);
+/** The camera's position, scale and crop on every frame, as the saved file's Hold keyframes draw it. */
+const layoutKeys = (t: Timeline) => {
+  const { position, scale, crop } = cam(t).keyframes ?? {};
+  return Array.from({ length: cam(t).duration }, (_, f) =>
+    [position, scale, crop].map(
+      (keys) => keys?.findLast((k) => k.frame <= f)?.value,
+    ),
+  );
+};
+
+test("a scene three frames before a dissolve changes no sound, FX, link or transition", () => {
+  const base = setup();
+  expect(base.html).not.toContain("data-cutroom-scene-steps");
+  for (const from of [0, 90, 177]) {
+    const after = save(base.html, base.timeline, [
+      { type: "setScene", from, to: 180, scene: "inset" },
+    ]);
+    expect(sound(after.timeline)).toEqual(sound(base.timeline));
+    expect(audioTags(after.html)).toEqual(audioTags(base.html));
+    expect(after.timeline.clips).toHaveLength(base.timeline.clips.length);
+    expect(sceneAt(cam(after.timeline), from)).toBe("inset");
+    if (from) expect(sceneAt(cam(after.timeline), from - 1)).toBe("side");
+  }
+  const once = save(base.html, base.timeline, [
+    { type: "setScene", from: 0, to: 180, scene: "inset" },
+  ]);
+  expect(once.html).not.toContain("data-cutroom-scene-steps");
+});
+
+test("E at a switch is still a real linked cut, and only the right piece holds later changes", () => {
+  const base = setup();
+  const mixed = save(base.html, base.timeline, [
+    { type: "setScene", from: 90, to: 93, scene: "screen" },
+    { type: "setScene", from: 177, to: 180, scene: "inset" },
+  ]);
+  const cut = save(mixed.html, mixed.timeline, [
+    { type: "split", at: 177, clipIds: ["cam"] },
+  ]);
+  const pictures = cut.timeline.clips.filter((c) => c.kind === "video");
+  expect(pictures).toHaveLength(4);
+  expect(
+    cut.timeline.clips.filter((c) => c.kind === "audio" && c.start === 177),
+  ).toHaveLength(1);
+  const right = pictures.find((c) => c.id !== "cam" && c.track === 1)!;
+  expect(right.scene).toBe("inset");
+  expect(right.sceneSteps).toBeUndefined();
+  expect(cam(cut.timeline).sceneSteps!.every((s) => s.frame < 177)).toBe(true);
+});
+
+test("a linked move and back treats sound exactly as it does without a layout, and keeps the holds", () => {
+  const base = setup();
+  const mixed = save(base.html, base.timeline, [
+    { type: "setScene", from: 90, to: 93, scene: "screen" },
+  ]);
+  const moved = (from: ReturnType<typeof save>) => {
+    const there = save(from.html, from.timeline, [
+      { type: "move", clipIds: ["cam"], by: 5 },
+    ]);
+    return save(there.html, there.timeline, [
+      { type: "move", clipIds: ["cam"], by: -5 },
+    ]);
+  };
+  const back = moved(mixed);
+  // The move overwrites five frames of the following voice either way; that is the move, not the layout.
+  expect(sound(back.timeline)).toEqual(sound(moved(base).timeline));
+  expect(back.timeline.clips.map((c) => c.sceneSteps)).toEqual(
+    mixed.timeline.clips.map((c) => c.sceneSteps),
+  );
+});
+
+test("clearing part of a layout freezes that interval and leaves the ranges either side alone", () => {
+  const base = setup();
+  const mixed = save(base.html, base.timeline, [
+    { type: "setScene", from: 90, to: 120, scene: "inset" },
+    { type: "setScene", from: 120, to: 150, scene: "screen" },
+  ]);
+  const runs = (t: Timeline) => sceneRuns(t, frameSize)(cam(t));
+  const before = runs(mixed.timeline);
+  const cleared = save(mixed.html, mixed.timeline, [
+    { type: "setScene", from: 100, to: 130, scene: null },
+  ]);
+  const after = runs(cleared.timeline);
+  const at = (r: typeof after, f: number) => r.findLast((s) => s.frame <= f)!;
+  for (const f of [0, 89, 90, 99, 100, 119, 120, 129, 130, 149, 150, 179])
+    expect(at(after, f).placement).toEqual(at(before, f).placement);
+  expect(typeof at(after, 110).value).toBe("object");
+  expect(at(after, 99).value).toBe("inset");
+  expect(at(after, 130).value).toBe("screen");
+  expect(sound(cleared.timeline)).toEqual(sound(base.timeline));
+  expect(cam(cleared.timeline).opacity).toBe(cam(base.timeline).opacity);
+  // Clearing the role keeps the picture as the same Hold keyframes, now the clip's own.
+  const removed = save(cleared.html, cleared.timeline, [
+    { type: "setSource", src: "camera.mp4", role: null },
+  ]);
+  expect(cam(removed.timeline).sceneSteps).toBeUndefined();
+  expect(layoutKeys(removed.timeline)).toEqual(
+    layoutKeys(storedTimeline(cleared.timeline, frameSize)),
+  );
+});
+
+test("a whole-clip Screen keeps the camera's embedded sound playing and hides it by clipping", () => {
+  const base = setup(true);
+  expect(cam(base.timeline).hasAudio).toBe(true);
+  const screen = save(base.html, base.timeline, [
+    { type: "setScene", from: 0, to: 180, scene: "screen" },
+  ]);
+  const camera = cam(screen.timeline);
+  expect(camera.enabled).toBe(true);
+  expect(screen.html).not.toMatch(/<video id="cam"[^>]*\smuted/);
+  expect(screen.html).toContain("crop 0 1080 0 0 0 hold");
+  const back = save(screen.html, screen.timeline, [
+    { type: "setScene", from: 0, to: 180, scene: "side" },
+  ]);
+  expect(cam(back.timeline).enabled).toBe(true);
+});
+
+test("a layout whose keyframes were changed elsewhere reads as the motion it shows, and editing it drops the label", () => {
+  const base = setup();
+  const mixed = save(base.html, base.timeline, [
+    { type: "setScene", from: 90, to: 93, scene: "screen" },
+  ]);
+  for (const changed of [
+    mixed.html.replace(
+      /data-cutroom-scene-steps="[^"]*"/,
+      'data-cutroom-scene-steps="nonsense"',
+    ),
+    mixed.html.replace(/(<video id="cam"[^>]*position 0 )640/, "$1600"),
+  ]) {
+    const parsed = parseComposition(changed, settingsOf(mixed.timeline), {
+      mediaLengths,
+    });
+    const keyed = parsed.timeline.clips.find(
+      (c) => c.id === (changed.includes('"nonsense"') ? "scr" : "cam"),
+    )!;
+    expect(keyed.sceneSteps).toBeUndefined();
+    expect(keyed.keyframes?.position?.length).toBeGreaterThan(1);
+    expect(() =>
+      run(parsed.timeline, [
+        { type: "setScene", from: 0, to: 180, scene: "inset" },
+      ]),
+    ).toThrow("has keyframed motion");
+    const after = run(parsed.timeline, [
+      { type: "setClip", clipId: keyed.id, opacity: 0.5 },
+    ]);
+    const written = patchComposition(parsed, after, new Map());
+    const element = written.match(
+      new RegExp(`<video id="${keyed.id}"[^>]*>`),
+    )![0];
+    expect(element).not.toContain("data-cutroom-scene-steps");
+    expect(element).toContain(
+      parsed.elements.get(keyed.id)!.attrs["data-cutroom-keyframes"],
+    );
+  }
+});
+
+test("a frame rate change keeps held layouts on the same moments", () => {
+  const base = setup();
+  const held = save(base.html, base.timeline, [
+    { type: "setScene", from: 90, to: 93, scene: "inset" },
+    { type: "setScene", from: 177, to: 180, scene: "inset" },
+  ]);
+  const parsed = parseComposition(held.html, settingsOf(held.timeline), {
+    mediaLengths,
+  });
+  const { timeline } = planFormat(
+    parsed,
+    settingsOf(held.timeline),
+    mediaLengths,
+    {
+      ...frameSize,
+      fps: { num: 60, den: 1 },
+    },
+  );
+  expect(
+    [178, 179, 180, 185, 186, 200, 353, 354, 359].map((f) =>
+      sceneAt(cam(timeline), f),
+    ),
+  ).toEqual([
+    "side",
+    "side",
+    "inset",
+    "inset",
+    "side",
+    "side",
+    "side",
+    "inset",
+    "inset",
+  ]);
+});
+
+test("a constant speed change shows each held layout on the source frames it was set on, and keyframes stay put", () => {
+  const base = setup(true);
+  const held = save(base.html, base.timeline, [
+    { type: "setScene", from: 60, to: 120, scene: "inset" },
+    {
+      type: "setKeyframe",
+      clipId: "cam",
+      property: "opacity",
+      frame: 40,
+      value: 0.5,
+    },
+  ]);
+  const fast = save(held.html, held.timeline, [
+    { type: "setTiming", clipId: "cam", playbackRate: 2 },
+  ]);
+  for (const id of ["cam", "scr"]) {
+    const clip = fast.timeline.clips.find((c) => c.id === id)!;
+    expect([0, 29, 30, 59, 60, 89].map((f) => sceneAt(clip, f))).toEqual([
+      "side",
+      "side",
+      "inset",
+      "inset",
+      "side",
+      "side",
+    ]);
+  }
+  const before = layoutKeys(storedTimeline(held.timeline, frameSize));
+  const after = layoutKeys(storedTimeline(fast.timeline, frameSize));
+  expect([0, 30, 59, 60].map((f) => after[f])).toEqual(
+    [0, 60, 118, 120].map((f) => before[f]),
+  );
+  expect(cam(fast.timeline).keyframes?.opacity?.map((k) => k.frame)).toEqual(
+    cam(held.timeline).keyframes?.opacity?.map((k) => k.frame),
+  );
+  // At 3x frame 20 shows source frame 60 and frame 21 shows 63, so 61 is never shown.
+  for (const [from, shown] of [
+    [60, "inset"],
+    [61, "side"],
+  ] as const) {
+    const one = save(base.html, base.timeline, [
+      { type: "setScene", from, to: from + 1, scene: "inset" },
+    ]);
+    const third = save(one.html, one.timeline, [
+      { type: "setTiming", clipId: "cam", playbackRate: 3 },
+    ]);
+    expect([19, 20, 21].map((f) => sceneAt(cam(third.timeline), f))).toEqual([
+      "side",
+      shown,
+      "side",
+    ]);
+  }
+});
+
+test("a title or zoom inserted into a held take keeps later edits possible and the zoom drawn", () => {
+  const base = setup();
+  const titled = save(base.html, base.timeline, [
+    { type: "setScene", from: 90, to: 93, scene: "inset" },
+    {
+      type: "insert",
+      track: 3,
+      at: 200,
+      clip: { kind: "title", id: "hello", text: "Hello", duration: 60 },
+    },
+  ]);
+  const zoomed = save(titled.html, titled.timeline, [
+    {
+      type: "insert",
+      track: 4,
+      at: 60,
+      clip: {
+        kind: "adjustment",
+        id: "zoom",
+        duration: 60,
+        region: {
+          effect: "zoom",
+          box: { x: 0.5, y: 0, width: 0.5, height: 0.5 },
+        },
+      },
+    },
+  ]);
+  const later = save(zoomed.html, zoomed.timeline, [
+    { type: "setClip", clipId: "voice", volume: 0.5 },
+    { type: "setScene", from: 100, to: 101, scene: "screen" },
+    { type: "remove", clipIds: ["hello"] },
+  ]);
+  expect(cam(later.timeline).sceneSteps?.length).toBeGreaterThan(1);
+  expect(later.html).toContain('[id="cam"]{--cutroom-zoom:');
+});
+
+test("a format change to a new size draws held layouts for that size", () => {
+  const base = setup();
+  const held = save(base.html, base.timeline, [
+    { type: "setScene", from: 90, to: 93, scene: "inset" },
+  ]);
+  const parsed = parseComposition(held.html, settingsOf(held.timeline), {
+    mediaLengths,
+  });
+  const format = { width: 1280, height: 720, fps: { num: 60, den: 1 } };
+  const { timeline } = planFormat(
+    parsed,
+    settingsOf(held.timeline),
+    mediaLengths,
+    format,
+  );
+  const written = patchComposition(
+    parsed,
+    { ...timeline, fps: format.fps },
+    new Map(),
+    new Map(),
+    new Map(),
+    new Map(),
+    format,
+  );
+  const reread = parseComposition(written, settingsOf(timeline), {
+    mediaLengths,
+  });
+  const runs = sceneRuns(reread.timeline, { width: 1280, height: 720 });
+  const inset = runs(cam(reread.timeline)).find((r) => r.frame === 180)!;
+  expect(written).toContain(
+    `translate:${inset.placement.x ?? 0}px ${inset.placement.y ?? 0}px`,
+  );
+});
+
+test("a held take keeps editing after a title in a project font comes and goes", () => {
+  const base = setup();
+  const fonted = base.html.replace(
+    "</head>",
+    '<style data-cutroom-fonts>\n@font-face{font-family:"Brand";src:url("assets/fonts/brand.woff2")}\n</style></head>',
+  );
+  const parsed = parseComposition(fonted, settingsOf(base.timeline), {
+    mediaLengths,
+  });
+  const held = save(fonted, parsed.timeline, [
+    { type: "setScene", from: 90, to: 93, scene: "inset" },
+    {
+      type: "insert",
+      track: 3,
+      at: 200,
+      clip: {
+        kind: "title",
+        id: "hello",
+        text: "Hello",
+        duration: 60,
+        title: { font: "Brand" },
+      },
+    },
+  ]);
+  const removed = save(held.html, held.timeline, [
+    { type: "remove", clipIds: ["hello"] },
+  ]);
+  const later = save(removed.html, removed.timeline, [
+    { type: "setScene", from: 100, to: 101, scene: "screen" },
+  ]);
+  expect(later.html).toContain('[data-title-font="Brand"]');
+  expect(cam(later.timeline).sceneSteps?.length).toBeGreaterThan(3);
+});
+
+test("more layout changes than a clip's keyframes can hold are refused before writing", () => {
+  const long = takeHtml().replaceAll('data-duration="6"', 'data-duration="70"');
+  const parsed = parseComposition(long, emptyTimelineSettings(), {
+    mediaLengths: new Map([
+      ["camera.mp4", 80],
+      ["screen.mp4", 80],
+    ]),
+  });
+  const held = run(parsed.timeline, [
+    ...(["camera", "screen"] as const).map((role) => ({
+      type: "setSource" as const,
+      src: `${role}.mp4`,
+      role,
+      take: { id: "demo", offset: 0 },
+    })),
+    ...Array.from({ length: 501 }, (_, i) => ({
+      type: "setScene" as const,
+      from: 2 * i + 1,
+      to: 2 * i + 2,
+      scene: "inset" as const,
+    })),
+  ]);
+  expect(cam(held).sceneSteps!.length).toBeGreaterThan(1_000);
+  expect(() => patchComposition(parsed, held, origins)).toThrow(
+    "a clip holds at most 1,000 changes",
+  );
+});
+
+test("held layout changes export from the sources, one placement per interval, and other motion stays in the browser", () => {
+  const { html, timeline } = setup();
+  const held = save(html, timeline, [
+    { type: "setScene", from: 90, to: 120, scene: "inset" },
+    { type: "setScene", from: 150, to: 165, scene: "screen" },
+  ]);
+  const take = { start: 0, end: 180 };
+  const fps = { num: 30, den: 1 };
+  const black = (html: string) =>
+    html.replace("<head>", "<head><style>body { background: #000 }</style>");
+  const plan = planDirectExport(
+    black(held.html),
+    fps,
+    take,
+    undefined,
+    undefined,
+    layouts(held.timeline),
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(
+    plan.segments.map((segment) => [
+      segment.start,
+      segment.end,
+      segment.kind === "source" ? segment.src : segment.reason,
+      segment.kind === "source" ? (segment.under?.length ?? 0) : 0,
+    ]),
+  ).toEqual([
+    [0, 90, "camera.mp4", 1],
+    [90, 120, "camera.mp4", 1],
+    [120, 150, "camera.mp4", 1],
+    [150, 165, "screen.mp4", 0],
+    [165, 180, "camera.mp4", 1],
+  ]);
+  // Keyframes whose layout was not read back as held, such as a label left behind by another
+  // writer, are motion like any other.
+  expect(planDirectExport(black(held.html), fps, take)).toMatchObject({
+    reason: "the motion on scr needs the browser",
+  });
+  const eased = save(held.html, held.timeline, [
+    {
+      type: "setKeyframe",
+      clipId: "cam",
+      property: "opacity",
+      frame: 0,
+      value: 1,
+    },
+    {
+      type: "setKeyframe",
+      clipId: "cam",
+      property: "opacity",
+      frame: 30,
+      value: 0.5,
+    },
+  ]);
+  expect(
+    planDirectExport(
+      black(eased.html),
+      fps,
+      take,
+      undefined,
+      undefined,
+      layouts(eased.timeline),
+    ),
+  ).toMatchObject({ reason: "the motion on cam needs the browser" });
+});
+
+test("the footage pipeline draws a held layout, each interval placed as its scene places a whole clip", () => {
+  const { html, timeline } = setup();
+  const held = save(html, timeline, [
+    { type: "setScene", from: 90, to: 120, scene: "inset" },
+    { type: "setScene", from: 150, to: 165, scene: "screen" },
+  ]);
+  const inset = save(html, timeline, [
+    { type: "setScene", from: 0, to: 180, scene: "inset" },
+  ]);
+  const fps = { num: 30, den: 1 };
+  const plan = planPreviewPipeline(
+    held.html,
+    fps,
+    undefined,
+    undefined,
+    layouts(held.timeline),
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(Object.keys(plan.drawable).toSorted()).toEqual(["cam", "scr"]);
+  const placement = ({
+    x,
+    y,
+    scaleX,
+    scaleY,
+    crop,
+  }: Timeline["clips"][number]) => ({
+    x,
+    y,
+    scaleX,
+    scaleY,
+    crop,
+  });
+  const shown = (frame: number) =>
+    visibleAt(held.timeline, plan, frame)!.map(({ clip }) => ({
+      id: clip.id,
+      ...placement(clip),
+    }));
+  expect(shown(100)).toEqual(
+    ["scr", "cam"].map((id) => ({
+      id,
+      ...placement(inset.timeline.clips.find((clip) => clip.id === id)!),
+    })),
+  );
+  // The hidden camera draws nothing while Screen shows, then comes back.
+  expect(shown(150).map(({ id }) => id)).toEqual(["scr"]);
+  expect(shown(165).map(({ id }) => id)).toEqual(["scr", "cam"]);
+  // Keyframes not read back as a held layout, or the user's own motion, stay with HyperFrames.
+  expect(planPreviewPipeline(held.html, fps)).toMatchObject({
+    reason: "the motion on scr needs HyperFrames",
+  });
+  const faded = save(held.html, held.timeline, [
+    {
+      type: "setKeyframe",
+      clipId: "cam",
+      property: "opacity",
+      frame: 0,
+      value: 1,
+    },
+    {
+      type: "setKeyframe",
+      clipId: "cam",
+      property: "opacity",
+      frame: 30,
+      value: 0.5,
+    },
+  ]);
+  const fadedPlan = planPreviewPipeline(
+    faded.html,
+    fps,
+    undefined,
+    undefined,
+    layouts(faded.timeline),
+  );
+  expect(
+    "reason" in fadedPlan || !Object.hasOwn(fadedPlan.drawable, "cam"),
+  ).toBe(true);
+});
+
+test("a layout change on angles saved without sizes records the measured sizes it is placed for", () => {
+  const { html, timeline } = setup();
+  const unsized = {
+    ...timeline,
+    sources: Object.fromEntries(
+      Object.entries(timeline.sources!).map(([src, { size: _, ...rest }]) => [
+        src,
+        rest,
+      ]),
+    ),
+  };
+  const held = save(html, unsized, [
+    { type: "setScene", from: 90, to: 120, scene: "inset" },
+  ]);
+  expect(cam(held.timeline).sceneSteps?.map(({ value }) => value)).toEqual([
+    "side",
+    "inset",
+    "side",
+  ]);
+  expect(held.timeline.sources!["screen.mp4"]!.size).toEqual({
+    width: 1280,
+    height: 720,
+  });
+});
+
+test("a piece with a picture dissolve still takes a layout change partway through", () => {
+  const { html, timeline } = setup();
+  const cut = save(html, timeline, [
+    { type: "split", at: 90, clipIds: ["cam", "scr", "voice"] },
+  ]);
+  const [left, right] = cut.timeline.clips
+    .filter((c) => c.kind === "video" && c.src === "camera.mp4")
+    .toSorted((a, b) => a.start - b.start);
+  const dissolved = save(cut.html, cut.timeline, [
+    {
+      type: "setTransitions",
+      cuts: [
+        {
+          from: left!.id,
+          to: right!.id,
+          transition: { kind: "dissolve", duration: 10, alignment: "center" },
+        },
+      ],
+    },
+  ]);
+  const held = save(dissolved.html, dissolved.timeline, [
+    { type: "setScene", from: 30, to: 60, scene: "inset" },
+  ]);
+  expect(cam(held.timeline).sceneSteps?.map(({ value }) => value)).toEqual([
+    "side",
+    "inset",
+    "side",
+  ]);
+  expect(cam(held.timeline).transitionOut).toEqual(
+    cam(dissolved.timeline).transitionOut,
+  );
+  expect(cam(held.timeline).transitionOut?.kind).toBe("dissolve");
+});
+
+test("a layout released to None everywhere, or by clearing the role, takes the next manual move", () => {
+  const base = setup(true);
+  const mixed = save(base.html, base.timeline, [
+    { type: "setScene", from: 60, to: 90, scene: "inset" },
+    { type: "setScene", from: 120, to: 150, scene: "screen" },
+  ]);
+  const shown = layoutKeys(storedTimeline(mixed.timeline, frameSize));
+  expect(shown[0]!.every((value) => value !== undefined)).toBe(true);
+  const nudge: CommandInput = {
+    type: "setKeyframe",
+    clipId: "cam",
+    property: "position",
+    frame: 100,
+    value: { x: 12, y: -8 },
+  };
+  // While any stretch still has a scene, the scene places the clip.
+  const partly = save(mixed.html, mixed.timeline, [
+    { type: "setScene", from: 0, to: 100, scene: null },
+  ]);
+  expect(() => save(partly.html, partly.timeline, [nudge])).toThrow(
+    "is placed by its scene",
+  );
+  // A whole-clip Screen released on a camera with its own sound stays hidden by cropping.
+  const screen = save(base.html, base.timeline, [
+    { type: "setScene", from: 0, to: 180, scene: "screen" },
+  ]);
+  const none = save(screen.html, screen.timeline, [
+    { type: "setScene", from: 0, to: 180, scene: null },
+  ]);
+  expect(cam(none.timeline)).toMatchObject({
+    enabled: true,
+    crop: { top: 1080, right: 0, bottom: 0, left: 0 },
+  });
+  expect(cam(none.timeline).sceneSteps).toBeUndefined();
+  expect(
+    cam(
+      save(none.html, none.timeline, [
+        { type: "setClip", clipId: "cam", x: 40 },
+      ]).timeline,
+    ).x,
+  ).toBe(40);
+  for (const release of [
+    { type: "setScene", from: 0, to: 180, scene: null },
+    { type: "setSource", src: "camera.mp4", role: null },
+  ] as CommandInput[]) {
+    const released = save(mixed.html, mixed.timeline, [release]);
+    const clip = cam(released.timeline);
+    expect(clip.scene ?? clip.sceneSteps).toBeUndefined();
+    expect(sound(released.timeline)).toEqual(sound(base.timeline));
+    expect(layoutKeys(released.timeline)).toEqual(shown);
+    const moved = save(released.html, released.timeline, [nudge]);
+    expect(
+      cam(moved.timeline).keyframes?.position?.find((k) => k.frame === 100)
+        ?.value,
+    ).toEqual({ x: 12, y: -8 });
+  }
+});
+
+test("an angle left alone by trimming its partner shows full frame in the file and the preview alike", () => {
+  const { html, timeline } = setup();
+  const trimmed = save(html, timeline, [
+    { type: "trim", clipId: "scr", edge: "end", to: 150, linked: false },
+  ]);
+  const stored = layoutKeys(storedTimeline(trimmed.timeline, frameSize));
+  const side = save(html, timeline, []).timeline;
+  const camera = save(html, timeline, [
+    { type: "setScene", from: 0, to: 180, scene: "camera" },
+  ]).timeline;
+  const placed = ({
+    x,
+    y,
+    scaleX,
+    scaleY,
+    crop,
+  }: Timeline["clips"][number]) => [
+    { x: x ?? 0, y: y ?? 0 },
+    { x: scaleX ?? 1, y: scaleY ?? 1 },
+    crop ?? { top: 0, right: 0, bottom: 0, left: 0 },
+  ];
+  expect(stored[149]).toEqual(placed(cam(side)));
+  expect(stored[150]).toEqual(placed(cam(camera)));
+  const plan = planPreviewPipeline(
+    trimmed.html,
+    { num: 30, den: 1 },
+    undefined,
+    undefined,
+    layouts(trimmed.timeline),
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  const drawn = (f: number) =>
+    placed(
+      visibleAt(trimmed.timeline, plan, f)!.find((s) => s.clip.id === "cam")!
+        .clip,
+    );
+  expect(stored[149]).toEqual(drawn(149));
+  expect(stored[150]).toEqual(drawn(150));
+  // Trimming the partner back hands the clip its plain scene again.
+  const back = save(trimmed.html, trimmed.timeline, [
+    { type: "trim", clipId: "scr", edge: "end", to: 180, linked: false },
+  ]);
+  expect(cam(back.timeline).scene).toBe("side");
+  expect(cam(back.timeline).sceneSteps).toBeUndefined();
+});
+
+test("a layout that shows an angle hidden with its own sound mutes that sound and keeps its settings", () => {
+  const html =
+    page(`<video id="scr" muted data-cutroom-muted data-hidden data-cutroom-scene="camera" data-volume="0.5" data-fx-chain='{"version":1,"nodes":[{"type":"highpass","id":"n1","params":{"frequency":80,"q":0.707,"poles":"2"}}]}' src="screen.mp4" data-link="take" data-start="0" data-duration="6" data-track-index="0" ${fitted}></video>
+<video id="cam" data-cutroom-scene="camera" src="camera.mp4" data-link="take" data-start="0" data-duration="6" data-track-index="1" ${fitted}></video>`);
+  const base = save(
+    html,
+    parseComposition(html, emptyTimelineSettings(), { mediaLengths }).timeline,
+    [
+      ...(["camera", "screen"] as const).map((role) => ({
+        type: "setSource" as const,
+        src: `${role}.mp4`,
+        role,
+        take: { id: "demo", offset: 0 },
+      })),
+    ],
+  );
+  const screen = (t: Timeline) => t.clips.find((c) => c.id === "scr")!;
+  expect(screen(base.timeline)).toMatchObject({
+    enabled: false,
+    hasAudio: true,
+  });
+  expect(screen(base.timeline).audioMuted).toBeUndefined();
+  const switched = save(base.html, base.timeline, [
+    { type: "setScene", from: 120, to: 180, scene: "screen" },
+  ]);
+  expect(screen(switched.timeline)).toMatchObject({
+    enabled: true,
+    hasAudio: true,
+    audioMuted: true,
+    volume: 0.5,
+  });
+  expect(screen(switched.timeline).fx).toEqual(screen(base.timeline).fx);
+  const element = switched.html.match(/<video id="scr"[^>]*>/)![0];
+  expect(element).not.toContain("data-hidden");
+  expect(element).not.toContain("data-cutroom-muted");
+  expect(element).toMatch(/\smuted[\s=]/);
+  const stored = screen(storedTimeline(switched.timeline, frameSize));
+  expect(
+    [0, 150].map(
+      (f) => stored.keyframes?.crop?.findLast((k) => k.frame <= f)?.value.top,
+    ),
+  ).toEqual([1080, 0]);
+  const toggled = save(switched.html, switched.timeline, [
+    { type: "setTrack", index: 0, muted: true },
+    { type: "setTrack", index: 0, muted: false },
+  ]);
+  expect(screen(toggled.timeline).audioMuted).toBe(true);
+  const unmuted = save(switched.html, switched.timeline, [
+    { type: "setClip", clipId: "scr", audioMuted: false },
+  ]);
+  expect(screen(unmuted.timeline).audioMuted).toBeUndefined();
+  expect(unmuted.html.match(/<video id="scr"[^>]*>/)![0]).not.toMatch(
+    /\smuted[\s=]/,
+  );
+});

@@ -30,7 +30,13 @@ import { createCompositor } from "./compositor";
 import type { Layer } from "./compositor";
 import { SourceDecoder, nextDraw } from "./decoder";
 import { openRanges, readVideoTrack } from "./mp4";
-import { appearances, coversFrame, frameLayersAt } from "./layers";
+import {
+  appearances,
+  clipOwner,
+  coversFrame,
+  frameLayersAt,
+  scenePlacements,
+} from "./layers";
 import type { Appearance, Shown } from "./layers";
 import { sourceCache } from "./sources";
 import { drawsHtml, usePipeline, type PipelineStill } from "./setting";
@@ -218,7 +224,31 @@ export function attachPipeline(
       const angle = angleOf(view.timeline, clip);
       return angle && SCENE_LAYOUT[clip.scene][angle.role];
     });
-    return newAngle ? planned.view : undefined;
+    // The canvas places a changed scene at once, so it may only where it knows the files' sizes and
+    // draws every angle of the take: elsewhere the document still shows the old layout, and one
+    // half must not move alone.
+    const layout = (clip: Clip) =>
+      JSON.stringify([clip.scene, clip.sceneSteps]);
+    const before = new Map(
+      planned.view.timeline.clips.map((clip) => [clip.id, layout(clip)]),
+    );
+    const owner = clipOwner(view.timeline, plan);
+    const placedAt = scenePlacements(view.timeline, plan);
+    const relaid = view.timeline.clips.some(
+      (clip) =>
+        (clip.scene || clip.sceneSteps) &&
+        layout(clip) !== before.get(clip.id) &&
+        (!placedAt(clip, clip.start) ||
+          view.timeline.clips.some(
+            (other) =>
+              (other === clip ||
+                (other.link !== null &&
+                  other.link === clip.link &&
+                  angleOf(view.timeline, other))) &&
+              (owner(other) ?? "hyperframes") === "hyperframes",
+          )),
+    );
+    return newAngle || relaid ? planned.view : undefined;
   };
   const sourceColours = new Map<string, FootageColour>();
   const explained = new Set<string>();
