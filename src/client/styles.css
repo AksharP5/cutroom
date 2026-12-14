@@ -142,6 +142,7 @@ kbd {
   .note-thumb,
   .chat-tool summary,
   button.chat-steps,
+  .chat-stop,
   .project-row,
   .file-row,
   .skill-picker button,
@@ -188,6 +189,7 @@ kbd {
   .primary-button,
   .secondary-button,
   .send-button,
+  .chat-stop,
   .logo-button,
   .project-lint-errors,
   .edit-tool,
@@ -1064,9 +1066,24 @@ option {
 }
 
 /* Agent */
+/* The conversation is a reading column: wider panels get more edge space and a larger reading size. */
 .chat-panel {
   --chat-list-inset: 6px;
+  --chat-inset: 14px;
+  --chat-type: var(--type-md);
+  --chat-leading: 20px;
   anchor-name: --chat-panel;
+  container: chat / inline-size;
+}
+@container chat (width >= 400px) {
+  .chat-panel > * {
+    --chat-inset: 20px;
+    --chat-type: 14px;
+    --chat-leading: 22px;
+  }
+  .composer-area .composer textarea {
+    min-height: calc(var(--chat-leading) * 2 + var(--space-3));
+  }
 }
 .chat-toolbar {
   --width-chat-list: 360px;
@@ -1076,7 +1093,8 @@ option {
   align-items: center;
   gap: calc(var(--space-1) / 2);
   height: 32px;
-  padding: 0 var(--chat-list-inset);
+  padding: 0 calc(var(--chat-inset) - 2 * var(--chat-list-inset)) 0
+    calc(var(--chat-inset) - var(--chat-list-inset));
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
 }
 .chat-toolbar .chat-title {
@@ -1340,7 +1358,7 @@ option {
   align-items: center;
   gap: var(--space-2);
   height: var(--size-icon-button);
-  padding-inline: 14px;
+  padding-inline: var(--chat-inset);
   border-top: var(--stroke-hair) solid var(--line-subtle);
   color: var(--text-secondary);
 }
@@ -1374,22 +1392,24 @@ option {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 14px var(--space-4);
+  padding: var(--space-4) var(--chat-inset);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-3);
 }
+
 .chat-import-count {
   margin: 0;
   color: var(--text-tertiary);
   font-size: var(--type-xs);
 }
+/* The reason chat is off sits by the composer it turns off. */
 .chat-empty {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-2);
-  margin: 0;
+  margin: auto 0 0;
   color: var(--text-secondary);
   font-size: var(--type-sm);
   line-height: var(--leading-body);
@@ -1398,12 +1418,11 @@ option {
 .chat-empty .text-button {
   margin-inline-start: -8px;
 }
-/* Who spoke reads from side and surface: your words sit on a well at the right, the agent's lie flat on the panel. */
+/* Your words sit on a quiet well, set on the same column as the agent's flat replies; each ask opens a turn with a wider gap above it. */
 .message-user {
-  align-self: flex-end;
-  max-width: 92%;
-  padding: 7px 11px;
-  border-radius: var(--radius-float);
+  margin-inline: -8px;
+  padding: 7px 8px;
+  border-radius: var(--radius-control);
   background: var(--surface-raised);
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
@@ -1411,6 +1430,9 @@ option {
 /* Inline code would vanish into the well it shares a colour with. */
 .message-user .markdown :not(pre) > code {
   background: var(--surface-active);
+}
+.message-user:not(:first-child) {
+  margin-top: var(--space-4);
 }
 /* What the latest reply left for you: a tactile secondary button to Review. */
 .chat-to-review {
@@ -1421,8 +1443,8 @@ option {
   align-items: center;
   gap: var(--space-2);
   height: var(--space-8);
-  margin-inline: -6px;
-  padding: 0 10px 0 var(--space-3);
+  margin-inline: calc(-1 * var(--space-2));
+  padding: 0 10px 0 var(--space-2);
   border-radius: var(--radius-control);
   background: var(--surface-raised);
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
@@ -1479,8 +1501,8 @@ option {
   color: var(--text-secondary);
 }
 .markdown {
-  font-size: var(--type-md);
-  line-height: var(--leading-chat);
+  font-size: var(--chat-type);
+  line-height: var(--chat-leading);
   overflow-wrap: anywhere;
 }
 .markdown > :first-child {
@@ -1515,7 +1537,7 @@ option {
 }
 .markdown :is(h1, h2, h3, h4, h5, h6) {
   margin: 0 0 6px;
-  font-size: var(--type-md);
+  font-size: inherit;
   font-weight: var(--weight-semibold);
 }
 .markdown code {
@@ -1537,8 +1559,8 @@ option {
   border: var(--stroke-hair) solid var(--line-subtle);
   border-radius: var(--radius-control);
   background: var(--surface-ground);
-  white-space: pre;
-  overflow-wrap: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font: var(--type-xs) / var(--leading-code) var(--font-code);
   font-stretch: var(--stretch-code);
 }
@@ -1619,8 +1641,8 @@ option {
   display: flex;
   flex-direction: column;
   margin: calc(-1 * var(--space-1)) 0;
-  color: var(--text-secondary);
-  font-size: var(--type-sm);
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
 }
 .chat-steps,
 .chat-tool summary {
@@ -1663,7 +1685,7 @@ button.chat-steps[data-finished]:hover {
   font-variant-numeric: tabular-nums;
 }
 .chat-steps[data-running] .chat-steps-summary {
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 .chat-tool summary::-webkit-details-marker {
   display: none;
@@ -1698,11 +1720,17 @@ button.chat-steps[data-finished]:hover {
 }
 /* A step reads verb, then object: the verb in primary, what it touched in secondary. */
 .chat-tool-verb {
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-weight: var(--weight-medium);
 }
+.chat-step[data-edit] summary {
+  font-size: var(--type-sm);
+}
+.chat-step[data-edit] .chat-tool-verb {
+  color: var(--text-primary);
+}
 .chat-tool-target {
-  color: var(--text-secondary);
+  color: inherit;
 }
 .chat-step[data-status="streaming"]:not([data-edit]) .chat-tool-verb {
   color: var(--agent);
@@ -1726,7 +1754,7 @@ button.chat-steps[data-finished]:hover {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  margin: 0 0 var(--space-1) var(--space-5);
+  margin: 0 0 var(--space-1) calc(var(--icon-xs) + var(--space-1));
   color: var(--text-tertiary);
   font-size: var(--type-xs);
   line-height: var(--leading-body);
@@ -1751,7 +1779,7 @@ button.chat-steps[data-finished]:hover {
   overflow-wrap: anywhere;
 }
 .chat-tool pre {
-  margin: 2px 0 6px 20px;
+  margin: 2px 0 6px calc(var(--icon-xs) + var(--space-1));
 }
 
 /* An approval is an unboxed question pinned above the composer. */
@@ -1761,7 +1789,7 @@ button.chat-steps[data-finished]:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 2px 14px 10px;
+  padding: 2px var(--chat-inset) 10px;
 }
 .agent-permissions {
   display: flex;
@@ -1896,7 +1924,7 @@ button.chat-steps[data-finished]:hover {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 6px 4px 14px;
+  padding: 4px 6px 4px var(--chat-inset);
   border-top: var(--stroke-hair) solid var(--line-subtle);
 }
 .chat-error span {
@@ -1919,7 +1947,7 @@ button.chat-steps[data-finished]:hover {
 }
 .chat-follow-ups {
   flex: none;
-  padding: 0 14px 6px;
+  padding: 0 var(--chat-inset) 6px;
   color: var(--text-secondary);
   font-size: var(--type-sm);
 }
@@ -1968,22 +1996,27 @@ button.chat-steps[data-finished]:hover {
   anchor-name: --chat-composer;
   flex: none;
   position: relative;
-  padding: 0 var(--space-2) var(--space-2);
+  padding: 0 calc(var(--chat-inset) - var(--space-2)) var(--space-2);
 }
-/* A well with no edge. Typing in it draws the paper ring; high contrast restores its hairline. */
+/* A well with no edge, on the turns' edges with their text column. Typing in it draws the paper ring; high contrast restores its hairline. */
 .composer {
-  border-radius: var(--radius-float);
+  border-radius: var(--radius-control);
   background: var(--surface-raised);
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
 }
 .composer:has(textarea:focus) {
   box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color);
 }
+/* Off until an agent is available: an outline where the well was. */
+.composer:has(textarea:disabled) {
+  background: none;
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
+}
 .chat-review-notes {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: var(--space-2) 6px 0 10px;
+  padding: var(--space-2) 6px 0 var(--space-2);
   color: var(--text-secondary);
   font-size: var(--type-sm);
   white-space: nowrap;
@@ -2035,14 +2068,14 @@ button.chat-steps[data-finished]:hover {
   display: block;
   width: 100%;
   field-sizing: content;
-  min-height: calc(var(--leading-chat) + var(--space-3));
-  max-height: calc(var(--leading-chat) * 8 + var(--space-3));
-  padding: 10px 12px 3px;
+  min-height: calc(var(--chat-leading) + var(--space-3));
+  max-height: calc(var(--chat-leading) * 8 + var(--space-3));
+  padding: 9px var(--space-2) 3px;
   border: 0;
   background: none;
   box-shadow: none;
-  font-size: var(--type-md);
-  line-height: var(--leading-chat);
+  font-size: var(--chat-type);
+  line-height: var(--chat-leading);
   resize: none;
 }
 .composer textarea:hover:not(:disabled) {
@@ -2051,12 +2084,12 @@ button.chat-steps[data-finished]:hover {
 .composer textarea:focus-visible {
   outline: none;
 }
-/* The send button sits 10px from the well's right edge and the row 8px from its foot; the attach glyph lines up with the text above. */
+/* Send sits 6px inside the well's corner; the attach glyph lines up with the text above. */
 .composer-footer {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 1px 10px var(--space-2) 6px;
+  padding: 1px 6px 6px 3px;
 }
 .composer-footer > div {
   flex: 1;
@@ -2201,10 +2234,9 @@ button.chat-steps[data-finished]:hover {
   place-items: center;
   width: var(--size-field);
   height: var(--size-field);
-  border-radius: var(--radius-control);
+  border-radius: 50%;
 }
 .send-button {
-  border-radius: 50%;
   background: var(--selection);
   color: var(--on-selection);
 }
