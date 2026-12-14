@@ -165,7 +165,7 @@ Ctrl+S or Save writes the file as one undo step; Ctrl+Z in the editor undoes typ
 
 ### Compositions
 
-Double-click a sub-composition's clip on the timeline, or select it and press Enter, to edit that composition in the same editor. The viewer shows it on its own, and a line above the ruler says where you are: the project, any composition you came through, and the open one. Click a name to go back to it, or press Esc with nothing selected to go up one level. Each composition keeps its own playhead, selection and timeline zoom, so going back finds the root as you left it. The first time a composition opens with the playhead over its clip, its playhead starts at the frame the root was showing.
+Double-click a sub-composition's clip on the timeline, or select it and press Enter, to edit that composition in the same editor. Captions open in Script instead ([Captions](#captions)). The viewer shows it on its own, and a line above the ruler says where you are: the project, any composition you came through, and the open one. Click a name to go back to it, or press Esc with nothing selected to go up one level. Each composition keeps its own playhead, selection and timeline zoom, so going back finds the root as you left it. The first time a composition opens with the playhead over its clip, its playhead starts at the frame the root was showing.
 
 Editing keys, the inspector, undo and redo, review notes and the agent's context all follow the open composition. A note made inside belongs to it, and opening that note from Review opens the composition first. Draw footage on the GPU applies on every timeline; inside a scene, HyperFrames plays everything.
 
@@ -369,6 +369,8 @@ On the timeline, the captions clip marks each line where it plays, along the bot
 When you save a correction, the viewer keeps just the current line on screen, even while its font loads. If you seek to another word, the viewer stays there when the edit finishes.
 
 Captions follow where the words play now, not the raw recording. Any edit that changes where they play, a Script cut or restore, or a ripple delete, move, trim or mute of the footage on the timeline, lays them out again in the same undo step, so every later line stays on its word. A razor changes nothing. Lock the Captions track or turn its sync lock off to keep them as they are; Script then shows **Update captions**, which lays them out again and keeps word corrections, the style and the font. Following an edit replaces hand edits to the captions file.
+
+Double-clicking the captions clip, pressing Enter on it, or choosing **Edit captions** in its inspector opens Script on the footage those captions come from, where changes last. To edit the captions file by hand anyway, open it from Compositions. A captions track whose file Cutroom did not write, or can no longer read back, opens as a composition.
 
 Select words in Script and choose **Transform words** from the Caption menu to set X, Y, scale, or angle. Apply saves one undo step. Reset clears the selected transforms. Restoring cut words also restores their caption corrections and transforms. Cutting every word clears the captions until you restore some.
 

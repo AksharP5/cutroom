@@ -87,7 +87,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Focus the inspector                          | `Ctrl+9`                                                                                                       | `viewActiveWindowSelectionInspector`                   |
 | Show or hide the mixer                       | `Shift+7`                                                                                                      | `workspacePrimaryWorkspaceAudio`                       |
 | Show or hide code                            | `Ctrl+Alt+C`                                                                                                   | `cutroomToggleCode`                                    |
-| Open the selected composition clip           | `Enter`                                                                                                        | `cutroomOpenComposition`                               |
+| Open the selected composition or captions    | `Enter`                                                                                                        | `cutroomOpenComposition`                               |
 | Show the source or the timeline              | `Alt+Q`                                                                                                        | `viewToggleSourceTimeline`                             |
 | Fullscreen viewer                            | `P`, `Ctrl+F`                                                                                                  | `workspaceViewerModeCinemaViewer`                      |
 | Fit the timeline, or return to the last zoom | `Shift+Z`                                                                                                      | `viewZoomSubZoomToFit`                                 |
@@ -184,7 +184,7 @@ Timeline editing keys such as Q, W, E, X, Shift+X, M and the paste keys act on t
 
 ## Selecting
 
-Ctrl+A selects every clip on unlocked tracks, including tracks with auto-select off and clips that are off. Shift+A and Esc clear the selection. Inside a sub-composition, Esc with nothing selected returns to the composition above, and Enter opens the selected composition clip.
+Ctrl+A selects every clip on unlocked tracks, including tracks with auto-select off and clips that are off. Shift+A and Esc clear the selection. Inside a sub-composition, Esc with nothing selected returns to the composition above, and Enter opens the selected composition clip. On generated captions, Enter opens Script on their footage instead, as double-click does ([Captions](editing.md#captions)).
 
 Shift+V selects the clip Q and W would act on, with its linked partners, and every other clip under the playhead that fits within it, such as a title over the shot. A clip that runs past it, such as a music bed, stays out.
 

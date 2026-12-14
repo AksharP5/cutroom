@@ -11,6 +11,7 @@ import { create } from "zustand";
 import {
   ArrowCounterClockwise,
   CaretRight,
+  ClosedCaptioning,
   SidebarSimple,
   Warning,
 } from "@phosphor-icons/react";
@@ -31,6 +32,7 @@ import {
 } from "../../keymap";
 import { showToast, useWorkspace } from "../../workspace";
 import { editTimeline, loadTimeline, useTimeline } from "../timeline";
+import { openClip } from "../compositions";
 import { formatTimecode } from "../../../shared/timeline/timecode";
 import { TimecodeText } from "../../components/TimecodeText";
 import { combinedGainText, inspectorSubject, timingCommands } from "./fields";
@@ -696,6 +698,16 @@ export function Inspector({
                 />
               </time>
             </span>
+            {clip.captions && (
+              <button
+                type="button"
+                className="text-button inspector-clip-action"
+                onClick={() => void openClip(projectId, clip)}
+              >
+                <ClosedCaptioning size={14} />
+                Edit captions
+              </button>
+            )}
           </div>
           {reviewFirst && changeList}
           {clip.region && !isAudioKind(clip.kind) && (
