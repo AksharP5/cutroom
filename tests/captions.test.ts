@@ -500,6 +500,76 @@ test("a split captions clip exports every piece, one cue where its pieces meet a
   }
 });
 
+test("a razor alone leaves exported subtitles as they were, at 29.97 fps and between repeated lines", async () => {
+  const { project, fixture, json } = await captionsFixture();
+  try {
+    const exports = async (transcriptId: string) => {
+      const text = async (format: string) =>
+        z
+          .object({ text: z.string() })
+          .parse(
+            await json(`/captions/${transcriptId}/export?format=${format}`),
+          ).text;
+      return [await text("srt"), await text("vtt")];
+    };
+    const razor = async (at: number) => {
+      const { revision, timeline } = TimelineViewSchema.parse(
+        await json("/timeline"),
+      );
+      const piece = timeline.clips.find(
+        (clip) =>
+          clip.kind === "composition" &&
+          clip.start < at &&
+          at < clip.start + clip.duration,
+      )!;
+      await json("/commands", "POST", {
+        expectedRevision: revision,
+        commands: [{ type: "split", at, clipIds: [piece.id] }],
+      });
+    };
+    const captioned = async (text: string) => {
+      const transcript = TranscriptSchema.parse(
+        await json("/transcripts/subtitles", "POST", {
+          mediaPath: "talk.mp4",
+          format: "srt",
+          text,
+        }),
+      );
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      });
+      return transcript.id;
+    };
+
+    // Two lines that read the same stay two cues when a razor lands where one hands over to the other.
+    const repeated = await captioned(
+      "1\n00:00:01,000 --> 00:00:02,000\nYeah\n\n2\n00:00:02,000 --> 00:00:03,000\nYeah\n\n3\n00:00:03,000 --> 00:00:04,000\nNo\n",
+    );
+    const whole = await exports(repeated);
+    await razor(60);
+    expect(await exports(repeated)).toEqual(whole);
+
+    // At 30000/1001 a piece's end and the next piece's start can round a microsecond apart.
+    const path = join(project.path, "index.html");
+    await writeFile(
+      path,
+      source.replace(
+        'data-duration="12"',
+        'data-fps="30000/1001" data-duration="12"',
+      ),
+    );
+    const ntsc = await captioned(
+      "1\n00:00:02,500 --> 00:00:04,000\nCut these words\n",
+    );
+    const before = await exports(ntsc);
+    for (let frame = 76; frame < 120; frame++) await razor(frame);
+    expect(await exports(ntsc)).toEqual(before);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("restoring script words brings back their caption corrections", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
