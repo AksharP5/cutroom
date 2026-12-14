@@ -651,6 +651,15 @@ export function Viewer({
               )
                 timing.abort();
             });
+            const landed = async () => {
+              const landing = editsLanding(projectId, shownComposition.current);
+              if (!landing) return false;
+              await new Promise((resolve) => {
+                timingSignal.addEventListener("abort", resolve, { once: true });
+                void landing.then(resolve);
+              });
+              return true;
+            };
             try {
               const { frame, fps } = useTransport.getState();
               if (
@@ -658,6 +667,7 @@ export function Viewer({
                   frameTime(frame, fps),
                   timingSignal,
                   isLatest,
+                  landed,
                   () => {
                     // A newer edit waits for an update the page has started. Abandoning
                     // it would let the page finish it while refusing the next one.
