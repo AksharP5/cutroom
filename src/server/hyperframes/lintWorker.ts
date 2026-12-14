@@ -1,8 +1,18 @@
 import { readFileSync } from "node:fs";
 import { parentPort } from "node:worker_threads";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import {
+  checkSubCompositionUsability,
+  parseHTMLContent,
+  resolvePreviewCompositionSrc,
+} from "@hyperframes/core/compiler";
 import { lintHyperframeHtml, lintProject } from "@hyperframes/core/lint";
-import { readTextFile } from "@hyperframes/parsers/asset-resolution";
+import type { HyperframeLintFinding } from "@hyperframes/core/lint";
+import {
+  collectSubCompositionSrcs,
+  readProjectFile,
+  readTextFile,
+} from "@hyperframes/parsers/asset-resolution";
 import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import {
@@ -165,9 +175,89 @@ function applyCutroomPolicy(
   return { errorsDelta, warningsDelta };
 }
 
+/**
+ * Scenes the entry plays that preview and export cannot open. HyperFrames reads every
+ * data-composition-src from the project root; preview and export also find one beside the scene
+ * that names it, so a scene the editor inserted from its own folder plays.
+ */
+function unusableScenes(dir: string, entry: string) {
+  const findings = new Map<string, HyperframeLintFinding>();
+  const visited = new Set<string>();
+  const report = (src: string, problem: string, fixHint: string) => {
+    if (!findings.has(src))
+      findings.set(src, {
+        code: "missing_or_empty_sub_composition",
+        severity: "error",
+        message: `data-composition-src references "${src}", but ${problem}.`,
+        fixHint,
+      });
+  };
+  const visit = (owner: string, html: string) => {
+    for (const src of collectSubCompositionSrcs(html)) {
+      const selected = resolvePreviewCompositionSrc(dir, owner, src);
+      if (!selected) {
+        report(
+          src,
+          "it is outside the project",
+          "Move the scene into the project folder.",
+        );
+        continue;
+      }
+      if (visited.has(selected.file)) continue;
+      visited.add(selected.file);
+      const read = readProjectFile(selected.file);
+      if (read.kind === "missing") {
+        report(
+          src,
+          "the file does not exist",
+          "Point data-composition-src at an existing scene file.",
+        );
+        continue;
+      }
+      if (read.kind === "folder") {
+        report(
+          src,
+          "it is a folder, not an HTML file",
+          `Point data-composition-src at the HTML file inside the folder, such as "${src}/index.html".`,
+        );
+        continue;
+      }
+      const validity = checkSubCompositionUsability(
+        read.text,
+        parseHTMLContent,
+      );
+      if (!validity.ok) {
+        report(
+          src,
+          validity.detail ?? "the file is empty or could not be parsed",
+          "Write a <template> or <body> holding an element with data-composition-id, data-width and data-height into the scene.",
+        );
+        continue;
+      }
+      visit(relative(dir, selected.file), read.text);
+    }
+  };
+  visit(relative(dir, entry), readTextFile(entry));
+  return [...findings.values()];
+}
+
 async function lintTimelineProject(...args: Parameters<typeof lintProject>) {
-  const [dir] = args;
+  const [dir, entry = join(dir, "index.html")] = args;
   const project = await lintProject(...args);
+  const root = project.results[0]!.result;
+  const stale = root.findings.filter(
+    ({ code }) => code === "missing_or_empty_sub_composition",
+  ).length;
+  const scenes = unusableScenes(dir, resolve(entry));
+  root.findings = [
+    ...root.findings.filter(
+      ({ code }) => code !== "missing_or_empty_sub_composition",
+    ),
+    ...scenes,
+  ];
+  root.errorCount += scenes.length - stale;
+  root.ok = root.errorCount === 0;
+  project.totalErrors += scenes.length - stale;
   for (const { file, result } of project.results) {
     if (
       !isTimelinePath(file) &&
