@@ -3,6 +3,7 @@ import type { CompositionDiagnostic } from "../../shared/preview";
 
 export interface DiagnosticWindow extends Window {
   __hfStartupError?: unknown;
+  __renderReady?: boolean;
   __hfScriptState?: (state: string, file: string) => void;
   __cutroomReadDiagnostics?: () => CompositionDiagnostic[];
 }
@@ -100,7 +101,11 @@ export function compositionScriptSources(
 }
 
 /** Installed before authored scripts, including the compiler's caught setup failures. */
-function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
+function installDiagnostics(
+  entryFile: string,
+  sources: ScriptSource[],
+  bundled: boolean,
+) {
   const sourceFiles = new Map(sources);
   const win = window as DiagnosticWindow;
   const errors: CompositionDiagnostic[] = [];
@@ -219,7 +224,24 @@ function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
       event.reason,
     ),
   );
+  // A timeline's page is bundled, which drops data-composition-src from each scene it inlines.
+  // A scene opened on its own leaves the scenes it plays to the runtime, which empties a host it
+  // cannot load before it reports ready. A clip's other versions are left to the runtime (see
+  // audition.ts).
+  let scenesChecked = false;
+  const checkScenes = () => {
+    scenesChecked = true;
+    for (const host of document.querySelectorAll(
+      "[data-composition-src]:not([data-cutroom-version])",
+    ))
+      if (bundled || !host.firstElementChild)
+        report(
+          host.getAttribute("data-composition-src")!,
+          "Sub-composition could not be loaded.",
+        );
+  };
   win.__cutroomReadDiagnostics = () => {
+    if (!scenesChecked && win.__renderReady) checkScenes();
     if (win.__hfStartupError && win.__hfStartupError !== startupError) {
       startupError = win.__hfStartupError;
       const message = String(startupError);
@@ -241,16 +263,20 @@ function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
   document.addEventListener(
     "DOMContentLoaded",
     () => {
-      // The bundler removes data-composition-src only after successfully inlining a scene. A
-      // clip's other versions are left for the runtime to load (see audition.ts).
-      for (const host of document.querySelectorAll(
-        "[data-composition-src]:not([data-cutroom-version])",
-      ))
-        report(
-          host.getAttribute("data-composition-src")!,
-          "Sub-composition could not be loaded.",
-        );
-      win.__cutroomReadDiagnostics?.();
+      if (bundled) checkScenes();
+      // Every later read checks too (the bridge's replies, a thumbnail's wait), so this stops
+      // within the same bound a thumbnail waits for readiness.
+      const until = performance.now() + 20_000;
+      const read = () => {
+        win.__cutroomReadDiagnostics?.();
+        if (
+          !scenesChecked &&
+          !win.__hfStartupError &&
+          performance.now() < until
+        )
+          setTimeout(read, 50);
+      };
+      read();
     },
     { once: true },
   );
@@ -259,7 +285,11 @@ function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
 export function compositionDiagnosticsScript(
   entryFile: string,
   sources: ScriptSource[],
+  bundled: boolean,
 ) {
-  const input = JSON.stringify([entryFile, sources]).replaceAll("<", "\\u003c");
+  const input = JSON.stringify([entryFile, sources, bundled]).replaceAll(
+    "<",
+    "\\u003c",
+  );
   return `<script>(${installDiagnostics.toString()})(...${input});</script>`;
 }

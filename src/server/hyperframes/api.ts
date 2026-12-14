@@ -2194,6 +2194,7 @@ export function createHyperframesApi(
       sourceTimingRequest && sourceBefore
         ? sourceRegionCss(sourceBefore.content)
         : null,
+      path === "preview",
     );
     const checkedSourceTiming = async (
       compiled: PreviewTiming,
