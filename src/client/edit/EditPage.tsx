@@ -260,7 +260,8 @@ export function EditPage({
   // sizes come from the same measured stage, so the choice never flips back and forth.
   const headTools = useRef<HTMLDivElement>(null);
   const [beside, setBeside] = useState<{
-    margin: number;
+    start: number;
+    end: number;
     covered: number;
   } | null>(null);
   useLayoutEffect(() => {
@@ -308,17 +309,19 @@ export function EditPage({
             .right ?? 0) - area.getBoundingClientRect().left,
         ),
       );
-      const margin = Math.ceil(
-        Math.max(tools.offsetWidth + 2 * gap, covered + gap),
-      );
+      // Export's width on both sides keeps the picture centred; past the cell it centres between.
+      const end = Math.ceil(tools.offsetWidth + 2 * gap);
+      const start = Math.max(end, covered + Math.ceil(gap));
       const rises =
-        fit(full - 2 * margin, low + row + gap) > fit(full, low) + 1;
+        fit(full - start - end, low + row + gap) > fit(full, low) + 1;
       setBeside((current) =>
         !rises
           ? null
-          : current?.margin === margin && current.covered === covered
+          : current?.start === start &&
+              current.end === end &&
+              current.covered === covered
             ? current
-            : { margin, covered },
+            : { start, end, covered },
       );
     };
     decide();
@@ -1105,7 +1108,8 @@ export function EditPage({
         beside === null
           ? undefined
           : ({
-              "--beside-margin": `${beside.margin}px`,
+              "--beside-start": `${beside.start}px`,
+              "--beside-end": `${beside.end}px`,
               "--beside-covered": `${beside.covered}px`,
             } as CSSProperties)
       }
@@ -1144,7 +1148,7 @@ export function EditPage({
             onZoom={setZoom}
             mode={mode}
             fullscreen={fullscreen}
-            inset={beside?.margin ?? 0}
+            inset={beside ? beside.start + beside.end : 0}
             notes={notes}
             onOpenNote={onOpenNote}
             onSaveNote={onSaveNote}

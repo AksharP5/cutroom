@@ -57,8 +57,6 @@
 /* Focus: the left column is one full-height panel. Media, when chosen, takes its body under the
    tabs, inside the work panel's ring, so the column still reads as one panel. */
 .cutroom-app > .workspace[data-left="focus"] {
-  /* The full-height Agent reads at a comfortable measure; a narrow window keeps the picture's room. */
-  --width-left: round(clamp(var(--width-left-min), 30vw, 440px), 1px);
   grid-template-areas:
     "head editor"
     "work editor"
@@ -223,12 +221,12 @@
   height: var(--size-bar, 44px);
 }
 .edit-page[data-head="beside"] > .edit-viewer .edit-stage {
-  margin-inline: var(--beside-margin);
+  margin-inline: var(--beside-start) var(--beside-end);
 }
 /* The notice takes the free corner on the other side of the picture, past the project's cell. */
 .edit-page[data-head="beside"] > .shell-head > .shell-notice {
   flex: none;
-  width: calc(var(--beside-margin) - var(--beside-covered));
+  width: calc(var(--beside-start) - var(--beside-covered));
   max-height: 100%;
   margin: 0 auto 0 var(--beside-covered);
   padding-top: 9px;

@@ -348,7 +348,7 @@
   --breakpoint-drawer: 1304px;
   --breakpoint-rail: 1024px;
   --breakpoint-short: 960px;
-  --width-left: 320px;
+  --width-left: round(clamp(var(--width-left-min), 30vw, 440px), 1px); /* chat reads at a comfortable measure; a narrow window keeps the picture's room */
   --width-left-min: 300px;
   --width-left-max: 560px;
   --work-panel-min: 280px; /* the Agent panel's tabs, a few transcript lines and its composer */

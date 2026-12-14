@@ -19,10 +19,10 @@ test("the left divider keeps room for the viewer and remembers its width across 
   const work = page.getByRole("region", { name: "Project workspace" });
   const viewer = page.getByRole("region", { name: "Viewer" });
   await expect(viewer).toBeVisible();
-  await expect(divider).toHaveAttribute("aria-valuenow", "320");
+  await expect(divider).toHaveAttribute("aria-valuenow", "440");
 
   await divider.press("ArrowRight");
-  await expect(divider).toHaveAttribute("aria-valuenow", "336");
+  await expect(divider).toHaveAttribute("aria-valuenow", "456");
   const seam = await divider.boundingBox();
   if (!seam) throw new Error("The workspace divider has no bounds.");
   const x = seam.x + seam.width / 2;
@@ -32,8 +32,8 @@ test("the left divider keeps room for the viewer and remembers its width across 
   await page.mouse.move(x + 450, y, { steps: 6 });
   await expect
     .poll(() => divider.boundingBox().then((box) => box?.x))
-    .toBeGreaterThan(x + 200);
-  expect((await work.boundingBox())?.width).toBe(336);
+    .toBeGreaterThan(x + 90);
+  expect((await work.boundingBox())?.width).toBe(456);
   await page.mouse.up();
   await expect(divider).toHaveAttribute("aria-valuenow", "560");
   expect((await media.boundingBox())?.width).toBe(560);
@@ -54,7 +54,7 @@ test("the left divider keeps room for the viewer and remembers its width across 
   await page.setViewportSize({ width: 1720, height: 1050 });
   await expect(divider).toHaveAttribute("aria-valuenow", "560");
   await divider.dblclick();
-  await expect(divider).toHaveAttribute("aria-valuenow", "320");
+  await expect(divider).toHaveAttribute("aria-valuenow", "440");
 });
 
 test("the media divider shows more files, keeps room for the agent, and remembers its height", async ({

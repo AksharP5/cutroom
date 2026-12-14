@@ -184,6 +184,20 @@ export function App() {
     leftLayout === "split" && chosenPanel === "media" ? "agent" : chosenPanel;
   const showPanel = (panel: typeof chosenPanel) =>
     useWorkspace.setState({ left: true, leftPanel: panel });
+  // Chromium offers an image dragged within the page as Files too; only a drag from outside imports.
+  const pageDrag = useRef(false);
+  useEffect(() => {
+    const start = () => (pageDrag.current = true);
+    const end = () => (pageDrag.current = false);
+    document.addEventListener("dragstart", start);
+    document.addEventListener("dragend", end);
+    document.addEventListener("drop", end, true);
+    return () => {
+      document.removeEventListener("dragstart", start);
+      document.removeEventListener("dragend", end);
+      document.removeEventListener("drop", end, true);
+    };
+  }, []);
   const chatVisible = leftOpen && leftPanel === "agent";
   const scriptVisibleRef = useRef(false);
   scriptVisibleRef.current = leftOpen && leftPanel === "script";
@@ -747,6 +761,7 @@ export function App() {
             onDragEnter={(event) => {
               if (
                 leftLayout === "focus" &&
+                !pageDrag.current &&
                 event.dataTransfer.types.includes("Files")
               )
                 showPanel("media");

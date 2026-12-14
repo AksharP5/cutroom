@@ -137,9 +137,12 @@ test("the left column closes from the header and its keys, and Media's key opens
       }),
     ).toBe(true);
   }
+  // The picture never reaches under the project's row.
   const head = (await page.locator(".shell-head-left").boundingBox())!;
   const picture = (await page.locator(".edit-picture").boundingBox())!;
-  expect(picture.y).toBeGreaterThanOrEqual(head.y + head.height);
+  expect(
+    picture.y >= head.y + head.height || picture.x >= head.x + head.width,
+  ).toBe(true);
 
   await page.reload();
   await expect(work).toBeHidden();
@@ -245,6 +248,17 @@ test("files dragged from outside onto the Agent open Media and import there, and
   await expect(media).toBeHidden();
   await expect(composer).toBeVisible();
 
+  // Chromium offers an image dragged within the page as Files; it is not an import.
+  const image = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["png"], "frame.png", { type: "image/png" }));
+    return transfer;
+  });
+  await composer.dispatchEvent("dragstart", { dataTransfer: image });
+  await composer.dispatchEvent("dragenter", { dataTransfer: image });
+  await expect(media).toBeHidden();
+  await composer.dispatchEvent("dragend", { dataTransfer: image });
+
   const files = await page.evaluateHandle((data) => {
     const transfer = new DataTransfer();
     transfer.items.add(
@@ -295,4 +309,46 @@ test("Tab from the Media tab goes into the Media it shows", async ({
   await expect(
     page.getByRole("region", { name: "Media", exact: true }).locator(":focus"),
   ).toHaveCount(1);
+});
+
+test("the column's default width follows the layout within a session, as a reload would give it", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Session widths" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const work = page.getByRole("region", { name: "Project workspace" });
+  const picture = page.locator(".edit-picture");
+  await expect.poll(async () => (await work.boundingBox())?.width).toBe(410);
+  await expect.poll(async () => (await picture.boundingBox())?.y).toBe(12);
+  const risen = (await picture.boundingBox())!;
+
+  // Media above keeps the width, so its button stays under the pointer.
+  await page.getByRole("button", { name: "Media above" }).click();
+  await expect.poll(async () => (await work.boundingBox())?.width).toBe(410);
+  await page.getByRole("button", { name: "Media above" }).click();
+
+  // Hidden, the picture rises between the project's cell and Export and keeps its size.
+  await page.getByRole("button", { name: "Left panel", exact: true }).click();
+  await expect(work).toBeHidden();
+  await expect
+    .poll(async () => (await picture.boundingBox())?.width)
+    .toBe(risen.width);
+  expect(await covers(page, "Export")).toBe(false);
+  const cell = (await page.locator(".shell-head-left").boundingBox())!;
+  expect((await picture.boundingBox())!.x).toBeGreaterThan(cell.x + cell.width);
+  await page.reload();
+  await expect
+    .poll(async () => (await picture.boundingBox())?.width)
+    .toBe(risen.width);
+  expect(
+    await page.evaluate(() => localStorage.getItem("cutroom.leftWidth")),
+  ).toBeNull();
 });
