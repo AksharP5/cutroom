@@ -89,15 +89,7 @@ function Timecode({
     write(frames.current, value.slice(-2));
   });
 
-  // A narrow bar hides the clock's leading zeros, so the field it opens leaves them out too.
-  const short = useRef(false);
-  const open = () => {
-    short.current =
-      !!quiet.current && getComputedStyle(quiet.current).display === "none";
-    setDigits("");
-  };
-  useKeymap(duration ? { controlGotoTimecode: open } : {});
-  const typed = (timecodeDigits(digits ?? "").match(/\d\d/g) ?? []).join(":");
+  useKeymap(duration ? { controlGotoTimecode: () => setDigits("") } : {});
 
   const finish = (seek: boolean) => {
     const frame = seek && digits ? parseTimecode(digits, fps) : null;
@@ -114,7 +106,7 @@ function Timecode({
         title={hint("controlGotoTimecode", "Type a time")}
         hidden={digits !== null}
         disabled={duration === 0}
-        onClick={open}
+        onClick={() => setDigits("")}
       >
         <span ref={quiet} className="timecode-quiet" />
         <span ref={head} />
@@ -127,7 +119,7 @@ function Timecode({
           autoFocus
           readOnly
           disabled={duration === 0}
-          value={short.current ? quietTimecode(typed).value : typed}
+          value={(timecodeDigits(digits).match(/\d\d/g) ?? []).join(":")}
           onBlur={() => finish(false)}
           onKeyDown={(event) => {
             if (/^\d$/.test(event.key)) setDigits(digits + event.key);
