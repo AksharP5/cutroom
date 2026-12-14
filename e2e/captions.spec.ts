@@ -200,7 +200,8 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     .locator(".edit-picture")
     .screenshot({ path: info.outputPath("caption-transform-before.png") });
 
-  await page.getByRole("button", { name: "Transform words" }).click();
+  await page.getByRole("button", { name: "Caption", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Transform words" }).click();
   const wordTransform = page.getByRole("form", {
     name: "Caption word transform",
   });
@@ -228,7 +229,8 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     .locator(".edit-picture")
     .screenshot({ path: info.outputPath("caption-transform-result.png") });
 
-  await page.getByRole("button", { name: "Edit caption" }).click();
+  await page.getByRole("button", { name: "Caption", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit caption" }).click();
   await page.getByRole("textbox", { name: "Caption text" }).fill("<b>ROOM</b>");
   await page.getByRole("button", { name: "Save" }).click();
   await shownAt(page, preview, 30, "Make [<b>ROOM</b>] for this");
@@ -240,7 +242,8 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     hasText: /^Cut/,
   });
   await secondCue.click();
-  await page.getByRole("button", { name: "Edit caption" }).click();
+  await page.getByRole("button", { name: "Caption", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit caption" }).click();
   await page.getByRole("textbox", { name: "Caption text" }).fill("Remove");
   await page.getByRole("button", { name: "Save" }).click();
   await shownAt(page, preview, 110, "Remove these [words]");
@@ -707,7 +710,8 @@ test("correcting a word redraws only its line while the scene waits on fonts", a
     await page
       .locator(".transcript-words button", { hasText: /^room/ })
       .click();
-    await page.getByRole("button", { name: "Edit caption" }).click();
+    await page.getByRole("button", { name: "Caption", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit caption" }).click();
     await page.getByRole("textbox", { name: "Caption text" }).fill("ROOM");
     await page.getByRole("button", { name: "Save" }).click();
     await preview.locator(".caption-word", { hasText: /^ROOM$/ }).waitFor();
