@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import type { APIRequestContext } from "@playwright/test";
 import sharp from "sharp";
 import { PipelineResponseSchema } from "../src/shared/pipeline";
 import { ProjectSchema } from "../src/shared/project";
@@ -325,10 +326,8 @@ for (const scenario of [
   });
 }
 
-test("Camera after Screen during Play keeps a picture while the camera plays its own sound", async ({
-  page,
-  request,
-}) => {
+/** A camera and screen take of 16 s, the screen hidden behind the camera. */
+async function mixedTake(request: APIRequestContext) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -383,6 +382,14 @@ test("Camera after Screen during Play keeps a picture while the camera plays its
 <div id="title" class="clip" data-start="0" data-duration="16" data-track-index="2" style="position:absolute;left:456px;top:285px;width:160px;height:52px;background:#36db89"></div>
 </main></body></html>`,
   );
+  return project;
+}
+
+test("Camera after Screen during Play keeps a picture while the camera plays its own sound", async ({
+  page,
+  request,
+}) => {
+  const project = await mixedTake(request);
   // Camera's document comes late, so the plan for it always arrives first.
   let slow = false;
   await page.route("**/isolated-preview?v=*", async (route) => {
@@ -427,4 +434,53 @@ test("Camera after Screen during Play keeps a picture while the camera plays its
   ).toEqual([]);
   expect(pictures.length).toBeGreaterThan(5);
   await page.keyboard.press("Space");
+});
+
+test("Camera after Screen while stopped reads the camera's document at once", async ({
+  page,
+  request,
+}) => {
+  const project = await mixedTake(request);
+  await page.goto(`/#project/${project.id}`);
+  const stage = page.locator(".edit-stage");
+  const time = page.getByRole("button", { name: /^Current time/ });
+  await time.click();
+  const input = page.getByRole("textbox", { name: "Go to time", exact: true });
+  await input.pressSequentially("00000200");
+  await input.press("Enter");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const box = (await page.locator("iframe[data-live]").boundingBox())!;
+  const angle = async () => {
+    const rgb = await sharp(await page.screenshot({ clip: box }))
+      .resize(640, 360)
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    const [red, , blue] = rgb.subarray((640 * 270 + 160) * 3);
+    return red! > blue! + 60 ? "cam" : blue! > red! + 60 ? "screen" : "none";
+  };
+  await page.keyboard.press("2");
+  await expect.poll(angle).toBe("screen");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  // The canvas holds Screen until the camera's document draws, so nothing may wait for the canvas.
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith("/commands"),
+  );
+  const read = page.waitForRequest(
+    (request) =>
+      request.frame() === page.mainFrame() &&
+      request.url().includes("/isolated-preview?"),
+  );
+  await page.keyboard.press("1");
+  await saved;
+  const savedAt = Date.now();
+  await read;
+  expect(Date.now() - savedAt).toBeLessThan(500);
+  const pictures = [];
+  for (let shown = await angle(); shown !== "cam"; shown = await angle())
+    pictures.push(shown);
+  expect(pictures.filter((shown) => shown !== "screen")).toEqual([]);
 });

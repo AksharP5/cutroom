@@ -1431,6 +1431,10 @@ export function attachPipeline(
     get holding() {
       return holding !== null;
     },
+    /** The held edit moves an angle only its document draws, so the canvas waits for that document. */
+    get awaitsDocument() {
+      return holding?.relaid === true;
+    },
     /** The edit's document draws a picture of its own; it takes over unless a plan did first. */
     release() {
       const held = holding;

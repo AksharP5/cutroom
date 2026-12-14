@@ -461,7 +461,8 @@ export function Viewer({
   /**
    * A stopped pipeline draws a saved edit from footage it reads from the server, and reading the
    * edit's document keeps a long timeline's server busy, so the picture goes first. Ends as soon as
-   * the pipeline cannot draw it: it stops, playback or a seek starts, or a newer view replaces it.
+   * the pipeline cannot draw it: it needs that document first, it stops, playback or a seek starts,
+   * or a newer view replaces it.
    */
   const pipelineDrawsEdit = (signal: AbortSignal) =>
     new Promise<void>((resolve) => {
@@ -473,12 +474,13 @@ export function Viewer({
         !revision ||
         !usePipeline.getState().active ||
         state.kind !== "stopped" ||
-        attached.still?.revision === revision
+        attached.still?.revision === revision ||
+        attached.awaitsDocument
       )
         return resolve();
       const stops = [
         attached.onStill((still) => {
-          if (still.revision === revision) done();
+          if (still.revision === revision || attached.awaitsDocument) done();
         }),
         usePipeline.subscribe(({ active }) => {
           if (!active) done();
