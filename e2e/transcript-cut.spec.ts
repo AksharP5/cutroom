@@ -639,6 +639,64 @@ test("a Script cut shows from its reply, without waiting for the panel's refresh
   await expect(word("two")).not.toHaveClass(/word-cut/);
 });
 
+test("Script Undo shows the restored words without waiting for the media list", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Undo before the media list" },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=320x180:r=30",
+    "-t",
+    "3",
+    "-c:v",
+    "libvpx",
+    "-pix_fmt",
+    "yuv420p",
+    join(project.path, "take.webm"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="3"><video id="take" class="clip" src="take.webm" data-start="0" data-duration="3" data-track-index="0"></video></main></body></html>',
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${url}/transcripts/import`, {
+    data: {
+      mediaPath: "take.webm",
+      elementId: "take",
+      words: [
+        { id: "one", text: "One", start: 0, end: 1 },
+        { id: "two", text: "two", start: 1, end: 2 },
+        { id: "three", text: "three", start: 2, end: 3 },
+      ],
+    },
+  });
+  expect(imported.ok()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const word = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  await word("two").click();
+  await page.keyboard.press("Delete");
+  await expect(word("two")).toHaveClass(/word-cut/);
+  // The media list is slow on a long project, and the words do not wait for it.
+  await page.route(`**${url}/media`, () => {});
+  await page.keyboard.press("Control+z");
+  await expect(word("two")).not.toHaveClass(/word-cut/);
+});
+
 for (const laterNote of [false, true])
   test(
     laterNote
