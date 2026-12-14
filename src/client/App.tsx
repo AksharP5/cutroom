@@ -21,6 +21,7 @@ import {
   SidebarSimple,
   WarningCircle,
 } from "@phosphor-icons/react";
+import { flushSync } from "react-dom";
 import { z } from "zod";
 import { ProjectSchema, type Project } from "../shared/project";
 import {
@@ -56,7 +57,13 @@ import { Toast } from "./components/Toast";
 import { Tooltip } from "./components/Tooltip";
 import { MediaDivider, WorkspaceDivider } from "./components/WorkspaceDivider";
 import { clearToasts, showToast, useWorkspace } from "./workspace";
-import { focusPanel, keymap, runAction, useKeymap } from "./keymap";
+import {
+  focusByKeyboard,
+  focusPanel,
+  keymap,
+  runAction,
+  useKeymap,
+} from "./keymap";
 import { MenuButton } from "./components/MenuButton";
 import type { MenuItem } from "./components/menu";
 import { useProblems } from "./lint";
@@ -171,6 +178,7 @@ export function App() {
   const editorTools = { mode, setMode };
   const [sourceRevision, setSourceRevision] = useState(0);
   const reviewTab = useRef<HTMLButtonElement>(null);
+  const panelTabs = useRef<HTMLElement>(null);
   const [promptState, setPromptState] = useState<{
     projectId: string;
     text: string;
@@ -234,6 +242,12 @@ export function App() {
     // Home is already the project list.
     fileProjectManager: () => {
       if (activeProjectId.current) setDialog("projects");
+    },
+    cutroomFocusLeftPanel: () => {
+      flushSync(() => useWorkspace.setState({ left: true }));
+      focusByKeyboard(
+        panelTabs.current?.querySelector<HTMLElement>("[aria-pressed=true]"),
+      );
     },
   });
   const [picker, setPicker] = useState<"file" | "directory" | null>(null);
@@ -767,10 +781,41 @@ export function App() {
                 showPanel("media");
             }}
           >
-            <nav className="workspace-tabs" aria-label="Workspace panels">
+            <nav
+              ref={panelTabs}
+              className="workspace-tabs"
+              aria-label="Workspace panels"
+              onKeyDown={(event) => {
+                const tabs = [
+                  ...event.currentTarget.querySelectorAll("button"),
+                ];
+                const at = tabs.indexOf(event.target as HTMLButtonElement);
+                const to: Record<string, number> = {
+                  ArrowLeft: at - 1,
+                  ArrowRight: at + 1,
+                  Home: 0,
+                  End: tabs.length - 1,
+                };
+                const index = to[event.key];
+                if (
+                  at < 0 ||
+                  index === undefined ||
+                  event.altKey ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.shiftKey
+                )
+                  return;
+                event.preventDefault();
+                const next = tabs[(index + tabs.length) % tabs.length];
+                next.focus();
+                next.click();
+              }}
+            >
               <button
                 className={leftPanel === "agent" ? "active" : ""}
                 aria-pressed={leftPanel === "agent"}
+                tabIndex={leftPanel === "agent" ? 0 : -1}
                 title="Agent"
                 onClick={() => showPanel("agent")}
               >
@@ -782,6 +827,7 @@ export function App() {
                 title="Review"
                 className={leftPanel === "review" ? "active" : ""}
                 aria-pressed={leftPanel === "review"}
+                tabIndex={leftPanel === "review" ? 0 : -1}
                 onClick={() => showPanel("review")}
               >
                 Review
@@ -796,6 +842,7 @@ export function App() {
               <button
                 className={leftPanel === "script" ? "active" : ""}
                 aria-pressed={leftPanel === "script"}
+                tabIndex={leftPanel === "script" ? 0 : -1}
                 title="Script"
                 onClick={() => showPanel("script")}
               >
@@ -805,6 +852,7 @@ export function App() {
                 <button
                   className={leftPanel === "media" ? "active" : ""}
                   aria-pressed={leftPanel === "media"}
+                  tabIndex={leftPanel === "media" ? 0 : -1}
                   title="Media"
                   onClick={() => showPanel("media")}
                 >
