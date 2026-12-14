@@ -1403,6 +1403,11 @@ export function createTimelineRoutes(
           parsed.timeline.fps,
           libraries,
           footageRefusals,
+          new Map(
+            parsed.timeline.clips.flatMap((clip) =>
+              clip.sceneSteps ? [[clip.id, clip.sceneSteps]] : [],
+            ),
+          ),
         ),
       });
     } catch (error) {

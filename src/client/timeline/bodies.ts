@@ -2,7 +2,7 @@ import {
   rampSourceSeconds,
   readClipSource,
 } from "../../shared/timeline/clipTiming";
-import { mediaSettings, peakLevels } from "../../shared/media";
+import { localMediaPath, mediaSettings, peakLevels } from "../../shared/media";
 import type { AudioTrackRole, Clip, Fps } from "../../shared/timeline/schema";
 import { clipEnd } from "../../shared/timeline/apply";
 import {
@@ -32,6 +32,7 @@ import { clipFades } from "../../shared/timeline/mix";
 import type { ViewState } from "./view";
 import { clipVisible } from "../../shared/timeline/tracks";
 import type { TrackMix } from "../../shared/timeline/tracks";
+import type { CaptionLine, CaptionLines } from "./captions";
 
 export interface BodyScene {
   rows: readonly Row[];
@@ -94,6 +95,13 @@ const SETTLE_MS = 150;
 const BAND = 12;
 const BAND_SCRIM = 0.82;
 const NO_FADES = { fadeIn: 0, fadeOut: 0 };
+/** A caption line narrower than this joins its neighbours, so a zoomed-out lane shows stretches of speech. */
+const LINE_MIN = 4;
+/** Lines this close at that scale draw as one stretch. */
+const LINE_JOIN = 2;
+/** A line shows its words from this much room. */
+const LINE_WORDS = 33;
+const LINE_INSET = 4;
 const bucketSeconds = (level: number) =>
   peakLevels[level]! / mediaSettings.peakSampleRate;
 
@@ -134,6 +142,11 @@ export function createBodies(
     locked: Number(token("--track-locked-opacity")),
     seam: token("--clip-filmstrip-seam"),
     scrim: token("--clip-video-body"),
+    nameStrip: parseFloat(token("--size-clip-name")),
+    line: token("--clip-comp-head"),
+    lineText: token("--clip-comp-text"),
+    lineSize: parseFloat(token("--type-2xs")),
+    lineFamily: token("--font-sans"),
     radius: parseFloat(token("--radius-clip")),
     railColor: {
       video: token("--clip-video"),
@@ -167,6 +180,24 @@ export function createBodies(
   );
 
   let scene: BodyScene | null = null;
+  let captions: CaptionLines = new Map();
+  /**
+   * Each caption line's words with the widths of its first word, first two words and so on, in the
+   * font they were measured in, and the words it showed last.
+   */
+  let measured = {
+    font: "",
+    set: "",
+    ellipsis: 0,
+    lines: new WeakMap<
+      CaptionLine,
+      {
+        words: string[];
+        widths: number[];
+        shown: { count: number; text: string };
+      }
+    >(),
+  };
   /** Sound linked to a picture in the scene, drawn as speech. */
   let pictured: ReadonlySet<string> = new Set();
   let view: ViewState | null = null;
@@ -585,6 +616,114 @@ export function createBodies(
       }
     }
 
+    /**
+     * A captions clip's lines along the bottom of its body, from device pixel `x0` where the clip
+     * starts, each with its words where it is wide enough. Lines too narrow to tell apart join
+     * into stretches of speech, so the lane stays quiet zoomed out.
+     */
+    function lines(
+      clip: Clip,
+      shown: readonly CaptionLine[],
+      x0: number,
+      x1: number,
+      y0: number,
+      y1: number,
+    ) {
+      const xa = Math.max(x0, 0);
+      const xb = Math.min(x1, width);
+      if (xb <= xa || y1 <= y0) return;
+      const perSecond = (ppf * dpr * fps.num) / fps.den;
+      const start = clip.mediaStart ?? 0;
+      const at = (seconds: number) =>
+        Math.round(x0 + (seconds - start) * perSecond);
+      const from = start + (xa - x0) / perSecond;
+      const to = start + (xb - x0) / perSecond;
+      let low = 0;
+      let high = shown.length;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (shown[middle]!.end <= from) low = middle + 1;
+        else high = middle;
+      }
+      const blocks = new Path2D();
+      const worded: { line: CaptionLine; a: number; b: number }[] = [];
+      let run: { a: number; b: number } | null = null;
+      const close = () => {
+        if (run) blocks.rect(run.a, y0, Math.max(hair, run.b - run.a), y1 - y0);
+        run = null;
+      };
+      for (let index = low; index < shown.length; index++) {
+        const line = shown[index]!;
+        if (line.start >= to) break;
+        const a = Math.max(xa, at(line.start));
+        const b = Math.min(xb, at(line.end));
+        if (b <= a) continue;
+        if (b - a < LINE_MIN * dpr) {
+          if (run && a - run.b < LINE_JOIN * dpr) run.b = Math.max(run.b, b);
+          else {
+            close();
+            run = { a, b };
+          }
+          continue;
+        }
+        close();
+        // A hair of body parts a line from the next one when they touch.
+        blocks.rect(a, y0, b - a - hair, y1 - y0);
+        worded.push({ line, a, b: b - hair });
+      }
+      close();
+      ctx.fillStyle = tokens.line;
+      ctx.fill(blocks);
+      if (!worded.length || y1 - y0 < tokens.lineSize * dpr * 0.8) return;
+      const font = `${tokens.lineSize * dpr}px ${tokens.lineFamily}`;
+      // The font is set and measured once, not on every paint of a zoom.
+      if (measured.font !== font) {
+        ctx.font = font;
+        measured = {
+          font,
+          set: ctx.font,
+          ellipsis: ctx.measureText("\u2026").width,
+          lines: new WeakMap(),
+        };
+      } else if (ctx.font !== measured.set) ctx.font = font;
+      const { ellipsis } = measured;
+      ctx.fillStyle = tokens.lineText;
+      ctx.textBaseline = "middle";
+      const inset = LINE_INSET * dpr;
+      // A line shows as many whole words as fit, and none when its first word does not.
+      for (const { line, a, b } of worded) {
+        const room = b - a - inset * 2;
+        if (room < LINE_WORDS * dpr) continue;
+        let fit = measured.lines.get(line);
+        if (!fit) {
+          const words = line.text.split(" ");
+          fit = {
+            words,
+            widths: words.map(
+              (_, index) =>
+                ctx.measureText(words.slice(0, index + 1).join(" ")).width,
+            ),
+            shown: { count: words.length, text: line.text },
+          };
+          measured.lines.set(line, fit);
+        }
+        const { words, widths } = fit;
+        let count = words.length;
+        if (widths.at(-1)! > room)
+          while (count > 0 && widths[count - 1]! + ellipsis > room) count--;
+        if (!count) continue;
+        if (fit.shown.count !== count)
+          fit.shown = {
+            count,
+            text:
+              count === words.length
+                ? line.text
+                : `${words.slice(0, count).join(" ")}\u2026`,
+          };
+        ctx.fillText(fit.shown.text, a + inset, (y0 + y1) / 2);
+      }
+    }
+
     const frames = { from: left / ppf, to: right / ppf };
     const backs = new Map<Clip["kind"], { body: Path2D; rail: Path2D }>();
     displaced = [];
@@ -718,6 +857,31 @@ export function createBodies(
       }
       for (const placed of placedClips) {
         if (joined.has(placed) || scene.offline.has(placed.id)) continue;
+        const file =
+          placed.captions && placed.src
+            ? localMediaPath(composition, placed.src)
+            : null;
+        const shown = file && captions.get(file);
+        if (shown) {
+          const shift = offsets.get(placed.id);
+          const { x0, x1 } = box(
+            shift?.x
+              ? { ...placed, start: placed.start + shift.x / ppf }
+              : placed,
+          );
+          const down = Math.round((shift?.y ?? 0) * dpr);
+          dim(!clipVisible(placed, scene.mix));
+          lines(
+            placed,
+            shown,
+            x0,
+            x1,
+            under(tokens.rail + tokens.nameStrip) + down,
+            y1 + down,
+          );
+          dim(false);
+          continue;
+        }
         const image = placed.variableBindings?.image;
         const src =
           (image ? scene.imageSources.get(image) : undefined) ?? placed.src;
@@ -885,6 +1049,11 @@ export function createBodies(
       const active = next?.size ? next : null;
       if (held === active) return;
       held = active;
+      paint();
+    },
+    /** Each captions clip's lines, drawn along the bottom of its body. */
+    captions(next: CaptionLines) {
+      captions = next;
       paint();
     },
     /** The clips to draw. An edit made while the view rests asks for the frames it uncovers. */

@@ -507,6 +507,10 @@ export function editLabel(
                   ? "Disable clip"
                   : "Disabled clip",
             );
+          if (command.audioMuted !== undefined)
+            parts.push(
+              `${command.audioMuted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} clip audio`,
+            );
           if (pending && command.automation !== undefined)
             parts.push(
               command.automation === null

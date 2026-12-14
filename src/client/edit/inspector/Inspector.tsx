@@ -39,13 +39,13 @@ import { combinedGainText, inspectorSubject, timingCommands } from "./fields";
 import type { TimingField } from "./fields";
 import { TransitionSection } from "./TransitionSection";
 import { SourceOut, SpeedRows } from "./SpeedRows";
-import { hasRamp } from "../../../shared/timeline/speed";
+import { hasRamp, takesSpeed } from "../../../shared/timeline/speed";
 import { FieldRow, ValueCell, ValueField } from "./ValueField";
 import { FxRack } from "./FxRack";
 import { AudioGroupRouting } from "./AudioGroupRouting";
 import { TextField } from "./TextField";
 import { LayerTextFields } from "./LayerTextFields";
-import { TitleSection } from "./TitleSection";
+import { Row, TitleSection } from "./TitleSection";
 import { isTitle } from "../../../shared/timeline/title";
 import { clipName } from "../../../shared/timeline/labels";
 import { StyleSection } from "./StyleSection";
@@ -520,6 +520,7 @@ export function Inspector({
       : null;
   // A title's look is its own; the Style section is for every other visual clip.
   const titled = !!clip && isTitle(clip);
+  const placedByScene = !!clip && (!!clip.scene || !!clip.sceneSteps);
   const name =
     clip &&
     (clip.label?.trim() ||
@@ -599,6 +600,7 @@ export function Inspector({
             projectId={projectId}
             timeline={timeline}
             clips={selected}
+            stretch={selection.scene}
           />
           {sound.length > 0 && (
             <details
@@ -808,6 +810,7 @@ export function Inspector({
             projectId={projectId}
             timeline={timeline}
             clips={selected}
+            stretch={selection.scene}
           />
           {sources.map((src) => (
             <SourceSection
@@ -841,7 +844,7 @@ export function Inspector({
                     (value) => value === null,
                   ) ||
                   track?.track.locked ||
-                  !!clip.scene
+                  placedByScene
                 }
                 onClick={() => {
                   // Keyframed rows have no static value; their keyframes stay.
@@ -864,7 +867,7 @@ export function Inspector({
               >
                 <ArrowCounterClockwise size={12} aria-hidden />
               </button>
-              {clip.scene ? (
+              {placedByScene ? (
                 <p className="inspector-reason">Placed by its scene</p>
               ) : (
                 <PositionFields
@@ -874,7 +877,7 @@ export function Inspector({
                   disabled={track?.track.locked}
                 />
               )}
-              {clip.scene ? null : clip.sourceRestrictions?.transform ? (
+              {placedByScene ? null : clip.sourceRestrictions?.transform ? (
                 <p className="inspector-reason">
                   {clip.sourceRestrictions.transform}
                 </p>
@@ -1052,6 +1055,27 @@ export function Inspector({
                     ]);
                   }}
                 />
+                {audio.kind === "video" && (
+                  <Row label="Mute">
+                    <input
+                      type="checkbox"
+                      aria-label="Mute clip audio"
+                      checked={audio.audioMuted === true}
+                      disabled={locked}
+                      onChange={(event) => {
+                        const audioMuted = event.target.checked;
+                        void editTimeline(
+                          projectId,
+                          audioMuted ? "Mute clip audio" : "Unmute clip audio",
+                          () => [
+                            { type: "setClip", clipId: audio.id, audioMuted },
+                          ],
+                        );
+                      }}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    />
+                  </Row>
+                )}
                 <FieldRow
                   label="Fade"
                   disabled={locked}
@@ -1172,13 +1196,15 @@ export function Inspector({
                   />
                   <SourceOut clip={clip} fps={timeline.fps} />
                 </FieldRow>
-                <SpeedRows
-                  key={clip.id}
-                  projectId={projectId}
-                  clip={clip}
-                  fps={timeline.fps}
-                  disabled={track?.track.locked}
-                />
+                {takesSpeed(clip) && (
+                  <SpeedRows
+                    key={clip.id}
+                    projectId={projectId}
+                    clip={clip}
+                    fps={timeline.fps}
+                    disabled={track?.track.locked}
+                  />
+                )}
               </>
             )}
           </details>

@@ -202,6 +202,12 @@ export function ChangeRow({
   const item = useRef<HTMLLIElement>(null);
   const pendingHeight = useRef(0);
   const waiting = pendingEdit(edit);
+  // Undo is busy while it is sent and, once it lands, until a refreshed list brings a new row:
+  // the same change is gone, and a redone one arrives as a new row that can be undone again.
+  const [undoing, setUndoing] = useState<InspectorChange | "sending" | null>(
+    null,
+  );
+  const undoBusy = undoing === "sending" || undoing === edit;
   useLayoutEffect(() => {
     const li = item.current!;
     if (settled !== undefined)
@@ -241,16 +247,28 @@ export function ChangeRow({
     </>
   );
   const said = edit.by === "agent" ? edit.agentLabel : null;
-  // Agent work is titled by what the agent said it was doing. Its second line keeps the
-  // agent's name and what it touched, so an accepted row still says whose it was.
+  const name = edit.agentName ?? "Agent";
+  // The first line is what changed, so the clip and time survive a narrow panel. The second
+  // carries the rest of the batch and, for agent work, whose it was, so an accepted row still
+  // says so. An agent that described its pass is titled by those words instead.
+  const detail =
+    edit.by === "human" ? (
+      edit.more
+    ) : said ? (
+      <>
+        {name}
+        {": "}
+        {summary}
+        {edit.more && ` ${edit.more}`}
+      </>
+    ) : (
+      [edit.more, name].filter(Boolean).join(" · ")
+    );
   const text = (
     <>
       <span className="inspector-change-text">
         {said ? <strong>{said}</strong> : summary}
       </span>
-      {!said && edit.more && (
-        <span className="inspector-change-more">{edit.more}</span>
-      )}
       {edit.by === "human" && clip && fps && (
         <time>
           {shortTime ? (
@@ -262,18 +280,7 @@ export function ChangeRow({
           )}
         </time>
       )}
-      {edit.by === "agent" && (
-        <span className="inspector-change-detail">
-          {edit.agentName ?? "Agent"}
-          {said && (
-            <>
-              {": "}
-              {summary}
-              {edit.more && ` ${edit.more}`}
-            </>
-          )}
-        </span>
-      )}
+      {detail && <span className="inspector-change-detail">{detail}</span>}
     </>
   );
   return (
@@ -300,14 +307,19 @@ export function ChangeRow({
         <button
           className="inspector-undo"
           aria-label={`Undo ${edit.label}`}
+          aria-disabled={undoBusy}
           onClick={() => {
+            if (undoBusy) return;
+            setUndoing("sending");
             onUndo?.();
-            void stepHistory(projectId, "undo", edit.historyId).catch(
-              (error: unknown) =>
+            stepHistory(projectId, "undo", edit.historyId)
+              .then((landed) => setUndoing(landed ? edit : null))
+              .catch((error: unknown) => {
+                setUndoing(null);
                 showToast(
                   error instanceof Error ? error.message : String(error),
-                ),
-            );
+                );
+              });
           }}
         >
           Undo

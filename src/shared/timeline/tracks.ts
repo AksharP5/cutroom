@@ -105,11 +105,13 @@ export const mixHides = (
   clip: Pick<Clip, "track" | "authoredAudioGroupId">,
 ) => mix.hidden.has(clip.track) && !soloedBus(mix, clip);
 
-/** Whether the mix silences this clip's sound, picture aside. */
+/** Whether the clip's own mute or the mix silences its sound, picture aside. */
 export const mixSilences = (
   mix: TrackMix,
-  clip: Pick<Clip, "track" | "authoredAudioGroupId">,
-) => mix.muted.has(clip.track) && !soloedBus(mix, clip);
+  clip: Pick<Clip, "track" | "authoredAudioGroupId" | "audioMuted">,
+) =>
+  clip.audioMuted === true ||
+  (mix.muted.has(clip.track) && !soloedBus(mix, clip));
 
 export const clipVisible = (clip: Clip, mix: TrackMix) =>
   clip.enabled && !mixHides(mix, clip);

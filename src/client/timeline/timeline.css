@@ -975,10 +975,13 @@ input.tl-track-gain {
   border-left: 0;
 }
 
-/* Selection: a 1px paper outline inside the clip, with 2px brackets at its ends, above the bodies and transitions. Instant. */
+/* Selection: a 1px paper outline inside the clip, with 2px brackets at its ends, above the bodies and transitions. A dark
+   line inside the outline keeps it whole on white footage. Instant. */
 .tl-selected {
   z-index: var(--z-clip-selected);
-  box-shadow: inset 0 0 0 var(--stroke-selection) var(--selection);
+  box-shadow:
+    inset 0 0 0 var(--stroke-selection) var(--selection),
+    inset 0 0 0 calc(var(--stroke-selection) + 1px) var(--scrim);
   pointer-events: none;
 }
 /* The brackets overhang by 1px above and below so they stay whole on the top track, under the ruler. */

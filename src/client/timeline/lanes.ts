@@ -20,6 +20,7 @@ import {
   speedCurve,
   speedLevel,
   speedPoints,
+  takesSpeed,
 } from "../../shared/timeline/speed";
 import { speedLineTitle, speedPath } from "./ClipSpeed";
 import { transport } from "../edit/transport";
@@ -1180,7 +1181,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
     const escapedId = CSS.escape(clip.id);
     const speedEl =
-      layer === "speed" && !isAudioKind(clip.kind) && clip.mediaStart !== null
+      layer === "speed" && !isAudioKind(clip.kind) && takesSpeed(clip)
         ? lanes.current?.querySelector(`[data-clip-speed="${escapedId}"]`)
         : null;
     if (speedEl) {
@@ -1612,6 +1613,30 @@ export function useLaneGestures(options: LaneGestureOptions) {
         .elementFromPoint(clientX - 1, clientY)
         ?.closest<HTMLElement>(boxes) ?? null;
     return pick(clientX - 1, seam, fromElement(seam));
+  }
+
+  /**
+   * The clip a right-click acts on: the one painted under the pointer. Chromium paints a clip box
+   * from its nearest CSS pixel but hit-tests its unrounded left edge, so a clip's last painted
+   * pixel can hit the next box. The centre of the pointer's CSS pixel lies in the box painting it.
+   */
+  function menuHitAt(event: {
+    target: EventTarget | null;
+    clientX: number;
+    clientY: number;
+  }) {
+    const hit = hitAt(event, false);
+    const lanesBox = latest.current.viewport.current?.bounds().lanes;
+    const ppf = view()?.ppf;
+    if (!hit || hit.canvasBox || hit.mix || hit.speed || !lanesBox || !ppf)
+      return hit;
+    const scroll = scrolled();
+    const centre = Math.floor(event.clientX) + 0.5;
+    const origin = {
+      left: lanesBox.left - scroll.x,
+      top: lanesBox.top - scroll.y,
+    };
+    return domClipHitAt(centre, event.clientY, origin, ppf, false) ?? hit;
   }
 
   function drawMarquee() {
@@ -2842,6 +2867,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       hoverTag,
     },
     hitAt,
+    menuHitAt,
     /** The view scrolled or zoomed: a drag or resting hover is updated from where the pointer is. */
     refresh() {
       if (gesture.current.phase === "idle") {

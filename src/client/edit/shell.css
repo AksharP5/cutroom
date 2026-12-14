@@ -580,7 +580,8 @@
 }
 
 /* A narrow stage keeps the clock and the view switch; the cut's length goes first, then the width
-   the clock keeps over the track heads, then its leading zeros. */
+   the clock keeps over the track heads, then its size and spacing, then its leading zeros. Every
+   full time is as wide as any other, so typing one never moves the switch. */
 @container shell-bar-start (width < 400px) {
   .edit-duration {
     display: none;
@@ -591,8 +592,20 @@
     width: auto;
     margin-right: var(--space-3);
   }
+  .shell-bar input.edit-now {
+    field-sizing: content;
+  }
 }
-@container shell-bar-start (width < 230px) {
+@container shell-bar-start (width < 244px) {
+  .shell-bar .edit-now {
+    margin-right: var(--space-1);
+    font-size: var(--type-lg);
+  }
+  .shell-bar .shell-views {
+    gap: var(--space-2);
+  }
+}
+@container shell-bar-start (width < 210px) {
   .shell-bar .edit-now .timecode-quiet {
     display: none;
   }

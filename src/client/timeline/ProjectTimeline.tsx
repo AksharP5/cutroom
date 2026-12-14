@@ -182,7 +182,7 @@ export function ProjectTimeline({
         revealTimeline();
         // The store's selection, not this render's: a click just before the key has not rendered.
         const {
-          selection: { ids, transition, gap, editPoint },
+          selection: { ids, transition, gap, editPoint, scene },
           linkedSelection: linked,
           trimKeys,
         } = useTimeline.getState();
@@ -191,6 +191,7 @@ export function ProjectTimeline({
           transition,
           gap,
           editPoint,
+          scene,
           linked,
           ...(tool === "trim" && { trim: trimKeys }),
           frame: clock.frame(),
