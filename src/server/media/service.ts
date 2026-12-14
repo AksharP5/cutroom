@@ -100,6 +100,8 @@ type MediaJob = {
   ready?: ReturnType<typeof Promise.withResolvers<boolean>>;
   /** Settles when the job stops, made or not. */
   finished: ReturnType<typeof Promise.withResolvers<void>>;
+  /** Requests holding on for this frame. */
+  waiting: number;
   /** A ramp run an export waits for: it goes ahead of the background passes. */
   foreground?: boolean;
 };
@@ -311,7 +313,10 @@ export function createMediaService(
         rank(a) - rank(b) ||
         askedAt(b) - askedAt(a) ||
         (a.kind === "frame"
-          ? b.sequence - a.sequence
+          ? // Frames a request holds on for go first, in the order they were asked for; then
+            // the rest, the latest asked first.
+            Math.sign(b.waiting) - Math.sign(a.waiting) ||
+            (a.waiting ? a.sequence - b.sequence : b.sequence - a.sequence)
           : a.sequence - b.sequence),
     );
     while (!closing && queue.length) {
@@ -782,6 +787,7 @@ export function createMediaService(
       machine,
       ready: ramp ? Promise.withResolvers<boolean>() : undefined,
       finished: Promise.withResolvers<void>(),
+      waiting: 0,
       foreground: ramp?.foreground,
       run: async () => {
         let scratch: string | undefined;
@@ -1078,6 +1084,26 @@ export function createMediaService(
   return {
     request,
     rampRun,
+    /**
+     * Holds a request on `job` until it stops, `ms` pass or `signal` aborts; says whether it
+     * stopped. A frame held on goes ahead of frames nobody holds on for.
+     */
+    async hold(job: MediaJob, signal: AbortSignal, ms: number) {
+      if (signal.aborted) return false;
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const stop = () => resolve(false);
+      const timer = setTimeout(stop, ms);
+      signal.addEventListener("abort", stop, { once: true });
+      void job.finished.promise.then(() => resolve(true));
+      job.waiting++;
+      try {
+        return await promise;
+      } finally {
+        job.waiting--;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", stop);
+      }
+    },
     viewerActive() {
       if (closing || process.platform === "win32") return;
       if (resume) {
@@ -1320,6 +1346,7 @@ export function createMediaService(
           progress: job.machine.state.progress,
         });
         job.ready?.resolve(false);
+        job.finished.resolve();
         if (!job.work) continue;
         for (const piece of [...job.work.waiters.keys()])
           settle(

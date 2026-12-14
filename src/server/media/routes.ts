@@ -69,13 +69,15 @@ function headers(etag: string, type: string) {
 
 /** The longest a frame request waits for its extraction before answering that it is still on its way. */
 const FRAME_WAIT_MS = 2000;
-/** A waiting frame is asked for again this often, so it keeps its place as a polled one does. */
-const FRAME_ASK_MS = 200;
 
 type MediaResult = Awaited<ReturnType<MediaService["request"]>>;
 
-/** Answers with the frame once it is made, until the wait runs out or the request goes away. */
+/**
+ * Answers with the frame as soon as it is made, until the wait runs out or the request goes
+ * away. It asks again only when a job it waited on stops: the probe first, then the frame.
+ */
 async function waitForFrame(
+  media: MediaService,
   result: MediaResult,
   ask: () => Promise<MediaResult>,
   signal: AbortSignal,
@@ -85,22 +87,9 @@ async function waitForFrame(
     !result.artifact &&
     result.job &&
     result.state.status !== "failed" &&
-    !signal.aborted &&
-    performance.now() < until
-  ) {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    const timer = setTimeout(
-      resolve,
-      Math.min(FRAME_ASK_MS, until - performance.now()),
-    );
-    const abort = () => resolve();
-    signal.addEventListener("abort", abort, { once: true });
-    void result.job.finished.promise.then(resolve);
-    await promise;
-    clearTimeout(timer);
-    signal.removeEventListener("abort", abort);
-    if (!signal.aborted) result = await ask();
-  }
+    (await media.hold(result.job, signal, until - performance.now()))
+  )
+    result = await ask();
   return result;
 }
 
@@ -162,6 +151,7 @@ export function createMediaRoutes(
       // A timeline frame in view waits for its extraction instead of asking again later.
       if (kind === "frame" && query.wait !== undefined)
         result = await waitForFrame(
+          media,
           result,
           () => media.request(project, path, kind, time),
           c.req.raw.signal,
