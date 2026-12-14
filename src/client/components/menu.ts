@@ -6,7 +6,7 @@ import type { Action } from "../keymap";
  * One row of a context menu. A row with a keymap `action` takes its label and key hint from the
  * keymap and runs the handler that key runs, so the menu can never say or do something else.
  */
-export type MenuEntry = (
+export type MenuCommand = (
   | { action: Action }
   /** `keys` hints at a key the row's own surface handles, such as F2 on a focused tile. */
   | { label: string; run(): void; keys?: string }
@@ -19,13 +19,19 @@ export type MenuEntry = (
   /** A small picture of what the row does, before its label. */
   glyph?: ReactNode;
 };
+/** A row that opens its own rows beside it. Menus nest one level deep. */
+export interface MenuGroup {
+  label: string;
+  items: readonly (MenuCommand | "separator")[];
+}
+export type MenuEntry = MenuCommand | MenuGroup;
 export type MenuItem = MenuEntry | "separator";
 
 /** What a row shows: its label, and the first key bound to its action. */
 export const itemText = (item: MenuEntry) =>
   "action" in item
     ? { label: keymap[item.action].label, keys: keymap[item.action].keys[0] }
-    : { label: item.label, keys: item.keys };
+    : { label: item.label, keys: "keys" in item ? item.keys : undefined };
 
 /** Letters typed within half a second of each other search together. */
 export interface MenuSearch {

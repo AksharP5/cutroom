@@ -57,3 +57,9 @@ export async function readRow(
   await page.keyboard.press("Escape");
   return state;
 }
+
+/** Opens a group of the open clip menu, such as Look, by its row, for the rows it holds. */
+export async function openMenuGroup(page: Page, name: string) {
+  await page.getByRole("menuitem", { name, exact: true }).click();
+  return page.getByRole("menu", { name, exact: true });
+}
