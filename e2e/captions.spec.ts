@@ -932,6 +932,28 @@ test("opening generated captions goes to their footage's caption settings in Scr
   await expect(footage).toHaveText("screen.mp4");
   await expect(path).toHaveCount(0);
 
+  // A razor's second piece plays the same generated file, under a new id.
+  await agent.click();
+  await host("talk.mp4").click();
+  await seek(page, 90);
+  await page.keyboard.press("e");
+  const pieces = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    )
+      .timeline.clips.filter(
+        (clip) => clip.captions && clip.src === "compositions/captions.html",
+      )
+      .sort((a, b) => a.start - b.start)
+      .map((clip) => clip.id);
+  await expect.poll(async () => (await pieces()).length).toBe(2);
+  await timeline.locator(`[data-clip="${(await pieces())[1]}"]`).dblclick();
+  await expect(footage).toBeVisible();
+  await expect(footage).toHaveText("talk.mp4");
+  await expect(path).toHaveCount(0);
+
   await timeline.locator('[data-clip="subtitles"]').dblclick();
   await expect(path).toContainText("subtitles");
   await expect(timeline.locator('[data-clip="line"]')).toBeVisible();

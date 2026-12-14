@@ -228,7 +228,7 @@ export function openHost(projectId: string, clip: Clip) {
 }
 
 /**
- * Opens a clip as double-click and Enter do. Captions Cutroom generated open in Script, whose
+ * Opens a clip as double-click and Enter do. Captions files Cutroom generated open in Script, whose
  * settings survive the next regeneration; other hosts open their composition. False when the clip
  * hosts none.
  */
@@ -249,8 +249,10 @@ export async function openClip(projectId: string, clip: Clip) {
     state.composition !== composition
   )
     return true;
+  // Every piece a razor made of the captions clip plays the same generated file.
+  const file = hostedComposition(clip, composition);
   const generated = listed.captions.find(
-    (item) => item.sourceFile === composition && item.clipId === clip.id,
+    (item) => item.sourceFile === composition && item.file === file,
   );
   if (!generated) return openHost(projectId, clip);
   useWorkspace.setState({
