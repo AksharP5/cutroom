@@ -210,6 +210,8 @@ export function attachPipeline(
     reason: string | null;
     /** The edit moves an angle the old document draws itself, which keeps its old place there. */
     relaid: boolean;
+    /** Angles the edit moves that the old document hid: they hold unless the edit's plan draws them. */
+    revealed: Set<string>;
     /** A plan arrived meanwhile and is read again once the edit's document is shown. */
     replan: boolean;
   } | null = null;
@@ -241,6 +243,15 @@ export function attachPipeline(
     );
     const owner = clipOwner(view.timeline, plan);
     const placedAt = scenePlacements(view.timeline, plan);
+    const order = new Set(plan.order);
+    const revealed = new Set<string>();
+    const native = (clip: Clip) => {
+      const verdict = owner(clip);
+      if (verdict !== null) return verdict === "hyperframes";
+      if (!before.has(clip.id) || order.has(clip.id)) return true;
+      revealed.add(clip.id);
+      return false;
+    };
     const relaid = view.timeline.clips.some(
       (clip) =>
         (clip.scene || clip.sceneSteps) &&
@@ -252,10 +263,12 @@ export function attachPipeline(
                 (other.link !== null &&
                   other.link === clip.link &&
                   angleOf(view.timeline, other))) &&
-              (owner(other) ?? "hyperframes") === "hyperframes",
+              native(other),
           )),
     );
-    return newAngle || relaid ? { view: planned.view, relaid } : undefined;
+    return newAngle || relaid || revealed.size
+      ? { view: planned.view, relaid, revealed }
+      : undefined;
   };
   const sourceColours = new Map<string, FootageColour>();
   const explained = new Set<string>();
@@ -1311,7 +1324,11 @@ export function attachPipeline(
       }
     if ("reason" in next) return giveBack(next.reason);
     // Drawn now, the new layout would show beside the old document's native angles.
-    if (holding?.relaid) {
+    if (
+      holding &&
+      (holding.relaid ||
+        [...holding.revealed].some((id) => !Object.hasOwn(next.drawable, id)))
+    ) {
       holding.replan = true;
       return;
     }
@@ -1319,6 +1336,27 @@ export function attachPipeline(
     for (const [src, colour] of Object.entries(colours)) {
       const path = localMediaPath(view.composition, src);
       if (path !== null) sourceColours.set(path, colour);
+    }
+    // The old picture stays until the canvas can open every angle it now draws; a file still
+    // being prepared leaves the edit to its document.
+    const revealed = holding?.revealed;
+    if (revealed?.size) {
+      const paths = new Set(
+        view.timeline.clips.flatMap((clip) =>
+          revealed.has(clip.id) && clip.src
+            ? (localMediaPath(view.composition, clip.src) ?? [])
+            : [],
+        ),
+      );
+      const opened = await Promise.all([...paths].map(sources.get)).then(
+        () => true,
+        () => false,
+      );
+      if (!isCurrent() || !holding) return;
+      if (!opened) {
+        holding.replan = true;
+        return;
+      }
     }
     holding = null;
     plan = next;
@@ -1405,8 +1443,10 @@ export function attachPipeline(
           : undefined;
       // Leaving the new angle, as Undo does, also leaves the plan asked for it.
       if (holding && !held) planRequest++;
-      if (holding && held) holding.relaid ||= held.relaid;
-      else holding = held ? { ...held, reason: null, replan: false } : null;
+      if (holding && held) {
+        holding.relaid ||= held.relaid;
+        for (const id of held.revealed) holding.revealed.add(id);
+      } else holding = held ? { ...held, reason: null, replan: false } : null;
       // The shown view already holds the edit: draw it once the timeline has shown it, and let
       // the server's plan follow.
       void afterPaint().then(draw);
