@@ -3,6 +3,7 @@ import type { PointerEvent, ReactNode, RefObject } from "react";
 import {
   CornersIn,
   DotsThree,
+  HourglassSimple,
   LinkSimple,
   Magnet,
   Pause,
@@ -39,6 +40,7 @@ import {
 } from "../../shared/timeline/timecode";
 import { frameAtScrubPointer, transport } from "./transport";
 import { ProgrammeRail } from "./ProgrammeRail";
+import { LOADING_FRAME } from "./viewerHandoff";
 import { TimecodeText } from "../components/TimecodeText";
 import type { Transport, TransportState } from "./transport";
 
@@ -62,6 +64,11 @@ function useFrameText(
   }, [player]);
 }
 
+/** Marks a clock whose frame is still loading, in space the clock already leaves after it. */
+const LoadingMark = () => (
+  <HourglassSimple className="clock-loading" weight="bold" aria-hidden />
+);
+
 function Timecode({
   player,
   voiceover,
@@ -75,6 +82,7 @@ function Timecode({
   const [digits, setDigits] = useState<string | null>(null);
   const fps = player.use((state) => state.fps);
   const duration = player.use((state) => state.duration);
+  const loadingFrame = player.use((state) => state.loadingFrame);
   const loaded = useTimeline(
     (state) => player !== transport || state.view !== null,
   );
@@ -103,14 +111,21 @@ function Timecode({
       <button
         className="edit-now"
         aria-label="Current time. Click to type a time."
-        title={hint("controlGotoTimecode", "Type a time")}
+        aria-description={loadingFrame ? LOADING_FRAME : undefined}
+        title={
+          loadingFrame
+            ? `${LOADING_FRAME}. ${hint("controlGotoTimecode", "Type a time")}`
+            : hint("controlGotoTimecode", "Type a time")
+        }
         hidden={digits !== null}
         disabled={duration === 0}
+        data-loading={loadingFrame || undefined}
         onClick={() => setDigits("")}
       >
         <span ref={quiet} className="timecode-quiet" />
         <span ref={head} />
         <span ref={frames} className="edit-now-frames" />
+        {loadingFrame && <LoadingMark />}
       </button>
       {digits !== null && (
         <input
@@ -513,9 +528,8 @@ export function FullscreenControls({
   sourceShown: boolean;
   onExitFullscreen(): void;
 }) {
-  const { state, fps, duration, loop, muted, volume } = player.use(
-    useShallow(({ frame: _, ...rest }) => rest),
-  );
+  const { state, fps, duration, loop, muted, volume, loadingFrame } =
+    player.use(useShallow(({ frame: _, ...rest }) => rest));
   const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
   const effectiveVolume = muted ? 0 : volume;
   const percent = Math.round(effectiveVolume * 100);
@@ -791,9 +805,16 @@ export function FullscreenControls({
             </div>
           )}
         </div>
-        <span className="fs-time" aria-label="Current time">
+        <span
+          className="fs-time"
+          aria-label="Current time"
+          aria-description={loadingFrame ? LOADING_FRAME : undefined}
+          title={loadingFrame ? LOADING_FRAME : undefined}
+          data-loading={loadingFrame || undefined}
+        >
           <span ref={quietRef} className="timecode-quiet" />
           <span ref={valueRef} />
+          {loadingFrame && <LoadingMark />}
         </span>
         <div className="fs-rail">
           {sourceShown ? (

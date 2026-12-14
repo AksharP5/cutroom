@@ -58,6 +58,7 @@ import {
 } from "./versions";
 import {
   createViewerWait,
+  LOADING_FRAME,
   paintViewerWait,
   PLAYBACK_START_LEAD_SECONDS,
   transitionHandoff,
@@ -277,8 +278,8 @@ export function Viewer({
 
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
-    createViewerWait((message, announce) =>
-      paintViewerWait(waitLabel.current, message, announce),
+    createViewerWait((message) =>
+      paintViewerWait(waitLabel.current, transport, message),
     ),
   );
   useLayoutEffect(() => () => showWait(null), [showWait]);
@@ -357,10 +358,9 @@ export function Viewer({
         change.version !== null &&
         canvas.dataset.source === change.version;
       if (ready || canvasCurrent) showWait(null);
-      else if (fallback === "unavailable")
-        showWait("Preview unavailable", true);
-      else if (preparationMessage) showWait(preparationMessage, true);
-      else if (fallback && !keepCanvas) showWait("Preparing preview", true);
+      else if (fallback === "unavailable") showWait("Preview unavailable");
+      else if (preparationMessage) showWait(preparationMessage);
+      else if (fallback && !keepCanvas) showWait("Preparing preview");
       else if (
         state.kind === "stopped" &&
         handoff.confirmed &&
@@ -371,7 +371,7 @@ export function Viewer({
           preview?.getAttribute("data-standin") === "true" ||
           pipelineActive)
       )
-        showWait(`Loading frame ${formatTimecode(frame, fps)}`);
+        showWait(LOADING_FRAME);
       else showWait(null);
 
       if (!ready) element.removeAttribute("data-preview-ready");
@@ -1753,7 +1753,7 @@ export function Viewer({
         <div
           ref={waitLabel}
           className="edit-preparing viewer-wait"
-          aria-hidden="true"
+          role="status"
           hidden
         />
         <div ref={editLabels} className="edit-edge-labels" hidden>

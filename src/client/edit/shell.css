@@ -604,9 +604,23 @@
   .shell-bar .shell-views {
     gap: var(--space-2);
   }
+  /* No room after the clock, so the hourglass takes the place of its dim leading zeros. */
+  .shell-bar .edit-now[data-loading] .timecode-quiet {
+    visibility: hidden;
+  }
+  .shell-bar .edit-now .clock-loading {
+    position: absolute;
+    top: calc(50% - var(--mark) / 2);
+    left: 6px;
+    margin: 0;
+  }
+  .shell-bar .edit-now .timecode-quiet:empty ~ .clock-loading {
+    display: none;
+  }
 }
 @container shell-bar-start (width < 210px) {
-  .shell-bar .edit-now .timecode-quiet {
+  .shell-bar .edit-now .timecode-quiet,
+  .shell-bar .edit-now .clock-loading {
     display: none;
   }
 }
