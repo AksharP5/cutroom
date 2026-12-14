@@ -1,5 +1,5 @@
 // Modified by Cutroom so audio pieces that only touch, to within a sample, are not reported as overlapping,
-// and so an overlap names both of its elements.
+// so an overlap names both of its elements, and so a caller can choose the file each scene reference names.
 export { shouldBlockRender } from "./shouldBlockRender.js";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
@@ -102,6 +102,11 @@ export function unmountedNotice(count: number): string {
 
 export interface ProjectLintOptions {
   includeUnmounted?: boolean;
+  /**
+   * The file a data-composition-src in `owner` (project-relative) names, or null when the
+   * reference is refused. Defaults to the path from the project root.
+   */
+  resolveSubComposition?: (owner: string, src: string) => string | null;
 }
 
 /**
@@ -264,7 +269,8 @@ function resolveCssAssetCandidates(
 function mountedSources(
   projectDir: string,
   rootHtml: string,
-  rootCompSrcPath?: string,
+  rootCompSrcPath: string | undefined,
+  resolveSrc: (owner: string, src: string) => string | null,
 ): HtmlSource[] {
   const sources: HtmlSource[] = [{ html: rootHtml, compSrcPath: rootCompSrcPath }];
   const seen = new Set<string>();
@@ -273,8 +279,8 @@ function mountedSources(
     for (const host of querySelectorAllIncludingTemplates(document, "[data-composition-src]")) {
       const src = host.getAttribute("data-composition-src")?.trim();
       if (!src || isUnresolvedAssetPlaceholder(src) || isRemoteOrInlineUrl(src)) continue;
-      const path = resolve(projectDir, src);
-      if (seen.has(path) || !isWithinProjectRoot(projectDir, path)) continue;
+      const path = resolveSrc(source.compSrcPath ?? "index.html", src);
+      if (!path || seen.has(path) || !isWithinProjectRoot(projectDir, path)) continue;
       seen.add(path);
       const read = readProjectFile(path);
       if (read.kind !== "file") continue;
@@ -307,7 +313,10 @@ export async function lintProject(
   projectDir: string,
   entryFile?: string,
   hostOptions: Pick<HyperframeLinterOptions, "host" | "isSubComposition"> = {},
-  { includeUnmounted = false }: ProjectLintOptions = {},
+  {
+    includeUnmounted = false,
+    resolveSubComposition = (_owner, src) => resolve(projectDir, src),
+  }: ProjectLintOptions = {},
 ): Promise<ProjectLintResult> {
   const indexPath = entryFile ? resolve(entryFile) : resolve(projectDir, "index.html");
   if (entryFile && !isWithinProjectRoot(projectDir, indexPath)) {
@@ -321,7 +330,7 @@ export async function lintProject(
   let totalInfos = 0;
 
   const rootHtml = readTextFile(indexPath);
-  const mounted = mountedSources(projectDir, rootHtml, rootCompSrcPath);
+  const mounted = mountedSources(projectDir, rootHtml, rootCompSrcPath, resolveSubComposition);
   const mountedPaths = new Set(mounted.map((source) => source.compSrcPath));
   const unmountedCompositions: string[] = [];
   const unmountedSources: HtmlSource[] = [];
@@ -406,7 +415,7 @@ export async function lintProject(
       ? lintBlankRootWithStandaloneComposition(rootHtml, [...allHtmlSources, ...unmountedSources])
       : []),
     ...lintDuplicateAudioTracks(projectDir, rootHtml),
-    ...lintMissingOrEmptySubComposition(projectDir, rootHtml),
+    ...lintMissingOrEmptySubComposition(projectDir, rootHtml, rootFile, resolveSubComposition),
     ...(await lintVideoMediaStartPastEof(projectDir, allHtmlSources)),
     ...(await lintHevcPreviewCodec(collectLocalVideoCandidates(projectDir, allHtmlSources))),
   ];
@@ -960,21 +969,29 @@ function lintDuplicateAudioTracks(projectDir: string, rootHtml: string): Hyperfr
 function lintMissingOrEmptySubComposition(
   projectDir: string,
   rootHtml: string,
+  rootFile: string,
+  resolveSrc: (owner: string, src: string) => string | null,
 ): HyperframeLintFinding[] {
   // Dedup by src path — the same reference can appear from nested sub-comps.
   const checked = new Map<string, { srcPath: string; problem: string; folder?: true }>();
   const visited = new Set<string>();
 
   // fallow-ignore-next-line complexity
-  const walk = (html: string): void => {
+  const walk = (html: string, owner: string): void => {
     // Shared scanner — see collectSubCompositionSrcs for why this must be a
     // text scan rather than a DOM query (template content is inert).
     for (const srcPath of collectSubCompositionSrcs(html)) {
-      // data-composition-src is always written root-relative (even from a
+      // By default data-composition-src resolves root-relative (even from a
       // nested sub-composition) — matches the resolution the renderer uses
       // in packages/producer/src/services/htmlCompiler.ts (parseSubCompositions
-      // / assertSubCompositionsUsable).
-      const filePath = resolve(projectDir, srcPath);
+      // / assertSubCompositionsUsable). A caller's resolver may differ.
+      const filePath = resolveSrc(owner, srcPath);
+      if (!filePath) {
+        if (!checked.has(srcPath)) {
+          checked.set(srcPath, { srcPath, problem: "it points outside the project" });
+        }
+        continue;
+      }
 
       // Circular reference guard — same as assertSubCompositionsUsable.
       // Already-visited files were already checked (or are mid-walk); skip
@@ -1015,11 +1032,11 @@ function lintMissingOrEmptySubComposition(
 
       // Usable — recurse into it so nested references are validated too,
       // but only because this file is itself reachable from the root.
-      walk(fileHtml);
+      walk(fileHtml, relative(projectDir, filePath).replace(/\\/g, "/"));
     }
   };
 
-  walk(rootHtml);
+  walk(rootHtml, rootFile);
 
   const findings: HyperframeLintFinding[] = [];
   for (const { srcPath, problem, folder } of checked.values()) {
