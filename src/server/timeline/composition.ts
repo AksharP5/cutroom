@@ -41,6 +41,8 @@ import {
   canonicalText,
   firstTextLine,
   isAudioKind,
+  KeyframesSchema,
+  SceneStepsSchema,
 } from "../../shared/timeline/schema";
 import { fpsToFfmpegArg, parseFpsWithDefault } from "@hyperframes/core";
 import {
@@ -67,7 +69,8 @@ import {
   regionStyle,
 } from "../../shared/timeline/regionStyle";
 import { LOOK_ATTRIBUTE, LOOK_ID, lookTrack } from "../../shared/timeline/look";
-import { SCENES } from "../../shared/timeline/scene";
+import { SCENES, sceneRuns } from "../../shared/timeline/scene";
+import { clipName } from "../../shared/timeline/labels";
 import { readRegion, regionAttribute } from "./regions";
 import {
   CUTROOM_AUDIO_GROUP_PREFIX,
@@ -378,9 +381,36 @@ function clipKind(element: SourceElement): ClipKind {
 function hasVideoAudio({ tag, attrs }: SourceElement) {
   return (
     tag === "video" &&
-    (attrs.muted === undefined || attrs["data-cutroom-muted"] !== undefined) &&
+    (attrs.muted === undefined ||
+      attrs["data-cutroom-muted"] !== undefined ||
+      attrs[AUDIO_MUTED] !== undefined) &&
     (attrs["data-has-audio"] ?? "true") === "true"
   );
+}
+
+const AUDIO_MUTED = "data-cutroom-audio-muted";
+
+/**
+ * The mute attributes a video wants. Its own mute is a plain `muted`, so a writer that does not
+ * know the marker still keeps the sound off; a mute the mix or a hidden clip needs is marked too.
+ */
+function muteAttributes(
+  clip: Clip,
+  mix: TrackMix,
+  attrs: Readonly<Record<string, string>>,
+) {
+  const authored =
+    attrs.muted !== undefined &&
+    attrs["data-cutroom-muted"] === undefined &&
+    attrs[AUDIO_MUTED] === undefined;
+  const sound = clip.kind === "video" && clip.hasAudio;
+  const own = sound && clip.audioMuted === true;
+  const off = sound && (!clip.enabled || mixSilences(mix, clip));
+  return {
+    muted: authored || off,
+    "data-cutroom-muted": off && !authored && !own,
+    [AUDIO_MUTED]: own,
+  };
 }
 
 /** A title must have both valid settings and words that can be edited as plain text. */
@@ -1559,6 +1589,10 @@ function projectMarkup(
       kind === "video"
         ? SCENES.find((name) => name === element.attrs[SCENE_ATTRIBUTE])
         : undefined;
+    const steps =
+      kind === "video" &&
+      element.attrs[SCENE_ATTRIBUTE] === undefined &&
+      readSteps(element.attrs[STEPS]);
     const clip: Clip = {
       id,
       track: read.trackIndex,
@@ -1576,6 +1610,9 @@ function projectMarkup(
       ...((kind === "video" || isAudioKind(kind)) &&
         element.attrs.loop !== undefined && { loop: true }),
       hasAudio,
+      ...(kind === "video" &&
+        hasAudio &&
+        element.attrs[AUDIO_MUTED] !== undefined && { audioMuted: true }),
       link: element.attrs["data-link"] || null,
       label:
         element.attrs["data-timeline-label"] ??
@@ -1647,6 +1684,7 @@ function projectMarkup(
           ? readBackground(element.attrs[BACKGROUND_ATTRIBUTE])
           : null,
       ...(scene && { scene }),
+      ...(steps && { sceneSteps: steps }),
       enabled:
         element.attrs["data-hidden"] === undefined ||
         element.attrs["data-cutroom-track-hidden"] !== undefined,
@@ -1694,7 +1732,7 @@ function projectMarkup(
           0,
         ),
     tracks: settings.tracks,
-    clips,
+    clips: adoptLayouts(clips, settings.sources, compositionSize(root)),
     markers: settings.markers.map(({ time, duration, ...marker }) => ({
       ...marker,
       frame: toFrames(time, fps),
@@ -2024,6 +2062,115 @@ const isManagedAudioGroup = (element: SourceElement) =>
   element.attrs["data-cutroom-track"] !== undefined;
 const ROUTED_AUDIO_GROUP = "data-cutroom-audio-group";
 export const SCENE_ATTRIBUTE = "data-cutroom-scene";
+export const STEPS = "data-cutroom-scene-steps";
+
+function readSteps(text?: string): Clip["sceneSteps"] {
+  if (!text) return;
+  try {
+    const parsed = SceneStepsSchema.safeParse(JSON.parse(text));
+    if (parsed.success && JSON.stringify(parsed.data) === text)
+      return parsed.data;
+  } catch {
+    return;
+  }
+}
+
+const stepsText = (clip: Clip) =>
+  clip.sceneSteps ? JSON.stringify(clip.sceneSteps) : null;
+
+const MAX_KEYFRAMES = 1_000;
+const NO_CROP = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
+ * A held clip's layout as Hold keyframes on position, scale and crop, one key per run inside the
+ * clip, which builds without layout steps draw as ordinary motion. A hidden angle is cropped away
+ * from the top, so its own sound keeps playing.
+ */
+function layoutKeyframes(
+  runs: ReturnType<typeof sceneRuns>,
+  clip: Clip,
+  frame: { width: number; height: number },
+) {
+  const shown = runs(clip).filter(
+    (run) => run.frame >= 0 && run.frame < clip.duration,
+  );
+  if (shown.length > MAX_KEYFRAMES)
+    throw new TimelineError(
+      "unsupported",
+      `${clipName(clip)} would change layout ${shown.length} times; a clip holds at most ${MAX_KEYFRAMES.toLocaleString("en-US")} changes.`,
+    );
+  const keys = <V>(value: (p: (typeof shown)[number]["placement"]) => V) =>
+    shown.map(({ frame, placement }) => ({
+      frame,
+      value: value(placement),
+      ease: "hold" as const,
+    }));
+  return KeyframesSchema.parse({
+    position: keys((p) => ({ x: p.x ?? 0, y: p.y ?? 0 })),
+    scale: keys((p) => ({ x: p.scaleX ?? 1, y: p.scaleY ?? 1 })),
+    crop: keys((p) =>
+      p.enabled ? (p.crop ?? NO_CROP) : { ...NO_CROP, top: frame.height },
+    ),
+  });
+}
+
+/**
+ * The timeline as saved files hold it: each held clip also carries its layout as Hold keyframes on
+ * position, scale and crop, compiled from its steps, beside any keyframes of its own.
+ */
+export function storedTimeline<T extends Pick<Timeline, "clips" | "sources">>(
+  timeline: T,
+  size: { width: number; height: number },
+): T {
+  if (!timeline.clips.some((c) => c.sceneSteps)) return timeline;
+  const runs = sceneRuns(timeline, size);
+  return {
+    ...timeline,
+    clips: timeline.clips.map((clip) =>
+      clip.sceneSteps
+        ? {
+            ...clip,
+            keyframes: {
+              ...clip.keyframes,
+              ...layoutKeyframes(runs, clip, size),
+            },
+          }
+        : clip,
+    ),
+  };
+}
+
+/**
+ * Trusts a saved layout label only while the clip's position, scale and crop keyframes are exactly
+ * what it compiles to, then keeps just the clip's own keyframes. Otherwise something else edited
+ * that motion, and the clip reads as the ordinary keyframed clip it shows.
+ */
+function adoptLayouts(
+  clips: Clip[],
+  sources: Timeline["sources"],
+  size: { width: number; height: number },
+): Clip[] {
+  if (!clips.some((c) => c.sceneSteps)) return clips;
+  const runs = sceneRuns({ clips, sources }, size);
+  return clips.map((clip) => {
+    if (!clip.sceneSteps) return clip;
+    const { position, scale, crop, ...own } = clip.keyframes ?? {};
+    const matches = (() => {
+      try {
+        return (
+          JSON.stringify({ position, scale, crop }) ===
+          JSON.stringify(layoutKeyframes(runs, clip, size))
+        );
+      } catch {
+        return false;
+      }
+    })();
+    if (matches)
+      return { ...clip, keyframes: Object.keys(own).length ? own : null };
+    const { sceneSteps: _, ...plain } = clip;
+    return plain;
+  });
+}
 const MAIN_GAIN_ATTRIBUTE = "data-cutroom-main-gain";
 const COLOR_GROUP_ATTRIBUTE = "data-color-group";
 /** Marks Cutroom's `<hf-color-group>` for one source file and names the file. */
@@ -2250,6 +2397,9 @@ function clipChanges(
     changes.push(["data-cutroom-speed-span", speedSpan(after)]);
   if (before.scene !== after.scene)
     changes.push([SCENE_ATTRIBUTE, after.scene ?? null]);
+  // A label that no longer matches its keyframes was dropped on read; the write removes it.
+  if ((element.attrs[STEPS] ?? null) !== stepsText(after))
+    changes.push([STEPS, stepsText(after)]);
   if (before.playbackRate !== after.playbackRate)
     changes.push(["data-playback-rate", String(after.playbackRate)]);
   if (before.x !== after.x || before.y !== after.y)
@@ -2362,18 +2512,10 @@ function clipChanges(
   if (has("data-cutroom-track-hidden") !== trackHidden)
     changes.push(["data-cutroom-track-hidden", trackHidden ? "" : null]);
   // Muting embedded sound must keep the picture visible and preserve the authored mute.
-  const soundOff =
-    after.kind === "video" &&
-    after.hasAudio &&
-    (!after.enabled || mixSilences(mix, after));
-  const authoredMuted = has("muted") && !has("data-cutroom-muted");
-  if (has("muted") !== (authoredMuted || soundOff))
-    changes.push(["muted", authoredMuted || soundOff ? "" : null]);
-  if (has("data-cutroom-muted") !== (soundOff && !authoredMuted))
-    changes.push([
-      "data-cutroom-muted",
-      soundOff && !authoredMuted ? "" : null,
-    ]);
+  for (const [name, wanted] of Object.entries(
+    muteAttributes(after, mix, element.attrs),
+  ))
+    if (has(name) !== wanted) changes.push([name, wanted ? "" : null]);
   return changes;
 }
 
@@ -3373,17 +3515,16 @@ function insertMarkup(
     ["data-track-index", String(clip.track)],
     ...(clip.link ? [["data-link", clip.link] as const] : []),
     ...(clip.scene ? [[SCENE_ATTRIBUTE, clip.scene] as const] : []),
+    ...(clip.sceneSteps ? [[STEPS, stepsText(clip)] as const] : []),
     ...(!clip.enabled || mixHides(mix, clip)
       ? [["data-hidden", ""] as const]
       : []),
     ...(clip.enabled && mixHides(mix, clip)
       ? [["data-cutroom-track-hidden", ""] as const]
       : []),
-    ...(clip.kind === "video" &&
-    clip.hasAudio &&
-    (!clip.enabled || mixSilences(mix, clip))
-      ? [["muted", ""] as const, ["data-cutroom-muted", ""] as const]
-      : []),
+    ...Object.entries(muteAttributes(clip, mix, {})).flatMap(([name, on]) =>
+      on ? [[name, ""] as const] : [],
+    ),
     ...(clip.mediaStart
       ? [
           [
@@ -3774,10 +3915,11 @@ function generatedStyleEdits(
  * added or removed, and nothing else in the document is touched.
  */
 export function refreshGeneratedStyles(parsed: ParsedComposition) {
+  const size = compositionSize(parsed.root);
   const edits = generatedStyleEdits(
     parsed,
-    parsed.timeline,
-    regionStyle(parsed.timeline, compositionSize(parsed.root)),
+    storedTimeline(parsed.timeline, size),
+    regionStyle(parsed.timeline, size),
   ).filter((edit) => edit.start < edit.end && edit.text);
   return edits.length ? applyEdits(parsed.html, edits) : null;
 }
@@ -4103,7 +4245,7 @@ function patchElementTagMarkup(
 
 export function patchComposition(
   parsed: ParsedComposition,
-  after: Timeline,
+  edited: Timeline,
   origins: ReadonlyMap<string, ClipOrigin>,
   clipboards: ReadonlyMap<string, ParsedComposition> = new Map(),
   /** The compositions new hosts play, by `src`. */
@@ -4114,7 +4256,18 @@ export function patchComposition(
   /** The media facts the caller reads the written source back with, so the two reads share one projection. */
   _readBack?: Pick<ProjectionOptions, "silentMedia" | "mediaFiles">,
 ): string {
-  const { html, timeline: before } = parsed;
+  const { html } = parsed;
+  for (const c of edited.clips)
+    if (
+      c.sceneSteps &&
+      (c.keyframes?.position || c.keyframes?.scale || c.keyframes?.crop)
+    )
+      throw new TimelineError(
+        "unsupported",
+        "This layout needs video without animated geometry.",
+      );
+  const before = storedTimeline(parsed.timeline, compositionSize(parsed.root));
+  const after = storedTimeline(edited, format ?? compositionSize(parsed.root));
   const { fps } = after;
   const rewriteTiming = fps !== before.fps;
   const hostedComposition = (src: string) => {
@@ -4373,19 +4526,12 @@ export function patchComposition(
           element.attrs["data-cutroom-track-hidden"] !== undefined;
         const hidden = !clip.enabled || mixHides(mix, clip);
         const trackHidden = clip.enabled && mixHides(mix, clip);
-        const soundOff =
-          clip.kind === "video" &&
-          clip.hasAudio &&
-          (!clip.enabled || mixSilences(mix, clip));
-        const hasMuted = element.attrs.muted !== undefined;
-        const hasCutroomMuted =
-          element.attrs["data-cutroom-muted"] !== undefined;
-        const authoredMuted = hasMuted && !hasCutroomMuted;
         if (
           hasHidden === hidden &&
           hasTrackHidden === trackHidden &&
-          hasMuted === (authoredMuted || soundOff) &&
-          hasCutroomMuted === (soundOff && !authoredMuted)
+          Object.entries(muteAttributes(clip, mix, element.attrs)).every(
+            ([name, wanted]) => (element.attrs[name] !== undefined) === wanted,
+          )
         ) {
           if (!persistTrackMix) continue;
           const audioGroup = element.attrs["data-audio-group"];

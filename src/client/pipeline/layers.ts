@@ -11,6 +11,7 @@ import {
 import type { Zoom } from "../../shared/timeline/regionStyle";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { LOOK_ID, lookClip, lookLayer } from "../../shared/timeline/look";
+import { sceneRuns } from "../../shared/timeline/scene";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import type { PipelinePlan } from "../../shared/pipeline";
 
@@ -56,6 +57,41 @@ function timelineZooms(timeline: Timeline, plan: Plan) {
   zoomsOf.set(timeline, { plan, byId });
   return byId;
 }
+const placementsOf = new WeakMap<
+  Timeline,
+  { plan: Plan; at: (clip: Clip, frame: number) => Clip | null }
+>();
+/**
+ * A scene clip as it is placed at a frame, from the layout runs its saved placement or keyframes
+ * are written from, or null when its files are not measured yet. Each run is one clip, made once.
+ */
+export function scenePlacements(timeline: Timeline, plan: Plan) {
+  const kept = placementsOf.get(timeline);
+  if (kept?.plan === plan) return kept.at;
+  const runs = sceneRuns(timeline, plan);
+  const placed = new WeakMap<Clip, { from: number; clip: Clip }[] | null>();
+  const at = (clip: Clip, frame: number) => {
+    let pieces = placed.get(clip);
+    if (pieces === undefined) {
+      try {
+        pieces = runs(clip).map(({ frame: from, placement }) => ({
+          from,
+          clip: { ...clip, ...placement },
+        }));
+      } catch {
+        pieces = null;
+      }
+      placed.set(clip, pieces);
+    }
+    const local = frame - clip.start;
+    return (
+      (pieces?.findLast(({ from }) => from <= local) ?? pieces?.[0])?.clip ??
+      null
+    );
+  };
+  placementsOf.set(timeline, { plan, at });
+  return at;
+}
 function clipPiece(clip: Clip, fps: Timeline["fps"]) {
   let piece = pieces.get(clip);
   if (!piece) pieces.set(clip, (piece = resolveClip(clip, fps)));
@@ -77,37 +113,18 @@ type FrameLayers = {
   htmlUngraded?: string[];
 };
 
+type Owner = Fit | "hyperframes";
 /**
- * Which drawable video clips show at a frame, bottom first, and how their transitions draw them.
- * HyperFrames draws the plan's other videos above them. Null when a video the plan never
- * classified shows there, or an edit has put one of HyperFrames' videos beneath one of the
- * pipeline's, so the frame needs HyperFrames.
- *
- * A clip's element runs across its transitions: it starts `framesBefore` its first frame and ends
- * `framesAfter` its last. Cutroom's transitions sheet animates it in element-local seconds. A cross
- * dissolve fades only the clip later in the document; a dip takes the picture to black and back.
+ * Who draws a video clip: the plan's verdict, or for a piece an edit just made, such as the
+ * razor's, the verdict of the clip it came from. Null when neither is known.
  */
-function layerQuery(
-  timeline: Timeline,
-  plan: Plan,
-  from: number,
-  to: number,
-  drawsHtml: boolean,
-  draftClip?: string,
-) {
-  const { fps } = timeline;
-  const zooms = timelineZooms(timeline, plan);
-  const fractional = new Set(plan.fractional);
+export function clipOwner(timeline: Timeline, plan: Plan) {
   const order = new Map(plan.order.map((id, index) => [id, index]));
-  const off = new Set(
-    timeline.tracks.filter((track) => !track.enabled).map(({ index }) => index),
-  );
-  type Owner = Fit | "hyperframes";
   const named = (id: string): Owner | undefined => {
     if (Object.hasOwn(plan.drawable, id)) return plan.drawable[id]!;
     if (Object.hasOwn(plan.hyperframes, id)) return "hyperframes";
   };
-  const ownerOf = (clip: Clip): Owner | null => {
+  return (clip: Clip): Owner | null => {
     const owner = named(clip.id);
     if (owner === "hyperframes") return owner;
     if (clip.sourceRestrictions?.grade) return null;
@@ -128,6 +145,35 @@ function layerQuery(
     const owners = new Set(known.map((other) => named(other.id)!));
     return owners.size === 1 ? [...owners][0]! : null;
   };
+}
+
+/**
+ * Which drawable video clips show at a frame, bottom first, and how their transitions draw them.
+ * HyperFrames draws the plan's other videos above them. Null when a video the plan never
+ * classified shows there, or an edit has put one of HyperFrames' videos beneath one of the
+ * pipeline's, so the frame needs HyperFrames.
+ *
+ * A clip's element runs across its transitions: it starts `framesBefore` its first frame and ends
+ * `framesAfter` its last. Cutroom's transitions sheet animates it in element-local seconds. A cross
+ * dissolve fades only the clip later in the document; a dip takes the picture to black and back.
+ */
+function layerQuery(
+  timeline: Timeline,
+  plan: Plan,
+  from: number,
+  to: number,
+  drawsHtml: boolean,
+  draftClip?: string,
+) {
+  const { fps } = timeline;
+  const zooms = timelineZooms(timeline, plan);
+  const placedAt = scenePlacements(timeline, plan);
+  const fractional = new Set(plan.fractional);
+  const order = new Map(plan.order.map((id, index) => [id, index]));
+  const off = new Set(
+    timeline.tracks.filter((track) => !track.enabled).map(({ index }) => index),
+  );
+  const ownerOf = clipOwner(timeline, plan);
   // The lookahead visits every frame in the window. Prepare its metadata and candidate
   // intervals once; ownership still sees the whole timeline, including clips outside it.
   type Candidate = { clip: Clip; first: number; end: number };
@@ -175,7 +221,9 @@ function layerQuery(
       track: number;
       video: boolean;
     }[] = [];
-    for (const { clip, first, end } of candidates) {
+    for (const candidate of candidates) {
+      const { first, end } = candidate;
+      let { clip } = candidate;
       if (frame < first || frame >= end) continue;
       // A blur or highlight reads the pictures beneath it, which only HyperFrames composites.
       if (clip.adjustment && clip.region?.effect !== "zoom") return null;
@@ -193,6 +241,15 @@ function layerQuery(
         continue;
       }
       if (clip.mediaStart === null) return null;
+      // A scene places the clip from its file's role and size, ahead of the saved fields that
+      // a pending edit has not placed yet, such as a piece the razor just cut.
+      if (clip.scene || clip.sceneSteps) {
+        const placed = placedAt(clip, frame);
+        // An angle its layout hides draws nothing there, as the export leaves it out.
+        if (placed && !placed.enabled) continue;
+        if (placed) clip = placed;
+        else if (clip.sceneSteps) return null;
+      }
       const partner = (edge: "in" | "out") =>
         timeline.clips.find(
           (other) =>

@@ -510,7 +510,9 @@ test("scene keys paint forward from the playhead like a switcher, or set the sel
     timeline.clips
       .filter((item) => item.src === "camera.mp4" && item.kind === "video")
       .toSorted((a, b) => a.start - b.start)
-      .map((item) => [item.start, item.scene]);
+      .flatMap((item) =>
+        item.sceneSteps!.map(({ frame, value }) => [item.start + frame, value]),
+      );
   const painted = tap(
     tap(tap(take, "cutroomSceneScreen", 60), "cutroomSceneCamera", 120),
     "cutroomSceneSide",
@@ -522,21 +524,42 @@ test("scene keys paint forward from the playhead like a switcher, or set the sel
     [120, "camera"],
     [180, "side"],
   ]);
-  // The screen's pieces switch with the camera's.
+  expect(painted.clips).toHaveLength(3);
   expect(
     painted.clips
       .filter((item) => item.src === "screen.mp4")
-      .map((item) => item.scene),
+      .flatMap((item) => item.sceneSteps!.map((step) => step.value)),
   ).toEqual(["camera", "screen", "camera", "side"]);
   // A tap that changes nothing adds no cut and no undo step.
   expect(press("cutroomSceneSide", painted, 240)).toEqual([]);
-  const voice = painted.clips.find(
-    (item) => item.kind === "audio" && item.start === 60,
-  )!;
-  expect(selectedScenes(painted, [voice]).scenes).toEqual(new Set(["screen"]));
-  expect(press("cutroomSceneNone", painted, 240, [voice.id])).toEqual([
+  expect(press("cutroomSceneNone", painted, 60)).toEqual([
     { type: "setScene", from: 60, to: 120, scene: null },
   ]);
+  const cut = apply(painted, [
+    { type: "split", at: 120, clipIds: ["cam"] },
+    { type: "split", at: 60, clipIds: ["cam"] },
+  ]);
+  expect(cut.clips).toHaveLength(9);
+  const voice = cut.clips.find(
+    (item) => item.kind === "audio" && item.start === 60,
+  )!;
+  expect(selectedScenes(cut, [voice]).scenes).toEqual(new Set(["screen"]));
+  expect(press("cutroomSceneNone", cut, 240, [voice.id])).toEqual([
+    { type: "setScene", from: 60, to: 120, scene: null },
+  ]);
+  // A stretch picked on the scene strip is set alone, though its whole clips are selected.
+  const stretch = { from: 60, to: 120 };
+  const whole = new Set(["cam", "scr", "voice"]);
+  expect(selectedScenes(painted, painted.clips, stretch).scenes).toEqual(
+    new Set(["screen"]),
+  );
+  expect(
+    editKeys.cutroomSceneInset.commands(painted, {
+      selection: whole,
+      frame: 200,
+      scene: stretch,
+    }),
+  ).toEqual([{ type: "setScene", from: 60, to: 120, scene: "inset" }]);
   const locked = {
     ...take,
     tracks: sequence([{ index: 0, locked: true }]).tracks,
@@ -544,13 +567,13 @@ test("scene keys paint forward from the playhead like a switcher, or set the sel
   const side = tap(locked, "cutroomSceneSide", 60);
   expect(press("cutroomSceneSide", side, 120)).toEqual([]);
 
-  const screenRun = painted.clips.find(
+  const screenRun = cut.clips.find(
     (item) => item.src === "camera.mp4" && item.start === 60,
   )!;
-  expect(
-    press("cutroomSceneInset", painted, 0, [screenRun.id, "voice"]),
-  ).toEqual([{ type: "setScene", from: 0, to: 120, scene: "inset" }]);
-  expect(press("cutroomSceneNone", painted, 0, [screenRun.id])).toEqual([
+  expect(press("cutroomSceneInset", cut, 0, [screenRun.id, "voice"])).toEqual([
+    { type: "setScene", from: 0, to: 120, scene: "inset" },
+  ]);
+  expect(press("cutroomSceneNone", cut, 0, [screenRun.id])).toEqual([
     { type: "setScene", from: 60, to: 120, scene: null },
   ]);
   expect(() => press("cutroomSceneScreen", sequence(), 60)).toThrow(
