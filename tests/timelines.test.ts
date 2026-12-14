@@ -727,6 +727,64 @@ test("lint checks the open timeline's media and scenes in full, and every timeli
   expect(await lint("index.html")).not.toContain("video_missing_muted");
 });
 
+test("a scene's font is declared by the timelines that play it, not by another timeline", async () => {
+  fixture.app.route(
+    "/api",
+    createHyperframesApi(fixture.store, fixture.review),
+  );
+  const timeline = (families: string[], scenes: string[]) =>
+    source
+      .replace(
+        "<head></head>",
+        `<head><style>${families.map((family) => `@font-face{font-family:"${family}";src:url("font.woff2")}`).join("")}</style></head>`,
+      )
+      .replace(
+        "</main>",
+        `${scenes.map((scene) => `<div id="${scene}" class="clip" data-composition-id="${scene}" data-composition-src="compositions/${scene}.html" data-start="0" data-duration="2" data-track-index="1"></div>`).join("")}</main>`,
+      );
+  await writeFile(
+    at("index.html"),
+    timeline(["Brand Sans"], ["intro", "shared"]),
+  );
+  await writeFile(
+    at("Cut.html"),
+    timeline(["Brand Sans", "Cut Display"], ["cut", "shared"]),
+  );
+  await mkdir(at("compositions"));
+  for (const [scene, family] of [
+    ["intro", "Brand Sans"],
+    ["cut", "Brand Sans"],
+    // Only Cut.html declares it, and index.html plays this scene too.
+    ["shared", "Cut Display"],
+    // Played by no timeline.
+    ["loose", "Brand Sans"],
+  ])
+    await writeFile(
+      at(`compositions/${scene}.html`),
+      `<template><div data-composition-id="${scene}" data-duration="2"><style>p{font-family:"${family}",sans-serif}</style><p>Words</p></div></template>`,
+    );
+  const missingFonts = async (open?: string) =>
+    z
+      .object({
+        findings: z.array(z.object({ code: z.string(), file: z.string() })),
+      })
+      .parse(
+        await (
+          await fixture.app.request(
+            `/api/projects/${project.id}/lint${open ? `?composition=${encodeURIComponent(open)}` : ""}`,
+          )
+        ).json(),
+      )
+      .findings.filter(({ code }) => code === "font_family_without_font_face")
+      .map(({ file }) => file)
+      .sort();
+  for (const open of [undefined, "index.html", "Cut.html"])
+    expect(await missingFonts(open)).toEqual([
+      "compositions/loose.html",
+      "compositions/shared.html",
+    ]);
+});
+
 test("a font picked for a duplicate's split captions reaches every file they play", async () => {
   await writeFile(
     at("index.html"),
