@@ -33,7 +33,12 @@ import {
 } from "../keymap";
 import type { Action } from "../keymap";
 import { ProjectTimeline } from "../timeline/ProjectTimeline";
-import { gapStarts, selectedSpan } from "../timeline/selection";
+import {
+  gapStarts,
+  selectedSpan,
+  selectionAtPlayhead,
+} from "../timeline/selection";
+import type { FrameRange } from "../timeline/math";
 import { agentSpans } from "../timeline/math";
 import type { AgentSpan } from "../timeline/math";
 import { subscribeProjectEvents } from "../api";
@@ -805,6 +810,12 @@ export function EditPage({
     useTimingEdit.setState({ field });
   };
 
+  const playAround = ({ from, to }: FrameRange) => {
+    // Play Around uses two seconds of pre-roll and post-roll.
+    const roll = toFrames(2, playing().fps);
+    player.playAround(from - roll, to + roll);
+  };
+
   const handlers: Partial<Record<Action, () => void>> = {
     editPointer: () => setMode("select"),
     editTrim: () => setMode("trim"),
@@ -821,17 +832,27 @@ export function EditPage({
       player.dispatch({ type: "shuttle", dir: "reverse", fast: true }),
     controlStop: () => jog.press("stop"),
     controlPlayAroundToPlayAroundCurrentSelection: () => {
-      const { frame, fps } = playing();
+      const { frame } = playing();
       const view = useTimeline.getState().view;
-      const span = (!sourceShown &&
+      playAround(
+        (!sourceShown &&
+          view &&
+          selectedSpan(view.timeline, useTimeline.getState().selection)) || {
+          from: frame,
+          to: frame,
+        },
+      );
+    },
+    controlPlayAroundToPlayAroundCurrentClip: () => {
+      const { frame, duration } = playing();
+      // A loaded source is the clip.
+      if (sourceShown) return playAround({ from: 0, to: duration });
+      const view = useTimeline.getState().view;
+      const span =
         view &&
-        selectedSpan(view.timeline, useTimeline.getState().selection)) || {
-        from: frame,
-        to: frame,
-      };
-      // Play Around uses two seconds of pre-roll and post-roll.
-      const roll = toFrames(2, fps);
-      player.playAround(span.from - roll, span.to + roll);
+        selectedSpan(view.timeline, selectionAtPlayhead(view.timeline, frame));
+      if (!span) return void notice("No clip under the playhead.");
+      playAround(span);
     },
     controlStepReverse: () => stepWithHud(player, -1, "f"),
     controlStepForward: () => stepWithHud(player, 1, "f"),
