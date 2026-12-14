@@ -3423,14 +3423,18 @@ function stylesheetLocation(roots: SourceElement[], scope: CompositionScope) {
   const head = template
     ? undefined
     : live.find((element) => element.tag === "head");
+  const html = live.find((element) => element.tag === "html");
   return {
     at:
       template?.openEnd ??
       head?.openEnd ??
-      live.find((element) => element.tag === "html")?.openEnd ??
+      html?.openEnd ??
       roots[0]?.start ??
       0,
-    needsHead: !template && !head && scope === "document",
+    // HyperFrames' bundler finds no body content in a scene whose <html> opens straight into a
+    // <style>, then skips inlining it.
+    needsHead:
+      !template && !head && (scope === "document" || html !== undefined),
   };
 }
 
