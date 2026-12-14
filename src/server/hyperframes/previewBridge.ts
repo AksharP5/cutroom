@@ -1911,6 +1911,10 @@ function installPreviewBridge(
   const ROOT_COMPOSITION =
     "[data-composition-id]:not([data-composition-id] [data-composition-id])";
   const pipelineSheet = new CSSStyleSheet();
+  /** Keyframe rules for scene layouts taken in place during Play, by keyframes value. */
+  const liveLayoutSheet = new CSSStyleSheet();
+  const liveLayoutRules = new Map<string, string>();
+  let liveLayoutBase = "";
   let pipelineActive = false;
   let pipelineDrawn = new Set<string>();
   /** A video's timeline id: its id, or HyperFrames' own when it has none. */
@@ -4120,24 +4124,42 @@ function installPreviewBridge(
             !writes.length ||
             !("shown" in data) ||
             data.shown !== state().mixSignature ||
+            !("base" in data) ||
+            typeof data.base !== "string" ||
             !("rules" in data) ||
-            typeof data.rules !== "string" ||
+            !data.rules ||
+            typeof data.rules !== "object" ||
+            Object.values(data.rules).some(
+              (rule) => typeof rule !== "string",
+            ) ||
             !("mixSignature" in data) ||
             typeof data.mixSignature !== "string"
           ) {
             reply(id, undefined, { mixApplied: false });
             return;
           }
-          let sheet = document.querySelector("style[data-cutroom-live-layout]");
-          if (!sheet) {
-            sheet = document.createElement("style");
-            sheet.setAttribute("data-cutroom-live-layout", "");
-            document.head.append(sheet);
-          }
-          sheet.append(data.rules + "\n");
+          for (const [value, rule] of Object.entries(data.rules))
+            liveLayoutRules.set(value, String(rule));
           for (const [element, name, value] of writes)
             if (value === null) element.removeAttribute(name);
             else element.setAttribute(name, value);
+          // The sheet holds only the values clips show now; the page's own holds the loaded ones.
+          const shown = new Set(
+            [...document.querySelectorAll("[data-cutroom-keyframes]")].map(
+              (element) => element.getAttribute("data-cutroom-keyframes"),
+            ),
+          );
+          for (const value of liveLayoutRules.keys())
+            if (!shown.has(value)) liveLayoutRules.delete(value);
+          liveLayoutBase ||= data.base;
+          liveLayoutSheet.replaceSync(
+            [liveLayoutBase, ...liveLayoutRules.values()].join("\n"),
+          );
+          if (!document.adoptedStyleSheets.includes(liveLayoutSheet))
+            document.adoptedStyleSheets = [
+              ...document.adoptedStyleSheets,
+              liveLayoutSheet,
+            ];
           // Animations follow their new keyframes; media and their sound are left alone.
           win.__hfDiscoverAdapters?.();
           document

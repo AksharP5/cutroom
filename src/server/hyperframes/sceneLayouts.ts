@@ -119,8 +119,8 @@ export function sceneLayouts(html: string) {
 
 /**
  * The writes that take a page from `shown` to `next` when they differ only in their clips' scene
- * layouts, with the generated rules for the keyframes written; null when nothing else is all
- * that differs.
+ * layouts, with the generated rules for each keyframes value written; null when they differ
+ * in anything else, or not at all.
  */
 export function sceneLayoutUpdate(
   shown: SceneLayouts,
@@ -135,13 +135,19 @@ export function sceneLayoutUpdate(
     if (NAMES.some((name) => before[name] !== after[name])) clips[id] = after;
   }
   if (!Object.keys(clips).length) return null;
-  const keyframes = Object.values(clips).flatMap(
-    (values) => values[KEYFRAMES_ATTRIBUTE] ?? [],
-  );
+  // Alone, a value generates the base rule every value shares, then its own rules.
+  const blocks = new Map<string, string[]>();
+  for (const values of Object.values(clips)) {
+    const value = values[KEYFRAMES_ATTRIBUTE];
+    const lines = value && keyframeStyle([value], next.fps)?.split("\n");
+    if (value && lines) blocks.set(value, lines.slice(1, -1));
+  }
+  const [base = ""] = blocks.values().next().value ?? [];
   return {
     clips,
-    rules:
-      keyframeStyle(keyframes, next.fps)?.split("\n").slice(1, -1).join("\n") ??
-      "",
+    base,
+    rules: Object.fromEntries(
+      [...blocks].map(([value, [, ...rules]]) => [value, rules.join("\n")]),
+    ),
   };
 }

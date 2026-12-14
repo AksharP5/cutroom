@@ -316,9 +316,13 @@ export function createHyperframesApi(
     served: { html: string; document?: Document };
     /** The served markup of each scene the page can swap in place. */
     sceneParts: ReadonlyMap<string, string>;
-    /** The page's scene layouts, as loaded or last sent during Play, under its mix signature then. */
-    layouts?: { signature: string; layouts: SceneLayouts };
+    /**
+     * The page's scene layouts under their mix signatures: as last known shown, and as last sent
+     * during Play, which the page shows only once it asks from that signature.
+     */
+    layouts?: { shown: PageLayouts; sent?: PageLayouts };
   };
+  type PageLayouts = { signature: string; layouts: SceneLayouts };
   const sourceTimings = new Map<string, SourceTiming>();
   const rememberSourceTiming = (id: string, timing: SourceTiming) => {
     sourceTimings.delete(id);
@@ -2109,15 +2113,24 @@ export function createHyperframesApi(
         url.searchParams.get("cutroom-layout") ?? "",
       );
       const shownMix = url.searchParams.get("cutroom-shown");
-      const shown =
-        shownPage?.layouts && shownMix === shownPage.layouts.signature
-          ? shownPage.layouts.layouts
-          : null;
-      // Like the mix, from before sound copies: a copy plays what its file does.
-      const next = shown && !audition && !ramp && sceneLayouts(unsounded);
-      const layout = next && sceneLayoutUpdate(shown, next);
-      if (shownPage && next && layout)
-        shownPage.layouts = { signature: mix.signature, layouts: next };
+      const shown = [shownPage?.layouts?.sent, shownPage?.layouts?.shown].find(
+        (layouts) => layouts?.signature === shownMix,
+      );
+      // An edit to faders alone keeps the signature. Like the mix, from before sound copies.
+      const next =
+        shown &&
+        mix.signature !== shown.signature &&
+        !audition &&
+        !ramp &&
+        sceneLayouts(unsounded);
+      const layout = next && sceneLayoutUpdate(shown.layouts, next);
+      if (shownPage && shown)
+        shownPage.layouts = {
+          shown,
+          sent: layout
+            ? { signature: mix.signature, layouts: next }
+            : undefined,
+        };
       return new Response(JSON.stringify(layout ? { ...mix, layout } : mix), {
         status: response.status,
         headers,
@@ -2176,7 +2189,10 @@ export function createHyperframesApi(
       if (!audition && !ramp)
         setTimeout(() => {
           const layouts = sceneLayouts(unsounded);
-          if (layouts) timing.layouts ??= { signature: mix.signature, layouts };
+          if (layouts)
+            timing.layouts ??= {
+              shown: { signature: mix.signature, layouts },
+            };
         });
       return timing;
     };
