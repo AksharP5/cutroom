@@ -60,7 +60,10 @@ import type { MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
-import { bundleToSingleHtml } from "@hyperframes/core/compiler";
+import {
+  bundleToSingleHtml,
+  isTemplateEntry,
+} from "@hyperframes/core/compiler";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
 import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { AUDITION_PARAM, auditionDocument } from "./audition";
@@ -1165,7 +1168,18 @@ export function createHyperframesApi(
     );
     return url.href;
   };
-  /** Another timeline is bundled as index.html is; a scene previews as its own document, as Studio's drill-in does. */
+  /** Another timeline is bundled as index.html is. A template holds a scene, even at the project's root. */
+  const bundledTimeline = async (
+    project: { path: string },
+    composition: string,
+  ) =>
+    composition !== "index.html" &&
+    (await listTimelines(project)).includes(composition) &&
+    readFile(join(project.path, composition), "utf8").then(
+      (html) => !isTemplateEntry(html),
+      () => false,
+    );
+  /** Points a preview at a composition; a scene previews as its own document, as Studio's drill-in does. */
   const previewComposition = async (
     url: URL,
     projectId: string,
@@ -1173,7 +1187,7 @@ export function createHyperframesApi(
   ) => {
     url.pathname = `/api/projects/${encodeURIComponent(projectId)}/preview`;
     if (composition === "index.html") return;
-    if ((await listTimelines(await store.get(projectId))).includes(composition))
+    if (await bundledTimeline(await store.get(projectId), composition))
       url.searchParams.set("entry", composition);
     else
       url.pathname += `/comp/${composition.split("/").map(encodeURIComponent).join("/")}`;
@@ -1366,7 +1380,8 @@ export function createHyperframesApi(
         },
       });
       const build = timingBuild.getStore();
-      if (build) {
+      // Live timing approves index.html's build alone: another timeline's says nothing about it.
+      if (build && (options?.entryFile ?? "index.html") === "index.html") {
         build.allowed = policy.contract() === "attributes";
         if (build.signature) {
           const key = `${dir}\0${build.signature}`;
@@ -1824,11 +1839,7 @@ export function createHyperframesApi(
     if (timingOnly && (loaded?.projectId !== projectId || !loaded.allowed))
       return c.json({ error: "This document requires a reload." }, 409);
     const project = await store.get(projectId);
-    if (
-      entry !== null &&
-      (entry === "index.html" ||
-        !(await listTimelines(project)).includes(entry))
-    )
+    if (entry !== null && !(await bundledTimeline(project, entry)))
       return c.notFound();
     const navigation =
       !!documentId &&

@@ -35,6 +35,17 @@ test("another timeline previews as its own page with every scene inside, and an 
     await writeFile(join(project.path, "index.html"), timeline("ORIGINAL"));
     await writeFile(join(project.path, "Copy.html"), timeline("COPY"));
     await writeFile(join(project.path, "notes.html"), "<p>NOTES</p>");
+    await writeFile(
+      join(project.path, "Inline.html"),
+      timeline("INLINE").replace(
+        "</main>",
+        '</main><template id="later"><p>LATER</p></template>',
+      ),
+    );
+    await writeFile(
+      join(project.path, "solo.html"),
+      `<template><main data-composition-id="solo" data-width="320" data-height="240" data-duration="4"><div id="solo-title" class="clip" data-start="0" data-duration="4" data-track-index="0">SOLO</div></main></template>`,
+    );
 
     const open = async (composition: string) => {
       const redirect = await app.request(
@@ -73,12 +84,20 @@ test("another timeline previews as its own page with every scene inside, and an 
     expect(new URL(scene.url).pathname).toEndWith(
       "/preview/comp/scenes/outer.html",
     );
+    // A template holds a scene wherever it sits; a timeline with a template in it is still a timeline.
+    const solo = await open("solo.html");
+    expect(new URL(solo.url).pathname).toEndWith("/preview/comp/solo.html");
+    expect(await solo.response.text()).toContain(">SOLO<");
+    expect(
+      new URL((await open("Inline.html")).url).searchParams.get("entry"),
+    ).toBe("Inline.html");
     expect(scene.response.status).toBe(200);
 
     const prefix = copy.url.slice(0, copy.url.indexOf("preview?"));
     for (const entry of [
       "index.html",
       "notes.html",
+      "solo.html",
       "scenes/outer.html",
       "../Copy.html",
     ])
@@ -167,9 +186,14 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         );
         return red! < 20 && blue! > 230;
       };
+      await writeFile(
+        join(project.path, "solo.html"),
+        `<template><main data-composition-id="solo" data-width="320" data-height="240" data-duration="4" style="position:relative;width:320px;height:240px;background:rgb(255,255,255)"><div id="solo-blue" class="clip" data-start="1" data-duration="3" data-track-index="0" style="position:absolute;inset:0;background:rgb(0,0,255)"></div></main></template>`,
+      );
       expect(await blue("index.html", 1)).toBe(true);
       expect(await blue("Copy.html", 1)).toBe(false);
       expect(await blue("Copy.html", 3)).toBe(true);
+      expect(await blue("solo.html", 2)).toBe(true);
     } finally {
       await server.stop(true);
       await editor.dispose();
@@ -178,3 +202,58 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
 );
+
+test("building another timeline leaves the original's live timing decision alone", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-timeline-approval-"));
+  const store = await createProjectStore({ dataDir: root });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  // A second body child keeps these documents on the compiler path.
+  const page = (start = 0) =>
+    `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4"><div id="title" class="clip" data-start="${start}" data-duration="2">Words</div></main><aside hidden></aside></body></html>`;
+  const scripted = (html: string) =>
+    html.replace("</body>", "<script>window.authored = true</script></body>");
+  try {
+    for (const [index, copy, live] of [
+      // An authored script needs a reload, even after the copy is built.
+      [scripted(page(1)), page(), false],
+      // A copy's script does not stop the original updating live.
+      [page(1), scripted(page()), true],
+    ] as const) {
+      const project = await store.create({ name: "Approval" });
+      await writeFile(join(project.path, "index.html"), page());
+      await writeFile(join(project.path, "Copy.html"), copy);
+      const load = async (document: string, composition: string) => {
+        const url = (
+          await app.request(
+            `/api/projects/${project.id}/isolated-preview?document=${project.id}-${document}&composition=${composition}`,
+          )
+        ).headers.get("location")!;
+        expect(
+          (
+            await app.request(url, {
+              headers: {
+                "sec-fetch-dest": "iframe",
+                "sec-fetch-site": "same-origin",
+              },
+            })
+          ).status,
+        ).toBe(200);
+        return url;
+      };
+      const open = await load("open", "index.html");
+      await writeFile(join(project.path, "index.html"), index);
+      // Another tab builds the edited original, then the copy is built at the same signature.
+      await load("other", "index.html");
+      await load("copy", "Copy.html");
+      const reply = await app.request(`${open}&cutroom-timing=1`);
+      expect(reply.status).toBe(200);
+      const { timing } = (await reply.json()) as { timing: unknown };
+      expect(timing !== null).toBe(live);
+    }
+  } finally {
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
