@@ -2157,6 +2157,7 @@ export function createHyperframesApi(
       // An edit to faders alone keeps the signature. Like the mix, from before sound copies.
       const next =
         shown &&
+        indexPage &&
         mix.signature !== shown.signature &&
         !audition &&
         !ramp &&
