@@ -198,6 +198,7 @@ export function attachPipeline(
   );
   let plan: Plan | null = null;
   let still: PipelineStill | null = null;
+  const stillListeners = new Set<(still: PipelineStill) => void>();
   /** The saved source the plan was read from, and the timeline revision it describes. */
   let planned: { source: string; timeline: string; view: TimelineView } | null =
     null;
@@ -1085,6 +1086,7 @@ export function attachPipeline(
         state.kind === "stopped" && !standIn
           ? { revision: view.revision, frame }
           : null;
+      if (still) for (const listener of stillListeners) listener(still);
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
@@ -1407,6 +1409,11 @@ export function attachPipeline(
   return {
     get still() {
       return still;
+    },
+    /** Calls back with each stopped picture drawn. Returns the unsubscribe. */
+    onStill(listener: (still: PipelineStill) => void) {
+      stillListeners.add(listener);
+      return () => void stillListeners.delete(listener);
     },
     get holding() {
       return holding !== null;
