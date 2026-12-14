@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parentPort } from "node:worker_threads";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { resolvePreviewCompositionSrc } from "@hyperframes/core/compiler";
 import { lintHyperframeHtml, lintProject } from "@hyperframes/core/lint";
 import { readTextFile } from "@hyperframes/parsers/asset-resolution";
 import { defaultTreeAdapter, parse } from "parse5";
@@ -166,8 +167,13 @@ function applyCutroomPolicy(
 }
 
 async function lintTimelineProject(...args: Parameters<typeof lintProject>) {
-  const [dir] = args;
-  const project = await lintProject(...args);
+  const [dir, entry, host, options] = args;
+  // Scenes open as in preview and export: from the project root, then beside the scene naming them.
+  const project = await lintProject(dir, entry, host, {
+    ...options,
+    resolveSubComposition: (owner, src) =>
+      resolvePreviewCompositionSrc(dir, owner, src)?.file ?? null,
+  });
   for (const { file, result } of project.results) {
     if (
       !isTimelinePath(file) &&
