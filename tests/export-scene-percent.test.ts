@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileForRender } from "@hyperframes/producer";
 
-const scene = (id: string) =>
-  `<main data-composition-id="inner" data-width="320" data-height="180" data-duration="2"><p id="${id}">${id}</p></main>`;
+const scene = (id: string, body = "") =>
+  `<main data-composition-id="inner" data-width="320" data-height="180" data-duration="2"><p id="${id}">${id}</p>${body}</main>`;
 const mount = (src: string) =>
   `<main data-composition-id="main" data-width="320" data-height="180" data-duration="2"><div id="host" data-composition-id="inner" data-composition-src="${src}" data-start="0" data-duration="2" data-track-index="0"></div></main>`;
 
@@ -29,12 +29,24 @@ test("export plays the scene whose file name holds a literal %20, as the timelin
     await writeFile(join(project, "scenes", "a%20b.html"), scene("literal"));
     await writeFile(join(project, "scenes", "a b.html"), scene("spaced"));
     await writeFile(join(project, "scenes", `q"x.html`), scene("quoted"));
+    await writeFile(join(project, "scenes", "50%20#x.html"), scene("hashed"));
+    await mkdir(join(project, "d%20x"));
+    await writeFile(
+      join(project, "d%20x", "s.html"),
+      scene("folder", '<img id="pic" src="img.png">'),
+    );
+    await writeFile(join(project, "d%20x", "img.png"), "scene");
+    await writeFile(join(project, "img.png"), "root");
 
     const literal = await compile("scenes/a%2520b.html");
     expect(literal).toContain('id="literal"');
     expect(literal).not.toContain('id="spaced"');
     expect(await compile("/scenes/a%20b.html")).toContain('id="spaced"');
     expect(await compile("scenes/q%22x.html")).toContain('id="quoted"');
+    expect(await compile("scenes/50%2520%23x.html")).toContain('id="hashed"');
+    expect(await compile("d%2520x/s.html")).toMatch(
+      /<img[^>]* id="pic" src="d%2520x\/img\.png">/,
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
