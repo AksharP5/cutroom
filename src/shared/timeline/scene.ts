@@ -137,6 +137,19 @@ export function windowScenes(
   return split ? held(kept) : { sceneSteps: kept };
 }
 
+/** Moves each step to the frame that now shows its source moment; a step squeezed onto its successor's frame gives way to it. */
+export function retimeScenes(steps: Steps, frameOf: (frame: number) => number) {
+  const moved = steps.map(({ frame, value }, i) => ({
+    frame: i ? frameOf(frame) : Math.min(0, frameOf(frame)),
+    value,
+  }));
+  return {
+    sceneSteps: moved.filter(
+      ({ frame }, i) => i === moved.length - 1 || frame < moved[i + 1]!.frame,
+    ),
+  };
+}
+
 export function joinScenes(left: Clip, right: Clip) {
   if (!left.sceneSteps && !right.sceneSteps) return {};
   const offset = right.start - left.start;

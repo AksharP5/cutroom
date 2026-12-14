@@ -135,6 +135,7 @@ import {
   holdIfNeeded,
   joinScenes,
   sceneRuns,
+  retimeScenes,
   windowScenes,
 } from "./scene";
 import type { Scene } from "./scene";
@@ -2300,6 +2301,18 @@ function run(
             ...(clip.versions && {
               versions: shownVersionAt(clip, timing.mediaStart, fps),
             }),
+            ...(speedChanged &&
+              clip.sceneSteps &&
+              retimeScenes(
+                clip.sceneSteps,
+                (frame) =>
+                  groupStart +
+                  retimedFrames(head, clip.playbackRate, playbackRate, phase, {
+                    frames: frame,
+                    rate: clip.playbackRate,
+                  }) -
+                  start,
+              )),
             ...(speedChanged && {
               speedSpan: {
                 ...span,

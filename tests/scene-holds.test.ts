@@ -328,6 +328,42 @@ test("a frame rate change keeps held layouts on the same moments", () => {
   ]);
 });
 
+test("doubling the speed keeps held layouts on their source moments and other keyframes where they were", () => {
+  const base = setup(true);
+  const held = save(base.html, base.timeline, [
+    { type: "setScene", from: 60, to: 120, scene: "inset" },
+    {
+      type: "setKeyframe",
+      clipId: "cam",
+      property: "opacity",
+      frame: 40,
+      value: 0.5,
+    },
+  ]);
+  const fast = save(held.html, held.timeline, [
+    { type: "setTiming", clipId: "cam", playbackRate: 2 },
+  ]);
+  for (const id of ["cam", "scr"]) {
+    const clip = fast.timeline.clips.find((c) => c.id === id)!;
+    expect([0, 29, 30, 59, 60, 89].map((f) => sceneAt(clip, f))).toEqual([
+      "side",
+      "side",
+      "inset",
+      "inset",
+      "side",
+      "side",
+    ]);
+  }
+  const before = layoutKeys(storedTimeline(held.timeline, frameSize));
+  const after = layoutKeys(storedTimeline(fast.timeline, frameSize));
+  expect([0, 30, 59, 60].map((f) => after[f])).toEqual(
+    [0, 60, 118, 120].map((f) => before[f]),
+  );
+  expect(cam(fast.timeline).keyframes?.opacity?.map((k) => k.frame)).toEqual(
+    cam(held.timeline).keyframes?.opacity?.map((k) => k.frame),
+  );
+});
+
 test("a title or zoom inserted into a held take keeps later edits possible and the zoom drawn", () => {
   const base = setup();
   const titled = save(base.html, base.timeline, [
