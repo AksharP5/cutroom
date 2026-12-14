@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
 import { formatTimecode } from "../../../shared/timeline/timecode";
@@ -94,24 +94,6 @@ export function ChangeList({
       setAccepting(null);
     }
   };
-  const reveal = (clipId: string, frame: number) => {
-    showSource(false);
-    transport.seek(frame);
-    useTimeline.setState(({ selection, linkedSelection }) => ({
-      selection: clickSelection(
-        timeline,
-        [],
-        selection,
-        clipId,
-        {
-          toggle: false,
-          range: false,
-          alone: false,
-        },
-        linkedSelection,
-      ),
-    }));
-  };
   const row = (edit: InspectorChange) => (
     <ChangeRow
       key={edit.id}
@@ -123,7 +105,7 @@ export function ChangeList({
       shortTime={shortTime}
       accepting={accepting !== null}
       onAccept={() => void accept(edit)}
-      onReveal={reveal}
+      onReveal={(clipId, frame) => revealClip(timeline, clipId, frame)}
     />
   );
   return (
@@ -162,6 +144,26 @@ export function ChangeList({
   );
 }
 
+/** Seeks to a change and selects its clip, as a click on that clip would. */
+export function revealClip(timeline: Timeline, clipId: string, frame: number) {
+  showSource(false);
+  transport.seek(frame);
+  useTimeline.setState(({ selection, linkedSelection }) => ({
+    selection: clickSelection(
+      timeline,
+      [],
+      selection,
+      clipId,
+      {
+        toggle: false,
+        range: false,
+        alone: false,
+      },
+      linkedSelection,
+    ),
+  }));
+}
+
 /**
  * One change: verb first, or an agent's pass in its own words with its name and what it touched.
  * Agent work keeps its Undo, and its Accept while it waits. The inspector and Review share it.
@@ -173,7 +175,9 @@ export function ChangeRow({
   fps,
   shortTime = false,
   accepting,
+  settled,
   onAccept,
+  onUndo,
   onReveal,
 }: {
   projectId: string;
@@ -185,9 +189,28 @@ export function ChangeRow({
   /** Formats row positions as short m:ss instead of full timecode. */
   shortTime?: boolean;
   accepting: boolean;
+  /**
+   * A row that left review while held in place: what became of it, shown where its actions were,
+   * so a second click there acts on nothing.
+   */
+  settled?: string;
   onAccept(): void;
+  onUndo?(): void;
   onReveal?(clipId: string, frame: number): void;
 }) {
+  // A settled row keeps the height it had with its actions, so the rows below stay put.
+  const item = useRef<HTMLLIElement>(null);
+  const pendingHeight = useRef(0);
+  const waiting = pendingEdit(edit);
+  useLayoutEffect(() => {
+    const li = item.current!;
+    if (settled !== undefined)
+      li.style.minHeight = `${pendingHeight.current}px`;
+    else if (waiting) {
+      li.style.minHeight = "";
+      pendingHeight.current = li.offsetHeight;
+    }
+  });
   const [verb, ...rest] = edit.label.split(" ");
   const title = [
     edit.details,
@@ -254,7 +277,11 @@ export function ChangeRow({
     </>
   );
   return (
-    <li data-by={edit.by} data-pending={pendingEdit(edit) || undefined}>
+    <li
+      ref={item}
+      data-by={edit.by}
+      data-pending={(settled === undefined && waiting) || undefined}
+    >
       {clip ? (
         <button
           type="button"
@@ -269,34 +296,43 @@ export function ChangeRow({
           {text}
         </span>
       )}
-      {edit.by === "agent" && edit.historyId && (
+      {settled === undefined && edit.by === "agent" && edit.historyId && (
         <button
           className="inspector-undo"
           aria-label={`Undo ${edit.label}`}
-          onClick={() =>
+          onClick={() => {
+            onUndo?.();
             void stepHistory(projectId, "undo", edit.historyId).catch(
               (error: unknown) =>
                 showToast(
                   error instanceof Error ? error.message : String(error),
                 ),
-            )
-          }
+            );
+          }}
         >
           Undo
         </button>
       )}
       {/* Accepted agent work loses its rule and says so; your own edits say nothing. */}
-      {edit.by === "human" ? null : edit.accepted ? (
+      {settled !== undefined ? (
+        settled && <small>{settled}</small>
+      ) : edit.by === "human" ? null : edit.accepted ? (
         <small>Accepted</small>
-      ) : !pendingEdit(edit) ? (
+      ) : !waiting ? (
         <small>
           {edit.resolution === "owner" ? "Edited by you" : "Source changed"}
         </small>
       ) : (
+        // Busy rather than disabled, so a keyboard Accept keeps its focus while it saves.
         <button
           className="inspector-accept"
-          disabled={accepting}
-          onClick={onAccept}
+          aria-disabled={accepting}
+          onClick={() => {
+            if (!accepting) onAccept();
+          }}
+          onKeyDown={(event) => {
+            if (event.repeat && event.key === "Enter") event.preventDefault();
+          }}
         >
           Accept
         </button>
