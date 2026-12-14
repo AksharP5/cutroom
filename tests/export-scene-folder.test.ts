@@ -57,3 +57,29 @@ test("export plays a scene named from its mounting scene's folder, as the timeli
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("export refuses a scene whose file name has a %, rather than play another scene the decoded name matches", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cutroom-scene-folder-"));
+  const project = join(dir, "project");
+  const scene = (mark: string) =>
+    `<main data-composition-id="inner" data-width="320" data-height="180" data-duration="2"><p id="${mark}">${mark}</p></main>`;
+  try {
+    await mkdir(join(project, "scenes"), { recursive: true });
+    await writeFile(
+      join(project, "index.html"),
+      `<main data-composition-id="main" data-width="320" data-height="180" data-duration="2"><div id="outer-host" data-composition-id="outer" data-composition-src="scenes/outer.html" data-start="0" data-duration="2" data-track-index="0"></div></main>`,
+    );
+    await writeFile(
+      join(project, "scenes", "outer.html"),
+      `<main data-composition-id="outer" data-width="320" data-height="180" data-duration="2"><div id="inner-host" class="clip" data-composition-id="inner" data-composition-src="a%2520b.html" data-start="0" data-duration="2" data-track-index="0"></div></main>`,
+    );
+    await writeFile(join(project, "scenes", "a%20b.html"), scene("percent"));
+    await writeFile(join(project, "scenes", "a b.html"), scene("space"));
+
+    expect(await compile(dir)).toEqual({
+      error: expect.stringContaining("a%2520b.html: the file does not exist"),
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
