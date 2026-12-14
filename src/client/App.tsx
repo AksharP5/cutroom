@@ -195,7 +195,7 @@ export function App() {
     (item) => item.review.status === "open",
   );
   // The Review tab says what waits on you, one number at a time: the agent's work (passes you have
-  // not accepted, and notes it answered or asked about) in its blue, or once none of that waits,
+  // not accepted, and notes it answered or asked about) on a chip, or once none of that waits,
   // your unsent notes in paper.
   const reviewChanges = useProjectReviewChanges(projectId ?? "", !!projectId);
   const agentWaiting =
@@ -770,11 +770,13 @@ export function App() {
                 onClick={() => showPanel("review")}
               >
                 Review
-                {reviewCount && (
-                  <span className="note-count" data-tone={reviewCount.tone}>
-                    {reviewCount.count}
-                  </span>
-                )}
+                <span className="note-count-slot">
+                  {reviewCount && (
+                    <span className="note-count" data-tone={reviewCount.tone}>
+                      {reviewCount.count}
+                    </span>
+                  )}
+                </span>
               </button>
               <button
                 className={leftPanel === "script" ? "active" : ""}

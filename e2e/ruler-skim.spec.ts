@@ -164,7 +164,7 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
     expect(rulerBox.y - (innerBox.y + innerBox.height)).toBeCloseTo(6, 1);
   });
 
-  await test.step("hovering an agent span names it in blue and hides canvas when no video tile exists", async () => {
+  await test.step("hovering an agent span names it and hides canvas when no video tile exists", async () => {
     const spanBox = (await page.locator(".tl-agent-span").boundingBox())!;
     await page.mouse.move(spanBox.x + spanBox.width / 2, y);
     await expect(card.locator(".frame-preview-label")).toHaveText(longAgent);

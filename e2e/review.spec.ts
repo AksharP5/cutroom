@@ -436,7 +436,7 @@ test("owner queue order and withdrawal survive reload, and Accept clears the age
   await expect(page.locator("[data-agent-span]")).toHaveCount(0);
 });
 
-test("Review counts the agent's passes in blue, then your unsent notes in paper, and the reply opens it", async ({
+test("Review counts the agent's passes on a chip, then your unsent notes in paper, and the reply opens it", async ({
   page,
   request,
   baseURL,
