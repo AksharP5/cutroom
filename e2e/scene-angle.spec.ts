@@ -290,17 +290,20 @@ for (const scenario of [
         rows.filter(({ at, angle }) => angle === "screen" && at > undone),
       ).toEqual([]);
     // Its first picture is Screen at the playhead, not a stale frame, and the camera never
-    // returns inside Screen's clip. The replacement's own picture can reach the screen a
-    // composited frame after the switch. It may start up to a quarter second ahead.
+    // returns inside Screen's clip. Screen's preview draws in its own process, so the old
+    // picture can stay for one composited frame after the switch, and no longer. The
+    // replacement may start up to a quarter second ahead.
     if (scenario === "busy") {
-      const first = rows.find(
-        ({ at, angle }) => at >= takeover.at && angle === "screen",
-      )!;
+      const after = rows.filter(({ at }) => at >= takeover.at);
+      const shown = after.findIndex(({ angle }) => angle === "screen");
+      expect(shown).toBeGreaterThanOrEqual(0);
+      expect(shown).toBeLessThanOrEqual(1);
+      const first = after[shown]!;
       const moved = Math.ceil(((first.at - takeover.at) * 30) / 1000);
       expect(first.frame - 180).toBeGreaterThanOrEqual(takeover.frame - 1);
       expect(first.frame - 180).toBeLessThanOrEqual(takeover.frame + moved + 8);
       expect(
-        rows.filter(
+        after.filter(
           ({ at, angle, frame }) =>
             at > first.at && angle === "cam" && frame - 60 < 270,
         ),
