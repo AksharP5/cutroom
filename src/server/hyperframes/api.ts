@@ -128,6 +128,7 @@ import {
   updatePreviewSourceTiming,
 } from "./previewTiming";
 import type { SourceTimingRead } from "./previewTiming";
+import { captionDataUpdate } from "./captionScenes";
 import type { PreviewTiming, TrackGainPreview } from "../../shared/preview";
 import {
   livePictureTable,
@@ -1819,7 +1820,43 @@ export function createHyperframesApi(
               shownScenes,
             )
           : undefined;
-      if (timing && (unchanged || caption)) {
+      // A Script edit rewrites generated captions: their scene is rebuilt rather than compiled.
+      const captions =
+        !unchanged && !caption
+          ? await captionDataUpdate(
+              project,
+              sourceBefore.content,
+              prior,
+              dependenciesBefore,
+            )
+          : undefined;
+      const retimed =
+        captions &&
+        previewSourceTiming(captions.page, prior.ids, prior.authored.shapes);
+      const rebuilt =
+        retimed &&
+        updatePreviewSourceTiming(
+          prior.authored.timing,
+          retimed,
+          prior.compiled,
+          prior.served.html,
+        );
+      const live =
+        rebuilt && captions
+          ? {
+              timing: {
+                ...rebuilt,
+                scenes: { ...rebuilt.scenes, ...captions.hashes },
+                revision: createHash("sha256")
+                  .update(rebuilt.revision + JSON.stringify(captions.hashes))
+                  .digest("hex"),
+              },
+              parts: new Map([...prior.sceneParts, ...captions.parts]),
+            }
+          : timing && (unchanged || caption)
+            ? { timing, parts: prior.sceneParts }
+            : undefined;
+      if (live) {
         const [source, dependencies, mixStamp] = await Promise.all([
           readEntry(),
           previewDependencies(project.path, "index.html"),
@@ -1832,6 +1869,7 @@ export function createHyperframesApi(
         ) {
           c.header("Cache-Control", "no-store");
           if (caption) return c.json({ caption });
+          const { timing, parts } = live;
           const mix =
             timing === prior.compiled
               ? prior.mix
@@ -1839,7 +1877,7 @@ export function createHyperframesApi(
           return c.json({
             version: sourceBefore.version,
             timing,
-            scenes: changedScenes(timing, prior.sceneParts),
+            scenes: changedScenes(timing, parts),
             pictures: livePictureTable(prior.served, timing),
             mix,
             live: true,
