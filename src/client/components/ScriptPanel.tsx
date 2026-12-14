@@ -107,6 +107,12 @@ const TranscriptSentence = memo(
       <div
         className="transcript-sentence"
         data-time={start === null ? undefined : durationLabel(start)}
+        style={{
+          "--characters": words.reduce(
+            (sum, word) => sum + word.text.length + 1,
+            0,
+          ),
+        }}
       >
         <p>
           {/* The space between words is text, outside the buttons, so copying keeps it. */}

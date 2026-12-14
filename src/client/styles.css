@@ -2883,7 +2883,9 @@ button.chat-steps[data-finished]:hover {
   gap: 0 10px;
   padding-bottom: 8px;
   content-visibility: auto;
-  contain-intrinsic-size: auto 56px;
+  /* Until a sentence first shows, it is guessed at 27 characters a line, as at the narrowest panel. */
+  contain-intrinsic-size: auto
+    calc(round(up, var(--characters) / 27, 1) * 24px + 8px);
 }
 .transcript-sentence::before {
   content: attr(data-time);
