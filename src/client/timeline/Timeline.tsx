@@ -2252,6 +2252,8 @@ export function Timeline({
               timeline={timeline}
               runs={scenes}
               linked={linkedSelection}
+              clock={clock}
+              selected={selection.scene}
               onSelect={onSelect}
             />
           )}

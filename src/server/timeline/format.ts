@@ -221,6 +221,23 @@ export function planFormat(
             ];
           }),
         ),
+      ...(clip.sceneSteps && {
+        sceneSteps: clip.sceneSteps.map((step, index, steps) => {
+          const time = add(oldStart, frames(step.frame, oldRate));
+          const frame = measure(time, snap(time)) - start;
+          if (
+            index &&
+            frame <=
+              snap(add(oldStart, frames(steps[index - 1]!.frame, oldRate))) -
+                start
+          )
+            throw new TimelineError(
+              "unsupported",
+              `${name} changes layout at clip frames ${steps[index - 1]!.frame} and ${step.frame} that both land on frame ${frame} at the new rate.`,
+            );
+          return { ...step, frame };
+        }),
+      }),
       region: region && mapRegionTiming(region, local),
       title: title && {
         ...title,
