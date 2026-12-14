@@ -242,14 +242,19 @@ function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
     "DOMContentLoaded",
     () => {
       // The bundler removes data-composition-src only after successfully inlining a scene. A
-      // clip's other versions are left for the runtime to load (see audition.ts).
+      // clip's other versions are left for the runtime to load (see audition.ts). Only
+      // index.html is bundled: another timeline leaves every scene to the runtime, which fails
+      // to load one only when it cannot fetch it.
       for (const host of document.querySelectorAll(
         "[data-composition-src]:not([data-cutroom-version])",
-      ))
-        report(
-          host.getAttribute("data-composition-src")!,
-          "Sub-composition could not be loaded.",
-        );
+      )) {
+        const src = host.getAttribute("data-composition-src")!;
+        const failed = () =>
+          report(src, "Sub-composition could not be loaded.");
+        if (entryFile === "index.html") failed();
+        else
+          void fetch(src).then((response) => response.ok || failed(), failed);
+      }
       win.__cutroomReadDiagnostics?.();
     },
     { once: true },

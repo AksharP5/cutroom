@@ -205,6 +205,44 @@ test("a delayed root failure stays off the valid scene's header", async ({
   }
 });
 
+test("a scene plays in a duplicated timeline without a load warning, and a missing one in it still warns", async ({
+  page,
+  request,
+}) => {
+  const { project } = await scenes(request);
+  const duplicated = await request.post(
+    `/api/cutroom/projects/${project.id}/timelines/duplicate`,
+    { data: { name: "Copy" } },
+  );
+  expect(duplicated.ok()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  await media.locator('[data-path="Copy.html"]').dblclick();
+  await expect(
+    page.getByRole("navigation", { name: "Composition" }),
+  ).toHaveText("Copy");
+  const viewer = page.frameLocator(".edit-frame[data-live]");
+  await expect(viewer.getByText("Northlight")).toBeAttached();
+
+  const copy = join(project.path, "Copy.html");
+  await writeFile(
+    copy,
+    (await readFile(copy, "utf8")).replace(
+      "</main>",
+      `<div id="gone" class="clip" data-composition-id="gone" data-composition-src="compositions/absent.html" data-start="8" data-duration="2" data-track-index="1" data-width="1920" data-height="1080"></div></main>`,
+    ),
+  );
+  const alert = page.locator(".shell-notice [role=alert]");
+  await expect(alert).toContainText(
+    "compositions/absent.html: Sub-composition could not be loaded.",
+  );
+  await page.reload();
+  await expect(alert).toContainText("compositions/absent.html");
+  await expect(viewer.getByText("Northlight")).toBeAttached();
+  await expect(alert).not.toContainText("intro.html");
+});
+
 test("media placed inside a scene is written from the scene's folder and plays there", async ({
   page,
   request,
