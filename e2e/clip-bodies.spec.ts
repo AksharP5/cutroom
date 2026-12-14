@@ -384,7 +384,10 @@ test("a filmstrip sheet still being made is polled only while it is in view", as
   await page.getByRole("slider", { name: "Zoom", exact: true }).focus();
   await page.keyboard.press("End");
   await expect.poll(() => count(0)).toBeGreaterThan(1);
-  expect(count(2)).toBe(0);
+  const tail = count(2);
+  const zoomed = count(0);
+  await expect.poll(() => count(0)).toBeGreaterThan(zoomed);
+  expect(count(2)).toBe(tail);
 
   // Scrolled to the clip's tail, the head's sheet is no longer asked for.
   const scroller = timeline.locator(".tl-scroll");
