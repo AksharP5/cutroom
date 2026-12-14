@@ -275,7 +275,7 @@ test("media placed inside a scene is written from the scene's folder and plays t
   await expect(shot).not.toHaveClass(/offline/);
 });
 
-test("a duplicated timeline plays media its scene names from the scene's own folder", async ({
+test("a duplicated timeline plays its scene's own media and keeps the scene's stylesheets", async ({
   page,
   request,
 }) => {
@@ -294,32 +294,59 @@ test("a duplicated timeline plays media its scene names from the scene's own fol
     join(project.path, "compositions", "shot.mp4"),
   ]);
   await writeFile(
+    join(project.path, "compositions", "intro.css"),
+    "#intro-title { letter-spacing: 7px; }",
+  );
+  await writeFile(
+    join(project.path, "shared.css"),
+    "#intro-sub { letter-spacing: 9px; }",
+  );
+  await writeFile(
     join(project.path, "compositions", "intro.html"),
-    scene.replace(
-      "</div>\n</template>",
-      `<video id="intro-shot" class="clip" src="shot.mp4" muted playsinline data-start="0" data-duration="1" data-track-index="2"></video>
+    scene
+      .replace(
+        "<template>\n",
+        `<template>
+  <link rel="stylesheet" href="intro.css">
+  <link rel="stylesheet" href="../shared.css">
+`,
+      )
+      .replace(
+        "</div>\n</template>",
+        `<video id="intro-shot" class="clip" src="shot.mp4" muted playsinline data-start="0" data-duration="1" data-track-index="2"></video>
   </div>
 </template>`,
-    ),
+      ),
   );
   await request.post(
     `/api/cutroom/projects/${project.id}/timelines/duplicate`,
-    {
-      data: { name: "Copy" },
-    },
+    { data: { name: "Copy" } },
   );
   await page.goto(`/#project/${project.id}`);
   const media = page.getByRole("region", { name: "Media", exact: true });
   await media.getByRole("button", { name: /^Compositions/ }).click();
   await media.locator('[data-path="Copy.html"]').dblclick();
+  // index.html plays the same scene, so only Copy's live document counts.
   await expect
     .poll(() =>
       page
         .frameLocator(".edit-frame[data-live]")
         .locator("#intro-shot")
-        .evaluate((video: HTMLVideoElement) => video.videoWidth),
+        .evaluate((video: HTMLVideoElement) => ({
+          document: location.pathname.split("/preview/").pop(),
+          width: video.videoWidth,
+          title: getComputedStyle(document.getElementById("intro-title")!)
+            .letterSpacing,
+          subtitle: getComputedStyle(document.getElementById("intro-sub")!)
+            .letterSpacing,
+        })),
     )
-    .toBe(320);
+    .toEqual({
+      document: "comp/Copy.html",
+      width: 320,
+      title: "7px",
+      subtitle: "9px",
+    });
 });
 
 test("the composition list shows each scene's lint, opens it, and places it at the playhead", async ({

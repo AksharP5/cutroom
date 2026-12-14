@@ -107,7 +107,10 @@ export function rebasePreviewSceneSources(
   return end ? parts.join("") + html.slice(end) : html;
 }
 
-/** The runtime resolves a fetched scene's plain relative media from the page, not the scene. */
+/**
+ * The runtime resolves a fetched scene's plain relative paths from the page, not the scene.
+ * Stylesheet links are the exception: it resolves those from the scene's own URL.
+ */
 export function rebaseSceneMediaSources(
   html: string,
   projectDir: string,
@@ -116,7 +119,8 @@ export function rebaseSceneMediaSources(
   if (!scene.includes("/")) return html;
   const parts: string[] = [];
   let end = 0;
-  for (const { attributes } of scanHtmlOpeningTags(html)) {
+  for (const { name, attributes } of scanHtmlOpeningTags(html)) {
+    if (name === "link") continue;
     for (const attr of attributes) {
       if (
         attr.kind !== "value" ||
