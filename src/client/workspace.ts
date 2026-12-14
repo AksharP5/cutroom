@@ -41,6 +41,8 @@ export const useWorkspace = create(() => ({
     : "focus") as "focus" | "split",
   /** The left column's panel. Media is one of them only in focus; split keeps it above. */
   leftPanel: "agent" as "agent" | "review" | "script" | "media",
+  /** The transcript Script switches to once it has read it, as opening its captions clip asks. */
+  scriptTranscript: null as string | null,
   /** The code panel: the project's files and the open one's source. */
   code: localStorage.getItem("cutroom.code") === "true",
   /** The viewer's safe-zone boxes and thirds grid, drawn over the picture only. */

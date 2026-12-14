@@ -14,7 +14,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { volumePoints } from "../src/shared/timeline/mix";
 import { z } from "zod";
 import { expect, test } from "./fixtures";
-import { historyStep } from "./menus";
+import { historyStep, openMenuGroup } from "./menus";
 import { shownFrames } from "./timeline-picks";
 
 const exec = promisify(execFile);
@@ -1941,6 +1941,7 @@ test("Duck under voice lowers a music bed only while the voice speaks, Normalize
   await page
     .locator('[data-clip="music"]')
     .click({ button: "right", position: { x: 40, y: 7 } });
+  await openMenuGroup(page, "Audio");
   await page.getByRole("menuitem", { name: "Duck under voice" }).click();
   await expect
     .poll(async () => volumePoints((await clip("music")).automation, fps))
@@ -1977,6 +1978,7 @@ test("Duck under voice lowers a music bed only while the voice speaks, Normalize
   await page
     .locator('[data-clip="narration"]')
     .click({ button: "right", position: { x: 40, y: 7 } });
+  await openMenuGroup(page, "Audio");
   await page
     .getByRole("menuitem", { name: "Normalize loudness to -16 LUFS" })
     .click();
@@ -2074,6 +2076,7 @@ test("Carve under voice cuts a music bed only in the voice's bands, plays the cu
   await page
     .locator('[data-clip="music"]')
     .click({ button: "right", position: { x: 40, y: 7 } });
+  await openMenuGroup(page, "Audio");
   await page.getByRole("menuitem", { name: "Carve under voice" }).click();
   await expect
     .poll(async () => (await music()).carve)
@@ -2164,6 +2167,7 @@ test("clip normalization exports mono and stereo clips at -16 LUFS", async ({
     await page
       .locator(`[data-clip="${id}"]`)
       .click({ button: "right", position: { x: 40, y: 7 } });
+    await openMenuGroup(page, "Audio");
     await page
       .getByRole("menuitem", { name: "Normalize loudness to -16 LUFS" })
       .click();

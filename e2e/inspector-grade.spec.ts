@@ -13,7 +13,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
-import { historyStep } from "./menus";
+import { historyStep, openMenuGroup } from "./menus";
 
 const HistorySchema = z.object({
   entries: z.array(z.object({ undone: z.boolean() })),
@@ -583,8 +583,10 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
 
   // Copy the grade from A and paste it onto B, in one step.
   await page.locator('.tl-lanes [data-clip="a"]').click({ button: "right" });
+  await openMenuGroup(page, "Look");
   await page.getByRole("menuitem", { name: "Copy grade" }).click();
   await page.locator('.tl-lanes [data-clip="b"]').click({ button: "right" });
+  await openMenuGroup(page, "Look");
   const pasting = await steps();
   await page.getByRole("menuitem", { name: "Paste grade" }).click();
   await expect.poll(steps).toBe(pasting + 1);

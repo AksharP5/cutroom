@@ -63,7 +63,6 @@
 }
 
 .viewer-hud[data-refusal] {
-  color: var(--danger);
   width: max-content;
   min-height: var(--size-hud, 30px);
   height: auto;
