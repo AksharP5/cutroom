@@ -2,7 +2,7 @@ import {
   rampSourceSeconds,
   readClipSource,
 } from "../../shared/timeline/clipTiming";
-import { mediaSettings, peakLevels } from "../../shared/media";
+import { localMediaPath, mediaSettings, peakLevels } from "../../shared/media";
 import type { AudioTrackRole, Clip, Fps } from "../../shared/timeline/schema";
 import { clipEnd } from "../../shared/timeline/apply";
 import {
@@ -857,7 +857,11 @@ export function createBodies(
       }
       for (const placed of placedClips) {
         if (joined.has(placed) || scene.offline.has(placed.id)) continue;
-        const shown = captions.get(placed.id);
+        const file =
+          placed.captions && placed.src
+            ? localMediaPath(composition, placed.src)
+            : null;
+        const shown = file && captions.get(file);
         if (shown) {
           const shift = offsets.get(placed.id);
           const { x0, x1 } = box(

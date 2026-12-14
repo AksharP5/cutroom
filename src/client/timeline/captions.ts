@@ -2,21 +2,16 @@ import { useEffect, useRef } from "react";
 import { z } from "zod";
 import { api, subscribeProjectEvents } from "../api";
 import { CaptionsListSchema } from "../components/CaptionControls";
-import {
-  editsLanding,
-  hasPendingTimelineSaves,
-  useTimeline,
-} from "../edit/timeline";
 import { localMediaPath } from "../../shared/media";
 import type { Clip } from "../../shared/timeline/schema";
 
-/** One caption line, in seconds of its captions file, so it stays on its words as the clip moves. */
+/** One caption line, in seconds of its captions file. */
 export interface CaptionLine {
   start: number;
   end: number;
   text: string;
 }
-/** Each captions clip's lines, by clip id. */
+/** Each captions file's lines, by project path. */
 export type CaptionLines = ReadonlyMap<string, readonly CaptionLine[]>;
 
 const FileChangeSchema = z.object({
@@ -25,10 +20,10 @@ const FileChangeSchema = z.object({
 });
 
 /**
- * Reads the lines of the captions clips in `clips` and hands them to `show`. The server keeps
- * only the lines inside a captions clip, so they are read again when a captions file changes and
- * when a captions clip trims or changes length. Moving the clip carries its lines without a read.
- * Other edits, zooming and scrolling read nothing.
+ * Reads the lines of the captions files that the captions clips in `clips` play, and hands them
+ * to `show`. Every clip playing a file draws its lines from its own source in, so moving,
+ * trimming or splitting a captions clip reads nothing. They are read again only when one of those
+ * files changes.
  */
 export function useCaptionLines(
   projectId: string,
@@ -38,13 +33,16 @@ export function useCaptionLines(
 ) {
   const showRef = useRef(show);
   showRef.current = show;
-  const request = useRef(() => {});
-  const hosts = clips.filter((clip) => clip.captions && clip.src);
-  const files = hosts
-    .flatMap((clip) => localMediaPath(composition, clip.src!) ?? [])
-    .join("\n");
-  const played = hosts
-    .map((clip) => `${clip.id} ${clip.duration} ${clip.mediaStart}`)
+  const files = [
+    ...new Set(
+      clips.flatMap((clip) =>
+        clip.captions && clip.src
+          ? (localMediaPath(composition, clip.src) ?? [])
+          : [],
+      ),
+    ),
+  ]
+    .sort()
     .join("\n");
 
   useEffect(() => {
@@ -55,31 +53,13 @@ export function useCaptionLines(
     const closing = new AbortController();
     const watched = new Set(files.split("\n"));
     const versions = new Map<string, string | null>();
-    // Edits on screen, including a held key's, land before a read, so it sees what they made.
-    const settled = async () => {
-      for (;;) {
-        await editsLanding(projectId, composition);
-        if (!hasPendingTimelineSaves() || closing.signal.aborted) return;
-        await new Promise<void>((resolve) => {
-          const stop = useTimeline.subscribe(() => {
-            stop();
-            resolve();
-          });
-          closing.signal.addEventListener("abort", () => resolve(), {
-            once: true,
-          });
-        });
-      }
-    };
     let reading = false;
-    /** Something changed after the read in flight was sent. */
+    /** A file changed after the read in flight was sent. */
     let stale = false;
     const read = async () => {
       reading = true;
       try {
-        for (;;) {
-          await settled();
-          if (closing.signal.aborted) return;
+        do {
           stale = false;
           const { captions } = await api(
             `/projects/${projectId}/captions`,
@@ -87,28 +67,16 @@ export function useCaptionLines(
             { signal: closing.signal },
           );
           if (closing.signal.aborted) return;
-          if (stale) continue;
-          showRef.current(
-            new Map(
-              captions
-                .filter((view) => view.sourceFile === composition)
-                .map((view) => [
-                  view.clipId,
-                  view.cues.map((cue) => ({
-                    start: cue.start - view.origin,
-                    end: cue.end - view.origin,
-                    text: cue.text,
-                  })),
-                ]),
-            ),
-          );
-          return;
-        }
+          if (!stale)
+            showRef.current(
+              new Map(captions.map((view) => [view.file, view.lines])),
+            );
+        } while (stale);
       } finally {
         reading = false;
       }
     };
-    request.current = () => {
+    const request = () => {
       if (reading) stale = true;
       else
         void read().catch((error: unknown) => {
@@ -116,19 +84,17 @@ export function useCaptionLines(
             console.warn("Caption lines failed to load", error);
         });
     };
-    request.current();
+    request();
     const stop = subscribeProjectEvents(projectId, "file-change", (event) => {
       const change = FileChangeSchema.safeParse(JSON.parse(event.data)).data;
       if (!change || !watched.has(change.path)) return;
       if (versions.get(change.path) === change.version) return;
       versions.set(change.path, change.version);
-      request.current();
+      request();
     });
     return () => {
       closing.abort();
       stop();
-      request.current = () => {};
     };
   }, [projectId, composition, files]);
-  useEffect(() => request.current(), [played]);
 }

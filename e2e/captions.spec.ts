@@ -573,6 +573,123 @@ test("the captions lane shows where each line plays and follows cuts, a trim and
     .toEqual([true, true, true, true, true]);
 });
 
+test("a split captions clip shows its lines on both pieces, through a nudge, a trim, a reload and undo", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Split caption lane");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  const { clipId } = CaptionsViewSchema.parse(await generated.json());
+  await page.goto(`/#project/${project.id}`);
+  const first = page.locator(`.tl-clip[data-clip="${clipId}"]`);
+  await expect(first).toBeVisible();
+
+  const pieces = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${path}/timeline`)).json(),
+    )
+      .timeline.clips.filter((clip) => clip.captions)
+      .sort((a, b) => a.start - b.start);
+  /** Whether a caption line is drawn at each of `times`, in seconds, on whichever piece plays there. */
+  const lines = async (times: number[]) => {
+    const clips = await pieces();
+    return Promise.all(
+      times.map(async (seconds) => {
+        const clip = clips.find(
+          ({ start, duration }) =>
+            seconds >= start / FPS && seconds < (start + duration) / FPS,
+        );
+        if (!clip) return false;
+        return page.locator(`.tl-clip[data-clip="${clip.id}"]`).evaluate(
+          (element, at) => {
+            const canvas =
+              document.querySelector<HTMLCanvasElement>(".tl-bodies");
+            if (!canvas) throw new Error("The timeline is not drawn.");
+            const box = canvas.getBoundingClientRect();
+            const lane = element.getBoundingClientRect();
+            const scale = canvas.width / box.width;
+            return (
+              canvas
+                .getContext("2d")!
+                .getImageData(
+                  Math.round((lane.left + at * lane.width - box.left) * scale),
+                  Math.round((lane.bottom - 2 - box.top) * scale),
+                  1,
+                  1,
+                ).data[3] === 255
+            );
+          },
+          (seconds - clip.start / FPS) / (clip.duration / FPS),
+        );
+      }),
+    );
+  };
+  // The cues play 0.5-2, 2.5-4 and 4.5-6 s; the cut at 3 s crosses the second.
+  const probes = [1.25, 2.75, 3.25, 4.25, 5.25];
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, true, true, false, true]);
+
+  await first.click();
+  await seek(page, 3 * FPS);
+  await page.keyboard.press("e");
+  await expect.poll(async () => (await pieces()).length).toBe(2);
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, true, true, false, true]);
+
+  // The second piece moves half a second on its own, with no read of the captions.
+  await page.route(`**${path}/captions`, async (route) => {
+    if (route.request().method() !== "GET") await route.continue();
+  });
+  const [, second] = await pieces();
+  await page.locator(`.tl-clip[data-clip="${second!.id}"]`).click();
+  for (let step = 0; step < 3; step++) await page.keyboard.press("Shift+.");
+  await expect
+    .poll(async () => (await pieces())[1]!.start)
+    .toBe(second!.start + FPS / 2);
+  await expect
+    .poll(() => lines([2.75, 3.25, 3.75, 4.75, 5.25]))
+    .toEqual([true, false, true, false, true]);
+  await page.unroute(`**${path}/captions`);
+
+  // A trim of its end, after a reload, ends its lines there.
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const trimmed = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { type: "trim", clipId: second!.id, edge: "end", to: 5 * FPS },
+      ],
+    },
+  });
+  expect(trimmed.ok(), await trimmed.text()).toBe(true);
+  await page.reload();
+  await expect(first).toBeVisible();
+  await expect
+    .poll(() => lines([2.75, 3.75, 4.25, 4.75, 5.25]))
+    .toEqual([true, true, true, false, false]);
+
+  // Undo takes back the trim, the nudges and the cut.
+  await page.getByRole("region", { name: "Viewer", exact: true }).click();
+  for (let step = 0; step < 5; step++) await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await pieces()).length).toBe(1);
+  await expect
+    .poll(() => lines(probes))
+    .toEqual([true, true, true, false, true]);
+});
+
 test("the captions lane inside a scene follows a script cut there", async ({
   page,
   request,
