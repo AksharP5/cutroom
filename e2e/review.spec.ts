@@ -881,6 +881,13 @@ test("Review's Undo sends one undo until its row leaves review, and works again 
     await expect(
       rows.nth(1).getByRole("button", { name: "Accept", exact: true }),
     ).toBeVisible();
+
+    // Redone while the rows are held, the change comes back with an Undo that works again.
+    await page.keyboard.press("Control+Shift+Z");
+    await expect(rows.nth(0)).toContainText("Accept");
+    await undo.click();
+    await expect(rows.nth(0)).toContainText("Undone");
+    expect(undos).toHaveLength(3);
   } finally {
     await client.close();
   }
