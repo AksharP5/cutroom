@@ -185,7 +185,7 @@ test("the viewer adds up keyboard moves and confirms a successful copy", async (
   await expect(activeHud).toHaveText("Copied 3 clips", { useInnerText: true });
   await expect(activeHud).toHaveCount(0);
 
-  // A refused key shows in --danger without a trailing period, persists past 1.5 s,
+  // A refused key shows in --text-primary without a trailing period, persists past 1.5 s,
   // and swaps cleanly when the next key produces another HUD reading.
   await page.keyboard.press("Escape");
   await page.keyboard.press("Alt+\\");
@@ -197,13 +197,13 @@ test("the viewer adds up keyboard moves and confirms a successful copy", async (
   await expect(page.locator(".toast")).toHaveCount(0);
   const colors = await refusalHud.evaluate((el) => {
     const probe = document.createElement("span");
-    probe.style.color = "var(--danger)";
+    probe.style.color = "var(--text-primary)";
     document.body.append(probe);
-    const danger = getComputedStyle(probe).color;
+    const primary = getComputedStyle(probe).color;
     probe.remove();
-    return { actual: getComputedStyle(el).color, danger };
+    return { actual: getComputedStyle(el).color, primary };
   });
-  expect(colors.actual).toBe(colors.danger);
+  expect(colors.actual).toBe(colors.primary);
   await page.waitForTimeout(1500);
   await expect(refusalHud).toHaveCount(1);
   await page.keyboard.press("Shift+ArrowLeft");

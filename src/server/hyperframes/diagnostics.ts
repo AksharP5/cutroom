@@ -101,7 +101,11 @@ export function compositionScriptSources(
 }
 
 /** Installed before authored scripts, including the compiler's caught setup failures. */
-function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
+function installDiagnostics(
+  entryFile: string,
+  sources: ScriptSource[],
+  bundled: boolean,
+) {
   const sourceFiles = new Map(sources);
   const win = window as DiagnosticWindow;
   const errors: CompositionDiagnostic[] = [];
@@ -220,10 +224,10 @@ function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
       event.reason,
     ),
   );
-  // Only index.html is bundled, which drops data-composition-src from each scene it inlines.
-  // Another timeline leaves every scene to the runtime, which empties a host it cannot load
-  // before it reports ready. A clip's other versions are left to the runtime (see audition.ts).
-  const bundled = entryFile === "index.html";
+  // A timeline's page is bundled, which drops data-composition-src from each scene it inlines.
+  // A scene opened on its own leaves the scenes it plays to the runtime, which empties a host it
+  // cannot load before it reports ready. A clip's other versions are left to the runtime (see
+  // audition.ts).
   let scenesChecked = false;
   const checkScenes = () => {
     scenesChecked = true;
@@ -260,9 +264,17 @@ function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
     "DOMContentLoaded",
     () => {
       if (bundled) checkScenes();
+      // Every later read checks too (the bridge's replies, a thumbnail's wait), so this stops
+      // within the same bound a thumbnail waits for readiness.
+      const until = performance.now() + 20_000;
       const read = () => {
         win.__cutroomReadDiagnostics?.();
-        if (!scenesChecked && !win.__hfStartupError) setTimeout(read, 50);
+        if (
+          !scenesChecked &&
+          !win.__hfStartupError &&
+          performance.now() < until
+        )
+          setTimeout(read, 50);
       };
       read();
     },
@@ -273,7 +285,11 @@ function installDiagnostics(entryFile: string, sources: ScriptSource[]) {
 export function compositionDiagnosticsScript(
   entryFile: string,
   sources: ScriptSource[],
+  bundled: boolean,
 ) {
-  const input = JSON.stringify([entryFile, sources]).replaceAll("<", "\\u003c");
+  const input = JSON.stringify([entryFile, sources, bundled]).replaceAll(
+    "<",
+    "\\u003c",
+  );
   return `<script>(${installDiagnostics.toString()})(...${input});</script>`;
 }

@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { join } from "node:path";
 import { z } from "zod";
 import { expect, test } from "./fixtures";
+import { seekFrame } from "./position-helpers";
 import type { APIRequestContext } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -48,6 +49,27 @@ async function scenes(request: APIRequestContext) {
       ).json(),
     ).timeline.clips;
   return { project, read };
+}
+
+/** The root plays the intro inside a wrapping scene, so a preview has a scene inside a scene. */
+async function wrapIntro(path: string) {
+  await writeFile(
+    join(path, "compositions", "wrap.html"),
+    `<template>
+  <div id="wrap-root" data-composition-id="wrap" data-width="1920" data-height="1080" data-duration="6" style="position:absolute;inset:0">
+    <div id="wrap-intro" data-composition-id="intro" data-composition-src="compositions/intro.html" data-start="0" data-duration="6" data-track-index="0" data-width="1920" data-height="1080"></div>
+  </div>
+</template>
+`,
+  );
+  const index = join(path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      'data-composition-id="intro" data-composition-src="compositions/intro.html"',
+      'data-composition-id="wrap" data-composition-src="compositions/wrap.html"',
+    ),
+  );
 }
 
 test("a scene opens in the editor, edits and undoes there, and Esc returns to the root as it was left", async ({
@@ -205,23 +227,20 @@ test("a delayed root failure stays off the valid scene's header", async ({
   }
 });
 
-test("a duplicated timeline loads its scene file as written, without a second preview page inside it", async ({
+test("a scene opened on its own loads the scene it plays as written, without a second preview page inside it", async ({
   page,
   request,
 }) => {
   const { project } = await scenes(request);
-  const duplicated = await request.post(
-    `/api/cutroom/projects/${project.id}/timelines/duplicate`,
-    { data: { name: "Copy" } },
-  );
-  expect(duplicated.ok()).toBe(true);
+  await wrapIntro(project.path);
   await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
   const media = page.getByRole("region", { name: "Media", exact: true });
   await media.getByRole("button", { name: /^Compositions/ }).click();
   const loaded = page.waitForResponse((response) =>
     response.url().endsWith("/preview/compositions/intro.html"),
   );
-  await media.locator('[data-path="Copy.html"]').dblclick();
+  await media.locator('[data-path="compositions/wrap.html"]').dblclick();
   const response = await loaded;
   expect(await response.text()).toBe(scene);
   expect(response.headers()["content-security-policy"]).toContain(
@@ -232,32 +251,29 @@ test("a duplicated timeline loads its scene file as written, without a second pr
   ).toBeAttached();
 });
 
-test("a scene plays in a duplicated timeline without a load warning or a second read, and a missing or empty one still warns", async ({
+test("a scene opened on its own plays the scene inside it without a load warning, and names one that is missing or empty", async ({
   page,
   request,
 }) => {
   const { project } = await scenes(request);
-  const duplicated = await request.post(
-    `/api/cutroom/projects/${project.id}/timelines/duplicate`,
-    { data: { name: "Copy" } },
-  );
-  expect(duplicated.ok()).toBe(true);
+  await wrapIntro(project.path);
+  const thumbnail = (time: number) =>
+    request.get(
+      `/api/projects/${project.id}/thumbnail/compositions/wrap.html?t=${time}&format=png&output=source`,
+    );
+  expect((await thumbnail(1)).ok()).toBe(true);
   await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
   const media = page.getByRole("region", { name: "Media", exact: true });
   await media.getByRole("button", { name: /^Compositions/ }).click();
-  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
   const reads: string[] = [];
   page.on("request", (sent) => {
     if (sent.url().endsWith("/preview/compositions/intro.html"))
       reads.push(sent.url());
   });
-  await media.locator('[data-path="Copy.html"]').dblclick();
-  await expect(
-    page.getByRole("navigation", { name: "Composition" }),
-  ).toHaveText("Copy");
+  await media.locator('[data-path="compositions/wrap.html"]').dblclick();
   const viewer = page.frameLocator(".edit-frame[data-live]");
-  await expect(viewer.getByText("Northlight")).toBeAttached();
-  await expect.poll(() => reads.length).toBeGreaterThan(0);
+  await expect(viewer.getByText("Northlight")).toBeVisible();
   const frame = await (
     await page.locator(".edit-frame[data-live]").elementHandle()
   )?.contentFrame();
@@ -269,26 +285,88 @@ test("a scene plays in a duplicated timeline without a load warning or a second 
   await expect(alert).toHaveCount(0);
 
   await writeFile(join(project.path, "compositions", "empty.html"), "");
-  const copy = join(project.path, "Copy.html");
+  const wrap = join(project.path, "compositions", "wrap.html");
   await writeFile(
-    copy,
-    (await readFile(copy, "utf8")).replace(
-      "</main>",
+    wrap,
+    (await readFile(wrap, "utf8")).replace(
+      "</div>\n</template>",
       ["absent", "empty"]
         .map(
           (name) =>
-            `<div id="${name}" class="clip" data-composition-id="${name}" data-composition-src="compositions/${name}.html" data-start="8" data-duration="2" data-track-index="1" data-width="1920" data-height="1080"></div>`,
+            `<div id="wrap-${name}" data-composition-id="${name}" data-composition-src="compositions/${name}.html" data-start="0" data-duration="6" data-track-index="1" data-width="1920" data-height="1080"></div>`,
         )
-        .join("") + "</main>",
+        .join("") + "</div>\n</template>",
     ),
   );
-  await page.reload();
   for (const name of ["absent", "empty"])
     await expect(alert).toContainText(
       `compositions/${name}.html: Sub-composition could not be loaded.`,
     );
-  await expect(viewer.getByText("Northlight")).toBeAttached();
   await expect(alert).not.toContainText("intro.html");
+  await expect(viewer.getByText("Northlight")).toBeVisible();
+  const failed = await thumbnail(1);
+  expect(failed.status()).toBe(500);
+  expect(await failed.text()).toContain("compositions/absent.html");
+});
+
+test("a duplicated timeline plays a scene inside a scene, keeps its own edits apart from the original, and shows them again when reopened", async ({
+  page,
+  request,
+}) => {
+  const { project } = await scenes(request);
+  await wrapIntro(project.path);
+  const duplicated = await request.post(
+    `/api/cutroom/projects/${project.id}/timelines/duplicate`,
+    { data: { name: "Copy" } },
+  );
+  expect(duplicated.ok()).toBe(true);
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const path = page.getByRole("navigation", { name: "Composition" });
+  const open = async (file: string) => {
+    await media.locator(`[data-path="${file}"]`).dblclick();
+    if (file === "Copy.html") await expect(path).toHaveText("Copy");
+    else await expect(path).toHaveCount(0);
+    await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  };
+  const title = page
+    .frameLocator(".edit-frame[data-live]")
+    .getByText("Northlight");
+  /** Whether the title shows at each of 2.5 s and 9.5 s. */
+  const shows = async (expected: [boolean, boolean]) => {
+    for (const [index, frame] of [75, 285].entries()) {
+      await seekFrame(page, frame);
+      await expect(title).toBeVisible({ visible: expected[index] });
+    }
+  };
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  await open("Copy.html");
+  await shows([true, false]);
+
+  const api = `/api/cutroom/projects/${project.id}`;
+  const { revision } = z
+    .object({ revision: z.string() })
+    .parse(
+      await (await request.get(`${api}/timeline?composition=Copy.html`)).json(),
+    );
+  const moved = await request.post(`${api}/commands`, {
+    data: {
+      composition: "Copy.html",
+      expectedRevision: revision,
+      commands: [{ type: "move", clipIds: ["intro"], by: 120 }],
+    },
+  });
+  expect(moved.ok(), await moved.text()).toBe(true);
+  await shows([false, true]);
+  await open("index.html");
+  await shows([true, false]);
+
+  await page.reload();
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  await open("Copy.html");
+  await shows([false, true]);
 });
 
 test("media placed inside a scene is written from the scene's folder and plays there", async ({
@@ -334,11 +412,12 @@ test("media placed inside a scene is written from the scene's folder and plays t
   await expect(shot).not.toHaveClass(/offline/);
 });
 
-test("a duplicated timeline plays its scene's own media and keeps the scene's stylesheets", async ({
+test("a duplicated timeline, and a scene opened on its own, play a scene's own media and keep the scene's stylesheets", async ({
   page,
   request,
 }) => {
   const { project } = await scenes(request);
+  await wrapIntro(project.path);
   await promisify(execFile)("ffmpeg", [
     "-v",
     "error",
@@ -382,30 +461,38 @@ test("a duplicated timeline plays its scene's own media and keeps the scene's st
     { data: { name: "Copy" } },
   );
   await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
   const media = page.getByRole("region", { name: "Media", exact: true });
   await media.getByRole("button", { name: /^Compositions/ }).click();
-  await media.locator('[data-path="Copy.html"]').dblclick();
-  // index.html plays the same scene, so only Copy's live document counts.
-  await expect
-    .poll(() =>
-      page
-        .frameLocator(".edit-frame[data-live]")
-        .locator("#intro-shot")
-        .evaluate((video: HTMLVideoElement) => ({
-          document: location.pathname.split("/preview/").pop(),
-          width: video.videoWidth,
-          title: getComputedStyle(document.getElementById("intro-title")!)
-            .letterSpacing,
-          subtitle: getComputedStyle(document.getElementById("intro-sub")!)
-            .letterSpacing,
-        })),
-    )
-    .toEqual({
-      document: "comp/Copy.html",
-      width: 320,
-      title: "7px",
-      subtitle: "9px",
-    });
+  for (const [path, expected] of [
+    ["Copy.html", "Copy.html"],
+    ["compositions/wrap.html", "comp/compositions/wrap.html"],
+  ]) {
+    await media.locator(`[data-path="${path}"]`).dblclick();
+    // index.html plays the same scene, so only the opened composition's live document counts.
+    await expect
+      .poll(() =>
+        page
+          .frameLocator(".edit-frame[data-live]")
+          .locator("#intro-shot")
+          .evaluate((video: HTMLVideoElement) => ({
+            document:
+              new URLSearchParams(location.search).get("entry") ??
+              location.pathname.split("/preview/").pop(),
+            width: video.videoWidth,
+            title: getComputedStyle(document.getElementById("intro-title")!)
+              .letterSpacing,
+            subtitle: getComputedStyle(document.getElementById("intro-sub")!)
+              .letterSpacing,
+          })),
+      )
+      .toEqual({
+        document: expected,
+        width: 320,
+        title: "7px",
+        subtitle: "9px",
+      });
+  }
 });
 
 test("the composition list shows each scene's lint, opens it, and places it at the playhead", async ({

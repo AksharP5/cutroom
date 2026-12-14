@@ -170,6 +170,7 @@ const pairs: Pair[] = [
     ["--clip-head-meta", [head], TEXT],
   ]),
   ["--danger", ["--clip-offline-body"], TEXT],
+  ["--text-primary", ["--clip-offline-body"], TEXT],
   ["--text-secondary", ["--clip-offline-body"], TEXT],
   ...["grey", "green", "violet", "rose", "teal"].flatMap((marker) =>
     on(`--marker-${marker}`, TEXT, ["well"]),
@@ -201,7 +202,7 @@ describe("token contrast", () => {
 // The preview document has no tokens.css, so the bridge carries the offline sign's colours.
 test("the viewer's offline sign uses the offline clip tokens", () => {
   expect(tokens.get("--clip-offline-body")).toBe(OFFLINE_SIGN.body);
-  expect(tokens.get("--danger")).toBe(OFFLINE_SIGN.edge);
-  expect(tokens.get("--danger")).toBe(OFFLINE_SIGN.words);
+  expect(tokens.get("--text-primary")).toBe(OFFLINE_SIGN.edge);
+  expect(tokens.get("--text-primary")).toBe(OFFLINE_SIGN.words);
   expect(tokens.get("--text-secondary")).toBe(OFFLINE_SIGN.name);
 });

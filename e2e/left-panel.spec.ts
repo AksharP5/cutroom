@@ -311,6 +311,49 @@ test("Tab from the Media tab goes into the Media it shows", async ({
   ).toHaveCount(1);
 });
 
+test("Ctrl+1 brings the keyboard to the left panel's tabs, and the arrows switch panels without losing the draft", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Tab keys" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const tabs = page.getByRole("navigation", { name: "Workspace panels" });
+  const tab = (name: string) => tabs.getByRole("button", { name, exact: true });
+  const composer = page.getByRole("textbox", { name: "Message your agent" });
+  await composer.fill("Keep this draft");
+
+  await page.keyboard.press("Control+1");
+  await expect(tab("Agent")).toBeFocused();
+  // Only the shown panel's tab is a Tab stop, so Tab goes into that panel.
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("region", { name: "Project workspace" }).locator(":focus"),
+  ).toHaveCount(1);
+  await expect(tabs.locator(":focus")).toHaveCount(0);
+  await page.keyboard.press("Shift+Tab");
+  await expect(tab("Agent")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(tab("Review")).toBeFocused();
+  await expect(tab("Review")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(tab("Script")).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByRole("button", { name: "Left panel" }).click();
+  await page.keyboard.press("Control+1");
+  await expect(tab("Script")).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(tab("Media")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(tab("Agent")).toBeFocused();
+  await expect(composer).toHaveValue("Keep this draft");
+});
+
 test("the column's default width follows the layout within a session, as a reload would give it", async ({
   page,
   request,

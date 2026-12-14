@@ -82,11 +82,15 @@ export function sceneSources(projectDir: string) {
   };
 }
 
-/** Studio's standalone preview loads its children from the project URL in the browser. */
+/**
+ * Studio's standalone preview loads its children from the project URL in the browser. Export
+ * reads every path from the project root, so it names only scenes found in the owner's folder.
+ */
 export function rebasePreviewSceneSources(
   html: string,
   projectDir: string,
   owner: string,
+  { siblingsOnly = false } = {},
 ) {
   if (!html.includes("data-composition-src")) return html;
   const parts: string[] = [];
@@ -96,7 +100,12 @@ export function rebasePreviewSceneSources(
     if (attr?.kind !== "value") continue;
     const src = decodeAuthoredAttribute(attr.value);
     const selected = resolvePreviewCompositionSrc(projectDir, owner, src);
-    if (!selected || !existsSync(selected.file)) continue;
+    if (
+      !selected ||
+      (siblingsOnly && selected.renderable) ||
+      !existsSync(selected.file)
+    )
+      continue;
     const path = encodeUrlPath(
       relative(projectDir, selected.file).split(sep).join("/"),
     );
