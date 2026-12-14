@@ -1003,7 +1003,7 @@ test("after an edit the viewer stops waiting once the canvas draws the saved edi
   await page.goto(`/#project/${created.id}`);
   const stage = page.locator(".edit-stage");
   const canvas = page.locator('.edit-pipeline[data-standin="false"]');
-  const wait = page.locator(".viewer-wait");
+  const wait = page.locator(".edit-now[data-loading]");
   await expect(stage).toHaveAttribute("data-pipeline", "on");
   await typeFrame(page, 20, 30);
   await expect(canvas).toHaveAttribute("data-frame", "20");

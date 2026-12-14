@@ -31,6 +31,9 @@ import {
 } from "../src/shared/timeline/piece";
 import { countingIds } from "./clip-ids";
 import { timelinePage } from "../src/server/projects/store";
+import { checkSubCompositionUsability } from "@hyperframes/parsers/sub-composition-validity";
+import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
+import { parseHTMLContent } from "@hyperframes/core/compiler/html-document";
 
 const talk = `<video id="talk" src="talk.mp4" muted data-link="lk-1" data-sync-origin="lk-1" data-start="0" data-duration="6" data-media-start="1" data-track-index="0"></video>`;
 const voice = `<audio id="voice" src="talk.mp4" data-link="lk-1" data-sync-origin="lk-1" data-start="0" data-duration="6" data-media-start="1" data-track-index="2"></audio>`;
@@ -388,6 +391,35 @@ test("a scene's defaults survive template loading without entering its clip chil
     "sub-composition",
   );
   expect(second.match(/<style data-cutroom-track-stacking=/g)).toHaveLength(1);
+});
+
+test("a scene document without a head stays inlinable by the preview bundler after its styles are written", () => {
+  const scene = `<div data-composition-id="scene" data-duration="2"><video id="v" class="clip" src="v.mp4" data-start="0" data-duration="2" data-track-index="0"></video></div>`;
+  const headless = `<!doctype html><html><body>${scene}</body></html>`;
+  // An earlier build wrote its styles straight after <html>.
+  const stacking = `<style data-cutroom-track-stacking="scene">@layer cutroom-tracks{}</style>\n`;
+  const earlier = `<!doctype html><html>${stacking}<body>${scene}</body></html>`;
+  const earlierTitled = `<!doctype html><html>${stacking}<style data-cutroom-titles="1">.t{}</style>\n<body>${scene}</body></html>`;
+  const move: CommandInput[] = [{ type: "move", clipIds: ["v"], by: 1 }];
+  const title: CommandInput[] = [
+    {
+      type: "insert",
+      track: 1,
+      at: 0,
+      clip: { kind: "title", text: "Hi", duration: 30 },
+    },
+  ];
+  for (const [html, commands] of [
+    [headless, move],
+    [earlier, title],
+    [earlierTitled, move],
+  ] as const) {
+    const output = edit(html, [...commands], "sub-composition");
+    // The preview bundler stamps ids, then checks the scene with its own parser.
+    expect(
+      checkSubCompositionUsability(ensureHfIds(output), parseHTMLContent),
+    ).toEqual({ ok: true });
+  }
 });
 
 test("duration edits establish stacking, while label edits do not", () => {
@@ -1611,4 +1643,54 @@ test("round trips through saved constant speeds preserve a clip's source width a
   const [shot, next] = parseComposition(html, emptyTimelineSettings()).timeline
     .clips;
   expect([shot.duration, next.start]).toEqual([104, 104]);
+});
+
+test("linked footage keeps a centred sound dissolve through speed changes", () => {
+  let html = composition(
+    `${talk}${voice}<audio id="room" src="room.wav" data-start="6" data-duration="4" data-media-start="2" data-track-index="2"></audio>`,
+  );
+  const dissolve = {
+    kind: "dissolve",
+    duration: 24,
+    alignment: "center",
+  } as const;
+  html = edit(html, [
+    {
+      type: "setTransitions",
+      cuts: [{ from: "voice", to: "room", transition: dissolve }],
+    },
+  ]);
+  for (const [playbackRate, duration] of [
+    [2, 90],
+    [1, 180],
+  ]) {
+    html = edit(html, [{ type: "setTiming", clipId: "talk", playbackRate }]);
+    const clips = parseComposition(html, emptyTimelineSettings()).timeline
+      .clips;
+    expect(
+      clips.map(({ id, start, duration, mediaStart, transitionOut }) => ({
+        id,
+        start,
+        duration,
+        mediaStart,
+        transitionOut,
+      })),
+    ).toEqual([
+      { id: "talk", start: 0, duration, mediaStart: 1, transitionOut: null },
+      {
+        id: "voice",
+        start: 0,
+        duration,
+        mediaStart: 1,
+        transitionOut: dissolve,
+      },
+      {
+        id: "room",
+        start: duration,
+        duration: 120,
+        mediaStart: 2,
+        transitionOut: null,
+      },
+    ]);
+  }
 });

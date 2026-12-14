@@ -38,7 +38,11 @@ import { useTimeline } from "./timeline";
 import { ScrubMarks, ScrubTrack } from "./TransportBar";
 import { SourceStrip, drawFileWave } from "./SourceStrip";
 import { ViewerHud } from "./ViewerHud";
-import { createViewerWait, paintViewerWait } from "./viewerHandoff";
+import {
+  createViewerWait,
+  LOADING_FRAME,
+  paintViewerWait,
+} from "./viewerHandoff";
 import type { RuntimePlayer } from "./transport";
 import "./viewer-wait.css";
 
@@ -260,20 +264,20 @@ function SourceMedia({
     const controller = new AbortController();
     const { signal } = controller;
     const video = element instanceof HTMLVideoElement ? element : null;
-    const showWait = createViewerWait((message, announce) =>
-      paintViewerWait(waitLabel.current, message, announce),
+    const showWait = createViewerWait((message) =>
+      paintViewerWait(waitLabel.current, sourcePlayer, message),
     );
     let preparing = false;
     let seeking = false;
     const updateWait = () => {
       if (preparing) {
-        showWait("Preparing footage", true);
+        showWait("Preparing footage");
         return;
       }
-      const { state, frame, fps } = sourcePlayer.use.getState();
+      const { state } = sourcePlayer.use.getState();
       showWait(
         seeking && (state.kind === "stopped" || state.kind === "scrubbing")
-          ? `Loading frame ${formatTimecode(frame, fps)}`
+          ? LOADING_FRAME
           : null,
       );
     };
@@ -466,7 +470,7 @@ function SourceMedia({
             <div
               ref={waitLabel}
               className="edit-preparing viewer-wait"
-              aria-hidden="true"
+              role="status"
               hidden
             />
           </>

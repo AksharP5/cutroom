@@ -1219,7 +1219,7 @@ test("refused keyboard edits show a danger bracket and HUD reason without header
   expect(Number(initialStyle.opacity)).toBeCloseTo(1, 1);
   expect(initialStyle.transform).toBe("none");
 
-  // HUD shows the reason in --danger without a trailing period, and no header notice appears.
+  // HUD shows the reason without a trailing period, and no header notice appears.
   await expect(refusalHud).toHaveText(
     "Nothing to trim at a clip's first frame. Step in, or ripple delete the clip",
     { useInnerText: true },

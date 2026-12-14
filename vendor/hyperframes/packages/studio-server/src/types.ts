@@ -1,3 +1,4 @@
+// Cutroom lets a host bundle another root composition as the preview entry.
 import type { CanvasResolution } from "@hyperframes/parsers";
 import type { RegistryItem } from "@hyperframes/core";
 import type { BundleOptions } from "@hyperframes/core/compiler";
@@ -118,7 +119,7 @@ export interface StudioApiAdapter {
   /** Bundle a project directory into a single HTML string, forwarding `options` over the host's own. */
   bundle(
     projectDir: string,
-    options?: Pick<BundleOptions, "stampHfIds" | "onRead">,
+    options?: Pick<BundleOptions, "stampHfIds" | "onRead" | "entryFile">,
   ): Promise<string | null>;
 
   /** Optional: a cached `createProjectSignature(dir)`; preview caching checks builds against it. */

@@ -38,6 +38,7 @@ import {
 import { checkProjectVariableValues } from "../projects/variables";
 import {
   affectedCompositions,
+  playedCompositions,
   rebasePreviewSceneSources,
   rebaseSceneMediaSources,
 } from "../projects/sceneSources";
@@ -59,7 +60,10 @@ import type { MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
-import { bundleToSingleHtml } from "@hyperframes/core/compiler";
+import {
+  bundleToSingleHtml,
+  isTemplateEntry,
+} from "@hyperframes/core/compiler";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
 import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { AUDITION_PARAM, auditionDocument } from "./audition";
@@ -71,6 +75,7 @@ import {
 } from "./imageVariables";
 import type { lintHyperframeHtml } from "@hyperframes/core/lint";
 import { createLinter } from "./lint";
+import { declaredFonts } from "../timeline/titles";
 import {
   PREVIEW_BUNDLE_OPTIONS,
   STUDIO_SIGNATURE_MANIFEST_PATHS,
@@ -161,6 +166,8 @@ import {
 } from "../../shared/timeline/schema";
 import type { Clip } from "../../shared/timeline/schema";
 import { trackGainPreview } from "./trackGainPreview";
+import { sceneLayoutUpdate, sceneLayouts } from "./sceneLayouts";
+import type { SceneLayouts } from "./sceneLayouts";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
 import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
@@ -312,7 +319,13 @@ export function createHyperframesApi(
     served: { html: string; document?: Document };
     /** The served markup of each scene the page can swap in place. */
     sceneParts: ReadonlyMap<string, string>;
+    /**
+     * The page's scene layouts under their mix signatures: as last known shown, and as last sent
+     * during Play, which the page shows only once it asks from that signature.
+     */
+    layouts?: { shown: PageLayouts; sent?: PageLayouts };
   };
+  type PageLayouts = { signature: string; layouts: SceneLayouts };
   const sourceTimings = new Map<string, SourceTiming>();
   const rememberSourceTiming = (id: string, timing: SourceTiming) => {
     sourceTimings.delete(id);
@@ -1163,6 +1176,30 @@ export function createHyperframesApi(
     );
     return url.href;
   };
+  /** Another timeline is bundled as index.html is. A template holds a scene, even at the project's root. */
+  const bundledTimeline = async (
+    project: { path: string },
+    composition: string,
+  ) =>
+    composition !== "index.html" &&
+    (await listTimelines(project)).includes(composition) &&
+    readFile(join(project.path, composition), "utf8").then(
+      (html) => !isTemplateEntry(html),
+      () => false,
+    );
+  /** Points a preview at a composition; a scene previews as its own document, as Studio's drill-in does. */
+  const previewComposition = async (
+    url: URL,
+    projectId: string,
+    composition: string,
+  ) => {
+    url.pathname = `/api/projects/${encodeURIComponent(projectId)}/preview`;
+    if (composition === "index.html") return;
+    if (await bundledTimeline(await store.get(projectId), composition))
+      url.searchParams.set("entry", composition);
+    else
+      url.pathname += `/comp/${composition.split("/").map(encodeURIComponent).join("/")}`;
+  };
 
   const watchProject = async (project: ResolvedProject) => {
     const current = await store.get(project.id);
@@ -1351,7 +1388,8 @@ export function createHyperframesApi(
         },
       });
       const build = timingBuild.getStore();
-      if (build) {
+      // Live timing approves index.html's build alone: another timeline's says nothing about it.
+      if (build && (options?.entryFile ?? "index.html") === "index.html") {
         build.allowed = policy.contract() === "attributes";
         if (build.signature) {
           const key = `${dir}\0${build.signature}`;
@@ -1479,17 +1517,67 @@ export function createHyperframesApi(
               () => "",
             )
           : "";
-      const results = await Promise.all(
-        files.map((file) =>
-          open === undefined || open === file
-            ? full(file)
-            : lintTimelineFile(dir, file, settingsHash).then((result) => [
-                { file, result },
-              ]),
-        ),
+      const results = (
+        await Promise.all(
+          files.map((file) =>
+            open === undefined || open === file
+              ? full(file)
+              : lintTimelineFile(dir, file, settingsHash).then((result) => [
+                  { file, result },
+                ]),
+          ),
+        )
+      ).flat();
+      // A scene the lints above left uncovered gets the inline @font-face families declared
+      // by every timeline that plays it, scenes included, as HyperFrames does for index.html.
+      const covered = new Set(results.map(({ file }) => file));
+      const sources = new Map<string, Promise<string | undefined>>();
+      const source = (file: string) => {
+        const known = sources.get(file);
+        if (known) return known;
+        const read = readFile(join(dir, file), "utf8").catch(() => undefined);
+        sources.set(file, read);
+        return read;
+      };
+      const hosted = new Map<string, { html: string; families: string[] }>();
+      await Promise.all(
+        files.map(async (timeline) => {
+          const played = [...(await playedCompositions(dir, timeline))].filter(
+            (file) => file.endsWith(".html"),
+          );
+          const htmls = await Promise.all(played.map(source));
+          const families = htmls.flatMap((html) =>
+            html
+              ? declaredFonts(html).map((family) => family.toLowerCase())
+              : [],
+          );
+          for (const [index, file] of played.entries()) {
+            const html = htmls[index];
+            if (covered.has(file) || html === undefined) continue;
+            const known = hosted.get(file)?.families;
+            hosted.set(file, {
+              html,
+              families: known
+                ? known.filter((family) => families.includes(family))
+                : families,
+            });
+          }
+        }),
+      );
+      const scenes = await Promise.all(
+        [...hosted].map(async ([file, { html, families }]) => ({
+          file,
+          result: await linter.html(html, {
+            filePath: file,
+            isSubComposition: true,
+            compSrcPath: file,
+            host: "studio",
+            projectFontFamilies: families,
+          }),
+        })),
       );
       return {
-        results: results.flat().map(({ file, result }) => ({
+        results: [...results, ...scenes].map(({ file, result }) => ({
           file,
           result: {
             ...result,
@@ -1503,11 +1591,21 @@ export function createHyperframesApi(
     runtimeUrl: "/api/runtime.js",
     gsapLocalRoot: "/api/vendor/npm",
     rendersDir: (project) => join(project.dir, ".cutroom", "renders"),
-    generateThumbnail: (options) =>
-      thumbnails.capture({
+    generateThumbnail: async (options) => {
+      // HyperFrames captures every composition but index.html through its scene page.
+      const url = new URL(options.previewUrl);
+      const scene = `/api/projects/${encodeURIComponent(options.project.id)}/preview/comp/`;
+      if (url.pathname.startsWith(scene))
+        await previewComposition(
+          url,
+          options.project.id,
+          decodeURIComponent(url.pathname.slice(scene.length)),
+        );
+      return thumbnails.capture({
         ...options,
-        previewUrl: isolatedPreview(options.project.id, options.previewUrl),
-      }),
+        previewUrl: isolatedPreview(options.project.id, url.href),
+      });
+    },
     startRender: (options) => {
       checkResolveJob();
       return renders.start(
@@ -1531,18 +1629,13 @@ export function createHyperframesApi(
       url.searchParams.set("hf-proxy", "auto");
       return c.redirect(isolatedPreview(id, url.href));
     }
-    // A sub-composition previews as its own document, as Studio's drill-in does.
     const requested = url.searchParams.get("composition");
     url.searchParams.delete("composition");
     const composition =
       requested && posix.normalize(requested).replace(/^\/+/, "");
     if (composition && (composition === ".." || composition.startsWith("../")))
       throw new HttpError(400, "The composition must be inside the project.");
-    url.pathname = `/api/projects/${encodeURIComponent(id)}/preview${
-      composition && composition !== "index.html"
-        ? `/comp/${composition.split("/").map(encodeURIComponent).join("/")}`
-        : ""
-    }`;
+    await previewComposition(url, id, composition || "index.html");
     return c.redirect(isolatedPreview(id, url.href));
   });
   // The runtime marks its editing proxy requests with a priority header, which needs a preflight.
@@ -1733,6 +1826,9 @@ export function createHyperframesApi(
     }
     const timingOnly = url.searchParams.has("cutroom-timing");
     url.searchParams.delete("cutroom-timing");
+    const entry = path === "preview" ? url.searchParams.get("entry") : null;
+    // Live timing, scene swaps, ramps and auditions read index.html; another timeline reloads.
+    const indexPage = path === "preview" && !entry;
     // The scene hashes the page shows: a timing reply carries only the scenes that differ.
     const shownScenes = new Set(url.searchParams.getAll("cutroom-scene"));
     url.searchParams.delete("cutroom-scene");
@@ -1751,6 +1847,8 @@ export function createHyperframesApi(
     if (timingOnly && (loaded?.projectId !== projectId || !loaded.allowed))
       return c.json({ error: "This document requires a reload." }, 409);
     const project = await store.get(projectId);
+    if (entry !== null && !(await bundledTimeline(project, entry)))
+      return c.notFound();
     const navigation =
       !!documentId &&
       documentId.length <= 100 &&
@@ -1760,7 +1858,7 @@ export function createHyperframesApi(
     // Preview variants still use the compiler, which applies their requested values.
     const sourceTimingRequest =
       (navigation || timingOnly) &&
-      path === "preview" &&
+      indexPage &&
       !url.searchParams.has("variables") &&
       !url.searchParams.has(AUDITION_PARAM) &&
       !url.searchParams.has("hf-capture");
@@ -1896,7 +1994,7 @@ export function createHyperframesApi(
     if (timingOnly) signatures.delete(project.path);
     const timingRead: TimingBuild | null = timingOnly ? {} : null;
     let response: Response;
-    let activeCompositionPath = "index.html";
+    let activeCompositionPath = entry ?? "index.html";
     let assetContentType: string | undefined;
     try {
       if (path.startsWith("preview/")) {
@@ -1978,12 +2076,11 @@ export function createHyperframesApi(
     // Concurrent readers share the upstream compilation, not its async-local context.
     // Reuse that build's source policy by input signature for guarded comparisons only.
     // Approval of an executing document still requires a finalized response.
-    const audition =
-      path === "preview" ? url.searchParams.get(AUDITION_PARAM) : null;
+    const audition = indexPage ? url.searchParams.get(AUDITION_PARAM) : null;
     // A document carrying a clip's other versions differs from the source, so it always reloads.
     const eligible =
       !audition &&
-      path === "preview" &&
+      indexPage &&
       (timingRead
         ? timingRead.allowed === true ||
           (timingRead.allowed !== false &&
@@ -2010,6 +2107,7 @@ export function createHyperframesApi(
       media &&
       response.ok &&
       !audition &&
+      !entry &&
       eligiblePreviews.has(compiled) &&
       !timingOnly &&
       !url.searchParams.has("cutroom-native-ramp") &&
@@ -2048,7 +2146,31 @@ export function createHyperframesApi(
     if (url.searchParams.get("cutroom-mix") === "1") {
       pins?.release();
       headers.set("Content-Type", "application/json");
-      return new Response(JSON.stringify(mix), {
+      // A playing page asks whether the edit changes only scene layouts it already shows.
+      const shownPage = sourceTimings.get(
+        url.searchParams.get("cutroom-layout") ?? "",
+      );
+      const shownMix = url.searchParams.get("cutroom-shown");
+      const shown = [shownPage?.layouts?.sent, shownPage?.layouts?.shown].find(
+        (layouts) => layouts?.signature === shownMix,
+      );
+      // An edit to faders alone keeps the signature. Like the mix, from before sound copies.
+      const next =
+        shown &&
+        indexPage &&
+        mix.signature !== shown.signature &&
+        !audition &&
+        !ramp &&
+        sceneLayouts(unsounded);
+      const layout = next && sceneLayoutUpdate(shown.layouts, next);
+      if (shownPage && shown)
+        shownPage.layouts = {
+          shown,
+          sent: layout
+            ? { signature: mix.signature, layouts: next }
+            : undefined,
+        };
+      return new Response(JSON.stringify(layout ? { ...mix, layout } : mix), {
         status: response.status,
         headers,
       });
@@ -2072,6 +2194,7 @@ export function createHyperframesApi(
       sourceTimingRequest && sourceBefore
         ? sourceRegionCss(sourceBefore.content)
         : null,
+      path === "preview",
     );
     const checkedSourceTiming = async (
       compiled: PreviewTiming,
@@ -2091,7 +2214,7 @@ export function createHyperframesApi(
       const ids = new Set(compiled.clips.map(({ id }) => id));
       const authored = previewSourceTiming(sourceBefore.content, ids);
       if (authored?.timing.clips.length !== ids.size) return;
-      return {
+      const timing: SourceTiming = {
         version: sourceVersion,
         ids,
         dependencies,
@@ -2102,6 +2225,16 @@ export function createHyperframesApi(
         served: { html: served },
         sceneParts: document.sceneParts,
       };
+      // Off the response's path, for a scene key during Play.
+      if (!audition && !ramp)
+        setTimeout(() => {
+          const layouts = sceneLayouts(unsounded);
+          if (layouts)
+            timing.layouts ??= {
+              shown: { signature: mix.signature, layouts },
+            };
+        });
+      return timing;
     };
     if (timingOnly) {
       c.header("Cache-Control", "no-store");

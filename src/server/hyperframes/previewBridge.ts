@@ -210,11 +210,11 @@ export function liveUpdatePlan(
   };
 }
 
-/** The editor's offline sign, as `--clip-offline-body`, `--danger` and `--text-secondary` in tokens.css. */
+/** The editor's offline sign, as `--clip-offline-body`, `--text-primary` and `--text-secondary` in tokens.css. */
 export const OFFLINE_SIGN = {
-  body: "#1a1414",
-  edge: "#ff7a6b",
-  words: "#ff7a6b",
+  body: "#141414",
+  edge: "#ededed",
+  words: "#ededed",
   name: "#a8a8a8",
 };
 
@@ -1911,6 +1911,10 @@ function installPreviewBridge(
   const ROOT_COMPOSITION =
     "[data-composition-id]:not([data-composition-id] [data-composition-id])";
   const pipelineSheet = new CSSStyleSheet();
+  /** Keyframe rules for scene layouts taken in place during Play, by keyframes value. */
+  const liveLayoutSheet = new CSSStyleSheet();
+  const liveLayoutRules = new Map<string, string>();
+  let liveLayoutBase = "";
   let pipelineActive = false;
   let pipelineDrawn = new Set<string>();
   /** A video's timeline id: its id, or HyperFrames' own when it has none. */
@@ -2451,9 +2455,9 @@ function installPreviewBridge(
     const shown =
       name.length > 40 ? `${name.slice(0, 19)}\u2026${name.slice(-19)}` : name;
     const text = shown.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" fill="${offlineSign.words}">Media offline</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" font-weight="600" fill="${offlineSign.words}">Media offline</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
     offlineStyle.append(
-      `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 4}px) auto no-repeat ${offlineSign.body}!important;}`,
+      `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 2}px) auto no-repeat ${offlineSign.body}!important;}`,
     );
   };
   /**
@@ -4076,6 +4080,93 @@ function installPreviewBridge(
           )?.textContent;
           if (text) await document.fonts.load(data.preload, text);
           break;
+        }
+        case "layout": {
+          // Scene layouts change in place only on videos the footage pipeline draws: this page
+          // shows none of their pixels and plays none of their sound, so nothing audible moves.
+          const clips =
+            "clips" in data && data.clips && typeof data.clips === "object"
+              ? Object.entries(data.clips)
+              : [];
+          const writes: [Element, string, string | null][] = [];
+          const names = [
+            "data-cutroom-keyframes",
+            "data-cutroom-scene",
+            "data-cutroom-scene-steps",
+            "data-hidden",
+            "data-hf-id",
+          ];
+          const allowed = (
+            element: Element | null,
+          ): element is HTMLVideoElement =>
+            element instanceof HTMLVideoElement &&
+            parked.has(element) &&
+            drawnByPipeline(element) &&
+            element.hasAttribute("muted") &&
+            !element.hasAttribute("data-cutroom-audio-muted");
+          for (const [clipId, values] of clips) {
+            const element = document.getElementById(clipId);
+            if (!allowed(element) || !values || typeof values !== "object") {
+              writes.length = 0;
+              break;
+            }
+            for (const [name, value] of Object.entries(values))
+              if (
+                names.includes(name) &&
+                (value === null || typeof value === "string")
+              )
+                writes.push([element, name, value]);
+          }
+          if (
+            !pipelineActive ||
+            transforms.size ||
+            positions.size ||
+            !writes.length ||
+            !("shown" in data) ||
+            data.shown !== state().mixSignature ||
+            !("base" in data) ||
+            typeof data.base !== "string" ||
+            !("rules" in data) ||
+            !data.rules ||
+            typeof data.rules !== "object" ||
+            Object.values(data.rules).some(
+              (rule) => typeof rule !== "string",
+            ) ||
+            !("mixSignature" in data) ||
+            typeof data.mixSignature !== "string"
+          ) {
+            reply(id, undefined, { mixApplied: false });
+            return;
+          }
+          for (const [value, rule] of Object.entries(data.rules))
+            liveLayoutRules.set(value, String(rule));
+          for (const [element, name, value] of writes)
+            if (value === null) element.removeAttribute(name);
+            else element.setAttribute(name, value);
+          // The sheet holds only the values clips show now; the page's own holds the loaded ones.
+          const shown = new Set(
+            [...document.querySelectorAll("[data-cutroom-keyframes]")].map(
+              (element) => element.getAttribute("data-cutroom-keyframes"),
+            ),
+          );
+          for (const value of liveLayoutRules.keys())
+            if (!shown.has(value)) liveLayoutRules.delete(value);
+          liveLayoutBase ||= data.base;
+          liveLayoutSheet.replaceSync(
+            [liveLayoutBase, ...liveLayoutRules.values()].join("\n"),
+          );
+          if (!document.adoptedStyleSheets.includes(liveLayoutSheet))
+            document.adoptedStyleSheets = [
+              ...document.adoptedStyleSheets,
+              liveLayoutSheet,
+            ];
+          // Animations follow their new keyframes; media and their sound are left alone.
+          win.__hfDiscoverAdapters?.();
+          document
+            .querySelector('meta[name="cutroom-mix-signature"]')
+            ?.setAttribute("content", data.mixSignature);
+          reply(id, undefined, { mixApplied: true });
+          return;
         }
         case "track-gains": {
           const changes = "gains" in data ? trackGains(data.gains) : null;
@@ -5738,6 +5829,8 @@ export function previewDocument(
   capture = false,
   /** The source's zoom stylesheet text, so its timing can change in place. */
   regionCss: string | null = null,
+  /** Whether the page's scenes were inlined, or are left for the runtime to fetch. */
+  bundled = true,
 ) {
   if (!html.includes("data-hf-cutroom-clip-id="))
     html = withPreviewClipIdentities(html);
@@ -5830,7 +5923,7 @@ export function previewDocument(
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
-  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
+  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;
   return {

@@ -58,6 +58,7 @@ import {
 } from "./versions";
 import {
   createViewerWait,
+  LOADING_FRAME,
   paintViewerWait,
   PLAYBACK_START_LEAD_SECONDS,
   transitionHandoff,
@@ -278,8 +279,8 @@ export function Viewer({
 
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
-    createViewerWait((message, announce) =>
-      paintViewerWait(waitLabel.current, message, announce),
+    createViewerWait((message) =>
+      paintViewerWait(waitLabel.current, transport, message),
     ),
   );
   useLayoutEffect(() => () => showWait(null), [showWait]);
@@ -358,10 +359,9 @@ export function Viewer({
         change.version !== null &&
         canvas.dataset.source === change.version;
       if (ready || canvasCurrent) showWait(null);
-      else if (fallback === "unavailable")
-        showWait("Preview unavailable", true);
-      else if (preparationMessage) showWait(preparationMessage, true);
-      else if (fallback && !keepCanvas) showWait("Preparing preview", true);
+      else if (fallback === "unavailable") showWait("Preview unavailable");
+      else if (preparationMessage) showWait(preparationMessage);
+      else if (fallback && !keepCanvas) showWait("Preparing preview");
       else if (
         state.kind === "stopped" &&
         handoff.confirmed &&
@@ -372,7 +372,7 @@ export function Viewer({
           preview?.getAttribute("data-standin") === "true" ||
           pipelineActive)
       )
-        showWait(`Loading frame ${formatTimecode(frame, fps)}`);
+        showWait(LOADING_FRAME);
       else showWait(null);
 
       if (!ready) element.removeAttribute("data-preview-ready");
@@ -770,9 +770,18 @@ export function Viewer({
             (/\.html?$/i.test(change.path) ||
               change.path === PROJECT_DOCUMENT_PATH)
           ) {
+            // While playing over the footage pipeline, a scene key can keep this page and its sound.
+            const shownMix = preview.state.mixSignature;
+            const live =
+              shownMix &&
+              useTransport.getState().state.kind === "playing" &&
+              usePipeline.getState().active &&
+              !pipeline.current?.holding
+                ? `&cutroom-layout=${documentId.current}-${picture.gen}&cutroom-shown=${encodeURIComponent(shownMix)}`
+                : "";
             try {
               const response = await fetch(
-                `/api/projects/${encodeURIComponent(projectId)}/isolated-preview?cutroom-mix=1&v=${change.revision}${previewQuery(picture.gen)}`,
+                `/api/projects/${encodeURIComponent(projectId)}/isolated-preview?cutroom-mix=1&v=${change.revision}${previewQuery(picture.gen)}${live}`,
                 { signal: AbortSignal.any([signal, preview.signal]) },
               );
               if (!response.ok)
@@ -783,7 +792,10 @@ export function Viewer({
                 await response.json(),
               );
               if (signal.aborted || !isLatest()) return;
-              if (await preview.mix(snapshot, signal)) {
+              if (
+                (await preview.layout(snapshot, signal)) ||
+                (await preview.mix(snapshot, signal))
+              ) {
                 if (signal.aborted || !isLatest()) return;
                 setMixedRevision(change.revision);
                 transition({ type: "mixed", revision: change.revision });
@@ -1786,7 +1798,7 @@ export function Viewer({
         <div
           ref={waitLabel}
           className="edit-preparing viewer-wait"
-          aria-hidden="true"
+          role="status"
           hidden
         />
         <div ref={editLabels} className="edit-edge-labels" hidden>
