@@ -1398,6 +1398,12 @@ export function attachPipeline(
     if (holding && revealed?.size && plan) holding.taking = { plan, commit };
     else commit();
     plan = next;
+    // An edit shown while this plan was on its way moved the view past the one it describes.
+    const shown = useTimeline.getState().view;
+    if (!holding && shown && shown !== view) {
+      const held = viewToHold(shown);
+      if (held) holding = { ...held, reason: null, replan: true };
+    }
     media.forgetFailures();
     sources.forgetFailures();
     // Read the index now: opening one mid-playback costs the clock a few frames.
