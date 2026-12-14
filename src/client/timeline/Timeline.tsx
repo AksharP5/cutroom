@@ -2349,7 +2349,7 @@ export function Timeline({
               onClipMenu(
                 event,
                 event.currentTarget,
-                gestures.hitAt(event, false)?.clip ?? null,
+                gestures.menuHitAt(event)?.clip ?? null,
               );
             }}
           >
