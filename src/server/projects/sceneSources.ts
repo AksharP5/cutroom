@@ -9,6 +9,7 @@ import {
 } from "@hyperframes/core/compiler";
 import { resolveSubCompositionContent } from "@hyperframes/parsers/sub-composition-validity";
 import { readProjectFile } from "@hyperframes/parsers/asset-resolution";
+import { rewriteAssetPath } from "@hyperframes/parsers/asset-paths";
 import {
   decodeAuthoredAttribute,
   encodeUrlPath,
@@ -102,6 +103,41 @@ export function rebasePreviewSceneSources(
     if (path === src) continue;
     parts.push(html.slice(end, attr.valueStart), path);
     end = attr.valueEnd;
+  }
+  return end ? parts.join("") + html.slice(end) : html;
+}
+
+/** The runtime resolves a fetched scene's plain relative media from the page, not the scene. */
+export function rebaseSceneMediaSources(
+  html: string,
+  projectDir: string,
+  scene: string,
+) {
+  if (!scene.includes("/")) return html;
+  const parts: string[] = [];
+  let end = 0;
+  for (const { attributes } of scanHtmlOpeningTags(html)) {
+    for (const attr of attributes) {
+      if (
+        attr.kind !== "value" ||
+        (attr.name !== "src" && attr.name !== "href")
+      )
+        continue;
+      const value = decodeAuthoredAttribute(attr.value).trim();
+      const next = rewriteAssetPath(scene, value, (path) =>
+        existsSync(join(projectDir, path)),
+      );
+      if (next === value) continue;
+      const quote = attr.quote || '"';
+      const encoded = next
+        .replaceAll("&", "&amp;")
+        .replaceAll(quote, quote === '"' ? "&quot;" : "&#39;");
+      parts.push(
+        html.slice(end, attr.valueStart),
+        attr.quote ? encoded : `${quote}${encoded}${quote}`,
+      );
+      end = attr.valueEnd;
+    }
   }
   return end ? parts.join("") + html.slice(end) : html;
 }
