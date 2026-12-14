@@ -136,6 +136,8 @@ test("a rendered GSAP tween edit produces one composition row and no clip underl
       })
     ).ok(),
   ).toBe(true);
+  // Review holds its rows while the pointer is in it.
+  await page.mouse.move(0, 0);
   await expect(shared.getByRole("listitem")).toHaveCount(1);
   await expect(shared.locator(".inspector-change-text")).toHaveText(
     "Edited index.html composition",
@@ -147,6 +149,7 @@ test("a rendered GSAP tween edit produces one composition row and no clip underl
   await page
     .getByRole("button", { name: "Accept all agent changes", exact: true })
     .click();
+  await page.mouse.move(0, 0);
   await expect(shared).toHaveCount(0);
 });
 
@@ -212,6 +215,7 @@ for (const [name, before, after, expectedX] of [
     await page
       .getByRole("button", { name: "Accept all agent changes", exact: true })
       .click();
+    await page.mouse.move(0, 0);
     await expect(rows).toHaveCount(0);
   });
 }
