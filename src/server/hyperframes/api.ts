@@ -166,6 +166,8 @@ import {
 } from "../../shared/timeline/schema";
 import type { Clip } from "../../shared/timeline/schema";
 import { trackGainPreview } from "./trackGainPreview";
+import { sceneLayoutUpdate, sceneLayouts } from "./sceneLayouts";
+import type { SceneLayouts } from "./sceneLayouts";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
 import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
@@ -317,7 +319,13 @@ export function createHyperframesApi(
     served: { html: string; document?: Document };
     /** The served markup of each scene the page can swap in place. */
     sceneParts: ReadonlyMap<string, string>;
+    /**
+     * The page's scene layouts under their mix signatures: as last known shown, and as last sent
+     * during Play, which the page shows only once it asks from that signature.
+     */
+    layouts?: { shown: PageLayouts; sent?: PageLayouts };
   };
+  type PageLayouts = { signature: string; layouts: SceneLayouts };
   const sourceTimings = new Map<string, SourceTiming>();
   const rememberSourceTiming = (id: string, timing: SourceTiming) => {
     sourceTimings.delete(id);
@@ -2138,7 +2146,31 @@ export function createHyperframesApi(
     if (url.searchParams.get("cutroom-mix") === "1") {
       pins?.release();
       headers.set("Content-Type", "application/json");
-      return new Response(JSON.stringify(mix), {
+      // A playing page asks whether the edit changes only scene layouts it already shows.
+      const shownPage = sourceTimings.get(
+        url.searchParams.get("cutroom-layout") ?? "",
+      );
+      const shownMix = url.searchParams.get("cutroom-shown");
+      const shown = [shownPage?.layouts?.sent, shownPage?.layouts?.shown].find(
+        (layouts) => layouts?.signature === shownMix,
+      );
+      // An edit to faders alone keeps the signature. Like the mix, from before sound copies.
+      const next =
+        shown &&
+        indexPage &&
+        mix.signature !== shown.signature &&
+        !audition &&
+        !ramp &&
+        sceneLayouts(unsounded);
+      const layout = next && sceneLayoutUpdate(shown.layouts, next);
+      if (shownPage && shown)
+        shownPage.layouts = {
+          shown,
+          sent: layout
+            ? { signature: mix.signature, layouts: next }
+            : undefined,
+        };
+      return new Response(JSON.stringify(layout ? { ...mix, layout } : mix), {
         status: response.status,
         headers,
       });
@@ -2181,7 +2213,7 @@ export function createHyperframesApi(
       const ids = new Set(compiled.clips.map(({ id }) => id));
       const authored = previewSourceTiming(sourceBefore.content, ids);
       if (authored?.timing.clips.length !== ids.size) return;
-      return {
+      const timing: SourceTiming = {
         version: sourceVersion,
         ids,
         dependencies,
@@ -2192,6 +2224,16 @@ export function createHyperframesApi(
         served: { html: served },
         sceneParts: document.sceneParts,
       };
+      // Off the response's path, for a scene key during Play.
+      if (!audition && !ramp)
+        setTimeout(() => {
+          const layouts = sceneLayouts(unsounded);
+          if (layouts)
+            timing.layouts ??= {
+              shown: { signature: mix.signature, layouts },
+            };
+        });
+      return timing;
     };
     if (timingOnly) {
       c.header("Cache-Control", "no-store");
