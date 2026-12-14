@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { itemText, menuStep } from "../src/client/components/menu";
-import type { MenuEntry } from "../src/client/components/menu";
+import type { MenuCommand } from "../src/client/components/menu";
 import { clipMenuItems } from "../src/client/edit/clipMenu";
 import { keymap, keymapAreas } from "../src/client/keymap";
 import type { Action } from "../src/client/keymap";
@@ -96,9 +96,13 @@ const rows = (
     onAddVersion() {},
     onBackground() {},
     ...state,
-  }).filter((item): item is MenuEntry => item !== "separator");
+  })
+    .flatMap((item) =>
+      item !== "separator" && "items" in item ? item.items : item,
+    )
+    .filter((item): item is MenuCommand => item !== "separator");
 
-const disabled = (items: MenuEntry[]) =>
+const disabled = (items: MenuCommand[]) =>
   items.flatMap((item) => (item.disabled ? [itemText(item).label] : []));
 
 test("a menu row for a keymap action shows the keymap's label and its first key", () => {
@@ -157,9 +161,9 @@ test("the clip menu offers an edit only when its key would act on the selection"
     expect(disabled(rows({ selected: ["a"], clipboard: true, frame }))).toEqual(
       [
         keymap.editM2SplitClip.label,
-        "Freeze frame",
-        keymap.clipResetRetime.label,
         keymap.editLink.label,
+        keymap.clipResetRetime.label,
+        "Freeze frame",
         "Paste style",
         "Paste grade",
         "Reveal media",
@@ -190,8 +194,8 @@ test("the clip menu offers an edit only when its key would act on the selection"
       }),
     ),
   ).toEqual([
-    keymap.clipResetRetime.label,
     keymap.editLink.label,
+    keymap.clipResetRetime.label,
     "Paste style",
   ]);
   expect(
@@ -205,7 +209,7 @@ test("the clip menu offers an edit only when its key would act on the selection"
         onReveal() {},
       }),
     ),
-  ).toEqual([keymap.clipResetRetime.label, keymap.editLink.label]);
+  ).toEqual([keymap.editLink.label, keymap.clipResetRetime.label]);
 });
 
 test("the clip menu removes a video's background, keeps it once removed, and offers neither for sound", () => {

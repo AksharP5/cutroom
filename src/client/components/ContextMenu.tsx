@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { Check } from "@phosphor-icons/react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode, Ref } from "react";
+import { CaretRight, Check } from "@phosphor-icons/react";
 import { create } from "zustand";
 import { menuFocusTarget, restoreMenuFocus, runAction } from "../keymap";
 import { showToast } from "../workspace";
@@ -138,14 +139,90 @@ function close(restore: boolean, byPointer = false) {
   if (restore) restoreMenuFocus(menu.restore);
 }
 
+/** How long the pointer rests on a row before a submenu opens or closes. */
+const HOVER_DELAY = 160;
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * Whether the pointer, moving from `from` to `at`, is heading into `box`: inside the triangle from
+ * where it was to the box's near edge. A diagonal path to a submenu crosses other rows on the way.
+ */
+function aims(from: Point, at: Point, box: DOMRect) {
+  if (from.x === at.x && from.y === at.y) return false;
+  const x = from.x <= box.left ? box.left : box.right;
+  const side = (a: Point, b: Point) =>
+    (b.x - a.x) * (at.y - a.y) - (b.y - a.y) * (at.x - a.x);
+  const top = { x, y: box.top };
+  const bottom = { x, y: box.bottom };
+  const sides = [side(from, top), side(top, bottom), side(bottom, from)];
+  return (
+    sides.every((value) => value >= 0) || sides.every((value) => value <= 0)
+  );
+}
+
 function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
   const root = useRef<HTMLDivElement>(null);
+  const subRoot = useRef<HTMLDivElement>(null);
   const search = useRef({ text: "", at: 0 });
-  const rows = () => [
-    ...(root.current?.querySelectorAll<HTMLButtonElement>(
-      "button:not(:disabled)",
+  /** The open submenu, by its row's index in `menu.items`. */
+  const [sub, setSub] = useState<{ index: number; keyboard: boolean } | null>(
+    null,
+  );
+  /** The row the pointer last settled toward: a group's index, or null for any other row. */
+  const hover = useRef<{ index: number | null; timer?: number }>({
+    index: null,
+  });
+  const pointer = useRef<Point>({ x: 0, y: 0 });
+  const rows = (list: HTMLElement | null) => [
+    ...(list?.querySelectorAll<HTMLButtonElement>(
+      ":scope > button:not(:disabled)",
     ) ?? []),
   ];
+  const subRow = (index: number) =>
+    root.current?.querySelector<HTMLButtonElement>(
+      `:scope > button[data-sub="${index}"]`,
+    );
+  const settleOn = (index: number | null) => {
+    clearTimeout(hover.current.timer);
+    hover.current = { index };
+  };
+  /** Opens or closes the submenu from a key; letters typed before search the other list no more. */
+  const toggle = (index: number | null) => {
+    settleOn(index);
+    search.current = { text: "", at: 0 };
+    setSub(index === null ? null : { index, keyboard: true });
+  };
+  /**
+   * Opens a group's submenu, or closes the open one, once the pointer rests on a row. While it is
+   * still travelling toward the open submenu it waits, and reaching the submenu cancels.
+   */
+  const intend = (index: number | null) => {
+    if (hover.current.index === index) return;
+    clearTimeout(hover.current.timer);
+    let from = { ...pointer.current };
+    const settle = () => {
+      const at = pointer.current;
+      const open = subRoot.current?.getBoundingClientRect();
+      if (open && aims(from, at, open)) {
+        from = { ...at };
+        hover.current.timer = window.setTimeout(settle, HOVER_DELAY);
+        return;
+      }
+      setSub((shown) =>
+        index === null
+          ? null
+          : shown?.index === index
+            ? shown
+            : { index, keyboard: false },
+      );
+    };
+    hover.current = { index, timer: window.setTimeout(settle, HOVER_DELAY) };
+  };
+  useEffect(() => () => clearTimeout(hover.current.timer), []);
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -164,20 +241,52 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
       Math.max(0, Math.min(value, size));
     element.style.transformOrigin = `${clamp(menu.x - left, width)}px ${clamp((below ? menu.y : menu.above) - top, height)}px`;
     // Opened by the pointer, nothing shows a focus ring until a key moves through the rows.
-    ((menu.keyboard && rows()[0]) || element).focus({
+    ((menu.keyboard && rows(element)[0]) || element).focus({
       preventScroll: true,
       focusVisible: menu.keyboard,
     });
   }, [menu]);
   useLayoutEffect(() => {
-    if (leaving) root.current?.hidePopover();
+    const element = subRoot.current;
+    const row = sub && subRow(sub.index);
+    if (!element || !row || !root.current) return;
+    element.showPopover();
+    const { offsetWidth: width, offsetHeight: height } = element;
+    const parent = root.current.getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    const inset = parseFloat(getComputedStyle(element).paddingTop);
+    // Beside the menu, overlapping its edge by the padding so the rows line up and the pointer
+    // never crosses a gap; on the other side when the window's edge is near.
+    const right = parent.right - inset + width + MARGIN <= innerWidth;
+    const left = Math.max(
+      MARGIN,
+      Math.min(
+        right ? parent.right - inset : parent.left + inset - width,
+        innerWidth - width - MARGIN,
+      ),
+    );
+    const top = Math.max(
+      MARGIN,
+      Math.min(box.top - inset, innerHeight - height - MARGIN),
+    );
+    element.style.left = `${left}px`;
+    element.style.top = `${top}px`;
+    element.style.transformOrigin = `${right ? "left" : "right"} ${box.top - top}px`;
+    if (sub.keyboard)
+      rows(element)[0]?.focus({ preventScroll: true, focusVisible: true });
+  }, [sub]);
+  useLayoutEffect(() => {
+    if (!leaving) return;
+    subRoot.current?.hidePopover();
+    root.current?.hidePopover();
   }, [leaving]);
   useEffect(() => {
     const element = root.current;
     if (leaving || !element) return;
     const leave = () => close(false);
     // A right press opens its menu before the release, so the popover's own light dismiss
-    // would close it again on that release. The menu closes itself instead.
+    // would close it again on that release. The menu closes itself instead. The submenu sits
+    // inside the menu's element, so a press on it is not outside.
     const stop = closeOnOutsidePress(element, () => close(true, true));
     window.addEventListener("blur", leave);
     window.addEventListener("resize", leave);
@@ -187,89 +296,183 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
       window.removeEventListener("resize", leave);
     };
   }, [leaving]);
-  const glyphs = menu.items.some((item) => item !== "separator" && item.glyph);
-  const checks = menu.items.some(
-    (item) => item !== "separator" && item.checked !== undefined,
-  );
-  return (
-    <div
-      ref={root}
-      className="select-menu context-menu"
-      role="menu"
-      aria-label={menu.label}
-      popover="manual"
-      tabIndex={-1}
-      inert={leaving}
-      data-instant={(menu.keyboard && !leaving) || undefined}
-      data-checks={checks || undefined}
-      data-glyphs={glyphs || undefined}
-      onContextMenu={(event) => event.preventDefault()}
-      onKeyDown={(event) => {
-        // The menu takes every key while it is open; none reaches the editor's shortcuts.
-        event.stopPropagation();
-        if (event.key === "Escape" || event.key === "Tab") {
-          event.preventDefault();
-          close(true);
-          return;
+  /** Moves focus among a list's rows for an arrow, Home, End or letter key; true when it did. */
+  const step = (
+    event: KeyboardEvent<HTMLDivElement>,
+    list: HTMLElement | null,
+  ) => {
+    const items = rows(list);
+    const next = menuStep(
+      event,
+      items.map((item) => item.dataset.label ?? ""),
+      items.findIndex((item) => item === document.activeElement),
+      search.current,
+    );
+    if (next === null) return false;
+    event.preventDefault();
+    items[next]?.focus({ preventScroll: true });
+    items[next]?.scrollIntoView({ block: "nearest" });
+    return true;
+  };
+  const list = (
+    items: readonly MenuItem[],
+    props: {
+      ref: Ref<HTMLDivElement>;
+      label: string;
+      keyboard: boolean;
+      /** The menu itself rather than its submenu: its rows open and close the submenu. */
+      top: boolean;
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void,
+    children?: ReactNode,
+  ) => {
+    const commands = items.filter((item) => item !== "separator");
+    const glyphs = commands.some((item) => "glyph" in item && item.glyph);
+    const checks = commands.some(
+      (item) => "checked" in item && item.checked !== undefined,
+    );
+    return (
+      <div
+        ref={props.ref}
+        className="select-menu context-menu"
+        role="menu"
+        aria-label={props.label}
+        popover="manual"
+        tabIndex={-1}
+        inert={leaving}
+        data-instant={(props.keyboard && !leaving) || undefined}
+        data-checks={checks || undefined}
+        data-glyphs={glyphs || undefined}
+        onContextMenu={(event) => event.preventDefault()}
+        onPointerMove={(event) => {
+          pointer.current = { x: event.clientX, y: event.clientY };
+        }}
+        onPointerEnter={
+          props.top ? undefined : () => settleOn(sub?.index ?? null)
         }
-        const items = rows();
-        const next = menuStep(
-          event,
-          items.map((item) => item.dataset.label ?? ""),
-          items.findIndex((item) => item === document.activeElement),
-          search.current,
-        );
-        if (next === null) return;
+        onKeyDown={(event) => {
+          // The menu takes every key while it is open; none reaches the editor's shortcuts.
+          event.stopPropagation();
+          if (event.key === "Tab") {
+            event.preventDefault();
+            close(true);
+            return;
+          }
+          onKeyDown(event);
+        }}
+      >
+        {items.map((item, index) => {
+          if (item === "separator") return <hr key={index} />;
+          const { label, keys } = itemText(item);
+          const group = "items" in item;
+          const open = group && sub?.index === index;
+          return (
+            <button
+              key={index}
+              type="button"
+              role={
+                group || item.checked === undefined
+                  ? "menuitem"
+                  : item.radio
+                    ? "menuitemradio"
+                    : "menuitemcheckbox"
+              }
+              aria-checked={group ? undefined : item.checked}
+              aria-haspopup={group ? "menu" : undefined}
+              aria-expanded={group ? open : undefined}
+              aria-keyshortcuts={keys?.replace("Ctrl", "Control")}
+              data-label={label}
+              data-sub={group ? index : undefined}
+              disabled={!group && item.disabled}
+              aria-disabled={(!group && item.disabled) || undefined}
+              tabIndex={-1}
+              // The row under the pointer is the focused row, so there is one highlight, not two.
+              onPointerMove={(event) =>
+                event.currentTarget.focus({
+                  preventScroll: true,
+                  focusVisible: false,
+                })
+              }
+              onPointerEnter={
+                props.top ? () => intend(group ? index : null) : undefined
+              }
+              onClick={(event) => {
+                if (group) {
+                  settleOn(index);
+                  setSub({ index, keyboard: event.detail === 0 });
+                  return;
+                }
+                close(true, event.detail > 0);
+                if ("action" in item) runAction(item.action);
+                else item.run();
+              }}
+            >
+              {checks && (
+                <span className="context-menu-check" aria-hidden="true">
+                  {!group && item.checked && <Check size={12} weight="bold" />}
+                </span>
+              )}
+              {glyphs &&
+                ((!group && item.glyph) || <span aria-hidden="true" />)}
+              <span>{label}</span>
+              {group ? (
+                <CaretRight size={12} aria-hidden="true" />
+              ) : (
+                keys && <kbd aria-hidden="true">{keys}</kbd>
+              )}
+            </button>
+          );
+        })}
+        {children}
+      </div>
+    );
+  };
+  const open = sub && menu.items[sub.index];
+  return list(
+    menu.items,
+    { ref: root, label: menu.label, keyboard: menu.keyboard, top: true },
+    (event) => {
+      if (event.key === "Escape") {
         event.preventDefault();
-        items[next]?.focus({ preventScroll: true });
-        items[next]?.scrollIntoView({ block: "nearest" });
-      }}
-    >
-      {menu.items.map((item, index) => {
-        if (item === "separator") return <hr key={index} />;
-        const { label, keys } = itemText(item);
-        return (
-          <button
-            key={index}
-            type="button"
-            role={
-              item.checked === undefined
-                ? "menuitem"
-                : item.radio
-                  ? "menuitemradio"
-                  : "menuitemcheckbox"
+        close(true);
+        return;
+      }
+      const focused = document.activeElement;
+      if (
+        ["ArrowRight", "Enter", " "].includes(event.key) &&
+        focused instanceof HTMLButtonElement &&
+        focused.dataset.sub !== undefined
+      ) {
+        event.preventDefault();
+        toggle(Number(focused.dataset.sub));
+        return;
+      }
+      if (step(event, root.current)) {
+        settleOn(null);
+        setSub(null);
+      }
+    },
+    open && open !== "separator" && "items" in open
+      ? list(
+          open.items,
+          {
+            ref: subRoot,
+            label: open.label,
+            keyboard: sub.keyboard,
+            top: false,
+          },
+          (event) => {
+            if (event.key === "Escape" || event.key === "ArrowLeft") {
+              event.preventDefault();
+              const row = subRow(sub.index);
+              toggle(null);
+              row?.focus({ preventScroll: true, focusVisible: true });
+              return;
             }
-            aria-checked={item.checked}
-            aria-keyshortcuts={keys?.replace("Ctrl", "Control")}
-            data-label={label}
-            disabled={item.disabled}
-            aria-disabled={item.disabled || undefined}
-            tabIndex={-1}
-            // The row under the pointer is the focused row, so there is one highlight, not two.
-            onPointerMove={(event) =>
-              event.currentTarget.focus({
-                preventScroll: true,
-                focusVisible: false,
-              })
-            }
-            onClick={(event) => {
-              close(true, event.detail > 0);
-              if ("action" in item) runAction(item.action);
-              else item.run();
-            }}
-          >
-            {checks && (
-              <span className="context-menu-check" aria-hidden="true">
-                {item.checked && <Check size={12} weight="bold" />}
-              </span>
-            )}
-            {glyphs && (item.glyph ?? <span aria-hidden="true" />)}
-            <span>{label}</span>
-            {keys && <kbd aria-hidden="true">{keys}</kbd>}
-          </button>
-        );
-      })}
-    </div>
+            step(event, subRoot.current);
+          },
+        )
+      : undefined,
   );
 }
 

@@ -70,6 +70,9 @@ const menu = (page: Page, name: string | RegExp = /./) =>
 /** A menu row backed by a keymap action, found by the label the keymap gives it. */
 const row = (list: Locator, action: Action) =>
   list.getByRole("menuitem", { name: keymap[action].label, exact: true });
+/** A row that opens a group of rows beside it. */
+const group = (list: Locator, name: string) =>
+  list.getByRole("menuitem", { name, exact: true });
 
 test("the clip menu acts on the selection through the same edits as the keys", async ({
   page,
@@ -117,26 +120,34 @@ test("the clip menu acts on the selection through the same edits as the keys", a
   await expect(row(clips, "editCut")).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  // The speed rows sit after Freeze frame; Reset speed waits for a speed to reset.
+  await expect(row(clips, "editBackspace")).toBeFocused();
+  // Right opens a group's rows beside it with the first focused, and Left goes back to the group.
+  await page.keyboard.press("s");
+  const speed = group(clips, "Speed");
+  await expect(speed).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(speed).toHaveAttribute("aria-expanded", "true");
   await expect(
-    clips.getByRole("menuitemcheckbox", {
+    menu(page, "Speed").getByRole("menuitemcheckbox", {
       name: keymap.clipRetimeControls.label,
     }),
   ).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  // A video's background row comes next, as in the spec.
+  await page.keyboard.press("ArrowLeft");
+  await expect(menu(page, "Speed")).toBeHidden();
+  await expect(speed).toBeFocused();
+  // Enter opens one too, and Escape closes only the submenu.
+  await page.keyboard.press("l");
+  await expect(group(clips, "Look")).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(
-    clips.getByRole("menuitem", { name: "Remove background" }),
+    menu(page, "Look").getByRole("menuitem", { name: "Copy style" }),
   ).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(row(clips, "editBackspace")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu(page, "Look")).toBeHidden();
+  await expect(group(clips, "Look")).toBeFocused();
   await page.keyboard.press("End");
   await expect(
     clips.getByRole("menuitemcheckbox", { name: "Inspector" }),
-  ).toBeFocused();
-  await page.keyboard.press("r");
-  await expect(
-    clips.getByRole("menuitem", { name: "Remove background" }),
   ).toBeFocused();
   await page.keyboard.press("r");
   await expect(row(clips, "editDelete")).toBeFocused();
@@ -224,6 +235,56 @@ test("the row under the pointer takes the backing, and the keys take it from the
   const next = clips.locator("button:focus");
   expect(await visible(next)).toBe(true);
   await expect.poll(() => backing(copy)).toBe("0");
+});
+
+test("a group opens beside its row and stays open while the pointer crosses other rows to reach it", async ({
+  page,
+  request,
+}) => {
+  const { timeline, read, before } = await open(page, request);
+  const clips = menu(page, "Clip");
+  await timeline.locator('[data-clip="picture"]').click({ button: "right" });
+  const look = group(clips, "Look");
+  await look.hover();
+  const rows = menu(page, "Look");
+  await expect(rows).toBeVisible();
+  await expect(look).toHaveAttribute("aria-expanded", "true");
+  const parent = (await clips.boundingBox())!;
+  const beside = (await rows.boundingBox())!;
+  expect(beside.x).toBeGreaterThan(parent.x + parent.width - 16);
+
+  // A slow diagonal from Look to the submenu's last row passes over the rows below Look.
+  const from = (await look.boundingBox())!;
+  const target = rows.getByRole("menuitem", { name: "Remove background" });
+  const to = (await target.boundingBox())!;
+  const start = { x: from.x + from.width - 40, y: from.y + from.height / 2 };
+  const end = { x: to.x + 24, y: to.y + to.height / 2 };
+  for (let step = 1; step <= 8; step++) {
+    await page.mouse.move(
+      start.x + ((end.x - start.x) * step) / 8,
+      start.y + ((end.y - start.y) * step) / 8,
+    );
+    await page.waitForTimeout(40);
+  }
+  await expect(rows).toBeVisible();
+  await target.click();
+  await expect(clips).toBeHidden();
+  await expect
+    .poll(
+      async () =>
+        (await read()).clips.find((clip) => clip.id === "picture")?.background,
+    )
+    .toBeTruthy();
+  await page.keyboard.press("Control+z");
+  await expect.poll(read).toEqual(before);
+
+  // Resting on another row closes the submenu.
+  await timeline.locator('[data-clip="picture"]').click({ button: "right" });
+  await look.hover();
+  await expect(rows).toBeVisible();
+  await row(clips, "editCut").hover();
+  await expect(rows).toBeHidden();
+  await expect(clips).toBeVisible();
 });
 
 test("the track menu presses the header's switches and returns focus to the header", async ({
