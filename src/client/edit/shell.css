@@ -29,10 +29,102 @@
 .shell-head-left {
   grid-area: head;
   min-width: 0;
+  max-width: var(--width-left-base);
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 0 var(--space-2);
+}
+
+/* The column's layout and its toggle end the column's head, where the inspector's toggle mirrors
+   them on the right, and keep their place in every layout. */
+.shell-head-left > :is(.shell-left-split, .shell-left-toggle) {
+  margin-left: auto;
+}
+.shell-left-split + .shell-left-toggle {
+  margin-left: calc(var(--space-1) - 10px);
+}
+:is(.shell-left-split, .shell-left-toggle) svg {
+  width: var(--icon-xl);
+  height: var(--icon-xl);
+}
+:is(.shell-left-split, .shell-left-toggle)[aria-pressed="true"] {
+  background: none;
+}
+.shell-head-end [aria-label="Inspector"] svg {
+  transform: scaleX(-1);
+}
+
+/* Focus: the left column is one full-height panel. Media, when chosen, takes its body under the
+   tabs, inside the work panel's ring, so the column still reads as one panel. */
+.cutroom-app > .workspace[data-left="focus"] {
+  /* The full-height Agent reads at a comfortable measure; a narrow window keeps the picture's room. */
+  --width-left: round(clamp(var(--width-left-min), 30vw, 440px), 1px);
+  grid-template-areas:
+    "head editor"
+    "work editor"
+    "work editor";
+}
+.workspace[data-left="focus"] > .media-divider,
+.workspace[data-left="focus"]:not([data-panel="media"]) > .media-panel {
+  display: none;
+}
+.workspace[data-left="focus"] > .media-panel {
+  grid-area: work;
+  z-index: 1;
+  margin: var(--size-tab-row) var(--stroke-hair) var(--stroke-hair);
+  border-radius: 0 0 var(--radius-panel, 10px) var(--radius-panel, 10px);
+}
+.workspace[data-left="focus"] > .media-panel::after {
+  display: none;
+}
+/* It enters as the column's other panels do. */
+.workspace[data-left="focus"] > .media-panel {
+  transition:
+    opacity var(--duration-panel-in) var(--ease-fade),
+    transform var(--duration-panel-in) var(--ease-out);
+}
+@starting-style {
+  .workspace[data-left="focus"] > .media-panel {
+    opacity: 0;
+    transform: translateY(var(--enter-offset));
+  }
+}
+.workspace[data-left="focus"] .media-body {
+  flex: 1 1 0;
+  height: auto;
+}
+
+/* Closed: the editor takes the window. The project's cell stays over the editor's head row, which
+   leaves it that room, so the picture starts under the row rather than rising into it. */
+.cutroom-app > .workspace[data-left="closed"] {
+  grid-template-columns: 0 minmax(0, 1fr);
+  column-gap: 0;
+}
+.workspace[data-left="closed"]
+  > :is(.media-panel, .work-panel, .media-divider, .workspace-divider) {
+  display: none;
+}
+.workspace[data-left="closed"] > .shell-head-left {
+  position: relative;
+  z-index: 1;
+  width: min(var(--left-width, var(--width-left)), var(--width-left-base));
+}
+.workspace[data-left="closed"] .edit-page > .shell-code-notice {
+  display: none;
+}
+.workspace[data-left="closed"] .edit-page:not([data-head]) > .shell-head {
+  grid-area: 1 / 1 / 2 / -1;
+  padding-left: min(
+    var(--left-width, var(--width-left)),
+    var(--width-left-base)
+  );
+}
+.cutroom-app
+  .workspace[data-left="closed"]
+  .edit-page:not([data-head])
+  > .edit-viewer {
+  grid-area: 3 / 3 / 4 / 4;
 }
 
 /* A panel: the panel tone, rounded, with its ring drawn over its content so a row or a strip of
@@ -98,39 +190,70 @@
   grid-area: 6 / 1 / 7 / -1;
 }
 
-/* Editor header: on the window, in cells that follow the columns under them. The stage cell
-   takes the empty one over the code panel too, so an open panel leaves the notice its room. */
+/* Editor header: one cell over the inspector, on the window. The project's own cell is over the
+   left column, and between them the picture takes the head of the window. */
 .shell-head {
+  grid-area: 1 / 4 / 2 / -1;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+/* With the inspector closed the head row is the stage's, from edge to edge, as the stage starts under it. */
+.cutroom-app .edit-page[data-inspector="false"] > .shell-head {
   grid-area: 1 / 1 / 2 / -1;
-  min-width: 0;
-  display: grid;
-  grid-template-columns:
-    var(--edit-code) var(--edit-code-gap) minmax(0, 1fr)
-    var(--edit-inspector-gap) minmax(var(--edit-inspector), max-content);
 }
-/* The notice is centred between the two groups and never over them. */
-.shell-head-stage {
-  grid-column: 1 / 4;
-  min-width: 0;
-  display: grid;
-  grid-template-columns:
-    minmax(max-content, 1fr) minmax(0, auto)
-    minmax(max-content, 1fr);
+/* Over an open code panel the head row is free, so a notice can use it. */
+.edit-page > .shell-code-notice {
+  grid-area: 1 / 1 / 2 / 2;
   align-items: center;
-  padding: 0 var(--space-1) 0 var(--space-3);
 }
-.shell-head-start,
-.shell-head-picture,
+/* The picture rises into the head of the window between the project's cell and Export. With the
+   inspector closed, Export keeps the head over the stage's corner, so the stage starts below it. */
+.cutroom-app .edit-page[data-inspector="true"] > .edit-viewer {
+  grid-area: 1 / 3 / 4 / 4;
+}
+/* Beside: the inspector is closed and the risen picture leaves room, so Export and its toggle sit
+   in the stage's free corner, over no picture. */
+.cutroom-app .edit-page[data-head="beside"] > .edit-viewer {
+  grid-area: 1 / 3 / 4 / 4;
+}
+.cutroom-app .edit-page[data-head="beside"] > .shell-head {
+  grid-area: 1 / 3 / 4 / 4;
+  align-items: flex-start;
+  z-index: 1;
+  pointer-events: none;
+}
+.edit-page[data-head="beside"] > .shell-head > .shell-head-end {
+  height: var(--size-bar, 44px);
+}
+.edit-page[data-head="beside"] > .edit-viewer .edit-stage {
+  margin-inline: var(--beside-start) var(--beside-end);
+}
+/* The notice takes the free corner on the other side of the picture, past the project's cell. */
+.edit-page[data-head="beside"] > .shell-head > .shell-notice {
+  flex: none;
+  width: calc(var(--beside-start) - var(--beside-covered));
+  max-height: 100%;
+  margin: 0 auto 0 var(--beside-covered);
+  padding-top: 9px;
+  justify-content: flex-start;
+}
+/* The corner is narrow and tall, so a notice there wraps rather than cutting its words. */
+.edit-page[data-head="beside"] > .shell-head > .shell-notice .toast {
+  height: auto;
+  flex-wrap: wrap;
+  padding-block: var(--space-1);
+  white-space: normal;
+}
+.edit-page[data-head="beside"] > .shell-head > .shell-notice .toast span {
+  flex-basis: 100%;
+}
+.edit-page[data-head="beside"] > .shell-head > * {
+  pointer-events: auto;
+}
 .shell-head-end {
   display: flex;
   align-items: center;
-  gap: 2px;
-}
-.shell-head-picture {
-  justify-self: end;
-}
-.shell-head-end {
-  grid-column: 5;
   justify-content: flex-end;
   gap: var(--space-1);
 }
@@ -147,11 +270,11 @@
   width: var(--icon-xl);
   height: var(--icon-xl);
 }
-.shell-head .edit-icon[aria-pressed="true"] {
+:is(.shell-head, .shell-picture) .edit-icon[aria-pressed="true"] {
   background: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .shell-head .shell-fit:hover,
+  .shell-picture .shell-fit:hover,
   .shell-bar .edit-tool:enabled:not([aria-pressed="true"]):hover {
     color: var(--text-primary);
   }
@@ -209,10 +332,15 @@
 /* The notice slot: one line on the raised surface. A long notice shortens its text, never a
    control beside it, and keeps the full text in its title. */
 .shell-notice {
+  flex: 1;
   min-width: 0;
   display: flex;
   justify-content: center;
   padding: 0 var(--space-2);
+  /* A notice wider than its space is cut at the slot, never drawn over a control; the margin
+     keeps a focused action's ring whole. */
+  overflow: clip;
+  overflow-clip-margin: var(--space-1);
 }
 .shell-notice .toast {
   min-width: 0;
@@ -332,8 +460,9 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 2px;
+  /* Room for the speed hanging off Play. */
+  padding-left: calc(var(--size-shuttle-slot) + var(--space-2));
   padding-right: var(--space-2);
 }
 /* The tool you always hold is a bright glyph. A tool you switched to is paper, because it
@@ -386,6 +515,33 @@
   position: absolute;
   left: calc(100% + var(--space-1));
 }
+/* Timeline or Source sits beside the clock that reads its time. */
+.shell-bar .shell-views {
+  flex: none;
+}
+/*
+ * The right half, in order: the picture's zoom and fullscreen beside Play; the notice in the free
+ * middle, so it covers nothing and moves nothing; then the tools that decide what a click on the
+ * lanes does, and the timeline's switches, zoom and menu.
+ */
+.shell-picture,
+.shell-switches {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.shell-bar .shell-notice {
+  justify-content: flex-start;
+  padding: 0;
+}
+.shell-bar .shell-notice .toast {
+  margin: 0 var(--space-3);
+}
+.shell-tools {
+  flex: none;
+  margin-right: var(--space-3);
+}
 /* The timeline's zoom: a short line and a small round thumb, paper while held. */
 .shell-zoom {
   display: flex;
@@ -423,41 +579,49 @@
   background: var(--selection);
 }
 
-/* A narrow stage keeps the clock and the tools; the cut's length goes first, then the clock's
-   leading zeros and the width it keeps over the track heads, then the tools take the header's
-   smaller size. */
-@container shell-bar-start (width < 344px) {
+/* A narrow stage keeps the clock and the view switch; the cut's length goes first, then the width
+   the clock keeps over the track heads, then its leading zeros. */
+@container shell-bar-start (width < 400px) {
   .edit-duration {
     display: none;
   }
 }
-@container shell-bar-start (width < 256px) {
+@container shell-bar-start (width < 300px) {
   .shell-bar .edit-now {
     width: auto;
-    margin-right: var(--space-2);
+    margin-right: var(--space-3);
   }
+}
+@container shell-bar-start (width < 230px) {
   .shell-bar .edit-now .timecode-quiet {
     display: none;
   }
 }
-@container shell-bar-start (width < 216px) {
-  .shell-bar .edit-now {
-    margin-right: 0;
-  }
-  .shell-bar .edit-tool-group .edit-tool {
-    width: var(--size-field);
-    height: var(--size-field);
-  }
-}
-/* A source's marks go first on the right, then the zoom slider, which Shift+Z and the menu
-   still reach. */
-@container shell-bar-end (width < 400px) {
+/* A narrow right half gives up a source's marks, then the zoom slider, which Ctrl+= and Ctrl+-
+   still reach, then the switches, the tools and Fullscreen, which move into More. Fit and More
+   always stay. */
+@container shell-bar-end (width < 520px) {
   .edit-range {
     display: none;
   }
 }
-@container shell-bar-end (width < 190px) {
+@container shell-bar-end (width < 336px) {
   .shell-zoom {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 256px) {
+  .shell-switches {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 200px) {
+  .shell-tools {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 150px) {
+  .shell-picture .edit-icon {
     display: none;
   }
 }
