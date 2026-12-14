@@ -210,11 +210,11 @@ export function liveUpdatePlan(
   };
 }
 
-/** The editor's offline sign, as `--clip-offline-body`, `--danger` and `--text-secondary` in tokens.css. */
+/** The editor's offline sign, as `--clip-offline-body`, `--text-primary` and `--text-secondary` in tokens.css. */
 export const OFFLINE_SIGN = {
-  body: "#1a1414",
-  edge: "#ff7a6b",
-  words: "#ff7a6b",
+  body: "#141414",
+  edge: "#ededed",
+  words: "#ededed",
   name: "#a8a8a8",
 };
 
@@ -2455,9 +2455,9 @@ function installPreviewBridge(
     const shown =
       name.length > 40 ? `${name.slice(0, 19)}\u2026${name.slice(-19)}` : name;
     const text = shown.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" fill="${offlineSign.words}">Media offline</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" font-weight="600" fill="${offlineSign.words}">Media offline</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
     offlineStyle.append(
-      `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 4}px) auto no-repeat ${offlineSign.body}!important;}`,
+      `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 2}px) auto no-repeat ${offlineSign.body}!important;}`,
     );
   };
   /**

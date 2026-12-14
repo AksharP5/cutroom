@@ -134,9 +134,8 @@ input.mixer-rename {
 .mixer-fx button:disabled {
   color: var(--text-tertiary);
 }
-/* An empty band at rest: Add effect shows on approach. */
-.mixer-strip:not(:hover, :focus-within) .mixer-add {
-  opacity: 0;
+.mixer-fx .mixer-add:hover {
+  color: var(--text-primary);
 }
 
 /* Members: a bus's clip count; a track's destination when its clips play through buses. */
@@ -329,8 +328,10 @@ input.mixer-rename {
 /* Main's measured loudness, a row every strip keeps so the faders line up. */
 .mixer-loudness {
   display: grid;
-  place-content: center;
+  align-content: center;
+  justify-items: end;
   gap: 2px;
+  padding: 0 8px 0 0;
   border: 0;
   border-top: var(--stroke-hair) solid var(--line-subtle);
   background: none;
@@ -352,7 +353,7 @@ input.mixer-rename {
   text-align: center;
 }
 
-/* The New bus rail. */
+/* The New bus rail, its button in the name band. */
 .mixer-new {
   display: grid;
   grid-template-rows: var(--size-ruler);
@@ -361,7 +362,14 @@ input.mixer-rename {
   flex: none;
   width: 28px;
 }
+.mixer-new::before {
+  content: "";
+  grid-area: 1 / 1;
+  place-self: stretch;
+  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+}
 .mixer-new .icon-button {
+  grid-area: 1 / 1;
   width: var(--size-icon-button-sm);
   height: var(--size-icon-button-sm);
   color: var(--glyph);

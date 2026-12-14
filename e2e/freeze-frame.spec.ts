@@ -10,6 +10,7 @@ import { ProjectSchema } from "../src/shared/project";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { openMenuGroup } from "./menus";
 
 const run = promisify(execFile);
 
@@ -132,6 +133,7 @@ test("freeze holds the selected source frame across linked picture and sound, an
   const menu = page.getByRole("menu", { name: "Clip" });
   const freeze = menu.getByRole("menuitem", { name: "Freeze frame" });
   await picture.click({ button: "right" });
+  await openMenuGroup(page, "Speed");
   await expect(freeze).toBeDisabled();
   await page.keyboard.press("Escape");
 
@@ -140,6 +142,7 @@ test("freeze holds the selected source frame across linked picture and sound, an
   const source = await shownFrame(page, info.outputPath("before-picture.png"));
   await page.screenshot({ path: info.outputPath("before-editor.png") });
   await picture.click({ button: "right" });
+  await openMenuGroup(page, "Speed");
   await freeze.click();
   await expect.poll(async () => (await read()).clips.length).toBe(7);
   const clips = (await read()).clips;

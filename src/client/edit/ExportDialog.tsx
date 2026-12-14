@@ -878,7 +878,7 @@ function ExportDialog({
               </div>
             )}
             {range.problem && (
-              <p className="export-error" role="alert">
+              <p className="export-hint" role="status">
                 {range.problem}
               </p>
             )}

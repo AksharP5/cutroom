@@ -101,6 +101,9 @@ const valueText = (volume: number) => {
   return db === 0 ? "0.0" : `${db > 0 ? "+" : ""}${db.toFixed(1)}`;
 };
 
+/** A peak or loudness with nothing measured yet, as opposed to a measured silence. */
+const NO_READING = "\u2013";
+
 const plural = (count: number, word: string) =>
   `${count} ${word}${count === 1 ? "" : "s"}`;
 
@@ -449,13 +452,12 @@ export function Mixer({
         {tracks.map(strip)}
         {buses.length > 0 && <i className="mixer-seam" />}
         {buses.map(strip)}
-        <i className="mixer-seam" />
         <div className="mixer-new">
           <button
             type="button"
             className="icon-button"
             aria-label="New bus"
-            data-tip="New bus"
+            data-tip="New bus from selected clips"
             disabled={!usable.length}
             onClick={newBus}
           >
@@ -728,7 +730,7 @@ function MainLoudness({ scope }: { scope: MixScope }) {
         {failure
           ? "Not measured"
           : !report
-            ? "LUFS"
+            ? `${NO_READING} LUFS`
             : report.lufs === null
               ? "Silent"
               : `${report.lufs.toFixed(1)} LUFS`}
@@ -736,7 +738,7 @@ function MainLoudness({ scope }: { scope: MixScope }) {
       {!failure && (
         <span>
           {report?.truePeak == null
-            ? "dBTP"
+            ? `${NO_READING} dBTP`
             : `${report.truePeak.toFixed(1)} dBTP`}
         </span>
       )}
@@ -981,7 +983,7 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
         data-silent=""
       >
         <span className="sr-only">Clear {model.code ?? model.name} peak </span>
-        <span>-inf</span>
+        <span>{NO_READING}</span>
       </button>
       <div
         className="mixer-value"
@@ -1084,18 +1086,26 @@ function useMeters(
       if (bar) byBar.set(bar, painter);
       const button = strip.querySelector<HTMLButtonElement>(".mixer-peak")!;
       const value = button.lastElementChild!;
-      const showPeak = () => {
+      /** Whether the strip has played since the mixer opened or its peak was cleared. */
+      let heard = false;
+      const showPeak = (playing = false) => {
+        if (playing) heard = true;
         const highest = painter.highest();
-        const text = meterHeight(highest) > 0 ? valueText(highest) : "-inf";
+        const text = !heard
+          ? NO_READING
+          : meterHeight(highest) > 0
+            ? valueText(highest)
+            : "-inf";
         if (value.textContent !== text) {
           value.textContent = text;
-          button.toggleAttribute("data-silent", text === "-inf");
+          button.toggleAttribute("data-silent", meterHeight(highest) <= 0);
         }
         if (button.hasAttribute("data-clipped") !== highest >= 1)
           button.toggleAttribute("data-clipped");
       };
       button.onclick = () => {
         painter.clearHighest();
+        heard = false;
         showPeak();
       };
       return { key: strip.dataset.strip!, painter, button, showPeak };
@@ -1110,7 +1120,7 @@ function useMeters(
         const sample =
           key === "main" ? level : (level.strips?.[key] ?? { l: 0, r: 0 });
         painter.paint([sample.l, sample.r], level.playing, now);
-        showPeak();
+        showPeak(level.playing);
       }
     });
     return () => {
