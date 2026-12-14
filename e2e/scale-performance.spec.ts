@@ -55,37 +55,110 @@ async function seek(page: Page, frame: number) {
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
 }
 
-/** The fixture stamps the source frame on the viewer's top stripe. Read just that
- * row so full-picture PNG encoding and decoding do not delay the measurement. */
-async function pictureReader(page: Page) {
+/** The fixture stamps the source frame on the viewer's top stripe, this row of the page. */
+async function stripeRow(page: Page) {
   const viewer = await page.locator(".edit-picture").boundingBox();
   if (!viewer) throw new Error("The viewer has no visible picture.");
   const x = Math.ceil(viewer.x);
-  const clip = {
+  return {
     x,
     y: Math.floor(viewer.y + viewer.height / 40),
     width: Math.floor(viewer.x + viewer.width) - x,
-    height: 1,
   };
+}
+
+/** The stamped number in each image, with `at` the stripe row's place in the images. */
+function readStripes(
+  page: Page,
+  images: string[],
+  at: { x: number; y: number },
+  width: number,
+) {
+  return page.evaluate(
+    async ({ images, at, width }) =>
+      Promise.all(
+        images.map(async (image) => {
+          const bytes = Uint8Array.from(atob(image), (char) =>
+            char.charCodeAt(0),
+          );
+          const bitmap = await createImageBitmap(new Blob([bytes]));
+          // A clipped screenshot taken during a recording arrives as a frame of its own.
+          if (bitmap.width < at.x + width || bitmap.height <= at.y) {
+            bitmap.close();
+            return null;
+          }
+          const canvas = new OffscreenCanvas(width, 1);
+          const ctx = canvas.getContext("2d")!;
+          ctx.drawImage(bitmap, at.x, at.y, width, 1, 0, 0, width, 1);
+          bitmap.close();
+          const stripe = ctx.getImageData(0, 0, width, 1).data;
+          let number = 0;
+          for (let bit = 0; bit < 16; bit++) {
+            const at = 4 * Math.floor((width * (bit + 0.5)) / 16);
+            const value = (stripe[at]! + stripe[at + 1]! + stripe[at + 2]!) / 3;
+            if (value > 60 && value < 190) return null;
+            if (value >= 190) number |= 1 << bit;
+          }
+          return number >= 120 && number < 4500 ? number : null;
+        }),
+      ),
+    { images, at, width },
+  );
+}
+
+/** Read just the stripe row so full-picture PNG encoding and decoding do not delay the measurement. */
+async function pictureReader(page: Page) {
+  const row = await stripeRow(page);
   return async () => {
-    const png = await page.screenshot({ clip, scale: "css" });
-    return page.evaluate(async (image) => {
-      const bytes = Uint8Array.from(atob(image), (char) => char.charCodeAt(0));
-      const bitmap = await createImageBitmap(new Blob([bytes]));
-      const canvas = new OffscreenCanvas(bitmap.width, 1);
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
-      const stripe = ctx.getImageData(0, 0, canvas.width, 1).data;
-      let number = 0;
-      for (let bit = 0; bit < 16; bit++) {
-        const at = 4 * Math.floor((canvas.width * (bit + 0.5)) / 16);
-        const value = (stripe[at]! + stripe[at + 1]! + stripe[at + 2]!) / 3;
-        if (value > 60 && value < 190) return null;
-        if (value >= 190) number |= 1 << bit;
-      }
-      return number >= 120 && number < 4500 ? number : null;
-    }, png.toString("base64"));
+    const png = await page.screenshot({
+      clip: { ...row, height: 1 },
+      scale: "css",
+    });
+    const [number = null] = await readStripes(
+      page,
+      [png.toString("base64")],
+      { x: 0, y: 0 },
+      row.width,
+    );
+    return number;
+  };
+}
+
+/** Records the page's painted frames. The returned function waits for the first frame that
+ * shows `number`, which can arrive after a screenshot already saw it, and returns its paint time. */
+async function recordPictures(page: Page) {
+  const row = await stripeRow(page);
+  const cdp = await page.context().newCDPSession(page);
+  const frames: { at: number; data: string }[] = [];
+  cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
+    void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+    if (metadata.timestamp)
+      frames.push({ at: metadata.timestamp * 1000, data });
+  });
+  await cdp.send("Page.startScreencast", { format: "jpeg", quality: 90 });
+  return async (number: number) => {
+    let read = 0;
+    let at: number | undefined;
+    await expect
+      .poll(
+        async () => {
+          const fresh = frames.slice(read);
+          read += fresh.length;
+          const numbers = await readStripes(
+            page,
+            fresh.map(({ data }) => data),
+            row,
+            row.width,
+          );
+          at ??= fresh.find((_, index) => numbers[index] === number)?.at;
+          return at;
+        },
+        { message: `a painted frame showing ${number}` },
+      )
+      .toBeDefined();
+    await cdp.send("Page.stopScreencast");
+    await cdp.detach();
+    return at!;
   };
 }
 
@@ -277,6 +350,9 @@ for (const pipeline of [false, true]) {
         await expect(page.locator(`[data-clip-outline="${id}"]`)).toHaveCount(
           1,
         );
+        const expected = shots[shot + 1]!.source + offset;
+        // A poll's screenshot can take longer than the paint it waits for, so time the frame itself.
+        const painted = await recordPictures(page);
         const started = Date.now();
         await page.keyboard.press("Delete");
         await expect
@@ -284,8 +360,8 @@ for (const pipeline of [false, true]) {
             timeout: Math.max(6000, rippleBudgetMs),
             intervals: [50, 100, 150],
           })
-          .toBe(shots[shot + 1]!.source + offset);
-        const elapsed = Date.now() - started;
+          .toBe(expected);
+        const elapsed = Math.round((await painted(expected)) - started);
         expect(
           elapsed,
           `Ripple at shot ${shot} reached the expected picture`,
