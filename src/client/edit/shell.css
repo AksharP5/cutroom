@@ -29,6 +29,7 @@
 .shell-head-left {
   grid-area: head;
   min-width: 0;
+  max-width: var(--width-left-base);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -57,6 +58,8 @@
 /* Focus: the left column is one full-height panel. Media, when chosen, takes its body under the
    tabs, inside the work panel's ring, so the column still reads as one panel. */
 .cutroom-app > .workspace[data-left="focus"] {
+  /* The full-height Agent reads at a comfortable measure; a narrow window keeps the picture's room. */
+  --width-left: round(clamp(var(--width-left-min), 30vw, 440px), 1px);
   grid-template-areas:
     "head editor"
     "work editor"
@@ -105,14 +108,17 @@
 .workspace[data-left="closed"] > .shell-head-left {
   position: relative;
   z-index: 1;
-  width: var(--left-width, var(--width-left));
+  width: min(var(--left-width, var(--width-left)), var(--width-left-base));
 }
 .workspace[data-left="closed"] .edit-page > .shell-code-notice {
   display: none;
 }
 .workspace[data-left="closed"] .edit-page:not([data-head]) > .shell-head {
   grid-area: 1 / 1 / 2 / -1;
-  padding-left: var(--left-width, var(--width-left));
+  padding-left: min(
+    var(--left-width, var(--width-left)),
+    var(--width-left-base)
+  );
 }
 .cutroom-app
   .workspace[data-left="closed"]

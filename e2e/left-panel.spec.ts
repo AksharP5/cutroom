@@ -330,14 +330,21 @@ test("the column's default width follows the layout within a session, as a reloa
   await expect.poll(async () => (await picture.boundingBox())?.y).toBe(12);
   const risen = (await picture.boundingBox())!;
 
-  // Media above keeps the width, so its button stays under the pointer.
-  await page.getByRole("button", { name: "Media above" }).click();
+  // Media above has its own default width; its button and the toggle stay under the pointer.
+  const split = page.getByRole("button", { name: "Media above" });
+  const toggle = page.getByRole("button", { name: "Left panel", exact: true });
+  const splitAt = await split.boundingBox();
+  const toggleAt = await toggle.boundingBox();
+  await split.click();
+  await expect.poll(async () => (await work.boundingBox())?.width).toBe(320);
+  expect(await split.boundingBox()).toEqual(splitAt);
+  await split.click();
   await expect.poll(async () => (await work.boundingBox())?.width).toBe(410);
-  await page.getByRole("button", { name: "Media above" }).click();
 
   // Hidden, the picture rises between the project's cell and Export and keeps its size.
-  await page.getByRole("button", { name: "Left panel", exact: true }).click();
+  await toggle.click();
   await expect(work).toBeHidden();
+  expect(await toggle.boundingBox()).toEqual(toggleAt);
   await expect
     .poll(async () => (await picture.boundingBox())?.width)
     .toBe(risen.width);
@@ -348,6 +355,12 @@ test("the column's default width follows the layout within a session, as a reloa
   await expect
     .poll(async () => (await picture.boundingBox())?.width)
     .toBe(risen.width);
+
+  await toggle.click();
+  await split.click();
+  await page.reload();
+  await expect.poll(async () => (await work.boundingBox())?.width).toBe(320);
+  expect(await split.boundingBox()).toEqual(splitAt);
   expect(
     await page.evaluate(() => localStorage.getItem("cutroom.leftWidth")),
   ).toBeNull();
