@@ -288,25 +288,45 @@ export const ScriptPanel = memo(function ScriptPanel({
     [projectId],
   );
 
-  const refresh = useCallback(async () => {
-    refreshRequest.current?.abort();
-    const request = new AbortController();
-    refreshRequest.current = request;
-    const replies = cutReplies.current;
+  // Each part reads again once its own read in flight lands, instead of cancelling it, so a change
+  // that arrives mid-read still shows that read first and a slow media list holds back only itself.
+  const lanes = useRef(
+    new Map<string, { last: Promise<void>; queued: Promise<void> | null }>(),
+  );
+  const refresh = useCallback(() => {
     const read = <T,>(
       path: string,
       schema: z.ZodType<T>,
-      show: (value: T) => void,
-    ) =>
-      api(`/projects/${projectId}${path}`, schema, {
-        signal: request.signal,
-      }).then((value) => {
-        if (!request.signal.aborted) show(value);
-      });
+      show: (value: T, replies: number) => void,
+    ) => {
+      const lane = lanes.current.get(path) ?? {
+        last: Promise.resolve(),
+        queued: null,
+      };
+      lanes.current.set(path, lane);
+      if (lane.queued) return lane.queued;
+      const next = lane.last
+        .catch(() => {})
+        .then(async () => {
+          lane.queued = null;
+          const signal = refreshRequest.current?.signal;
+          const replies = cutReplies.current;
+          const value = await api(`/projects/${projectId}${path}`, schema, {
+            signal,
+          }).catch((error: unknown) => {
+            if (!signal?.aborted) throw error;
+            return null;
+          });
+          if (value !== null && !signal?.aborted) show(value, replies);
+        });
+      lane.queued = next;
+      lane.last = next;
+      return next;
+    };
     // Each part shows as it arrives, so a struck word clears without waiting for the media list.
-    await Promise.all([
+    return Promise.all([
       read("/media", MediaListSchema, (clips) => setMedia(clips.media)),
-      read("/transcripts", TranscriptListSchema, (scripts) => {
+      read("/transcripts", TranscriptListSchema, (scripts, replies) => {
         if (replies === cutReplies.current) {
           setViews(scripts.transcripts);
           setUnreadable(scripts.unreadable);
@@ -322,19 +342,27 @@ export const ScriptPanel = memo(function ScriptPanel({
       read("/captions", CaptionsListSchema, (placed) =>
         setCaptions(placed.captions),
       ),
-    ]).catch((error: unknown) => {
-      if (!request.signal.aborted) throw error;
-    });
+    ]).then(() => {});
   }, [projectId]);
 
+  // An explicit refresh starts its reads over, so one that never answers can't hold it back.
+  const reread = useCallback(() => {
+    refreshRequest.current?.abort();
+    refreshRequest.current = new AbortController();
+    return refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!visible) return;
+    refreshRequest.current = new AbortController();
+    return () => refreshRequest.current?.abort();
+  }, [visible]);
   useEffect(() => {
     if (!visible) return;
     void refresh().catch((error: unknown) =>
       setError(error instanceof Error ? error.message : String(error)),
     );
-    return () => refreshRequest.current?.abort();
   }, [visible, refresh, revision]);
-  useEffect(() => () => refreshRequest.current?.abort(), []);
 
   const clips = useMemo(() => {
     const all = new Map<string, Footage>(
@@ -520,14 +548,14 @@ export const ScriptPanel = memo(function ScriptPanel({
         .then(async () => {
           if (!changesProject) return;
           await onChange();
-          await refresh();
+          await reread();
         })
         .catch((error: unknown) =>
           setError(error instanceof Error ? error.message : String(error)),
         )
         .finally(() => setBusy(false));
     },
-    [onChange, refresh],
+    [onChange, reread],
   );
   useEffect(() => {
     if (!job || job.status !== "running") return;
@@ -806,7 +834,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 data-tip="Refresh media clips"
                 disabled={busy}
                 onClick={() =>
-                  void refresh().catch((error: unknown) =>
+                  void reread().catch((error: unknown) =>
                     setError(
                       error instanceof Error ? error.message : String(error),
                     ),
