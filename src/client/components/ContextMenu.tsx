@@ -277,6 +277,8 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
   }, [sub]);
   useLayoutEffect(() => {
     if (!leaving) return;
+    // A submenu the pointer was about to open stays shut while the menu fades out.
+    clearTimeout(hover.current.timer);
     subRoot.current?.hidePopover();
     root.current?.hidePopover();
   }, [leaving]);
@@ -366,6 +368,10 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
           const { label, keys } = itemText(item);
           const group = "items" in item;
           const open = group && sub?.index === index;
+          // A group with nothing it can do is dimmed and skipped like any unavailable row.
+          const disabled = group
+            ? item.items.every((row) => row === "separator" || row.disabled)
+            : item.disabled;
           return (
             <button
               key={index}
@@ -383,8 +389,8 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
               aria-keyshortcuts={keys?.replace("Ctrl", "Control")}
               data-label={label}
               data-sub={group ? index : undefined}
-              disabled={!group && item.disabled}
-              aria-disabled={(!group && item.disabled) || undefined}
+              disabled={disabled}
+              aria-disabled={disabled || undefined}
               tabIndex={-1}
               // The row under the pointer is the focused row, so there is one highlight, not two.
               onPointerMove={(event) =>
@@ -394,7 +400,9 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
                 })
               }
               onPointerEnter={
-                props.top ? () => intend(group ? index : null) : undefined
+                props.top
+                  ? () => intend(group && !disabled ? index : null)
+                  : undefined
               }
               onClick={(event) => {
                 if (group) {

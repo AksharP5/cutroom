@@ -207,6 +207,21 @@ test("the clip menu acts on the selection through the same edits as the keys", a
   await expect(
     page.locator('.media-row[data-path="source.mp4"]'),
   ).toBeFocused();
+
+  // Sound alone has no speed to show or reset, so its Speed group is dimmed and the keys pass it.
+  await timeline.locator('[data-clip="picture"]').click();
+  await page.keyboard.press("Control+Alt+l");
+  await expect
+    .poll(async () => (await read()).clips.every((clip) => !clip.link))
+    .toBe(true);
+  await timeline.locator('[data-clip="sound"]').click();
+  await page.keyboard.press("Shift+F10");
+  await expect(group(clips, "Speed")).toBeDisabled();
+  await page.keyboard.press("s");
+  await expect(row(clips, "editSelectClipsSelectTrackAfter")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+z");
+  await expect.poll(read).toEqual(before);
 });
 
 test("the row under the pointer takes the backing, and the keys take it from there", async ({
@@ -277,6 +292,14 @@ test("a group opens beside its row and stays open while the pointer crosses othe
     .toBeTruthy();
   await page.keyboard.press("Control+z");
   await expect.poll(read).toEqual(before);
+
+  // A press outside while a group is about to open closes the menu with no submenu left behind.
+  await timeline.locator('[data-clip="picture"]').click({ button: "right" });
+  const pending = (await look.boundingBox())!;
+  await page.mouse.move(pending.x + 20, pending.y + pending.height / 2);
+  await page.mouse.click(5, 300);
+  await page.waitForTimeout(400);
+  await expect(rows).toBeHidden();
 
   // Resting on another row closes the submenu.
   await timeline.locator('[data-clip="picture"]').click({ button: "right" });
