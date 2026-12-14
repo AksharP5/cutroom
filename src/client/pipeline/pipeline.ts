@@ -214,6 +214,8 @@ export function attachPipeline(
     revealed: Set<string>;
     /** A plan arrived meanwhile and is read again once the edit's document is shown. */
     replan: boolean;
+    /** The edit's plan, drawing its first picture; until it shows, the old plan is kept to return to. */
+    taking?: { plan: Plan; commit: () => void };
   } | null = null;
   let skippedBehind = false;
   const viewToHold = (view: TimelineView) => {
@@ -775,11 +777,19 @@ export function attachPipeline(
           await drawFrame(drawingPlan, generation);
         } catch (error) {
           if (
-            plan === drawingPlan &&
-            generation === footageGeneration &&
-            !closing.signal.aborted
+            plan !== drawingPlan ||
+            generation !== footageGeneration ||
+            closing.signal.aborted
           )
-            stop(error instanceof Error ? error.message : String(error));
+            continue;
+          // The edit's first picture failed: the old one stays until the edit's document shows.
+          if (holding?.taking) {
+            plan = holding.taking.plan;
+            holding.taking = undefined;
+            wanted = true;
+            continue;
+          }
+          stop(error instanceof Error ? error.message : String(error));
         }
       }
     } finally {
@@ -835,7 +845,7 @@ export function attachPipeline(
       !closing.signal.aborted;
     const { view: current, selection } = useTimeline.getState();
     const { frame, state } = useTransport.getState();
-    const view = holding?.view ?? current;
+    const view = holding && !holding.taking ? holding.view : current;
     if (!view || !isTimelinePath(view.composition)) return;
     const saved = planned;
     nextDraw();
@@ -1108,6 +1118,7 @@ export function attachPipeline(
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
+      if (holding?.taking && plan === drawingPlan) holding.taking.commit();
       tapScopes(
         aboveDrawn ? [canvas, aboveCanvas] : [canvas],
         playing || state.kind === "shuttle",
@@ -1340,7 +1351,9 @@ export function attachPipeline(
     // The old picture stays until the canvas can open every angle it now draws; a file still
     // being prepared leaves the edit to its document.
     const revealed = holding?.revealed;
-    if (revealed?.size) {
+    if (holding && revealed?.size) {
+      // A document that takes over first reads the plan again.
+      holding.replan = true;
       const paths = new Set(
         view.timeline.clips.flatMap((clip) =>
           revealed.has(clip.id) && clip.src
@@ -1352,31 +1365,33 @@ export function attachPipeline(
         () => true,
         () => false,
       );
-      if (!isCurrent() || !holding) return;
-      if (!opened) {
-        holding.replan = true;
-        return;
-      }
+      if (!isCurrent() || !holding || !opened) return;
     }
-    holding = null;
-    plan = next;
-    planned = {
-      source: response.revision,
-      timeline: response.timelineRevision,
-      view,
+    const commit = () => {
+      holding = null;
+      planned = {
+        source: response.revision,
+        timeline: response.timelineRevision,
+        view,
+      };
+      const drawn = Object.keys(next.drawable);
+      const native = Object.keys(next.hyperframes);
+      const previous = usePipeline.getState();
+      usePipeline.setState({
+        drawn:
+          drawn.join("\n") === previous.drawn.join("\n")
+            ? previous.drawn
+            : drawn,
+        native:
+          native.join("\n") === previous.native.join("\n")
+            ? previous.native
+            : native,
+        sourceRefusals: refusals,
+      });
     };
-    const drawn = Object.keys(next.drawable);
-    const native = Object.keys(next.hyperframes);
-    const previous = usePipeline.getState();
-    usePipeline.setState({
-      drawn:
-        drawn.join("\n") === previous.drawn.join("\n") ? previous.drawn : drawn,
-      native:
-        native.join("\n") === previous.native.join("\n")
-          ? previous.native
-          : native,
-      sourceRefusals: refusals,
-    });
+    if (holding && revealed?.size && plan) holding.taking = { plan, commit };
+    else commit();
+    plan = next;
     media.forgetFailures();
     sources.forgetFailures();
     // Read the index now: opening one mid-playback costs the clock a few frames.
@@ -1436,6 +1451,10 @@ export function attachPipeline(
     }),
     useTimeline.subscribe((state, previous) => {
       if (state.view === previous.view) return;
+      if (holding?.taking) {
+        plan = holding.taking.plan;
+        holding.taking = undefined;
+      }
       // The edit's document decodes the new angle itself until a plan can take it over.
       const held =
         state.view && usePipeline.getState().active
