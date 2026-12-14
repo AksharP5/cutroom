@@ -393,17 +393,33 @@ test("a scene's defaults survive template loading without entering its clip chil
   expect(second.match(/<style data-cutroom-track-stacking=/g)).toHaveLength(1);
 });
 
-test("a scene document without a head stays inlinable by the preview bundler after its defaults are written", () => {
-  const html = `<!doctype html><html><body><div data-composition-id="scene" data-duration="2"><video id="v" class="clip" src="v.mp4" data-start="0" data-duration="2" data-track-index="0"></video></div></body></html>`;
-  const output = edit(
-    html,
-    [{ type: "move", clipIds: ["v"], by: 1 }],
-    "sub-composition",
-  );
-  // The preview bundler stamps ids, then checks the scene with its own parser.
-  expect(
-    checkSubCompositionUsability(ensureHfIds(output), parseHTMLContent),
-  ).toEqual({ ok: true });
+test("a scene document without a head stays inlinable by the preview bundler after its styles are written", () => {
+  const scene = `<div data-composition-id="scene" data-duration="2"><video id="v" class="clip" src="v.mp4" data-start="0" data-duration="2" data-track-index="0"></video></div>`;
+  const headless = `<!doctype html><html><body>${scene}</body></html>`;
+  // An earlier build wrote its styles straight after <html>.
+  const stacking = `<style data-cutroom-track-stacking="scene">@layer cutroom-tracks{}</style>\n`;
+  const earlier = `<!doctype html><html>${stacking}<body>${scene}</body></html>`;
+  const earlierTitled = `<!doctype html><html>${stacking}<style data-cutroom-titles="1">.t{}</style>\n<body>${scene}</body></html>`;
+  const move: CommandInput[] = [{ type: "move", clipIds: ["v"], by: 1 }];
+  const title: CommandInput[] = [
+    {
+      type: "insert",
+      track: 1,
+      at: 0,
+      clip: { kind: "title", text: "Hi", duration: 30 },
+    },
+  ];
+  for (const [html, commands] of [
+    [headless, move],
+    [earlier, title],
+    [earlierTitled, move],
+  ] as const) {
+    const output = edit(html, [...commands], "sub-composition");
+    // The preview bundler stamps ids, then checks the scene with its own parser.
+    expect(
+      checkSubCompositionUsability(ensureHfIds(output), parseHTMLContent),
+    ).toEqual({ ok: true });
+  }
 });
 
 test("duration edits establish stacking, while label edits do not", () => {
