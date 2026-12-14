@@ -103,6 +103,7 @@ export function Viewer({
   onZoom,
   mode,
   fullscreen,
+  inset,
   notes,
   onOpenNote,
   onSaveNote,
@@ -118,6 +119,8 @@ export function Viewer({
   onZoom(zoom: Zoom): void;
   mode: EditorMode;
   fullscreen: boolean;
+  /** What the shell takes from each side of the stage; a change places the picture before it paints. */
+  inset: number;
   notes: readonly ReviewItem[];
   onOpenNote(id: string): void;
   onSaveNote: SaveNote;
@@ -413,11 +416,29 @@ export function Viewer({
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
       const { width, height } = entry.contentRect;
-      setStageSize({ width, height });
+      // Placed within the frame that resized the stage, so the picture never paints off its place.
+      flushSync(() => setStageSize({ width, height }));
     });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // The shell's own change of the stage reaches the observer a frame late, so it is read here.
+  useLayoutEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    setStageSize({
+      width:
+        box.width -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight),
+      height:
+        box.height -
+        parseFloat(style.paddingTop) -
+        parseFloat(style.paddingBottom),
+    });
+  }, [inset]);
 
   const shownHandoff = useRef(handoff);
   const timingEligible = useRef(false);
@@ -651,6 +672,15 @@ export function Viewer({
               )
                 timing.abort();
             });
+            const landed = async () => {
+              const landing = editsLanding(projectId, shownComposition.current);
+              if (!landing) return false;
+              await new Promise((resolve) => {
+                timingSignal.addEventListener("abort", resolve, { once: true });
+                void landing.then(resolve);
+              });
+              return true;
+            };
             try {
               const { frame, fps } = useTransport.getState();
               if (
@@ -658,6 +688,7 @@ export function Viewer({
                   frameTime(frame, fps),
                   timingSignal,
                   isLatest,
+                  landed,
                   () => {
                     // A newer edit waits for an update the page has started. Abandoning
                     // it would let the page finish it while refusing the next one.
@@ -1300,8 +1331,11 @@ export function Viewer({
               !editPicture()
             );
           };
-          const { time: outgoingTime } = await outgoing.inspect();
-          if (!samePass()) continue;
+          const outgoingTime = outgoing.playingTime();
+          if (outgoingTime === null) {
+            await nextFrame();
+            continue;
+          }
           const lead = Math.max(seekSeconds + startupLead + 0.065, missedLead);
           const target = Math.min(
             Math.ceil(((outgoingTime + lead) * fps.num) / fps.den),
@@ -1320,91 +1354,85 @@ export function Viewer({
           if (Math.abs(painted - time) > 0.0001)
             throw new Error("The preview did not draw the handoff frame.");
           shown = target;
-          while (samePass()) {
-            const askedAt = performance.now();
-            const { time: reported } = await outgoing.inspect();
-            if (!samePass()) break;
-            const ahead =
-              time -
-              Math.max(
-                reported,
-                outgoing.player.time(),
-                frameTime(useTransport.getState().frame, fps),
-              );
-            // Allow for startup and the outgoing clock round trip. Reseek if
-            // the old clock has too little time left before the prepared frame.
-            const earliest = startupLead + (performance.now() - askedAt) / 1000;
-            if (ahead < earliest) {
-              missedLead = lead + (earliest - ahead);
-              break;
-            }
-            if (ahead > lead + 0.05) break;
-            if (ahead <= earliest + 0.032) {
-              if (!canPromote(gen)) return;
-              const attempt = new AbortController();
-              const signal = AbortSignal.any([
-                attempt.signal,
-                outgoing.signal,
-                preview.signal,
-              ]);
-              starting.current = { gen, attempt };
-              const unsubscribe = useTransport.subscribe((next, previous) => {
-                if (!samePass() || next.frame < previous.frame) attempt.abort();
-              });
-              let silencing = false;
-              let committed = false;
-              try {
-                await preview.startForHandoff(signal);
-                signal.throwIfAborted();
-                const beforeRangeEnd = () =>
-                  preview.player.playing() &&
-                  preview.player.time() < frameTime(end, fps);
-                if (!samePass() || !beforeRangeEnd()) break;
-                // Both clocks run while the replacement confirms its first real
-                // frame. Compare to its running time, not the earlier paused seek.
-                const missedBy = () =>
-                  Math.max(
-                    outgoing.player.time(),
+          // The replacement starts itself when the old clock reaches the prepared frame
+          // less its startup, so this page's busy main thread cannot make it late.
+          const playing = outgoing.playingTime();
+          if (playing === null) continue;
+          const early = time - startupLead - playing;
+          if (early < 0) {
+            missedLead = lead - early;
+            continue;
+          }
+          if (!canPromote(gen)) return;
+          const attempt = new AbortController();
+          const signal = AbortSignal.any([
+            attempt.signal,
+            outgoing.signal,
+            preview.signal,
+          ]);
+          starting.current = { gen, attempt };
+          const unsubscribe = useTransport.subscribe((next, previous) => {
+            if (!samePass() || next.frame < previous.frame) attempt.abort();
+          });
+          let silencing = false;
+          let committed = false;
+          try {
+            const started = await preview.startForHandoff(
+              signal,
+              performance.timeOrigin + performance.now() + early * 1000,
+            );
+            signal.throwIfAborted();
+            const now = () => performance.timeOrigin + performance.now();
+            const playingTime = () =>
+              started.time + (now() - started.at) / 1000;
+            const beforeRangeEnd = () =>
+              preview.player.playing() && playingTime() < frameTime(end, fps);
+            if (!samePass() || !beforeRangeEnd()) continue;
+            // Read both clocks at the same instant. Without a running old clock, as while it
+            // buffers, the replacement cannot be shown to have caught up.
+            const missedBy = () => {
+              const outgoingTime = outgoing.playingTime();
+              return outgoingTime === null
+                ? null
+                : Math.max(
+                    outgoingTime,
                     frameTime(useTransport.getState().frame, fps),
-                  ) - preview.player.time();
-                if (missedBy() <= 0) {
-                  silencing = true;
-                  await outgoing.silenceForHandoff(signal);
-                  signal.throwIfAborted();
-                  if (!samePass() || !beforeRangeEnd()) break;
-                }
-                const late = missedBy();
-                if (late > 0) {
-                  startupLead += late + 0.016;
-                  if (startupLead > 0.25)
-                    throw new Error(
-                      "The replacement preview fell behind playback.",
-                    );
-                  break;
-                }
-                const playingTime = preview.player.time();
-                shown = Math.max(
-                  target,
-                  Math.floor((playingTime * fps.num) / fps.den),
+                  ) - playingTime();
+            };
+            const fellBehind = (late: number | null) => {
+              if (late === null) return true;
+              if (late <= 0) return false;
+              startupLead += late + 0.016;
+              if (startupLead > 0.25)
+                throw new Error(
+                  "The replacement preview fell behind playback.",
                 );
-                flushSync(() => prepare(true));
-                committed = attached.current === preview;
-                return;
-              } catch (reason) {
-                if (!signal.aborted) throw reason;
-                break;
-              } finally {
-                unsubscribe();
-                if (starting.current?.attempt === attempt)
-                  starting.current = null;
-                if (!committed) {
-                  shown = -1;
-                  preview.player.pause();
-                  if (silencing) outgoing.restoreAudio();
-                }
-              }
+              return true;
+            };
+            if (fellBehind(missedBy())) continue;
+            // Only a replacement still caught up after the old sound is muted is shown.
+            silencing = true;
+            await outgoing.silenceForHandoff(signal);
+            signal.throwIfAborted();
+            if (!samePass() || !beforeRangeEnd() || fellBehind(missedBy()))
+              continue;
+            shown = Math.max(
+              target,
+              Math.floor((playingTime() * fps.num) / fps.den),
+            );
+            flushSync(() => prepare(true));
+            committed = attached.current === preview;
+            return;
+          } catch (reason) {
+            if (!signal.aborted) throw reason;
+          } finally {
+            unsubscribe();
+            if (starting.current?.attempt === attempt) starting.current = null;
+            if (!committed) {
+              shown = -1;
+              preview.player.pause();
+              if (silencing) outgoing.restoreAudio();
             }
-            await nextFrame();
           }
         }
         if (!currentDocument()) {

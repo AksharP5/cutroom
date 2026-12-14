@@ -202,6 +202,12 @@ export function ChangeRow({
   const item = useRef<HTMLLIElement>(null);
   const pendingHeight = useRef(0);
   const waiting = pendingEdit(edit);
+  // Undo is busy while it is sent and, once it lands, until a refreshed list brings a new row:
+  // the same change is gone, and a redone one arrives as a new row that can be undone again.
+  const [undoing, setUndoing] = useState<InspectorChange | "sending" | null>(
+    null,
+  );
+  const undoBusy = undoing === "sending" || undoing === edit;
   useLayoutEffect(() => {
     const li = item.current!;
     if (settled !== undefined)
@@ -301,14 +307,19 @@ export function ChangeRow({
         <button
           className="inspector-undo"
           aria-label={`Undo ${edit.label}`}
+          aria-disabled={undoBusy}
           onClick={() => {
+            if (undoBusy) return;
+            setUndoing("sending");
             onUndo?.();
-            void stepHistory(projectId, "undo", edit.historyId).catch(
-              (error: unknown) =>
+            stepHistory(projectId, "undo", edit.historyId)
+              .then((landed) => setUndoing(landed ? edit : null))
+              .catch((error: unknown) => {
+                setUndoing(null);
                 showToast(
                   error instanceof Error ? error.message : String(error),
-                ),
-            );
+                );
+              });
           }}
         >
           Undo

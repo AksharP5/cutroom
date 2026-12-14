@@ -177,3 +177,71 @@ test(
     expect(await boxes.count()).toBeGreaterThan(fit.boxes);
   },
 );
+
+test(
+  "the hover box stays on the clip under the pointer while a pinch stretches the clips",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const project = await timelineWorkload(request, 1000);
+    const clip = await timelineClip(request, project.id, "talk-245");
+    await page.goto(`/#project/${project.id}`);
+    await waitForTimelineBodies(page);
+
+    /** One pinch step at the pointer, then the stretch and hover box two frames later. */
+    const pinch = async () => {
+      const { x, y } = await timelinePick(page, clip);
+      await page.mouse.move(x, y);
+      await expect(page.locator(".tl-hover[data-hover]")).toHaveCount(1);
+      return page.locator(".tl-lanes").evaluate(
+        async (lanes, { x, y }) => {
+          lanes.dispatchEvent(
+            new WheelEvent("wheel", {
+              bubbles: true,
+              cancelable: true,
+              clientX: x,
+              clientY: y,
+              ctrlKey: true,
+              deltaY: -20,
+            }),
+          );
+          const frame = () =>
+            new Promise((resolve) => requestAnimationFrame(resolve));
+          await frame();
+          await frame();
+          const hover = lanes
+            .querySelector(".tl-hover")!
+            .getBoundingClientRect();
+          const box = lanes
+            .querySelector('[data-clip="talk-245"]')
+            ?.getBoundingClientRect();
+          return {
+            x,
+            stretch:
+              lanes.querySelector<HTMLElement>(".tl-scaled")!.style.transform,
+            canvas: !!lanes.querySelector('[data-clip-description="talk-245"]'),
+            hover: { left: hover.left, right: hover.right },
+            box: box && { left: box.left, right: box.right },
+          };
+        },
+        { x, y },
+      );
+    };
+
+    // Leaving Fit, the canvas still draws the clip.
+    const fromFit = await pinch();
+    expect(fromFit.stretch).toContain("scaleX");
+    expect(fromFit.canvas).toBe(true);
+    expect(fromFit.hover.left).toBeLessThanOrEqual(fromFit.x);
+    expect(fromFit.hover.right).toBeGreaterThanOrEqual(fromFit.x);
+
+    // Zoomed in, the clip has its own box.
+    for (let step = 0; step < 4; step++)
+      await page.keyboard.press("Control+Equal");
+    await expect(page.locator('[data-clip="talk-245"]')).toHaveCount(1);
+    const zoomed = await pinch();
+    expect(zoomed.stretch).toContain("scaleX");
+    expect(zoomed.hover.left).toBeCloseTo(zoomed.box!.left, 0);
+    expect(zoomed.hover.right).toBeCloseTo(zoomed.box!.right, 0);
+  },
+);

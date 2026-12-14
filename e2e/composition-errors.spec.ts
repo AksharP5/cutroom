@@ -128,12 +128,12 @@ for (const kind of [
       expect(JSON.stringify(view.content)).toContain(message);
       const startup = kind.endsWith("startup");
       // A failed startup stays reported until the file is fixed.
-      const headerAlert = page.locator("header [role=alert]");
-      await expect(headerAlert).toContainText(file);
-      await expect(headerAlert).toContainText(message);
+      const noticeAlert = page.locator(".shell-notice [role=alert]");
+      await expect(noticeAlert).toContainText(file);
+      await expect(noticeAlert).toContainText(message);
       await page.screenshot({ path: testInfo.outputPath("notice.png") });
       if (!startup) {
-        await headerAlert.getByRole("button", { name: "Dismiss" }).click();
+        await noticeAlert.getByRole("button", { name: "Dismiss" }).click();
         await page.getByRole("button", { name: "Play", exact: true }).click();
         await expect(
           page.getByRole("button", {
@@ -141,7 +141,7 @@ for (const kind of [
           }),
         ).not.toHaveText("00:00:00:00");
         await page.getByRole("button", { name: "Play", exact: true }).click();
-        await expect(headerAlert).toHaveCount(0);
+        await expect(noticeAlert).toHaveCount(0);
       }
       await write(original.content);
       await expect(page.locator("iframe[data-live]")).toHaveCount(1);
@@ -157,7 +157,7 @@ for (const kind of [
           ),
         )
         .toBe(false);
-      await expect(headerAlert).toHaveCount(0);
+      await expect(noticeAlert).toHaveCount(0);
     } finally {
       await client.close();
     }

@@ -906,6 +906,18 @@ export function connectPreview(
       if (scale > 0) send("display-scale", { scale });
     },
     inspect: async () => (await request("inspect")).state,
+    /** The time playing now, from the last clock reading and the instant it was taken. */
+    playingTime() {
+      const now = performance.timeOrigin + performance.now();
+      if (
+        !clock ||
+        !state.playing ||
+        buffering ||
+        now - clock.at >= CLOCK_GAP_MS
+      )
+        return null;
+      return clock.time + (now - clock.at) / 1000;
+    },
     checkRampAudio: async () => void (await request("check-ramp")),
     async waitForRamp() {
       const response = await fetch(`${frame.src}&cutroom-ramp=1`, {
@@ -921,13 +933,18 @@ export function connectPreview(
       const { state } = await request("seek", { time, handoff: true });
       return footagePending || state.playing ? null : state.time;
     },
-    async startForHandoff(signal: AbortSignal) {
+    /** Starts at page time `at` on the preview's own timer, away from this page's main thread.
+     * Returns its first playing time and the page time it was read. */
+    async startForHandoff(signal: AbortSignal, at: number) {
       // Give only a replacement time to prove its first playing picture.
-      const timeout = AbortSignal.timeout(2_500);
+      const timeout = AbortSignal.timeout(
+        2_500 + Math.max(0, at - performance.timeOrigin - performance.now()),
+      );
       const startup = AbortSignal.any([signal, timeout]);
       let playId: string | undefined;
+      let reply: Reply;
       try {
-        await request("play", { handoff: true }, startup, (id) => {
+        reply = await request("play", { handoff: true, at }, startup, (id) => {
           playId = id;
           playbackRequest = id;
         });
@@ -939,6 +956,9 @@ export function connectPreview(
           );
         throw reason;
       }
+      if (reply.at === undefined)
+        throw new Error("The replacement preview did not say when it started.");
+      return { time: reply.state.time, at: reply.at };
     },
     async silenceForHandoff(signal: AbortSignal) {
       silenced = true;
@@ -973,6 +993,8 @@ export function connectPreview(
       time: number,
       signal: AbortSignal,
       latest: () => boolean,
+      /** Waits for edits on their way; true when there were any. */
+      landed: () => Promise<boolean>,
       /** Called as the page starts the update; from then on it runs to its end. */
       started: () => void,
     ) {
@@ -984,36 +1006,41 @@ export function connectPreview(
       const revision = shown
         ? `&cutroom-revision=${encodeURIComponent(timingRevision)}`
         : "";
-      const response = await fetch(
-        `${frame.src}&cutroom-timing=1${shown}${revision}`,
-        { signal },
-      );
-      if (!response.ok)
-        throw new Error("The saved preview timing is unavailable.");
-      const snapshot = z
-        .object({
-          version: z.string(),
-          timing: PreviewTimingSchema.nullable(),
-          /** The served parts of each scene that differs from the page's. */
-          scenes: z.record(z.string(), z.string()).optional(),
-          // The preview reads the table of resting pictures itself.
-          pictures: z.unknown(),
-          mix: TrackGainPreviewSchema,
-          live: z.boolean(),
-        })
-        .or(
-          z.object({
-            caption: z.object({
-              name: z.string(),
-              hash: z.string(),
-              css: z.string(),
-              preload: z.string(),
-              style: z.string(),
-              font: z.string().nullable(),
+      const read = async () => {
+        const response = await fetch(
+          `${frame.src}&cutroom-timing=1${shown}${revision}`,
+          { signal },
+        );
+        if (!response.ok)
+          throw new Error("The saved preview timing is unavailable.");
+        return z
+          .object({
+            version: z.string(),
+            timing: PreviewTimingSchema.nullable(),
+            /** The served parts of each scene that differs from the page's. */
+            scenes: z.record(z.string(), z.string()).optional(),
+            // The preview reads the table of resting pictures itself.
+            pictures: z.unknown(),
+            mix: TrackGainPreviewSchema,
+            live: z.boolean(),
+          })
+          .or(
+            z.object({
+              caption: z.object({
+                name: z.string(),
+                hash: z.string(),
+                css: z.string(),
+                preload: z.string(),
+                style: z.string(),
+                font: z.string().nullable(),
+              }),
             }),
-          }),
-        )
-        .parse(await response.json());
+          )
+          .parse(await response.json());
+      };
+      let snapshot = await read();
+      // A snapshot read while an edit or Undo was on its way may predate it.
+      while (await landed()) snapshot = await read();
       signal.throwIfAborted();
       if (!latest()) return false;
       if ("caption" in snapshot) {

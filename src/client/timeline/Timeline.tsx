@@ -1225,6 +1225,11 @@ export function Timeline({
   );
   const [sizes] = useState(readSizes);
   const [mounted, setMounted] = useState<Mounted | null>(null);
+  /** The ruler's marks while a stretched zoom leaves the clips laid out for an earlier one. */
+  const [rulerMarks, setRulerMarks] = useState<Pick<
+    Mounted,
+    "frames" | "step" | "marksPpf"
+  > | null>(null);
   /** The height the lanes have below the ruler, which spare track height is shared from. */
   const [room, setRoom] = useState(0);
   const roomShown = useRef(0);
@@ -1736,14 +1741,14 @@ export function Timeline({
       scroller.current,
       grid.current,
       header.current,
-      (flush, zooming = false) => {
+      (flush, zooming = false, stretching = false) => {
         const state = created.state();
         publishProgrammeViewport({
           ...state.frames,
           fitted: state.ppf === state.fit,
           zooming,
         });
-        bodies.current?.view(state);
+        if (!stretching) bodies.current?.view(state);
         // Scrolls call this too; only a new height renders.
         const height = Math.max(
           0,
@@ -1768,13 +1773,26 @@ export function Timeline({
           "aria-valuenow",
           String(Math.round(position * 100)),
         );
-        const update = () =>
+        const step = tickStep(state.ppf, state.fps);
+        const marksPpf = 2 ** (Math.ceil(Math.log2(state.ppf) * 4) / 4);
+        if (stretching)
+          setRulerMarks((current) => {
+            const frames = mountedRange(current?.frames ?? null, state.frames);
+            return current &&
+              current.frames === frames &&
+              current.step.major === step.major &&
+              current.marksPpf === marksPpf
+              ? current
+              : { frames, step, marksPpf };
+          });
+        const update = () => {
+          setRulerMarks(null);
           setMounted((current) => {
             const next = {
               frames: mountedRange(current?.frames ?? null, state.frames),
               rows: mountedRange(current?.rows ?? null, state.rows),
-              step: tickStep(state.ppf, state.fps),
-              marksPpf: 2 ** (Math.ceil(Math.log2(state.ppf) * 4) / 4),
+              step,
+              marksPpf,
               widthPpf: clipWidthZoom(latestWidthZooms.current, state.ppf),
               fitPpf: created.fittedScale(),
             };
@@ -1788,8 +1806,12 @@ export function Timeline({
               ? current
               : next;
           });
-        if (flush) flushSync(update);
-        else update();
+        };
+        // A stretched zoom leaves the clips for when it rests.
+        if (!stretching) {
+          if (flush) flushSync(update);
+          else update();
+        }
         if (rulerGeom.current) {
           const prev = rulerGeom.current;
           const scrollLeft = Math.round(state.frames.from * state.ppf);
@@ -2200,14 +2222,14 @@ export function Timeline({
             )}
             {mounted && (
               <Ruler
-                frames={mounted.frames}
-                step={mounted.step}
+                frames={(rulerMarks ?? mounted).frames}
+                step={(rulerMarks ?? mounted).step}
                 fps={fps}
                 end={frames}
                 markers={timeline.markers}
                 pins={pins}
                 spans={spans}
-                ppf={mounted.marksPpf}
+                ppf={(rulerMarks ?? mounted).marksPpf}
                 tickWidth={sizes.tick}
                 range={timeline.range}
                 labels={tickLabels}
@@ -2320,7 +2342,7 @@ export function Timeline({
               onClipMenu(
                 event,
                 event.currentTarget,
-                gestures.hitAt(event, false)?.clip ?? null,
+                gestures.menuHitAt(event)?.clip ?? null,
               );
             }}
           >

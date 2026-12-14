@@ -1561,6 +1561,8 @@ function installPreviewBridge(
    * runs on this rather than on the runtime, and the posts come back when the hold ends.
    */
   let playRequested = false;
+  /** A replacement's start waiting for its page time. Pause and seek cancel it. */
+  let scheduledStart: AbortController | null = null;
   /** A group's mixer strip: `track:<index>` for a Cutroom track bus, `bus:<id>` for a bus. */
   const stripOf = (id: string) => {
     const group = document.getElementById(id);
@@ -1683,6 +1685,7 @@ function installPreviewBridge(
         source: "cutroom-preview",
         id,
         state: state(),
+        at: performance.timeOrigin + performance.now(),
         ...(timingRevision ? { timingRevision, timingScenes } : {}),
         error,
         hits,
@@ -5252,6 +5255,23 @@ function installPreviewBridge(
           break;
         }
         case "play": {
+          scheduledStart?.abort();
+          const at = "at" in data ? data.at : undefined;
+          if (typeof at === "number") {
+            const scheduled = new AbortController();
+            scheduledStart = scheduled;
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(
+                resolve,
+                at - performance.timeOrigin - performance.now(),
+              );
+              scheduled.signal.addEventListener("abort", () => {
+                clearTimeout(timer);
+                reject(new Error("The replacement playback was cancelled."));
+              });
+            });
+            if (scheduledStart === scheduled) scheduledStart = null;
+          }
           const startup =
             "handoff" in data && data.handoff === true
               ? {
@@ -5286,6 +5306,7 @@ function installPreviewBridge(
           break;
         }
         case "pause":
+          scheduledStart?.abort();
           playRequested = false;
           win.__player?.pause();
           clearInterval(residency);
@@ -5307,6 +5328,7 @@ function installPreviewBridge(
           )
             return;
           seeks += 1;
+          scheduledStart?.abort();
           for (const [video, hold] of holds)
             if (hold.canvas.hasAttribute("data-cutroom-playback-hold"))
               cancelRelease(video);
