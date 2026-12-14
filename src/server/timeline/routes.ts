@@ -630,6 +630,12 @@ export function createTimelineRoutes(
           : undefined,
       );
     }
+    // A speed change can cut other tracks without naming them, so its row says where, as an agent's does.
+    const ripples =
+      agent ||
+      batch.commands.some(
+        ({ type }) => type === "setTiming" || type === "setSpeed",
+      );
     // Each command reads and writes the source map at the clip’s current frame.
     const edited = canonicalTimeline(
       (plan && format && placeScenes(plan.timeline, format, sizes)) ??
@@ -639,22 +645,31 @@ export function createTimelineRoutes(
           rippleTakes,
           canRejoin: rejoinSourceCheck(current.parsed, origins, snapshots),
           onCreate: (id, origin) => origins.set(id, origin),
-          onRippleShorten: ({ track, id }) =>
-            shortened.set(track, (shortened.get(track) ?? new Set()).add(id)),
-          onRippleCut: (track, name, framesRemoved) => {
-            const previous = cuts.get(track);
-            cuts.set(track, {
-              track,
-              name,
-              count: (previous?.count ?? 0) + 1,
-              framesRemoved: (previous?.framesRemoved ?? 0) + framesRemoved,
-            });
-          },
-          onRippleGap: (track, name) =>
-            gaps.set(track, {
-              name,
-              count: (gaps.get(track)?.count ?? 0) + 1,
-            }),
+          onRippleShorten: ripples
+            ? ({ track, id }) =>
+                shortened.set(
+                  track,
+                  (shortened.get(track) ?? new Set()).add(id),
+                )
+            : undefined,
+          onRippleCut: ripples
+            ? (track, name, framesRemoved) => {
+                const previous = cuts.get(track);
+                cuts.set(track, {
+                  track,
+                  name,
+                  count: (previous?.count ?? 0) + 1,
+                  framesRemoved: (previous?.framesRemoved ?? 0) + framesRemoved,
+                });
+              }
+            : undefined,
+          onRippleGap: ripples
+            ? (track, name) =>
+                gaps.set(track, {
+                  name,
+                  count: (gaps.get(track)?.count ?? 0) + 1,
+                })
+            : undefined,
           onApply: (before, after, command) => {
             if (command.type === "join" && before === after) return;
             // A title or text clip given versions is lifted and replaced by a scene clip that
@@ -1106,6 +1121,8 @@ export function createTimelineRoutes(
     project: Project,
     composition: string,
     commands: (timeline: Timeline) => CommandInput[],
+    /** Name the other tracks the edit cut or left a gap on, as an agent's edit does. */
+    ripples: boolean,
     /** Clips a ripple range may take whole from a track that only follows through sync lock. */
     rippleTakes?: ReadonlySet<string>,
   ) => {
@@ -1117,7 +1134,7 @@ export function createTimelineRoutes(
         expectedRevision: current.revision,
         commands: commands(current.parsed.timeline),
       }),
-      false,
+      ripples,
       undefined,
       current,
       rippleTakes,

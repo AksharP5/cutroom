@@ -108,6 +108,7 @@ export function createCaptionRoutes(
     transcript: Transcript,
     html: string,
     style: CaptionStyle,
+    agent: boolean,
   ) => {
     const { sourceFile } = transcript;
     const composition = compositionFrame(html);
@@ -141,29 +142,34 @@ export function createCaptionRoutes(
         ),
     );
     const src = sourceUrl(sourceFile, file);
-    const result = await editInWindow(project, sourceFile, (timeline) => {
-      const track =
-        Math.max(
-          -1,
-          ...timeline.tracks.map((item) => item.index),
-          ...timeline.clips.map((clip) => clip.track),
-        ) + 1;
-      return [
-        {
-          type: "setTrack",
-          index: track,
-          kind: "video",
-          name: "Captions",
-          autoSelect: false,
-        },
-        {
-          type: "insert",
-          track,
-          at: placement.startFrame,
-          clip: { kind: "composition", src, duration, label: "Captions" },
-        },
-      ];
-    });
+    const result = await editInWindow(
+      project,
+      sourceFile,
+      (timeline) => {
+        const track =
+          Math.max(
+            -1,
+            ...timeline.tracks.map((item) => item.index),
+            ...timeline.clips.map((clip) => clip.track),
+          ) + 1;
+        return [
+          {
+            type: "setTrack",
+            index: track,
+            kind: "video",
+            name: "Captions",
+            autoSelect: false,
+          },
+          {
+            type: "insert",
+            track,
+            at: placement.startFrame,
+            clip: { kind: "composition", src, duration, label: "Captions" },
+          },
+        ];
+      },
+      agent,
+    );
     const clip = result.timeline.clips.find(
       (item) => item.kind === "composition" && item.src === src,
     );
@@ -255,7 +261,11 @@ export function createCaptionRoutes(
     };
   };
 
-  const edit = async (project: Project, input: CaptionsEdit) => {
+  const edit = async (
+    project: Project,
+    input: CaptionsEdit,
+    agent: boolean,
+  ) => {
     const transcript = await transcriptOf(project, input.transcriptId);
     const { sourceFile } = transcript;
     const source = await readSource(project, sourceFile);
@@ -264,7 +274,13 @@ export function createCaptionRoutes(
     ).filter((item) => item.captions.transcriptId === transcript.id);
     const placed = pieces[0];
     if (input.action === "generate" && !placed) {
-      await add(project, transcript, source.content, input.style ?? "karaoke");
+      await add(
+        project,
+        transcript,
+        source.content,
+        input.style ?? "karaoke",
+        agent,
+      );
       return;
     }
     if (!placed)
@@ -359,7 +375,7 @@ export function createCaptionRoutes(
         store.mutateWithEntry(
           project,
           label,
-          () => edit(project, input),
+          () => edit(project, input, token !== undefined),
           historyWho(reviews, c, project),
         ),
       input.noteId,
