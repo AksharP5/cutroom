@@ -1,4 +1,3 @@
-import { localMediaPath } from "../../shared/media";
 import {
   FormatPreviewSchema,
   rateLabel,
@@ -11,7 +10,8 @@ import {
 } from "../../shared/timeline/schema";
 import type { TimelineView } from "../../shared/timeline/schema";
 import { api, json, tabOrigin } from "../api";
-import { showToast, useWorkspace } from "../workspace";
+import type { MediaFormat } from "../timeline/mediaDrag";
+import { showToast } from "../workspace";
 import {
   editCompositionSource,
   revisionAfterMarks,
@@ -37,8 +37,7 @@ export function previewFormat(
 export function changeFormat(
   projectId: string,
   { composition, revision }: TimelineView,
-  format: ProjectFormat,
-  matchSourceVersion?: string,
+  format: ProjectFormat | MediaFormat,
 ) {
   return editCompositionSource(projectId, composition, () =>
     api(
@@ -47,10 +46,11 @@ export function changeFormat(
       {
         ...json("POST", {
           composition,
-          expectedRevision: matchSourceVersion
-            ? revisionAfterMarks(revision)
-            : revision,
-          commands: [{ type: "setFormat", ...format, matchSourceVersion }],
+          expectedRevision:
+            "matchSourceVersion" in format
+              ? revisionAfterMarks(revision)
+              : revision,
+          commands: [{ type: "setFormat", ...format }],
         }),
         headers: { [TAB_ORIGIN_HEADER]: tabOrigin },
       },
@@ -61,7 +61,7 @@ export function changeFormat(
 export function offerMediaFormat(
   projectId: string,
   view: TimelineView,
-  format: ProjectFormat,
+  format: MediaFormat,
 ) {
   const { size, timeline } = view;
   if (
@@ -71,11 +71,7 @@ export function offerMediaFormat(
   )
     return;
   const current = useTimeline.getState();
-  const video = timeline.clips.find(({ kind }) => kind === "video");
-  const path = video?.src && localMediaPath(view.composition, video.src);
-  const version = path && useWorkspace.getState().fileChanges[path];
   if (
-    !version ||
     current.projectId !== projectId ||
     current.view?.revision !== view.revision
   )
@@ -86,9 +82,8 @@ export function offerMediaFormat(
       label: "Match",
       run: () => {
         dismiss();
-        void changeFormat(projectId, view, format, version).catch(
-          (error: unknown) =>
-            showToast(error instanceof Error ? error.message : String(error)),
+        void changeFormat(projectId, view, format).catch((error: unknown) =>
+          showToast(error instanceof Error ? error.message : String(error)),
         );
       },
     },

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
@@ -263,9 +263,7 @@ test("the first drop offers a format match, then the viewer and export show all 
   }
 });
 
-test("Match after marking In keeps the mark through a format Undo", async ({
-  page,
-}, info) => {
+async function firstDrop(page: Page, source: string) {
   await page.goto("/");
   await page.getByRole("button", { name: "New project", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "New project" });
@@ -277,7 +275,6 @@ test("Match after marking In keeps the mark through a format Undo", async ({
   );
   await dialog.getByRole("button", { name: "Create project" }).click();
   const project = ProjectSchema.parse(await (await created).json());
-  const source = info.outputPath("take.mp4");
   await run("ffmpeg", [
     "-v",
     "error",
@@ -298,12 +295,24 @@ test("Match after marking In keeps the mark through a format Undo", async ({
     .getByRole("region", { name: "Media", exact: true })
     .locator('input[type="file"]')
     .setInputFiles(source);
+  return project;
+}
+
+async function dropVideo(page: Page) {
   await startMediaDrag(page, page.getByRole("listitem", { name: "take.mp4" }));
   const lane = (await page.locator(".tl-lane.video").first().boundingBox())!;
   await page.mouse.move(lane.x + 2, lane.y + lane.height / 2, { steps: 8 });
   await page.mouse.up();
   const match = page.getByRole("button", { name: "Match", exact: true });
   await expect(match).toBeVisible();
+  return match;
+}
+
+test("Match after marking In keeps the mark through a format Undo", async ({
+  page,
+}, info) => {
+  const project = await firstDrop(page, info.outputPath("take.mp4"));
+  const match = await dropVideo(page);
   await seekFrame(page, 90);
   const marking = page.waitForRequest("**/commands");
   const release = Promise.withResolvers<void>();
@@ -329,6 +338,53 @@ test("Match after marking In keeps the mark through a format Undo", async ({
   expect(await readFile(join(project.path, "index.html"), "utf8")).toContain(
     'src="assets/take.mp4"',
   );
+});
+
+test("Match refuses a video replaced while the first drop is saving", async ({
+  page,
+}, info) => {
+  const project = await firstDrop(page, info.outputPath("take.mp4"));
+  const replacement = join(project.path, "replacement.mp4");
+  await run("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=s=320x240:r=30:d=6",
+    "-c:v",
+    "libx264",
+    "-threads",
+    "1",
+    replacement,
+  ]);
+  await page.route(
+    "**/commands",
+    async (route) => {
+      const response = await route.fetch();
+      const reprobed = page.waitForResponse(
+        (reply) =>
+          reply.url().includes("/media/probe?") &&
+          reply.url().includes("take.mp4") &&
+          reply.status() === 200,
+      );
+      await rename(replacement, join(project.path, "assets", "take.mp4"));
+      await reprobed;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const match = await dropVideo(page);
+  await seekFrame(page, 90);
+  await page.keyboard.press("i");
+  const facts = page.locator(".inspector-facts");
+  await expect(facts).toContainText("00:00:03:00");
+  await match.click();
+  await expect(page.locator(".toast")).toContainText(
+    "The video to match changed",
+  );
+  await expect(facts).toContainText("1920 × 1080");
+  await expect(facts).toContainText("00:00:03:00");
 });
 
 test("the first drop offers a supported rate near variable-rate footage's average", async ({

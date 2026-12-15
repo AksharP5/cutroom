@@ -256,6 +256,11 @@ function MediaRow({
   const pendingProbe = !gone && kind === "video" && probe === undefined;
   const dragFromProbe = (info: MediaInfo | null | undefined): MediaDrag => {
     const probed = info?.video;
+    const format = ProjectFormatSchema.safeParse({
+      width: probed?.width,
+      height: probed?.height,
+      fps: probed?.matchFps,
+    }).data;
     return {
       kind,
       path,
@@ -263,11 +268,10 @@ function MediaRow({
       start: probed?.start,
       codec: probed?.codec,
       hasAudio: kind === "audio" || info?.channels !== undefined,
-      format: ProjectFormatSchema.safeParse({
-        width: probed?.width,
-        height: probed?.height,
-        fps: probed?.matchFps,
-      }).data,
+      format:
+        format && changed
+          ? { ...format, matchSourceVersion: changed }
+          : undefined,
     };
   };
   const dragged = () => dragFromProbe(probe);
