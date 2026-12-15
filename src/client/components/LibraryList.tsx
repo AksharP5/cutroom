@@ -25,6 +25,7 @@ import { MEDIA_DRAG_TYPE, setMediaDrag } from "../timeline/mediaDrag";
 import { openContextMenu } from "./ContextMenu";
 import { SelectMenu } from "./SelectMenu";
 
+const ROWS_PER_GROUP = 32;
 type Filter = "all" | LibraryCategory | "project";
 const FILTERS: readonly { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
@@ -98,7 +99,7 @@ const LibraryRow = memo(function LibraryRow({
   onFocus(name: string): void;
 }) {
   const size = useTimeline((state) => state.view?.size);
-  const row = useRef<HTMLLIElement>(null);
+  const row = useRef<HTMLDivElement>(null);
   // Posters load only for rows that have been in the list's view.
   const [seen, setSeen] = useState(false);
   // A poster the registry no longer serves leaves the thumb empty, as an item without one.
@@ -126,7 +127,8 @@ const LibraryRow = memo(function LibraryRow({
     row.current?.blur();
   };
   return (
-    <li
+    <div
+      role="listitem"
       ref={row}
       className="media-row"
       aria-label={title}
@@ -218,7 +220,7 @@ const LibraryRow = memo(function LibraryRow({
           </span>
         )
       )}
-    </li>
+    </div>
   );
 });
 
@@ -264,21 +266,29 @@ export function LibraryList({
     });
   }, [hidden, projectId]);
 
-  const visible = useMemo(() => {
+  const groups = useMemo(() => {
     if (!catalog) return [];
     const needle = query.trim();
     const matches = librarySearch(needle);
-    return catalog.items.flatMap((item) => {
+    const visible = (item: LibraryItem) => {
       // Too new or deprecated items show only to a search for their exact name.
-      if (item.hidden && needle !== item.name) return [];
+      if (item.hidden && needle !== item.name) return false;
       if (
         filter === "project"
           ? !used?.has(item.name)
           : filter !== "all" && item.category !== filter
       )
-        return [];
-      return matches(item) ? [item] : [];
-    });
+        return false;
+      return matches(item);
+    };
+    const groups = [];
+    for (let start = 0; start < catalog.items.length; start += ROWS_PER_GROUP) {
+      const rows = catalog.items
+        .slice(start, start + ROWS_PER_GROUP)
+        .filter(visible);
+      if (rows.length) groups.push({ start, rows });
+    }
+    return groups;
   }, [catalog, query, filter, used]);
 
   // The panel key lands on the list's current row, or the search, once they are drawn.
@@ -293,9 +303,11 @@ export function LibraryList({
   }, [hidden, catalog, focusRequest, search]);
 
   const offline = catalog?.offline ? offlineReason(catalog.savedAt) : null;
-  const tabbable = visible.some((item) => item.name === focused)
+  const tabbable = groups.some(({ rows }) =>
+    rows.some((item) => item.name === focused),
+  )
     ? focused
-    : visible[0]?.name;
+    : groups[0]?.rows[0]?.name;
 
   if (status === "unreachable")
     return (
@@ -349,7 +361,7 @@ export function LibraryList({
           onChange={setFilter}
         />
       </div>
-      {visible.length === 0 ? (
+      {groups.length === 0 ? (
         <div className="media-empty" role="status">
           No matches
         </div>
@@ -383,19 +395,29 @@ export function LibraryList({
             focusLibraryRow(rows[next]);
           }}
         >
-          {visible.map((item) => (
-            <LibraryRow
-              key={item.name}
-              item={item}
-              disabled={
-                item.disabled ?? (offline && !item.cached ? offline : undefined)
-              }
-              used={used?.has(item.name) ?? false}
-              adding={adding.has(item.name)}
-              tabbable={item.name === tabbable}
-              posters={posters}
-              onFocus={setFocused}
-            />
+          {groups.map(({ start, rows }) => (
+            <li
+              key={start}
+              role="presentation"
+              className="library-group"
+              style={{ height: `calc(${rows.length} * var(--size-media-row))` }}
+            >
+              {rows.map((item) => (
+                <LibraryRow
+                  key={item.name}
+                  item={item}
+                  disabled={
+                    item.disabled ??
+                    (offline && !item.cached ? offline : undefined)
+                  }
+                  used={used?.has(item.name) ?? false}
+                  adding={adding.has(item.name)}
+                  tabbable={item.name === tabbable}
+                  posters={posters}
+                  onFocus={setFocused}
+                />
+              ))}
+            </li>
           ))}
         </ul>
       )}
