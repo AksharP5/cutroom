@@ -195,18 +195,40 @@ test("a timeline picked just before a reload is the one that reopens", async ({
     page.getByRole("region", { name: "Timeline" }).locator("[data-clip]"),
   ).toHaveCount(3);
   await media.getByRole("button", { name: /^Compositions/ }).click();
-  // The pick is still waiting for a connection when the page goes.
+  // The pick is still waiting to be sent when the reload takes the page away.
   let pick = (_route: Route) => {};
   const picked = new Promise<Route>((resolve) => (pick = resolve));
   await page.route("**/timeline-open", (route) =>
-    route.request().method() === "PUT" ? pick(route) : route.fallback(),
+    route.request().method() === "PUT" &&
+    route.request().postDataJSON().composition === "Copy.html"
+      ? pick(route)
+      : route.fallback(),
   );
   await media.locator('[data-path="Copy.html"]').dblclick();
   const held = await picked;
+  const left = page.waitForEvent(
+    "framenavigated",
+    (frame) => frame === page.mainFrame(),
+  );
   const reloading = page.reload();
-  await page.waitForEvent("framenavigated");
+  await left;
   await held.continue();
   await reloading;
+  // The save finishes after the page has gone, so the server is asked.
+  await expect
+    .poll(async () =>
+      z
+        .object({ composition: z.string() })
+        .parse(
+          await (
+            await request.get(
+              `/api/cutroom/projects/${project.id}/timeline-open`,
+            )
+          ).json(),
+        ),
+    )
+    .toMatchObject({ composition: "Copy.html" });
+  await page.reload();
   await expect(path).toHaveText("Copy");
 });
 

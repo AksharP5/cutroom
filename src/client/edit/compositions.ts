@@ -30,7 +30,7 @@ const level = (projectId: string, composition: string) =>
 /** A timeline picked while its project was still reading which timeline it reopens on. */
 let early: { projectId: string; composition: string } | null = null;
 
-// Keepalive: a reload or a closed window right after a pick still saves it.
+// Keepalive: a reload right after a pick still saves it.
 const saveOpen = (projectId: string, composition: string) =>
   void api(
     `/projects/${encodeURIComponent(projectId)}/timeline-open`,
