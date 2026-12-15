@@ -137,6 +137,40 @@ test("Undo says which timeline it changed when that is not the open one, even fo
   await expect(page.getByText(/in index\.html\.$/)).toBeVisible();
 });
 
+test("a timeline double-clicked while the project is still opening is the one that opens", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Quick pick", duration: 4 },
+      })
+    ).json(),
+  );
+  const duplicated = await request.post(
+    `/api/cutroom/projects/${project.id}/timelines/duplicate`,
+    { data: { name: "Copy" } },
+  );
+  expect(duplicated.ok()).toBe(true);
+  // The editor has yet to hear which timeline the project reopens on.
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/timeline-open", async (route) => {
+    if (route.request().method() === "GET") await asked;
+    await route.fallback();
+  });
+  await page.goto(`/#project/${project.id}`);
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  await media.locator('[data-path="Copy.html"]').dblclick();
+  answer();
+  const path = page.getByRole("navigation", { name: "Composition" });
+  await expect(path).toHaveText("Copy");
+  await page.reload();
+  await expect(path).toHaveText("Copy");
+});
+
 test("Ctrl+N adds an empty timeline and opens it, Rename keeps it open under its new name, and undo takes both back", async ({
   page,
   request,
