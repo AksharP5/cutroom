@@ -1472,6 +1472,7 @@ input.tl-track-gain {
 .tl-meters {
   position: relative;
   flex: 0 0 var(--size-meter);
+  will-change: transform;
   border-left: var(--stroke-hair) solid var(--line-subtle);
 }
 .tl-meter-channel {
