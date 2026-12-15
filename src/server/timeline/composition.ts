@@ -1480,7 +1480,7 @@ function projectMarkup(
         const decoded = readClipSource(authoredSource);
         if (authoredSource.mediaStart !== null) {
           let map = decode(decoded.stored, decoded.curve, read.begin, fps);
-          // Recover the original intercept of consistent windows from the discontinued #332 format.
+          // Recover the original intercept of consistent windows from the legacy `audioWindow` ramp format.
           if (
             typeof decoded.curve === "object" &&
             authoredSource.automation?.includes('"audioWindow"')
