@@ -12,7 +12,10 @@ import {
 } from "@hyperframes/parsers/media-duration";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
-import { compositionClipLocations } from "../timeline/composition";
+import {
+  compositionClipLocations,
+  compositionDocument,
+} from "../timeline/composition";
 import type { CompositionScope } from "../timeline/composition";
 import { TimelineError } from "../../shared/timeline/apply";
 import { canonicalText } from "../../shared/timeline/schema";
@@ -5638,7 +5641,7 @@ export function withPreviewClipIdentities(
     identify: (node: DefaultTreeAdapterTypes.Element) => string | undefined,
   ) => {
     const edits: { at: number; end: number; text: string }[] = [];
-    visit(parse(html, { sourceCodeLocationInfo: true }).childNodes, (node) => {
+    visit(compositionDocument(html, scope).childNodes, (node) => {
       const id = identify(node);
       const start = node.sourceCodeLocation?.startTag;
       if (!id || !start) return;

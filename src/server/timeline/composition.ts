@@ -321,9 +321,8 @@ function parseElements(html: string) {
     }
     return { elements, text };
   };
-  const { elements: roots } = visit(
-    parse(html, { sourceCodeLocationInfo: true }).childNodes,
-  );
+  const document = parse(html, { sourceCodeLocationInfo: true });
+  const { elements: roots } = visit(document.childNodes);
   const owned: OwnedBytes[] = [];
   for (let index = 0; index < nodes.length; index++) {
     const own = nodes[index]!.own;
@@ -339,7 +338,7 @@ function parseElements(html: string) {
     if (range.end > reach) reach = range.end;
     range.reach = reach;
   }
-  return { roots, nodes, owned };
+  return { roots, nodes, owned, document: new WeakRef(document) };
 }
 
 function collectDescendants(
@@ -559,6 +558,14 @@ const markups: Record<CompositionScope, Map<string, CompositionMarkup>> = {
   "sub-composition": new Map(),
 };
 const MARKUPS_KEPT = 8;
+
+/** Read-only: the preview often needs the same source offsets the track mix just read. */
+export function compositionDocument(html: string, scope: CompositionScope) {
+  return (
+    markups[scope].get(html)?.document.deref() ??
+    parse(html, { sourceCodeLocationInfo: true })
+  );
+}
 
 /** Read a composition's source tree once for media discovery and timeline projection. */
 export function compositionMarkup(
