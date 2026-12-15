@@ -119,6 +119,63 @@ async function fixture(
   return { project, read, edit };
 }
 
+test("later sound plays after switching live camera angles on the footage pipeline", async ({
+  page,
+  request,
+}) => {
+  const { project, edit } = await fixture(request, page, "", "", {
+    pipeline: true,
+  });
+  await copyFile(
+    join(project.path, "talk.mp4"),
+    join(project.path, "screen.mp4"),
+  );
+  const screen = (id: string, at: number, duration: number): CommandInput => ({
+    type: "insert",
+    track: 3,
+    at,
+    clip: { kind: "video", src: "screen.mp4", duration, id, muted: true },
+  });
+  await edit([
+    { type: "remove", clipIds: ["title"], ripple: false },
+    screen("first", 0, 76),
+    screen("second", 76, 224),
+    { type: "link", clipIds: ["v1", "a1", "first"] },
+    { type: "link", clipIds: ["v2", "a2", "second"] },
+    { type: "setSource", src: "talk.mp4", role: "camera" },
+    { type: "setSource", src: "screen.mp4", role: "screen" },
+    { type: "setScene", from: 0, to: 76, scene: "camera" },
+    { type: "setScene", from: 76, to: 300, scene: "screen" },
+    {
+      type: "insert",
+      track: 1,
+      at: 360,
+      clip: { kind: "audio", src: "talk.mp4", duration: 90, id: "later" },
+    },
+  ]);
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  const original = await live(page);
+  const revision = await token(page);
+  const picture = page.frameLocator("iframe[data-live]");
+  const played = (id: string) =>
+    picture
+      .locator(id)
+      .evaluate((audio: HTMLAudioElement) => audio.played.length);
+  await page.keyboard.press("Space");
+  await expect.poll(() => played("#a1")).toBeGreaterThan(0);
+  await page.keyboard.press("2");
+  await waitForPreview(page, { after: revision });
+  await expect
+    .poll(() => played("#later"), { timeout: 20_000 })
+    .toBeGreaterThan(0);
+  expect(await live(page)).toBe(original);
+});
+
 test("a synced scene updates in place while paused and hands off while playing without reloading the outgoing preview", async ({
   page,
   request,
