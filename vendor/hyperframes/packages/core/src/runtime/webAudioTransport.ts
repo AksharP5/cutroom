@@ -1,5 +1,5 @@
 // Modified by Cutroom to gate auditioned media versions after their effects, and to let its mixer
-// move faders live and meter what each track sends into a bus.
+// move faders live, meter what each track sends into a bus and route clips before playback.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import {
   attachElementFxChain,
@@ -553,7 +553,7 @@ export class WebAudioTransport {
     if (generation !== this._playGeneration) return null;
 
     try {
-      await this.wake();
+      if (this._ctx.state !== "running" || this._suspendPending) await this.wake();
       if (generation !== this._playGeneration) return null;
 
       const sourceNode = this.acquireMediaElementSource(el);

@@ -123,6 +123,28 @@ async function fixture(
   return { project, read, edit };
 }
 
+test("a running mixer takes the first clip before native playback starts", async ({
+  page,
+  request,
+}) => {
+  await fixture(request, page);
+  const voice = page.frameLocator("iframe[data-live]").locator("#a1");
+  await voice.evaluate((audio) => {
+    const create = AudioContext.prototype.createMediaElementSource;
+    AudioContext.prototype.createMediaElementSource = function (element) {
+      const source = create.call(this, element);
+      if (element === audio) {
+        audio.dataset.captured = element.paused ? "before-play" : "after-play";
+        AudioContext.prototype.createMediaElementSource = create;
+      }
+      return source;
+    };
+  });
+  await page.keyboard.press("Space");
+  await expect(voice).toHaveJSProperty("paused", false);
+  await expect(voice).toHaveAttribute("data-captured", "before-play");
+});
+
 test("later sound plays after switching live camera angles on the footage pipeline", async ({
   page,
   request,
