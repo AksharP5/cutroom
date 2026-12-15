@@ -1254,12 +1254,20 @@ function settle(
   reportEditorError("timeline", null);
 }
 
+type OnTimelineRead = (history: z.infer<typeof HistorySchema>) => void;
+
 async function read(
   projectId: string,
   signal?: AbortSignal,
   notify = true,
   composition = useTimeline.getState().composition,
-  select?: (view: TimelineView | null) => void,
+  {
+    select,
+    onRead,
+  }: {
+    select?: (view: TimelineView | null) => void;
+    onRead?: OnTimelineRead;
+  } = {},
 ) {
   const historyRead = readHistory(projectId, signal);
   const [view, history] = await Promise.all([
@@ -1320,6 +1328,7 @@ async function read(
     JSON.stringify(confirmed.view) === JSON.stringify(view);
   confirmed = { projectId, view: unchangedView ? confirmed!.view : view };
   settle(projectId, confirmed.view, history);
+  onRead?.(history);
   // Keep notices in edit order without holding the saved picture for the author's name.
   if (notice) await notice;
   return view;
@@ -1367,13 +1376,9 @@ export function showComposition(
       return;
     }
     try {
-      await read(
-        projectId,
-        undefined,
-        false,
-        composition,
-        known ? undefined : show,
-      );
+      await read(projectId, undefined, false, composition, {
+        select: known ? undefined : show,
+      });
     } catch (error) {
       if (!current()) return;
       if (!(error instanceof ApiError && error.status === 422)) throw error;
@@ -1389,11 +1394,12 @@ async function refreshOpenTimeline(
   projectId: string,
   signal?: AbortSignal,
   notify = true,
+  onRead?: OnTimelineRead,
 ) {
   if (signal?.aborted || useTimeline.getState().projectId !== projectId) return;
   const { composition, parents } = useTimeline.getState();
   try {
-    await read(projectId, signal, notify, composition);
+    await read(projectId, signal, notify, composition, { onRead });
   } catch (error) {
     if (signal?.aborted || !isOpen(projectId, composition)) return;
     if (
@@ -1417,6 +1423,7 @@ let dueRead: (() => Promise<void>) | null = null;
 
 let refresh: {
   signal: AbortSignal;
+  onRead?: OnTimelineRead;
   prioritize: () => void;
   endQuiet: () => void;
   done: Promise<void>;
@@ -1431,12 +1438,16 @@ export function refreshTimeline(
   projectId: string,
   signal: AbortSignal,
   changed?: string,
-  { saveLanded = false } = {},
+  {
+    saveLanded = false,
+    onRead,
+  }: { saveLanded?: boolean; onRead?: OnTimelineRead } = {},
 ) {
   const affectsTimeline =
     changed === useTimeline.getState().composition ||
     changed === ROOT_COMPOSITION;
   if (refresh?.signal === signal) {
+    if (onRead) refresh.onRead = onRead;
     if (affectsTimeline) refresh.prioritize();
     if (saveLanded) refresh.endQuiet();
     return refresh.done;
@@ -1448,6 +1459,7 @@ export function refreshTimeline(
   else setTimeout(quiet.resolve, REFRESH_QUIET_MS);
   const next = {
     signal,
+    onRead,
     prioritize: priority.resolve,
     endQuiet: quiet.resolve,
     done: quiet.promise.then(async () => {
@@ -1461,7 +1473,7 @@ export function refreshTimeline(
       const read = () =>
         (reading ??= (async () => {
           if (refresh === next) refresh = null;
-          await refreshOpenTimeline(projectId, signal);
+          await refreshOpenTimeline(projectId, signal, true, next.onRead);
         })());
       const earlier = dueRead;
       dueRead = async () => {

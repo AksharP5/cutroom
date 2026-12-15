@@ -415,31 +415,24 @@ export function EditPage({
         if (saved !== false) {
           if (sourceRevision <= before) refreshPreview(edit.composition, null);
           required = revision;
-          // The watcher can publish the edit before its reply. Move with the
-          // matching timeline, never with a later Undo or another writer's edit.
-          const land = ({
-            history,
-          }: ReturnType<typeof useTimeline.getState>) => {
-            const last = history.entries.at(-1);
-            if (
-              last &&
-              !last.undone &&
-              last.id === cut?.entry &&
-              target !== null
-            )
-              follow?.(target);
-          };
-          const stop =
-            follow && cut && target !== frame
-              ? useTimeline.subscribe(land)
-              : undefined;
           try {
-            if (stop) land(useTimeline.getState());
             await refreshTimeline(projectId, closing.signal, edit.composition, {
               saveLanded: true,
+              onRead(history) {
+                // The watcher can show this cut before its reply, then miss a newer
+                // edit until the next read. Only follow the reply's own refresh.
+                const last = history.entries.at(-1);
+                if (
+                  latest === edit &&
+                  last &&
+                  !last.undone &&
+                  last.id === cut?.entry &&
+                  target !== null
+                )
+                  follow?.(target);
+              },
             });
           } finally {
-            stop?.();
             follow?.();
           }
           if (closing.signal.aborted || latest !== edit) return;
