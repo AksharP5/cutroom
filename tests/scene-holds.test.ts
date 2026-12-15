@@ -579,6 +579,24 @@ test("held layout changes export from the sources, one placement per interval, a
   ).toMatchObject({ reason: "the motion on cam needs the browser" });
 });
 
+test("the footage pipeline draws the saved crop when a Side inset was edited in source", () => {
+  const { html, timeline } = setup();
+  const edited = html.replace("0px 640px)", "0px 650px)");
+  const saved = parseComposition(edited, settingsOf(timeline), {
+    mediaLengths,
+  });
+  const plan = planPreviewPipeline(edited, timeline.fps);
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(cam(saved.timeline)).toMatchObject({
+    scene: "side",
+    crop: { left: 650 },
+  });
+  const shown = visibleAt(saved.timeline, plan, 30);
+  expect(shown?.find(({ clip }) => clip.id === "cam")?.clip.crop).toEqual(
+    cam(saved.timeline).crop,
+  );
+});
+
 test("the footage pipeline draws a held layout, each interval placed as its scene places a whole clip", () => {
   const { html, timeline } = setup();
   const held = save(html, timeline, [

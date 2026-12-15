@@ -76,7 +76,13 @@ export function scenePlacements(timeline: Timeline, plan: Plan) {
       try {
         pieces = runs(clip).map(({ frame: from, placement }) => ({
           from,
-          clip: { ...clip, ...placement },
+          clip: {
+            ...clip,
+            ...placement,
+            crop: clip.sceneSteps
+              ? placement.crop
+              : (clip.crop ?? placement.crop),
+          },
         }));
       } catch {
         pieces = null;
