@@ -212,10 +212,11 @@ export function inspectorSubject(timeline: Timeline, selection: Selection) {
       ))
   )
     return null;
+  const anchor = members.find((clip) => clip.id === selection.anchor);
   const clip =
-    members.find((clip) => clip.kind === "video") ??
-    members.find((clip) => clip.id === selection.anchor) ??
-    first;
+    anchor?.kind === "video"
+      ? anchor
+      : (members.find((clip) => clip.kind === "video") ?? anchor ?? first);
   const partners = members.filter((clip) => clip.kind === "audio");
   const audio = partners.length
     ? partners
