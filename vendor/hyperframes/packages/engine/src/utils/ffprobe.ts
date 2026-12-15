@@ -1,6 +1,7 @@
 // fallow-ignore-file code-duplication complexity
 // Modified by Cutroom to time reads from the file's earliest audio or video timestamp, clamped at
-// zero, so they agree across FFmpeg versions that disagree on a Matroska file's start.
+// zero, so they agree across FFmpeg versions that disagree on a Matroska file's start,
+// and to report the selected audio stream's sample depth.
 import { spawn } from "child_process";
 import { createReadStream, mkdtempSync, readFileSync, rmSync, statSync } from "fs";
 import { chunkCrc32 } from "./crc32.js";
@@ -248,6 +249,7 @@ export interface AudioMetadata {
   sampleRate: number;
   channels: number;
   audioCodec: string;
+  bitsPerSample?: number;
   bitrate?: number;
   /** Seconds after the file's media time 0 at which its last audio or video stream starts. */
   latestStreamLeadSeconds?: number;
@@ -281,6 +283,8 @@ interface FFProbeStream {
   r_frame_rate?: string;
   avg_frame_rate?: string;
   sample_rate?: string;
+  bits_per_raw_sample?: string;
+  bits_per_sample?: number;
   channels?: number;
   color_range?: string;
   color_transfer?: string;
@@ -1372,6 +1376,7 @@ async function probeAudioMetadata(filePath: string, signal?: AbortSignal): Promi
     sampleRate,
     channels: audioStream.channels || 2,
     audioCodec,
+    bitsPerSample: Number(audioStream.bits_per_raw_sample) || audioStream.bits_per_sample,
     bitrate: output.format.bit_rate ? parseInt(output.format.bit_rate) : undefined,
     latestStreamLeadSeconds: latestStreamLeadSeconds(output),
     audioStreamLeadSeconds: streamLeadSeconds(output, audioStream),
