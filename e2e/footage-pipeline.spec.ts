@@ -355,6 +355,59 @@ async function cutsProject(
   return created;
 }
 
+test("replacing open footage updates the paused picture and subsequent seeks", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    () =>
+      `<video id="screen" src="screen.mp4" muted data-start="0" data-duration="3" data-track-index="0" style="${fill}"></video>`,
+  );
+  const screen = join(created.path, "screen.mp4");
+  const replacement = join(created.path, "replacement.mp4");
+  for (const [path, colour] of [
+    [screen, "blue"],
+    [replacement, "lime"],
+  ] as const)
+    await promisify(execFile)("ffmpeg", [
+      ...["-v", "error", "-f", "lavfi", "-i"],
+      `color=c=${colour}:size=${WIDTH}x${HEIGHT}:rate=30:duration=3`,
+      ...["-c:v", "libx264", "-movflags", "+faststart"],
+      path,
+    ]);
+  const picture = page.locator(".edit-picture");
+  const greenMinusBlue = async () =>
+    page.evaluate(
+      async (png) => {
+        const image = await createImageBitmap(
+          await (await fetch(`data:image/png;base64,${png}`)).blob(),
+        );
+        const context = new OffscreenCanvas(1, 1).getContext("2d")!;
+        context.drawImage(image, 0, 0, 1, 1);
+        image.close();
+        const [, green, blue] = context.getImageData(0, 0, 1, 1).data;
+        return green! - blue!;
+      },
+      (await picture.screenshot()).toString("base64"),
+    );
+
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect.poll(greenMinusBlue).toBeLessThan(-180);
+  await rename(replacement, screen);
+  await expect.poll(greenMinusBlue).toBeGreaterThan(180);
+  await typeFrame(page, 60, 30);
+  await expect(
+    page.locator('.edit-pipeline[data-standin="false"]'),
+  ).toHaveAttribute("data-frame", "60");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  expect(await greenMinusBlue()).toBeGreaterThan(180);
+});
+
 test("a click on GPU footage selects the clip the viewer draws", async ({
   page,
   request,

@@ -744,6 +744,18 @@ export function attachPipeline(
   }
 
   let footageGeneration = 0;
+  const retireFootage = (src: string) => {
+    footageGeneration++;
+    if (
+      audition?.clip.versions?.some(
+        (version) => localMediaPath("index.html", version.src) === src,
+      )
+    ) {
+      interruptTake?.();
+      disposeAudition();
+    }
+    discardFootage(src);
+  };
   const matteRevisions = new Map<string, string | null>();
   const refreshMatteFootage = (revisions: MatteStatus["revisions"]) => {
     let changed = false;
@@ -752,17 +764,8 @@ export function attachPipeline(
       matteRevisions.set(src, revision);
       if (!lifetimes.has(src)) continue;
       // Retire both reads as soon as status sees the replacement, even before its matte exists.
-      footageGeneration++;
+      retireFootage(src);
       changed = true;
-      if (
-        audition?.clip.versions?.some(
-          (version) => localMediaPath("index.html", version.src) === src,
-        )
-      ) {
-        interruptTake?.();
-        disposeAudition();
-      }
-      discardFootage(src);
     }
     return changed;
   };
@@ -1505,6 +1508,22 @@ export function attachPipeline(
       if (state.open !== previous.open) void draw();
     }),
     useWorkspace.subscribe((state, previous) => {
+      if (state.fileChanges !== previous.fileChanges) {
+        let replaced = false;
+        for (const path of lifetimes.keys()) {
+          const version = state.fileChanges[path];
+          const before = previous.fileChanges[path];
+          if (version === undefined || version === before) continue;
+          const firstListing =
+            before === undefined &&
+            state.mediaRevision === previous.mediaRevision;
+          if (firstListing) continue;
+          retireFootage(path);
+          sourceColours.delete(path);
+          replaced = true;
+        }
+        if (replaced) return void refresh();
+      }
       if (state.inspector !== previous.inspector && scopesShown()) void draw();
     }),
     useTransport.subscribe((state, previous) => {
