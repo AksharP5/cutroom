@@ -233,7 +233,7 @@ test("a ramp cut in two reads the same source on both sides of the cut", () => {
   expect(sourcePosition(whole, 0)).toBeCloseTo(96_000, 6);
 });
 
-test("changing the project frame rate keeps every sample's source (#377)", () => {
+test("changing the project frame rate keeps every sample's source", () => {
   const html = page(
     "60",
     `<audio id="talk" src="talk.wav" data-start="0.95" data-duration="3" data-media-start="1.016667" data-track-index="1"></audio>`,

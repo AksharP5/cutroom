@@ -149,10 +149,10 @@ export const ProjectSummarySchema = z.object({
   /** Agent edits on the root timeline still waiting for review, counted by pass. */
   toReview: z.number().int().nonnegative(),
 });
-/** A project's display name: one line of text, shown on Home, in the header and in export names. */
 /** Control characters and bidirectional overrides would hide or reorder what a name shows. */
 const showsAsWritten = (name: string) =>
   !/[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]/u.test(name);
+/** A project's display name: one line of text, shown on Home, in the header and in export names. */
 export const ProjectNameSchema = z
   .string()
   .trim()

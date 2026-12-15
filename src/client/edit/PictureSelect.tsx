@@ -101,7 +101,6 @@ function placeOutline(element: HTMLElement, box: PictureBox, scale: Offset) {
     marks[at]!.style.transform = `translate(${x - 2}px, ${y - 2}px)`;
 }
 
-/** One Position change in flight: where the clip was and where the gesture has put it. */
 /** The clip-local frame under the playhead, held inside the clip: where a keyframed edit lands. */
 const playheadIn = (clip: Clip) =>
   Math.max(
@@ -109,6 +108,7 @@ const playheadIn = (clip: Clip) =>
     Math.min(clip.duration - 1, useTransport.getState().frame - clip.start),
   );
 
+/** One Position change in flight: where the clip was and where the gesture has put it. */
 interface Move {
   timeline: Timeline;
   clip: Clip;
