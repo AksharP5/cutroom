@@ -1483,7 +1483,7 @@ test("pointer-events stays authored in editor, thumbnail, timeline_view and MP4"
         "-frames:v",
         "1",
         "-vf",
-        "scale=1:1",
+        "format=rgb24,scale=1:1",
         "-pix_fmt",
         "rgb24",
         "-f",
