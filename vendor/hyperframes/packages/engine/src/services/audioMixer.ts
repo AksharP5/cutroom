@@ -1,6 +1,6 @@
 // Modified by Cutroom to read embedded audio from mix-owned scratch files, place tracks on the
 // sample grid, read local audio to the sample, let the host stretch ramped sound, and mix a range
-// window with its buses side by side, and keep a mix as float PCM without encoding it.
+// window with its buses side by side, prepare 24-bit PCM, and keep a mix as float PCM without encoding it.
 // fallow-ignore-file complexity code-duplication
 import { isSelfOrAncestorHidden, memberGroupKey, isMemberGroupHidden } from "./mediaHidden.js";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "fs";
@@ -76,7 +76,7 @@ import {
   type RateSpec,
 } from "@hyperframes/core";
 import { readMasterFxChain, resolveAudioGroups } from "@hyperframes/core/audio-groups";
-import { applyAudioFxChain, AudioFxRenderError } from "./audioFxRender.js";
+import { applyAudioFxChain, AudioFxRenderError, MAX_WHOLE_FILE_BYTES } from "./audioFxRender.js";
 import type { AudioRampRun, AudioVolumeKeyframe } from "./audioMixer.types.js";
 
 export type { AudioElement, MixResult } from "./audioMixer.types.js";
@@ -85,6 +85,8 @@ export type { AudioElement, MixResult } from "./audioMixer.types.js";
  * The video mux, the distributed plan and the PNG-sequence sidecar all read this one name. */
 export const MIXED_AUDIO_FILENAME = "audio.m4a";
 const AUDIO_SAMPLE_RATE = 48_000;
+/** The longest prepared 24-bit stereo clip that effect automation and envelope baking read whole. */
+const MAX_PCM24_SECONDS = (MAX_WHOLE_FILE_BYTES - 4096) / (AUDIO_SAMPLE_RATE * 2 * 3);
 
 function clampVolume(volume: number): number {
   return clampAudioGain(volume);
@@ -778,6 +780,8 @@ async function extractAudioSegment(
         if (options?.loop) throw error;
         return null;
       });
+  const codec =
+    metadata?.bitsPerSample === 24 && duration <= MAX_PCM24_SECONDS ? "pcm_s24le" : "pcm_s16le";
   const loopDuration = (metadata?.durationSeconds ?? 0) - mediaStart;
   if (options?.loop && loopDuration > 0 && sourceDuration > loopDuration) {
     const cycleDir = mkdtempSync(join(outputDir, ".audio-loop-"));
@@ -813,7 +817,7 @@ async function extractAudioSegment(
           cyclePath,
           "-vn",
           "-acodec",
-          "pcm_s16le",
+          codec,
           "-ar",
           "48000",
           ...outputArgs,
@@ -879,7 +883,7 @@ async function extractAudioSegment(
     "-i",
     readFrom,
   ];
-  args.push("-vn", "-acodec", "pcm_s16le", "-ar", "48000", ...outputArgs);
+  args.push("-vn", "-acodec", codec, "-ar", "48000", ...outputArgs);
   if (exactRead || normalizedPlaybackRate !== 1 || options?.padToDuration)
     args.push("-t", formatFfmpegSeconds(duration));
   args.push("-y", outputPath);
@@ -1812,7 +1816,7 @@ export async function processCompositionAudio(
             bakedEnvelope = fxResult.envelopeBaked;
           }
 
-          // Bake the envelope into the PCM samples; a non-16-bit WAV falls back to the ffmpeg expression.
+          // An unreadable WAV falls back to the ffmpeg expression.
           if (envelope && !bakedEnvelope) {
             bakedEnvelope = applyVolumeEnvelopeToWav(
               audioSrcPath,
