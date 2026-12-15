@@ -299,6 +299,19 @@
 .export-hint-indent {
   padding-left: calc(96px + var(--space-3));
 }
+.export-crops summary {
+  width: fit-content;
+  cursor: pointer;
+  padding-block: var(--space-1);
+}
+.export-crops summary:hover {
+  color: var(--text-primary);
+}
+.export-crops > div {
+  max-height: 12lh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
 .export-path {
   margin-bottom: var(--space-3);
   overflow-wrap: anywhere;

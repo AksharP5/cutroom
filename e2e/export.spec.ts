@@ -1268,6 +1268,103 @@ test("MP4 export names the frames where a Blur adjustment needs the whole pictur
   await expect(dialog).toContainText("Finished", { timeout: 45_000 });
 });
 
+test("Export groups repeated crop notices and keeps details open during progress", async ({
+  page,
+  request,
+}) => {
+  const { project } = await exportable(page, request);
+  const captureNotes = Array.from({ length: 81 }, (_, i) => ({
+    start: i * 30,
+    end: i * 30 + 24,
+    reason: `camera-${i} crops part of a pixel`,
+  }));
+  const job = {
+    jobId: "crop-job",
+    projectId: project.id,
+    name: project.name,
+    outputPath: "/videos/Export proof.mp4",
+    fps: { num: 30, den: 1 },
+    quality: "standard",
+    format: "mp4",
+    status: "rendering",
+    progress: 15,
+    stage: "Capturing overlays",
+    estimate: null,
+    error: null,
+    size: null,
+    range: { start: 0, end: 2430 },
+    startedAt: Date.now(),
+    finishedAt: null,
+    sizeBytes: null,
+    captureNotes,
+  };
+  await page.route("**/api/export-jobs", (route) =>
+    route.fulfill({ json: { jobs: [job] } }),
+  );
+  const update = Promise.withResolvers<void>();
+  await page.route(`**/projects/${project.id}/events?**`, async (route) => {
+    await update.promise;
+    const next = {
+      ...job,
+      progress: 42,
+      captureNotes: [
+        ...captureNotes,
+        { start: 2424, end: 2430, reason: "No clip covers the frame" },
+      ],
+      notes: ["Audio lowered 1.0 dB to prevent clipping."],
+    };
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `event: export\ndata: ${JSON.stringify(next)}\n\n`,
+    });
+  });
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: /^Exporting / }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await expect(dialog.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "15",
+  );
+  const summary = dialog.getByText(
+    "Crop edges fall between pixels in 81 ranges",
+  );
+  const first = dialog.getByText(/camera-0 crops/);
+  await expect(first).toBeHidden();
+  await dialog.getByRole("button", { name: "Stop", exact: true }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(summary).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(first).toBeVisible();
+  await expect(dialog.getByText(/crops part of a pixel/)).toHaveCount(81);
+  await page.keyboard.press("Tab");
+  const list = dialog.locator("details > div");
+  await expect(list).toBeFocused();
+  await page.keyboard.press("End");
+  const last = dialog.getByText(
+    "Whole-frame capture at 00:01:20:00 to 00:01:20:23. camera-80 crops part of a pixel.",
+  );
+  await expect(last).toBeInViewport();
+  update.resolve();
+  await expect(dialog.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "42",
+  );
+  await expect(list).toBeFocused();
+  await expect(last).toBeInViewport();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Space");
+  await expect(first).toBeHidden();
+  await expect(dialog.getByText(/No clip covers the frame/)).toBeVisible();
+  await expect(dialog.getByText(/Audio lowered/)).toBeVisible();
+  await page.route("**/api/render/crop-job/cancel", (route) =>
+    route.fulfill({ status: 409, json: { error: "Could not stop export." } }),
+  );
+  await dialog.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Could not stop export.");
+  await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(dialog).toBeHidden();
+});
+
 test("A stale status error from an earlier export does not interrupt a retry", async ({
   page,
   request,

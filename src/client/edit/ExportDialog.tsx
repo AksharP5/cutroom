@@ -62,6 +62,7 @@ import {
   previewDrafts,
 } from "./ExportVariables";
 import { RendersList, formatBytes } from "./RendersList";
+import { CaptureNotes } from "./CaptureNotes";
 import "./export.css";
 
 type LoudnessChoice = "off" | `${ExportLoudness}`;
@@ -1315,17 +1316,13 @@ function ExportDialog({
                         : "Export cancelled. Partial output removed."}
                     </div>
                   )}
-                {job.captureNotes?.map(({ start, end, reason }) => (
-                  <p key={start} className="export-hint">
-                    Whole-frame capture at{" "}
-                    {end <= start
-                      ? "the entire timeline"
-                      : end === start + 1
-                        ? formatTimecode(start, job.fps)
-                        : `${formatTimecode(start, job.fps)} to ${formatTimecode(end - 1, job.fps)}`}
-                    . {reason}.
-                  </p>
-                ))}
+                {job.captureNotes && (
+                  <CaptureNotes
+                    key={job.jobId}
+                    notes={job.captureNotes}
+                    fps={job.fps}
+                  />
+                )}
                 {job.notice && <p className="export-hint">{job.notice}</p>}
                 {controlError && (
                   <p className="export-error" role="alert">
