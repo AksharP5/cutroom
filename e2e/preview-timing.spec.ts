@@ -39,7 +39,11 @@ async function fixture(
   page: Page,
   scripts = "",
   css = "",
-  { indented = false, pipeline = false } = {},
+  {
+    indented = false,
+    pipeline = false,
+    audio = "sine=frequency=440:duration=10",
+  } = {},
 ) {
   const project = ProjectSchema.parse(
     await (
@@ -58,7 +62,7 @@ async function fixture(
     "-f",
     "lavfi",
     "-i",
-    "sine=frequency=440:duration=10",
+    audio,
     "-c:v",
     "libx264",
     "-preset",
@@ -988,16 +992,24 @@ test("an undo that starts an animation on another clip reloads and matches a fre
   await matchesFresh(page, project.id, [40, 60], "undo");
 });
 
-async function scriptCut(request: APIRequestContext, page: Page, markup = "") {
-  const { project } = await fixture(request, page, markup, "", {
+async function scriptCut(
+  request: APIRequestContext,
+  page: Page,
+  markup = "",
+  quietEdge = false,
+) {
+  const { project, edit } = await fixture(request, page, markup, "", {
     pipeline: true,
+    audio: quietEdge
+      ? "aevalsrc=if(between(t\\,0.412\\,0.456)\\,0\\,0.2*sin(880*PI*t)):s=48000:d=10"
+      : undefined,
   });
   const url = `/api/cutroom/projects/${project.id}/transcripts`;
   const imported = await request.post(`${url}/import`, {
     data: {
       mediaPath: "talk.mp4",
       words: [
-        { id: "one", text: "First", start: 0, end: 0.5 },
+        { id: "one", text: "First", start: 0, end: quietEdge ? 0.25 : 0.5 },
         { id: "two", text: "Second", start: 0.5, end: 1 },
       ],
     },
@@ -1014,8 +1026,95 @@ async function scriptCut(request: APIRequestContext, page: Page, markup = "") {
   );
   const picture = page.locator("iframe[data-live]").contentFrame();
   const cut = panel.getByRole("button", { name: "Cut", exact: true });
-  return { picture, cut, play, url };
+  return { picture, cut, play, url, panel, project, edit };
 }
+
+for (const next of ["play", "select", "external"])
+  test(
+    next === "select"
+      ? "a later word selection wins while a Script cut is saving"
+      : next === "external"
+        ? "a late Script cut reply leaves a newer external edit alone"
+        : "queued Play starts at the saved quiet edge without reloading",
+    async ({ page, request }) => {
+      const { project, edit, panel, picture, cut, play, url } = await scriptCut(
+        request,
+        page,
+        "",
+        true,
+      );
+      const base = `/api/cutroom/projects/${project.id}`;
+      await expect
+        .poll(async () =>
+          (
+            await request.get(
+              `${base}/media/peaks?path=talk.mp4&level=0&start=0&end=2`,
+            )
+          ).status(),
+        )
+        .toBe(200);
+      const word = (name: string) =>
+        panel.getByRole("button", { name, exact: true });
+      await word("Second").click();
+      const clock = page.locator(".edit-now");
+      await expect(clock).toHaveText("00:00:00:15");
+      const original = await live(page);
+      const before = await token(page);
+      const frame = picture.locator("html");
+      await frame.evaluate((root) => {
+        let seek = 0;
+        window.addEventListener("message", ({ data }) => {
+          if (data?.source !== "cutroom-viewer") return;
+          if (data.action === "seek") seek = data.time;
+          if (data.action === "play")
+            root.dataset.playFrom = String(Math.round((seek * 30000) / 1001));
+        });
+      });
+      const hold = Promise.withResolvers<void>();
+      const written = Promise.withResolvers<void>();
+      await page.route(`**${url}/*/cuts`, async (route) => {
+        if (next === "external") {
+          const response = await route.fetch();
+          written.resolve();
+          await hold.promise;
+          return route.fulfill({ response });
+        }
+        await hold.promise;
+        await route.continue();
+      });
+      await cut.click();
+      if (next === "external") {
+        await written.promise;
+        const read = page.waitForResponse(
+          async (response) =>
+            response.url().endsWith("/history") &&
+            (await response.text()).includes("Move the title"),
+        );
+        await edit(
+          [{ type: "move", clipIds: ["title"], by: 3, mode: "overwrite" }],
+          "Move the title",
+        );
+        await read;
+      } else {
+        await play.click();
+        if (next === "select") await word("First").click();
+      }
+      hold.resolve();
+      await expect(word("Second")).toHaveClass(/word-cut/);
+      if (next === "external") {
+        await waitForPreview(page, { after: before });
+        await expect(clock).toHaveText("00:00:00:15");
+      } else if (next === "select") {
+        await waitForPreview(page, { after: before });
+        await expect(clock).toHaveText("00:00:00:00");
+        await expect(word("First")).toHaveAttribute("aria-pressed", "true");
+        await expect(play).toHaveAttribute("aria-pressed", "false");
+      } else {
+        await expect(frame).toHaveAttribute("data-play-from", "13");
+        expect(await live(page)).toBe(original);
+      }
+    },
+  );
 
 test("Play after an immediate Script Undo accepts the restored picture without a watcher hash", async ({
   page,
