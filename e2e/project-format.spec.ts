@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
@@ -10,6 +10,7 @@ import { expect, test } from "./fixtures";
 import { startMediaDrag } from "./media-drag";
 import { waitForPreview } from "./preview-ready";
 import { historyStep } from "./menus";
+import { seekFrame } from "./position-helpers";
 
 const run = promisify(execFile);
 const width = 640;
@@ -260,6 +261,74 @@ test("the first drop offers a format match, then the viewer and export show all 
     }
     expect(label).toBe(frame);
   }
+});
+
+test("Match after marking In keeps the mark through a format Undo", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "New project", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  await dialog.getByLabel("Project name").fill("First drop");
+  const created = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith("/projects"),
+  );
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  const project = ProjectSchema.parse(await (await created).json());
+  const source = info.outputPath("take.mp4");
+  await run("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=640x360:r=30:d=6",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-threads",
+    "1",
+    source,
+  ]);
+  await expect(page).toHaveURL(new RegExp(`#project/${project.id}`));
+  await page
+    .getByRole("region", { name: "Media", exact: true })
+    .locator('input[type="file"]')
+    .setInputFiles(source);
+  await startMediaDrag(page, page.getByRole("listitem", { name: "take.mp4" }));
+  const lane = (await page.locator(".tl-lane.video").first().boundingBox())!;
+  await page.mouse.move(lane.x + 2, lane.y + lane.height / 2, { steps: 8 });
+  await page.mouse.up();
+  const match = page.getByRole("button", { name: "Match", exact: true });
+  await expect(match).toBeVisible();
+  await seekFrame(page, 90);
+  const marking = page.waitForRequest("**/commands");
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    "**/commands",
+    async (route) => {
+      await release.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.keyboard.press("i");
+  await marking;
+  await match.click();
+  release.resolve();
+
+  const facts = page.locator(".inspector-facts");
+  await expect(facts).toContainText("640 × 360");
+  await expect(facts).toContainText("00:00:03:00");
+  await historyStep(page, "Undo");
+  await expect(facts).toContainText("1920 × 1080");
+  await expect(facts).toContainText("00:00:03:00");
+  expect(await readFile(join(project.path, "index.html"), "utf8")).toContain(
+    'src="assets/take.mp4"',
+  );
 });
 
 test("the first drop offers a supported rate near variable-rate footage's average", async ({

@@ -138,6 +138,42 @@ test("MCP creates exact rates and shares the format preview, write, and undo his
   }
 });
 
+test("Match refuses a missing first video even when the timeline revision still matches", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  try {
+    const project = await fixture.store.create({ name: "Offline video" });
+    const index = join(project.path, "index.html");
+    const html =
+      '<main data-composition-id="main" data-width="1920" data-height="1080"><video id="take" src="gone.mp4" data-start="0" data-duration="6"></video></main>';
+    await writeFile(index, html);
+    const path = `/projects/${project.id}`;
+    const view = TimelineViewSchema.parse(
+      await (await fixture.request(`${path}/timeline`)).json(),
+    );
+    const response = await fixture.request(`${path}/commands`, "POST", {
+      expectedRevision: view.revision,
+      commands: [
+        {
+          type: "setFormat",
+          matchSourceVersion: "previous version",
+          width: 640,
+          height: 360,
+          fps: view.timeline.fps,
+        },
+      ],
+    });
+    expect(response.status).toBe(422);
+    expect(await readFile(index, "utf8")).toBe(html);
+    expect((await fixture.store.history(project)).list()).toHaveLength(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("format preview and commit refuse a clip that would collapse, without touching disk", async () => {
   const fixture = await projectFixture();
   fixture.app.route(

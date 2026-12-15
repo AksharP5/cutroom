@@ -475,6 +475,8 @@ export function isNavigatingComposition(projectId: string) {
 }
 /** The engine's last answer for the open composition, which the shown view starts from. */
 let confirmed: { projectId: string; view: TimelineView } | null = null;
+/** Only this tab's uninterrupted In/Out saves may carry a first-drop offer forward. */
+let rangeEdits: { from: string; to: string } | undefined;
 /** Each composition's last answer in the open project, so returning to one shows it at once. */
 const answers = new Map<string, TimelineView>();
 /** Edits shown already and not yet answered, oldest first. */
@@ -869,6 +871,7 @@ export function openTimeline(
   clearRefusalMarks();
   clearHudRefusal(transport);
   confirmed = null;
+  rangeEdits = undefined;
   answers.clear();
   historyPictures.clear();
   stepsShown = [];
@@ -1026,6 +1029,16 @@ export function editCompositionSource<T>(
     return result;
   });
   return queueNoteChange(projectId, () => saved);
+}
+
+export function revisionAfterMarks(revision: string) {
+  const current = confirmed?.view.revision;
+  if (current === revision) return revision;
+  if (rangeEdits?.from === revision && rangeEdits.to === current)
+    return current;
+  throw new Error(
+    "The timeline changed. Check the project format before matching.",
+  );
 }
 
 /**
@@ -1531,8 +1544,18 @@ async function send(edit: Edit) {
           rememberHistoryPicture(historyId, result, base);
         }
       }
-      if (isOpen(edit.projectId, result.composition))
+      if (isOpen(edit.projectId, result.composition)) {
+        rangeEdits = edit.commands.every(({ type }) => type === "setRange")
+          ? {
+              from:
+                rangeEdits?.to === base.revision
+                  ? rangeEdits.from
+                  : base.revision,
+              to: result.revision,
+            }
+          : undefined;
         confirmed = { projectId: edit.projectId, view: result };
+      }
       return { ...result, historyId };
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
