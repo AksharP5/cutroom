@@ -637,6 +637,24 @@ test("a complete linked selection is one picture subject with its audio, while u
       anchor: "picture",
     })?.audio,
   ).toHaveLength(2);
+
+  const shot = {
+    ...timeline,
+    clips: [
+      ...timeline.clips,
+      { ...timeline.clips[0]!, id: "camera", track: 3 },
+    ],
+  };
+  const ids = new Set(["picture", "camera", "sound"]);
+  const picked = inspectorSubject(shot, { ids, anchor: "camera" });
+  expect(picked?.clip.id).toBe("camera");
+  expect(picked?.members.map((clip) => clip.id)).toEqual([
+    "picture",
+    "sound",
+    "camera",
+  ]);
+  for (const anchor of ["picture", "sound", null])
+    expect(inspectorSubject(shot, { ids, anchor })?.clip.id).toBe("picture");
 });
 
 test("gain fields round-trip linear gain through signed dB, including silence and fine steps", () => {
