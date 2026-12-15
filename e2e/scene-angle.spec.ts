@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import type { APIRequestContext, Page } from "@playwright/test";
 import sharp from "sharp";
 import { PipelineResponseSchema } from "../src/shared/pipeline";
 import { ProjectSchema } from "../src/shared/project";
@@ -15,6 +16,24 @@ const bits = Array.from(
   (_, bit) =>
     `drawbox=x=${32 + bit * 48}:y=18:w=48:h=42:c=white:t=fill:enable='eq(mod(floor(n/${2 ** bit})\\,2)\\,1)'`,
 );
+/** Milliseconds from an edit's save to the viewer's first read of its document. */
+const documentReadAfterSave = (page: Page) =>
+  Promise.all([
+    page
+      .waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response.url().endsWith("/commands"),
+      )
+      .then(() => Date.now()),
+    page
+      .waitForRequest(
+        (request) =>
+          request.frame() === page.mainFrame() &&
+          request.url().includes("/isolated-preview?"),
+      )
+      .then(() => Date.now()),
+  ]).then(([saved, read]) => read - saved);
 /** From 4 s on, the camera shows its source from frame 180 and the screen from frame 300. */
 const earliest = { cam: 180, screen: 300 };
 
@@ -337,10 +356,12 @@ for (const scenario of [
   });
 }
 
-test("Camera after Screen during Play keeps a picture while the camera plays its own sound", async ({
-  page,
-  request,
-}) => {
+/** Screen, then Camera, on a take whose camera plays its own sound, so only its document draws it. */
+async function cameraAfterScreen(
+  page: Page,
+  request: APIRequestContext,
+  playing: boolean,
+) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -401,6 +422,12 @@ test("Camera after Screen during Play keeps a picture while the camera plays its
     if (slow) await new Promise((resolve) => setTimeout(resolve, 1000));
     await route.fallback();
   });
+  // Stopped, its plan comes late as well, so only the hold itself can end the wait at once.
+  await page.route("**/pipeline?*", async (route) => {
+    if (slow && !playing)
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.fallback();
+  });
   await page.goto(`/#project/${project.id}`);
   const stage = page.locator(".edit-stage");
   const time = page.getByRole("button", { name: /^Current time/ });
@@ -423,13 +450,16 @@ test("Camera after Screen during Play keeps a picture while the camera plays its
       red! > blue! + 60 ? "cam" : blue! > red! + 60 ? "screen" : "none";
     return { angle, title: sample(480, 310)[1]! > 185 };
   };
-  await page.keyboard.press("Space");
+  if (playing) await page.keyboard.press("Space");
   await page.keyboard.press("2");
   await expect.poll(async () => (await read()).angle).toBe("screen");
   await expect(stage).toHaveAttribute("data-pipeline", "on");
   await expect(stage).toHaveAttribute("data-handoff", "showing");
   slow = true;
+  // Only the camera's document draws it, so nothing may wait for the canvas.
+  const documentRead = !playing && documentReadAfterSave(page);
   await page.keyboard.press("1");
+  if (documentRead) expect(await documentRead).toBeLessThan(500);
   const pictures = [];
   for (let shown = await read(); shown.angle !== "cam"; shown = await read())
     pictures.push(shown);
@@ -438,8 +468,18 @@ test("Camera after Screen during Play keeps a picture while the camera plays its
     pictures.filter(({ angle, title }) => angle !== "screen" || !title),
   ).toEqual([]);
   expect(pictures.length).toBeGreaterThan(5);
-  await page.keyboard.press("Space");
-});
+  if (playing) await page.keyboard.press("Space");
+}
+
+test("Camera after Screen during Play keeps a picture while the camera plays its own sound", ({
+  page,
+  request,
+}) => cameraAfterScreen(page, request, true));
+
+test("Camera after Screen while stopped reads the camera's document at once", ({
+  page,
+  request,
+}) => cameraAfterScreen(page, request, false));
 
 for (const [reads, title] of [
   ["drawn", "shows from the canvas before Screen's document loads"],
@@ -605,29 +645,9 @@ for (const [reads, title] of [
     const before = await stage.getAttribute("data-preview-ready");
     held = true;
     // The canvas cannot draw Screen, so nothing may wait for it before reading Screen's document.
-    const documentWait =
-      reads === "fails" &&
-      Promise.all([
-        page
-          .waitForResponse(
-            (response) =>
-              response.request().method() === "POST" &&
-              response.url().endsWith("/commands"),
-          )
-          .then(() => Date.now()),
-        page
-          .waitForRequest(
-            (request) =>
-              request.frame() === page.mainFrame() &&
-              request.url().includes("/isolated-preview?"),
-          )
-          .then(() => Date.now()),
-      ]);
+    const documentRead = reads === "fails" && documentReadAfterSave(page);
     await page.keyboard.press("2");
-    if (documentWait) {
-      const [savedAt, readAt] = await documentWait;
-      expect(readAt - savedAt).toBeLessThan(500);
-    }
+    if (documentRead) expect(await documentRead).toBeLessThan(500);
     const pictures = [];
     const deadline = Date.now() + (reads === "drawn" ? 5_000 : 1_500);
     let picture = await read();
