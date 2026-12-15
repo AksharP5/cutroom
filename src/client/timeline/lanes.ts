@@ -1,4 +1,3 @@
-import type { ProjectFormat } from "../../shared/projectFormat";
 import { trackMix } from "../../shared/timeline/tracks";
 import {
   drawnPoints,
@@ -80,6 +79,7 @@ import type { Row, RowLayout, TrackClips } from "./math";
 import { addFromLibrary } from "../edit/library";
 import { clipEnd, toFrames } from "../../shared/timeline/apply";
 import { MEDIA_DRAG_TYPE, mediaDrag } from "./mediaDrag";
+import type { MediaFormat } from "./mediaDrag";
 import { clipOffset, clipOffsets, slideClips, takeSlide } from "./motion";
 import type { Offset } from "./motion";
 import {
@@ -117,7 +117,7 @@ export interface LaneGestureOptions {
     label: string,
     commands: CommandInput[],
     basis?: Timeline,
-    match?: ProjectFormat,
+    match?: MediaFormat,
   ): boolean;
   /** A press began or ended. While one is under way, Esc cancels it and does nothing else. */
   onGesture(active: boolean): void;
@@ -2000,7 +2000,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   function settle(
     result: Preview | null,
     basis?: Timeline,
-    match?: ProjectFormat,
+    match?: MediaFormat,
   ) {
     const { lanes, bodies, onEdit } = latest.current;
     const offsets = clear();

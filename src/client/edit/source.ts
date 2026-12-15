@@ -7,6 +7,7 @@ import { createViewPreferences } from "../viewPreferences";
 import type { Timeline } from "../../shared/timeline/schema";
 import type { MediaInfo } from "../../shared/media";
 import { placedMedia } from "../timeline/gesture";
+import { mediaFormat } from "../timeline/mediaDrag";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { showToast } from "../workspace";
 import type { SourcePlacement } from "./placeMedia";
@@ -141,7 +142,10 @@ export function openSourceMarks(projectId: string, path: string) {
   );
 }
 
-export function setSourceVideoTiming(video: NonNullable<MediaInfo["video"]>) {
+export function setSourceVideoTiming(
+  video: NonNullable<MediaInfo["video"]>,
+  version: string | null,
+) {
   const { file } = useSource.getState();
   if (!file) return;
   const { frame, fps, state } = sourcePlayer.use.getState();
@@ -152,10 +156,17 @@ export function setSourceVideoTiming(video: NonNullable<MediaInfo["video"]>) {
   if (
     start !== file.start ||
     seconds !== file.seconds ||
-    video.codec !== file.codec
+    video.codec !== file.codec ||
+    version !== file.format?.matchSourceVersion
   )
     useSource.setState({
-      file: { ...file, start, seconds, codec: video.codec },
+      file: {
+        ...file,
+        start,
+        seconds,
+        codec: video.codec,
+        format: mediaFormat(video, version),
+      },
     });
   if (match && start !== 0) sourcePlayer.seek(frame - toFrames(start, fps));
 }

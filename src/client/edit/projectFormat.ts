@@ -10,8 +10,13 @@ import {
 } from "../../shared/timeline/schema";
 import type { TimelineView } from "../../shared/timeline/schema";
 import { api, json, tabOrigin } from "../api";
+import type { MediaFormat } from "../timeline/mediaDrag";
 import { showToast } from "../workspace";
-import { editCompositionSource, useTimeline } from "./timeline";
+import {
+  editCompositionSource,
+  revisionAfterMarks,
+  useTimeline,
+} from "./timeline";
 
 export function previewFormat(
   projectId: string,
@@ -32,7 +37,7 @@ export function previewFormat(
 export function changeFormat(
   projectId: string,
   { composition, revision }: TimelineView,
-  format: ProjectFormat,
+  format: ProjectFormat | MediaFormat,
 ) {
   return editCompositionSource(projectId, composition, () =>
     api(
@@ -41,7 +46,10 @@ export function changeFormat(
       {
         ...json("POST", {
           composition,
-          expectedRevision: revision,
+          expectedRevision:
+            "matchSourceVersion" in format
+              ? revisionAfterMarks(revision)
+              : revision,
           commands: [{ type: "setFormat", ...format }],
         }),
         headers: { [TAB_ORIGIN_HEADER]: tabOrigin },
@@ -53,7 +61,7 @@ export function changeFormat(
 export function offerMediaFormat(
   projectId: string,
   view: TimelineView,
-  format: ProjectFormat,
+  format: MediaFormat,
 ) {
   const { size, timeline } = view;
   if (

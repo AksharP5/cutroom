@@ -893,6 +893,7 @@ export const CopyClipsSchema = z.object({
 
 export const SetFormatSchema = ProjectFormatSchema.safeExtend({
   type: z.literal("setFormat"),
+  matchSourceVersion: z.string().min(1).optional(),
 });
 
 export const CommandSchema = z.discriminatedUnion("type", [

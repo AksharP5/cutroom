@@ -17,7 +17,7 @@ Media above and Left panel stay as you set them in this browser, and the editor 
 
 With nothing selected in the main timeline, choose **Inspector > Format > Edit**. Changing size changes the canvas. A new rate snaps each clip's original start and end to its nearest frame, with ties going to the later frame. It trims inward if the nearest edge would extend past the source. The source stays timed to the same point in the project, so linked picture and sound stay in sync. The dialog shows how many clip edges move and the largest timing shift. If a clip, transition or pair of keyframes cannot fit, the dialog shows the reason before writing anything.
 
-When you drop the first video onto an empty main timeline, **Match** offers its size and nearest supported rate if they differ from the project. The source's average rate must be within 0.5% of that rate. Undo restores the previous format and keeps the dropped clip.
+When you drop the first video onto an empty main timeline, **Match** offers its size and nearest supported rate if they differ from the project. The source's average rate must be within 0.5% of that rate. You can mark In and Out before clicking **Match**. Undo restores the previous format and keeps the clip and its timeline marks.
 
 ## Editor
 

@@ -1,4 +1,6 @@
 import type { LibraryItem } from "../../shared/library";
+import type { MediaInfo } from "../../shared/media";
+import { ProjectFormatSchema } from "../../shared/projectFormat";
 import type { ProjectFormat } from "../../shared/projectFormat";
 import type {
   InsertClip,
@@ -8,6 +10,21 @@ import type {
 /** Marks a drag as project media, so the timeline takes it and the Media panel's importer does not. */
 export const MEDIA_DRAG_TYPE = "application/x-cutroom-media";
 export { STILL_SECONDS } from "../../shared/media";
+
+export type MediaFormat = ProjectFormat & { matchSourceVersion: string };
+
+export function mediaFormat(
+  video: MediaInfo["video"],
+  version: string | null | undefined,
+): MediaFormat | undefined {
+  if (!video || !version) return;
+  const format = ProjectFormatSchema.safeParse({
+    width: video.width,
+    height: video.height,
+    fps: video.matchFps,
+  }).data;
+  return format && { ...format, matchSourceVersion: version };
+}
 
 export interface MediaDrag {
   kind: InsertClip["kind"] | InsertComposition["kind"];
@@ -20,7 +37,7 @@ export interface MediaDrag {
   /** The probed video codec, if already known when opening the Source viewer. */
   codec?: string;
   hasAudio: boolean;
-  format?: ProjectFormat;
+  format?: MediaFormat;
   /** A Library item, which the server copies into the project as it lands. */
   library?: LibraryItem;
 }

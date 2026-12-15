@@ -80,6 +80,7 @@ import { historyWho, parseInput } from "../projects/routes";
 import { isMissing, readSource } from "../projects/store";
 import {
   STILL_SECONDS,
+  fileFingerprint,
   isFreezeExport,
   stillMediaExtensions,
   localMediaPath,
@@ -489,6 +490,24 @@ export function createTimelineRoutes(
         "unsupported",
         "Change format in its own command. Read the new frame grid before making more edits.",
       );
+    if (format?.matchSourceVersion) {
+      const video = current.parsed.timeline.clips.find(
+        (clip) => clip.kind === "video",
+      );
+      const path =
+        video?.src &&
+        current.sizes.has(video.src) &&
+        localMediaPath(composition, video.src);
+      if (
+        !path ||
+        fileFingerprint(path, await stat(await projectPath(project, path))) !==
+          format.matchSourceVersion
+      )
+        throw new TimelineError(
+          "not_found",
+          "The video to match changed or is no longer available.",
+        );
+    }
     const plan =
       format &&
       planFormat(
