@@ -5,7 +5,7 @@
 // a looping clip for its whole window. Play, Pause, paused seeks and metadata events visit the clips
 // near the playhead, and a paused metadata event skips visibility it cannot change. Its live mixer
 // and media versions use the Web Audio graph. A scene swap draws the new scene at the shown time
-// before its scripts run.
+// before its scripts run. Canceled playback skips pending audio decode requests.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { setPreviewRasterScale } from "./previewRasterHints";
 import { createFarSceneSkip } from "./farScenes";
@@ -6621,7 +6621,7 @@ export function initSandboxRuntimeModular(): void {
             )
           : Promise.resolve(null);
       void capture.then((scheduled) => {
-        const replacedByNewerPass = gen !== webAudio.currentGeneration();
+        if (gen !== webAudio.currentGeneration()) return;
         if (scheduled && state.playbackRate === 1 && decodesFirst(rawEl, webAudio)) {
           void webAudio.decodeAudioElement(rawEl).then(async (buffer) => {
             if (!buffer || !clock.isPlaying() || gen !== webAudio.currentGeneration()) return;
@@ -6642,8 +6642,7 @@ export function initSandboxRuntimeModular(): void {
           return;
         }
         // A video's picture must keep playing from the element, so it has no decode fallback.
-        if (scheduled || !isAudioElement(rawEl) || !clock.isPlaying() || replacedByNewerPass)
-          return;
+        if (scheduled || !isAudioElement(rawEl) || !clock.isPlaying()) return;
         // Decoded buffers cannot follow a rate curve without shifting pitch; the media element can.
         if (typeof readElementRateSpec(rawEl) !== "number") return;
         const effectiveRate = state.playbackRate * readElementPlaybackRate(rawEl);
