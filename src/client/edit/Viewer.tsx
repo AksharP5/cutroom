@@ -91,6 +91,7 @@ function place(start: number, end: number, size: number, focus: number) {
 
 /** Includes live verification, navigation, preparation, and the first fully visible paint. */
 const READY_TIMEOUT = 15_000;
+const PIPELINE_DRAW_TIMEOUT = 1_000;
 /**
  * Warm one candidate over the last confirmed picture. Only a visible paint can
  * confirm its replacement; a failed or superseded candidate is retired.
@@ -458,6 +459,50 @@ export function Viewer({
       else settled.current = resolve;
     });
   /**
+   * A stopped pipeline draws a saved edit from footage it reads from the server, and reading the
+   * edit's document keeps a long timeline's server busy, so the picture goes first. Ends as soon as
+   * the pipeline cannot draw it: it needs that document first, it stops, playback or a seek starts,
+   * or a newer view replaces it.
+   */
+  const pipelineDrawsEdit = (signal: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      const attached = pipeline.current;
+      const revision = useTimeline.getState().view?.revision;
+      const { frame, state } = useTransport.getState();
+      if (
+        !attached ||
+        !revision ||
+        !usePipeline.getState().active ||
+        state.kind !== "stopped" ||
+        attached.still?.revision === revision ||
+        attached.awaitsDocument
+      )
+        return resolve();
+      const stops = [
+        attached.onChange(() => {
+          if (attached.still?.revision === revision || attached.awaitsDocument)
+            done();
+        }),
+        usePipeline.subscribe(({ active }) => {
+          if (!active) done();
+        }),
+        useTransport.subscribe((now) => {
+          if (now.state.kind !== "stopped" || now.frame !== frame) done();
+        }),
+        useTimeline.subscribe(({ view }) => {
+          if (view?.revision !== revision) done();
+        }),
+      ];
+      const timer = window.setTimeout(done, PIPELINE_DRAW_TIMEOUT);
+      signal.addEventListener("abort", done, { once: true });
+      function done() {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        for (const stop of stops) stop();
+        resolve();
+      }
+    });
+  /**
    * Documents from before the playhead's last move with an edit, and the frame each keeps.
    * Any other frame of a document that predates the edit can be the wrong picture.
    */
@@ -610,6 +655,7 @@ export function Viewer({
       async (change, isLatest) => {
         await afterEditBurst(projectId, shownComposition.current);
         await editSaved();
+        await pipelineDrawsEdit(closing.signal);
         if (
           timingEligible.current &&
           useTransport.getState().state.kind === "stopped"

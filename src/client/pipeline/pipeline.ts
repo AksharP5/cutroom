@@ -198,6 +198,10 @@ export function attachPipeline(
   );
   let plan: Plan | null = null;
   let still: PipelineStill | null = null;
+  const listeners = new Set<() => void>();
+  const changed = () => {
+    for (const listener of listeners) listener();
+  };
   /** The saved source the plan was read from, and the timeline revision it describes. */
   let planned: { source: string; timeline: string; view: TimelineView } | null =
     null;
@@ -214,6 +218,8 @@ export function attachPipeline(
     revealed: Set<string>;
     /** A plan arrived meanwhile and is read again once the edit's document is shown. */
     replan: boolean;
+    /** The edit's plan cannot draw it first: its file did not open, its picture failed, or it stays native. */
+    toDocument: boolean;
     /** The edit's plan, drawing its first picture; until it shows, the old plan is kept to return to. */
     taking?: { plan: Plan; commit: () => void };
   } | null = null;
@@ -786,6 +792,8 @@ export function attachPipeline(
           if (holding?.taking) {
             plan = holding.taking.plan;
             holding.taking = undefined;
+            holding.toDocument = true;
+            changed();
             wanted = true;
             continue;
           }
@@ -1115,6 +1123,7 @@ export function attachPipeline(
         state.kind === "stopped" && !standIn
           ? { revision: view.revision, frame }
           : null;
+      changed();
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
@@ -1313,6 +1322,7 @@ export function attachPipeline(
     const giveBack = (reason: string) => {
       if (holding) {
         holding.reason = reason;
+        changed();
         return;
       }
       plan = null;
@@ -1347,6 +1357,8 @@ export function attachPipeline(
         [...holding.revealed].some((id) => !Object.hasOwn(next.drawable, id)))
     ) {
       holding.replan = true;
+      holding.toDocument = true;
+      changed();
       return;
     }
     sourceColours.clear();
@@ -1371,7 +1383,12 @@ export function attachPipeline(
         () => true,
         () => false,
       );
-      if (!isCurrent() || !holding || !opened) return;
+      if (!isCurrent() || !holding) return;
+      if (!opened) {
+        holding.toDocument = true;
+        changed();
+        return;
+      }
     }
     const commit = () => {
       holding = null;
@@ -1402,7 +1419,8 @@ export function attachPipeline(
     const shown = useTimeline.getState().view;
     if (!holding && shown && shown !== view) {
       const held = viewToHold(shown);
-      if (held) holding = { ...held, reason: null, replan: true };
+      if (held)
+        holding = { ...held, reason: null, replan: true, toDocument: false };
     }
     media.forgetFailures();
     sources.forgetFailures();
@@ -1476,8 +1494,12 @@ export function attachPipeline(
       if (holding && !held) planRequest++;
       if (holding && held) {
         holding.relaid ||= held.relaid;
+        holding.toDocument = false;
         for (const id of held.revealed) holding.revealed.add(id);
-      } else holding = held ? { ...held, reason: null, replan: false } : null;
+      } else
+        holding = held
+          ? { ...held, reason: null, replan: false, toDocument: false }
+          : null;
       // The shown view already holds the edit: draw it once the timeline has shown it, and let
       // the server's plan follow.
       void afterPaint().then(draw);
@@ -1492,8 +1514,20 @@ export function attachPipeline(
     get still() {
       return still;
     },
+    /** Calls back when a picture is drawn or the held edit is left to its document. Returns the unsubscribe. */
+    onChange(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
     get holding() {
       return holding !== null;
+    },
+    /** The held edit is drawn first by its document, so the canvas waits for that document. */
+    get awaitsDocument() {
+      return (
+        holding !== null &&
+        (holding.relaid || holding.reason !== null || holding.toDocument)
+      );
     },
     /** The edit's document draws a picture of its own; it takes over unless a plan did first. */
     release() {
