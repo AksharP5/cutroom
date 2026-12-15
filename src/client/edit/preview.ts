@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { pictureLayer } from "../pipeline/compositor";
 import { ZOOMS_ASIDE } from "../../shared/timeline/regionStyle";
 import { reportEditorError, showToast } from "../workspace";
 import { audioLevels } from "./levels";
@@ -19,6 +20,7 @@ import {
   RampAudioFailedSchema,
   RuntimeStateSchema,
   TrackGainPreviewSchema,
+  PreviewRevisionSchema,
 } from "../../shared/preview";
 import {
   relativeTransformStyle,
@@ -41,6 +43,7 @@ import type {
 import { z } from "zod";
 import type { RuntimePlayer } from "./transport";
 import { useTransport } from "./transport";
+import { sameValue } from "./anchors";
 import { usePipeline } from "../pipeline/setting";
 import { frameTime } from "../../shared/timeline/apply";
 import { editPicture, followEditPicture } from "./editFrame";
@@ -97,6 +100,7 @@ export function observePosition(
   useTextWarning.setState({ warning: null });
   usePositionWarning.setState({ warning: null });
   if (pictureBox.current()?.clipId !== clipId) pictureBox.publish(null);
+  publishFootage();
   for (const observe of observers) observe(clipId);
 }
 
@@ -121,7 +125,45 @@ export const pictureBox = {
   },
 };
 
+export type FootagePicture = {
+  frame: number;
+  reserved: Record<string, number>;
+  layers: ReturnType<typeof pictureLayer>[];
+};
+const pictureListeners = new Set<() => void>();
+export function watchPicture(listener: () => void) {
+  pictureListeners.add(listener);
+  return () => {
+    pictureListeners.delete(listener);
+  };
+}
+function publishFootage() {
+  const footage = pictureTarget?.footage;
+  if (footage && observedClip && Object.hasOwn(footage.reserved, observedClip))
+    pictureBox.publish({
+      clipId: observedClip,
+      box:
+        footage.layers.find((layer) => layer.clipId === observedClip)?.box ??
+        null,
+    });
+}
+function currentPicture(
+  target: typeof pictureTarget,
+  footage: FootagePicture | null,
+) {
+  if (
+    target !== pictureTarget ||
+    target?.footage !== footage ||
+    (footage &&
+      (footage.frame < 0 ||
+        (useTransport.getState().state.kind !== "playing" &&
+          footage.frame !== useTransport.getState().frame) ||
+        !usePipeline.getState().active))
+  )
+    throw new Error("The picture was replaced.");
+}
 let pictureTarget: {
+  footage: FootagePicture | null;
   hit(x: number, y: number): Promise<PictureHit[]>;
   boxes(): Promise<ShownClip[]>;
   audition(version: number, listed: boolean): void;
@@ -130,13 +172,29 @@ let pictureTarget: {
 export async function hitPicture(x: number, y: number) {
   const target = pictureTarget;
   if (!target) return [];
+  const { footage } = target;
   const hits = await target.hit(x, y);
   // During handoff the previous document can still answer after a new one is shown.
-  if (pictureTarget !== target) throw new Error("The picture was replaced.");
-  return hits;
+  currentPicture(target, footage);
+  if (!footage) return hits;
+  return [
+    ...hits.filter((hit) => !Object.hasOwn(footage.reserved, hit.clipId)),
+    ...footage.layers.flatMap((layer) => layer.hit(x, y) ?? []),
+  ];
 }
 /** Every clip drawn on the shown picture, with its box in composition pixels. */
-export const shownClips = () => pictureTarget?.boxes() ?? Promise.resolve([]);
+export async function shownClips() {
+  const target = pictureTarget;
+  if (!target) return [];
+  const { footage } = target;
+  const boxes = await target.boxes();
+  currentPicture(target, footage);
+  if (!footage) return boxes;
+  return [
+    ...boxes.filter((b) => !Object.hasOwn(footage.reserved, b.clipId)),
+    ...footage.layers.map(({ clipId, box }) => ({ clipId, box })),
+  ];
+}
 /**
  * Shows one of a clip's versions in the shown picture, when its document carries them all
  * (see `versions.ts`). While the clip's list is closed, only that version stays loaded. Any
@@ -357,6 +415,8 @@ export function connectPreview(
     if (warningSource === frame) reportEditorError("previewFrame", error);
   };
   let timingRevision: string | undefined;
+  let saved: z.infer<typeof PreviewRevisionSchema> | undefined;
+  let linked = false;
   let timingScenes: Record<string, string> = {};
   let timingAllowed = false;
   let diagnostics: CompositionDiagnostic[] = [];
@@ -472,7 +532,11 @@ export function connectPreview(
       }
       const box = ClipBoxSchema.safeParse(event.data);
       if (box.success) {
-        if (frame === warningSource && box.data.clipId === observedClip)
+        if (
+          frame === warningSource &&
+          box.data.clipId === observedClip &&
+          !Object.hasOwn(picture.footage?.reserved ?? {}, box.data.clipId)
+        )
           pictureBox.publish({ clipId: observedClip, box: box.data.box });
         return;
       }
@@ -714,6 +778,7 @@ export function connectPreview(
       transform: observedTransform,
     });
   const picture = {
+    footage: null as FootagePicture | null,
     hit: async (x: number, y: number) =>
       (await request("hit", { x, y })).hits ?? [],
     boxes: async () => (await request("boxes")).boxes ?? [],
@@ -1000,15 +1065,61 @@ export function connectPreview(
     get hasTimingHint() {
       return Boolean(timingRevision);
     },
+    showFootage(next: FootagePicture | null) {
+      const previous = picture.footage;
+      if (!next && !previous) return;
+      if (
+        previous &&
+        next &&
+        previous.frame >= 0 &&
+        next.frame >= 0 &&
+        previous.reserved === next.reserved &&
+        previous.layers.length === next.layers.length &&
+        previous.layers.every(
+          ({ clipId, placed }, i) =>
+            next.layers[i]?.clipId === clipId &&
+            sameValue(next.layers[i]?.placed, placed),
+        ) &&
+        (previous.frame === next.frame ||
+          useTransport.getState().state.kind === "playing")
+      ) {
+        previous.frame = next.frame;
+        return;
+      }
+      picture.footage = next;
+      if (pictureTarget !== picture) return;
+      for (const listener of pictureListeners) listener();
+      if (next) publishFootage();
+      else {
+        pictureBox.publish(null);
+        observe(observedClip);
+      }
+    },
+    get saved() {
+      return saved;
+    },
+    get linked() {
+      return timingAllowed && linked ? saved : undefined;
+    },
     async authorizeTiming() {
-      if (!timingRevision) return;
-      const response = await fetch(`${frame.src}&cutroom-status=1`, {
-        signal: closing.signal,
-      });
-      if (response.ok)
-        timingAllowed = z
-          .object({ allowed: z.boolean() })
-          .parse(await response.json()).allowed;
+      const response = await fetch(
+        `${frame.src}&cutroom-status=1&cutroom-layout=1`,
+        {
+          signal: closing.signal,
+        },
+      );
+      if (response.ok) {
+        const status = z
+          .object({
+            allowed: z.boolean(),
+            revision: PreviewRevisionSchema.optional(),
+            linked: z.boolean().optional(),
+          })
+          .parse(await response.json());
+        timingAllowed = !!timingRevision && status.allowed;
+        saved = status.revision;
+        linked = !!status.linked;
+      }
     },
     get timingAllowed() {
       return timingAllowed;

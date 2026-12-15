@@ -10,6 +10,7 @@ export interface Layer {
   /** Clockwise quarter turns from the frame's stored picture to the one shown, as a phone's matrix asks. */
   turn: 0 | 90 | 180 | 270;
   fit: "fill" | "contain" | "cover";
+  boxWidth?: number;
   x: number;
   y: number;
   scaleX: number;
@@ -49,14 +50,105 @@ export interface Adjustment {
   grade: GradeTexture;
 }
 
+type Geometry = Pick<
+  Layer,
+  | "boxWidth"
+  | "intrinsic"
+  | "fit"
+  | "x"
+  | "y"
+  | "scaleX"
+  | "scaleY"
+  | "rotation"
+  | "crop"
+  | "zoom"
+>;
+function placement(layer: Geometry, viewWidth: number, height: number) {
+  const width = layer.boxWidth ?? viewWidth;
+  const { width: iw, height: ih } = layer.intrinsic;
+  // object-fit, centred as object-position's default.
+  const scale =
+    layer.fit === "contain"
+      ? Math.min(width / iw, height / ih)
+      : layer.fit === "cover"
+        ? Math.max(width / iw, height / ih)
+        : null;
+  const cw = scale === null ? width : iw * scale;
+  const ch = scale === null ? height : ih * scale;
+  // clip-path: inset() on the box, which also bounds a covering picture.
+  const { top, right, bottom, left } = layer.crop;
+  // translate, rotate, then scale, about the box's centre.
+  const angle = (layer.rotation * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const ox = width / 2;
+  const oy = height / 2;
+  const a = cos * layer.scaleX;
+  const b2 = sin * layer.scaleX;
+  const c = -sin * layer.scaleY;
+  const d = cos * layer.scaleY;
+  const tx = ox + layer.x - (a * ox + c * oy);
+  const ty = oy + layer.y - (b2 * ox + d * oy);
+  // A zoom then scales the placed picture about the frame's top left and moves it.
+  const zoom = layer.zoom ?? { scale: 1, x: 0, y: 0 };
+  const z = zoom.scale;
+  return {
+    width,
+    height,
+    fit: [(width - cw) / 2, (height - ch) / 2, cw, ch] as const,
+    inset: [left, top, width - right, height - bottom] as const,
+    matrix: [
+      z * a,
+      z * b2,
+      0,
+      z * c,
+      z * d,
+      0,
+      z * tx + zoom.x,
+      z * ty + zoom.y,
+      1,
+    ] as const,
+  };
+}
+
+/** The linked layer has no rotation or effects. Its handles surround the box, not its inset. */
+export function pictureLayer(
+  clipId: string,
+  layer: Geometry,
+  width: number,
+  height: number,
+) {
+  const placed = placement(layer, width, height);
+  const [sx, , , , sy, , x, y] = placed.matrix;
+  const [left, top, right, bottom] = placed.inset;
+  const [cx, cy, w, h] = placed.fit;
+  const box = { x, y, width: placed.width * sx, height: placed.height * sy };
+  return {
+    clipId,
+    box,
+    placed,
+    hit(px: number, py: number) {
+      const u = (px - x) / sx,
+        v = (py - y) / sy;
+      if (u < left || v < top || u >= right || v >= bottom) return null;
+      return {
+        clipId,
+        box,
+        painted: u >= cx && u < cx + w && v >= cy && v < cy + h,
+      };
+    },
+  };
+}
+
 const VERTEX = `#version 300 es
 in vec2 local;
 uniform mat3 place;
 uniform vec2 view;
+uniform vec2 pixel;
 out vec2 at;
 void main() {
-  at = local;
-  vec2 p = (place * vec3(local, 1.0)).xy / view;
+  at = local + sign(local - view * 0.5) * pixel * 0.5;
+  vec2 p = (place * vec3(at, 1.0)).xy / view;
   gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
 }`;
 
@@ -75,6 +167,7 @@ uniform vec3 offset;
 uniform vec4 content;
 uniform mat3 orient;
 uniform vec4 shown;
+uniform vec2 pixel;
 uniform float opacity;
 uniform float brightness;
 uniform highp sampler3D grade;
@@ -92,10 +185,21 @@ vec3 rgbAt(ivec2 texel) {
   );
   return clamp(toRgb * (ycbcr - offset), 0.0, 1.0);
 }
+float boxCoverage(vec2 lo, vec2 hi) {
+  vec2 halfPixel = pixel * 0.5;
+  vec2 overlap = min(hi, at + halfPixel) - max(lo, at - halfPixel);
+  vec2 weight = clamp(overlap / pixel, 0.0, 1.0);
+  return weight.x * weight.y;
+}
 void main() {
-  if (at.x < shown.x || at.y < shown.y || at.x > shown.z || at.y > shown.w) discard;
   vec2 uv = (at - content.xy) / content.zw;
-  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) discard;
+  float coverage = 1.0;
+  if (pixel.x > 0.0) {
+    coverage = boxCoverage(shown.xy, shown.zw) * boxCoverage(content.xy, content.xy + content.zw);
+    if (coverage == 0.0) discard;
+    uv = clamp(uv, 0.0, 1.0);
+  } else if (any(lessThan(at, max(shown.xy, content.xy))) ||
+             any(greaterThan(at, min(shown.zw, content.xy + content.zw)))) discard;
   // The refined matte is upright at the shown picture's size.
   float alpha = matted ? texture(matte, uv).r : 1.0;
   uv = (orient * vec3(uv, 1.0)).xy;
@@ -116,7 +220,7 @@ void main() {
     colour = vec4(vec3(alpha), 1.0);
     return;
   }
-  colour = vec4(rgb * brightness * opacity * alpha, opacity * alpha);
+  colour = vec4(rgb * brightness * opacity * alpha, opacity * alpha) * coverage;
 }`;
 
 const REFINE_VERTEX = `#version 300 es
@@ -271,6 +375,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   const content = uniform("content");
   const orient = uniform("orient");
   const shown = uniform("shown");
+  const pixel = uniform("pixel");
   const opacity = uniform("opacity");
   const brightness = uniform("brightness");
   const planes = uniform("planes");
@@ -676,42 +781,18 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       gl.uniform1i(matted, 0);
       gl.uniform1i(showMatte, 0);
     }
-    const { width: iw, height: ih } = layer.intrinsic;
-    // object-fit, centred as object-position's default.
-    const scale =
-      layer.fit === "contain"
-        ? Math.min(width / iw, height / ih)
-        : layer.fit === "cover"
-          ? Math.max(width / iw, height / ih)
-          : null;
-    const cw = scale === null ? width : iw * scale;
-    const ch = scale === null ? height : ih * scale;
-    gl.uniform4f(content, (width - cw) / 2, (height - ch) / 2, cw, ch);
+    const { fit, inset, matrix } = placement(layer, width, height);
+    gl.uniform4f(content, ...fit);
     gl.uniformMatrix3fv(orient, false, ORIENT[layer.turn]);
-    // clip-path: inset() on the box, which also bounds a covering picture.
-    const { top, right, bottom, left } = layer.crop;
-    gl.uniform4f(shown, left, top, width - right, height - bottom);
-    // translate, rotate, then scale, about the box's centre.
-    const angle = (layer.rotation * Math.PI) / 180;
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    const ox = width / 2;
-    const oy = height / 2;
-    const a = cos * layer.scaleX;
-    const b2 = sin * layer.scaleX;
-    const c = -sin * layer.scaleY;
-    const d = cos * layer.scaleY;
-    const tx = ox + layer.x - (a * ox + c * oy);
-    const ty = oy + layer.y - (b2 * ox + d * oy);
-    // A zoom then scales the placed picture about the frame's top left and moves it.
-    const zoom = layer.zoom ?? { scale: 1, x: 0, y: 0 };
-    const z = zoom.scale;
-    gl.uniformMatrix3fv(place, false, [
-      ...[a, b2, 0, c, d, 0].map((value) => z * value),
-      z * tx + zoom.x,
-      z * ty + zoom.y,
-      1,
-    ]);
+    gl.uniform4f(shown, ...inset);
+    gl.uniformMatrix3fv(place, false, matrix);
+    if (layer.boxWidth)
+      gl.uniform2f(
+        pixel,
+        width / (canvas.width * layer.scaleX),
+        height / (canvas.height * layer.scaleY),
+      );
+    else gl.uniform2f(pixel, 0, 0);
     gl.uniform1f(opacity, layer.opacity);
     gl.uniform1f(brightness, layer.brightness);
     if (copied) {

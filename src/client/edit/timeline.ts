@@ -475,6 +475,10 @@ export function isNavigatingComposition(projectId: string) {
 }
 /** The engine's last answer for the open composition, which the shown view starts from. */
 let confirmed: { projectId: string; view: TimelineView } | null = null;
+export function savedView() {
+  const { view } = useTimeline.getState();
+  return view && confirmed?.view.timeline === view.timeline ? view : null;
+}
 /** Only this tab's uninterrupted In/Out saves may carry a first-drop offer forward. */
 let rangeEdits: { from: string; to: string } | undefined;
 /** Each composition's last answer in the open project, so returning to one shows it at once. */
@@ -1418,6 +1422,18 @@ async function refreshOpenTimeline(
 
 export const loadTimeline = (projectId: string, signal: AbortSignal) =>
   enqueue(() => refreshOpenTimeline(projectId, signal));
+
+/** A compiled edit can arrive before the file watcher's read of the same save. */
+export function readPreviewRevision(
+  projectId: string,
+  revision: string,
+  signal: AbortSignal,
+) {
+  return serialize(async () => {
+    if (savedView()?.revision !== revision && !hasPendingTimelineSaves())
+      await refreshOpenTimeline(projectId, signal);
+  });
+}
 
 /** The first file event gives related events time to join the same read. */
 const REFRESH_QUIET_MS = 100;

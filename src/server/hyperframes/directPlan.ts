@@ -1849,7 +1849,12 @@ export function pageColour(
  */
 export function placedClip(
   element: Element,
-  frame: { width: number; height: number; beneath: string | null },
+  frame: {
+    width: number;
+    height: number;
+    beneath: string | null;
+    previewBox?: number;
+  },
   /** The grade of each `<hf-color-group>` in the composition, by id. */
   colorGroups: ReadonlyMap<string, string | undefined>,
   cutout = false,
@@ -1893,7 +1898,11 @@ export function placedClip(
   const styleAttr = attrs["style"];
   let validated: ClipStyleValidation;
   try {
-    validated = validateClipStyle(styleAttr ?? "");
+    validated = validateClipStyle(
+      frame.previewBox
+        ? (styleAttr ?? "").replace(/width:\s*[\d.]+%/, "width:100%")
+        : (styleAttr ?? ""),
+    );
   } catch {
     return { reason: `${id} has an unreadable style` };
   }
@@ -1920,9 +1929,18 @@ export function placedClip(
     opacity: style.opacity ?? 1,
     beneath: frame.beneath,
   };
-  const box = { left: 0, top: 0, right: frame.width, bottom: frame.height };
-  const shown = visibleRect(box, crop, frame);
+  const box = {
+    left: 0,
+    top: 0,
+    right: frame.previewBox ?? frame.width,
+    bottom: frame.height,
+  };
+  const shown = visibleRect(box, crop, {
+    width: box.right,
+    height: frame.height,
+  });
   if (
+    !frame.previewBox &&
     !Object.values(crop).every(Number.isInteger) &&
     (image ||
       attrs[SCENE_ATTRIBUTE] !== "inset" ||
@@ -1946,7 +1964,7 @@ export function placedClip(
     placement.opacity === 1;
   if (plain && !cutout) return grade;
   // The worker refuses a video whose shape differs from the frame's, so its picture fills the box.
-  if (!shown) return { reason: `${id} is cropped away` };
+  if (!shown && !frame.previewBox) return { reason: `${id} is cropped away` };
   if (cutout) {
     if (placement.rotation || placement.opacity < 1)
       return { reason: `${id} is a rotated or faded cutout` };

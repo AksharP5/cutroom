@@ -22,11 +22,14 @@ import {
 } from "../edit/preview";
 import { acquireGrades } from "./grades";
 import type { GradeTexture } from "./grades";
-import { afterPaint, useTimeline } from "../edit/timeline";
+import { afterPaint, savedView, useTimeline } from "../edit/timeline";
+import { sameValue } from "../edit/anchors";
+import type { PreviewRevision } from "../../shared/preview";
 import { useTransport } from "../edit/transport";
 import { pictureDrawn } from "../edit/playbackLog";
 import { scopesShown, tapScopes, useScopes } from "../edit/scopes/scopes";
-import { createCompositor } from "./compositor";
+import { createCompositor, pictureLayer } from "./compositor";
+import type { FootagePicture } from "../edit/preview";
 import type { Layer } from "./compositor";
 import { SourceDecoder, nextDraw } from "./decoder";
 import { openRanges, readVideoTrack } from "./mp4";
@@ -205,6 +208,15 @@ export function attachPipeline(
   /** The saved source the plan was read from, and the timeline revision it describes. */
   let planned: { source: string; timeline: string; view: TimelineView } | null =
     null;
+  let loaded: {
+    revision: PreviewRevision;
+    publish: (picture: FootagePicture | null) => void;
+  } | null = null;
+  let pending: {
+    revision: PreviewRevision;
+    plan: Plan;
+  } | null = null;
+  let planning: Promise<void> | undefined;
   /**
    * The last planned view, drawn at the playhead while an edit shows an angle the plan never
    * classified, until the edit's document draws its own picture. A failed plan only keeps its reason.
@@ -232,8 +244,11 @@ export function attachPipeline(
     return id;
   };
   const viewToHold = (view: TimelineView) => {
-    if (!plan || !planned || planned.view.composition !== view.composition)
+    if (!plan || !planned || planned.view.composition !== view.composition) {
+      loaded = null;
+      pending = null;
       return;
+    }
     const known = new Set<string>();
     for (const clip of planned.view.timeline.clips)
       if (
@@ -252,7 +267,20 @@ export function attachPipeline(
     // draws every angle of the take: elsewhere the document still shows the old layout, and one
     // half must not move alone.
     const layout = (clip: Clip) =>
-      JSON.stringify([clip.scene, clip.sceneSteps]);
+      JSON.stringify(
+        loaded && (clip.scene || clip.sceneSteps)
+          ? [
+              clip.scene,
+              clip.sceneSteps,
+              clip.enabled,
+              clip.crop,
+              clip.x,
+              clip.y,
+              clip.scaleX,
+              clip.scaleY,
+            ]
+          : [clip.scene, clip.sceneSteps],
+      );
     const before = new Map(
       planned.view.timeline.clips.map((clip) => [clip.id, layout(clip)]),
     );
@@ -271,7 +299,8 @@ export function attachPipeline(
       (clip) =>
         (clip.scene || clip.sceneSteps) &&
         layout(clip) !== before.get(clip.id) &&
-        (!placedAt(clip, clip.start) ||
+        (loaded ||
+          !placedAt(clip, clip.start) ||
           view.timeline.clips.some(
             (other) =>
               (other === clip ||
@@ -841,6 +870,7 @@ export function attachPipeline(
       turn,
       intrinsic,
       fit: layer.fit,
+      boxWidth: plan?.boxes?.[clip.id],
       x: clip.x ?? 0,
       y: clip.y ?? 0,
       scaleX: clip.scaleX ?? 1,
@@ -1167,6 +1197,28 @@ export function attachPipeline(
         state.kind === "stopped" && !standIn
           ? { revision: view.revision, frame }
           : null;
+      if (loaded && drawingPlan.boxes) {
+        const reserved = drawingPlan.boxes;
+        loaded.publish({
+          frame: standIn ? -1 : frame,
+          reserved,
+          layers: standIn
+            ? []
+            : drawn
+                .flatMap((layer, index) => {
+                  const id = layers![index]!.clip.id;
+                  return layer && Object.hasOwn(reserved, id)
+                    ? pictureLayer(
+                        id,
+                        layer,
+                        drawingPlan.width,
+                        drawingPlan.height,
+                      )
+                    : [];
+                })
+                .reverse(),
+        });
+      }
       changed();
       canvas.dataset.standin = String(standIn);
       canvas.dataset.frame = String(frame);
@@ -1352,7 +1404,9 @@ export function attachPipeline(
   };
 
   let planRequest = 0;
-  const refresh = async () => {
+  const refresh = () => (planning = readPlan());
+  const readPlan = async () => {
+    pending = null;
     const request = ++planRequest;
     const isCurrent = () => request === planRequest && !closing.signal.aborted;
     const view = useTimeline.getState().view;
@@ -1394,6 +1448,36 @@ export function attachPipeline(
         console.info(`[pipeline] HyperFrames draws a clip: ${reason}`);
       }
     if ("reason" in next) return giveBack(next.reason);
+    if (
+      loaded &&
+      planned &&
+      next.boxes &&
+      plan?.boxes &&
+      (holding || !sameValue(next.boxes, plan.boxes)) &&
+      view.revision === response.timelineRevision &&
+      Object.keys(next.drawable).join("\n") ===
+        Object.keys(plan.drawable).join("\n") &&
+      Object.keys(next.boxes).join("\n") === Object.keys(plan.boxes).join("\n")
+    ) {
+      if (holding) holding.replan = true;
+      else
+        holding = {
+          view: planned.view,
+          reason: null,
+          relaid: true,
+          revealed: new Set(),
+          replan: true,
+          toDocument: false,
+        };
+      pending = {
+        revision: {
+          source: response.revision,
+          timeline: response.timelineRevision,
+        },
+        plan: next,
+      };
+      return;
+    }
     // Drawn now, the new layout would show beside the old document's native angles.
     if (
       holding &&
@@ -1470,7 +1554,7 @@ export function attachPipeline(
     sources.forgetFailures();
     // Read the index now: opening one mid-playback costs the clock a few frames.
     for (const clip of view.timeline.clips) {
-      if (!clip.src || !next.drawable[clip.id]) continue;
+      if (!clip.enabled || !clip.src || !next.drawable[clip.id]) continue;
       const path = localMediaPath(view.composition, clip.src);
       if (path !== null) void media.get(path).catch(() => {});
     }
@@ -1571,6 +1655,61 @@ export function attachPipeline(
     }),
   ];
   return {
+    get loadedRevision() {
+      return loaded?.revision;
+    },
+    bind(
+      revision: PreviewRevision,
+      publish: (picture: FootagePicture | null) => void,
+    ) {
+      if (
+        !plan?.boxes ||
+        !planned ||
+        planned.source !== revision.source ||
+        planned.timeline !== revision.timeline ||
+        planned.view.timeline !== savedView()?.timeline
+      )
+        return;
+      loaded = { revision, publish };
+    },
+    get planning() {
+      return planning;
+    },
+    prepareBinding(before: PreviewRevision, after: PreviewRevision) {
+      const view = savedView();
+      if (
+        closing.signal.aborted ||
+        !usePipeline.getState().active ||
+        loaded?.revision.source !== before.source ||
+        loaded.revision.timeline !== before.timeline ||
+        view?.revision !== after.timeline
+      )
+        return;
+      const matches = (revision?: PreviewRevision) =>
+        revision?.source === after.source &&
+        revision.timeline === after.timeline;
+      const target = matches(planned ?? undefined)
+        ? plan
+        : matches(pending?.revision)
+          ? pending?.plan
+          : null;
+      if (!target?.boxes) return;
+      return () => {
+        if (
+          closing.signal.aborted ||
+          !usePipeline.getState().active ||
+          savedView()?.revision !== after.timeline ||
+          (target !== plan && target !== pending?.plan)
+        )
+          return false;
+        planned = { ...after, view };
+        plan = target;
+        holding = null;
+        pending = null;
+        void draw();
+        return true;
+      };
+    },
     get still() {
       return still;
     },
@@ -1591,6 +1730,8 @@ export function attachPipeline(
     },
     /** The edit's document draws a picture of its own; it takes over unless a plan did first. */
     release() {
+      loaded = null;
+      pending = null;
       const held = holding;
       if (!held) return;
       // The old document can stay on screen for the frame the new one is shown in.

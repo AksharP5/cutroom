@@ -10,6 +10,7 @@ export function previewRefresh<T>(
   let running = false;
   let disposed = false;
   let idle: (() => void)[] = [];
+  const busy = () => running || pending !== null;
   const settle = () => {
     for (const resolve of idle) resolve();
     idle = [];
@@ -31,6 +32,7 @@ export function previewRefresh<T>(
     }
   };
   return {
+    busy,
     push(value: T) {
       current = pending = { value };
       if (!running && !disposed) void drain();
@@ -45,7 +47,7 @@ export function previewRefresh<T>(
     },
     /** Resolves once every refresh pushed so far has run; null when none is waiting or running. */
     idle() {
-      if (!running && !pending) return null;
+      if (!busy()) return null;
       return new Promise<void>((resolve) => idle.push(resolve));
     },
   };

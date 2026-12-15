@@ -7,7 +7,9 @@ import {
   KEYFRAMES_ATTRIBUTE,
   keyframeStyle,
 } from "../timeline/keyframes";
-import type { SceneLayoutUpdate } from "../../shared/preview";
+import type { SceneLayoutUpdate, TrackGainPreview } from "../../shared/preview";
+import type { TimelineSettings } from "../../shared/timeline/schema";
+import type { ParsedComposition } from "../timeline/composition";
 
 /** What a scene layout writes on a clip. The element's identity hashes its markup, so it follows. */
 const LAYOUT_ATTRIBUTES = [
@@ -25,12 +27,20 @@ export type SceneLayouts = NonNullable<ReturnType<typeof sceneLayouts>>;
  * A served page split into its clips' scene layouts and everything else, or null when its
  * keyframe rules are not exactly the block its clips' keyframes generate.
  */
-export function sceneLayouts(html: string) {
+export function sceneLayouts(
+  html: string,
+  linked?: {
+    boxes: Record<string, number>;
+    elements: ParsedComposition["elements"];
+    gains: TrackGainPreview["gains"];
+    tracks: TimelineSettings["tracks"];
+  },
+) {
   const document = parse(html);
   const elements: DefaultTreeAdapterTypes.Element[] = [];
   const visit = (node: DefaultTreeAdapterTypes.ParentNode) => {
     // Where the sheet was, the head keeps the line break around it, which shows nothing.
-    if ("tagName" in node && node.tagName === "head")
+    if (!linked && "tagName" in node && node.tagName === "head")
       node.childNodes = node.childNodes.filter(
         (child) => !("value" in child) || child.value.trim(),
       );
@@ -67,12 +77,56 @@ export function sceneLayouts(html: string) {
   if (!fps.ok) return null;
   const keyframes: string[] = [];
   const clips = new Map<string, Values>();
+  const faders = new Set<number>();
   for (const element of elements) {
     const layout = value(element, KEYFRAMES_ATTRIBUTE);
+    const id = value(element, "id");
+    if (linked) {
+      if (element.tagName === "hf-audio-group" && element.parentNode === root) {
+        const index = value(element, "data-cutroom-track");
+        const track = linked.tracks.find((t) => String(t.index) === index);
+        const gain = linked.gains.find((g) => g.id === id);
+        if (
+          track &&
+          gain &&
+          track.volume === gain.volume &&
+          value(element, "data-volume") === String(gain.volume)
+        ) {
+          if (faders.has(track.index)) return null;
+          faders.add(track.index);
+          element.attrs = element.attrs.filter(
+            ({ name }) => name !== "data-volume" && name !== "data-hf-id",
+          );
+        }
+      }
+      if (!id || !Object.hasOwn(linked.boxes, id)) {
+        if (layout !== null) return null;
+        continue;
+      }
+      const source = linked.elements.get(id);
+      if (
+        !source ||
+        element.tagName !== "video" ||
+        element.parentNode !== root ||
+        value(element, "muted") === null
+      )
+        return null;
+      const placement = [
+        "style",
+        "data-x",
+        "data-y",
+        "data-hf-edit-base-x",
+        "data-hf-edit-base-y",
+      ];
+      for (const name of [...placement, ...LAYOUT_ATTRIBUTES])
+        if (value(element, name) !== (source.attrs[name] ?? null)) return null;
+      element.attrs = element.attrs.filter(
+        ({ name }) => !placement.includes(name),
+      );
+    }
     if (layout !== null) keyframes.push(layout);
     if (!LAYOUT_ATTRIBUTES.some((name) => value(element, name) !== null))
       continue;
-    const id = value(element, "id");
     if (!id || clips.has(id)) return null;
     clips.set(
       id,
@@ -80,6 +134,7 @@ export function sceneLayouts(html: string) {
     );
     element.attrs = element.attrs.filter(({ name }) => !NAMES.includes(name));
   }
+  if (linked && clips.size !== Object.keys(linked.boxes).length) return null;
   // The source keeps the generated sheet as its own element. The compiler trims each head sheet
   // and joins them with a blank line into the first one.
   const style = keyframeStyle(keyframes, fps.value);
@@ -92,6 +147,7 @@ export function sceneLayouts(html: string) {
       const [text, ...rest] = element.childNodes;
       if (!text || rest.length || !("value" in text)) return false;
       if (
+        !linked &&
         element.attrs.some(({ name }) => name === KEYFRAME_STYLE_ATTRIBUTE) &&
         text.value.trim() === block
       ) {
@@ -105,13 +161,15 @@ export function sceneLayouts(html: string) {
       const without = [`${block}\n\n`, `\n\n${block}`].find((part) =>
         text.value.includes(part),
       );
-      if (without) text.value = text.value.replace(without, "");
+      if (without)
+        text.value = text.value.replace(without, linked ? "/* layout */" : "");
       return without !== undefined;
     });
     if (!removed) return null;
   }
   return {
     rest: createHash("sha256").update(serialize(document)).digest("hex"),
+    faders,
     clips,
     fps: fps.value,
   };

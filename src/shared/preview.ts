@@ -14,7 +14,13 @@ export const SceneLayoutUpdateSchema = z.object({
 });
 export type SceneLayoutUpdate = z.infer<typeof SceneLayoutUpdateSchema>;
 
-export const TrackGainPreviewSchema = z.object({
+export const PreviewRevisionSchema = z.object({
+  source: z.string(),
+  timeline: z.string(),
+});
+export type PreviewRevision = z.infer<typeof PreviewRevisionSchema>;
+
+const TrackGainsSchema = z.object({
   compositions: z.array(z.string()),
   signature: z.string(),
   gains: z.array(
@@ -23,6 +29,16 @@ export const TrackGainPreviewSchema = z.object({
       volume: z.number().nonnegative().max(MAX_AUDIO_GAIN),
     }),
   ),
+});
+export const TrackGainPreviewSchema = TrackGainsSchema.extend({
+  binding: z
+    .object({
+      page: z.string(),
+      mix: TrackGainsSchema,
+      before: PreviewRevisionSchema,
+      after: PreviewRevisionSchema,
+    })
+    .optional(),
   layout: SceneLayoutUpdateSchema.optional(),
 });
 export type TrackGainPreview = z.infer<typeof TrackGainPreviewSchema>;
