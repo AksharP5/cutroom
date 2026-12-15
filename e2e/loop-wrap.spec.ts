@@ -1,8 +1,49 @@
+import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
-import { seekFrame } from "./position-helpers";
+import { createPositionProject, seekFrame } from "./position-helpers";
+
+test("Play picks up a loop enabled after seeking beyond the sound's original end", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Loop at rest", width: 640, height: 360, duration: 6 },
+    `<main data-composition-id="main" data-fps="30" data-width="640" data-height="360" data-duration="6">
+      <audio id="bed" src="bed.wav" data-start="0" data-duration="6" data-media-start="0.25" data-track-index="0"></audio>
+    </main>`,
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=duration=1",
+    join(project.path, "bed.wav"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-preview-ready",
+  );
+  const bed = page.frameLocator("iframe[data-live]").locator("#bed");
+  await expect(bed).toHaveJSProperty("duration", 1);
+  await seekFrame(page, 75);
+  const start = await bed.evaluate((element) => {
+    const audio = element as HTMLAudioElement;
+    const { __player } = window as Window & { __player?: { play(): void } };
+    if (!__player) throw new Error("The playback runtime is missing.");
+    audio.loop = true;
+    __player.play();
+    return { paused: audio.paused, source: audio.currentTime };
+  });
+  expect(start.paused).toBe(false);
+  expect(start.source).toBeCloseTo(0.5, 2);
+});
 
 test("a looping music bed keeps playing from its in-point after it wraps, as export does", async ({
   page,
