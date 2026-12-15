@@ -27,6 +27,16 @@ const levels = new Map<string, Selection>();
 const level = (projectId: string, composition: string) =>
   `${projectId}\n${composition}`;
 
+/** A timeline picked while its project was still reading which timeline it reopens on. */
+let early: { projectId: string; composition: string } | null = null;
+
+const saveOpen = (projectId: string, composition: string) =>
+  void api(
+    `/projects/${encodeURIComponent(projectId)}/timeline-open`,
+    TimelinePathSchema,
+    json("PUT", { composition }),
+  ).catch((error: unknown) => console.warn("Open timeline", error));
+
 /**
  * Edits `composition` in the same editor. The level left keeps its playhead and selection for
  * the way back. The playhead goes to `frame` at the composition's rate when given, otherwise
@@ -39,8 +49,13 @@ function go(
   frame?: (fps: Fps) => number,
 ) {
   const state = useTimeline.getState();
-  if (state.projectId !== projectId || state.composition === composition)
+  if (state.projectId !== projectId) {
+    if (parents.length) return;
+    early = { projectId, composition };
+    saveOpen(projectId, composition);
     return;
+  }
+  if (state.composition === composition) return;
   levels.set(level(projectId, state.composition), state.selection);
   // The timeline saves this with its zoom and scroll as it lets the level go.
   keepPlace(projectId, state.composition, {
@@ -76,12 +91,7 @@ function go(
       showToast(error instanceof Error ? error.message : String(error)),
     );
   // The project reopens on the timeline last shown.
-  if (!parents.length)
-    void api(
-      `/projects/${encodeURIComponent(projectId)}/timeline-open`,
-      TimelinePathSchema,
-      json("PUT", { composition }),
-    ).catch((error: unknown) => console.warn("Open timeline", error));
+  if (!parents.length) saveOpen(projectId, composition);
 }
 
 const TimelinePathSchema = z.object({ composition: z.string() });
@@ -91,24 +101,31 @@ const TimelineOpenSchema = TimelinePathSchema.extend({
 });
 
 /**
- * The timeline a project reopens on: the one last shown, or index.html. Where each timeline was
- * left comes with it, so the timeline opens there.
+ * The timeline a project reopens on: one picked while it was opening, the one last shown, or
+ * index.html. Where each timeline was left comes with it, so the timeline opens there.
  */
 export const lastTimeline = (projectId: string, signal: AbortSignal) =>
   api(
     `/projects/${encodeURIComponent(projectId)}/timeline-open`,
     TimelineOpenSchema,
     { signal },
-  ).then(
-    ({ composition, places }) => {
-      rememberPlaces(projectId, places);
-      return composition;
-    },
-    (error: unknown) => {
-      if (!signal.aborted) console.warn("Open timeline", error);
-      return ROOT_COMPOSITION;
-    },
-  );
+  )
+    .then(
+      ({ composition, places }) => {
+        rememberPlaces(projectId, places);
+        return composition;
+      },
+      (error: unknown) => {
+        if (!signal.aborted) console.warn("Open timeline", error);
+        return ROOT_COMPOSITION;
+      },
+    )
+    .then((composition) => {
+      if (early?.projectId !== projectId) return composition;
+      const picked = early.composition;
+      early = null;
+      return picked;
+    });
 
 /** Copies a timeline beside it in one undo step. The copy shows in the Compositions list. */
 export const duplicateTimeline = (projectId: string, composition: string) =>
