@@ -1057,6 +1057,194 @@ test("after an edit the viewer stops waiting once the canvas draws the saved edi
   await expect(stage).toHaveAttribute("data-preview-ready");
 });
 
+test("an edit away from the playhead keeps the picture at rest without drawing it again", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) =>
+      [
+        `<video id="v0" src="a.mp4" muted data-start="0" data-duration="${seconds(60)}" data-media-start="0" data-track-index="0" style="${fill}"></video>`,
+        `<video id="v1" src="a.mp4" muted data-start="${seconds(60)}" data-duration="${seconds(60)}" data-media-start="2" data-track-index="0" style="${fill}"></video>`,
+        `<video id="v2" src="a.mp4" muted data-start="${seconds(120)}" data-duration="${seconds(30)}" data-media-start="4" data-track-index="0" style="${fill}"></video>`,
+      ].join("\n"),
+    "",
+    150,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  // Each WebGL draw is read back on the editor's thread when the browser composites in software.
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    localStorage.setItem("cutroom.footagePipeline", "true");
+    const clear = WebGL2RenderingContext.prototype.clear;
+    const counts = { draws: 0 };
+    WebGL2RenderingContext.prototype.clear = function (mask) {
+      if ((this.canvas as HTMLCanvasElement).matches(".edit-pipeline"))
+        counts.draws++;
+      clear.call(this, mask);
+    };
+    Object.assign(window, { viewerDraws: counts });
+  });
+  const draws = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { viewerDraws: { draws: number } }).viewerDraws
+          .draws,
+    );
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await typeFrame(page, 20, 30);
+  await expect(
+    page.locator('.edit-pipeline[data-standin="false"]'),
+  ).toHaveAttribute("data-frame", "20");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const shown = async () => {
+    const shot = (await page.locator(".edit-picture").screenshot()).toString(
+      "base64",
+    );
+    return (await compare(page, [shot], [shot]))[0]!.numbers[0];
+  };
+  await expect.poll(shown).toBe(20);
+  const planWith = (id: string, drawn: boolean) =>
+    page.waitForResponse(async (response) => {
+      if (
+        !new URL(response.url()).pathname.endsWith("/pipeline") ||
+        !response.ok()
+      )
+        return false;
+      const { plan } = PipelineResponseSchema.parse(await response.json());
+      return "drawable" in plan && Object.hasOwn(plan.drawable, id) === drawn;
+    });
+  const select = async (id: string) => {
+    const clip = (await readTimeline(request, created.id)).clips.find(
+      (clip) => clip.id === id,
+    )!;
+    const { x, y } = await timelinePick(page, clip);
+    await page.mouse.click(x, y);
+    await expect(page.locator(`[data-clip-outline="${id}"]`)).toBeVisible();
+  };
+
+  // Deleting v2 and undoing it leave frame 20 as it was, through the save and both plans.
+  await select("v2");
+  const before = await draws();
+  let plan = planWith("v2", false);
+  await page.keyboard.press("Delete");
+  await plan;
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  plan = planWith("v2", true);
+  await page.keyboard.press("Control+z");
+  await plan;
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await page.waitForTimeout(300);
+  expect(await draws()).toBe(before);
+  expect(await shown()).toBe(20);
+
+  // Deleting v0 brings v1's frame 80 under the playhead, which draws.
+  await select("v0");
+  await page.keyboard.press("Delete");
+  await expect.poll(shown).toBe(80);
+  expect(await draws()).toBeGreaterThan(before);
+});
+
+test("a cutout without its matte stays on screen when the title under it is lifted and restored at rest", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const fps = { num: 30, den: 1 };
+  const title = titleAttributes(defaultTitle(fps), fps)
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  const created = await project(
+    request,
+    fps,
+    (seconds) =>
+      [
+        `<video id="base" src="a.mp4" muted data-start="0" data-duration="${seconds(90)}" data-track-index="0" style="${fill}"></video>`,
+        `<div id="name" class="clip" data-start="0" data-duration="${seconds(90)}" data-track-index="1"${title}>Alex Rivera</div>`,
+        `<video id="cut" src="blue.mp4" muted data-start="0" data-duration="${seconds(90)}" data-track-index="2" data-cutroom-matte="shrink:1;soften:1" style="${fill}"></video>`,
+      ].join("\n"),
+    titleStyle([]),
+    90,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i"],
+    `color=c=0x1040ff:size=${WIDTH}x${HEIGHT}:rate=30:duration=5`,
+    ...["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"],
+    join(created.path, "blue.mp4"),
+  ]);
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "true");
+  });
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await typeFrame(page, 20, 30);
+  await expect(
+    page.locator('.edit-pipeline[data-standin="false"]'),
+  ).toHaveAttribute("data-frame", "20");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  // Until its matte is made the cutout shows whole, so the viewer is its blue.
+  const blue = async () => {
+    const shot = await settledShot(page);
+    const [red, , bluePart] = await page.evaluate(async (data) => {
+      const image = await createImageBitmap(
+        await (await fetch(`data:image/png;base64,${data}`)).blob(),
+      );
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      return [
+        ...context
+          .getImageData(
+            Math.round(image.width / 4),
+            Math.round(image.height / 3),
+            1,
+            1,
+          )
+          .data.slice(0, 3),
+      ];
+    }, shot);
+    return red! < 100 && bluePart! > 150;
+  };
+  expect(await blue()).toBe(true);
+
+  // Without the title the cutout moves from the canvas above the page to the one below it.
+  const name = (await readTimeline(request, created.id)).clips.find(
+    (clip) => clip.id === "name",
+  )!;
+  const { x, y } = await timelinePick(page, name);
+  await page.mouse.click(x, y);
+  await expect(page.locator('[data-clip-outline="name"]')).toBeVisible();
+  await page.keyboard.press("KeyX");
+  await expect
+    .poll(async () =>
+      (await readTimeline(request, created.id)).clips.some(
+        (clip) => clip.id === "name",
+      ),
+    )
+    .toBe(false);
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect(await blue()).toBe(true);
+
+  await page.keyboard.press("Control+z");
+  await expect
+    .poll(async () =>
+      (await readTimeline(request, created.id)).clips.some(
+        (clip) => clip.id === "name",
+      ),
+    )
+    .toBe(true);
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect(await blue()).toBe(true);
+});
+
 test("a ripple delete keeps the new footage visible while the old preview is retained", async ({
   page,
   request,

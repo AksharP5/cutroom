@@ -224,6 +224,13 @@ export function attachPipeline(
     taking?: { plan: Plan; commit: () => void };
   } | null = null;
   let skippedBehind = false;
+  const identities = new WeakMap<object, number>();
+  let identityCount = 0;
+  const identity = (value: object) => {
+    let id = identities.get(value);
+    if (id === undefined) identities.set(value, (id = ++identityCount));
+    return id;
+  };
   const viewToHold = (view: TimelineView) => {
     if (!plan || !planned || planned.view.composition !== view.composition)
       return;
@@ -1036,7 +1043,11 @@ export function attachPipeline(
       };
       return { exact, standIn };
     });
-    const paint = async (frames: Picture[], standIn: boolean) => {
+    const paint = async (
+      frames: Picture[],
+      standIn: boolean,
+      decoded?: readonly { lane: object; index: number }[],
+    ) => {
       const target = compositor;
       const canPaint = () =>
         !interrupted && isCurrent() && target.isAvailable();
@@ -1098,12 +1109,40 @@ export function attachPipeline(
       });
       const keep = (list: typeof drawn) =>
         list.filter((layer) => layer !== null);
+      // At rest, a draw of the same decoded frames, placed and graded the same, repeats the
+      // picture on screen: an edit away from the playhead redraws it as its save and plan arrive.
+      const picture =
+        decoded && state.kind === "stopped" && usePipeline.getState().active
+          ? JSON.stringify([
+              lowerCount,
+              drawingPlan.background,
+              drawingPlan.width,
+              drawingPlan.height,
+              fused
+                ? null
+                : effects?.map(({ after, grade }) => [after, grade.key]),
+              drawn.map((layer, at) => {
+                if (!layer) return null;
+                const { lane, index } = decoded[at]!;
+                return {
+                  ...layer,
+                  frame: [identity(lane), index],
+                  grade: layer.grade?.key,
+                  matte: layer.matte && {
+                    ...layer.matte,
+                    frame: identity(layer.matte.frame),
+                  },
+                };
+              }),
+            ])
+          : undefined;
       await target.draw(
         keep(drawn.slice(0, lowerCount)),
         drawingPlan.background ?? "#ffffff",
         drawingPlan.width,
         drawingPlan.height,
         fused ? undefined : effects,
+        picture,
       );
       const upper = keep(drawn.slice(lowerCount));
       if (upper.length || aboveDrawn) {
@@ -1113,6 +1152,8 @@ export function attachPipeline(
           null,
           drawingPlan.width,
           drawingPlan.height,
+          undefined,
+          picture,
         );
         aboveDrawn = upper.length > 0;
         aboveCanvas.hidden = !aboveDrawn;
@@ -1223,7 +1264,7 @@ export function attachPipeline(
         return;
       }
       if (hasStandIn && !alternate && wanted) return;
-      await paint(frames, false);
+      await paint(frames, false, frames);
     } finally {
       if (frames) for (const { frame } of frames) frame.close();
       closeMattes();

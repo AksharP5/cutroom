@@ -556,6 +556,12 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     if (entry) size = entry.contentRect;
   });
   resize.observe(picture);
+  const backing = () =>
+    [size.width, size.height].map((side) =>
+      Math.max(1, Math.round(side * devicePixelRatio)),
+    ) as [number, number];
+  /** What the canvas shows, as the caller identified it, while no other draw has replaced it. */
+  let onScreen: string | undefined;
 
   /** Allocates a texture only when its size or format changes; each draw replaces its pixels. */
   const upload = (
@@ -734,7 +740,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   return {
     /**
      * Draws the layers bottom first over the page colour, or over nothing when it is null, in a
-     * `width` x `height` composition. The frames stay open until the draw settles.
+     * `width` x `height` composition. The frames stay open until the draw settles. A `picture`
+     * that names what the canvas already shows at its current size is not drawn again.
      */
     async draw(
       layers: readonly Layer[],
@@ -742,7 +749,17 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       width: number,
       height: number,
       adjustments?: readonly Adjustment[],
+      picture?: string,
     ) {
+      const [backingWidth, backingHeight] = backing();
+      if (
+        picture !== undefined &&
+        picture === onScreen &&
+        canvas.width === backingWidth &&
+        canvas.height === backingHeight
+      )
+        return;
+      onScreen = undefined;
       const pictures = layers.map((layer, slot) => copy(layer.frame, slot));
       const mattes = layers.map((layer, slot) =>
         layer.matte ? copyMatte(layer.matte.frame, slot) : null,
@@ -757,11 +774,9 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       });
       if (!isAvailable()) return;
       // Sized after the copies, since resizing clears the picture still on screen.
-      const backing = [size.width, size.height].map((side) =>
-        Math.max(1, Math.round(side * devicePixelRatio)),
-      );
-      if (canvas.width !== backing[0] || canvas.height !== backing[1])
-        [canvas.width, canvas.height] = backing as [number, number];
+      const [drawWidth, drawHeight] = backing();
+      if (canvas.width !== drawWidth || canvas.height !== drawHeight)
+        [canvas.width, canvas.height] = [drawWidth, drawHeight];
       gl.viewport(0, 0, canvas.width, canvas.height);
       const [r, g, b] = background
         ? [1, 3, 5].map(
@@ -780,6 +795,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       if (!adjustments?.length) {
         for (const [index, layer] of layers.entries())
           drawPicture(layer, width, height, copies[index], planes[index]!);
+        onScreen = picture;
         return;
       }
       const stage = (composite ??= makeComposite());
@@ -792,6 +808,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       while (adjustment < adjustments.length)
         stage.grade(adjustments[adjustment++]!.grade);
       if (background) stage.background(r!, g!, b!);
+      onScreen = picture;
     },
     isAvailable,
     dispose() {
