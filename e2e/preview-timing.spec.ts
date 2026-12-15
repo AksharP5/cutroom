@@ -145,6 +145,44 @@ test("a running mixer takes the first clip before native playback starts", async
   await expect(voice).toHaveAttribute("data-captured", "before-play");
 });
 
+test.describe("WebKit audio selection", () => {
+  test.use({ userAgent: "Mozilla/5.0 AppleWebKit/605.1.15 Safari/605.1.15" });
+
+  test("canceling Play before the next task skips the whole-file audio request", async ({
+    page,
+    request,
+  }) => {
+    await fixture(request, page);
+    const voice = page.frameLocator("iframe[data-live]").locator("#a1");
+    await expect(voice).toHaveJSProperty("readyState", 4);
+    const reads = await voice.evaluate(async (audio: HTMLAudioElement) => {
+      const browser: Window & {
+        __player?: { play(): void; pause(): void };
+      } = window;
+      const { __player, fetch } = browser;
+      if (!__player) throw new Error("The playback runtime is missing.");
+      let count = 0;
+      browser.fetch = (...args) => {
+        if (args[0] === audio.currentSrc) count++;
+        return fetch(...args);
+      };
+      try {
+        __player.play();
+        __player.pause();
+        await new Promise(requestAnimationFrame);
+        const canceled = count;
+        __player.play();
+        await new Promise(requestAnimationFrame);
+        return { canceled, resumed: count };
+      } finally {
+        browser.fetch = fetch;
+        __player.pause();
+      }
+    });
+    expect(reads).toEqual({ canceled: 0, resumed: 1 });
+  });
+});
+
 test("later sound plays after switching live camera angles on the footage pipeline", async ({
   page,
   request,
