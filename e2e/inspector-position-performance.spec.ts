@@ -384,7 +384,7 @@ test(
         }
       }
     }
-    // Like #63, tolerate one scheduling outlier without hiding a repeated expensive read.
+    // Tolerate one scheduling outlier without hiding a repeated expensive read.
     // Keep every raw sample and the overall maximum in the attachment.
     for (const result of summary.filter((result) => result.selected)) {
       expect(

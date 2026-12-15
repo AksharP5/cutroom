@@ -3,8 +3,9 @@
 // leave proxy decisions to the preload pass, keep media its footage pipeline parked, and read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window. A paused seek and a metadata event visit only the clips
-// near the playhead. Its live mixer and media versions use the Web Audio graph. A scene swap draws
-// the new scene at the shown time before its scripts run.
+// near the playhead, and a paused metadata event skips visibility it cannot change. Its live mixer
+// and media versions use the Web Audio graph. A scene swap draws the new scene at the shown time
+// before its scripts run.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { setPreviewRasterScale } from "./previewRasterHints";
 import { createFarSceneSkip } from "./farScenes";
@@ -2772,9 +2773,10 @@ export function initSandboxRuntimeModular(): void {
       return;
     // No full sweep: a clip whose window this metadata moves changes the timing revision, which
     // reseeds the sweep, and one in the window is already visited. Neighbours preload while the
-    // playhead rests, and visiting every clip for each one cost 30 ms at 1,000 clips.
+    // playhead rests, and visiting every clip for each one cost 30 ms at 1,000 clips. The
+    // visibility pass skips the same way, through the edges a playing pass checks.
     state.mediaForceSyncNextTick = true;
-    syncMediaForCurrentState();
+    syncMediaForCurrentState(readCompositionTimingRevision(), true);
   };
   const onMediaErrorForProxy = (event: Event) => {
     if (isMediaElement(event.currentTarget)) {
@@ -3354,6 +3356,9 @@ export function initSandboxRuntimeModular(): void {
     dueAtLoopStart(el, visibleAt);
 
   const visibilityDecided = new WeakMap<Element, boolean>();
+  // The time every clip's visibility was last decided at while paused. A pass at another time decides
+  // only the clips it visits, so it clears this.
+  let pausedPassSeconds: number | null = null;
   // The pass hides with `!important`; a script's write replaces the declaration and drops it. So a
   // plain inline hidden on a clip in its window is the script's, except on a clip authored that way.
   const clipsSeen = new WeakSet<Element>();
@@ -3606,10 +3611,12 @@ export function initSandboxRuntimeModular(): void {
     visibilityNodes: Element[] = queryForTransport("[data-start], [data-hidden]"),
     timingRevision?: number,
     playedFromSeconds?: number,
-  ) =>
+  ) => {
+    if (currentTime !== pausedPassSeconds) pausedPassSeconds = null;
     withTimingResolver(() =>
       applyTimedElementVisibility(currentTime, visibilityNodes, timingRevision, playedFromSeconds),
     );
+  };
 
   // Images a seek to `time` would reveal undecoded: skipped with their hidden clip, or still loading.
   const undecodedImagesShownAt = (time: number): HTMLImageElement[] =>
@@ -3923,7 +3930,7 @@ export function initSandboxRuntimeModular(): void {
   runtimeCleanupCallbacks.push(watchMediaFetches(document));
 
   let lastVisibilityPassSeconds: number | null = null;
-  const syncMediaForCurrentState = (timingRevision?: number) => {
+  const syncMediaForCurrentState = (timingRevision?: number, metadataAtRest = false) => {
     if (previewSeek?.time !== undefined && !previewSeek.committing) return;
     // Scope 1 of 3 (see `withTimingResolver`). Closes before `syncRuntimeMedia`,
     // which may call `el.load()` and invalidate every cached duration.
@@ -4015,12 +4022,17 @@ export function initSandboxRuntimeModular(): void {
         mediaClipsInWindow = [];
       }
     }
-    const playedFrom =
-      indexed && state.isPlaying && !forceSync && lastVisibilityPassSeconds !== null
-        ? lastVisibilityPassSeconds
-        : undefined;
+    const decidedAt = state.isPlaying
+      ? forceSync
+        ? null
+        : lastVisibilityPassSeconds
+      : metadataAtRest
+        ? pausedPassSeconds
+        : null;
+    const playedFrom = indexed && decidedAt !== null ? decidedAt : undefined;
     syncTimedElementVisibility(state.currentTime, undefined, timingRevision, playedFrom);
     lastVisibilityPassSeconds = state.currentTime;
+    pausedPassSeconds = state.isPlaying ? null : state.currentTime;
   };
 
   const postState = (force: boolean) => {

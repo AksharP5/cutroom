@@ -6,8 +6,6 @@
  * Nothing here clips over the playing picture or the lanes canvas: the timeline's lower corners
  * are painted over by its ring's own spread shadow, inside its rectangular clip, so no rounded
  * clip or mask is ever made over them.
- *
- * The panel tokens come with the token PR; until then the fallbacks hold the same values.
  */
 
 /* Workspace: the header's first cell over the left column, then Media over Agent. The editor
