@@ -451,6 +451,7 @@ for (const [reads, title] of [
     "stand-in",
     "keeps the camera when Screen's proxy draws but its exact frame fails",
   ],
+  ["fails", "whose file fails to open reads Screen's document at once"],
 ] as const)
   test(`Screen while stopped ${title}`, async ({ page, request }) => {
     test.setTimeout(90_000);
@@ -524,6 +525,7 @@ for (const [reads, title] of [
       if (!held || !route.request().url().includes("screen.mp4"))
         return route.fallback();
       screenReads++;
+      if (reads === "fails") return route.abort();
       if (reads === "slow" && screenReads === 1) await shown.promise;
       // The exact frame fails after Screen's scrub proxy has drawn its stand-in.
       if (reads === "stand-in") {
@@ -602,7 +604,30 @@ for (const [reads, title] of [
     expect(await read()).toEqual({ angle: "cam", frame: at.cam, title: true });
     const before = await stage.getAttribute("data-preview-ready");
     held = true;
+    // The canvas cannot draw Screen, so nothing may wait for it before reading Screen's document.
+    const documentWait =
+      reads === "fails" &&
+      Promise.all([
+        page
+          .waitForResponse(
+            (response) =>
+              response.request().method() === "POST" &&
+              response.url().endsWith("/commands"),
+          )
+          .then(() => Date.now()),
+        page
+          .waitForRequest(
+            (request) =>
+              request.frame() === page.mainFrame() &&
+              request.url().includes("/isolated-preview?"),
+          )
+          .then(() => Date.now()),
+      ]);
     await page.keyboard.press("2");
+    if (documentWait) {
+      const [savedAt, readAt] = await documentWait;
+      expect(readAt - savedAt).toBeLessThan(500);
+    }
     const pictures = [];
     const deadline = Date.now() + (reads === "drawn" ? 5_000 : 1_500);
     let picture = await read();
