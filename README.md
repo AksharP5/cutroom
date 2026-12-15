@@ -34,6 +34,8 @@ For the browser interface, run `bun start` and open `http://127.0.0.1:4317`. For
 
 Create a project or open a HyperFrames folder containing `index.html`. New projects live in `~/Videos/Cutroom`, and application data lives in `~/.local/share/cutroom`. Set `CUTROOM_PROJECTS_DIR` or `CUTROOM_DATA_DIR` to change those paths.
 
+If playback stutters, check `logs/playback.jsonl` in the application data folder. About every five seconds during playback and when you stop, Cutroom records the project ID, frame counts and the longest gap between frames. The log stays on your computer. Cutroom rotates it at 2 MiB and keeps one backup, `playback.1.jsonl`.
+
 You can play and seek through new footage while the timeline filmstrips are still filling in. On Linux and macOS, those background jobs pause while the GPU viewer is playing or seeking.
 
 Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
