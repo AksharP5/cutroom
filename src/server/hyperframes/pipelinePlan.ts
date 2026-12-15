@@ -113,6 +113,7 @@ export function planPreviewPipeline(
   footageRefusals: ReadonlyMap<string, string> = new Map(),
   /** The layout steps of each held video, by id, as read back against its keyframes. */
   held: ReadonlyMap<string, SceneSteps> = new Map(),
+  boxes?: Record<string, number>,
 ): PipelinePlan {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
@@ -238,7 +239,8 @@ export function planPreviewPipeline(
       continue;
     }
     if (
-      attribute(element, "data-hidden") !== undefined ||
+      (attribute(element, "data-hidden") !== undefined &&
+        !boxes?.[groupId ?? ""]) ||
       element.tagName === "audio" ||
       scriptAnchor(element)
     )
@@ -318,6 +320,7 @@ export function planPreviewPipeline(
           ...shown,
           attrs: shown.attrs.filter(
             (entry) =>
+              !(boxes?.[id] && entry.name === "data-hidden") &&
               !TRANSITION_ATTRIBUTE.test(entry.name) &&
               // The pipeline draws the cutout and the zoom itself.
               entry.name !== BACKGROUND_ATTRIBUTE &&
@@ -326,7 +329,7 @@ export function planPreviewPipeline(
           ),
         },
         // The pipeline draws whatever lies beneath, so coverage never matters here.
-        { width, height, beneath: "#000000" },
+        { width, height, beneath: "#000000", previewBox: boxes?.[id] },
         colorGroups,
       );
     // A held layout is drawable when every interval's placement is, as the export draws it.
@@ -339,7 +342,7 @@ export function planPreviewPipeline(
           first !== null &&
           last !== null &&
           heldPlacements(element, motion, steps, first, last, fps, height);
-    if (!parts) {
+    if (!parts || (boxes && !parts.length)) {
       hyperframes[id] = `${id} moves in a way the pipeline cannot draw`;
       continue;
     }
@@ -409,7 +412,26 @@ export function planPreviewPipeline(
 
   if (!videos.length) return { reason: "it has no video to draw" };
 
+  if (boxes) {
+    const z = (element: Element) =>
+      stacking.trackZ.get(attribute(element, "data-track-index") ?? "") ?? 0;
+    const linked = videos.filter(({ id }) => boxes[id]);
+    const top = Math.max(...linked.map(({ element }) => z(element)));
+    if (
+      linked.length !== Object.keys(boxes).length ||
+      Object.keys(hyperframes).length ||
+      fractional.length ||
+      videos.some(
+        ({ id, element }) =>
+          !Object.hasOwn(fits, id) || (!boxes[id] && z(element) <= top),
+      ) ||
+      Math.max(...videos.map(({ element }) => z(element))) >=
+        Math.min(...others.map(z))
+    )
+      return { reason: "linked footage does not form one drawable layer" };
+  }
   return {
+    ...(boxes && { boxes }),
     width,
     height,
     drawable: fits,

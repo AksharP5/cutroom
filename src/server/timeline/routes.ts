@@ -143,6 +143,7 @@ import {
 import { matchGrade } from "../grade/match";
 import { bakeGrade, readCube, saveLut } from "../grade/luts";
 import { followEdit, generatedCaptionIds } from "../captions/project";
+import { linkedBoxes } from "../hyperframes/linkedFootage";
 import {
   TimelineReplyFormatSchema,
   agentEditReply,
@@ -1399,8 +1400,14 @@ export function createTimelineRoutes(
           400,
           "Only a timeline plays through the footage pipeline.",
         );
-      const { source, parsed, footageRefusals, footageColours, revision } =
-        await readCurrent(project, composition);
+      const {
+        source,
+        parsed,
+        sizes,
+        footageRefusals,
+        footageColours,
+        revision,
+      } = await readCurrent(project, composition);
       const libraries = new Set<string>();
       await Promise.all(
         ["assets/vendor/gsap.min.js", "gsap.min.js"].map(async (path) => {
@@ -1410,12 +1417,12 @@ export function createTimelineRoutes(
           if (script && isPinnedGsap(script.content)) libraries.add(path);
         }),
       );
-      return c.json({
-        revision: source.version,
-        timelineRevision: revision,
-        colours: Object.fromEntries(footageColours),
-        sourceRefusals: Object.fromEntries(footageRefusals),
-        plan: planPreviewPipeline(
+      const boxes =
+        composition === "index.html"
+          ? await linkedBoxes(project, parsed, sizes).catch(() => undefined)
+          : undefined;
+      const classify = (angles?: Record<string, number>) =>
+        planPreviewPipeline(
           source.content,
           parsed.timeline.fps,
           libraries,
@@ -1425,7 +1432,15 @@ export function createTimelineRoutes(
               clip.sceneSteps ? [[clip.id, clip.sceneSteps]] : [],
             ),
           ),
-        ),
+          angles,
+        );
+      const plan = classify(boxes);
+      return c.json({
+        revision: source.version,
+        timelineRevision: revision,
+        colours: Object.fromEntries(footageColours),
+        sourceRefusals: Object.fromEntries(footageRefusals),
+        plan: boxes && "reason" in plan ? classify() : plan,
       });
     } catch (error) {
       return refused(c, error);

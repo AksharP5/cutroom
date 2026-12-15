@@ -28,6 +28,7 @@ import {
   commitPositionPreview,
   commitTransformPreview,
   hitPicture,
+  watchPicture,
   pictureBox,
   shownClips,
   previewPosition,
@@ -309,6 +310,14 @@ export function PictureSelect({
   }, [clip?.id, scale.x, scale.y]);
   // A box found under the pointer is only good for the frame and the edit it was found in.
   useEffect(() => dropHover, [view, frame]);
+  useEffect(
+    () =>
+      watchPicture(() => {
+        dropHover();
+        if (press.current?.hits && !press.current.drag) end(true);
+      }),
+    [],
+  );
   useEffect(
     () =>
       useTransport.subscribe((state, before) => {

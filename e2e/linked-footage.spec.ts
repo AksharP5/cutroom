@@ -1,0 +1,273 @@
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { expect, test } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
+import sharp from "sharp";
+import { ProjectSchema } from "../src/shared/project";
+import {
+  TimelineViewSchema,
+  type CommandInput,
+} from "../src/shared/timeline/schema";
+import { menuRow } from "./menus";
+import { seekFrame } from "./position-helpers";
+import { waitForPreview } from "./preview-ready";
+
+async function playingCamera(
+  page: Page,
+  request: APIRequestContext,
+  baseURL: string | undefined,
+) {
+  const headers = { origin: new URL(baseURL!).origin };
+  const { id, path } = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        headers,
+        data: { name: "Linked take", width: 640, height: 360, duration: 18 },
+      })
+    ).json(),
+  );
+  const api = `/api/cutroom/projects/${id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${api}/timeline`)).json(),
+    );
+  const edit = async (commands: CommandInput[]) => {
+    const result = await request.post(`${api}/commands`, {
+      headers,
+      data: {
+        composition: "index.html",
+        expectedRevision: (await read()).revision,
+        label: "Set up linked footage",
+        commands,
+      },
+    });
+    await expect(result).toBeOK();
+  };
+  const roles = ["camera", "screen"] as const;
+  for (const role of roles)
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `color=c=${role === "camera" ? "red" : "blue"}:s=640x360:r=30:d=18`,
+      "-c:v",
+      "libx264",
+      "-movflags",
+      "faststart",
+      join(path, `${role}.mp4`),
+    ]);
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=f=270:d=18",
+    join(path, "sound.m4a"),
+  ]);
+  await edit([
+    ...roles.map((role, track): CommandInput => ({
+      type: "insert",
+      track,
+      at: 0,
+      clip: {
+        kind: "video",
+        src: `${role}.mp4`,
+        muted: true,
+        duration: 540,
+        id: role,
+      },
+    })),
+    {
+      type: "insert",
+      track: 2,
+      at: 0,
+      clip: { kind: "audio", src: "sound.m4a", duration: 540, id: "sound" },
+    },
+    { type: "link", clipIds: [...roles, "sound"] },
+    { type: "setTrack", index: 2, volume: 0.8 },
+  ]);
+  await edit([
+    ...roles.map((role): CommandInput => ({
+      type: "setSource",
+      role,
+      src: `${role}.mp4`,
+    })),
+    { type: "setScene", from: 0, to: 390, scene: "screen" },
+    { type: "setScene", from: 390, to: 540, scene: "camera" },
+  ]);
+  await page.goto(`/#project/${id}`);
+  await waitForPreview(page, { timing: true });
+  const live = page.locator("iframe[data-live]");
+  const first = await live.getAttribute("src");
+  const picture = page.locator(".edit-picture");
+  const shot = async (role: (typeof roles)[number]) => {
+    await expect
+      .poll(async () => {
+        const [red, , blue] = await sharp(await picture.screenshot())
+          .resize(1, 1)
+          .removeAlpha()
+          .raw()
+          .toBuffer();
+        return role === "camera" ? red! - blue! : blue! - red!;
+      })
+      .toBeGreaterThan(160);
+  };
+  await shot("screen");
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  await expect(page.locator(".edit-timecode button")).not.toHaveText(
+    "00:00:00:00",
+  );
+  await page.keyboard.press("1");
+  await shot("camera");
+  await expect(live).toHaveAttribute("src", first!);
+  return { read, edit, live, first, shot, play };
+}
+
+async function disableGpu(page: Page) {
+  await (await menuRow(page, "Project", "Settings")).click();
+  await page
+    .getByRole("checkbox", { name: "Draw footage on the GPU" })
+    .uncheck();
+  await page.keyboard.press("Escape");
+}
+
+test("a playing linked shot and Undo keep the page; after setting In, GPU off restores a seekable picture", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { read, live, first, shot, play } = await playingCamera(
+    page,
+    request,
+    baseURL,
+  );
+  await page
+    .getByRole("application", { name: "Picture" })
+    .click({ delay: 100 });
+  await expect(page.locator(".inspector-clip strong")).toHaveText("camera.mp4");
+  await expect(page.locator(".edit-select-outline")).toHaveAttribute(
+    "data-outlined",
+    "camera",
+  );
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Control+z");
+  await shot("screen");
+  await expect(live).toHaveAttribute("src", first!);
+  await seekFrame(page, 60);
+  await page.keyboard.press("i");
+  await expect.poll(async () => (await read()).timeline.range.in).toBe(60);
+  await disableGpu(page);
+  await expect(live).not.toHaveAttribute("src", first!);
+  await waitForPreview(page);
+  await seekFrame(page, 360);
+  await shot("screen");
+  await play.click();
+  await shot("camera");
+});
+
+test("Play retries a failed GPU-off replacement without showing the old Screen shot", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { live, first, shot, play } = await playingCamera(
+    page,
+    request,
+    baseURL,
+  );
+  await page.keyboard.press("Space");
+  await page.evaluate(() => {
+    const json = Response.prototype.json;
+    Response.prototype.json = async function () {
+      if (!this.url.includes("cutroom-status=1")) return json.call(this);
+      Response.prototype.json = json;
+      throw new Error("Replacement status unavailable");
+    };
+  });
+  await disableGpu(page);
+  await expect(
+    page.getByText("Replacement status unavailable", { exact: true }),
+  ).toBeVisible();
+  await expect(live).toBeHidden();
+  const clock = page.locator(".edit-timecode button");
+  const stopped = await clock.innerText();
+  await play.click();
+  await expect(live).not.toHaveAttribute("src", first!);
+  await shot("camera");
+  await expect(clock).not.toHaveText(stopped);
+});
+
+test("Play loads the saved Camera and level after a reported mix failure then GPU off", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { edit, live, first, shot, play } = await playingCamera(
+    page,
+    request,
+    baseURL,
+  );
+  await page.keyboard.press("Space");
+  const restore = await page.evaluateHandle(() => {
+    const browser: Window = window;
+    const fetch = browser.fetch;
+    browser.fetch = (input, init) =>
+      String(input).includes("cutroom-mix=1")
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : fetch(input, init);
+    return () => (browser.fetch = fetch);
+  });
+  await edit([{ type: "setTrack", index: 2, volume: 0.4 }]);
+  await expect(
+    page.getByText("The preview could not be updated (HTTP 503)."),
+  ).toBeVisible();
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-handoff",
+    "showing",
+  );
+  await restore.evaluate((reset) => {
+    reset();
+  });
+  await disableGpu(page);
+  await expect(live).toBeHidden();
+  const clock = page.locator(".edit-timecode button");
+  const stopped = await clock.innerText();
+  await play.click();
+  await expect(live).not.toHaveAttribute("src", first!);
+  await shot("camera");
+  await expect(
+    live.contentFrame().locator('hf-audio-group[data-cutroom-track="2"]'),
+  ).toHaveAttribute("data-volume", "0.4");
+  await expect(clock).not.toHaveText(stopped);
+});
+
+test("a live Camera switch, track gain and combined restore keep one playing document", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { edit, live, shot } = await playingCamera(page, request, baseURL);
+  const group = live
+    .contentFrame()
+    .locator('hf-audio-group[data-cutroom-track="2"]');
+  const origin = () => group.evaluate(() => performance.timeOrigin);
+  const loaded = await origin();
+  await edit([{ type: "setTrack", index: 2, volume: 0.4 }]);
+  await expect(group).toHaveAttribute("data-volume", "0.4");
+  await shot("camera");
+  expect(await origin()).toBe(loaded);
+  await edit([
+    { type: "setTrack", index: 2, volume: 0.8 },
+    { type: "setScene", from: 0, to: 390, scene: "screen" },
+  ]);
+  await expect(group).toHaveAttribute("data-volume", "0.8");
+  await shot("screen");
+  expect(await origin()).toBe(loaded);
+  await edit([{ type: "setClip", clipId: "sound", volume: 0.6 }]);
+  await expect.poll(origin).not.toBe(loaded);
+});

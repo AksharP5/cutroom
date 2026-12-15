@@ -37,7 +37,9 @@ import {
   afterEditBurst,
   editsLanding,
   loadTimeline,
+  readPreviewRevision,
   ROOT_COMPOSITION,
+  savedView,
   useTimeline,
 } from "./timeline";
 import { emptySelection } from "../timeline/selection";
@@ -214,6 +216,11 @@ export function Viewer({
   const rampSwap = useRef<{ gen: number; previous: number } | null>(null);
   const nativeRampDocuments = useRef(new Set<number>());
   const [mixedRevision, setMixedRevision] = useState<number | null>(null);
+  const [footage, setFootage] = useState<{
+    gen: number;
+    revision: number;
+    source: string;
+  } | null>(null);
   const checking = useRef<AbortController | null>(null);
   const loadingRevision = useRef<{ gen: number; revision: number } | null>(
     null,
@@ -252,9 +259,17 @@ export function Viewer({
   const keepCanvas = useTransport(
     ({ frame }) => sameTimeline && frame === still?.frame,
   );
-  const currentDocument =
-    handoff.confirmed?.revision === revision || mixedRevision === revision;
-  const parked = fallback && !currentDocument ? handoff.confirmed?.gen : null;
+  const retained =
+    footage && footage.gen === handoff.confirmed?.gen ? footage : null;
+  const needsPage = !!retained && (!pipelineEnabled || !pipelineActive);
+  const currentDocument = retained
+    ? !needsPage && retained.revision === revision
+    : handoff.confirmed?.revision === revision || mixedRevision === revision;
+  const parked =
+    retained || (fallback && !currentDocument) ? handoff.confirmed?.gen : null;
+  const replacement = useRef<ReturnType<
+    typeof Promise.withResolvers<boolean>
+  > | null>(null);
   const restoring =
     keepCanvas && currentDocument ? handoff.confirmed?.gen : null;
   const previewsParked = useRef(false);
@@ -262,7 +277,7 @@ export function Viewer({
     const send = () => {
       previewsParked.current = pipelineActive;
       for (const [gen, connection] of connections.current) {
-        if (gen === parked) continue;
+        if (gen === parked || gen === handoff.retiring) continue;
         if (gen === restoring) connection.pipeline(true, [], pipelineDrawn);
         else connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
       }
@@ -275,7 +290,14 @@ export function Viewer({
       request = requestAnimationFrame(send);
     });
     return () => cancelAnimationFrame(request);
-  }, [pipelineActive, pipelineDrawn, pipelineNative, parked, restoring]);
+  }, [
+    pipelineActive,
+    pipelineDrawn,
+    pipelineNative,
+    parked,
+    restoring,
+    handoff.retiring,
+  ]);
 
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
@@ -358,7 +380,17 @@ export function Viewer({
         change.path === composition &&
         change.version !== null &&
         canvas.dataset.source === change.version;
-      if (ready || canvasCurrent) showWait(null);
+      if (ready || handoff.kind === "failed") {
+        replacement.current?.resolve(ready);
+        replacement.current = null;
+      }
+      if (needsPage)
+        showWait(
+          handoff.kind === "failed"
+            ? "Preview unavailable"
+            : "Preparing preview",
+        );
+      else if (ready || canvasCurrent) showWait(null);
       else if (fallback === "unavailable") showWait("Preview unavailable");
       else if (preparationMessage) showWait(preparationMessage);
       else if (fallback && !keepCanvas) showWait("Preparing preview");
@@ -404,6 +436,7 @@ export function Viewer({
     change,
     composition,
     currentDocument,
+    needsPage,
     fallback,
     keepCanvas,
     pipelineActive,
@@ -444,6 +477,20 @@ export function Viewer({
   const shownHandoff = useRef(handoff);
   const timingEligible = useRef(false);
   const [timingReady, setTimingReady] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const gen = handoff.confirmed?.gen;
+    if (!gen || gen !== timingReady || retained) return;
+    const page = connections.current.get(gen);
+    if (!pipelineActive) {
+      page?.showFootage(null);
+      return;
+    }
+    if (page?.linked) pipeline.current?.bind(page.linked, page.showFootage);
+  }, [handoff.confirmed, timingReady, pipelineActive, pipelineDrawn, retained]);
+  const owner = useRef({ retained, needsPage, change });
+  useLayoutEffect(() => {
+    owner.current = { retained, needsPage, change };
+  }, [retained, needsPage, change]);
   const settled = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     shownHandoff.current = handoff;
@@ -655,7 +702,8 @@ export function Viewer({
       async (change, isLatest) => {
         await afterEditBurst(projectId, shownComposition.current);
         await editSaved();
-        await pipelineDrawsEdit(closing.signal);
+        if (!pipeline.current?.loadedRevision)
+          await pipelineDrawsEdit(closing.signal);
         if (
           timingEligible.current &&
           useTransport.getState().state.kind === "stopped"
@@ -695,6 +743,7 @@ export function Viewer({
           if (
             picture &&
             preview?.timingAllowed &&
+            !owner.current.retained &&
             !pipeline.current?.holding &&
             // A scene's own file can change with the root, as captions do with a ripple; the
             // page swaps the scene in place, or refuses and reloads.
@@ -773,11 +822,15 @@ export function Viewer({
           ) {
             // While playing over the footage pipeline, a scene key can keep this page and its sound.
             const shownMix = preview.state.mixSignature;
+            const linked =
+              preview.linked &&
+              pipeline.current?.loadedRevision === preview.linked;
             const live =
               shownMix &&
-              useTransport.getState().state.kind === "playing" &&
               usePipeline.getState().active &&
-              !pipeline.current?.holding
+              (linked ||
+                (useTransport.getState().state.kind === "playing" &&
+                  !pipeline.current?.holding))
                 ? `&cutroom-layout=${documentId.current}-${picture.gen}&cutroom-shown=${encodeURIComponent(shownMix)}`
                 : "";
             try {
@@ -793,9 +846,67 @@ export function Viewer({
                 await response.json(),
               );
               if (signal.aborted || !isLatest()) return;
+              const { binding } = snapshot;
               if (
-                (await preview.layout(snapshot, signal)) ||
-                (await preview.mix(snapshot, signal))
+                binding &&
+                linked &&
+                live &&
+                (owner.current.retained || snapshot.signature !== shownMix) &&
+                binding.page === `${documentId.current}-${picture.gen}` &&
+                binding.mix.signature === shownMix &&
+                (change.path === ROOT_COMPOSITION
+                  ? change.version === binding.after.source
+                  : change.path === PROJECT_DOCUMENT_PATH)
+              ) {
+                if (savedView()?.revision !== binding.after.timeline)
+                  await readPreviewRevision(
+                    projectId,
+                    binding.after.timeline,
+                    signal,
+                  );
+                if (signal.aborted || !isLatest()) return;
+                await Promise.race([
+                  pipeline.current?.planning,
+                  new Promise<void>((resolve) =>
+                    signal.addEventListener("abort", () => resolve(), {
+                      once: true,
+                    }),
+                  ),
+                ]);
+                const current = () =>
+                  !signal.aborted &&
+                  isLatest() &&
+                  preview.state.mixSignature === shownMix &&
+                  connections.current.get(picture.gen) === preview &&
+                  shownHandoff.current.confirmed?.gen === picture.gen &&
+                  pipeline.current?.loadedRevision === preview.linked;
+                const commit = pipeline.current?.prepareBinding(
+                  binding.before,
+                  binding.after,
+                );
+                if (
+                  commit &&
+                  current() &&
+                  (await preview.mix(binding.mix, signal)) &&
+                  current() &&
+                  commit()
+                ) {
+                  setFootage({
+                    gen: picture.gen,
+                    revision: change.revision,
+                    source: binding.after.source,
+                  });
+                  transition({ type: "mixed", revision: change.revision });
+                  reportEditorError("viewer", null);
+                  return;
+                }
+              }
+              if (signal.aborted || !isLatest()) return;
+              if (
+                !owner.current.retained &&
+                !pipeline.current?.holding &&
+                ((await preview.layout(snapshot, signal)) ||
+                  (await preview.mix(snapshot, signal)))
               ) {
                 if (signal.aborted || !isLatest()) return;
                 setMixedRevision(change.revision);
@@ -838,6 +949,8 @@ export function Viewer({
       closing.abort();
       checking.current?.abort();
       refresh.current?.dispose();
+      replacement.current?.resolve(false);
+      replacement.current = null;
       settled.current?.();
       settled.current = null;
     };
@@ -859,6 +972,16 @@ export function Viewer({
   useLayoutEffect(() => {
     const closing = new AbortController();
     transport.waitToStart(() => {
+      if (owner.current.needsPage) {
+        const wait = (replacement.current ??= Promise.withResolvers<boolean>());
+        const { kind } = shownHandoff.current;
+        if (
+          (kind === "showing" || kind === "failed") &&
+          !refresh.current?.busy()
+        )
+          reload(shownRevision.current);
+        return { required: wait.promise };
+      }
       if (scriptRevision === "saving" || scriptRevision > scriptReady.current) {
         if (
           failedRevision.current === shownRevision.current &&
@@ -1063,14 +1186,18 @@ export function Viewer({
   useEffect(() => {
     if (handoff.kind !== "failed" && handoff.kind !== "waiting-for-range")
       return;
-    if (handoff.kind === "failed") reportEditorError("viewer", handoff.reason);
+    if (handoff.kind === "failed") {
+      reportEditorError("viewer", handoff.reason);
+      if (needsPage) transport.attach(null);
+    }
     const retryGen =
       handoff.kind === "waiting-for-range"
         ? handoff.pending.gen
         : handoff.retryOnStop;
     const requested = loadingRevision.current;
     if (!requested || requested.gen !== retryGen) {
-      transition({ type: "reported" });
+      if (!needsPage || handoff.kind !== "failed")
+        transition({ type: "reported" });
       return;
     }
     // The saved edit still needs a picture. A fresh parked preview does not need
@@ -1102,6 +1229,11 @@ export function Viewer({
 
   const reloading = !!candidate && candidate.gen === handoff.confirmed?.gen;
   useLayoutEffect(() => {
+    if (!needsPage || retained?.revision !== revision) return;
+    checking.current?.abort();
+    reload(revision);
+  }, [needsPage]);
+  useLayoutEffect(() => {
     if (reloading) transport.suspend();
   }, [reloading]);
 
@@ -1132,7 +1264,7 @@ export function Viewer({
   }, [handoff.confirmed]);
 
   useLayoutEffect(() => {
-    if (fallback) {
+    if (fallback || needsPage) {
       if (attached.current?.player.playing()) attached.current.player.pause();
       attached.current = null;
       transport.suspend();
@@ -1157,7 +1289,7 @@ export function Viewer({
       attached.current = preview;
     }
     reportEditorError("viewer", null);
-  }, [handoff.confirmed, fallback]);
+  }, [handoff.confirmed, fallback, needsPage]);
 
   useEffect(
     () => () => {
@@ -1244,10 +1376,11 @@ export function Viewer({
         settled.current?.();
         settled.current = null;
       };
-      if (!reloaded && preview.hasTimingHint) {
+      if (!reloaded && (preview.hasTimingHint || owner.current.retained)) {
         // A bridge hint can start authorization, never grant it. Painting does not wait.
-        void preview
-          .authorizeTiming()
+        const permission = preview.authorizeTiming();
+        if (owner.current.retained) await permission;
+        void permission
           .then(() => {
             if (gen !== latest.current || preview.signal.aborted) return;
             timingEligible.current = preview.timingAllowed;
@@ -1296,6 +1429,26 @@ export function Viewer({
       preview.signal.throwIfAborted();
       if (gen !== latest.current) return;
       const { player } = preview;
+      const matches = () => {
+        const { retained, change } = owner.current;
+        if (
+          !retained ||
+          documentCompositions.current.get(gen) !== ROOT_COMPOSITION
+        )
+          return true;
+        const saved = preview.saved;
+        return (
+          !!saved &&
+          saved.timeline === savedView()?.revision &&
+          (change.path !== ROOT_COMPOSITION ||
+            !change.version ||
+            saved.source === change.version) &&
+          (retained.revision !== change.revision ||
+            retained.source === saved.source)
+        );
+      };
+      if (!matches())
+        throw new Error("The saved picture changed while loading.");
       let shown = -1;
       /** Seeks until the frame painted is the latest one asked for. False once superseded. */
       const showLatest = async () => {
@@ -1316,6 +1469,8 @@ export function Viewer({
       preview.signal.throwIfAborted();
       if (gen !== latest.current) return;
       const prepare = (startedForPlay?: true) => {
+        if (!matches())
+          throw new Error("The saved picture changed while loading.");
         releasesHold.current = holding ? gen : null;
         const { width, height, adjustment } = preview.state;
         transition({
@@ -1780,6 +1935,10 @@ export function Viewer({
               data-held={Boolean(retained) || undefined}
               data-retiring={gen === handoff.retiring || undefined}
               style={{
+                visibility:
+                  needsPage && gen === handoff.confirmed?.gen
+                    ? "hidden"
+                    : undefined,
                 width: size.width,
                 height: size.height,
                 transform: `scale(${width / size.width}, ${height / size.height})`,

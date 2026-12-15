@@ -167,6 +167,9 @@ import {
 import type { Clip } from "../../shared/timeline/schema";
 import { trackGainPreview } from "./trackGainPreview";
 import { sceneLayoutUpdate, sceneLayouts } from "./sceneLayouts";
+import { linkedBoxes } from "./linkedFootage";
+import { readTimeline, revisionOf } from "../timeline/read";
+import type { PreviewRevision } from "../../shared/preview";
 import type { SceneLayouts } from "./sceneLayouts";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
@@ -295,6 +298,8 @@ export function createHyperframesApi(
   });
   // Bound to a parent-owned navigation, never to a claim made by composition code.
   type TimingDocument = {
+    revision?: PreviewRevision;
+    footage?: { mix: TrackGainPreview; rest: string };
     projectId: string;
     allowed: boolean;
     ramp?: Pick<
@@ -1822,6 +1827,11 @@ export function createHyperframesApi(
       const record = timingDocuments.get(documentId ?? "");
       return c.json({
         allowed: record?.projectId === projectId && record.allowed,
+        ...(record?.projectId === projectId &&
+          url.searchParams.has("cutroom-layout") && {
+            revision: record.revision,
+            linked: !!record.footage,
+          }),
       });
     }
     const timingOnly = url.searchParams.has("cutroom-timing");
@@ -1874,17 +1884,37 @@ export function createHyperframesApi(
           return null;
         throw error;
       });
-    const readMixStamp = () =>
-      store.document(project).then(trackMixStamp, (error: unknown) => {
+    const readDocument = () =>
+      store.document(project).catch((error: unknown) => {
         if (error instanceof ProjectDocumentError) return null;
         throw error;
       });
-    const [sourceBefore, dependenciesBefore, mixStampBefore] =
+    const readMixStamp = () =>
+      readDocument().then((doc) => doc && trackMixStamp(doc));
+    const layoutId = url.searchParams.get("cutroom-layout");
+    const original = layoutId ? timingDocuments.get(layoutId) : undefined;
+    const compare =
+      !!original?.footage &&
+      original.projectId === projectId &&
+      url.searchParams.get("cutroom-mix") === "1";
+    const observe = !!media && (compare || (navigation && indexPage));
+    const entryRead =
+      timingOnly || sourceTimingRequest || observe ? readEntry() : null;
+    const [sourceBefore, dependenciesBefore, documentBefore] =
       await Promise.all([
-        timingOnly || sourceTimingRequest ? readEntry() : null,
-        timingOnly ? previewDependencies(project.path, "index.html") : null,
-        sourceTimingRequest ? readMixStamp() : null,
+        entryRead,
+        timingOnly
+          ? previewDependencies(project.path, "index.html")
+          : observe && entryRead
+            ? entryRead.then((entry) =>
+                entry?.content.includes("data-cutroom-scene")
+                  ? previewDependencies(project.path, "index.html")
+                  : null,
+              )
+            : null,
+        sourceTimingRequest || observe ? readDocument() : null,
       ]);
+    const mixStampBefore = documentBefore && trackMixStamp(documentBefore);
     if (
       timingOnly &&
       sourceTimingRequest &&
@@ -1991,7 +2021,8 @@ export function createHyperframesApi(
     }
     // A disk write can beat its watch event. Do not label a cached compiled document
     // with the newer source version merely because the watcher has not invalidated it yet.
-    if (timingOnly) signatures.delete(project.path);
+    if (timingOnly || (observe && dependenciesBefore !== null))
+      signatures.delete(project.path);
     const timingRead: TimingBuild | null = timingOnly ? {} : null;
     let response: Response;
     let activeCompositionPath = entry ?? "index.html";
@@ -2143,9 +2174,121 @@ export function createHyperframesApi(
       activeCompositionPath,
       Boolean(audition),
     );
+    const settings =
+      documentBefore &&
+      (documentBefore.timelines["index.html"] ?? emptyTimelineSettings());
+    const layout =
+      observe &&
+      settings &&
+      sourceBefore &&
+      dependenciesBefore !== null &&
+      eligible &&
+      !ramp &&
+      pins &&
+      response.ok &&
+      response.headers.has("ETag") &&
+      !url.searchParams.has("variables") &&
+      !url.searchParams.has("hf-capture") &&
+      mix.compositions.every((path) => path === "index.html")
+        ? await readTimeline(
+            project,
+            "index.html",
+            sourceBefore.content,
+            settings,
+          )
+            .then(async ({ parsed, facts }) => {
+              const boxes = await linkedBoxes(project, parsed, facts.sizes);
+              return (
+                boxes &&
+                sceneLayouts(served, {
+                  boxes,
+                  elements: parsed.elements,
+                  gains: mix.gains,
+                  tracks: settings.tracks,
+                })
+              );
+            })
+            .catch(() => null)
+        : null;
+    const [dependencies, after, doc] = await Promise.all([
+      eligible &&
+      !ramp &&
+      (compare || url.searchParams.get("cutroom-mix") !== "1")
+        ? previewDependencies(project.path, activeCompositionPath)
+        : null,
+      observe ? readEntry() : null,
+      observe ? readDocument() : null,
+    ]);
+    let saved: PreviewRevision | undefined;
+    let footage: TimingDocument["footage"];
+    if (
+      sourceBefore &&
+      after?.version === sourceBefore.version &&
+      settings &&
+      doc &&
+      response.ok
+    ) {
+      const source = sourceBefore.version;
+      const timeline = revisionOf(source, settings);
+      if (
+        timeline ===
+        revisionOf(
+          source,
+          doc.timelines["index.html"] ?? emptyTimelineSettings(),
+        )
+      ) {
+        saved = { source, timeline };
+        if (
+          layout &&
+          dependencies === dependenciesBefore &&
+          mixStampBefore === trackMixStamp(doc)
+        ) {
+          const fixed = {
+            ...settings,
+            tracks: settings.tracks.map((track) =>
+              layout.faders.has(track.index) ? { ...track, volume: 1 } : track,
+            ),
+          };
+          footage = {
+            mix,
+            rest: fileContentVersion(
+              JSON.stringify([
+                layout.rest,
+                { ...fixed, range: undefined },
+                dependencies,
+                trackMixStamp({
+                  ...doc,
+                  timelines: { ...doc.timelines, "index.html": fixed },
+                }),
+              ]),
+            ),
+          };
+        }
+      }
+    }
     if (url.searchParams.get("cutroom-mix") === "1") {
       pins?.release();
       headers.set("Content-Type", "application/json");
+      if (
+        compare &&
+        original?.allowed &&
+        original.revision &&
+        original.footage &&
+        original === rampPreviews.get(projectId) &&
+        original === timingDocuments.get(layoutId!) &&
+        saved &&
+        footage?.rest === original.footage.rest &&
+        original.footage.mix.signature === url.searchParams.get("cutroom-shown")
+      )
+        return c.json({
+          ...mix,
+          binding: {
+            page: layoutId,
+            mix: { ...original.footage.mix, gains: mix.gains },
+            before: original.revision,
+            after: saved,
+          },
+        });
       // A playing page asks whether the edit changes only scene layouts it already shows.
       const shownPage = sourceTimings.get(
         url.searchParams.get("cutroom-layout") ?? "",
@@ -2178,10 +2321,6 @@ export function createHyperframesApi(
     // The HTTP CSP applies before any authored markup, including malformed documents.
     // The root HTML is compared after masking timing. Other files, including nested
     // sources and assets, must remain identical even if their watcher event is late.
-    const dependencies =
-      eligible && !ramp
-        ? await previewDependencies(project.path, activeCompositionPath)
-        : null;
     const document = previewDocument(
       served,
       activeCompositionPath,
@@ -2291,11 +2430,13 @@ export function createHyperframesApi(
           ? await checkedSourceTiming(
               compiled,
               dependencies,
-              (await readEntry())?.version,
+              (observe ? after : await readEntry())?.version,
             )
           : undefined;
       if (!timingDocuments.has(documentId)) {
         timingDocuments.set(documentId, {
+          revision: saved,
+          footage: compiled && !checked ? footage : undefined,
           projectId,
           allowed: compiled !== null,
           ramp: ramp

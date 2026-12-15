@@ -249,7 +249,7 @@ function layerQuery(
       if (clip.mediaStart === null) return null;
       // A scene places the clip from its file's role and size, ahead of the saved fields that
       // a pending edit has not placed yet, such as a piece the razor just cut.
-      if (clip.scene || clip.sceneSteps) {
+      if (clip.sceneSteps || (clip.scene && !plan.boxes?.[clip.id])) {
         const placed = placedAt(clip, frame);
         // An angle its layout hides draws nothing there, as the export leaves it out.
         if (placed && !placed.enabled) continue;
