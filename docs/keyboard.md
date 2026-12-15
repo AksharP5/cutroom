@@ -300,8 +300,6 @@ Drag a file from Media onto a track to add it, or drag the source viewer's pictu
 
 A transition is a box with a diagonal across its cut. Click it to select it, drag either end to change its length, and press Delete or Backspace to remove it.
 
-Linked picture and sound that have drifted apart show a red badge with how many frames each is late (+) or early (-) against the other.
-
 Alt-click or Ctrl-click a clip's gain line to add a volume point, and again on a point to delete it. Drag the line to set the clip's gain, or a point to move it. Hold Shift for fine steps. A mostly sideways drag that starts on the line moves the clip instead.
 
 An audio track's header shows its gain in dB. Drag the number up or down, with Shift for fine steps. Double-click it, or press Enter or F2 on it, to type a level. Alt-click it, or choose Reset gain from the header's menu, to return to 0 dB. A compact header hides the number, so use Set gain... in its menu.
