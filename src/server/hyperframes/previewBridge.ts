@@ -2155,7 +2155,15 @@ function installPreviewBridge(
       else if (!moving) unpark(audio, true);
     }
   };
-  let residency = 0;
+  let residency: number | undefined;
+  const syncAudioResidency = () => {
+    if (pipelineActive && playRequested && !retired) {
+      residency ??= window.setInterval(() => residentAudio(false), 1000);
+    } else {
+      clearInterval(residency);
+      residency = undefined;
+    }
+  };
   // The runtime may replace one video in place when a source edit changes its grade, even
   // though the plan still names the same clip. Park the replacement and release the old entry.
   const pipelineMedia = new MutationObserver((records) => {
@@ -2198,7 +2206,7 @@ function installPreviewBridge(
       (sheet) => sheet !== pipelineSheet,
     );
     document.adoptedStyleSheets = active ? [...sheets, pipelineSheet] : sheets;
-    clearInterval(residency);
+    syncAudioResidency();
     pipelineMedia.disconnect();
     if (active) {
       const root = document.querySelector(ROOT_COMPOSITION);
@@ -3922,6 +3930,7 @@ function installPreviewBridge(
   );
   addEventListener("pagehide", () => {
     retired = true;
+    syncAudioResidency();
     seekMutations.disconnect();
     seekAttributes.clear();
     parent.postMessage({ source: "cutroom-preview", type: "unloaded" }, "*");
@@ -5384,9 +5393,7 @@ function installPreviewBridge(
           playRequested = true;
           win.__player?.play();
           adjustment?.play();
-          clearInterval(residency);
-          if (pipelineActive)
-            residency = window.setInterval(() => residentAudio(false), 1000);
+          syncAudioResidency();
           observePlaying();
           refreshBoxAnimations();
           if (metering && !animation) levels();
@@ -5403,7 +5410,7 @@ function installPreviewBridge(
           scheduledStart?.abort();
           playRequested = false;
           win.__player?.pause();
-          clearInterval(residency);
+          syncAudioResidency();
           cancelAnimationFrame(animation);
           animation = 0;
           if (metering) levels();
@@ -5445,6 +5452,7 @@ function installPreviewBridge(
             }
             playRequested = false;
             win.__player?.pause();
+            syncAudioResidency();
             const version = ++pictureVersion;
             picture = showEditPicture(edges, version);
             await picture;
