@@ -124,7 +124,7 @@ interface PreviewWindow extends DiagnosticWindow {
   __player?: {
     play(): void;
     pause(): void;
-    seek(time: number): void;
+    seek(time: number): void | Promise<void>;
     getTime(): number;
     isPlaying(): boolean;
   };
@@ -389,7 +389,12 @@ function installPreviewBridge(
   const seekRuntime = (time: number) => {
     const generation = recordRuntime();
     try {
-      win.__player?.seek(time);
+      const pending = win.__player?.seek(time);
+      // A seek cancels Play unless the runtime ignores it at a pending native start's own time.
+      if (playRequested && (pending || !runtimeHold())) {
+        playRequested = false;
+        syncAudioResidency();
+      }
     } finally {
       if (generation !== null) {
         flushSeek();
