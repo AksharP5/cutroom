@@ -1034,6 +1034,10 @@ for (const [next, title] of [
   ["select", "a later word selection wins while a Script cut is saving"],
   ["external", "a late Script cut reply leaves a newer external edit alone"],
   [
+    "undone",
+    "a timeline restored after history was read cannot take a Script cut's playhead",
+  ],
+  [
     "watched",
     "a cut already shown by the watcher follows its saved edge on a fresh read",
   ],
@@ -1089,6 +1093,14 @@ for (const [next, title] of [
       await hold.promise;
       await route.continue();
     });
+    const timeline = Promise.withResolvers<void>();
+    const delayed = Promise.withResolvers<void>();
+    if (next === "undone")
+      await page.route(`**${base}/timeline`, async (route) => {
+        delayed.resolve();
+        await timeline.promise;
+        await route.continue();
+      });
     if (next === "failed")
       await page.route(`**${base}/timeline`, (route) =>
         route.fulfill({
@@ -1114,15 +1126,30 @@ for (const [next, title] of [
           [{ type: "move", clipIds: ["title"], by: 3, mode: "overwrite" }],
           "Move the title",
         );
-    } else {
+    } else if (next !== "undone") {
       await play.click();
       if (next === "select") await word("First").click();
     }
     const answer = page.waitForResponse(`**${url}/*/cuts`);
+    const cutHistory =
+      next === "undone" &&
+      page.waitForResponse(
+        async (r) =>
+          r.url().endsWith(`${base}/history`) &&
+          (await r.text()).includes("Cut script words"),
+      );
     hold.resolve();
     await answer;
     await expect(word("Second")).toHaveClass(/word-cut/);
-    if (next === "failed") {
+    if (next === "undone") {
+      await delayed.promise;
+      await cutHistory;
+      expect((await request.post(`${base}/history/undo`)).ok()).toBe(true);
+      timeline.resolve();
+      await expect(word("Second")).not.toHaveClass(/word-cut/);
+      await waitForPreview(page, { after: before });
+      await expect(clock).toHaveText("00:00:00:15");
+    } else if (next === "failed") {
       await expect(page.getByText("Cut timeline unavailable")).toBeVisible();
       await expect(clock).toHaveText("00:00:00:15");
       await expect(play).toHaveAttribute("aria-pressed", "false");

@@ -23,7 +23,9 @@ export const scriptEdits = createStore<{
   composition: string;
   cutAt?: number | null;
   /** Null when no refusal came back: the edit may have saved before its reply was lost. */
-  saved: Promise<boolean | { splice: number; entry: string } | null>;
+  saved: Promise<
+    boolean | { splice: number; entry: string; revision: string } | null
+  >;
 } | null>(() => null);
 export const unobservedNoteHistory = new Map<string, string>();
 export const hasQueuedNoteChange = (projectId: string) =>

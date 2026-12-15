@@ -1,4 +1,6 @@
+import { fileContentVersion } from "@hyperframes/studio-server";
 import type { Project } from "../../shared/project";
+import { TimelineSettingsSchema } from "../../shared/timeline/schema";
 import type { TimelineSettings } from "../../shared/timeline/schema";
 import { readSource } from "../projects/store";
 import {
@@ -8,6 +10,12 @@ import {
 } from "./composition";
 import { mediaFacts } from "./media";
 import { declaredFonts } from "./titles";
+
+/** One revision covers both halves of the timeline: composition HTML and its sidecar settings. */
+export const revisionOf = (sourceVersion: string, settings: TimelineSettings) =>
+  fileContentVersion(
+    `${sourceVersion}\n${JSON.stringify(TimelineSettingsSchema.parse(settings))}`,
+  );
 
 /**
  * A composition's timeline as the editor reads it: the same media facts, fonts and track

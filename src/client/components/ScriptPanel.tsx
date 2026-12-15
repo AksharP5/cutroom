@@ -653,7 +653,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           SourceSchema,
         );
         let entry: string | null = null;
-        const { removed, ...view } = await api(
+        const { removed, revision, ...view } = await api(
           `/projects/${projectId}/transcripts/${active.id}/cuts`,
           TranscriptEditSchema,
           json("POST", {
@@ -687,7 +687,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         }
         const saved =
           splice !== undefined && entry
-            ? { splice, entry }
+            ? { splice, entry, revision }
             : input.action === "restore" || removed.length > 0;
         return { view, also, saved };
       });

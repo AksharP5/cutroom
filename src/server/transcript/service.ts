@@ -34,7 +34,7 @@ import {
 } from "../../shared/timeline/schema";
 import type { CutMark, Timeline } from "../../shared/timeline/schema";
 import { TimelineError } from "../../shared/timeline/errors";
-import { readTimeline } from "../timeline/read";
+import { readTimeline, revisionOf } from "../timeline/read";
 import { usedClipIds } from "../projects/ids";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { projectPath, readSource } from "../projects/store";
@@ -407,7 +407,8 @@ export function createTranscriptService(
                 ),
                 removed: [],
               });
-        const result = (after: Timeline) => ({
+        const result = (after: Timeline, revision: string) => ({
+          revision,
           ...transcriptView(transcript, after),
           removed: removed.map(({ from, to, also }) => ({
             start: toSeconds(from, timeline.fps),
@@ -416,7 +417,14 @@ export function createTranscriptService(
           })),
         });
         tightened = removed.length;
-        if (!commands.length) return result(timeline);
+        if (!commands.length)
+          return result(
+            timeline,
+            revisionOf(
+              source.version,
+              document.timelines[sourceFile] ?? emptyTimelineSettings(),
+            ),
+          );
         if (removed.length > MAX_REMOVE_RANGES)
           throw new HttpError(
             422,
@@ -468,7 +476,7 @@ export function createTranscriptService(
               [transcript.id]: [...kept, ...added],
             });
         }
-        return result(edited.timeline);
+        return result(edited.timeline, edited.revision);
       },
       who,
       { relabel: label },

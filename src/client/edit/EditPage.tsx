@@ -418,15 +418,16 @@ export function EditPage({
           try {
             await refreshTimeline(projectId, closing.signal, edit.composition, {
               saveLanded: true,
-              onRead(history) {
-                // The watcher can show this cut before its reply, then miss a newer
-                // edit until the next read. Only follow the reply's own refresh.
+              onRead(revision, history) {
+                // History and timeline are independent reads. Either can already
+                // show an Undo or another edit while the other still shows the cut.
                 const last = history.entries.at(-1);
                 if (
                   latest === edit &&
+                  revision === cut?.revision &&
                   last &&
                   !last.undone &&
-                  last.id === cut?.entry &&
+                  last.id === cut.entry &&
                   target !== null
                 )
                   follow?.(target);

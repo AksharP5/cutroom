@@ -1254,7 +1254,10 @@ function settle(
   reportEditorError("timeline", null);
 }
 
-type OnTimelineRead = (history: z.infer<typeof HistorySchema>) => void;
+type OnTimelineRead = (
+  revision: string,
+  history: z.infer<typeof HistorySchema>,
+) => void;
 
 async function read(
   projectId: string,
@@ -1328,7 +1331,7 @@ async function read(
     JSON.stringify(confirmed.view) === JSON.stringify(view);
   confirmed = { projectId, view: unchangedView ? confirmed!.view : view };
   settle(projectId, confirmed.view, history);
-  onRead?.(history);
+  onRead?.(view.revision, history);
   // Keep notices in edit order without holding the saved picture for the author's name.
   if (notice) await notice;
   return view;
