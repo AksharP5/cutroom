@@ -1,4 +1,6 @@
 import type { LibraryItem } from "../../shared/library";
+import type { MediaInfo } from "../../shared/media";
+import { ProjectFormatSchema } from "../../shared/projectFormat";
 import type { ProjectFormat } from "../../shared/projectFormat";
 import type {
   InsertClip,
@@ -10,6 +12,19 @@ export const MEDIA_DRAG_TYPE = "application/x-cutroom-media";
 export { STILL_SECONDS } from "../../shared/media";
 
 export type MediaFormat = ProjectFormat & { matchSourceVersion: string };
+
+export function mediaFormat(
+  video: MediaInfo["video"],
+  version: string | null | undefined,
+): MediaFormat | undefined {
+  if (!video || !version) return;
+  const format = ProjectFormatSchema.safeParse({
+    width: video.width,
+    height: video.height,
+    fps: video.matchFps,
+  }).data;
+  return format && { ...format, matchSourceVersion: version };
+}
 
 export interface MediaDrag {
   kind: InsertClip["kind"] | InsertComposition["kind"];

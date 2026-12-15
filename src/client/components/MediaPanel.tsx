@@ -1,5 +1,4 @@
 import { canAddVersion } from "../../shared/timeline/versions";
-import { ProjectFormatSchema } from "../../shared/projectFormat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { flushSync } from "react-dom";
@@ -59,6 +58,7 @@ import {
 import {
   MEDIA_DRAG_TYPE,
   STILL_SECONDS,
+  mediaFormat,
   setMediaDrag,
 } from "../timeline/mediaDrag";
 import type { MediaDrag } from "../timeline/mediaDrag";
@@ -256,11 +256,6 @@ function MediaRow({
   const pendingProbe = !gone && kind === "video" && probe === undefined;
   const dragFromProbe = (info: MediaInfo | null | undefined): MediaDrag => {
     const probed = info?.video;
-    const format = ProjectFormatSchema.safeParse({
-      width: probed?.width,
-      height: probed?.height,
-      fps: probed?.matchFps,
-    }).data;
     return {
       kind,
       path,
@@ -268,10 +263,7 @@ function MediaRow({
       start: probed?.start,
       codec: probed?.codec,
       hasAudio: kind === "audio" || info?.channels !== undefined,
-      format:
-        format && changed
-          ? { ...format, matchSourceVersion: changed }
-          : undefined,
+      format: mediaFormat(probed, changed),
     };
   };
   const dragged = () => dragFromProbe(probe);

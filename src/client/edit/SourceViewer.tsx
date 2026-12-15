@@ -348,7 +348,7 @@ function SourceMedia({
         signal.throwIfAborted();
         if (probe?.video) {
           sourceStart = probe.video.start ?? 0;
-          setSourceVideoTiming(probe.video);
+          setSourceVideoTiming(probe.video, version);
         }
         if (!probe?.video || !needsVideoProxy(probe.video.codec)) {
           confirmed = canAttach = true;
@@ -424,6 +424,8 @@ function SourceMedia({
           const range = sourceRange();
           const chip = event.currentTarget.nextElementSibling;
           if (!range || !chip) return;
+          if (range.format?.matchSourceVersion !== version)
+            range.format = undefined;
           event.dataTransfer.setData(MEDIA_DRAG_TYPE, range.path);
           event.dataTransfer.effectAllowed = "copy";
           // The timeline draws the clip where it will land; the pointer carries only its name.

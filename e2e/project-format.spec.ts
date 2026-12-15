@@ -298,8 +298,11 @@ async function firstDrop(page: Page, source: string) {
   return project;
 }
 
-async function dropVideo(page: Page) {
-  await startMediaDrag(page, page.getByRole("listitem", { name: "take.mp4" }));
+async function dropVideo(
+  page: Page,
+  from = page.getByRole("listitem", { name: "take.mp4" }),
+) {
+  await startMediaDrag(page, from);
   const lane = (await page.locator(".tl-lane.video").first().boundingBox())!;
   await page.mouse.move(lane.x + 2, lane.y + lane.height / 2, { steps: 8 });
   await page.mouse.up();
@@ -337,6 +340,31 @@ test("Match after marking In keeps the mark through a format Undo", async ({
   await expect(facts).toContainText("00:00:03:00");
   expect(await readFile(join(project.path, "index.html"), "utf8")).toContain(
     'src="assets/take.mp4"',
+  );
+});
+
+test("Match follows a video renamed in Media while Source stays open", async ({
+  page,
+}, info) => {
+  const project = await firstDrop(page, info.outputPath("take.mp4"));
+  const row = page.getByRole("listitem", { name: "take.mp4" });
+  await expect(row).toHaveAttribute("draggable", "true");
+  await row.dblclick();
+  const name = page.locator(".edit-source-name");
+  await expect(name).toHaveText("take.mp4");
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+  await page.getByRole("textbox", { name: "Rename take.mp4" }).fill("renamed");
+  await page.keyboard.press("Enter");
+  await expect(name).toHaveText("renamed.mp4");
+  await expect(
+    page.getByRole("listitem", { name: "renamed.mp4" }),
+  ).toHaveAttribute("draggable", "true");
+  const match = await dropVideo(page, page.locator(".edit-source-media"));
+  await match.click();
+  await expect(page.locator(".inspector-facts")).toContainText("640 × 360");
+  expect(await readFile(join(project.path, "index.html"), "utf8")).toContain(
+    'src="assets/renamed.mp4"',
   );
 });
 
