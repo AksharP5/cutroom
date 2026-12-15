@@ -7,7 +7,6 @@
   min-width: 0;
   min-height: 0;
   display: grid;
-  /* The header and the bar are 44px (--size-bar, with this fallback until tokens.css defines it). */
   grid-template-rows:
     var(--size-bar, 44px) minmax(0, 1fr) var(--size-bar, 44px)
     var(--edit-timeline-height);
