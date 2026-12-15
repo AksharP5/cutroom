@@ -169,6 +169,63 @@ test("a scene opens in the editor, edits and undoes there, and Esc returns to th
   await expect(path).toHaveCount(0);
 });
 
+test("leaving a scene while the next project opens keeps that project's last timeline", async ({
+  page,
+  request,
+}) => {
+  const { project } = await scenes(request);
+  const next = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Next", duration: 4 },
+      })
+    ).json(),
+  );
+  const api = `/api/cutroom/projects/${next.id}`;
+  expect(
+    (
+      await request.post(`${api}/timelines/duplicate`, {
+        data: { name: "Copy" },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.put(`${api}/timeline-open`, {
+        data: { composition: "Copy.html" },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const path = page.getByRole("navigation", { name: "Composition" });
+  await timeline.locator('[data-clip="intro"]').dblclick();
+  await expect(path).toHaveText(/Scenes.*intro/);
+
+  // The next project has yet to say which timeline it reopens on.
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(`**/projects/${next.id}/timeline-open`, async (route) => {
+    if (route.request().method() === "GET") await answered;
+    await route.fallback();
+  });
+  const asked = page.waitForRequest(
+    (sent) =>
+      sent.method() === "GET" &&
+      sent.url().endsWith(`/projects/${next.id}/timeline-open`),
+  );
+  await page.evaluate((id) => (location.hash = `#project/${id}`), next.id);
+  await asked;
+  await path.getByRole("button").first().click();
+  await page.keyboard.press("Escape");
+  answer();
+  await expect(path).toHaveText("Copy");
+  const saved = await request.get(`${api}/timeline-open`);
+  expect(
+    z.object({ composition: z.string() }).parse(await saved.json()).composition,
+  ).toBe("Copy.html");
+});
+
 test("a delayed root failure stays off the valid scene's header", async ({
   page,
   request,

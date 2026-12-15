@@ -49,13 +49,8 @@ function go(
   frame?: (fps: Fps) => number,
 ) {
   const state = useTimeline.getState();
-  if (state.projectId !== projectId) {
-    if (parents.length) return;
-    early = { projectId, composition };
-    saveOpen(projectId, composition);
+  if (state.projectId !== projectId || state.composition === composition)
     return;
-  }
-  if (state.composition === composition) return;
   levels.set(level(projectId, state.composition), state.selection);
   // The timeline saves this with its zoom and scroll as it lets the level go.
   keepPlace(projectId, state.composition, {
@@ -304,7 +299,14 @@ export function openComposition(
 ) {
   const frame =
     seconds === undefined ? undefined : (fps: Fps) => toFrames(seconds, fps);
-  const { parents, composition: open } = useTimeline.getState();
+  const { parents, composition: open, projectId: shown } =
+    useTimeline.getState();
+  if (shown !== projectId) {
+    if (!isTimelinePath(composition)) return;
+    early = { projectId, composition };
+    saveOpen(projectId, composition);
+    return;
+  }
   const index = parents.indexOf(composition);
   if (index >= 0)
     return go(projectId, composition, parents.slice(0, index), frame);
