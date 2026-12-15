@@ -202,49 +202,55 @@ test("Play retries a failed GPU-off replacement without showing the old Screen s
   await expect(clock).not.toHaveText(stopped);
 });
 
-test("Play loads the saved Camera and level after a reported mix failure then GPU off", async ({
-  page,
-  request,
-  baseURL,
-}) => {
-  const { edit, live, first, shot, play } = await playingCamera(
-    page,
-    request,
-    baseURL,
+for (const playing of [false, true]) {
+  test(
+    playing
+      ? "GPU off restores the saved Camera and level during playback after a reported mix failure"
+      : "Play loads the saved Camera and level after a reported mix failure then GPU off",
+    async ({ page, request, baseURL }) => {
+      const { edit, live, first, shot, play } = await playingCamera(
+        page,
+        request,
+        baseURL,
+      );
+      if (!playing) await page.keyboard.press("Space");
+      const restore = await page.evaluateHandle(() => {
+        const browser: Window = window;
+        const fetch = browser.fetch;
+        browser.fetch = (input, init) =>
+          String(input).includes("cutroom-mix=1")
+            ? Promise.resolve(new Response(null, { status: 503 }))
+            : fetch(input, init);
+        return () => (browser.fetch = fetch);
+      });
+      await edit([{ type: "setTrack", index: 2, volume: 0.4 }]);
+      await expect(
+        page.getByText("The preview could not be updated (HTTP 503)."),
+      ).toBeVisible();
+      await expect(page.locator(".edit-stage")).toHaveAttribute(
+        "data-handoff",
+        "showing",
+      );
+      await restore.evaluate((reset) => {
+        reset();
+      });
+      await disableGpu(page);
+      await expect(live).toBeHidden();
+      const clock = page.locator(".edit-timecode button");
+      const stopped = await clock.innerText();
+      if (!playing) await play.click();
+      await expect(live).not.toHaveAttribute("src", first!);
+      await shot("camera");
+      await expect(
+        live.contentFrame().locator('hf-audio-group[data-cutroom-track="2"]'),
+      ).toHaveAttribute("data-volume", "0.4");
+      await expect(clock).not.toHaveText(stopped);
+      await expect(play).toHaveAttribute("aria-pressed", "true");
+      const resumed = await clock.innerText();
+      await expect(clock).not.toHaveText(resumed);
+    },
   );
-  await page.keyboard.press("Space");
-  const restore = await page.evaluateHandle(() => {
-    const browser: Window = window;
-    const fetch = browser.fetch;
-    browser.fetch = (input, init) =>
-      String(input).includes("cutroom-mix=1")
-        ? Promise.resolve(new Response(null, { status: 503 }))
-        : fetch(input, init);
-    return () => (browser.fetch = fetch);
-  });
-  await edit([{ type: "setTrack", index: 2, volume: 0.4 }]);
-  await expect(
-    page.getByText("The preview could not be updated (HTTP 503)."),
-  ).toBeVisible();
-  await expect(page.locator(".edit-stage")).toHaveAttribute(
-    "data-handoff",
-    "showing",
-  );
-  await restore.evaluate((reset) => {
-    reset();
-  });
-  await disableGpu(page);
-  await expect(live).toBeHidden();
-  const clock = page.locator(".edit-timecode button");
-  const stopped = await clock.innerText();
-  await play.click();
-  await expect(live).not.toHaveAttribute("src", first!);
-  await shot("camera");
-  await expect(
-    live.contentFrame().locator('hf-audio-group[data-cutroom-track="2"]'),
-  ).toHaveAttribute("data-volume", "0.4");
-  await expect(clock).not.toHaveText(stopped);
-});
+}
 
 test("a live Camera switch, track gain and combined restore keep one playing document", async ({
   page,

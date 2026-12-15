@@ -969,17 +969,23 @@ export function Viewer({
     checking.current?.abort();
     refresh.current?.push(change);
   }, [change]);
+  const loadRequiredPage = () => {
+    const { kind } = shownHandoff.current;
+    if (
+      !refresh.current?.busy() &&
+      (kind === "showing" || kind === "failed" || kind === "waiting-for-range")
+    )
+      reload(shownRevision.current);
+  };
+  useLayoutEffect(() => {
+    if (needsPage) loadRequiredPage();
+  }, [needsPage]);
   useLayoutEffect(() => {
     const closing = new AbortController();
     transport.waitToStart(() => {
       if (owner.current.needsPage) {
         const wait = (replacement.current ??= Promise.withResolvers<boolean>());
-        const { kind } = shownHandoff.current;
-        if (
-          (kind === "showing" || kind === "failed") &&
-          !refresh.current?.busy()
-        )
-          reload(shownRevision.current);
+        loadRequiredPage();
         return { required: wait.promise };
       }
       if (scriptRevision === "saving" || scriptRevision > scriptReady.current) {
@@ -1228,11 +1234,6 @@ export function Viewer({
   }, [handoff]);
 
   const reloading = !!candidate && candidate.gen === handoff.confirmed?.gen;
-  useLayoutEffect(() => {
-    if (!needsPage || retained?.revision !== revision) return;
-    checking.current?.abort();
-    reload(revision);
-  }, [needsPage]);
   useLayoutEffect(() => {
     if (reloading) transport.suspend();
   }, [reloading]);
