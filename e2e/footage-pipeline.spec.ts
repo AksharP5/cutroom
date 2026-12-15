@@ -1534,6 +1534,55 @@ test("the footage pipeline draws phone and camera footage as HyperFrames does: t
   }
 });
 
+test("jumping to a prepared cut within a GOP does not decode its opening again", async ({
+  page,
+  request,
+}) => {
+  const created = await project(request, { num: 30, den: 1 }, () =>
+    [
+      `<video id="first" src="camera.mp4" muted data-start="0" data-duration="1" data-track-index="0" style="${fill}"></video>`,
+      `<video id="later" src="camera.mp4" muted data-start="1" data-duration="1" data-media-start="2" data-track-index="0" style="${fill}"></video>`,
+    ].join("\n"),
+  );
+  await numbered(join(created.path, "camera.mp4"), "30", undefined, undefined, [
+    "-g",
+    "90",
+    "-sc_threshold",
+    "0",
+    "-bf",
+    "0",
+  ]);
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    window.VideoDecoder = class extends VideoDecoder {
+      constructor(init: VideoDecoderInit) {
+        super({
+          ...init,
+          output(frame) {
+            if (frame.timestamp === 2_000_000) performance.mark("opening");
+            init.output(frame);
+          },
+        });
+      }
+    };
+  });
+  await page.goto(`/#project/${created.id}`);
+  const exact = page.locator('.edit-pipeline[data-standin="false"]');
+  await expect(exact).toHaveAttribute("data-frame", "0");
+  const openings = () =>
+    page.evaluate(() => performance.getEntriesByName("opening").length);
+  await expect.poll(openings).toBe(1);
+  const shots = [];
+  for (const frame of [30, 31]) {
+    await typeFrame(page, frame, 30);
+    await expect(exact).toHaveAttribute("data-frame", String(frame));
+    shots.push(await settledShot(page));
+  }
+  const results = await compare(page, shots, shots);
+  expect(results.map(({ numbers }) => numbers[1])).toEqual([60, 61]);
+  expect(await openings()).toBe(1);
+});
+
 test("a paused seek shows the leading picture of an open GOP after preparing a later cut", async ({
   page,
   request,
