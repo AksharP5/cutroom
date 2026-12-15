@@ -299,8 +299,11 @@ export function openComposition(
 ) {
   const frame =
     seconds === undefined ? undefined : (fps: Fps) => toFrames(seconds, fps);
-  const { parents, composition: open, projectId: shown } =
-    useTimeline.getState();
+  const {
+    parents,
+    composition: open,
+    projectId: shown,
+  } = useTimeline.getState();
   if (shown !== projectId) {
     if (!isTimelinePath(composition)) return;
     early = { projectId, composition };
