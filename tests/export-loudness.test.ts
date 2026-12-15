@@ -5,6 +5,93 @@ import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { measureLoudness } from "../src/server/timeline/audio";
+import { startMixWorker } from "../src/server/timeline/loudness";
+
+async function mix(root: string, durationFrames: number, outputPath?: string) {
+  const { worker, events } = startMixWorker({
+    projectDir: root,
+    entryFile: "index.html",
+    sources: {},
+    cacheDir: join(root, "cache"),
+    fps: { num: 30, den: 1 },
+    durationFrames,
+    clips: { voice: { stem: "dialogue", track: 0 } },
+    wav: outputPath ? { outputPath, stems: [], range: null } : undefined,
+  });
+  expect((await Array.fromAsync(events)).at(-1)?.type).toBe(
+    outputPath ? "exported" : "report",
+  );
+  expect(await worker.exited).toBe(0);
+}
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a WAV export after a loudness scan preserves quiet 24-bit samples through a loop",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-wav-"));
+    try {
+      const source = join(root, "quiet.wav");
+      const outputPath = join(root, "mix.wav");
+      const signal =
+        "aevalsrc=0.000005*(1+sin(2*PI*493*t))|0.02*cos(2*PI*733*t):s=48000:d=1";
+      await Bun.$`ffmpeg -v error -f lavfi -i ${signal} -c:a pcm_s24le ${source}`;
+      await writeFile(
+        join(root, "index.html"),
+        `<main data-composition-id="main" data-duration="2" data-fps="30">
+          <audio id="voice" src="quiet.wav" data-start="0" data-duration="2" loop></audio>
+        </main>`,
+      );
+      await mix(root, 60);
+      await mix(root, 60, outputPath);
+      const samples = async (path: string) =>
+        (await Bun.$`ffmpeg -v error -i ${path} -f s24le -`.quiet()).stdout;
+      const cycle = await samples(source);
+      expect(
+        (await samples(outputPath)).equals(Buffer.concat([cycle, cycle])),
+      ).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "hot clip effects still saturate before the bus and Main turn them down",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-gain-"));
+    try {
+      const outputPath = join(root, "mix.wav");
+      const source = join(root, "hot.wav");
+      await Bun.$`ffmpeg -v error -f lavfi -i 'aevalsrc=0.75|-0.75:s=48000:d=1' -c:a pcm_s24le ${source}`;
+      const gain = (db: number) =>
+        `data-fx-chain='{"version":1,"nodes":[{"type":"gain","id":"level","params":{"gain":${db}}}]}'`;
+      await writeFile(
+        join(root, "index.html"),
+        `<main data-composition-id="main" data-duration="1" data-fps="30"
+          data-cutroom-main-gain="level" ${gain(20 * Math.log10(0.5))}>
+          <hf-audio-group id="bus" data-volume="0.25"></hf-audio-group>
+          <audio id="voice" src="hot.wav" data-start="0" data-duration="1"
+            data-audio-group="bus" ${gain(12)}></audio>
+        </main>`,
+      );
+      await mix(root, 30, outputPath);
+      const samples = new Float32Array(
+        (
+          await Bun.$`ffmpeg -v error -i ${outputPath} -f f32le -`.quiet()
+        ).arrayBuffer(),
+      );
+      expect(samples.length).toBe(96_000);
+      expect(
+        samples.every(
+          (sample, i) => sample === ((i % 2 ? -1 : 1) * (32767 / 32768)) / 8,
+        ),
+      ).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a marked export at -16 LUFS delivers its range at -16 LUFS under -1 dBTP, whatever plays just outside it",

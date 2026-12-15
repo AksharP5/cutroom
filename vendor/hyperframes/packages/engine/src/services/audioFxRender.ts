@@ -1,4 +1,4 @@
-// Modified by Cutroom to move samples to and from the effect page as raw bytes over loopback.
+// Modified by Cutroom to move samples over loopback as raw bytes and process 24-bit PCM.
 /**
  * Applies an audio FX chain to a WAV at render time.
  *
@@ -46,16 +46,9 @@ interface WavData {
   samples: Float32Array;
   sampleRate: number;
   channels: number;
-  /** True when the source was 32-bit float rather than 16-bit PCM. Carried so
-   *  the output can be written back in the same format — see `writeWav`. */
-  float: boolean;
+  bits: number;
 }
 
-/**
- * Minimal reader for the WAVs the mixer produces upstream. Handles 16-bit PCM
- * and 32-bit float, the two formats the trim/extract steps emit; anything else
- * is refused rather than silently misread as noise.
- */
 /** Walk the chunks for the format and the payload, in whatever order they sit. */
 function readWavChunks(buf: Buffer): {
   format: number;
@@ -98,13 +91,12 @@ export interface WavHeader {
   channels: number;
   sampleRate: number;
   bits: number;
-  float: boolean;
   dataOffset: number;
   dataBytes: number;
 }
 
 /** The most `readFileSync` returns in one call. */
-const MAX_WHOLE_FILE_BYTES = 2 ** 31 - 1;
+export const MAX_WHOLE_FILE_BYTES = 2 ** 31 - 1;
 
 const HEADER_PROBE_BYTES = 64 * 1024;
 
@@ -131,7 +123,6 @@ export function readWavHeader(path: string): WavHeader | null {
       channels,
       sampleRate,
       bits,
-      float: format === 3 && bits === 32,
       dataOffset: dataBody,
       dataBytes,
     };
@@ -151,11 +142,11 @@ export function readWav(path: string): WavData {
     samples: decodeSamples(data, format, bits, path),
     sampleRate,
     channels,
-    float: format === 3 && bits === 32,
+    bits,
   };
 }
 
-/** Interleaved samples as floats, for the two formats the mixer emits upstream. */
+/** Interleaved samples as floats, for the formats the mixer emits upstream. */
 function decodeSamples(data: Buffer, format: number, bits: number, path: string): Float32Array {
   if (format === 3 && bits === 32) {
     const n = Math.floor(data.length / 4);
@@ -167,76 +158,65 @@ function decodeSamples(data: Buffer, format: number, bits: number, path: string)
     for (let i = 0; i < n; i++) copied[i] = data.readFloatLE(i * 4);
     return copied;
   }
-  if (format === 1 && bits === 16) {
-    const n = Math.floor(data.length / 2);
+  if (format === 1 && (bits === 16 || bits === 24)) {
+    const bytes = bits / 8;
+    const scale = 2 ** (bits - 1);
+    const n = Math.floor(data.length / bytes);
     const out = new Float32Array(n);
-    for (let i = 0; i < n; i++) out[i] = data.readInt16LE(i * 2) / 32768;
+    for (let i = 0; i < n; i++) out[i] = data.readIntLE(i * bytes, bytes) / scale;
     return out;
   }
   throw new AudioFxRenderError(`Unsupported WAV format ${format}/${bits}-bit: ${path}`);
 }
 
-function wavHeader(bytes: number, sampleRate: number, channels: number, float: boolean): Buffer {
-  const bytesPerSample = float ? 4 : 2;
+function wavHeader(bytes: number, sampleRate: number, channels: number, bits: number): Buffer {
+  const bytesPerSample = bits / 8;
   const buf = Buffer.alloc(44);
   buf.write("RIFF", 0, "ascii");
   buf.writeUInt32LE(Math.min(0xffffffff, 36 + bytes), 4);
   buf.write("WAVE", 8, "ascii");
   buf.write("fmt ", 12, "ascii");
   buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(float ? 3 : 1, 20); // IEEE_FLOAT / PCM
+  buf.writeUInt16LE(bits === 32 ? 3 : 1, 20); // IEEE_FLOAT / PCM
   buf.writeUInt16LE(channels, 22);
   buf.writeUInt32LE(sampleRate, 24);
   buf.writeUInt32LE(sampleRate * channels * bytesPerSample, 28);
   buf.writeUInt16LE(channels * bytesPerSample, 32);
-  buf.writeUInt16LE(float ? 32 : 16, 34);
+  buf.writeUInt16LE(bits, 34);
   buf.write("data", 36, "ascii");
   buf.writeUInt32LE(Math.min(0xffffffff, bytes), 40);
   return buf;
 }
 
-function encodeSamples(samples: Float32Array, float: boolean): Buffer {
+function encodeSamples(samples: Float32Array, bits: number): Buffer {
   const n = samples.length;
-  const buf = Buffer.alloc(n * (float ? 4 : 2));
+  const bytes = bits / 8;
+  const buf = Buffer.alloc(n * bytes);
+  // Keep the clip's existing transfer and saturation level at either integer depth.
+  const scale = 32767 * 2 ** (bits - 16);
   for (let i = 0; i < n; i++) {
-    if (float) {
+    if (bits === 32) {
       buf.writeFloatLE(samples[i] ?? 0, i * 4);
       continue;
     }
     // Clamp before scaling: a limiter set to 0 dB or a resonant filter can push
     // past full scale, and wrapping would turn that into a click.
     const v = Math.max(-1, Math.min(1, samples[i] ?? 0));
-    buf.writeInt16LE(Math.round(v * 32767), i * 2);
+    buf.writeIntLE(Math.round(v * scale), i * bytes, bytes);
   }
   return buf;
 }
 
-/**
- * Write interleaved samples, preserving the channel count.
- *
- * 16-bit by default rather than the float32 this used to emit: the very next
- * step in the mixer bakes the volume envelope into the samples, and that baker
- * accepted only 16-bit PCM. Emitting float meant enabling any effect silently
- * downgraded a track's volume automation to the ffmpeg expression path, which is
- * capped at 32 straight segments — so a curved envelope was quantised and a
- * dense one could fall back to rendering at base volume.
- *
- * `float` opts back out, for the ONE input that needs it: a group sub-mix. Its
- * members sum at unity, so the sum can legitimately exceed full scale, and the
- * group's fader is applied downstream — clamping here handed that headroom back
- * one step before the thing that was going to reduce it, which is the same bug
- * the float intermediate exists to avoid. Safe now only because the envelope
- * baker reads float too; before that it was not.
- */
+/** Preserve the input format: clips saturate, while group sums keep their float headroom. */
 export function writeWav(
   path: string,
   samples: Float32Array,
   sampleRate: number,
   channels = 1,
-  float = false,
+  bits = 16,
 ): void {
-  const body = encodeSamples(samples, float);
-  const buf = Buffer.concat([wavHeader(body.length, sampleRate, channels, float), body]);
+  const body = encodeSamples(samples, bits);
+  const buf = Buffer.concat([wavHeader(body.length, sampleRate, channels, bits), body]);
   // lgtm[js/insecure-temporary-file] — `path` is always inside a directory the
   // caller made with `mkdtempSync`, never a name assembled directly under
   // `tmpdir()`: the render output goes to the producer's work dir, itself created as
@@ -418,7 +398,7 @@ async function renderInSegments(
   },
   limits: AudioFxStreamingLimits,
 ): Promise<boolean> {
-  const { sampleRate, channels, float } = header;
+  const { sampleRate, channels, bits } = header;
   const totalFrames = Math.floor(header.dataBytes / ((channels * header.bits) / 8));
   const gainAt = envelopeWalkerFor(options.envelope);
   const prerollSeconds = chainPrerollSeconds(chain, limits, options.trackId);
@@ -427,7 +407,7 @@ async function renderInSegments(
   try {
     // Same directory rule as writeWav: the caller's mkdtemp work dir.
     outFd = openSync(outputWav, "w");
-    writeSync(outFd, wavHeader(0, sampleRate, channels, float));
+    writeSync(outFd, wavHeader(0, sampleRate, channels, bits));
     let written = 0;
     for (const seg of planAudioFxSegments(totalFrames, sampleRate, {
       ...limits,
@@ -449,11 +429,11 @@ async function renderInSegments(
         plane.subarray(skip, seg.last ? rendered : seg.keepTo - seg.readFrom),
       );
       if (gainAt) applyEnvelopeToPlanes(kept, sampleRate, gainAt, seg.keepFrom);
-      const bytes = encodeSamples(interleave(kept), float);
+      const bytes = encodeSamples(interleave(kept), bits);
       writeFileSync(outFd, bytes);
       written += bytes.length;
     }
-    writeSync(outFd, wavHeader(written, sampleRate, channels, float), 0, 44, 0);
+    writeSync(outFd, wavHeader(written, sampleRate, channels, bits), 0, 44, 0);
   } finally {
     closeSync(inFd);
     if (outFd !== undefined) closeSync(outFd);
@@ -557,7 +537,7 @@ export async function applyAudioFxChain(
     if (gainAt) applyEnvelopeToPlanes(outPlanes, input.sampleRate, gainAt);
     // Same format in as out: a float input is a group sub-mix whose headroom
     // must survive to its fader (see writeWav).
-    writeWav(outputWav, interleave(outPlanes), input.sampleRate, outPlanes.length, input.float);
+    writeWav(outputWav, interleave(outPlanes), input.sampleRate, outPlanes.length, input.bits);
     return { path: outputWav, envelopeBaked: gainAt !== null };
   });
 }

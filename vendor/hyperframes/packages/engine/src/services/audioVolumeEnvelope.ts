@@ -1,3 +1,4 @@
+// Modified by Cutroom to bake envelopes into 24-bit PCM.
 /**
  * Sample-accurate volume automation.
  *
@@ -10,9 +11,7 @@
  * sample, and keeps the downstream ffmpeg `amix`/AAC encode untouched — so the
  * output (and the golden baselines) only change where a fade is actually applied.
  *
- * The prepared tracks are always `pcm_s16le`, 48 kHz, stereo (see
- * `extractAudioSegment`). Anything else is rejected so
- * the caller can fall back to the expression path rather than corrupting audio.
+ * Prepared clips use integer PCM. Group sums use float to retain headroom.
  */
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -25,15 +24,9 @@ import { riffChunks, wavFormatTag } from "./wavChunks.js";
 const PCM_FORMAT = 1; // WAVE_FORMAT_PCM
 const FLOAT_FORMAT = 3; // WAVE_FORMAT_IEEE_FLOAT
 
-interface WavLayout {
-  numChannels: number;
-  sampleRate: number;
+interface WavLayout extends WavFmt {
   dataOffset: number;
   dataSize: number;
-  /** 16-bit integer, or 32-bit float — the group sub-mix writes float so an
-   *  over-unity member sum is not hard-clipped before the group's own FX and
-   *  fader get to act on it. */
-  float: boolean;
 }
 
 /**
@@ -47,20 +40,18 @@ interface WavLayout {
 interface WavFmt {
   numChannels: number;
   sampleRate: number;
-  /** 16-bit integer PCM, or 32-bit IEEE float. Anything else is unreadable. */
-  float: boolean;
+  bits: number;
 }
 
 /** The `fmt ` chunk, or null for a format this cannot safely edit in place. */
 function readFmtChunk(buffer: Buffer, body: number, size: number): WavFmt | null {
   const format = wavFormatTag(buffer, body, size);
   const bits = buffer.readUInt16LE(body + 14);
-  const float = format === FLOAT_FORMAT;
-  if (!float && format !== PCM_FORMAT) return null;
-  if (bits !== (float ? 32 : 16)) return null;
+  const pcm = format === PCM_FORMAT && (bits === 16 || bits === 24);
+  if (!pcm && !(format === FLOAT_FORMAT && bits === 32)) return null;
   const numChannels = buffer.readUInt16LE(body + 2);
   if (numChannels < 1) return null;
-  return { numChannels, sampleRate: buffer.readUInt32LE(body + 4), float };
+  return { numChannels, sampleRate: buffer.readUInt32LE(body + 4), bits };
 }
 
 function isRiffWave(buffer: Buffer): boolean {
@@ -123,8 +114,8 @@ export function createEnvelopeWalker(
   };
 }
 
-/** Every sample scaled by the envelope, in place, in whichever of the two
- *  formats the layout reports. Float is NOT clamped: it is the format the group
+/** Every sample scaled by the envelope, in place.
+ *  Float is NOT clamped: it is the format the group
  *  sub-mix writes precisely so an over-unity sum keeps its headroom until
  *  something downstream chooses to reduce it. */
 function scaleSamples(
@@ -132,15 +123,17 @@ function scaleSamples(
   layout: WavLayout,
   gainAt: (seconds: number) => number,
 ): void {
-  const { numChannels, sampleRate, dataOffset, dataSize, float } = layout;
-  const bytesPerSample = float ? 4 : 2;
+  const { numChannels, sampleRate, dataOffset, dataSize, bits } = layout;
+  const bytesPerSample = bits / 8;
   const frameBytes = numChannels * bytesPerSample;
   const frameCount = Math.floor(dataSize / frameBytes);
-  const scaleOne = float
+  const step = 2 ** (bits - 16);
+  const scaleOne = bits === 32
     ? (at: number, gain: number) => buffer.writeFloatLE(buffer.readFloatLE(at) * gain, at)
     : (at: number, gain: number) => {
-        const scaled = Math.round(buffer.readInt16LE(at) * gain);
-        buffer.writeInt16LE(scaled < -32768 ? -32768 : scaled > 32767 ? 32767 : scaled, at);
+        const scaled = Math.round(buffer.readIntLE(at, bytesPerSample) * gain);
+        const clipped = Math.max(-32768 * step, Math.min(32767 * step, scaled));
+        buffer.writeIntLE(clipped, at, bytesPerSample);
       };
 
   for (let frame = 0; frame < frameCount; frame += 1) {
@@ -155,8 +148,7 @@ function scaleSamples(
 /**
  * Multiply a prepared WAV's samples by a time-varying gain envelope in place.
  *
- * @returns `true` if the envelope was applied; `false` if the file is neither
- *   16-bit PCM nor 32-bit float (caller should fall back to the expression path).
+ * @returns `true` if applied, `false` to fall back to the expression path.
  */
 export function applyVolumeEnvelopeToWav(
   wavPath: string,
