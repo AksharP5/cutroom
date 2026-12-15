@@ -338,7 +338,7 @@ function parseElements(html: string) {
     if (range.end > reach) reach = range.end;
     range.reach = reach;
   }
-  return { roots, nodes, owned, document };
+  return { roots, nodes, owned, document: new WeakRef(document) };
 }
 
 function collectDescendants(
@@ -562,7 +562,7 @@ const MARKUPS_KEPT = 8;
 /** Read-only: the preview often needs the same source offsets the track mix just read. */
 export function compositionDocument(html: string, scope: CompositionScope) {
   return (
-    markups[scope].get(html)?.document ??
+    markups[scope].get(html)?.document.deref() ??
     parse(html, { sourceCodeLocationInfo: true })
   );
 }
