@@ -298,13 +298,15 @@ A clip with sound, and a track, carry an effect chain in `fx`, in signal order. 
   "type": "setClip",
   "clipId": "voice",
   "fx": [
-    { "preset": "voice-clean" },
+    { "job": "reduce-mud" },
     { "type": "limiter", "params": { "limit": -3 } }
   ]
 }
 ```
 
-An entry is an effect, `{ type, params, enabled, label, id }`, or a preset, `{ preset }`, which adds that preset's effects. An entry naming an existing `id` of the same type keeps what it leaves out, so `{ "id": "n2", "type": "limiter", "enabled": false }` only bypasses that limiter. `[]` removes every effect. Types are `gain`, `peaking`, `lowshelf`, `highshelf`, `highpass`, `lowpass`, `compressor`, `limiter`, `truepeak`, `gate`, `denoise`, `saturate`, `bitcrush`, `pitchshift`, `delay`, `chorus`, `phaser` and `reverb`. Presets are `voice-clean`, `voice-broadcast`, `voice-warm`, `rumble-cut`, `room-gate`, `boom-tame`, `harsh-tame`, `telephone`, `radio-am`, `megaphone`, `lofi-tape`, `pa-system`, `intercom`, `doofus-worble`, `chipmunk`, `giant`, `monster`, `room-tight`, `room-natural`, `hall`, `slap-echo` and `dub-throw`. A parameter out of range is refused with the effect's range. A chain holds up to 32 effects. A track's chain processes every clip on it except those with `trackGainWarning`. A clip whose authored chain Cutroom cannot read is refused, and `sourceRestrictions.fx` says why.
+This reads back as `[{ "id": "n1", "type": "peaking", "label": "Reduce Mud", "params": { "frequency": 250, "gain": -3, "q": 1.2 } }, { "id": "n2", "type": "limiter", "params": { "limit": -3 } }]`.
+
+An entry is an effect, `{ type, params, enabled, label, id }`, a preset, `{ preset }`, which adds that preset's effects, or a job, `{ job }`, which adds one `peaking` effect set for a common problem and labelled for it, as the first rows of the editor's Add effect do. Jobs are `tame-boominess`, `reduce-mud`, `reduce-boxiness`, `add-clarity` and `soften-harshness`; a job takes no other fields. Once added it is an ordinary effect: keep it with its `id` and `type`, and change its `frequency`, `gain` or `q` through `params`, so `{ "id": "n1", "type": "peaking", "params": { "gain": -5 } }` cuts the mud deeper. Sending `{ job }` again adds another. The editor's one-knob control for a compressor, gate, saturation, reverb or bitcrush has no command of its own; set those effects' `params` directly. An entry naming an existing `id` of the same type keeps what it leaves out, so `{ "id": "n2", "type": "limiter", "enabled": false }` only bypasses that limiter. `[]` removes every effect. Types are `gain`, `peaking`, `lowshelf`, `highshelf`, `highpass`, `lowpass`, `compressor`, `limiter`, `truepeak`, `gate`, `denoise`, `saturate`, `bitcrush`, `pitchshift`, `delay`, `chorus`, `phaser` and `reverb`. Presets are `voice-clean`, `voice-broadcast`, `voice-warm`, `rumble-cut`, `room-gate`, `boom-tame`, `harsh-tame`, `telephone`, `radio-am`, `megaphone`, `lofi-tape`, `pa-system`, `intercom`, `doofus-worble`, `chipmunk`, `giant`, `monster`, `room-tight`, `room-natural`, `hall`, `slap-echo` and `dub-throw`. A parameter out of range is refused with the effect's range. A chain holds up to 32 effects. A track's chain processes every clip on it except those with `trackGainWarning`. A clip whose authored chain Cutroom cannot read is refused, and `sourceRestrictions.fx` says why.
 
 ### Ducking and loudness
 
