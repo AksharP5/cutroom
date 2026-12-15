@@ -59,7 +59,6 @@ import {
   TabOriginSchema,
   CommandBatchSchema,
   CopyClipsSchema,
-  TimelineSettingsSchema,
   emptyTimelineSettings,
 } from "../../shared/timeline/schema";
 import type {
@@ -69,7 +68,6 @@ import type {
   CommandInput,
   RippleCut,
   Timeline,
-  TimelineSettings,
   TimelineView,
   Track,
 } from "../../shared/timeline/schema";
@@ -120,7 +118,7 @@ import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
 import { mediaFacts, offlineClipFiles, picturesAt } from "./media";
-import { readTimeline } from "./read";
+import { readTimeline, revisionOf } from "./read";
 import { prepareFrozenFrames, saveFrozenFrames } from "./freeze";
 import { freezeCompanion } from "../projects/freezeAssets";
 import { versionFiles } from "./versions";
@@ -149,12 +147,6 @@ import {
   TimelineReplyFormatSchema,
   agentEditReply,
 } from "../mcp/timelineReply";
-
-/** One revision covers both halves of the timeline: composition HTML and its sidecar settings. */
-const revisionOf = (sourceVersion: string, settings: TimelineSettings) =>
-  fileContentVersion(
-    `${sourceVersion}\n${JSON.stringify(TimelineSettingsSchema.parse(settings))}`,
-  );
 
 const refused = (c: Context, error: unknown) => {
   if (!(error instanceof TimelineError)) throw error;

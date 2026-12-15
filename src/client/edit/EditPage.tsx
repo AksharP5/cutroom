@@ -369,7 +369,7 @@ export function EditPage({
     let revision = 0;
     let sourceRevision = 0;
     let required = 0;
-    let latest: Promise<boolean | null> | null = null;
+    let latest: ReturnType<typeof scriptEdits.getState> = null;
     const refreshPreview = (path: string, version: string | null) => {
       revision++;
       if (path === useTimeline.getState().composition)
@@ -394,21 +394,49 @@ export function EditPage({
       )
         return;
       const before = revision;
-      latest = edit.saved;
+      const { fps, frame } = useTransport.getState();
+      const follow =
+        edit.cutAt == null
+          ? undefined
+          : transport.followCut(toFrames(edit.cutAt, fps));
+      latest = edit;
       setScriptRevision("saving");
       void edit.saved.then(async (saved) => {
-        await editsLanding(projectId, edit.composition);
-        if (closing.signal.aborted || latest !== edit.saved) return;
+        const pending = editsLanding(projectId, edit.composition);
+        const cut =
+          saved && typeof saved === "object" && !pending ? saved : null;
+        const target = cut && toFrames(cut.splice, fps);
+        if (target === null || target === frame) follow?.();
+        await pending;
+        if (closing.signal.aborted || latest !== edit) return follow?.();
         // A Play pressed before an error does not start once the error shows.
         if (!saved) transport.cancelStart();
         // A save whose reply was lost may still have changed the file, so Play waits for it too.
         if (saved !== false) {
           if (sourceRevision <= before) refreshPreview(edit.composition, null);
           required = revision;
-          await refreshTimeline(projectId, closing.signal, edit.composition, {
-            saveLanded: true,
-          });
-          if (closing.signal.aborted || latest !== edit.saved) return;
+          try {
+            await refreshTimeline(projectId, closing.signal, edit.composition, {
+              saveLanded: true,
+              onRead(revision, history) {
+                // History and timeline are independent reads. Either can already
+                // show an Undo or another edit while the other still shows the cut.
+                const last = history.entries.at(-1);
+                if (
+                  latest === edit &&
+                  revision === cut?.revision &&
+                  last &&
+                  !last.undone &&
+                  last.id === cut.entry &&
+                  target !== null
+                )
+                  follow?.(target);
+              },
+            });
+          } finally {
+            follow?.();
+          }
+          if (closing.signal.aborted || latest !== edit) return;
         }
         if (useWorkspace.getState().editorErrors.timeline)
           transport.cancelStart();

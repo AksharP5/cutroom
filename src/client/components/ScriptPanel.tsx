@@ -32,6 +32,7 @@ import {
   type TranscriptView,
 } from "../../shared/project";
 import type { CaptionsView } from "../../shared/captions";
+import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
 import { SelectMenu } from "./SelectMenu";
 import { MenuButton } from "./MenuButton";
 import {
@@ -641,13 +642,18 @@ export const ScriptPanel = memo(function ScriptPanel({
     setNotice("");
     setAlsoCut(null);
     try {
+      const word =
+        input.action === "cut"
+          ? selectedWords.find((item) => item.timelineStart !== null)
+          : undefined;
       // An Undo pressed before the reply waits for it, so it takes back this cut.
       const edit = queueNoteChange(projectId, async () => {
         const source = await api(
           `/projects/${projectId}/source?path=${encodeURIComponent(active.sourceFile)}`,
           SourceSchema,
         );
-        return api(
+        let entry: string | null = null;
+        const { removed, revision, ...view } = await api(
           `/projects/${projectId}/transcripts/${active.id}/cuts`,
           TranscriptEditSchema,
           json("POST", {
@@ -655,13 +661,42 @@ export const ScriptPanel = memo(function ScriptPanel({
             ...(selected.length && { wordIds: selected }),
             expectedVersion: source.version,
           }),
+          (headers) => {
+            entry = headers.get(EDIT_HISTORY_HEADER);
+          },
         );
+        const middle =
+          word && word.timelineStart !== null && word.timelineEnd !== null
+            ? (word.timelineStart + word.timelineEnd) / 2
+            : null;
+        // Ranges are in the old timeline. Each splice moves by the cuts before it,
+        // including copies the script doesn't show, such as a cold open.
+        let closed = 0;
+        let splice: number | undefined;
+        const also: string[] = [];
+        for (const range of removed) {
+          const at = range.start - closed;
+          closed += range.end - range.start;
+          if (range.also) also.push(timecode(at));
+          else if (
+            middle !== null &&
+            range.start <= middle &&
+            middle < range.end
+          )
+            splice = at;
+        }
+        const saved =
+          splice !== undefined && entry
+            ? { splice, entry, revision }
+            : input.action === "restore" || removed.length > 0;
+        return { view, also, saved };
       });
       scriptEdits.setState({
         projectId,
         composition: active.sourceFile,
+        cutAt: word?.timelineStart,
         saved: edit.then(
-          ({ removed }) => input.action === "restore" || removed.length > 0,
+          ({ saved }) => saved,
           (error: unknown) =>
             error instanceof ApiError &&
             error.status >= 400 &&
@@ -670,7 +705,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               : null,
         ),
       });
-      const { removed, ...view } = await edit;
+      const { view, also, saved } = await edit;
       // The reply is the script after the cut, so it shows now rather than after the refresh
       // the edit starts, which waits behind the timeline and preview reloads.
       cutReplies.current++;
@@ -678,17 +713,9 @@ export const ScriptPanel = memo(function ScriptPanel({
         current.map((item) => (item.id === view.id ? view : item)),
       );
       const wordIds = selected;
-      setSelected([]);
-      if (input.action === "tighten" && !removed.length)
+      setSelected((current) => (current === selected ? [] : current));
+      if (input.action === "tighten" && !saved)
         setNotice(`No pause is longer than ${input.leave} s.`);
-      // A word the timeline plays again, as a cold open does, was cut there too. Ranges are listed
-      // in order as the timeline was; each now sits where the ones before it closed up.
-      let closed = 0;
-      const also = removed.flatMap(({ start, end, also }) => {
-        const at = start - closed;
-        closed += end - start;
-        return also ? [timecode(at)] : [];
-      });
       if (also.length) setAlsoCut({ at: also, wordIds });
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));

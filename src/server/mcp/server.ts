@@ -782,9 +782,9 @@ export function createMcpServer(options: McpOptions = {}) {
         input,
         {
           summary: true,
-          reply: async (result) => {
+          reply: (result) => {
             const change = transcriptChange(result);
-            const { removed } = TranscriptEditSchema.parse(result);
+            const { removed, revision } = TranscriptEditSchema.parse(result);
             const edit =
               input.action === "tighten"
                 ? {
@@ -798,15 +798,7 @@ export function createMcpServer(options: McpOptions = {}) {
                       ) / 1000,
                   }
                 : { removed };
-            const timeline = await requestLocal(
-              `/api/cutroom/projects/${id(projectId)}/timeline?composition=${id(change.sourceFile)}`,
-            );
-            const revision = timeline.ok
-              ? z
-                  .object({ revision: z.string() })
-                  .safeParse(await timeline.json()).data?.revision
-              : undefined;
-            return { ...change, ...edit, ...(revision && { revision }) };
+            return { ...change, ...edit, revision };
           },
         },
       ),

@@ -39,7 +39,11 @@ async function fixture(
   page: Page,
   scripts = "",
   css = "",
-  { indented = false, pipeline = false } = {},
+  {
+    indented = false,
+    pipeline = false,
+    audio = "sine=frequency=440:duration=10",
+  } = {},
 ) {
   const project = ProjectSchema.parse(
     await (
@@ -58,7 +62,7 @@ async function fixture(
     "-f",
     "lavfi",
     "-i",
-    "sine=frequency=440:duration=10",
+    audio,
     "-c:v",
     "libx264",
     "-preset",
@@ -988,16 +992,24 @@ test("an undo that starts an animation on another clip reloads and matches a fre
   await matchesFresh(page, project.id, [40, 60], "undo");
 });
 
-async function scriptCut(request: APIRequestContext, page: Page, markup = "") {
-  const { project } = await fixture(request, page, markup, "", {
+async function scriptCut(
+  request: APIRequestContext,
+  page: Page,
+  markup = "",
+  quietEdge = false,
+) {
+  const { project, edit } = await fixture(request, page, markup, "", {
     pipeline: true,
+    audio: quietEdge
+      ? "aevalsrc=if(between(t\\,0.412\\,0.456)\\,0\\,0.2*sin(880*PI*t)):s=48000:d=10"
+      : undefined,
   });
   const url = `/api/cutroom/projects/${project.id}/transcripts`;
   const imported = await request.post(`${url}/import`, {
     data: {
       mediaPath: "talk.mp4",
       words: [
-        { id: "one", text: "First", start: 0, end: 0.5 },
+        { id: "one", text: "First", start: 0, end: quietEdge ? 0.25 : 0.5 },
         { id: "two", text: "Second", start: 0.5, end: 1 },
       ],
     },
@@ -1014,8 +1026,157 @@ async function scriptCut(request: APIRequestContext, page: Page, markup = "") {
   );
   const picture = page.locator("iframe[data-live]").contentFrame();
   const cut = panel.getByRole("button", { name: "Cut", exact: true });
-  return { picture, cut, play, url };
+  return { picture, cut, play, url, panel, project, edit };
 }
+
+for (const [next, title] of [
+  ["play", "queued Play starts at the saved quiet edge without reloading"],
+  ["select", "a later word selection wins while a Script cut is saving"],
+  ["external", "a late Script cut reply leaves a newer external edit alone"],
+  [
+    "undone",
+    "a timeline restored after history was read cannot take a Script cut's playhead",
+  ],
+  [
+    "watched",
+    "a cut already shown by the watcher follows its saved edge on a fresh read",
+  ],
+  [
+    "failed",
+    "history alone cannot move the playhead when reading a Script cut fails",
+  ],
+] as const)
+  test(title, async ({ page, request }) => {
+    const { project, edit, panel, picture, cut, play, url } = await scriptCut(
+      request,
+      page,
+      "",
+      true,
+    );
+    const base = `/api/cutroom/projects/${project.id}`;
+    await expect
+      .poll(async () =>
+        (
+          await request.get(
+            `${base}/media/peaks?path=talk.mp4&level=0&start=0&end=2`,
+          )
+        ).status(),
+      )
+      .toBe(200);
+    const word = (name: string) =>
+      panel.getByRole("button", { name, exact: true });
+    await word("Second").click();
+    const clock = page.locator(".edit-now");
+    await expect(clock).toHaveText("00:00:00:15");
+    const original = await live(page);
+    const before = await token(page);
+    const frame = picture.locator("html");
+    await frame.evaluate((root) => {
+      let seek = 0;
+      window.addEventListener("message", ({ data }) => {
+        if (data?.source !== "cutroom-viewer") return;
+        if (data.action === "seek") seek = data.time;
+        if (data.action === "play")
+          root.dataset.playFrom = String(Math.round((seek * 30000) / 1001));
+      });
+    });
+    const hold = Promise.withResolvers<void>();
+    const written = Promise.withResolvers<void>();
+    const watched = next === "external" || next === "watched";
+    await page.route(`**${url}/*/cuts`, async (route) => {
+      if (watched) {
+        const response = await route.fetch();
+        written.resolve();
+        await hold.promise;
+        return route.fulfill({ response });
+      }
+      await hold.promise;
+      await route.continue();
+    });
+    const timeline = Promise.withResolvers<void>();
+    const delayed = Promise.withResolvers<void>();
+    if (next === "undone")
+      await page.route(`**${base}/timeline`, async (route) => {
+        delayed.resolve();
+        await timeline.promise;
+        await route.continue();
+      });
+    if (next === "failed")
+      await page.route(`**${base}/timeline`, (route) =>
+        route.fulfill({
+          status: 422,
+          json: { error: "Cut timeline unavailable" },
+        }),
+      );
+    await cut.click();
+    const reads = Promise.withResolvers<void>();
+    if (watched) {
+      await written.promise;
+      await expect
+        .poll(() => readRow(page, "Project", /^Undo/))
+        .toMatchObject({
+          label: expect.stringMatching(/^Undo Cut script words/),
+        });
+      await page.route(`**${base}/history`, async (route) => {
+        await reads.promise;
+        await route.continue();
+      });
+      if (next === "external")
+        await edit(
+          [{ type: "move", clipIds: ["title"], by: 3, mode: "overwrite" }],
+          "Move the title",
+        );
+    } else if (next !== "undone") {
+      await play.click();
+      if (next === "select") await word("First").click();
+    }
+    const answer = page.waitForResponse(`**${url}/*/cuts`);
+    const cutHistory =
+      next === "undone" &&
+      page.waitForResponse(
+        async (r) =>
+          r.url().endsWith(`${base}/history`) &&
+          (await r.text()).includes("Cut script words"),
+      );
+    hold.resolve();
+    await answer;
+    await expect(word("Second")).toHaveClass(/word-cut/);
+    if (next === "undone") {
+      await delayed.promise;
+      await cutHistory;
+      expect((await request.post(`${base}/history/undo`)).ok()).toBe(true);
+      timeline.resolve();
+      await expect(word("Second")).not.toHaveClass(/word-cut/);
+      await waitForPreview(page, { after: before });
+      await expect(clock).toHaveText("00:00:00:15");
+    } else if (next === "failed") {
+      await expect(page.getByText("Cut timeline unavailable")).toBeVisible();
+      await expect(clock).toHaveText("00:00:00:15");
+      await expect(play).toHaveAttribute("aria-pressed", "false");
+    } else if (watched) {
+      await expect(
+        panel.getByRole("button", { name: "Refresh media clips" }),
+      ).toBeEnabled();
+      await expect(clock).toHaveText("00:00:00:15");
+      reads.resolve();
+      await waitForPreview(page, { after: before });
+      if (next === "external")
+        await expect
+          .poll(() => readRow(page, "Project", /^Undo/))
+          .toMatchObject({ label: "Undo Move the title" });
+      await expect(clock).toHaveText(
+        next === "external" ? "00:00:00:15" : "00:00:00:13",
+      );
+    } else if (next === "select") {
+      await waitForPreview(page, { after: before });
+      await expect(clock).toHaveText("00:00:00:00");
+      await expect(word("First")).toHaveAttribute("aria-pressed", "true");
+      await expect(play).toHaveAttribute("aria-pressed", "false");
+    } else {
+      await expect(frame).toHaveAttribute("data-play-from", "13");
+      expect(await live(page)).toBe(original);
+    }
+  });
 
 test("Play after an immediate Script Undo accepts the restored picture without a watcher hash", async ({
   page,

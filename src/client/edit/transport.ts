@@ -383,6 +383,18 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         if (id === follows && get().held === "saving") set({ held: "saved" });
       };
     },
+    /** Pin the old picture until a word cut tells us where its edge landed. */
+    followCut(frame: number) {
+      const { state, held } = get();
+      if (held || state.kind !== "stopped" || get().frame !== frame) return;
+      const id = ++follows;
+      set({ held: "saving" });
+      return (splice?: number) => {
+        if (id !== follows || get().held !== "saving") return;
+        if (splice === undefined || splice === frame) set({ held: false });
+        else set({ held: "saved", frame: clamp(splice) });
+      };
+    },
     step(frames: number) {
       transport.seek(get().frame + frames);
       set({ steps: get().steps + 1 });
