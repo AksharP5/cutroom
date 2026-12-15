@@ -2,7 +2,7 @@
 // Modified by Cutroom to let its live preview rediscover adapter animations after adding clips,
 // leave proxy decisions to the preload pass, keep media its footage pipeline parked, and read
 // page animations and the composition length once per pass instead of once per element, and play
-// a looping clip for its whole window. A paused seek and a metadata event visit only the clips
+// a looping clip for its whole window. Play, Pause, paused seeks and metadata events visit the clips
 // near the playhead, and a paused metadata event skips visibility it cannot change. Its live mixer
 // and media versions use the Web Audio graph. A scene swap draws the new scene at the shown time
 // before its scripts run.
@@ -1509,6 +1509,7 @@ export function initSandboxRuntimeModular(): void {
     // a media element's `duration` follows its source.
     "id",
     "src",
+    "loop",
   ];
   // Sizing inputs too: postTimeline applies them, and it runs when this revision moves.
   const COMPOSITION_TIMING_ATTRIBUTES = [
@@ -6512,7 +6513,12 @@ export function initSandboxRuntimeModular(): void {
 
   const hardSyncAllMedia = (timeSeconds: number, tolerance = 0.001) => {
     // Same clips and source time as the media sync that follows, so it has nothing left to seek.
-    const clips = withTimingResolver(() => buildRuntimeMediaCache().mediaClips);
+    const clips = withTimingResolver(() => {
+      const elements = renderCaptureSeekStarted
+        ? undefined
+        : collectMediaElementsToVisit(resolveMediaClipIndex(), timeSeconds, 0);
+      return buildRuntimeMediaCache(elements).mediaClips;
+    });
     for (const clip of transportMovableClips(clips) ?? []) {
       if (!clip.el.isConnected || !isInClipWindow(timeSeconds, clip.start, clip.end)) continue;
       const target = mediaSourceTimeAt(clip, timeSeconds);
