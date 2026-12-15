@@ -366,20 +366,35 @@ test("replacing open footage updates the paused picture and subsequent seeks", a
       `<video id="screen" src="screen.mp4" muted data-start="0" data-duration="3" data-track-index="0" style="${fill}"></video>`,
   );
   const screen = join(created.path, "screen.mp4");
+  const original = join(created.path, "original.mp4");
   const replacement = join(created.path, "replacement.mp4");
-  for (const [path, colour] of [
-    [screen, "blue"],
-    [replacement, "lime"],
+  const hdr = join(created.path, "hdr.mp4");
+  const size = `size=${WIDTH}x${HEIGHT}:rate=30:duration=3`;
+  for (const [path, source] of [
+    [original, `color=blue:${size}`],
+    [
+      replacement,
+      `color=lime:${size},drawbox=color=red:t=fill:enable='gte(t,1)'`,
+    ],
   ] as const)
     await promisify(execFile)("ffmpeg", [
       ...["-v", "error", "-f", "lavfi", "-i"],
-      `color=c=${colour}:size=${WIDTH}x${HEIGHT}:rate=30:duration=3`,
+      source,
       ...["-c:v", "libx264", "-movflags", "+faststart"],
       path,
     ]);
-  const picture = page.locator(".edit-picture");
-  const greenMinusBlue = async () =>
-    page.evaluate(
+  await copyFile(original, screen);
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-i", original, "-c:v", "copy", "-bsf:v"],
+    "h264_metadata=transfer_characteristics=16:colour_primaries=9:matrix_coefficients=9",
+    hdr,
+  ]);
+  const colour = async (frame: number) => {
+    const picture = page.locator(
+      `.edit-stage[data-pipeline="on"] .edit-picture:has(.edit-pipeline[data-standin="false"][data-frame="${frame}"])`,
+    );
+    if (!(await picture.isVisible())) return null;
+    return page.evaluate(
       async (png) => {
         const image = await createImageBitmap(
           await (await fetch(`data:image/png;base64,${png}`)).blob(),
@@ -387,25 +402,28 @@ test("replacing open footage updates the paused picture and subsequent seeks", a
         const context = new OffscreenCanvas(1, 1).getContext("2d")!;
         context.drawImage(image, 0, 0, 1, 1);
         image.close();
-        const [, green, blue] = context.getImageData(0, 0, 1, 1).data;
-        return green! - blue!;
+        const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+        if (red! > 200 && green! < 50 && blue! < 50) return "red";
+        if (green! > 200 && red! < 50 && blue! < 50) return "green";
+        if (blue! > 200 && red! < 50 && green! < 50) return "blue";
+        return null;
       },
       (await picture.screenshot()).toString("base64"),
     );
+  };
 
   await page.goto(`/#project/${created.id}`);
   const stage = page.locator(".edit-stage");
   await expect(stage).toHaveAttribute("data-preview-ready");
-  await expect(stage).toHaveAttribute("data-pipeline", "on");
-  await expect.poll(greenMinusBlue).toBeLessThan(-180);
+  await expect.poll(() => colour(0)).toBe("blue");
   await rename(replacement, screen);
-  await expect.poll(greenMinusBlue).toBeGreaterThan(180);
+  await expect.poll(() => colour(0)).toBe("green");
   await typeFrame(page, 60, 30);
-  await expect(
-    page.locator('.edit-pipeline[data-standin="false"]'),
-  ).toHaveAttribute("data-frame", "60");
-  await expect(stage).toHaveAttribute("data-pipeline", "on");
-  expect(await greenMinusBlue()).toBeGreaterThan(180);
+  await expect.poll(() => colour(60)).toBe("red");
+  await rename(hdr, screen);
+  await expect(stage).toHaveAttribute("data-pipeline", "off");
+  await rename(original, screen);
+  await expect.poll(() => colour(60)).toBe("blue");
 });
 
 test("a click on GPU footage selects the clip the viewer draws", async ({

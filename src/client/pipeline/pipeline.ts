@@ -462,7 +462,6 @@ export function attachPipeline(
     const lifetime = lifetimes.get(path);
     if (lifetime) {
       lifetime.controller.abort();
-      lifetimes.delete(path);
       for (const pending of lifetime.mattes.values())
         void pending.then(
           (decoder) => decoder.close(),
@@ -755,6 +754,7 @@ export function attachPipeline(
       disposeAudition();
     }
     discardFootage(src);
+    lifetimes.set(src, openFootage());
   };
   const matteRevisions = new Map<string, string | null>();
   const refreshMatteFootage = (revisions: MatteStatus["revisions"]) => {
@@ -1617,6 +1617,7 @@ export function attachPipeline(
       for (const stop of unsubscribe) stop();
       usePipeline.setState({ active: false, stopped: null, fallback: null });
       for (const path of lifetimes.keys()) discardFootage(path);
+      lifetimes.clear();
     },
   };
 }
