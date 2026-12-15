@@ -1114,6 +1114,7 @@ export function attachPipeline(
       const picture =
         decoded && state.kind === "stopped" && usePipeline.getState().active
           ? JSON.stringify([
+              lowerCount,
               drawingPlan.background,
               drawingPlan.width,
               drawingPlan.height,
