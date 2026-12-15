@@ -73,17 +73,17 @@ const indexAt = (found: Source, asked: number, source?: SourceTime) =>
   found.playing.indexAt(pictureTime(found.pictures, asked, source));
 
 /**
- * The lane drawn from last when it has the frame or is on its way, else the other lane. A jump
- * goes to the other lane too, so the frames just drawn stay for an undo or a jump back, unless
- * that lane is busy, such as walking a long GOP to the next clip's opening: then the jump goes to
- * a free lane rather than wait behind work that may never be shown.
+ * A lane can reach a cut by decoding through the gap, but the other may already have the frame.
+ * Prefer a cached picture, breaking ties in favor of the lane drawn from last. If neither
+ * lane can reach the frame, jump on the other lane to preserve the last pictures for undo,
+ * unless it's busy decoding an opening that may never be shown.
  */
 const laneFor = (source: Source, index: number) => {
   const other = source.lanes.find((lane) => lane !== source.playing)!;
+  const lanes = [source.playing, other];
   return (
-    [source.playing, other].find(
-      (lane) => lane.has(index) || lane.reaches(index),
-    ) ??
+    lanes.find((lane) => lane.has(index)) ??
+    lanes.find((lane) => lane.reaches(index)) ??
     [other, source.playing].find((lane) => !lane.busy) ??
     other
   );
