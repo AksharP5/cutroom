@@ -223,6 +223,7 @@ export function Viewer({
     source: string;
   } | null>(null);
   const checking = useRef<AbortController | null>(null);
+  const unconfirmedClipPage = useRef<number | null>(null);
   const loadingRevision = useRef<{ gen: number; revision: number } | null>(
     null,
   );
@@ -756,6 +757,7 @@ export function Viewer({
         try {
           if (
             picture &&
+            unconfirmedClipPage.current !== picture.gen &&
             preview?.timingAllowed &&
             !owner.current.retained &&
             !pipeline.current?.holding &&
@@ -831,6 +833,7 @@ export function Viewer({
           }
           if (
             preview &&
+            unconfirmedClipPage.current !== picture.gen &&
             (/\.html?$/i.test(change.path) ||
               change.path === PROJECT_DOCUMENT_PATH)
           ) {
@@ -845,7 +848,10 @@ export function Viewer({
               (linked ||
                 (useTransport.getState().state.kind === "playing" &&
                   !pipeline.current?.holding))
-                ? `&cutroom-layout=${documentId.current}-${picture.gen}&cutroom-shown=${encodeURIComponent(shownMix)}`
+                ? `&cutroom-layout=${documentId.current}-${picture.gen}&cutroom-shown=${encodeURIComponent(shownMix)}` +
+                  (linked
+                    ? `&cutroom-applied=${encodeURIComponent(JSON.stringify(pipeline.current?.applied))}`
+                    : "")
                 : "";
             try {
               const waitForPlan = () =>
@@ -879,25 +885,26 @@ export function Viewer({
                   );
                 if (signal.aborted || !isLatest()) return;
                 if (!placement) await waitForPlan();
-                const current = () =>
+                const current = (signature = shownMix) =>
                   !signal.aborted &&
                   isLatest() &&
-                  preview.state.mixSignature === shownMix &&
+                  preview.state.mixSignature === signature &&
                   connections.current.get(picture.gen) === preview &&
                   shownHandoff.current.confirmed?.gen === picture.gen &&
                   pipeline.current?.loadedRevision === preview.linked;
                 const commit = pipeline.current?.prepareBinding(
-                  binding.before,
-                  binding.after,
-                  placement ? binding : undefined,
+                  binding,
+                  placement,
                 );
-                if (
-                  commit &&
-                  current() &&
-                  (await preview.mix(binding.mix, signal, placement)) &&
-                  current() &&
-                  commit()
-                ) {
+                if (!commit || !current()) return;
+                if (binding.mix.clip) unconfirmedClipPage.current = picture.gen;
+                const applied = await preview.mix(
+                  binding.mix,
+                  signal,
+                  placement,
+                );
+                if (applied && current(binding.mix.clip?.next) && commit()) {
+                  unconfirmedClipPage.current = null;
                   setFootage({
                     gen: picture.gen,
                     revision: change.revision,
@@ -907,8 +914,20 @@ export function Viewer({
                   reportEditorError("viewer", null);
                   return true;
                 }
+                if (!applied && current()) unconfirmedClipPage.current = null;
+                if (unconfirmedClipPage.current === picture.gen)
+                  throw Error("The saved clip was superseded.");
               };
 
+              if (
+                linked &&
+                live &&
+                change.path === ROOT_COMPOSITION &&
+                pipeline.current?.clipHistory(change.version)
+              ) {
+                await editsLanding(projectId, ROOT_COMPOSITION);
+                if (signal.aborted || !isLatest()) return;
+              }
               if (
                 linked &&
                 live &&
@@ -954,6 +973,14 @@ export function Viewer({
                 return;
               }
             } catch (reason) {
+              if (
+                unconfirmedClipPage.current === picture.gen &&
+                isLatest() &&
+                !closing.signal.aborted
+              ) {
+                reload(change.revision);
+                return;
+              }
               if (!signal.aborted && isLatest())
                 transition({
                   type: "check-failed",
@@ -1487,6 +1514,18 @@ export function Viewer({
             retained.source === saved.source)
         );
       };
+      if (
+        unconfirmedClipPage.current === shownHandoff.current.confirmed?.gen &&
+        preview.saved &&
+        !matches()
+      ) {
+        await readPreviewRevision(
+          projectId,
+          preview.saved.timeline,
+          preview.signal,
+        );
+        if (preview.signal.aborted || gen !== latest.current) return;
+      }
       if (!matches())
         throw new Error("The saved picture changed while loading.");
       let shown = -1;

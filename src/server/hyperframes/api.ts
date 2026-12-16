@@ -170,7 +170,7 @@ import { sceneLayoutUpdate, sceneLayouts } from "./sceneLayouts";
 import { linkedBoxes } from "./linkedFootage";
 import { readTimeline, revisionOf } from "../timeline/read";
 import type { PreviewRevision } from "../../shared/preview";
-import { preparePlacement } from "./placement";
+import { preparePlacement, appliedHint, clipProjection } from "./placement";
 import { pcmResponse, pcmTrack } from "./pcmPreview";
 import type { PcmPreview } from "./pcmPreview";
 import type { PlacementCheck } from "./placement";
@@ -1917,6 +1917,8 @@ export function createHyperframesApi(
       readDocument().then((doc) => doc && trackMixStamp(doc));
     const layoutId = url.searchParams.get("cutroom-layout");
     const original = layoutId ? timingDocuments.get(layoutId) : undefined;
+    const expected = appliedHint(url.searchParams.get("cutroom-applied"));
+    url.searchParams.delete("cutroom-applied");
     const compare =
       !!original?.footage &&
       original.projectId === projectId &&
@@ -2263,16 +2265,43 @@ export function createHyperframesApi(
           )
             .then(async ({ parsed, facts }) => {
               const boxes = await linkedBoxes(project, parsed, facts.sizes);
+              const clip =
+                expected?.clip &&
+                original?.footage &&
+                placement?.record === original &&
+                !facts.footageRefusals.size &&
+                parsed.timeline.clips.some(
+                  (c) =>
+                    c.id === expected.clip?.id &&
+                    c.kind === "audio" &&
+                    c.src &&
+                    facts.files.has(c.src) &&
+                    facts.lengths.has(c.src),
+                )
+                  ? clipProjection(
+                      parsed,
+                      settings,
+                      expected,
+                      original.footage.mix.signature,
+                      url.searchParams.get("cutroom-shown") ?? "",
+                      expected.clip.id,
+                      true,
+                    )?.clip
+                  : undefined;
+              if (expected?.clip && !clip) return null;
               const layout =
                 boxes &&
                 sceneLayouts(served, {
+                  clip,
                   identities,
                   boxes,
                   elements: parsed.elements,
                   gains: mix.gains,
                   tracks: settings.tracks,
                 });
-              return layout && boxes ? { layout, boxes, parsed, facts } : null;
+              return layout && boxes
+                ? { layout, boxes, parsed, facts, clip }
+                : null;
             })
             .catch(() => null)
         : null;
@@ -2345,13 +2374,22 @@ export function createHyperframesApi(
         original === timingDocuments.get(layoutId!) &&
         saved &&
         footage?.rest === original.footage.rest &&
-        original.footage.mix.signature === url.searchParams.get("cutroom-shown")
+        (linked?.clip
+          ? placement?.record === original && previewKeys.get(projectId) === key
+          : original.footage.mix.signature ===
+            url.searchParams.get("cutroom-shown"))
       )
         return c.json({
           ...mix,
           binding: {
             page: layoutId,
-            mix: { ...original.footage.mix, gains: mix.gains },
+            expected,
+            mix: {
+              ...original.footage.mix,
+              gains: mix.gains,
+              signature: url.searchParams.get("cutroom-shown"),
+              clip: linked?.clip,
+            },
             before: original.revision,
             after: saved,
           },
@@ -2560,17 +2598,33 @@ export function createHyperframesApi(
             record.footage === footage &&
             previewKeys.get(projectId) === key;
           if (verify && current()) {
-            const check: PlacementCheck = async (target, page, shown) => {
-              if (
-                page !== documentId ||
-                shown !== mix.signature ||
-                !current() ||
-                !(await verify(target)) ||
-                !current() ||
-                placement?.record !== record
-              )
+            const check: PlacementCheck = async (
+              target,
+              page,
+              shown,
+              expected,
+              levelId,
+            ) => {
+              if (page !== documentId || !current()) return;
+              const checked = await verify(
+                target,
+                shown,
+                mix.signature,
+                expected,
+                levelId,
+              );
+              if (!checked || !current() || placement?.record !== record)
                 return;
-              return { page, mix, before: saved, after: target.revision };
+              return {
+                page,
+                expected,
+                mix:
+                  checked === true
+                    ? mix
+                    : { ...mix, signature: shown, clip: checked },
+                before: saved,
+                after: target.revision,
+              };
             };
             const pending = [...originals.values()].filter(
               (value) => value !== true,
@@ -2936,8 +2990,8 @@ export function createHyperframesApi(
         api.use(scope, onlyStudioRoutes);
   api.route("/", studio);
   return Object.assign(api, {
-    checkPlacement: ((target, page, shown) =>
-      placement?.check(target, page, shown) ??
+    checkPlacement: ((...args) =>
+      placement?.check(...args) ??
       Promise.resolve(undefined)) satisfies PlacementCheck,
     /** The export running for this project, if any. One export runs at a time across projects. */
     runningExport(projectId: string) {

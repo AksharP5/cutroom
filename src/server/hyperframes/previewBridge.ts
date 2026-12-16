@@ -4335,20 +4335,109 @@ function installPreviewBridge(
             reply(id, undefined, { mixApplied: false });
             return;
           }
-          if ("verifyOnly" in data && data.verifyOnly) {
-            const levels = win.__hf?.audioMeter?.faders(
-              changes.map(({ element }) => element.id),
-            );
-            reply(id, undefined, {
-              mixApplied:
+          if (
+            ("verifyOnly" in data && data.verifyOnly) ||
+            ("clip" in data && data.clip)
+          ) {
+            const verified = () => {
+              const levels = win.__hf?.audioMeter?.faders(
+                changes.map(({ element }) => element.id),
+              );
+              return (
+                !retired &&
                 !transforms.size &&
                 !positions.size &&
                 changes.every(
                   ({ element, volume }) =>
                     element.getAttribute("data-volume") === volume &&
                     levels?.[element.id] === Math.fround(Number(volume)),
-                ),
-            });
+                )
+              );
+            };
+            if ("clip" in data && data.clip) {
+              const clip = data.clip;
+              const meta = document.querySelector(
+                'meta[name="cutroom-mix-signature"]',
+              );
+              if (
+                !pipelineActive ||
+                retired ||
+                !meta ||
+                transforms.size ||
+                positions.size ||
+                transformDraft ||
+                positionDraft ||
+                typeof clip !== "object" ||
+                !("id" in clip) ||
+                typeof clip.id !== "string" ||
+                !("hf" in clip) ||
+                !("src" in clip) ||
+                !("group" in clip) ||
+                !("next" in clip) ||
+                typeof clip.next !== "string" ||
+                !("from" in clip) ||
+                !("to" in clip) ||
+                !(
+                  clip.to === null ||
+                  (typeof clip.to === "string" &&
+                    Number(clip.to) > 0 &&
+                    Number(clip.to) < 1)
+                )
+              )
+                return reply(id, undefined, { mixApplied: false });
+              if (typeof clip.hf !== "string" || typeof clip.group !== "string")
+                return reply(id, undefined, { mixApplied: false });
+              const key = CSS.escape(clip.id);
+              const matches = document.querySelectorAll(
+                `[id="${key}"],[data-hf-cutroom-clip-id="${key}"],[data-hf-render-id="${key}"],[data-hf-id="${CSS.escape(clip.hf)}"]`,
+              );
+              const audio = matches[0];
+              if (
+                matches.length !== 1 ||
+                !(audio instanceof HTMLAudioElement) ||
+                !audio.isConnected ||
+                audio.error ||
+                audioRun?.owner === audio ||
+                audioRun?.followers.has(audio) ||
+                typeof clip.src !== "string" ||
+                !/^assets\/[\w.-]+\.mkv$/i.test(clip.src) ||
+                !audio.parentElement?.matches(ROOT_COMPOSITION) ||
+                audio.id !== clip.id ||
+                audio.dataset.hfCutroomClipId !== clip.id ||
+                audio.dataset.hfId !== clip.hf ||
+                audio.dataset.hfRenderId !== clip.id ||
+                audio.dataset.audioGroup !== clip.group ||
+                audio.dataset.hfGroupRenderId !== clip.group ||
+                audio.getAttribute("src") !== clip.src ||
+                !changes.some((c) => c.element.id === clip.group) ||
+                !audio.dataset.automation ||
+                audio.hasAttribute("data-cutroom-version-owner") ||
+                audio.hasAttribute("data-fx-chain") ||
+                audio.getAttribute("data-volume") !== clip.from ||
+                (clip.to !== clip.from && !verified())
+              )
+                return reply(id, undefined, { mixApplied: false });
+              if (clip.to !== clip.from) {
+                if (clip.to === null) audio.removeAttribute("data-volume");
+                else audio.setAttribute("data-volume", clip.to);
+              } else if (!("verifyOnly" in data && data.verifyOnly)) {
+                for (const { element, volume } of changes)
+                  if (element.getAttribute("data-volume") !== volume)
+                    element.setAttribute("data-volume", volume);
+                await nextPaint();
+              }
+              if (
+                !verified() ||
+                !audio.isConnected ||
+                audio.getAttribute("data-volume") !== clip.to ||
+                meta.getAttribute("content") !== data.signature
+              )
+                throw Error(
+                  "The playing mix did not confirm the saved change.",
+                );
+              meta.setAttribute("content", clip.next);
+            }
+            reply(id, undefined, { mixApplied: verified() });
             return;
           }
           for (const { element, volume } of changes)

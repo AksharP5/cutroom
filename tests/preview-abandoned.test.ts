@@ -138,3 +138,27 @@ test("late replies to abandoned requests stay quiet; current and unsolicited err
   expect(viewerError()).toBe("dup");
   preview.dispose();
 });
+
+test("an abandoned mix confirmation cannot replace the current playing level", async () => {
+  const preview = connectPreview(frame, {
+    onUnload() {},
+    onRampFailure() {},
+    mixScope: { projectId: "take", composition: "index.html" },
+  });
+  try {
+    deliver({});
+    const abort = new AbortController();
+    const sent = preview.mix(
+      { signature: "s", compositions: ["index.html"], gains: [] },
+      abort.signal,
+    );
+    const id = await answer("track-gains");
+    abort.abort();
+    await expect(sent).rejects.toBeDefined();
+    deliver({ state: { ...state, mixSignature: "current" } });
+    deliver({ id, mixApplied: true, state: { ...state, mixSignature: "old" } });
+    expect(preview.state.mixSignature).toBe("current");
+  } finally {
+    preview.dispose();
+  }
+});

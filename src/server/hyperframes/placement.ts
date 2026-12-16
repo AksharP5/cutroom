@@ -6,7 +6,14 @@ import { fileContentVersion } from "@hyperframes/studio-server";
 import { parseHTML } from "linkedom";
 import { mediaKind } from "../../shared/media";
 import type { Project } from "../../shared/project";
-import type { PreviewRevision, TrackGainPreview } from "../../shared/preview";
+import {
+  AppliedSchema,
+  linkedVoice,
+  type Applied,
+  type PreviewRevision,
+  type TrackGainPreview,
+} from "../../shared/preview";
+import type { TimelineSettings } from "../../shared/timeline/schema";
 import { sceneRuns } from "../../shared/timeline/scene";
 import { mediaFingerprint } from "../media/cacheKeys";
 import type { MediaService, OriginalSounds } from "../media/service";
@@ -37,7 +44,7 @@ type Input = {
 
 // Remove only the exact bytes written by the scene editor. Serializing the DOM
 // would also erase changes to whitespace, quoting and duplicate attributes.
-function placement({ project, parsed, boxes }: Input) {
+function placement({ project, parsed, boxes }: Input, omit?: [number, number]) {
   const { html, roots, root, timeline } = parsed;
   if (parsed.parseError || html.length > 2_000_000) return;
   const policy = previewTimingPolicy(project.path);
@@ -60,6 +67,10 @@ function placement({ project, parsed, boxes }: Input) {
     width: Number(root.attrs["data-width"]),
     height: Number(root.attrs["data-height"]),
   });
+  const fixedText = (start: number, end = html.length) =>
+    omit && start <= omit[0] && end >= omit[1]
+      ? html.slice(start, omit[0]) + html.slice(omit[1], end)
+      : html.slice(start, end);
   const fixed = [html.slice(0, sheet.start)],
     moving = new Map<string, string>();
   let cursor = sheet.end;
@@ -112,7 +123,7 @@ function placement({ project, parsed, boxes }: Input) {
       at = endOffset;
     }
     fixed.push(
-      html.slice(cursor, source.start),
+      fixedText(cursor, source.start),
       rest + html.slice(at, source.openEnd),
     );
     moving.set(
@@ -121,7 +132,7 @@ function placement({ project, parsed, boxes }: Input) {
     );
     cursor = source.openEnd;
   }
-  fixed.push(html.slice(cursor));
+  fixed.push(fixedText(cursor));
   const ids = new Map<string, string>();
   for (const node of parseHTML(ensureHfIds(html)).document.querySelectorAll(
     "main > *",
@@ -160,10 +171,91 @@ async function mediaState({ project, parsed, facts }: Input) {
   );
 }
 
+export function appliedHint(value: string | null | undefined) {
+  if (!value || value.length > 1000) return;
+  try {
+    return AppliedSchema.parse(JSON.parse(value));
+  } catch {
+    return;
+  }
+}
+
+export function clipProjection(
+  parsed: ParsedComposition,
+  settings: TimelineSettings,
+  previous: Applied,
+  base: string,
+  shown: string,
+  levelId: string,
+  compiled = false,
+) {
+  const { html, root } = parsed;
+  const held = previous.clip;
+  if (parsed.parseError || html.length > 2_000_000) return;
+  const e = parsed.elements.get(levelId);
+  if (!e || e.tag !== "audio" || !root.children.includes(e)) return;
+  const {
+    id,
+    src,
+    "data-volume": raw,
+    "data-hf-id": hf,
+    "data-audio-group": group,
+  } = e.attrs;
+  const to = raw ?? null,
+    from = held?.level ?? null;
+  if (
+    id !== levelId ||
+    !group ||
+    !hf ||
+    !src ||
+    !e.attrs["data-link"] ||
+    !e.attrs["data-automation"] ||
+    e.attrs["data-fx-chain"] !== undefined ||
+    e.attrs["data-cutroom-version-owner"] !== undefined ||
+    e.attrs["data-hidden"] !== undefined ||
+    (held ? held.id !== id : to === null)
+  )
+    return;
+  const marker = (v: string | null) =>
+    v === null
+      ? base
+      : fileContentVersion(JSON.stringify([base, id, src, hf, group, v]));
+  if (shown !== marker(from)) return;
+  const attr = (v: string | null) =>
+    v === null ? "" : attributeMarkup([["data-volume", v]]);
+  const end = e.openEnd - 1,
+    start = end - attr(to).length;
+  if (html.slice(start, end) !== attr(to)) return;
+  const target = parsed.timeline.clips.find((c) => c.id === id);
+  if (
+    !target ||
+    !linkedVoice(target) ||
+    (target.volume === null ? null : String(target.volume)) !== to ||
+    target.src !== src ||
+    target.link !== e.attrs["data-link"]
+  )
+    return;
+  if (from !== to) {
+    if (
+      revisionOf(previous.source, settings) !== previous.timeline ||
+      fileContentVersion(
+        html.slice(0, start) + attr(from) + html.slice(end),
+      ) !== previous.source
+    )
+      return;
+  } else if (!compiled) return;
+  return {
+    clip: { id, hf, src, group, from, to, next: marker(to) },
+    omit: [start, end] as [number, number],
+  };
+}
+
 export type PlacementCheck = (
   input: Input,
   page: string,
   shown: string,
+  expected?: Applied,
+  levelId?: string,
 ) => Promise<NonNullable<TrackGainPreview["binding"]> | undefined>;
 
 export async function preparePlacement(
@@ -195,7 +287,13 @@ export async function preparePlacement(
   // Use the shared projection on the first switch, not while opening a page or
   // replacing one for an unrelated edit. Keep no extra DOM or compiled page.
   let before: ReturnType<typeof placement>;
-  return async (target: Input) => {
+  return async (
+    target: Input,
+    shown: string,
+    base: string,
+    expected?: Applied,
+    levelId?: string,
+  ) => {
     if (
       target.project.id !== project.id ||
       target.project.path !== project.path ||
@@ -236,8 +334,23 @@ export async function preparePlacement(
         if (found.get(id) !== hf) return false;
       before = checked;
     }
-    const after = placement(target);
-    if (!after || after.fixed !== before.fixed) return false;
+    const id = expected?.clip?.id ?? levelId;
+    const projection =
+      expected && id
+        ? clipProjection(target.parsed, settings, expected, base, shown, id)
+        : undefined;
+    if (!projection && (expected?.clip || shown !== base)) return false;
+    const after = placement(target, projection?.omit);
+    if (!after) return false;
+    const clip = projection?.clip;
+    if (
+      after.fixed !== before.fixed ||
+      (clip &&
+        (found.get(clip.id) !== clip.hf ||
+          after.ids.get(clip.id) !== clip.hf ||
+          before.ids.get(clip.id) !== clip.hf))
+    )
+      return false;
     for (const [id, hf] of before.ids) {
       const next = after.ids.get(id);
       if (!next) return false;
@@ -254,6 +367,7 @@ export async function preparePlacement(
     if (!isDeepStrictEqual(await mediaState(target), files)) return false;
     for (const path of sounds)
       if ((await media.soundFormat(project, path)) !== null) return false;
-    return !!(await current());
+    if (!(await current())) return false;
+    return clip ?? true;
   };
 }
