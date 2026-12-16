@@ -64,7 +64,7 @@ const replacedAttrs = new Set([
 ]);
 
 /** A derived sound element must not change which authored styles match the picture. */
-function safeStyles(styles: string[], external: boolean) {
+export function safeMediaStyles(styles: string[], external: boolean) {
   let audio = !external;
   let video = !external;
   const inspect = (selector: Selector) => {
@@ -184,7 +184,7 @@ export async function prepareRampPreview(
     }
   };
   visit(document, false);
-  const safe = safeStyles(styles, externalStyle);
+  const safe = safeMediaStyles(styles, externalStyle);
   // Export places the same pieces from the same document and derives the same runs. Only a
   // rate lane needs them.
   let placement:

@@ -9,6 +9,7 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
 - Transcribe footage locally, cut and restore words in the script, and add [captions](docs/editing.md#captions) that adapt to the frame's width. Correct a caption in place without losing your spot. Press Play right after a cut to hear the edited timeline.
 - Even out dialogue levels across selected clips. Export at -16 or -14 LUFS without changing the timeline mix.
+- Preview hard cuts in a [supported WAV track](docs/editing.md) without hearing the start of the removed sound.
 - Save the finished mix as a 48 kHz, 24-bit stereo WAV, with optional dialogue, music and effects stems.
 - Save chapters and SRT captions beside the video.
 - Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve. [Check the saved video](docs/editing.md#export) for missing frames, start times and possible single-frame flashes.

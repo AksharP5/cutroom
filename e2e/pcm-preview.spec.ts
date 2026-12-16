@@ -1,0 +1,140 @@
+import { expect, test } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { ProjectSchema } from "../src/shared/project";
+
+async function openVoice(
+  page: Page,
+  request: APIRequestContext,
+  baseURL: string,
+  long = false,
+) {
+  const duration = long ? 60 : 5;
+  const cut = long ? 30 : 1;
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        headers: { origin: new URL(baseURL).origin },
+        data: { name: "Interview", width: 320, height: 240, duration },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    `sine=f=710:r=48000:d=${long ? 100 : 8}`,
+    "-ac",
+    "2",
+    join(project.path, "take.wav"),
+  ]);
+  const file = join(project.path, "index.html");
+  const html = `<!doctype html><html><head></head><body><main data-no-timeline data-composition-id="main" data-width="320" data-height="240" data-duration="${duration}">
+    <audio id="first" src="take.wav" data-track-index="1" data-start="0" data-duration="${cut}" data-media-start="0.25"></audio>
+    <audio id="second" src="take.wav" data-track-index="1" data-start="${cut}" data-duration="${duration - cut}" data-media-start="${long ? 65 : 3}"></audio>
+  </main></body></html>`;
+  await writeFile(file, html);
+  await page.goto(`/#project/${project.id}`);
+  const frame = page.frameLocator("iframe[data-live]");
+  const first = frame.locator("audio#first");
+  const second = frame.locator("audio#second");
+  await expect(first).toHaveJSProperty("duration", duration);
+  return { first, second, file, html };
+}
+
+test("the same voice plays through a WAV cut and gives back the clips for separate gain", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { first, second, file, html } = await openVoice(
+    page,
+    request,
+    baseURL!,
+  );
+  await page.keyboard.press("Space");
+  await expect
+    .poll(() => first.evaluate((audio: HTMLAudioElement) => audio.currentTime))
+    .toBeGreaterThan(1.3);
+  await expect(first).toHaveJSProperty("paused", false);
+  await expect(second).toHaveJSProperty("paused", true);
+  await page.keyboard.press("Space");
+  await expect(first).toHaveJSProperty("paused", true);
+  await writeFile(
+    file,
+    html.replace('id="second"', 'id="second" data-volume="0.4"'),
+  );
+  await expect(second).toHaveAttribute("data-volume", "0.4");
+  await expect(first).toHaveAttribute("src", "take.wav");
+  await page.keyboard.press("Space");
+  await expect(second).toHaveJSProperty("paused", false);
+  await expect(first).toHaveJSProperty("paused", true);
+});
+
+test("a gap releases the next voice in place without the footage pipeline", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  await page.addInitScript(() => {
+    if (window === top)
+      localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  const { first, second, file, html } = await openVoice(
+    page,
+    request,
+    baseURL!,
+  );
+  const documentStart = await first.evaluate(() => performance.timeOrigin);
+  await writeFile(
+    file,
+    html.replace('data-duration="1"', 'data-duration="0.5"'),
+  );
+  await expect(first).toHaveAttribute("data-duration", "0.5");
+  await expect(first).toHaveAttribute("src", "take.wav");
+  await page.keyboard.press("Space");
+  await expect
+    .poll(() => second.evaluate((el: HTMLAudioElement) => el.played.length))
+    .toBeGreaterThan(0);
+  expect(await second.evaluate(() => performance.timeOrigin)).toBe(
+    documentStart,
+  );
+  await page.keyboard.press("Space");
+  await writeFile(file, html);
+  await expect(first).toHaveJSProperty("duration", 5);
+  expect(await first.evaluate(() => performance.timeOrigin)).toBe(
+    documentStart,
+  );
+});
+
+test("a late seek after preview eviction reopens the original voice at the same frame", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { first, second } = await openVoice(page, request, baseURL!, true);
+  const url = new URL(await first.evaluate(() => location.href));
+  for (let i = 0; i < 64; i++) {
+    url.searchParams.set("document", crypto.randomUUID());
+    const response = await request.get(url.href, {
+      headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+    });
+    expect(response.ok()).toBe(true);
+    await response.dispose();
+  }
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await page.getByLabel("Go to time").pressSequentially("4200");
+  await page.keyboard.press("Enter");
+  await expect(first).toHaveAttribute("src", "take.wav");
+  await expect
+    .poll(() => second.evaluate((el: HTMLAudioElement) => el.currentTime))
+    .toBeCloseTo(77, 2);
+  await page.keyboard.press("Space");
+  await expect
+    .poll(() => second.evaluate((el: HTMLAudioElement) => el.played.length))
+    .toBeGreaterThan(0);
+});

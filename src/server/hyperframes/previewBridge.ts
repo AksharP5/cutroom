@@ -22,6 +22,8 @@ import { canonicalText } from "../../shared/timeline/schema";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type { PreviewTiming } from "../../shared/preview";
+import type { PcmPlan } from "./pcmPreview";
+import { safeMediaStyles } from "./rampPreview";
 import type { EditFrame } from "../../shared/preview";
 import { adjustmentCapture } from "./adjustmentCapture";
 import { structureMarkup } from "./structureMarkup";
@@ -58,6 +60,12 @@ if (/<\/script|<!--/i.test(pictureScript))
   throw new Error("The preview's picture selection cannot be inlined.");
 const PICTURES = `(() => { const key = Symbol.for("cutroom.viewerPictures"); const value = Reflect.get(globalThis, key); Reflect.deleteProperty(globalThis, key); return value; })()`;
 
+type AudioRun = {
+  owner: HTMLAudioElement;
+  followers: ReadonlySet<HTMLMediaElement>;
+  end: number;
+};
+
 interface PreviewWindow extends DiagnosticWindow {
   /** HyperFrames' codec facts for the project's media, by root-relative path. */
   __HF_MEDIA_CODEC_MAP__?: Record<string, { browserHostile?: boolean }>;
@@ -77,6 +85,7 @@ interface PreviewWindow extends DiagnosticWindow {
   __hf?: Window["__hf"] & {
     /** The runtime's resolved window of a clip, in composition seconds. */
     clipWindow?: (element: Element) => { start: number; end: number } | null;
+    setAudioRun?: (run: AudioRun | null) => void;
     audioMeter?: {
       start(): void;
       stop(): void;
@@ -257,6 +266,7 @@ function installPreviewBridge(
   frameTimeoutMessage: string,
   /** Whether this document was served for a frame capture rather than the viewer. */
   capturePage: boolean,
+  canReplaceAudio: boolean,
   /** The colours of the editor's offline sign, from its design tokens. */
   offlineSign: typeof OFFLINE_SIGN,
 ) {
@@ -1962,23 +1972,26 @@ function installPreviewBridge(
     (audio.readyState >= HTMLMediaElement.HAVE_METADATA &&
       (!Number.isFinite(audio.duration) ||
         Math.abs(audio.duration - duration) > 0.00005));
-  let rampFailed = false;
+  let audioFailed = false;
+  const useAuthoredAudio = () => {
+    if (retired || audioFailed) return;
+    audioFailed = true;
+    parent.postMessage(
+      { source: "cutroom-preview", type: "ramp-audio-failed" },
+      "*",
+    );
+  };
   const watchRamp = (audio: EventTarget | null) => {
     if (
       retired ||
-      rampFailed ||
+      audioFailed ||
       !(audio instanceof HTMLAudioElement) ||
       parked.has(audio)
     )
       return;
     const duration = rampFiles.get(audio.getAttribute("src") ?? "");
-    if (duration !== undefined && invalidRamp(audio, duration)) {
-      rampFailed = true;
-      parent.postMessage(
-        { source: "cutroom-preview", type: "ramp-audio-failed" },
-        "*",
-      );
-    }
+    if (duration !== undefined && invalidRamp(audio, duration))
+      useAuthoredAudio();
   };
   if (rampFiles.size) {
     const inspectRamp = (event: Event) => watchRamp(event.target);
@@ -2143,6 +2156,121 @@ function installPreviewBridge(
     document.querySelectorAll<HTMLElementTagNameMap[Kind]>(
       `${ROOT_COMPOSITION} > ${kind}`,
     );
+  let audioRun: (AudioRun & { release(): void }) | null = null;
+  const bindAudioRun = async () => {
+    const setRun = win.__hf?.setAudioRun;
+    const query = new URL(location.href).searchParams;
+    const doc = query.get("document");
+    if (
+      audioFailed ||
+      query.has("cutroom-native-ramp") ||
+      !canReplaceAudio ||
+      !setRun ||
+      !doc ||
+      !timingRevision ||
+      !confirmedStructure ||
+      audioRun ||
+      playRequested ||
+      capturePage ||
+      !capability
+    )
+      return;
+    const revision = timingRevision;
+    const before = seeks;
+    const audio = [...rootMedia("audio")];
+    for (const owner of audio) {
+      const src = owner.getAttribute("src");
+      if (
+        !src ||
+        !/\.wav$/i.test(src) ||
+        Number(owner.dataset.start) !== 0 ||
+        owner.muted
+      )
+        continue;
+      const track = audio.filter(
+        (el) => el.dataset.trackIndex === owner.dataset.trackIndex,
+      );
+      if (
+        track.length < 2 ||
+        track[0] !== owner ||
+        track.some((el) => el.getAttribute("src") !== src)
+      )
+        continue;
+      const group = document.getElementById(owner.dataset.audioGroup ?? "");
+      if (
+        !group ||
+        group.tagName !== "HF-AUDIO-GROUP" ||
+        group.dataset.cutroomTrack !== owner.dataset.trackIndex ||
+        group.matches(
+          "[data-automation],[data-fx-chain],[data-hidden],[data-muted]",
+        )
+      )
+        continue;
+      const url = new URL(owner.src);
+      if (
+        url.origin !== location.origin ||
+        url.search ||
+        !url.pathname.startsWith(`${capability}preview/`)
+      )
+        continue;
+      url.searchParams.set("document", doc);
+      url.searchParams.set("cutroom-pcm-plan", revision);
+      const plan: PcmPlan | null = await fetch(url)
+        .then((response) => (response.status === 200 ? response.json() : null))
+        .catch(() => null);
+      if (!plan || plan.pieces.length !== track.length) continue;
+      if (
+        retired ||
+        playRequested ||
+        before !== seeks ||
+        revision !== timingRevision ||
+        audioRun ||
+        confirmedStructure !== liveStructure()
+      )
+        return;
+      for (const [i, el] of track.entries()) {
+        const piece = plan.pieces[i]!;
+        const clip = win.__hf?.clipWindow?.(el);
+        if (
+          !clip ||
+          el.dataset.hfCutroomClipId !== piece.id ||
+          clip.start !== piece.start / 48000 ||
+          clip.end !== piece.end / 48000 ||
+          Number(el.dataset.mediaStart ?? 0) !== piece.from / 48000 ||
+          el.dataset.audioGroup !== group.id ||
+          el.muted ||
+          el.loop
+        )
+          return;
+      }
+      url.searchParams.delete("cutroom-pcm-plan");
+      url.searchParams.set("cutroom-pcm", plan.key);
+      const followers = new Set(track.slice(1));
+      stopRecording();
+      unpark(owner, false);
+      for (const follower of followers) park(follower);
+      owner.addEventListener("error", useAuthoredAudio, { once: true });
+      owner.src = url.href;
+      audioRun = {
+        owner,
+        followers,
+        end: plan.pieces.at(-1)!.end / 48000,
+        release() {
+          owner.removeEventListener("error", useAuthoredAudio);
+          owner.pause();
+          setRun(null);
+          if (owner.getAttribute("src") !== url.href)
+            throw new Error("The preview audio source changed.");
+          owner.setAttribute("src", src);
+          audioRun = null;
+          if (pipelineActive) residentAudio(false);
+          else for (const follower of followers) unpark(follower, false);
+        },
+      };
+      setRun(audioRun);
+      return;
+    }
+  };
   /** Sound near the playhead stays loaded; the rest waits until the playhead comes near. */
   const AUDIO_BEHIND = 2;
   const AUDIO_AHEAD = 8;
@@ -2150,6 +2278,11 @@ function installPreviewBridge(
     if (!pipelineActive) return;
     const time = win.__player?.getTime() ?? 0;
     for (const audio of rootMedia("audio")) {
+      if (
+        audioRun &&
+        (audio === audioRun.owner || audioRun.followers.has(audio))
+      )
+        continue;
       if (audio.hasAttribute("data-cutroom-version-owner")) continue;
       const clip = win.__hf?.clipWindow?.(audio);
       const near =
@@ -4456,6 +4589,10 @@ function installPreviewBridge(
           // The capture canvases temporarily own the lower clips. Restore their
           // original parent and whitespace before verifying or applying a patch.
           resumeAdjustment = adjustment?.suspend();
+          if (audioRun) {
+            stopRecording();
+            audioRun.release();
+          }
           if (liveStructure() !== confirmedStructure)
             throw new Error(
               "The live preview document changed or requires a reload.",
@@ -4524,6 +4661,7 @@ function installPreviewBridge(
             seekRuntime(win.__player.getTime());
             confirmedStructure = liveStructure();
             timingScenes = next;
+            await bindAudioRun();
             resumeAdjustment?.();
             await paint();
             break;
@@ -5306,6 +5444,7 @@ function installPreviewBridge(
             const graded = resumeAdjustment?.();
             resumeAdjustment = undefined;
             if (graded) await paint();
+            await bindAudioRun();
             scheduleObservation();
             scheduleBox();
           } finally {
@@ -5618,6 +5757,7 @@ function installPreviewBridge(
             const resume = adjustment?.suspend();
             try {
               confirmedStructure = liveStructure();
+              await bindAudioRun();
             } finally {
               resume?.();
             }
@@ -5875,6 +6015,8 @@ export function previewDocument(
   const location = head && "tagName" in head ? head.sourceCodeLocation : null;
   const offset = location?.startTag?.endOffset ?? html.length;
   const sourceTexts: [string, string[]][] = [];
+  const styles: string[] = [];
+  let externalStyle = false;
   const { sources, edits: scriptEdits } = compositionScriptSources(
     document,
     composition,
@@ -5883,6 +6025,17 @@ export function previewDocument(
     html,
     document,
     (node, timing) => {
+      if (node.tagName === "style")
+        styles.push(
+          node.childNodes
+            .map((child) => ("value" in child ? child.value : ""))
+            .join(""),
+        );
+      if (
+        node.tagName === "link" &&
+        /(?:^|\s)stylesheet(?:\s|$)/i.test(timing.get("rel") ?? "")
+      )
+        externalStyle = true;
       const id = timing.get("data-hf-cutroom-clip-id");
       if (id && timing.has("data-start")) {
         const text = node.childNodes
@@ -5951,6 +6104,9 @@ export function previewDocument(
     pictures,
     PREVIEW_FRAME_TIMEOUT,
     capture,
+    !!timing &&
+      /\.wav/i.test(html) &&
+      safeMediaStyles(styles, externalStyle).audio,
     OFFLINE_SIGN,
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
