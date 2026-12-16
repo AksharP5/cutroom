@@ -278,6 +278,13 @@ export function Viewer({
       previewsParked.current = pipelineActive;
       for (const [gen, connection] of connections.current) {
         if (gen === parked || gen === handoff.retiring) continue;
+        // The retiring plan must not park a camera the new document has just drawn.
+        if (
+          pipelineActive &&
+          gen === releasesHold.current &&
+          pipeline.current?.holding
+        )
+          continue;
         if (gen === restoring) connection.pipeline(true, [], pipelineDrawn);
         else connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
       }

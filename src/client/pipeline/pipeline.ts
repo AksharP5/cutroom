@@ -289,11 +289,13 @@ export function attachPipeline(
     const order = new Set(plan.order);
     const revealed = new Set<string>();
     const native = (clip: Clip) => {
+      // A hidden angle has no owner yet, even if another piece of its file is drawable.
+      if (before.has(clip.id) && !order.has(clip.id)) {
+        revealed.add(clip.id);
+        return false;
+      }
       const verdict = owner(clip);
-      if (verdict !== null) return verdict === "hyperframes";
-      if (!before.has(clip.id) || order.has(clip.id)) return true;
-      revealed.add(clip.id);
-      return false;
+      return verdict === null || verdict === "hyperframes";
     };
     const relaid = view.timeline.clips.some(
       (clip) =>
@@ -1478,11 +1480,14 @@ export function attachPipeline(
       };
       return;
     }
-    // Drawn now, the new layout would show beside the old document's native angles.
+    // The old document still has the previous layout, including for angles it would take back.
     if (
       holding &&
       (holding.relaid ||
-        [...holding.revealed].some((id) => !Object.hasOwn(next.drawable, id)))
+        [...holding.revealed].some((id) => !Object.hasOwn(next.drawable, id)) ||
+        Object.keys(next.hyperframes).some(
+          (id) => plan && Object.hasOwn(plan.drawable, id),
+        ))
     ) {
       holding.replan = true;
       holding.toDocument = true;
