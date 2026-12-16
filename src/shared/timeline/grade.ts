@@ -23,6 +23,17 @@ import type { Clip } from "./schema.ts";
 export const GRADE_ATTRIBUTE = "data-color-grading";
 export const LUT_DIRECTORY = "luts";
 
+export function adjustmentScale(control: string) {
+  const neutral = control === "saturation" ? 100 : 0;
+  const scale = control === "exposure" ? 1 : 100;
+  return {
+    neutral,
+    scale,
+    limit: control === "exposure" ? 2 : 1,
+    shown: (value: number) => Number((neutral + value * scale).toFixed(2)),
+  };
+}
+
 /** Two decimals more than a slider shows, so a value reads back exactly as it was written. */
 const number = (min: number, max: number) =>
   z

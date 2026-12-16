@@ -533,7 +533,7 @@ export function finishHeldEdit(physicalKey?: HeldKey) {
     const { before, after, edit, combined } = hold;
     if (edit.commands.length === combined.length) return;
     edit.grouped = true;
-    edit.label = editLabel(combined, before, edit.label);
+    edit.label = editLabel(combined, before, edit.label, "history");
     edit.anchors = editAnchors(before, after, edit.commands);
 
     let created = false;
@@ -1869,7 +1869,7 @@ export async function editTimeline(
     edit = {
       projectId,
       composition: view.composition,
-      label: editLabel(commands, from, label),
+      label: editLabel(commands, from, label, "history"),
       commands,
       fps: from.fps,
       uses: new Set(

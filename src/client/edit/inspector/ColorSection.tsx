@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { isMediaItem, mediaKind, sourceUrl } from "../../../shared/media";
 import {
+  adjustmentScale,
   editGrade,
   GRADE_PRESETS,
   LutInfoSchema,
@@ -57,98 +58,60 @@ const NEUTRAL_HUE: CurvePoint[] = [
 
 type AdjustKey = keyof NonNullable<Grade["adjust"]>;
 
-/**
- * Basic correction, in Lumetri's order and scale: -100 to 100 around 0, saturation 0 to 200 around
- * 100, exposure in stops. The grade stores -1 to 1 (exposure -2 to 2), so a shown value is
- * `neutral + stored * scale`.
- */
 const BASIC: readonly {
   key: AdjustKey;
   label: string;
   tip: string;
-  scale: number;
-  neutral: number;
-  limit: number;
 }[] = [
   {
     key: "temperature",
     label: "Temperature",
     tip: "Positive is warmer, negative cooler.",
-    scale: 100,
-    neutral: 0,
-    limit: 1,
   },
   {
     key: "tint",
     label: "Tint",
     tip: "Positive is magenta, negative green.",
-    scale: 100,
-    neutral: 0,
-    limit: 1,
   },
   {
     key: "exposure",
     label: "Exposure",
     tip: "Stops of light: 1 doubles it.",
-    scale: 1,
-    neutral: 0,
-    limit: 2,
   },
   {
     key: "contrast",
     label: "Contrast",
     tip: "Spread about mid grey.",
-    scale: 100,
-    neutral: 0,
-    limit: 1,
   },
   {
     key: "highlights",
     label: "Highlights",
     tip: "Bright tones: negative recovers them.",
-    scale: 100,
-    neutral: 0,
-    limit: 1,
   },
   {
     key: "shadows",
     label: "Shadows",
     tip: "Dark tones: positive lifts them.",
-    scale: 100,
-    neutral: 0,
-    limit: 1,
   },
   {
     key: "whites",
     label: "Whites",
     tip: "The white point.",
-    scale: 100,
-    neutral: 0,
-    limit: 1,
   },
   {
     key: "blacks",
     label: "Blacks",
     tip: "The black point: positive crushes, negative lifts.",
-    scale: 100,
-    neutral: 0,
-    limit: 1,
   },
   {
     key: "saturation",
     label: "Saturation",
     tip: "100 is unchanged, 0 black and white.",
-    scale: 100,
-    neutral: 100,
-    limit: 1,
   },
   {
     key: "vibrance",
     label: "Vibrance",
     tip: "Saturation that spares skin and colour already strong.",
-    scale: 100,
-    neutral: 0,
-    limit: 1,
   },
 ];
 
@@ -708,10 +671,9 @@ export function ColorSection({
           }}
         />
       )}
-      {BASIC.map(({ key, label, tip, scale, neutral, limit }) => {
+      {BASIC.map(({ key, label, tip }) => {
+        const { neutral, scale, limit, shown } = adjustmentScale(key);
         const stored = grade?.adjust?.[key] ?? 0;
-        const shown = (value: number) =>
-          Number((neutral + value * scale).toFixed(2));
         const stores = (value: number) =>
           Math.min(limit, Math.max(-limit, (value - neutral) / scale));
         const change = (value: number): GradeEdit => ({
