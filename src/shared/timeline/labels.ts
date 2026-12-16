@@ -7,7 +7,7 @@ import { gapAt, toFrames } from "./apply";
 import { SPEED_PRESETS } from "./speed";
 import { firstTextLine, isAudioKind } from "./schema";
 import type { Clip, Command, Timeline } from "./schema";
-import { GRADE_PRESETS } from "./grade";
+import { GRADE_PRESETS, SATURATION_SCALE, shownAdjustment } from "./grade";
 import type { GradeEdit } from "./grade";
 import { audioTrackRoleLabels } from "./tracks";
 import { formatTimecode } from "./timecode";
@@ -37,10 +37,12 @@ const STYLE_NAMES = new Map<string, string>(
   } satisfies Record<StyleField, string>),
 );
 
+type LabelMode = "past" | "done" | "pending" | "history";
+
 /** What a grade edit changes, in the inspector's words, as setClip and setLook name it. */
 function gradeParts(
   { preset, adjust, lut, intensity, ...stages }: GradeEdit,
-  pending: boolean,
+  mode: LabelMode,
 ) {
   const parts = [
     ...(preset === undefined
@@ -48,9 +50,14 @@ function gradeParts(
       : [
           `Apply ${GRADE_PRESETS.find(({ id }) => id === preset)!.label} preset`,
         ]),
-    ...Object.entries(adjust ?? {}).map(([control, value]) =>
-      value ? `Set ${control} to ${value}` : `Reset ${control}`,
-    ),
+    ...Object.entries(adjust ?? {}).map(([control, value]) => {
+      if (!value) return `Reset ${control}`;
+      const shown =
+        mode === "history" && control === "saturation"
+          ? shownAdjustment(value, SATURATION_SCALE)
+          : value;
+      return `Set ${control} to ${shown}`;
+    }),
     ...Object.entries({
       wheels: "colour wheels",
       curves: "curves",
@@ -63,7 +70,7 @@ function gradeParts(
       ? []
       : [
           lut === null
-            ? `${pending ? "Remove" : "Removed"} look LUT`
+            ? `${mode === "pending" ? "Remove" : "Removed"} look LUT`
             : `Set look LUT to ${lut.src.split("/").at(-1)}`,
         ]),
     ...(intensity === undefined
@@ -167,16 +174,17 @@ export const ridesAlong = (command: Command, commands: readonly Command[]) =>
 
 /**
  * Command sentences shared by history, the inspector, review and agent approvals. `past` reads
- * beside the clip it changed, `done` names the clip so it reads anywhere, `pending` asks.
+ * beside the clip it changed, `history` uses Inspector units for saturation, `done` names the
+ * clip so it reads anywhere, `pending` asks.
  */
 export function editLabel(
   commands: Command[],
   timeline: Timeline | undefined,
   fallback: string,
-  tense: "past" | "done" | "pending" = "past",
+  tense: LabelMode = "past",
 ): string {
   const pending = tense === "pending";
-  const named = tense !== "past";
+  const named = tense === "done" || pending;
   const time = (frame: number) =>
     timeline ? formatTimecode(frame, timeline.fps) : `frame ${frame}`;
   const clips = timeline?.clips ?? [];
@@ -474,7 +482,7 @@ export function editLabel(
           if (command.grade === null)
             parts.push(`${pending ? "Remove" : "Removed"} grade`);
           else if (command.grade)
-            parts.push(...gradeParts(command.grade, pending));
+            parts.push(...gradeParts(command.grade, tense));
           if (command.opacity !== undefined)
             parts.push(
               `Set opacity to ${command.opacity === null ? "Auto" : formatPercent(command.opacity)}`,
@@ -698,7 +706,7 @@ export function editLabel(
         case "setLook": {
           if (command.grade === null)
             return `${pending ? "Remove" : "Removed"} the look`;
-          const parts = gradeParts(command.grade, pending);
+          const parts = gradeParts(command.grade, tense);
           return parts.length
             ? `${parts.join("; ")} for the look`
             : `${pending ? "Change" : "Changed"} the look`;
@@ -707,7 +715,7 @@ export function editLabel(
           const file = command.src.split("/").at(-1);
           if (command.grade === null)
             return `${pending ? "Remove" : "Removed"} the grade of all of ${file}`;
-          const parts = gradeParts(command.grade, pending);
+          const parts = gradeParts(command.grade, tense);
           return parts.length
             ? `${parts.join("; ")} for all of ${file}`
             : `${pending ? "Change" : "Changed"} the grade of all of ${file}`;

@@ -573,6 +573,22 @@ test("history and approvals name a grade edit in plain words", () => {
   expect(label(null)).toBe("Removed grade");
 });
 
+test("saturation history uses the Inspector scale without changing command labels", () => {
+  const commands = (saturation: number) => [
+    CommandSchema.parse({
+      type: "setClip",
+      clipId: "shot",
+      grade: { adjust: { saturation } },
+    }),
+  ];
+  const history = (value: number) =>
+    editLabel(commands(value), undefined, "", "history");
+  expect(history(-1)).toBe("Set saturation to 0");
+  expect(history(0.5)).toBe("Set saturation to 150");
+  expect(history(0)).toBe("Reset saturation");
+  expect(editLabel(commands(-1), undefined, "")).toBe("Set saturation to -1");
+});
+
 test("a preset sets every basic correction and keeps the other stages", () => {
   const graded = edit(page(shot), [
     { type: "setClip", clipId: "shot", grade: look },

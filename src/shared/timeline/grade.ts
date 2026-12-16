@@ -23,6 +23,15 @@ import type { Clip } from "./schema.ts";
 export const GRADE_ATTRIBUTE = "data-color-grading";
 export const LUT_DIRECTORY = "luts";
 
+export const SATURATION_SCALE = { neutral: 100, scale: 100 };
+
+export function shownAdjustment(
+  value: number,
+  { neutral, scale }: { neutral: number; scale: number },
+) {
+  return Number((neutral + value * scale).toFixed(2));
+}
+
 /** Two decimals more than a slider shows, so a value reads back exactly as it was written. */
 const number = (min: number, max: number) =>
   z

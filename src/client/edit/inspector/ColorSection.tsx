@@ -6,6 +6,8 @@ import {
   editGrade,
   GRADE_PRESETS,
   LutInfoSchema,
+  SATURATION_SCALE,
+  shownAdjustment,
   writeGrade,
 } from "../../../shared/timeline/grade";
 import type { Grade, GradeEdit, LutInfo } from "../../../shared/timeline/grade";
@@ -138,8 +140,7 @@ const BASIC: readonly {
     key: "saturation",
     label: "Saturation",
     tip: "100 is unchanged, 0 black and white.",
-    scale: 100,
-    neutral: 100,
+    ...SATURATION_SCALE,
     limit: 1,
   },
   {
@@ -708,10 +709,10 @@ export function ColorSection({
           }}
         />
       )}
-      {BASIC.map(({ key, label, tip, scale, neutral, limit }) => {
+      {BASIC.map((control) => {
+        const { key, label, tip, scale, neutral, limit } = control;
         const stored = grade?.adjust?.[key] ?? 0;
-        const shown = (value: number) =>
-          Number((neutral + value * scale).toFixed(2));
+        const shown = (value: number) => shownAdjustment(value, control);
         const stores = (value: number) =>
           Math.min(limit, Math.max(-limit, (value - neutral) / scale));
         const change = (value: number): GradeEdit => ({
