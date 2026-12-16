@@ -5,14 +5,12 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ProjectSchema } from "../src/shared/project";
 
-async function openVoice(
-  page: Page,
+async function voiceProject(
   request: APIRequestContext,
   baseURL: string,
-  long = false,
+  duration: number,
+  sourceSeconds: number,
 ) {
-  const duration = long ? 60 : 5;
-  const cut = long ? 30 : 1;
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -27,11 +25,28 @@ async function openVoice(
     "-f",
     "lavfi",
     "-i",
-    `sine=f=710:r=48000:d=${long ? 100 : 8}`,
+    `sine=f=710:r=48000:d=${sourceSeconds}`,
     "-ac",
     "2",
     join(project.path, "take.wav"),
   ]);
+  return project;
+}
+
+async function openVoice(
+  page: Page,
+  request: APIRequestContext,
+  baseURL: string,
+  long = false,
+) {
+  const duration = long ? 60 : 5;
+  const cut = long ? 30 : 1;
+  const project = await voiceProject(
+    request,
+    baseURL,
+    duration,
+    long ? 100 : 8,
+  );
   const file = join(project.path, "index.html");
   const html = `<!doctype html><html><head></head><body><main data-no-timeline data-composition-id="main" data-width="320" data-height="240" data-duration="${duration}">
     <audio id="first" src="take.wav" data-track-index="1" data-start="0" data-duration="${cut}" data-media-start="0.25"></audio>
@@ -45,6 +60,61 @@ async function openVoice(
   await expect(first).toHaveJSProperty("duration", duration);
   return { first, second, file, html };
 }
+
+test("removing successive first cuts releases players beyond the reuse window", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const project = await voiceProject(request, baseURL!, 12, 24);
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=s=320x240:r=24:d=12",
+    join(project.path, "picture.mp4"),
+  ]);
+  const file = join(project.path, "index.html");
+  const save = (start: number) =>
+    writeFile(
+      file,
+      `<!doctype html><html><head></head><body><main data-no-timeline data-composition-id="main" data-width="320" data-height="240" data-duration="12">
+    <video id="picture" src="picture.mp4" muted data-track-index="0" data-start="0" data-duration="12" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+    ${Array.from({ length: 12 - start }, (_, i) => `<audio id="voice${start + i}" src="take.wav" data-track-index="1" data-start="${i}" data-duration="1" data-media-start="${(start + i) * 2}"></audio>`).join("\n")}
+  </main></body></html>`,
+    );
+  await save(0);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  const owner = page.frameLocator("iframe[data-live]").locator("audio").first();
+  await expect(owner).toHaveJSProperty("duration", 12);
+  const origin = await owner.evaluate(() => performance.timeOrigin);
+  for (let start = 1; start <= 9; start++) {
+    await save(start);
+    await expect(owner).toHaveJSProperty("duration", 12 - start);
+  }
+  const detached = await owner.evaluate(() => {
+    const { __cutroomParkedMedia } = window as unknown as {
+      __cutroomParkedMedia: ReadonlyMap<HTMLMediaElement, unknown>;
+    };
+    return [...__cutroomParkedMedia.keys()].filter(
+      (el) => el instanceof HTMLAudioElement && !el.isConnected,
+    ).length;
+  });
+  expect(detached).toBeLessThanOrEqual(8);
+  await save(0);
+  await expect(owner).toHaveJSProperty("duration", 12);
+  expect(await owner.evaluate(() => performance.timeOrigin)).toBe(origin);
+  await page.keyboard.press("Space");
+  await expect
+    .poll(() => owner.evaluate((el: HTMLAudioElement) => el.played.length))
+    .toBeGreaterThan(0);
+});
 
 test("the same voice plays through a WAV cut and gives back the clips for separate gain", async ({
   page,

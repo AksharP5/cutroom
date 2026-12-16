@@ -5049,6 +5049,12 @@ function installPreviewBridge(
           }
           const gains = trackGains(data.gains);
           if (!gains) throw new Error("The preview track gains changed.");
+          const evictedAudio: HTMLAudioElement[] = [];
+          const forgetMedia = (key: string) => {
+            const media = removedMedia.get(key);
+            if (media instanceof HTMLAudioElement) evictedAudio.push(media);
+            removedMedia.delete(key);
+          };
           updatingTiming = true;
           try {
             stopRecording();
@@ -5088,10 +5094,10 @@ function installPreviewBridge(
               element.remove();
               if (element instanceof HTMLMediaElement) {
                 const key = `${id}\0${previous.get(id)!.body}`;
-                removedMedia.delete(key);
+                forgetMedia(key);
                 removedMedia.set(key, element);
                 if (removedMedia.size > 8)
-                  removedMedia.delete(removedMedia.keys().next().value!);
+                  forgetMedia(removedMedia.keys().next().value!);
               }
               sourceTexts.delete(id);
               titleAnimations.delete(id);
@@ -5112,7 +5118,7 @@ function installPreviewBridge(
             for (const { id, element, parsed, after, before } of inserts) {
               // A reused element takes exactly the saved markup's attributes.
               if (element !== parsed && element.ownerDocument === document) {
-                removedMedia.delete(`${id}\0${bodies.get(id)}`);
+                forgetMedia(`${id}\0${bodies.get(id)}`);
                 for (const { name } of [...element.attributes])
                   if (!parsed.hasAttribute(name)) write(element, name, null);
                 for (const { name, value } of parsed.attributes)
@@ -5451,6 +5457,8 @@ function installPreviewBridge(
             scheduleObservation();
             scheduleBox();
           } finally {
+            for (const audio of evictedAudio)
+              if (!audio.isConnected) parked.delete(audio);
             updatingTiming = false;
           }
           break;
