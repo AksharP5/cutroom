@@ -1,3 +1,4 @@
+import { TrackGainPreviewSchema } from "./preview";
 import { z } from "zod";
 
 export const FOOTAGE_PIXEL_LIMIT = 1920 * 1080;
@@ -45,6 +46,7 @@ export const FootageColourSchema = z.object({
 export type FootageColour = z.infer<typeof FootageColourSchema>;
 
 export const PipelineResponseSchema = z.object({
+  placement: TrackGainPreviewSchema.shape.binding,
   /** The entry composition's source version the plan was read from. */
   revision: z.string(),
   /** The timeline view revision of that source: the plan describes the view with this revision. */

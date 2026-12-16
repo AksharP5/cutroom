@@ -12,7 +12,7 @@ import type { TimelineSettings } from "../../shared/timeline/schema";
 import type { ParsedComposition } from "../timeline/composition";
 
 /** What a scene layout writes on a clip. The element's identity hashes its markup, so it follows. */
-const LAYOUT_ATTRIBUTES = [
+export const LAYOUT_ATTRIBUTES = [
   KEYFRAMES_ATTRIBUTE,
   "data-cutroom-scene",
   "data-cutroom-scene-steps",
@@ -20,6 +20,10 @@ const LAYOUT_ATTRIBUTES = [
 ] as const;
 const NAMES = [...LAYOUT_ATTRIBUTES, "data-hf-id"];
 
+export type SceneIdentities = {
+  found: Map<string, string>;
+  outside: Set<string>;
+};
 type Values = Record<string, string | null>;
 export type SceneLayouts = NonNullable<ReturnType<typeof sceneLayouts>>;
 
@@ -31,6 +35,7 @@ export function sceneLayouts(
   html: string,
   linked?: {
     boxes: Record<string, number>;
+    identities?: SceneIdentities;
     elements: ParsedComposition["elements"];
     gains: TrackGainPreview["gains"];
     tracks: TimelineSettings["tracks"];
@@ -82,6 +87,14 @@ export function sceneLayouts(
     const layout = value(element, KEYFRAMES_ATTRIBUTE);
     const id = value(element, "id");
     if (linked) {
+      if (linked.identities) {
+        const hf = value(element, "data-hf-id");
+        if (hf) {
+          const { found, outside } = linked.identities;
+          if (id && !found.has(id)) found.set(id, hf);
+          if (!id || !Object.hasOwn(linked.boxes, id)) outside.add(hf);
+        }
+      }
       if (element.tagName === "hf-audio-group" && element.parentNode === root) {
         const index = value(element, "data-cutroom-track");
         const track = linked.tracks.find((t) => String(t.index) === index);

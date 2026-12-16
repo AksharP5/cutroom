@@ -171,7 +171,11 @@ export async function createApp(
     (project, native) =>
       busy(project, "duplicate it", native ? "agent" : undefined),
   );
-  const timeline = createTimelineRoutes(projects, review);
+  const timeline = createTimelineRoutes(
+    projects,
+    review,
+    editor.checkPlacement,
+  );
   const transcripts = createTranscriptService(projects, timeline.editInWindow, {
     media: media.media,
   });

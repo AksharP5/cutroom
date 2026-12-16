@@ -24,7 +24,7 @@ import { acquireGrades } from "./grades";
 import type { GradeTexture } from "./grades";
 import { afterPaint, savedView, useTimeline } from "../edit/timeline";
 import { sameValue } from "../edit/anchors";
-import type { PreviewRevision } from "../../shared/preview";
+import type { PreviewRevision, TrackGainPreview } from "../../shared/preview";
 import { useTransport } from "../edit/transport";
 import { pictureDrawn } from "../edit/playbackLog";
 import { scopesShown, tapScopes, useScopes } from "../edit/scopes/scopes";
@@ -209,10 +209,14 @@ export function attachPipeline(
   let planned: { source: string; timeline: string; view: TimelineView } | null =
     null;
   let loaded: {
+    page: string;
+    shown: string | undefined;
+    plan: Plan;
     revision: PreviewRevision;
     publish: (picture: FootagePicture | null) => void;
   } | null = null;
   let pending: {
+    placement?: TrackGainPreview["binding"];
     revision: PreviewRevision;
     plan: Plan;
   } | null = null;
@@ -1412,9 +1416,11 @@ export function attachPipeline(
   };
 
   let planRequest = 0;
+  let checkingPlacement = false;
   const refresh = () => (planning = readPlan());
   const readPlan = async () => {
     pending = null;
+    checkingPlacement = false;
     const request = ++planRequest;
     const isCurrent = () => request === planRequest && !closing.signal.aborted;
     const view = useTimeline.getState().view;
@@ -1438,8 +1444,15 @@ export function attachPipeline(
     };
     let response: ReturnType<typeof PipelineResponseSchema.parse>;
     try {
+      const page =
+        holding?.relaid &&
+        loaded?.shown &&
+        view.revision !== loaded.revision.timeline
+          ? `&placement=${encodeURIComponent(loaded.page)}&shown=${encodeURIComponent(loaded.shown)}`
+          : "";
+      checkingPlacement = !!page;
       const request = await fetch(
-        `/api/cutroom/projects/${encodeURIComponent(projectId)}/pipeline?composition=${encodeURIComponent(view.composition)}`,
+        `/api/cutroom/projects/${encodeURIComponent(projectId)}/pipeline?composition=${encodeURIComponent(view.composition)}${page}`,
         { signal: closing.signal },
       );
       response = PipelineResponseSchema.parse(await request.json());
@@ -1478,6 +1491,10 @@ export function attachPipeline(
           toDocument: false,
         };
       pending = {
+        placement:
+          response.placement && sameValue(next, loaded.plan)
+            ? response.placement
+            : undefined,
         revision: {
           source: response.revision,
           timeline: response.timelineRevision,
@@ -1672,6 +1689,8 @@ export function attachPipeline(
     bind(
       revision: PreviewRevision,
       publish: (picture: FootagePicture | null) => void,
+      page: string,
+      shown: string | undefined,
     ) {
       if (
         !plan?.boxes ||
@@ -1681,12 +1700,22 @@ export function attachPipeline(
         planned.view.timeline !== savedView()?.timeline
       )
         return;
-      loaded = { revision, publish };
+      loaded = { revision, publish, plan, page, shown };
+    },
+    get checkingPlacement() {
+      return checkingPlacement;
+    },
+    get placement() {
+      return pending?.placement;
     },
     get planning() {
       return planning;
     },
-    prepareBinding(before: PreviewRevision, after: PreviewRevision) {
+    prepareBinding(
+      before: PreviewRevision,
+      after: PreviewRevision,
+      placement?: TrackGainPreview["binding"],
+    ) {
       const view = savedView();
       if (
         closing.signal.aborted ||
@@ -1704,7 +1733,12 @@ export function attachPipeline(
         : matches(pending?.revision)
           ? pending?.plan
           : null;
-      if (!target?.boxes) return;
+      if (
+        !target?.boxes ||
+        (placement &&
+          (target !== pending?.plan || pending?.placement !== placement))
+      )
+        return;
       return () => {
         if (
           closing.signal.aborted ||

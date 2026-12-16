@@ -13,6 +13,7 @@ import {
   PREVIEW_TIMING_TIMEOUT_MS,
   TrackGainPreviewSchema,
 } from "../../shared/preview";
+import type { TrackGainPreview } from "../../shared/preview";
 import type { EditorMode } from "../../shared/editor";
 import type { ReviewItem } from "../../shared/review";
 import { frameTime } from "../../shared/timeline/apply";
@@ -492,7 +493,13 @@ export function Viewer({
       page?.showFootage(null);
       return;
     }
-    if (page?.linked) pipeline.current?.bind(page.linked, page.showFootage);
+    if (page?.linked)
+      pipeline.current?.bind(
+        page.linked,
+        page.showFootage,
+        `${documentId.current}-${gen}`,
+        page.placementMix,
+      );
   }, [handoff.confirmed, timingReady, pipelineActive, pipelineDrawn, retained]);
   const owner = useRef({ retained, needsPage, change });
   useLayoutEffect(() => {
@@ -841,6 +848,80 @@ export function Viewer({
                 ? `&cutroom-layout=${documentId.current}-${picture.gen}&cutroom-shown=${encodeURIComponent(shownMix)}`
                 : "";
             try {
+              const waitForPlan = () =>
+                Promise.race([
+                  pipeline.current?.planning,
+                  new Promise<void>((resolve) =>
+                    signal.addEventListener("abort", () => resolve(), {
+                      once: true,
+                    }),
+                  ),
+                ]);
+              const retain = async (
+                binding: NonNullable<TrackGainPreview["binding"]>,
+                placement: boolean,
+              ) => {
+                if (
+                  !linked ||
+                  !live ||
+                  binding.page !== `${documentId.current}-${picture.gen}` ||
+                  binding.mix.signature !== shownMix ||
+                  (change.path === ROOT_COMPOSITION
+                    ? change.version !== binding.after.source
+                    : change.path !== PROJECT_DOCUMENT_PATH)
+                )
+                  return;
+                if (savedView()?.revision !== binding.after.timeline)
+                  await readPreviewRevision(
+                    projectId,
+                    binding.after.timeline,
+                    signal,
+                  );
+                if (signal.aborted || !isLatest()) return;
+                if (!placement) await waitForPlan();
+                const current = () =>
+                  !signal.aborted &&
+                  isLatest() &&
+                  preview.state.mixSignature === shownMix &&
+                  connections.current.get(picture.gen) === preview &&
+                  shownHandoff.current.confirmed?.gen === picture.gen &&
+                  pipeline.current?.loadedRevision === preview.linked;
+                const commit = pipeline.current?.prepareBinding(
+                  binding.before,
+                  binding.after,
+                  placement ? binding : undefined,
+                );
+                if (
+                  commit &&
+                  current() &&
+                  (await preview.mix(binding.mix, signal, placement)) &&
+                  current() &&
+                  commit()
+                ) {
+                  setFootage({
+                    gen: picture.gen,
+                    revision: change.revision,
+                    source: binding.after.source,
+                  });
+                  transition({ type: "mixed", revision: change.revision });
+                  reportEditorError("viewer", null);
+                  return true;
+                }
+              };
+
+              if (
+                linked &&
+                live &&
+                change.path === ROOT_COMPOSITION &&
+                pipeline.current?.checkingPlacement &&
+                !previewQuery(picture.gen)
+              ) {
+                await waitForPlan();
+                if (signal.aborted || !isLatest()) return;
+                const placement = pipeline.current?.placement;
+                if (placement && (await retain(placement, true))) return;
+                if (signal.aborted || !isLatest()) return;
+              }
               const response = await fetch(
                 `/api/projects/${encodeURIComponent(projectId)}/isolated-preview?cutroom-mix=1&v=${change.revision}${previewQuery(picture.gen)}${live}`,
                 { signal: AbortSignal.any([signal, preview.signal]) },
@@ -853,61 +934,12 @@ export function Viewer({
                 await response.json(),
               );
               if (signal.aborted || !isLatest()) return;
-              const { binding } = snapshot;
               if (
-                binding &&
-                linked &&
-                live &&
+                snapshot.binding &&
                 (owner.current.retained || snapshot.signature !== shownMix) &&
-                binding.page === `${documentId.current}-${picture.gen}` &&
-                binding.mix.signature === shownMix &&
-                (change.path === ROOT_COMPOSITION
-                  ? change.version === binding.after.source
-                  : change.path === PROJECT_DOCUMENT_PATH)
-              ) {
-                if (savedView()?.revision !== binding.after.timeline)
-                  await readPreviewRevision(
-                    projectId,
-                    binding.after.timeline,
-                    signal,
-                  );
-                if (signal.aborted || !isLatest()) return;
-                await Promise.race([
-                  pipeline.current?.planning,
-                  new Promise<void>((resolve) =>
-                    signal.addEventListener("abort", () => resolve(), {
-                      once: true,
-                    }),
-                  ),
-                ]);
-                const current = () =>
-                  !signal.aborted &&
-                  isLatest() &&
-                  preview.state.mixSignature === shownMix &&
-                  connections.current.get(picture.gen) === preview &&
-                  shownHandoff.current.confirmed?.gen === picture.gen &&
-                  pipeline.current?.loadedRevision === preview.linked;
-                const commit = pipeline.current?.prepareBinding(
-                  binding.before,
-                  binding.after,
-                );
-                if (
-                  commit &&
-                  current() &&
-                  (await preview.mix(binding.mix, signal)) &&
-                  current() &&
-                  commit()
-                ) {
-                  setFootage({
-                    gen: picture.gen,
-                    revision: change.revision,
-                    source: binding.after.source,
-                  });
-                  transition({ type: "mixed", revision: change.revision });
-                  reportEditorError("viewer", null);
-                  return;
-                }
-              }
+                (await retain(snapshot.binding, false))
+              )
+                return;
               if (signal.aborted || !isLatest()) return;
               if (
                 !owner.current.retained &&

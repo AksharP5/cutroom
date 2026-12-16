@@ -1,8 +1,11 @@
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
+import { STUDIO_MOTION_PATH } from "@hyperframes/studio-server";
 import type { Project } from "../../shared/project";
 import { scenePartners } from "../../shared/timeline/scene";
 import { transformStyle } from "../../shared/timeline/transform";
 import { titleAttributes } from "../timeline/titles";
-import { starterTimelineCss } from "../projects/store";
+import { isMissing, starterTimelineCss } from "../projects/store";
 import { generatedCaptionIds } from "../captions/project";
 import { generatedTimelineStyles } from "../timeline/joinSource";
 import type { ParsedComposition } from "../timeline/composition";
@@ -86,6 +89,13 @@ export async function linkedBoxes(
     return;
   }
   if (sheets.has(starter)) return;
+  // Studio motion can select another layer by an angle's scene attributes.
+  if (
+    await lstat(join(project.path, STUDIO_MOTION_PATH)).catch(
+      (error: unknown) => !isMissing(error),
+    )
+  )
+    return;
   const generated = await generatedCaptionIds(project, "index.html", parsed);
   const clips = new Map(timeline.clips.map((c) => [c.id, c]));
   const partners = scenePartners(timeline);

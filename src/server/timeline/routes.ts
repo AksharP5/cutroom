@@ -25,6 +25,7 @@ import { AGENT_HEADER, passHoldingStatuses } from "../../shared/review";
 import type { ReviewService } from "../projects/review";
 import { z } from "zod";
 import { Hono } from "hono";
+import type { PlacementCheck } from "../hyperframes/placement";
 import { planPreviewPipeline } from "../hyperframes/pipelinePlan";
 import {
   isPinnedGsap,
@@ -301,6 +302,7 @@ const AgentReplySchema = z.object({
 export function createTimelineRoutes(
   store: ProjectStore,
   reviews: ReviewService,
+  checkPlacement?: PlacementCheck,
 ) {
   const listeners = new Map<
     string,
@@ -333,6 +335,7 @@ export function createTimelineRoutes(
       document,
       scope,
       ...facts,
+      facts,
       parsed,
       revision: revisionOf(source.version, settings),
     };
@@ -1406,6 +1409,7 @@ export function createTimelineRoutes(
         sizes,
         footageRefusals,
         footageColours,
+        facts,
         revision,
       } = await readCurrent(project, composition);
       const libraries = new Set<string>();
@@ -1435,12 +1439,35 @@ export function createTimelineRoutes(
           angles,
         );
       const plan = classify(boxes);
+      const page = c.req.query("placement"),
+        shown = c.req.query("shown");
+      const placement =
+        page &&
+        shown &&
+        boxes &&
+        !("reason" in plan) &&
+        plan.boxes &&
+        libraries.has("assets/vendor/gsap.min.js") &&
+        checkPlacement
+          ? await checkPlacement(
+              {
+                project,
+                parsed,
+                facts,
+                boxes,
+                revision: { source: source.version, timeline: revision },
+              },
+              page,
+              shown,
+            ).catch(() => undefined)
+          : undefined;
       return c.json({
         revision: source.version,
         timelineRevision: revision,
         colours: Object.fromEntries(footageColours),
         sourceRefusals: Object.fromEntries(footageRefusals),
         plan: boxes && "reason" in plan ? classify() : plan,
+        placement,
       });
     } catch (error) {
       return refused(c, error);

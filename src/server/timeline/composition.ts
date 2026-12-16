@@ -205,6 +205,7 @@ interface SourceElement {
 }
 
 export interface ParsedComposition {
+  parseError: boolean;
   html: string;
   timeline: Timeline;
   roots: SourceElement[];
@@ -321,7 +322,13 @@ function parseElements(html: string) {
     }
     return { elements, text };
   };
-  const document = parse(html, { sourceCodeLocationInfo: true });
+  let parseError = false;
+  const document = parse(html, {
+    sourceCodeLocationInfo: true,
+    onParseError: () => {
+      parseError = true;
+    },
+  });
   const { elements: roots } = visit(document.childNodes);
   const owned: OwnedBytes[] = [];
   for (let index = 0; index < nodes.length; index++) {
@@ -338,7 +345,7 @@ function parseElements(html: string) {
     if (range.end > reach) reach = range.end;
     range.reach = reach;
   }
-  return { roots, nodes, owned, document: new WeakRef(document) };
+  return { roots, nodes, owned, parseError, document: new WeakRef(document) };
 }
 
 function collectDescendants(
@@ -1764,6 +1771,7 @@ function projectMarkup(
     ...(settings.sources && { sources: settings.sources }),
   });
   const parsed: ParsedComposition = {
+    parseError: markup.parseError,
     html,
     timeline,
     roots,

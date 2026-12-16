@@ -4200,6 +4200,22 @@ function installPreviewBridge(
             reply(id, undefined, { mixApplied: false });
             return;
           }
+          if ("verifyOnly" in data && data.verifyOnly) {
+            const levels = win.__hf?.audioMeter?.faders(
+              changes.map(({ element }) => element.id),
+            );
+            reply(id, undefined, {
+              mixApplied:
+                !transforms.size &&
+                !positions.size &&
+                changes.every(
+                  ({ element, volume }) =>
+                    element.getAttribute("data-volume") === volume &&
+                    levels?.[element.id] === Math.fround(Number(volume)),
+                ),
+            });
+            return;
+          }
           for (const { element, volume } of changes)
             if (element.getAttribute("data-volume") !== volume)
               element.setAttribute("data-volume", volume);

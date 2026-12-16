@@ -17,13 +17,14 @@ export function previewSound(
   project: Project,
   path: string,
   pins?: RampPins,
+  originals?: Set<string>,
 ) {
   if (
     mediaKind(path)?.kind !== "video" ||
     isPrivateProjectFile(project.path, join(project.path, path))
   )
     return Promise.resolve(null);
-  return media.sound(project, path, pins);
+  return media.sound(project, path, pins, originals);
 }
 
 /**
@@ -61,6 +62,7 @@ export async function soundPreview(
   project: Project,
   media: Pick<MediaService, "sound">,
   pins?: RampPins,
+  originals?: Set<string>,
 ) {
   if (!html.includes("<audio")) return html;
   let base: string | null = null;
@@ -101,7 +103,7 @@ export async function soundPreview(
         async (path) =>
           [
             path,
-            await previewSound(media, project, path, pins).catch(
+            await previewSound(media, project, path, pins, originals).catch(
               (error: unknown) => {
                 console.warn("Could not copy the preview's sound:", error);
                 return null;
