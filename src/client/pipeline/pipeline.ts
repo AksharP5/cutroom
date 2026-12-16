@@ -374,12 +374,14 @@ export function attachPipeline(
     return lifetime;
   };
 
-  /** Files whose editing proxy is being made, each asked after again until it exists. */
-  const preparing = new Set<AbortSignal>();
+  /** A new plan can open the editing copy while its poll sleeps. */
+  const proxyPolls = new Map<AbortSignal, "waiting" | "opened">();
   const proxyReady = async (url: string, signal: AbortSignal) => {
-    preparing.add(signal);
+    const polling = proxyPolls.has(signal);
+    proxyPolls.set(signal, "waiting");
+    if (polling) return;
     try {
-      for (;;) {
+      while (proxyPolls.get(signal) === "waiting") {
         const response = await fetch(url, {
           headers: { range: "bytes=0-0" },
           signal,
@@ -389,11 +391,12 @@ export function attachPipeline(
         await new Promise((done) => setTimeout(done, 2000));
       }
       signal.throwIfAborted();
+      if (proxyPolls.get(signal) === "opened") return;
       media.forgetFailures();
       sources.forgetFailures();
       void draw();
     } finally {
-      preparing.delete(signal);
+      proxyPolls.delete(signal);
     }
   };
   // A file the server cannot index shows its frames at their own times.
@@ -419,8 +422,7 @@ export function attachPipeline(
       });
       await response.body?.cancel();
       if (response.status === 202) {
-        if (!preparing.has(signal))
-          void proxyReady(url, signal).catch(() => {});
+        void proxyReady(url, signal).catch(() => {});
         throw new Error("a video is being prepared for editing");
       }
       if (!response.ok) throw error;
@@ -435,6 +437,10 @@ export function attachPipeline(
       new Promise<undefined>((resolve) => setTimeout(resolve, 400)),
     ]);
     signal.throwIfAborted();
+    if (proxyPolls.get(signal) === "waiting") {
+      proxyPolls.set(signal, "opened");
+      void draw();
+    }
     return { ...opened, pictures: ready ?? null, indexed: pictures };
   });
   const scrubs = sourceCache((path) =>
@@ -938,13 +944,13 @@ export function attachPipeline(
     }
     // Parking native video also unloads the other angle, needed again at save or the next cut.
     if (
-      preparing.size &&
+      proxyPolls.size &&
       state.kind === "playing" &&
       !usePipeline.getState().active &&
       waitingForAngle(view.timeline, frame, layers!, (src) => {
         const path = localMediaPath(view.composition, src);
         const file = path && lifetimes.get(path);
-        return !!file && preparing.has(file.controller.signal);
+        return !!file && proxyPolls.get(file.controller.signal) === "waiting";
       })
     )
       return;
