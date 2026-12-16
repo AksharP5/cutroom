@@ -162,6 +162,7 @@ const background = (kind: MediaKind) =>
   kind === "thumbnail";
 
 export type MediaService = ReturnType<typeof createMediaService>;
+export type OriginalSounds = Map<string, true | (() => Promise<boolean>)>;
 export type RampPins = { hold(file: string): void; release(): void };
 const RUNS = "ramp-runs";
 
@@ -625,11 +626,12 @@ export function createMediaService(
   const request = async (
     project: Project,
     path: string,
-    kind: MediaKind,
+    requested: MediaKind | { completedProbe: string },
     time = 0,
     ramp?: RampTask & { foreground?: boolean },
     pins?: RampPins,
   ): Promise<MediaResult> => {
+    const kind = typeof requested === "string" ? requested : "probe";
     if (closing)
       throw new HttpError(503, "The media service is shutting down.");
     const requestSequence = sequence++;
@@ -694,6 +696,8 @@ export function createMediaService(
         ? JSON.stringify(ramp.run)
         : (frame ?? (clockMoved ? "clamped-start" : "")),
     );
+    if (typeof requested !== "string" && key !== requested.completedProbe)
+      throw new HttpError(409, "The source changed during its probe.");
     await mkdir(await projectPath(project, ".cutroom", true), {
       recursive: true,
     });
@@ -745,6 +749,8 @@ export function createMediaService(
         state: { status: "done", progress: 1 },
       };
     }
+    if (typeof requested !== "string")
+      throw new HttpError(409, "The completed probe is no longer available.");
     if (closing)
       throw new HttpError(503, "The media service is shutting down.");
     for (const [key, job] of jobs)
@@ -1071,13 +1077,37 @@ export function createMediaService(
         .catch(() => false),
     };
   };
-  const soundFormat = async (project: Project, path: string) => {
-    const probe = await request(project, path, "probe");
-    if (!probe.artifact) return undefined;
+  const probeFormat = async ({ artifact }: MediaResult) => {
+    if (!artifact) return undefined;
     return (
-      MediaInfoSchema.parse(await Bun.file(probe.artifact).json()).soundCopy ??
-      null
+      MediaInfoSchema.parse(await Bun.file(artifact).json()).soundCopy ?? null
     );
+  };
+  const soundFormat = async (
+    project: Project,
+    path: string,
+    originals?: OriginalSounds,
+  ) => {
+    const probe = await request(project, path, "probe");
+    const format = await probeFormat(probe);
+    if (format === null) originals?.set(path, true);
+    const { key, job, state } = probe;
+    if (
+      originals &&
+      job &&
+      (state.status === "queued" || state.status === "running")
+    ) {
+      const { machine } = job;
+      originals.set(
+        path,
+        async () =>
+          machine.state.status === "done" &&
+          (await probeFormat(
+            await request(project, path, { completedProbe: key }),
+          )) === null,
+      );
+    }
+    return format;
   };
   return {
     request,
@@ -1201,10 +1231,9 @@ export function createMediaService(
       project: Project,
       path: string,
       pins?: RampPins,
-      originals?: Set<string>,
+      originals?: OriginalSounds,
     ) {
-      const format = await soundFormat(project, path);
-      if (format === null) originals?.add(path);
+      const format = await soundFormat(project, path, originals);
       if (!format) return null;
       const { artifact, state } = await request(
         project,

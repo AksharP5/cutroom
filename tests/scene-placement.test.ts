@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  unlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createMediaService } from "../src/server/media/service";
@@ -13,7 +20,10 @@ import {
 } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 
-async function switchScene(motion: boolean) {
+async function switchScene(
+  motion: boolean,
+  sound?: "original" | "copy" | "changed" | "evicted",
+) {
   const fixture = await projectFixture();
   const { store, review, app, request } = fixture;
   const media = createMediaService({});
@@ -29,13 +39,14 @@ async function switchScene(motion: boolean) {
     fetch: app.fetch,
   });
   try {
-    const { id, path } = await store.create({
+    const project = await store.create({
       name: "Take",
       width: 640,
       height: 360,
       fps: { num: 24, den: 1 },
       duration: 10,
     });
+    const { id, path } = project;
     const camera = join(path, "assets/camera.mp4");
     execFileSync("ffmpeg", [
       "-v",
@@ -44,6 +55,7 @@ async function switchScene(motion: boolean) {
       "lavfi",
       "-i",
       "color=s=640x360:r=24:d=10",
+      ...(sound ? ["-f", "lavfi", "-i", "sine=d=10"] : []),
       "-c:v",
       "libx264",
       "-preset",
@@ -51,6 +63,17 @@ async function switchScene(motion: boolean) {
       camera,
     ]);
     await copyFile(camera, join(path, "assets/screen.mp4"));
+    const voice = sound === "copy" ? "assets/camera.mp4" : "assets/voice.mkv";
+    if (sound && sound !== "copy")
+      execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-i",
+        camera,
+        "-c",
+        "copy",
+        join(path, voice),
+      ]);
     execFileSync("ffmpeg", [
       "-v",
       "error",
@@ -93,7 +116,7 @@ async function switchScene(motion: boolean) {
         clip: {
           kind: "audio",
           id: "voice",
-          src: "assets/voice.wav",
+          src: sound ? voice : "assets/voice.wav",
           duration: 240,
         },
       },
@@ -149,20 +172,44 @@ async function switchScene(motion: boolean) {
         `${server.url.origin}/api${api}/isolated-preview?document=${page}`,
         { redirect: "manual" },
       );
-      const result = await fetch(
-        new URL(redirect.headers.get("location")!, server.url),
-        {
-          headers: {
-            "sec-fetch-dest": "iframe",
-            "sec-fetch-site": "same-origin",
-          },
+      const url = new URL(redirect.headers.get("location")!, server.url);
+      const result = await fetch(url, {
+        headers: {
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
         },
-      );
-      return /cutroom-mix-signature" content="([^"]+)"/.exec(
+      });
+      const shown = /cutroom-mix-signature" content="([^"]+)"/.exec(
         await result.text(),
       )![1]!;
+      return { url, shown };
     };
-    const shown = await open("first");
+    const { url, shown } = await open("first");
+    if (sound) {
+      const completed = async () => {
+        let probe = await media.request(project, voice, "probe");
+        while (
+          probe.state.status === "queued" ||
+          probe.state.status === "running"
+        ) {
+          await Bun.sleep(10);
+          probe = await media.request(project, voice, "probe");
+        }
+        expect(probe.state.status).toBe("done");
+        return probe.artifact!;
+      };
+      const artifact = await completed();
+      if (sound === "changed") {
+        await utimes(join(path, voice), 1, 1);
+        expect(await completed()).not.toBe(artifact);
+      }
+      if (sound === "evicted") await unlink(artifact);
+      const status = await fetch(`${url}&cutroom-status=1&cutroom-layout=1`);
+      expect(await status.json()).toMatchObject({
+        linked: true,
+        placement: sound === "original",
+      });
+    }
     const before = await read();
     const plan = async (signature = shown) =>
       PipelineResponseSchema.parse(
@@ -174,6 +221,10 @@ async function switchScene(motion: boolean) {
       );
     await edit([{ type: "setScene", from: 48, to: 192, scene: "camera" }]);
     const target = await plan();
+    if (sound) {
+      expect(!!target.placement).toBe(sound === "original");
+      return;
+    }
     const comparison = await fetch(
       `${server.url.origin}/api${api}/isolated-preview?cutroom-mix=1&cutroom-layout=first&cutroom-shown=${encodeURIComponent(shown)}`,
     );
@@ -209,3 +260,6 @@ test("only a verified placement on the open page can use its loaded mix", () =>
   switchScene(false));
 test("Studio motion can target a title through the changed camera attributes, so neither path retains the page", () =>
   switchScene(true));
+for (const sound of ["original", "copy", "changed", "evicted"] as const)
+  test(`placement checks a first-open sound probe at page authorization: ${sound}`, () =>
+    switchScene(false, sound));

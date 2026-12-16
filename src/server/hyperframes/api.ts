@@ -189,7 +189,7 @@ import {
   proxySamplesPreview,
   scrubPreview,
 } from "../media/routes";
-import type { MediaService, RampPins } from "../media/service";
+import type { MediaService, OriginalSounds, RampPins } from "../media/service";
 
 export interface FileChange {
   projectId: string;
@@ -311,7 +311,13 @@ export function createHyperframesApi(
     /** Keep the ramp runs and sound copies the document names through cache eviction. */
     pins?: RampPins;
   };
-  let placement: { record: TimingDocument; check: PlacementCheck } | undefined;
+  let placement:
+    | {
+        record: TimingDocument;
+        check: PlacementCheck;
+        confirm?: () => Promise<boolean>;
+      }
+    | undefined;
   const timingDocuments = new Map<string, TimingDocument>();
   /** Each project's newest preview document, whose ramp runs and sound copies are pinned. */
   const rampPreviews = new Map<string, TimingDocument>();
@@ -1827,6 +1833,19 @@ export function createHyperframesApi(
     }
     if (url.searchParams.has("cutroom-status")) {
       c.header("Cache-Control", "no-store");
+      const candidate = placement;
+      if (
+        candidate?.confirm &&
+        candidate.record === timingDocuments.get(documentId ?? "") &&
+        candidate.record.projectId === projectId &&
+        url.searchParams.has("cutroom-layout")
+      ) {
+        const verified = await candidate.confirm().catch(() => false);
+        if (placement === candidate) {
+          if (verified) candidate.confirm = undefined;
+          else placement = undefined;
+        }
+      }
       const record = timingDocuments.get(documentId ?? "");
       return c.json({
         allowed: record?.projectId === projectId && record.allowed,
@@ -2158,7 +2177,9 @@ export function createHyperframesApi(
     const pins = ramp?.pins ?? (timingOnly ? undefined : media?.rampPins());
     const unsounded = ramp?.html ?? html;
     // After the ramps, whose prepared runs replace the sound of the clips they play.
-    const originals = navigation ? new Set<string>() : undefined;
+    const originals: OriginalSounds | undefined = navigation
+      ? new Map()
+      : undefined;
     const served =
       media && response.ok && !url.searchParams.has("hf-capture")
         ? await soundPreview(
@@ -2502,6 +2523,7 @@ export function createHyperframesApi(
           if (verify && current()) {
             const check: PlacementCheck = async (target, page, shown) => {
               if (
+                placement?.confirm ||
                 page !== documentId ||
                 shown !== mix.signature ||
                 !current() ||
@@ -2512,7 +2534,17 @@ export function createHyperframesApi(
                 return;
               return { page, mix, before: saved, after: target.revision };
             };
+            const pending = [...originals.values()].filter(
+              (value) => value !== true,
+            );
             placement = { record, check };
+            if (pending.length) {
+              let confirmation: Promise<boolean> | undefined;
+              placement.confirm = () =>
+                (confirmation ??= Promise.all(
+                  pending.map((read) => read()),
+                ).then((results) => results.every(Boolean) && current()));
+            }
           }
         }
         if (timingDocuments.size > 64) {
