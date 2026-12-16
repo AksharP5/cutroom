@@ -4,6 +4,7 @@
  */
 export function sourceCache<T>(open: (path: string) => Promise<T>) {
   const opened = new Map<string, Promise<T>>();
+  const ready = new WeakSet<Promise<T>>();
   const failed = new Set<string>();
   return {
     get(path: string) {
@@ -11,12 +12,19 @@ export function sourceCache<T>(open: (path: string) => Promise<T>) {
       if (!found) {
         found = open(path);
         const loading = found;
-        loading.catch(() => {
-          if (opened.get(path) === loading) failed.add(path);
-        });
+        loading.then(
+          () => ready.add(loading),
+          () => {
+            if (opened.get(path) === loading) failed.add(path);
+          },
+        );
         opened.set(path, found);
       }
       return found;
+    },
+    isOpen(path: string) {
+      const current = opened.get(path);
+      return !!current && ready.has(current);
     },
     forgetFailures() {
       for (const path of failed) opened.delete(path);
