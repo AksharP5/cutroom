@@ -7,7 +7,7 @@ import { gapAt, toFrames } from "./apply";
 import { SPEED_PRESETS } from "./speed";
 import { firstTextLine, isAudioKind } from "./schema";
 import type { Clip, Command, Timeline } from "./schema";
-import { GRADE_PRESETS, SATURATION_SCALE, shownAdjustment } from "./grade";
+import { adjustmentScale, GRADE_PRESETS } from "./grade";
 import type { GradeEdit } from "./grade";
 import { audioTrackRoleLabels } from "./tracks";
 import { formatTimecode } from "./timecode";
@@ -53,9 +53,7 @@ function gradeParts(
     ...Object.entries(adjust ?? {}).map(([control, value]) => {
       if (!value) return `Reset ${control}`;
       const shown =
-        mode === "history" && control === "saturation"
-          ? shownAdjustment(value, SATURATION_SCALE)
-          : value;
+        mode === "history" ? adjustmentScale(control).shown(value) : value;
       return `Set ${control} to ${shown}`;
     }),
     ...Object.entries({
@@ -174,7 +172,7 @@ export const ridesAlong = (command: Command, commands: readonly Command[]) =>
 
 /**
  * Command sentences shared by history, the inspector, review and agent approvals. `past` reads
- * beside the clip it changed, `history` uses Inspector units for saturation, `done` names the
+ * beside the clip it changed, `history` uses Inspector units for basic colour, `done` names the
  * clip so it reads anywhere, `pending` asks.
  */
 export function editLabel(
