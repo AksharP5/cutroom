@@ -35,6 +35,7 @@ export function sceneLayouts(
   html: string,
   linked?: {
     boxes: Record<string, number>;
+    clip?: TrackGainPreview["clip"];
     identities?: SceneIdentities;
     elements: ParsedComposition["elements"];
     gains: TrackGainPreview["gains"];
@@ -83,10 +84,42 @@ export function sceneLayouts(
   const keyframes: string[] = [];
   const clips = new Map<string, Values>();
   const faders = new Set<number>();
+  let matched = false;
   for (const element of elements) {
     const layout = value(element, KEYFRAMES_ATTRIBUTE);
     const id = value(element, "id");
     if (linked) {
+      const clip = linked.clip;
+      if (
+        clip &&
+        (id === clip.id ||
+          value(element, "data-hf-cutroom-clip-id") === clip.id ||
+          value(element, "data-hf-id") === clip.hf)
+      ) {
+        const original = linked.elements.get(clip.id);
+        if (
+          matched ||
+          !original ||
+          element.parentNode !== root ||
+          element.tagName !== "audio" ||
+          id !== clip.id ||
+          value(element, "data-hf-id") !== clip.hf ||
+          value(element, "data-hf-cutroom-clip-id") !== id ||
+          value(element, "data-hf-render-id") !== id ||
+          value(element, "data-hf-group-render-id") !== clip.group ||
+          value(element, "data-audio-group") !== clip.group ||
+          value(element, "src") !== clip.src ||
+          value(element, "data-volume") !== clip.to ||
+          value(element, "data-automation") !==
+            original.attrs["data-automation"] ||
+          value(element, "data-link") !== original.attrs["data-link"] ||
+          value(element, "data-fx-chain") !== null ||
+          value(element, "data-cutroom-version-owner") !== null
+        )
+          return null;
+        matched = true;
+        element.attrs = element.attrs.filter((a) => a.name !== "data-volume");
+      }
       if (linked.identities) {
         const hf = value(element, "data-hf-id");
         if (hf) {
@@ -147,7 +180,12 @@ export function sceneLayouts(
     );
     element.attrs = element.attrs.filter(({ name }) => !NAMES.includes(name));
   }
-  if (linked && clips.size !== Object.keys(linked.boxes).length) return null;
+  if (
+    linked &&
+    ((linked.clip && !matched) ||
+      clips.size !== Object.keys(linked.boxes).length)
+  )
+    return null;
   // The source keeps the generated sheet as its own element. The compiler trims each head sheet
   // and joins them with a blank line into the first one.
   const style = keyframeStyle(keyframes, fps.value);

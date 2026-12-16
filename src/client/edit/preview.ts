@@ -576,6 +576,10 @@ export function connectPreview(
     const parsed = PreviewReplySchema.safeParse(event.data);
     if (!parsed.success) return;
     const reply = parsed.data;
+    if (reply.id && reply.mixApplied !== undefined && !pending.has(reply.id)) {
+      abandoned.delete(reply.id);
+      return;
+    }
     if (reply.id && abandonedStarts.delete(reply.id)) {
       abandoned.delete(reply.id);
       return;
@@ -861,20 +865,23 @@ export function connectPreview(
       snapshot.compositions.some((path) => path !== "index.html")
     )
       return false;
-    return (
-      (
-        await request(
-          "track-gains",
-          {
-            ...snapshot,
-            verifyOnly,
-            positionDraftClipId:
-              positionDraft?.clipId ?? transformDraft?.clipId ?? null,
-          },
-          signal,
-        )
-      ).mixApplied === true
+    const reply = await request(
+      "track-gains",
+      {
+        ...snapshot,
+        verifyOnly,
+        positionDraftClipId:
+          positionDraft?.clipId ?? transformDraft?.clipId ?? null,
+      },
+      signal,
     );
+    if (reply.mixApplied !== true) return false;
+    if (snapshot.clip) {
+      if (reply.state.mixSignature !== snapshot.clip.next)
+        throw Error("The saved clip was not confirmed.");
+      state = { ...state, mixSignature: snapshot.clip.next };
+    }
+    return true;
   };
   /** Takes an edit that changes only scene layouts the footage pipeline draws, keeping playback. */
   const layout = async (

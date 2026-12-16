@@ -26,6 +26,7 @@ import type { ReviewService } from "../projects/review";
 import { z } from "zod";
 import { Hono } from "hono";
 import type { PlacementCheck } from "../hyperframes/placement";
+import { appliedHint } from "../hyperframes/placement";
 import { planPreviewPipeline } from "../hyperframes/pipelinePlan";
 import {
   isPinnedGsap,
@@ -1459,6 +1460,8 @@ export function createTimelineRoutes(
               },
               page,
               shown,
+              appliedHint(c.req.query("applied")),
+              c.req.query("level"),
             ).catch(() => undefined)
           : undefined;
       return c.json({

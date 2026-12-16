@@ -24,7 +24,12 @@ import { acquireGrades } from "./grades";
 import type { GradeTexture } from "./grades";
 import { afterPaint, savedView, useTimeline } from "../edit/timeline";
 import { sameValue } from "../edit/anchors";
-import type { PreviewRevision, TrackGainPreview } from "../../shared/preview";
+import {
+  linkedVoice,
+  type Applied,
+  type PreviewRevision,
+  type TrackGainPreview,
+} from "../../shared/preview";
 import { useTransport } from "../edit/transport";
 import { pictureDrawn } from "../edit/playbackLog";
 import { scopesShown, tapScopes, useScopes } from "../edit/scopes/scopes";
@@ -212,6 +217,8 @@ export function attachPipeline(
   let loaded: {
     page: string;
     shown: string | undefined;
+    applied: Applied;
+    previousClipSource?: string;
     plan: Plan;
     revision: PreviewRevision;
     publish: (picture: FootagePicture | null) => void;
@@ -231,6 +238,7 @@ export function attachPipeline(
     reason: string | null;
     /** The edit moves an angle the old document draws itself, which keeps its old place there. */
     relaid: boolean;
+    levelId?: string;
     /** Angles the edit moves that the old document hid: they hold unless the edit's plan draws them. */
     revealed: Set<string>;
     /** A plan arrived meanwhile and is read again once the edit's document is shown. */
@@ -308,23 +316,37 @@ export function attachPipeline(
         revealed.add(clip.id);
       return false;
     };
-    const relaid = view.timeline.clips.some(
-      (clip) =>
-        (clip.scene || clip.sceneSteps) &&
-        layout(clip) !== before.get(clip.id) &&
-        (loaded ||
-          !placedAt(clip, clip.start) ||
-          view.timeline.clips.some(
-            (other) =>
-              (other === clip ||
-                (other.link !== null &&
-                  other.link === clip.link &&
-                  angleOf(view.timeline, other))) &&
-              native(other),
-          )),
-    );
+    const levelId = loaded?.shown
+      ? view.timeline.clips.find((clip, i) => {
+          const old = planned?.view.timeline.clips[i];
+          return (
+            clip.id === old?.id &&
+            (old.volume === null || loaded?.applied.clip?.id === clip.id) &&
+            clip.volume !== old.volume &&
+            linkedVoice(clip) &&
+            linkedVoice(old)
+          );
+        })?.id
+      : undefined;
+    const relaid =
+      !!levelId ||
+      view.timeline.clips.some(
+        (clip) =>
+          (clip.scene || clip.sceneSteps) &&
+          layout(clip) !== before.get(clip.id) &&
+          (loaded ||
+            !placedAt(clip, clip.start) ||
+            view.timeline.clips.some(
+              (other) =>
+                (other === clip ||
+                  (other.link !== null &&
+                    other.link === clip.link &&
+                    angleOf(view.timeline, other))) &&
+                native(other),
+            )),
+      );
     return newAngle || relaid || revealed.size
-      ? { view: planned.view, relaid, revealed }
+      ? { view: planned.view, relaid, revealed, levelId }
       : undefined;
   };
   const sourceColours = new Map<string, FootageColour>();
@@ -1461,8 +1483,11 @@ export function attachPipeline(
       const page =
         holding?.relaid &&
         loaded?.shown &&
-        view.revision !== loaded.revision.timeline
-          ? `&placement=${encodeURIComponent(loaded.page)}&shown=${encodeURIComponent(loaded.shown)}`
+        (view.revision !== loaded.revision.timeline || loaded.applied.clip)
+          ? `&placement=${encodeURIComponent(loaded.page)}&shown=${encodeURIComponent(loaded.shown)}&applied=${encodeURIComponent(JSON.stringify(loaded.applied))}` +
+            (holding.levelId
+              ? `&level=${encodeURIComponent(holding.levelId)}`
+              : "")
           : "";
       checkingPlacement = !!page;
       const request = await fetch(
@@ -1700,6 +1725,12 @@ export function attachPipeline(
     get loadedRevision() {
       return loaded?.revision;
     },
+    get applied() {
+      return loaded?.applied;
+    },
+    clipHistory(source: string | null) {
+      return !!loaded?.applied.clip || loaded?.previousClipSource === source;
+    },
     bind(
       revision: PreviewRevision,
       publish: (picture: FootagePicture | null) => void,
@@ -1714,7 +1745,14 @@ export function attachPipeline(
         planned.view.timeline !== savedView()?.timeline
       )
         return;
-      loaded = { revision, publish, plan, page, shown };
+      loaded = {
+        revision,
+        publish,
+        plan,
+        page,
+        shown,
+        applied: { ...revision, clip: null },
+      };
     },
     get checkingPlacement() {
       return checkingPlacement;
@@ -1726,11 +1764,26 @@ export function attachPipeline(
       return planning;
     },
     prepareBinding(
-      before: PreviewRevision,
-      after: PreviewRevision,
-      placement?: TrackGainPreview["binding"],
+      binding: NonNullable<TrackGainPreview["binding"]>,
+      fast: boolean,
     ) {
       const view = savedView();
+      const { before, after, expected, mix } = binding;
+      const placement = fast ? binding : undefined;
+      const prior = loaded,
+        request = planRequest,
+        clip = mix.clip;
+      if (
+        !prior ||
+        !expected ||
+        !sameValue(prior.applied, expected) ||
+        (clip && prior.shown !== mix.signature) ||
+        !!prior.applied.clip !== !!clip?.from ||
+        (prior.applied.clip &&
+          (prior.applied.clip.id !== clip?.id ||
+            prior.applied.clip.level !== clip.from))
+      )
+        return;
       if (
         closing.signal.aborted ||
         !usePipeline.getState().active ||
@@ -1755,12 +1808,24 @@ export function attachPipeline(
         return;
       return () => {
         if (
+          loaded !== prior ||
+          request !== planRequest ||
+          (clip && prior.shown !== mix.signature) ||
+          !sameValue(prior.applied, expected) ||
           closing.signal.aborted ||
           !usePipeline.getState().active ||
           savedView()?.revision !== after.timeline ||
           (target !== plan && target !== pending?.plan)
         )
           return false;
+        if (clip) {
+          prior.shown = clip.next;
+          if (clip.from !== clip.to) prior.previousClipSource = expected.source;
+        }
+        prior.applied = {
+          ...after,
+          clip: clip?.to ? { id: clip.id, level: clip.to } : null,
+        };
         planned = { ...after, view };
         plan = target;
         holding = null;

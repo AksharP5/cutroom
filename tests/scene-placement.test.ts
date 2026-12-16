@@ -15,6 +15,7 @@ import { createMediaService } from "../src/server/media/service";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { PipelineResponseSchema } from "../src/shared/pipeline";
 import { TrackGainPreviewSchema } from "../src/shared/preview";
+import type { Applied } from "../src/shared/preview";
 import {
   TimelineViewSchema,
   type CommandInput,
@@ -23,7 +24,14 @@ import { projectFixture } from "./project-fixture";
 
 async function switchScene(
   motion: boolean,
-  sound?: "original" | "copy" | "changed" | "evicted" | "late" | "replaced",
+  sound?:
+    | "original"
+    | "copy"
+    | "changed"
+    | "evicted"
+    | "late"
+    | "replaced"
+    | "levels",
 ) {
   const fixture = await projectFixture();
   const { store, review, app, request } = fixture;
@@ -139,6 +147,23 @@ async function switchScene(
     ];
     await edit(clips(sound ? voice : "assets/voice.wav"));
     await edit(scenes);
+    if (sound === "levels") {
+      const automation = {
+        volume: [
+          { frame: 0, gain: 1 },
+          { frame: 239, gain: 0.9 },
+        ],
+      };
+      await edit([
+        {
+          type: "insert",
+          track: 3,
+          at: 0,
+          clip: { kind: "audio", src: voice, id: "other", duration: 240 },
+        },
+      ]);
+      await edit([{ type: "setClip", clipId: "voice", automation }]);
+    }
     if (motion) {
       await edit([
         {
@@ -191,11 +216,21 @@ async function switchScene(
       )![1]!;
       const status = async () =>
         (await fetch(`${url}&cutroom-status=1&cutroom-layout=1`)).json();
-      const plan = async (signature = shown) =>
+      const plan = async (
+        signature = shown,
+        applied?: Applied,
+        level?: string,
+      ) =>
         PipelineResponseSchema.parse(
           await (
             await request(
-              `${base}/pipeline?placement=${page}&shown=${encodeURIComponent(signature)}`,
+              `${base}/pipeline?` +
+                new URLSearchParams({
+                  placement: page,
+                  shown: signature,
+                  ...(applied && { applied: JSON.stringify(applied) }),
+                  ...(level && { level }),
+                }),
             )
           ).json(),
         );
@@ -246,7 +281,7 @@ async function switchScene(
             : undefined;
       expect(await status()).toMatchObject({
         linked: true,
-        placement: sound === "original",
+        placement: sound === "original" || sound === "levels",
       });
       if (newer)
         expect(await newer.status()).toMatchObject({ placement: true });
@@ -258,6 +293,34 @@ async function switchScene(
     const before = await read();
     await switchCamera();
     const target = await plan();
+    if (sound === "levels") {
+      const initial = { ...target.placement!.after, clip: null };
+      const lower = { type: "setClip", clipId: "voice", volume: 0.38 } as const;
+      await edit([lower]);
+      expect((await plan(shown, initial)).placement).toBeUndefined();
+      expect((await plan(shown, initial, "other")).placement).toBeUndefined();
+      const saved = (await plan(shown, initial, "voice")).placement!;
+      expect(saved.mix.clip).toMatchObject({
+        id: "voice",
+        from: null,
+        to: "0.38",
+      });
+      expect(saved.after.timeline).toBe((await read()).revision);
+      const held = { ...saved.after, clip: { id: "voice", level: "0.38" } };
+      const next = saved.mix.clip!.next;
+      expect((await request(`${api}/history/undo`, "POST", {})).ok).toBe(true);
+      const undo = (await plan(next, held)).placement!;
+      expect(undo.after).toEqual(target.placement!.after);
+      expect(undo.mix.clip).toMatchObject({
+        id: "voice",
+        from: "0.38",
+        to: null,
+        next: shown,
+      });
+      await edit([lower, { ...lower, clipId: "other" }]);
+      expect((await plan(shown, initial, "voice")).placement).toBeUndefined();
+      return;
+    }
     if (sound) {
       expect(!!target.placement).toBe(sound === "original");
       return;
@@ -295,6 +358,8 @@ async function switchScene(
 
 test("only a verified placement on the open page can use its loaded mix", () =>
   switchScene(false));
+test("one linked level and its Undo keep the page, but a wrong clip or two levels do not", () =>
+  switchScene(false, "levels"));
 test("Studio motion can target a title through the changed camera attributes, so neither path retains the page", () =>
   switchScene(true));
 for (const sound of [

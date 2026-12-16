@@ -1,5 +1,6 @@
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { z } from "zod";
+import type { Clip } from "./timeline/schema";
 
 export type EditFrame = { clipId: string; time: number };
 
@@ -19,8 +20,37 @@ export const PreviewRevisionSchema = z.object({
   timeline: z.string(),
 });
 export type PreviewRevision = z.infer<typeof PreviewRevisionSchema>;
+export const linkedVoice = (clip: Clip) =>
+  clip.kind === "audio" &&
+  !!clip.link &&
+  clip.enabled &&
+  !!clip.src &&
+  /^assets\/[\w.-]+\.mkv$/i.test(clip.src) &&
+  !!(clip.automation || clip.transitionIn || clip.transitionOut) &&
+  !clip.fx.length &&
+  !clip.versions &&
+  (clip.volume === null || (clip.volume > 0 && clip.volume < 1));
+
+const attenuation = z
+  .string()
+  .refine((s) => Number(s) > 0 && Number(s) < 1 && String(Number(s)) === s);
+export const AppliedSchema = PreviewRevisionSchema.extend({
+  clip: z.object({ id: z.string(), level: attenuation }).nullable(),
+});
+export type Applied = z.infer<typeof AppliedSchema>;
 
 const TrackGainsSchema = z.object({
+  clip: z
+    .object({
+      id: z.string(),
+      hf: z.string(),
+      group: z.string(),
+      src: z.string(),
+      from: attenuation.nullable(),
+      to: attenuation.nullable(),
+      next: z.string(),
+    })
+    .optional(),
   compositions: z.array(z.string()),
   signature: z.string(),
   gains: z.array(
@@ -36,6 +66,7 @@ export const TrackGainPreviewSchema = TrackGainsSchema.extend({
       page: z.string(),
       mix: TrackGainsSchema,
       before: PreviewRevisionSchema,
+      expected: AppliedSchema.optional(),
       after: PreviewRevisionSchema,
     })
     .optional(),
