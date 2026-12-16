@@ -2247,10 +2247,10 @@ function installPreviewBridge(
       url.searchParams.set("cutroom-pcm", plan.key);
       const followers = new Set(track.slice(1));
       stopRecording();
-      unpark(owner, false);
       for (const follower of followers) park(follower);
       owner.addEventListener("error", useAuthoredAudio, { once: true });
       owner.src = url.href;
+      unpark(owner, false);
       audioRun = {
         owner,
         followers,
@@ -2261,10 +2261,11 @@ function installPreviewBridge(
           setRun(null);
           if (owner.getAttribute("src") !== url.href)
             throw new Error("The preview audio source changed.");
+          if (pipelineActive) park(owner);
           owner.setAttribute("src", src);
           audioRun = null;
-          if (pipelineActive) residentAudio(false);
-          else for (const follower of followers) unpark(follower, false);
+          if (!pipelineActive)
+            for (const follower of followers) unpark(follower, false);
         },
       };
       setRun(audioRun);
@@ -4210,6 +4211,7 @@ function installPreviewBridge(
       return;
     }
     let resumeAdjustment: (() => boolean) | undefined;
+    let releasedAudio = false;
     const scrub =
       data.action === "seek" && "scrub" in data && data.scrub === true;
     // Every other command starts from the playhead's true time.
@@ -4592,6 +4594,7 @@ function installPreviewBridge(
           if (audioRun) {
             stopRecording();
             audioRun.release();
+            releasedAudio = true;
           }
           if (liveStructure() !== confirmedStructure)
             throw new Error(
@@ -5768,8 +5771,10 @@ function installPreviewBridge(
         default:
           return;
       }
+      if (releasedAudio) residentAudio(false);
       reply(id);
     })().catch((error: unknown) => {
+      if (releasedAudio) residentAudio(false);
       resumeAdjustment?.();
       reply(id, error instanceof Error ? error.message : String(error));
     });
