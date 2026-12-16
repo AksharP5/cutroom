@@ -11,7 +11,7 @@ import {
   versionSourceAt,
 } from "../../shared/timeline/versions";
 import { framesBefore } from "../../shared/timeline/transition";
-import { angleOf, SCENE_LAYOUT } from "../../shared/timeline/scene";
+import { angleOf, SCENE_LAYOUT, sceneSpans } from "../../shared/timeline/scene";
 import { startReadyAudition, useVersions } from "../edit/versions";
 import { localMediaPath } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
@@ -289,13 +289,19 @@ export function attachPipeline(
     const order = new Set(plan.order);
     const revealed = new Set<string>();
     const native = (clip: Clip) => {
-      // A hidden angle has no owner yet, even if another piece of its file is drawable.
-      if (before.has(clip.id) && !order.has(clip.id)) {
-        revealed.add(clip.id);
-        return false;
-      }
       const verdict = owner(clip);
-      return verdict === null || verdict === "hyperframes";
+      if (verdict === "hyperframes") return true;
+      if (!before.has(clip.id) || order.has(clip.id)) return verdict === null;
+      // A known file can switch in alone. A combined shot also needs its partner's new crop.
+      if (
+        verdict === null ||
+        sceneSpans(clip).some(
+          ({ scene }) =>
+            SCENE_LAYOUT[scene].camera && SCENE_LAYOUT[scene].screen,
+        )
+      )
+        revealed.add(clip.id);
+      return false;
     };
     const relaid = view.timeline.clips.some(
       (clip) =>
