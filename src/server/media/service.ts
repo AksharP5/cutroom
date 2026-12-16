@@ -1071,8 +1071,17 @@ export function createMediaService(
         .catch(() => false),
     };
   };
+  const soundFormat = async (project: Project, path: string) => {
+    const probe = await request(project, path, "probe");
+    if (!probe.artifact) return undefined;
+    return (
+      MediaInfoSchema.parse(await Bun.file(probe.artifact).json()).soundCopy ??
+      null
+    );
+  };
   return {
     request,
+    soundFormat,
     rampRun,
     viewerActive() {
       if (closing || process.platform === "win32") return;
@@ -1188,12 +1197,14 @@ export function createMediaService(
      * and its file once made. Null until the video is probed, and for media whose sound it does
      * not copy. `pins` keep the copy through cache eviction.
      */
-    async sound(project: Project, path: string, pins?: RampPins) {
-      const probe = await request(project, path, "probe");
-      if (!probe.artifact) return null;
-      const format = MediaInfoSchema.parse(
-        await Bun.file(probe.artifact).json(),
-      ).soundCopy;
+    async sound(
+      project: Project,
+      path: string,
+      pins?: RampPins,
+      originals?: Set<string>,
+    ) {
+      const format = await soundFormat(project, path);
+      if (format === null) originals?.add(path);
       if (!format) return null;
       const { artifact, state } = await request(
         project,

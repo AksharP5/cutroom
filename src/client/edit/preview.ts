@@ -417,6 +417,7 @@ export function connectPreview(
   let timingRevision: string | undefined;
   let saved: z.infer<typeof PreviewRevisionSchema> | undefined;
   let linked = false;
+  let placement = false;
   let timingScenes: Record<string, string> = {};
   let timingAllowed = false;
   let diagnostics: CompositionDiagnostic[] = [];
@@ -849,7 +850,11 @@ export function connectPreview(
     pending.clear();
   };
   /** Applies a snapshot that differs from this document only in Cutroom's track gains. */
-  const mix = async (snapshot: TrackGainPreview, signal = closing.signal) => {
+  const mix = async (
+    snapshot: TrackGainPreview,
+    signal = closing.signal,
+    verifyOnly = false,
+  ) => {
     if (
       !state.mixSignature ||
       snapshot.signature !== state.mixSignature ||
@@ -862,6 +867,7 @@ export function connectPreview(
           "track-gains",
           {
             ...snapshot,
+            verifyOnly,
             positionDraftClipId:
               positionDraft?.clipId ?? transformDraft?.clipId ?? null,
           },
@@ -1101,6 +1107,9 @@ export function connectPreview(
     get linked() {
       return timingAllowed && linked ? saved : undefined;
     },
+    get placementMix() {
+      return placement ? state.mixSignature : undefined;
+    },
     async authorizeTiming() {
       const response = await fetch(
         `${frame.src}&cutroom-status=1&cutroom-layout=1`,
@@ -1114,11 +1123,13 @@ export function connectPreview(
             allowed: z.boolean(),
             revision: PreviewRevisionSchema.optional(),
             linked: z.boolean().optional(),
+            placement: z.boolean().optional(),
           })
           .parse(await response.json());
         timingAllowed = !!timingRevision && status.allowed;
         saved = status.revision;
         linked = !!status.linked;
+        placement = !!status.placement;
       }
     },
     get timingAllowed() {

@@ -170,6 +170,8 @@ import { sceneLayoutUpdate, sceneLayouts } from "./sceneLayouts";
 import { linkedBoxes } from "./linkedFootage";
 import { readTimeline, revisionOf } from "../timeline/read";
 import type { PreviewRevision } from "../../shared/preview";
+import { preparePlacement } from "./placement";
+import type { PlacementCheck } from "./placement";
 import type { SceneLayouts } from "./sceneLayouts";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
@@ -309,6 +311,7 @@ export function createHyperframesApi(
     /** Keep the ramp runs and sound copies the document names through cache eviction. */
     pins?: RampPins;
   };
+  let placement: { record: TimingDocument; check: PlacementCheck } | undefined;
   const timingDocuments = new Map<string, TimingDocument>();
   /** Each project's newest preview document, whose ramp runs and sound copies are pinned. */
   const rampPreviews = new Map<string, TimingDocument>();
@@ -1831,6 +1834,7 @@ export function createHyperframesApi(
           url.searchParams.has("cutroom-layout") && {
             revision: record.revision,
             linked: !!record.footage,
+            placement: placement?.record === record,
           }),
       });
     }
@@ -2154,9 +2158,18 @@ export function createHyperframesApi(
     const pins = ramp?.pins ?? (timingOnly ? undefined : media?.rampPins());
     const unsounded = ramp?.html ?? html;
     // After the ramps, whose prepared runs replace the sound of the clips they play.
+    const originals = navigation ? new Set<string>() : undefined;
     const served =
       media && response.ok && !url.searchParams.has("hf-capture")
-        ? await soundPreview(unsounded, url, prefix, project, media, pins)
+        ? await soundPreview(
+            unsounded,
+            url,
+            prefix,
+            project,
+            media,
+            pins,
+            originals,
+          )
         : unsounded;
     // A scene file the runtime fetches mounts inside the page that asked for it, under that
     // page's bridge. Served as a page itself, it would run a second bridge inside the scene.
@@ -2177,7 +2190,11 @@ export function createHyperframesApi(
     const settings =
       documentBefore &&
       (documentBefore.timelines["index.html"] ?? emptyTimelineSettings());
-    const layout =
+    const identities =
+      navigation && served.length <= 4_000_000
+        ? { found: new Map<string, string>(), outside: new Set<string>() }
+        : undefined;
+    const linked =
       observe &&
       settings &&
       sourceBefore &&
@@ -2198,15 +2215,16 @@ export function createHyperframesApi(
           )
             .then(async ({ parsed, facts }) => {
               const boxes = await linkedBoxes(project, parsed, facts.sizes);
-              return (
+              const layout =
                 boxes &&
                 sceneLayouts(served, {
+                  identities,
                   boxes,
                   elements: parsed.elements,
                   gains: mix.gains,
                   tracks: settings.tracks,
-                })
-              );
+                });
+              return layout && boxes ? { layout, boxes, parsed, facts } : null;
             })
             .catch(() => null)
         : null;
@@ -2219,6 +2237,7 @@ export function createHyperframesApi(
       observe ? readEntry() : null,
       observe ? readDocument() : null,
     ]);
+    const layout = linked?.layout;
     let saved: PreviewRevision | undefined;
     let footage: TimingDocument["footage"];
     if (
@@ -2434,7 +2453,7 @@ export function createHyperframesApi(
             )
           : undefined;
       if (!timingDocuments.has(documentId)) {
-        timingDocuments.set(documentId, {
+        const record: TimingDocument = {
           revision: saved,
           footage: compiled && !checked ? footage : undefined,
           projectId,
@@ -2443,10 +2462,59 @@ export function createHyperframesApi(
             ? { assets: ramp.assets, pending: ramp.pending }
             : undefined,
           pins,
-        });
+        };
+        timingDocuments.set(documentId, record);
         // The project's newest preview is the open one: what it names stays through cache eviction.
         rampPreviews.get(projectId)?.pins?.release();
-        rampPreviews.set(projectId, timingDocuments.get(documentId)!);
+        rampPreviews.set(projectId, record);
+        if (placement?.record.projectId === projectId) placement = undefined;
+        if (
+          identities &&
+          record.footage &&
+          saved &&
+          linked &&
+          dependencies &&
+          mixStampBefore &&
+          originals &&
+          media &&
+          sourceTimingRequest &&
+          !ramp &&
+          served === unsounded &&
+          !url.searchParams.has("cutroom-native-ramp")
+        ) {
+          const verify = await preparePlacement(
+            { ...linked, project, revision: saved },
+            identities,
+            originals,
+            dependencies,
+            mixStampBefore,
+            store,
+            media,
+          ).catch(() => null);
+          const current = () =>
+            record.allowed &&
+            timingDocuments.get(documentId) === record &&
+            rampPreviews.get(projectId) === record &&
+            record.pins === pins &&
+            record.revision === saved &&
+            record.footage === footage &&
+            previewKeys.get(projectId) === key;
+          if (verify && current()) {
+            const check: PlacementCheck = async (target, page, shown) => {
+              if (
+                page !== documentId ||
+                shown !== mix.signature ||
+                !current() ||
+                !(await verify(target)) ||
+                !current() ||
+                placement?.record !== record
+              )
+                return;
+              return { page, mix, before: saved, after: target.revision };
+            };
+            placement = { record, check };
+          }
+        }
         if (timingDocuments.size > 64) {
           const oldest = timingDocuments.keys().next().value!;
           timingDocuments.delete(oldest);
@@ -2795,6 +2863,9 @@ export function createHyperframesApi(
         api.use(scope, onlyStudioRoutes);
   api.route("/", studio);
   return Object.assign(api, {
+    checkPlacement: ((target, page, shown) =>
+      placement?.check(target, page, shown) ??
+      Promise.resolve(undefined)) satisfies PlacementCheck,
     /** The export running for this project, if any. One export runs at a time across projects. */
     runningExport(projectId: string) {
       const packageJob = resolveJobs.active();
