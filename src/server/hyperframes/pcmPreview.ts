@@ -1,0 +1,279 @@
+import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { parseFragment } from "parse5";
+import type { PreviewTiming } from "../../shared/preview";
+import {
+  AUDIO_SAMPLE_RATE,
+  decimalFraction,
+} from "../../shared/timeline/piece";
+import { readFadeSeconds } from "@hyperframes/core/audio-fade";
+import { mediaFingerprint } from "../media/cacheKeys";
+import { fingerprint } from "./previewTiming";
+
+const HEADER_LIMIT = 4096;
+const OPEN_RANGE = 4 * 1024 * 1024;
+const CHUNK = 512 * 1024;
+
+// Do not round a partial sample into or out of a hard cut.
+function frame(value: string | null | undefined) {
+  if (!value || !/^\d{1,6}(?:\.\d{1,9})?$/.test(value)) return NaN;
+  const { n, d } = decimalFraction(value);
+  const samples = n * BigInt(AUDIO_SAMPLE_RATE);
+  return samples % d === 0n ? Number(samples / d) : NaN;
+}
+
+const plain = new Set([
+  "id",
+  "src",
+  "preload",
+  "crossorigin",
+  "data-start",
+  "data-duration",
+  "data-end",
+  "data-track-index",
+  "data-media-start",
+  "data-fade-in",
+  "data-link",
+  "data-audio-group",
+  "data-hf-id",
+  "data-hf-cutroom-clip-id",
+  "data-hf-render-id",
+  "data-hf-group-render-id",
+]);
+
+type Piece = { id: string; start: number; end: number; from: number };
+export type PcmPlan = { key: string; pieces: Piece[] };
+type Track = { src: string; group: string; pieces: Piece[] };
+
+/** Only complete plain tracks. Clip HTML supplies identity, never the timing of a later edit. */
+export function pcmTrack(timing: PreviewTiming, dependencies: string) {
+  const tracks = new Map<string, Track | null>();
+  for (const { id, html, values } of timing.clips) {
+    if (!html?.startsWith("<audio ")) continue;
+    const node = parseFragment(html).childNodes[0];
+    if (!node || !("tagName" in node) || node.tagName !== "audio") continue;
+    const attrs = new Map(node.attrs.map(({ name, value }) => [name, value]));
+    const index = attrs.get("data-track-index");
+    if (!index || tracks.get(index) === null) continue;
+    const src = attrs.get("src");
+    const group = attrs.get("data-audio-group");
+    const track = tracks.get(index);
+    const start = frame(values["data-start"]);
+    const end = start + frame(values["data-duration"]);
+    const from = frame(values["data-media-start"] ?? "0");
+    if (
+      !src ||
+      !/^(?:[\w-]+\/)*[\w-]+\.wav$/i.test(src) ||
+      !group ||
+      (track && (track.src !== src || track.group !== group)) ||
+      node.childNodes.length ||
+      node.attrs.some(({ name }) => !plain.has(name)) ||
+      values["data-playback-start"] ||
+      values["data-playback-rate"] ||
+      (start !== 0 && attrs.has("data-fade-in")) ||
+      readFadeSeconds(attrs.get("data-fade-in")) >
+        (end - start) / AUDIO_SAMPLE_RATE ||
+      start !== (track?.pieces.at(-1)?.end ?? 0) ||
+      !(end > start) ||
+      (values["data-end"] && frame(values["data-end"]) !== end) ||
+      !Number.isFinite(from)
+    ) {
+      tracks.set(index, null);
+      continue;
+    }
+    const pieces = track?.pieces ?? [];
+    pieces.push({ id, start, end, from });
+    if (!track) tracks.set(index, { src, group, pieces });
+  }
+  for (const [index, track] of tracks) {
+    if (!track || track.pieces.length < 2) continue;
+    const dependency = dependencies
+      .split("\n")
+      .find((line) => line.startsWith(track.src + "\0"));
+    if (dependency)
+      return { ...track, index, dependency, revision: timing.revision };
+  }
+}
+
+type Offer = NonNullable<ReturnType<typeof pcmTrack>>;
+type Read = (first: number, last: number) => Promise<Response> | Response;
+const identity = async (path: string) =>
+  mediaFingerprint(path, await stat(path, { bigint: true }));
+
+async function bytes(read: Read, first: number, last: number, size: number) {
+  const response = await read(first, last);
+  if (
+    response.status !== 206 ||
+    response.headers.get("Content-Range") !==
+      `bytes ${first}-${last}/${size}` ||
+    Number(response.headers.get("Content-Length")) !== last - first + 1
+  ) {
+    await response.body?.cancel();
+    throw new Error("The preview could not read the WAV range.");
+  }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.length !== last - first + 1)
+    throw new Error("Incomplete WAV range.");
+  return buffer;
+}
+
+async function openTrack(track: Offer, path: string, read: Read) {
+  const stamp = await identity(path);
+  const info = await Bun.file(path).stat();
+  const size = info.size;
+  if (
+    size < HEADER_LIMIT ||
+    track.dependency !==
+      fingerprint(
+        track.src,
+        `${size}\0`,
+        `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+      )
+  )
+    return;
+  const wav = await bytes(read, 0, HEADER_LIMIT - 1, size);
+  if (
+    stamp !== (await identity(path)) ||
+    wav.toString("latin1", 0, 4) !== "RIFF" ||
+    wav.readUInt32LE(4) + 8 !== size ||
+    wav.toString("latin1", 8, 16) !== "WAVEfmt " ||
+    wav.readUInt32LE(16) !== 16 ||
+    wav.readUInt16LE(20) !== 1 ||
+    wav.readUInt16LE(34) !== 16
+  )
+    return;
+  const stride = wav.readUInt16LE(32);
+  if (
+    ![2, 4].includes(stride) ||
+    wav.readUInt16LE(22) * 2 !== stride ||
+    wav.readUInt32LE(24) !== AUDIO_SAMPLE_RATE ||
+    wav.readUInt32LE(28) !== AUDIO_SAMPLE_RATE * stride
+  )
+    return;
+  let at = 36;
+  while (
+    at + 8 <= wav.length &&
+    wav.toString("latin1", at, at + 4) === "LIST"
+  ) {
+    const length = wav.readUInt32LE(at + 4);
+    at += 8 + length + (length % 2);
+  }
+  if (at + 8 > wav.length || wav.toString("latin1", at, at + 4) !== "data")
+    return;
+  const offset = at + 8;
+  if (wav.readUInt32LE(at + 4) + offset !== size || (size - offset) % stride)
+    return;
+  const total = offset + track.pieces.at(-1)!.end * stride;
+  if (
+    total > 0xffffffff ||
+    track.pieces.some(
+      ({ from, end, start }) => offset + (from + end - start) * stride > size,
+    )
+  )
+    return;
+  wav.writeUInt32LE(total - 8, 4);
+  wav.writeUInt32LE(total - offset, offset - 4);
+  const key = createHash("sha256")
+    .update(stamp)
+    .update(track.revision)
+    .update(track.index)
+    .digest("hex");
+  return {
+    track,
+    path,
+    key,
+    stamp,
+    total,
+    size,
+    header: wav.subarray(0, offset),
+    stride,
+  };
+}
+
+type Run = NonNullable<Awaited<ReturnType<typeof openTrack>>>;
+export type PcmPreview = { offered?: Offer; active?: Run };
+
+async function stream(run: Run, range: string | null, read: Read) {
+  const { track, header, stride, total, size, stamp, path } = run;
+  if ((await identity(path)) !== stamp)
+    return new Response(null, { status: 409 });
+  const match = range?.match(/^bytes=(\d*)-(\d*)$/);
+  const first = match?.[1]
+    ? Number(match[1])
+    : Math.max(0, total - Number(match?.[2] ?? total));
+  const last = Math.min(
+    total - 1,
+    match?.[1]
+      ? match[2]
+        ? Number(match[2])
+        : first + OPEN_RANGE - 1
+      : total - 1,
+  );
+  const headers = new Headers({
+    "Content-Type": "audio/wav",
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "private, no-cache",
+    ETag: `"${run.key}"`,
+  });
+  if (range !== null && (!match || (!match[1] && !match[2]) || first > last)) {
+    headers.set("Content-Range", `bytes */${total}`);
+    return new Response(null, { status: 416, headers });
+  }
+  let position = first;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const end = Math.min(position + CHUNK, last + 1);
+      const chunks = [header.subarray(position, end)];
+      for (const piece of track.pieces) {
+        const lo = Math.max(position, header.length + piece.start * stride);
+        const hi = Math.min(end, header.length + piece.end * stride);
+        if (lo >= hi) continue;
+        const delta = (piece.from - piece.start) * stride;
+        chunks.push(await bytes(read, lo + delta, hi - 1 + delta, size));
+      }
+      // Check after reading too: never send a chunk assembled across a file replacement.
+      if ((await identity(path)) !== stamp)
+        throw new Error("The WAV changed during playback.");
+      controller.enqueue(Buffer.concat(chunks));
+      position = end;
+      if (position > last) controller.close();
+    },
+  });
+  headers.set("Content-Length", String(last - first + 1));
+  if (range) headers.set("Content-Range", `bytes ${first}-${last}/${total}`);
+  return new Response(body, { status: range ? 206 : 200, headers });
+}
+
+export async function pcmResponse(
+  document: PcmPreview,
+  asset: string,
+  path: string,
+  url: URL,
+  request: Request,
+  read: Read,
+) {
+  const revision = url.searchParams.get("cutroom-pcm-plan");
+  if (revision !== null) {
+    const offer = document.offered;
+    if (!offer || offer.src !== asset || offer.revision !== revision)
+      return new Response(null, { status: 204 });
+    const run = await openTrack(offer, path, read).catch(() => undefined);
+    if (!run || document.offered !== offer)
+      return new Response(null, { status: 204 });
+    document.active = run;
+    return Response.json(
+      { key: run.key, pieces: offer.pieces } satisfies PcmPlan,
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  // A newer timing offer may be discarded while this document still needs the next range.
+  const run = document.active;
+  if (
+    !run ||
+    run.track.src !== asset ||
+    run.path !== path ||
+    run.key !== url.searchParams.get("cutroom-pcm")
+  )
+    return new Response(null, { status: 404 });
+  return stream(run, request.headers.get("Range"), read);
+}

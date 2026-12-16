@@ -1,6 +1,6 @@
 // Modified by Cutroom to apply the monitor volume and silence hidden media without
 // either write being mistaken for an authored volume edit, and to leave held sound unloaded and
-// unseeked on a capture page.
+// unseeked on a capture page. A joined audio source starts at its first kept sample.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { swallow } from "./diagnostics";
 import { isClipVisibleAt, isInClipWindow } from "./clipWindow";
@@ -109,6 +109,7 @@ export function resolveRuntimeMediaClipDuration(params: {
 export function refreshRuntimeMediaCache(params?: {
   resolveStartSeconds?: (element: Element) => number;
   resolveDurationSeconds?: (element: HTMLVideoElement | HTMLAudioElement) => number | null;
+  resolvePlaybackStart?: (element: HTMLMediaElement) => number;
   resolveHostSlots?: (element: HTMLVideoElement | HTMLAudioElement) => HostSlot[];
   shouldIncludeElement?: (element: HTMLVideoElement | HTMLAudioElement) => boolean;
   /**
@@ -144,7 +145,7 @@ export function refreshRuntimeMediaCache(params?: {
       ? params.resolveStartSeconds(el)
       : Number.parseFloat(el.dataset.start ?? "0");
     if (!Number.isFinite(start)) continue;
-    const mediaStart = readElementPlaybackStart(el);
+    const mediaStart = (params?.resolvePlaybackStart ?? readElementPlaybackStart)(el);
     const playbackRate = readElementPlaybackRate(el);
     const rate = readElementRateSpec(el);
     const loop = el.loop;

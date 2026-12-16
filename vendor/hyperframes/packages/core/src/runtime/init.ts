@@ -5,8 +5,10 @@
 // a looping clip for its whole window. Play, Pause, paused seeks and metadata events visit the clips
 // near the playhead, and a paused metadata event skips visibility it cannot change. Its live mixer
 // and media versions use the Web Audio graph. A scene swap draws the new scene at the shown time
-// before its scripts run. Canceled playback skips pending audio decode requests.
+// before its scripts run. Canceled playback skips pending audio decode requests. Adjacent audio
+// clips backed by one continuous source share a transport owner, not an editing identity.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
+import type { AudioRun } from "./window";
 import { setPreviewRasterScale } from "./previewRasterHints";
 import { createFarSceneSkip } from "./farScenes";
 import {
@@ -3282,6 +3284,9 @@ export function initSandboxRuntimeModular(): void {
     }
   };
   let bufferingFor: HTMLMediaElement[] = [];
+  let audioRun: AudioRun | null = null;
+  const playbackStart = (el: HTMLMediaElement) =>
+    audioRun?.owner === el ? 0 : readElementPlaybackStart(el);
   let keepLateMedia = false;
   const preloadNearPlayhead = (
     el: HTMLMediaElement,
@@ -3290,6 +3295,8 @@ export function initSandboxRuntimeModular(): void {
     time: number,
     forLoop: boolean,
   ) => {
+    if (audioRun?.followers.has(el)) return;
+    if (audioRun?.owner === el) visible = time >= 0 && time < audioRun.end;
     // A hold for data is still playing: fetching other clips now would take bandwidth from the starved one.
     const playing = clock.isPlaying() || bufferingFor.length > 0;
     if (!(visible && playing)) armedFrom.delete(el);
@@ -3669,11 +3676,13 @@ export function initSandboxRuntimeModular(): void {
   const buildRuntimeMediaCache = (elements?: Array<HTMLVideoElement | HTMLAudioElement>) =>
     refreshRuntimeMediaCache({
       elements,
-      shouldIncludeElement: isTransportManagedMedia,
+      shouldIncludeElement: (el) => !audioRun?.followers.has(el) && isTransportManagedMedia(el),
+      resolvePlaybackStart: playbackStart,
       resolveStartSeconds: (element) => {
         return resolveAbsoluteMediaStartSeconds(element);
       },
       resolveDurationSeconds: (element) => {
+        if (audioRun?.owner === element) return audioRun.end;
         const context = resolveMediaCompositionContext(element);
         const start = resolveAbsoluteMediaStartSeconds(element);
         const hostRemaining =
@@ -3888,6 +3897,14 @@ export function initSandboxRuntimeModular(): void {
       timelineRegistry: window.__timelines ?? {},
       resolver: timingResolverFor(true),
     });
+  window.__hf.setAudioRun = (run) => {
+    if (state.isPlaying) throw new Error("Audio runs can only change while paused.");
+    audioRun = run;
+    mediaClipIndex = null;
+    lastSyncedMediaTimeSeconds = null;
+    mediaClipsInWindow = [];
+    state.mediaForceSyncNextTick = true;
+  };
   window.__hf.audioMeter = {
     start: () => webAudio.startMetering(),
     stop: () => {
@@ -6217,11 +6234,13 @@ export function initSandboxRuntimeModular(): void {
     for (const el of followed ? [followed, ...audioEls] : audioEls) {
       if (!isMediaElement(el) || !isPlayableTrack(el)) continue;
       const start = resolveAbsoluteMediaStartSeconds(el);
-      const kept = playedMediaWindow(el, start);
+      if (audioRun?.followers.has(el)) continue;
+      const run = audioRun?.owner === el ? audioRun : null;
+      const kept = run ? { start, end: run.end } : playedMediaWindow(el, start);
       if (!Number.isFinite(start) || !isInClipWindow(state.currentTime, kept.start, kept.end))
         continue;
       if (el === followed) return { el, start };
-      const runsUntil = start + (resolveMediaElementDurationSeconds(el) ?? Infinity);
+      const runsUntil = run?.end ?? start + (resolveMediaElementDurationSeconds(el) ?? Infinity);
       if (!longest || runsUntil > longest.runsUntil) longest = { el, start, runsUntil };
     }
     return longest;
@@ -6263,7 +6282,7 @@ export function initSandboxRuntimeModular(): void {
           clock.attachAudioSource({
             el: source.el,
             compositionStart: source.start,
-            mediaStart: readElementPlaybackStart(source.el),
+            mediaStart: playbackStart(source.el),
             rate: readElementRateSpec(source.el),
           });
         } else if (source && source.el.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
@@ -6572,13 +6591,15 @@ export function initSandboxRuntimeModular(): void {
     const now = clock.now();
     const horizon = webAudioHorizon();
     for (const rawEl of clips) {
-      if (isSilencedByHidden(rawEl)) continue;
+      if (audioRun?.followers.has(rawEl) || isSilencedByHidden(rawEl)) continue;
       const compStart = resolveAbsoluteMediaStartSeconds(rawEl);
       if (!Number.isFinite(compStart)) continue;
-      const mediaStart = readElementPlaybackStart(rawEl);
+      const mediaStart = playbackStart(rawEl);
       const volumeAttr = Number.parseFloat(rawEl.dataset.volume ?? "");
       const vol = Number.isFinite(volumeAttr) ? volumeAttr : 1;
-      const durationAttr = parseStrictFiniteTimingNumber(rawEl.dataset.duration);
+      const durationAttr = audioRun?.owner === rawEl
+        ? audioRun.end
+        : parseStrictFiniteTimingNumber(rawEl.dataset.duration);
       let clipDuration =
         durationAttr != null && durationAttr > 0 ? durationAttr : Number.POSITIVE_INFINITY;
       const { inheritedStart, inheritedDuration } = resolveMediaCompositionContext(rawEl);

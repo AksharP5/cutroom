@@ -1,5 +1,5 @@
 // Modified by Cutroom to declare its live preview's adapter discovery hook, parked media, audition
-// gains and mixer controls.
+// gains, continuous audio runs and mixer controls.
 import type {
   RuntimeSeekOptions,
   RuntimeTimelineChildLike,
@@ -14,6 +14,12 @@ import type { ClipTree } from "./clipTree";
 import type { CompositionLengthSource } from "./compositionLength";
 import type { SvgSelectorAliases } from "../compiler/svgSelectorAliases";
 import type { PausedVideoFrameProvider } from "./pausedVideoFrames";
+
+export type AudioRun = {
+  owner: HTMLAudioElement;
+  followers: ReadonlySet<HTMLMediaElement>;
+  end: number;
+};
 
 type ThreeClockLike = {
   elapsedTime: number;
@@ -78,6 +84,7 @@ declare global {
       /** The window a clip occupies on the composition clock, its start references resolved as the renderer does;
        *  end is Infinity for the root. Null for an element with no timing. */
       clipWindow?: (el: Element) => { start: number; end: number } | null;
+      setAudioRun?: (run: AudioRun | null) => void;
       /** Borrow an element's playback while the transport clock is paused, so the
        *  runtime's paused-side enforcement leaves it alone. Always release. */
       leasePausedMedia?: (el: HTMLMediaElement) => void;

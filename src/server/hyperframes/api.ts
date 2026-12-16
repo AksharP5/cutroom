@@ -171,6 +171,8 @@ import { linkedBoxes } from "./linkedFootage";
 import { readTimeline, revisionOf } from "../timeline/read";
 import type { PreviewRevision } from "../../shared/preview";
 import { preparePlacement } from "./placement";
+import { pcmResponse, pcmTrack } from "./pcmPreview";
+import type { PcmPreview } from "./pcmPreview";
 import type { PlacementCheck } from "./placement";
 import type { SceneLayouts } from "./sceneLayouts";
 import { prepareRampExport } from "./rampExport";
@@ -300,6 +302,7 @@ export function createHyperframesApi(
   });
   // Bound to a parent-owned navigation, never to a claim made by composition code.
   type TimingDocument = {
+    pcm: PcmPreview;
     revision?: PreviewRevision;
     footage?: { mix: TrackGainPreview; rest: string };
     projectId: string;
@@ -2025,6 +2028,7 @@ export function createHyperframesApi(
           c.header("Cache-Control", "no-store");
           if (caption) return c.json({ caption });
           const { timing, parts } = live;
+          if (loaded) loaded.pcm.offered = pcmTrack(timing, dependenciesBefore);
           const mix =
             timing === prior.compiled
               ? prior.mix
@@ -2063,6 +2067,31 @@ export function createHyperframesApi(
           .map(encodeURIComponent)
           .join("/");
         target = `/projects/${encodeURIComponent(projectId)}/preview/${composition ? "comp/" : ""}${asset}`;
+        if (
+          url.searchParams.has("cutroom-pcm") ||
+          url.searchParams.has("cutroom-pcm-plan")
+        ) {
+          if (composition || !loaded?.allowed || loaded.projectId !== projectId)
+            return c.notFound();
+          const result = await pcmResponse(
+            loaded.pcm,
+            asset,
+            canonical,
+            url,
+            c.req.raw,
+            (first, last) => {
+              const headers = new Headers(c.req.raw.headers);
+              headers.delete("If-None-Match");
+              headers.set("Range", `bytes=${first}-${last}`);
+              return api.request(`${url.origin}${target}`, {
+                headers,
+                signal: c.req.raw.signal,
+              });
+            },
+          );
+          isolate(result.headers);
+          return result;
+        }
         const sound =
           media && !composition && url.searchParams.has(SOUND_PARAM)
             ? await soundResponse(
@@ -2449,6 +2478,7 @@ export function createHyperframesApi(
       );
       if (checked && documentId && timingDocuments.get(documentId) === loaded)
         rememberSourceTiming(documentId, checked);
+      if (loaded) loaded.pcm.offered = pcmTrack(document.timing, dependencies);
       return c.json({
         version: sourceBefore.version,
         timing: document.timing,
@@ -2473,6 +2503,15 @@ export function createHyperframesApi(
           : undefined;
       if (!timingDocuments.has(documentId)) {
         const record: TimingDocument = {
+          pcm: {
+            offered:
+              sourceTimingRequest &&
+              compiled &&
+              dependencies &&
+              (checked || dependencies === dependenciesBefore)
+                ? pcmTrack(compiled, dependencies)
+                : undefined,
+          },
           revision: saved,
           footage: compiled && !checked ? footage : undefined,
           projectId,
