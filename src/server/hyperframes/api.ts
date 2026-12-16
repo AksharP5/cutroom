@@ -311,13 +311,10 @@ export function createHyperframesApi(
     /** Keep the ramp runs and sound copies the document names through cache eviction. */
     pins?: RampPins;
   };
-  let placement:
-    | {
-        record: TimingDocument;
-        check: PlacementCheck;
-        confirm?: () => Promise<boolean>;
-      }
-    | undefined;
+  type Placement = { record: TimingDocument; check: PlacementCheck };
+  let placement: Placement | undefined;
+  let pendingPlacement:
+    (Placement & { confirm: () => Promise<boolean> }) | undefined;
   const timingDocuments = new Map<string, TimingDocument>();
   /** Each project's newest preview document, whose ramp runs and sound copies are pinned. */
   const rampPreviews = new Map<string, TimingDocument>();
@@ -1833,17 +1830,18 @@ export function createHyperframesApi(
     }
     if (url.searchParams.has("cutroom-status")) {
       c.header("Cache-Control", "no-store");
-      const candidate = placement;
+      const candidate = pendingPlacement;
       if (
-        candidate?.confirm &&
+        candidate &&
         candidate.record === timingDocuments.get(documentId ?? "") &&
         candidate.record.projectId === projectId &&
         url.searchParams.has("cutroom-layout")
       ) {
         const verified = await candidate.confirm().catch(() => false);
-        if (placement === candidate) {
-          if (verified) candidate.confirm = undefined;
-          else placement = undefined;
+        if (pendingPlacement === candidate) {
+          pendingPlacement = undefined;
+          if (verified)
+            placement = { record: candidate.record, check: candidate.check };
         }
       }
       const record = timingDocuments.get(documentId ?? "");
@@ -2489,6 +2487,8 @@ export function createHyperframesApi(
         rampPreviews.get(projectId)?.pins?.release();
         rampPreviews.set(projectId, record);
         if (placement?.record.projectId === projectId) placement = undefined;
+        if (pendingPlacement?.record.projectId === projectId)
+          pendingPlacement = undefined;
         if (
           identities &&
           record.footage &&
@@ -2523,7 +2523,6 @@ export function createHyperframesApi(
           if (verify && current()) {
             const check: PlacementCheck = async (target, page, shown) => {
               if (
-                placement?.confirm ||
                 page !== documentId ||
                 shown !== mix.signature ||
                 !current() ||
@@ -2537,13 +2536,16 @@ export function createHyperframesApi(
             const pending = [...originals.values()].filter(
               (value) => value !== true,
             );
-            placement = { record, check };
             if (pending.length) {
               let confirmation: Promise<boolean> | undefined;
-              placement.confirm = () =>
+              const confirm = () =>
                 (confirmation ??= Promise.all(
                   pending.map((read) => read()),
                 ).then((results) => results.every(Boolean) && current()));
+              pendingPlacement = { record, check, confirm };
+            } else {
+              pendingPlacement = undefined;
+              placement = { record, check };
             }
           }
         }
