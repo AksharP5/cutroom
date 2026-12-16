@@ -39,6 +39,7 @@ import {
   coversFrame,
   frameLayersAt,
   scenePlacements,
+  waitingForAngle,
 } from "./layers";
 import type { Appearance, Shown } from "./layers";
 import { sourceCache } from "./sources";
@@ -935,6 +936,19 @@ export function attachPipeline(
       stop(alternate.refusal);
       return;
     }
+    // Parking native video also unloads the other angle, needed again at save or the next cut.
+    if (
+      preparing.size &&
+      state.kind === "playing" &&
+      !usePipeline.getState().active &&
+      waitingForAngle(view.timeline, frame, layers!, (src) => {
+        const path = localMediaPath(view.composition, src);
+        if (!path || media.isOpen(path)) return false;
+        const file = lifetimes.get(path);
+        return !!file && preparing.has(file.controller.signal);
+      })
+    )
+      return;
     let interrupted = false;
     const superseded =
       alternate &&

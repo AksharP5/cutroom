@@ -11,7 +11,7 @@ import {
 import type { Zoom } from "../../shared/timeline/regionStyle";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { LOOK_ID, lookClip, lookLayer } from "../../shared/timeline/look";
-import { sceneRuns } from "../../shared/timeline/scene";
+import { angleOf, sceneRuns } from "../../shared/timeline/scene";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import type { PipelinePlan } from "../../shared/pipeline";
 
@@ -426,6 +426,29 @@ function visible(all: FrameLayers | null): FrameLayers | null {
 
 export function visibleAt(timeline: Timeline, plan: Plan, frame: number) {
   return frameLayersAt(timeline, plan, frame, true)?.pictures ?? null;
+}
+
+export function waitingForAngle(
+  timeline: Timeline,
+  frame: number,
+  layers: Shown[],
+  preparing: (src: string) => boolean,
+) {
+  return layers.some(({ clip }) => {
+    if (!clip.link || !(clip.scene || clip.sceneSteps)) return false;
+    const angle = angleOf(timeline, clip);
+    if (!angle) return false;
+    return timeline.clips.some((other) => {
+      if (
+        other.link !== clip.link ||
+        frame < other.start ||
+        frame >= other.start + other.duration
+      )
+        return false;
+      const partner = angleOf(timeline, other);
+      return partner && partner.role !== angle.role && preparing(partner.src);
+    });
+  });
 }
 
 /** `drawsHtml`: whether the browser can draw HTML into a canvas, as `drawsHtml` in setting.ts. */

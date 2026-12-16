@@ -16,7 +16,7 @@ import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
 import { planFormat } from "../src/server/timeline/format";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
-import { visibleAt } from "../src/client/pipeline/layers";
+import { visibleAt, waitingForAngle } from "../src/client/pipeline/layers";
 
 const fitted =
   'style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"';
@@ -595,6 +595,39 @@ test("the footage pipeline draws the saved crop when a Side inset was edited in 
   expect(shown?.find(({ clip }) => clip.id === "cam")?.clip.crop).toEqual(
     cam(saved.timeline).crop,
   );
+});
+
+test("a Camera switch still needs the linked Screen copy before and after save", () => {
+  const { html, timeline } = setup();
+  const before = save(html, timeline, [
+    { type: "setScene", from: 0, to: 120, scene: "screen" },
+  ]);
+  const edit: CommandInput[] = [
+    { type: "setScene", from: 60, to: 120, scene: "camera" },
+  ];
+  const optimistic = run(before.timeline, edit);
+  const saved = save(before.html, before.timeline, edit);
+  for (const [view, page] of [
+    [optimistic, before],
+    [saved.timeline, saved],
+  ] as const) {
+    const plan = planPreviewPipeline(
+      page.html,
+      view.fps,
+      undefined,
+      undefined,
+      layouts(page.timeline),
+    );
+    if ("reason" in plan) throw new Error(plan.reason);
+    const layers = visibleAt(view, plan, 90)!;
+    expect(layers.map(({ clip }) => clip.id)).toEqual(["cam"]);
+    const pending = new Set(["screen.mp4", "other.mp4"]);
+    const waiting = () =>
+      waitingForAngle(view, 90, layers, (src) => pending.has(src));
+    expect(waiting()).toBe(true);
+    pending.delete("screen.mp4");
+    expect(waiting()).toBe(false);
+  }
 });
 
 test("the footage pipeline draws a held layout, each interval placed as its scene places a whole clip", () => {
