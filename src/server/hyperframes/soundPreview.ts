@@ -4,7 +4,7 @@ import { requestSubPath } from "@hyperframes/studio-server";
 import { isPrivateProjectFile } from "@hyperframes/studio-server/safe-path";
 import { mediaKind } from "../../shared/media";
 import type { Project } from "../../shared/project";
-import type { MediaService, RampPins } from "../media/service";
+import type { MediaService, OriginalSounds, RampPins } from "../media/service";
 
 /** The query that asks for a preview video's sound alone. */
 export const SOUND_PARAM = "cutroom-sound";
@@ -17,7 +17,7 @@ export function previewSound(
   project: Project,
   path: string,
   pins?: RampPins,
-  originals?: Set<string>,
+  originals?: OriginalSounds,
 ) {
   if (
     mediaKind(path)?.kind !== "video" ||
@@ -62,7 +62,7 @@ export async function soundPreview(
   project: Project,
   media: Pick<MediaService, "sound">,
   pins?: RampPins,
-  originals?: Set<string>,
+  originals?: OriginalSounds,
 ) {
   if (!html.includes("<audio")) return html;
   let base: string | null = null;

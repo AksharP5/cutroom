@@ -189,7 +189,7 @@ import {
   proxySamplesPreview,
   scrubPreview,
 } from "../media/routes";
-import type { MediaService, RampPins } from "../media/service";
+import type { MediaService, OriginalSounds, RampPins } from "../media/service";
 
 export interface FileChange {
   projectId: string;
@@ -311,7 +311,10 @@ export function createHyperframesApi(
     /** Keep the ramp runs and sound copies the document names through cache eviction. */
     pins?: RampPins;
   };
-  let placement: { record: TimingDocument; check: PlacementCheck } | undefined;
+  type Placement = { record: TimingDocument; check: PlacementCheck };
+  let placement: Placement | undefined;
+  let pendingPlacement:
+    (Placement & { confirm: () => Promise<boolean> }) | undefined;
   const timingDocuments = new Map<string, TimingDocument>();
   /** Each project's newest preview document, whose ramp runs and sound copies are pinned. */
   const rampPreviews = new Map<string, TimingDocument>();
@@ -1827,6 +1830,20 @@ export function createHyperframesApi(
     }
     if (url.searchParams.has("cutroom-status")) {
       c.header("Cache-Control", "no-store");
+      const candidate = pendingPlacement;
+      if (
+        candidate &&
+        candidate.record === timingDocuments.get(documentId ?? "") &&
+        candidate.record.projectId === projectId &&
+        url.searchParams.has("cutroom-layout")
+      ) {
+        const verified = await candidate.confirm().catch(() => false);
+        if (pendingPlacement === candidate) {
+          pendingPlacement = undefined;
+          if (verified)
+            placement = { record: candidate.record, check: candidate.check };
+        }
+      }
       const record = timingDocuments.get(documentId ?? "");
       return c.json({
         allowed: record?.projectId === projectId && record.allowed,
@@ -2158,7 +2175,9 @@ export function createHyperframesApi(
     const pins = ramp?.pins ?? (timingOnly ? undefined : media?.rampPins());
     const unsounded = ramp?.html ?? html;
     // After the ramps, whose prepared runs replace the sound of the clips they play.
-    const originals = navigation ? new Set<string>() : undefined;
+    const originals: OriginalSounds | undefined = navigation
+      ? new Map()
+      : undefined;
     const served =
       media && response.ok && !url.searchParams.has("hf-capture")
         ? await soundPreview(
@@ -2468,6 +2487,8 @@ export function createHyperframesApi(
         rampPreviews.get(projectId)?.pins?.release();
         rampPreviews.set(projectId, record);
         if (placement?.record.projectId === projectId) placement = undefined;
+        if (pendingPlacement?.record.projectId === projectId)
+          pendingPlacement = undefined;
         if (
           identities &&
           record.footage &&
@@ -2512,7 +2533,20 @@ export function createHyperframesApi(
                 return;
               return { page, mix, before: saved, after: target.revision };
             };
-            placement = { record, check };
+            const pending = [...originals.values()].filter(
+              (value) => value !== true,
+            );
+            if (pending.length) {
+              let confirmation: Promise<boolean> | undefined;
+              const confirm = () =>
+                (confirmation ??= Promise.all(
+                  pending.map((read) => read()),
+                ).then((results) => results.every(Boolean) && current()));
+              pendingPlacement = { record, check, confirm };
+            } else {
+              pendingPlacement = undefined;
+              placement = { record, check };
+            }
           }
         }
         if (timingDocuments.size > 64) {

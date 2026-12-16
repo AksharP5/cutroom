@@ -9,7 +9,7 @@ import type { Project } from "../../shared/project";
 import type { PreviewRevision, TrackGainPreview } from "../../shared/preview";
 import { sceneRuns } from "../../shared/timeline/scene";
 import { mediaFingerprint } from "../media/cacheKeys";
-import type { MediaService } from "../media/service";
+import type { MediaService, OriginalSounds } from "../media/service";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { attributeMarkup } from "../timeline/composition";
@@ -169,7 +169,7 @@ export type PlacementCheck = (
 export async function preparePlacement(
   input: Input,
   { found, outside }: SceneIdentities,
-  originals: Set<string>,
+  originals: OriginalSounds,
   dependencies: string,
   mixStamp: string,
   store: ProjectStore,

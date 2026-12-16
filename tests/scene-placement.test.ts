@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  mkdir,
+  readFile,
+  unlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createMediaService } from "../src/server/media/service";
@@ -13,7 +21,10 @@ import {
 } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 
-async function switchScene(motion: boolean) {
+async function switchScene(
+  motion: boolean,
+  sound?: "original" | "copy" | "changed" | "evicted" | "late" | "replaced",
+) {
   const fixture = await projectFixture();
   const { store, review, app, request } = fixture;
   const media = createMediaService({});
@@ -29,13 +40,16 @@ async function switchScene(motion: boolean) {
     fetch: app.fetch,
   });
   try {
-    const { id, path } = await store.create({
-      name: "Take",
-      width: 640,
-      height: 360,
-      fps: { num: 24, den: 1 },
-      duration: 10,
-    });
+    const create = () =>
+      store.create({
+        name: "Take",
+        width: 640,
+        height: 360,
+        fps: { num: 24, den: 1 },
+        duration: 10,
+      });
+    const project = await create();
+    const { id, path } = project;
     const camera = join(path, "assets/camera.mp4");
     execFileSync("ffmpeg", [
       "-v",
@@ -44,6 +58,7 @@ async function switchScene(motion: boolean) {
       "lavfi",
       "-i",
       "color=s=640x360:r=24:d=10",
+      ...(sound ? ["-f", "lavfi", "-i", "sine=d=10"] : []),
       "-c:v",
       "libx264",
       "-preset",
@@ -51,6 +66,17 @@ async function switchScene(motion: boolean) {
       camera,
     ]);
     await copyFile(camera, join(path, "assets/screen.mp4"));
+    const voice = sound === "copy" ? "assets/camera.mp4" : "assets/voice.mkv";
+    if (sound && sound !== "copy")
+      execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-i",
+        camera,
+        "-c",
+        "copy",
+        join(path, voice),
+      ]);
     execFileSync("ffmpeg", [
       "-v",
       "error",
@@ -61,19 +87,21 @@ async function switchScene(motion: boolean) {
       join(path, "assets/voice.wav"),
     ]);
     const api = `/projects/${id}`;
-    const read = async () =>
-      TimelineViewSchema.parse(await (await request(`${api}/timeline`)).json());
-    const edit = async (commands: CommandInput[]) => {
-      const result = await request(`${api}/commands`, "POST", {
+    const read = async (base = api) =>
+      TimelineViewSchema.parse(
+        await (await request(`${base}/timeline`)).json(),
+      );
+    const edit = async (commands: CommandInput[], base = api) => {
+      const result = await request(`${base}/commands`, "POST", {
         composition: "index.html",
-        expectedRevision: (await read()).revision,
+        expectedRevision: (await read(base)).revision,
         label: "Switch scene",
         commands,
       });
       expect(result.status).toBe(200);
     };
     const roles = ["camera", "screen"] as const;
-    await edit([
+    const clips = (src: string): CommandInput[] => [
       ...roles.map((role, track): CommandInput => ({
         type: "insert",
         track,
@@ -93,14 +121,14 @@ async function switchScene(motion: boolean) {
         clip: {
           kind: "audio",
           id: "voice",
-          src: "assets/voice.wav",
+          src,
           duration: 240,
         },
       },
       { type: "link", clipIds: [...roles, "voice"] },
       { type: "setTrack", index: 2, volume: 0.8 },
-    ]);
-    await edit([
+    ];
+    const scenes: CommandInput[] = [
       ...roles.map((role): CommandInput => ({
         type: "setSource",
         src: `assets/${role}.mp4`,
@@ -108,7 +136,9 @@ async function switchScene(motion: boolean) {
       })),
       { type: "setScene", from: 0, to: 192, scene: "screen" },
       { type: "setScene", from: 192, to: 240, scene: "side" },
-    ]);
+    ];
+    await edit(clips(sound ? voice : "assets/voice.wav"));
+    await edit(scenes);
     if (motion) {
       await edit([
         {
@@ -144,36 +174,94 @@ async function switchScene(motion: boolean) {
         }),
       );
     }
-    const open = async (page: string) => {
+    const open = async (page: string, base = api) => {
       const redirect = await fetch(
-        `${server.url.origin}/api${api}/isolated-preview?document=${page}`,
+        `${server.url.origin}/api${base}/isolated-preview?document=${page}`,
         { redirect: "manual" },
       );
-      const result = await fetch(
-        new URL(redirect.headers.get("location")!, server.url),
-        {
-          headers: {
-            "sec-fetch-dest": "iframe",
-            "sec-fetch-site": "same-origin",
-          },
+      const url = new URL(redirect.headers.get("location")!, server.url);
+      const result = await fetch(url, {
+        headers: {
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
         },
-      );
-      return /cutroom-mix-signature" content="([^"]+)"/.exec(
+      });
+      const shown = /cutroom-mix-signature" content="([^"]+)"/.exec(
         await result.text(),
       )![1]!;
+      const status = async () =>
+        (await fetch(`${url}&cutroom-status=1&cutroom-layout=1`)).json();
+      const plan = async (signature = shown) =>
+        PipelineResponseSchema.parse(
+          await (
+            await request(
+              `${base}/pipeline?placement=${page}&shown=${encodeURIComponent(signature)}`,
+            )
+          ).json(),
+        );
+      const switchCamera = () =>
+        edit([{ type: "setScene", from: 48, to: 192, scene: "camera" }], base);
+      return { status, shown, plan, switchCamera };
     };
-    const shown = await open("first");
+    const openOther = async () => {
+      const other = await create();
+      const otherApi = `/projects/${other.id}`;
+      await cp(join(path, "assets"), join(other.path, "assets"), {
+        recursive: true,
+      });
+      await edit(clips("assets/voice.wav"), otherApi);
+      await edit(scenes, otherApi);
+      return open("other", otherApi);
+    };
+    const active = sound === "copy" ? await openOther() : undefined;
+    if (active)
+      expect(await active.status()).toMatchObject({ placement: true });
+    const { status, shown, plan, switchCamera } = await open("first");
+    if (active)
+      expect(await active.status()).toMatchObject({ placement: true });
+    if (sound) {
+      const completed = async () => {
+        let probe = await media.request(project, voice, "probe");
+        while (
+          probe.state.status === "queued" ||
+          probe.state.status === "running"
+        ) {
+          await Bun.sleep(10);
+          probe = await media.request(project, voice, "probe");
+        }
+        expect(probe.state.status).toBe("done");
+        return probe.artifact!;
+      };
+      const artifact = await completed();
+      if (sound === "changed") {
+        await utimes(join(path, voice), 1, 1);
+        expect(await completed()).not.toBe(artifact);
+      }
+      if (sound === "evicted") await unlink(artifact);
+      const newer =
+        sound === "late"
+          ? await openOther()
+          : sound === "replaced"
+            ? await open("newer")
+            : undefined;
+      expect(await status()).toMatchObject({
+        linked: true,
+        placement: sound === "original",
+      });
+      if (newer)
+        expect(await newer.status()).toMatchObject({ placement: true });
+      if (active) {
+        await active.switchCamera();
+        expect((await active.plan()).placement?.page).toBe("other");
+      }
+    }
     const before = await read();
-    const plan = async (signature = shown) =>
-      PipelineResponseSchema.parse(
-        await (
-          await request(
-            `${api}/pipeline?placement=first&shown=${encodeURIComponent(signature)}`,
-          )
-        ).json(),
-      );
-    await edit([{ type: "setScene", from: 48, to: 192, scene: "camera" }]);
+    await switchCamera();
     const target = await plan();
+    if (sound) {
+      expect(!!target.placement).toBe(sound === "original");
+      return;
+    }
     const comparison = await fetch(
       `${server.url.origin}/api${api}/isolated-preview?cutroom-mix=1&cutroom-layout=first&cutroom-shown=${encodeURIComponent(shown)}`,
     );
@@ -209,3 +297,13 @@ test("only a verified placement on the open page can use its loaded mix", () =>
   switchScene(false));
 test("Studio motion can target a title through the changed camera attributes, so neither path retains the page", () =>
   switchScene(true));
+for (const sound of [
+  "original",
+  "copy",
+  "changed",
+  "evicted",
+  "late",
+  "replaced",
+] as const)
+  test(`placement checks a first-open sound probe at page authorization: ${sound}`, () =>
+    switchScene(false, sound));
