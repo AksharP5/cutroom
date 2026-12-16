@@ -822,10 +822,7 @@ test("Camera chosen as Screen's document takes over keeps a whole picture", asyn
   expect(pictures.at(-1)).toEqual({ angle: "cam", title: true });
 });
 
-test("Play after a switch to Screen never shows the Camera layout again", async ({
-  page,
-  request,
-}) => {
+async function cameraTake(request: APIRequestContext, laterScreen = false) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -870,8 +867,67 @@ test("Play after a switch to Screen never shows the Camera layout again", async 
 <main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="16" data-fps="30">
 <video id="screen" class="clip" muted src="screen.mp4" data-start="0" data-duration="16" data-media-start="6" data-track-index="0" data-link="take" data-cutroom-scene="camera" data-hidden style="${fill}"></video>
 <video id="cam" class="clip" muted src="cam.mp4" data-start="0" data-duration="16" data-media-start="2" data-track-index="1" data-link="take" data-cutroom-scene="camera" style="${fill}"></video>
+${laterScreen ? `<video id="later" class="clip" muted src="screen.mp4" data-start="16" data-duration="2" data-track-index="0" style="${fill}"></video>` : ""}
 </main></body></html>`,
   );
+  return project;
+}
+
+test("Side by side keeps Camera visible while its crop moves off the GPU", async ({
+  page,
+  request,
+}) => {
+  const project = await cameraTake(request, true);
+  await page.goto(`/#project/${project.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const before = await stage.getAttribute("data-preview-ready");
+  const box = (await page.locator(".edit-picture").boundingBox())!;
+  const shots: string[] = [];
+  const session = await page.context().newCDPSession(page);
+  session.on("Page.screencastFrame", ({ data, sessionId }) => {
+    shots.push(data);
+    void session.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+  });
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
+    /^00:00:01/,
+  );
+  await session.send("Page.startScreencast", { format: "png" });
+  await page.keyboard.press("5");
+  await expect(stage).not.toHaveAttribute("data-preview-ready", before!);
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const picture = async (data: string) => {
+    const rgb = await sharp(Buffer.from(data, "base64"))
+      .extract({
+        left: Math.round(box.x),
+        top: Math.round(box.y + box.height / 2),
+        width: Math.floor(box.width),
+        height: 1,
+      })
+      .resize(3, 1, { fit: "fill" })
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    return { screen: rgb[2]! > rgb[0]!, camera: rgb[6]! > 140 };
+  };
+  await expect
+    .poll(async () => shots.length && picture(shots.at(-1)!))
+    .toEqual({ screen: true, camera: true });
+  await session.send("Page.stopScreencast");
+  const pictures = await Promise.all(shots.map(picture));
+  expect(pictures.filter((p) => !p.camera)).toEqual([]);
+  expect(
+    pictures.slice(pictures.findIndex((p) => p.screen)).every((p) => p.screen),
+  ).toBe(true);
+});
+
+test("Play after a switch to Screen never shows the Camera layout again", async ({
+  page,
+  request,
+}) => {
+  const project = await cameraTake(request);
   // Each preview document reports the camera's clip whenever a frame changes it.
   await page.addInitScript(() => {
     if (window.top === window) return;

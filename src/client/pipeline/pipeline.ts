@@ -11,7 +11,7 @@ import {
   versionSourceAt,
 } from "../../shared/timeline/versions";
 import { framesBefore } from "../../shared/timeline/transition";
-import { angleOf, SCENE_LAYOUT } from "../../shared/timeline/scene";
+import { angleOf, SCENE_LAYOUT, sceneSpans } from "../../shared/timeline/scene";
 import { startReadyAudition, useVersions } from "../edit/versions";
 import { localMediaPath } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
@@ -290,9 +290,17 @@ export function attachPipeline(
     const revealed = new Set<string>();
     const native = (clip: Clip) => {
       const verdict = owner(clip);
-      if (verdict !== null) return verdict === "hyperframes";
-      if (!before.has(clip.id) || order.has(clip.id)) return true;
-      revealed.add(clip.id);
+      if (verdict === "hyperframes") return true;
+      if (!before.has(clip.id) || order.has(clip.id)) return verdict === null;
+      // A known file can switch in alone. A combined shot also needs its partner's new crop.
+      if (
+        verdict === null ||
+        sceneSpans(clip).some(
+          ({ scene }) =>
+            SCENE_LAYOUT[scene].camera && SCENE_LAYOUT[scene].screen,
+        )
+      )
+        revealed.add(clip.id);
       return false;
     };
     const relaid = view.timeline.clips.some(
@@ -1478,11 +1486,14 @@ export function attachPipeline(
       };
       return;
     }
-    // Drawn now, the new layout would show beside the old document's native angles.
+    // The old document still has the previous layout, including for angles it would take back.
     if (
       holding &&
       (holding.relaid ||
-        [...holding.revealed].some((id) => !Object.hasOwn(next.drawable, id)))
+        [...holding.revealed].some((id) => !Object.hasOwn(next.drawable, id)) ||
+        Object.keys(next.hyperframes).some(
+          (id) => plan && Object.hasOwn(plan.drawable, id),
+        ))
     ) {
       holding.replan = true;
       holding.toDocument = true;
