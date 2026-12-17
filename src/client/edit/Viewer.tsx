@@ -1813,6 +1813,14 @@ export function Viewer({
           view.current;
         const next = Math.min(MAX_ZOOM / 100, scale * factor);
         if (next <= fitScale) return onZoom("fit");
+        if (
+          !(box.width > 0) ||
+          !(box.height > 0) ||
+          !(fit.width > 0) ||
+          !(fit.height > 0) ||
+          !(next > 0)
+        )
+          return;
         const origin = element.getBoundingClientRect();
         const px = x - origin.left;
         const py = y - origin.top;
@@ -1933,6 +1941,8 @@ export function Viewer({
       onPointerDownCapture={(event) => {
         if (
           !zoomed ||
+          !(width > 0) ||
+          !(height > 0) ||
           !(event.button === 1 || (event.button === 0 && spaceHeld.current))
         )
           return;
@@ -1953,7 +1963,8 @@ export function Viewer({
       }}
       onPointerMove={(event) => {
         const start = pan.current;
-        if (start?.id !== event.pointerId) return;
+        if (start?.id !== event.pointerId || !(width > 0) || !(height > 0))
+          return;
         setFocus({
           x: start.focus.x - (event.clientX - start.x) / width,
           y: start.focus.y - (event.clientY - start.y) / height,

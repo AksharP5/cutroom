@@ -1,8 +1,7 @@
 import { projectMutationGuard } from "./projects/authorization";
 import type { ReviewService } from "./projects/review";
 import { randomUUID } from "node:crypto";
-import { watch } from "node:fs";
-import { constants } from "node:fs";
+import { constants, watch } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -56,6 +55,14 @@ export function createWorkspaceRoutes(options: {
   >["subscribeExports"];
   subscribeVariables?: ReturnType<typeof createVariableRoutes>["subscribe"];
   subscribeMattes?: MatteService["subscribe"];
+  watch?: (
+    path: string,
+    options: { recursive: true },
+    listener: (event: string, filename: string | null) => void,
+  ) => {
+    close(): void;
+    on(event: "error", listener: (error: Error) => void): unknown;
+  };
 }) {
   const app = new Hono();
   app.use("/projects/:id/*", projectMutationGuard(options.review));
@@ -194,145 +201,165 @@ export function createWorkspaceRoutes(options: {
     const project = await options.projects.get(c.req.param("id"));
     const origin = TabOriginSchema.optional().parse(c.req.query("origin"));
     return streamSSE(c, async (stream) => {
-      const stopPreview = await options.subscribePreview?.(
-        project.id,
-        (change) => {
+      let stopPreview: (() => void) | undefined;
+      let stopAnimationFeedback: (() => void) | undefined;
+      let stopMattes: (() => void) | undefined;
+      let stopExports: (() => void) | undefined;
+      let stopVariables: (() => void) | undefined;
+      let watcher:
+        | {
+            close(): void;
+            on(event: "error", listener: (error: Error) => void): unknown;
+          }
+        | undefined;
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
+      // One debounce per path, so a burst touching several files reports each of them.
+      const timers = new Map<string, ReturnType<typeof setTimeout>>();
+      const closed = Promise.withResolvers<void>();
+      let watcherFailed = false;
+      const watchProject = options.watch ?? watch;
+      try {
+        stopPreview = await options.subscribePreview?.(project.id, (change) => {
           void stream
             .writeSSE({ event: "file-change", data: JSON.stringify(change) })
             .catch(() => {});
-        },
-      );
-      const stopAnimationFeedback = options.subscribeAnimationFeedback?.(
-        project.id,
-        (feedback) => {
-          if (!origin || feedback.origin !== origin || !feedback.clips.length)
-            return;
+        });
+        if (stream.aborted) return;
+        stopAnimationFeedback = options.subscribeAnimationFeedback?.(
+          project.id,
+          (feedback) => {
+            if (!origin || feedback.origin !== origin || !feedback.clips.length)
+              return;
+            void stream
+              .writeSSE({
+                event: "animation-left-behind",
+                data: JSON.stringify(feedback),
+              })
+              .catch(() => {});
+          },
+        );
+        stopMattes = options.subscribeMattes?.(project, (status) => {
           void stream
-            .writeSSE({
-              event: "animation-left-behind",
-              data: JSON.stringify(feedback),
-            })
+            .writeSSE({ event: "matte", data: JSON.stringify(status) })
             .catch(() => {});
-        },
-      );
-      const stopMattes = options.subscribeMattes?.(project, (status) => {
-        void stream
-          .writeSSE({ event: "matte", data: JSON.stringify(status) })
-          .catch(() => {});
-      });
-      const stopExports = options.subscribeExports?.(project.id, (job) => {
-        void stream
-          .writeSSE({ event: "export", data: JSON.stringify(job) })
-          .catch(() => {});
-      });
-      const stopVariables = options.subscribeVariables?.(
-        project.id,
-        (change) => {
+        });
+        stopExports = options.subscribeExports?.(project.id, (job) => {
+          void stream
+            .writeSSE({ event: "export", data: JSON.stringify(job) })
+            .catch(() => {});
+        });
+        stopVariables = options.subscribeVariables?.(project.id, (change) => {
           void stream
             .writeSSE({ event: "variables", data: JSON.stringify(change) })
             .catch(() => {});
-        },
-      );
-      // One debounce per path, so a burst touching several files reports each of them.
-      const timers = new Map<string, ReturnType<typeof setTimeout>>();
-      const watcher = watch(
-        project.path,
-        { recursive: true },
-        (_event, filename) => {
-          if (!filename) return;
-          // View preferences are not project content: only the open timeline reads them again.
-          if (filename.replaceAll("\\", "/") === VIEW_PATH) {
+        });
+        watcher = watchProject(
+          project.path,
+          { recursive: true },
+          (_event, filename) => {
+            if (!filename) return;
+            // View preferences are not project content: only the open timeline reads them again.
+            if (filename.replaceAll("\\", "/") === VIEW_PATH) {
+              clearTimeout(timers.get(filename));
+              timers.set(
+                filename,
+                setTimeout(() => {
+                  timers.delete(filename);
+                  void stream
+                    .writeSSE({ event: "view", data: "{}" })
+                    .catch(() => {});
+                }, 100),
+              );
+              return;
+            }
+            const review = [REVIEW_STATE_PATH, REVIEW_LEDGER_PATH].includes(
+              filename.replaceAll("\\", "/"),
+            );
+            if (
+              !review &&
+              filename
+                .split(/[\\/]/)
+                .some((part) => part.startsWith(".") || part === "node_modules")
+            )
+              return;
             clearTimeout(timers.get(filename));
             timers.set(
               filename,
               setTimeout(() => {
                 timers.delete(filename);
-                void stream
-                  .writeSSE({ event: "view", data: "{}" })
-                  .catch(() => {});
+                void (async () => {
+                  const path = filename.replaceAll("\\", "/");
+                  const resolveFile = (relative: string) =>
+                    projectPath(project, relative)
+                      .then(async (absolute) => ({
+                        info: await stat(absolute),
+                        absolute,
+                      }))
+                      .catch((error: unknown) => {
+                        if (
+                          isMissing(error) ||
+                          (error instanceof HttpError &&
+                            [403, 404].includes(error.status))
+                        )
+                          return null;
+                        throw error;
+                      });
+                  const file = await resolveFile(path);
+                  // A temp sibling is an echo only when its published file still
+                  // matches the tracked write from this tab.
+                  const published =
+                    origin && isAtomicTempPath(path)
+                      ? await resolveFile(
+                          path.slice(0, path.lastIndexOf(".hf")),
+                        )
+                      : file;
+                  const write =
+                    origin && published?.info.isFile()
+                      ? await timelineWriteStatus(published.absolute, origin)
+                      : null;
+                  await stream.writeSSE({
+                    data: JSON.stringify({
+                      changed: path,
+                      version: file?.info.isFile()
+                        ? fileFingerprint(path, file.info)
+                        : null,
+                      ...(write === "confirmed" && { timelineSaveEcho: true }),
+                      ...(write === "unconfirmed" && {
+                        timelineReplayWrite: true,
+                      }),
+                    }),
+                  });
+                })().catch((error: unknown) => {
+                  if (!stream.aborted)
+                    console.error("Media watch failed:", error);
+                });
               }, 100),
             );
-            return;
-          }
-          const review = [REVIEW_STATE_PATH, REVIEW_LEDGER_PATH].includes(
-            filename.replaceAll("\\", "/"),
-          );
-          if (
-            !review &&
-            filename
-              .split(/[\\/]/)
-              .some((part) => part.startsWith(".") || part === "node_modules")
-          )
-            return;
-          clearTimeout(timers.get(filename));
-          timers.set(
-            filename,
-            setTimeout(() => {
-              timers.delete(filename);
-              void (async () => {
-                const path = filename.replaceAll("\\", "/");
-                const resolveFile = (relative: string) =>
-                  projectPath(project, relative)
-                    .then(async (absolute) => ({
-                      info: await stat(absolute),
-                      absolute,
-                    }))
-                    .catch((error: unknown) => {
-                      if (
-                        isMissing(error) ||
-                        (error instanceof HttpError &&
-                          [403, 404].includes(error.status))
-                      )
-                        return null;
-                      throw error;
-                    });
-                const file = await resolveFile(path);
-                // A temp sibling is an echo only when its published file still
-                // matches the tracked write from this tab.
-                const published =
-                  origin && isAtomicTempPath(path)
-                    ? await resolveFile(path.slice(0, path.lastIndexOf(".hf")))
-                    : file;
-                const write =
-                  origin && published?.info.isFile()
-                    ? await timelineWriteStatus(published.absolute, origin)
-                    : null;
-                await stream.writeSSE({
-                  data: JSON.stringify({
-                    changed: path,
-                    version: file?.info.isFile()
-                      ? fileFingerprint(path, file.info)
-                      : null,
-                    ...(write === "confirmed" && { timelineSaveEcho: true }),
-                    ...(write === "unconfirmed" && {
-                      timelineReplayWrite: true,
-                    }),
-                  }),
-                });
-              })().catch((error: unknown) => {
-                if (!stream.aborted)
-                  console.error("Media watch failed:", error);
-              });
-            }, 100),
-          );
-        },
-      );
-      const heartbeat = setInterval(() => {
-        void stream.writeSSE({ event: "ping", data: "" }).catch(() => {});
-      }, 20_000);
-      try {
+          },
+        );
+        watcher.on("error", (error: unknown) => {
+          watcherFailed = true;
+          if (!stream.aborted) console.error("Project watch failed:", error);
+          closed.resolve();
+        });
+        heartbeat = setInterval(() => {
+          void stream.writeSSE({ event: "ping", data: "" }).catch(() => {});
+        }, 20_000);
+        if (watcherFailed) return;
         await stream.writeSSE({ event: "ready", data: "{}" });
-        if (!stream.aborted)
-          await new Promise<void>((done) => stream.onAbort(done));
+        if (!stream.aborted && !watcherFailed) {
+          stream.onAbort(() => closed.resolve());
+          await closed.promise;
+        }
       } finally {
         stopPreview?.();
         stopExports?.();
         stopMattes?.();
         stopVariables?.();
         stopAnimationFeedback?.();
-        watcher.close();
+        watcher?.close();
         for (const timer of timers.values()) clearTimeout(timer);
-        clearInterval(heartbeat);
+        if (heartbeat) clearInterval(heartbeat);
       }
     });
   });

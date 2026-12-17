@@ -97,6 +97,7 @@ export function frameAtScrubPointer(
   { left, width }: Pick<DOMRectReadOnly, "left" | "width">,
   duration: number,
 ): number {
+  if (!(width > 0) || !(duration > 0) || !Number.isFinite(x - left)) return 0;
   return Math.max(
     0,
     Math.min(duration - 1, Math.floor(((x - left) / width) * duration)),
@@ -156,7 +157,9 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let observer: ((now: number) => void) | null = null;
 
   const clamp = (frame: number) =>
-    Math.max(0, Math.min(get().duration - 1, frame));
+    Number.isFinite(frame)
+      ? Math.max(0, Math.min(get().duration - 1, frame))
+      : 0;
   const show = (frame: number) => {
     const { state, fps } = get();
     player?.seek(

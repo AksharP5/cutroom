@@ -12,7 +12,13 @@ export const useScopes = create(() => ({
   traces: null as ScopeTraces | null,
 }));
 useScopes.subscribe(({ open }, previous) => {
-  if (open !== previous.open) localStorage.setItem(SETTING, String(open));
+  if (open !== previous.open) {
+    localStorage.setItem(SETTING, String(open));
+    if (!open) {
+      closeBitmaps(waiting);
+      waiting = null;
+    }
+  }
 });
 
 export const scopesShown = () =>
@@ -23,26 +29,58 @@ let reading = false;
 let waiting: ImageBitmap[] | null = null;
 let lastRead = -Infinity;
 
+function closeBitmaps(layers: readonly ImageBitmap[] | null) {
+  if (!layers) return;
+  for (const layer of layers) layer.close();
+}
+
 function read(layers: ImageBitmap[]) {
+  if (!scopesShown()) {
+    closeBitmaps(layers);
+    return;
+  }
   if (reading) {
-    for (const layer of waiting ?? []) layer.close();
+    closeBitmaps(waiting);
     waiting = layers;
     return;
   }
-  reading = true;
   if (!worker) {
-    worker = new Worker(new URL("./scopesWorker.ts", import.meta.url), {
-      type: "module",
-    });
-    worker.onmessage = ({ data }: MessageEvent<ScopeTraces>) => {
+    const nextWorker = new Worker(
+      new URL("./scopesWorker.ts", import.meta.url),
+      {
+        type: "module",
+      },
+    );
+    const resetWorker = () => {
+      reading = false;
+      closeBitmaps(waiting);
+      waiting = null;
+    };
+    nextWorker.onmessage = ({ data }: MessageEvent<ScopeTraces>) => {
       reading = false;
       if (useScopes.getState().open) useScopes.setState({ traces: data });
       const next = waiting;
       waiting = null;
-      if (next) read(next);
+      if (!next) return;
+      if (!scopesShown()) {
+        closeBitmaps(next);
+        return;
+      }
+      read(next);
     };
+    nextWorker.onerror = resetWorker;
+    nextWorker.onmessageerror = resetWorker;
+    worker = nextWorker;
   }
-  worker.postMessage(layers, layers);
+  reading = true;
+  try {
+    worker.postMessage(layers, layers);
+  } catch {
+    reading = false;
+    closeBitmaps(layers);
+    closeBitmaps(waiting);
+    waiting = null;
+  }
 }
 
 /** Reads the graded footage the pipeline just drew on `canvases`, bottom first, into the open scopes. */
@@ -51,7 +89,7 @@ export function tapScopes(canvases: HTMLCanvasElement[], playing: boolean) {
   const now = performance.now();
   if (playing && now - lastRead < PLAYING_INTERVAL) return;
   lastRead = now;
-  void Promise.all(
+  void Promise.allSettled(
     canvases.map((canvas) =>
       createImageBitmap(canvas, {
         resizeWidth: READ_WIDTH,
@@ -59,5 +97,17 @@ export function tapScopes(canvases: HTMLCanvasElement[], playing: boolean) {
         resizeQuality: "medium",
       }),
     ),
-  ).then(read);
+  ).then((results) => {
+    const layers: ImageBitmap[] = [];
+    let failed = false;
+    for (const result of results) {
+      if (result.status === "fulfilled") layers.push(result.value);
+      else failed = true;
+    }
+    if (failed || !scopesShown()) {
+      closeBitmaps(layers);
+      return;
+    }
+    read(layers);
+  });
 }

@@ -337,6 +337,39 @@ const nextStep = (speed: number, up: boolean) =>
     : (STEPS.findLast((step) => step < speed - 1e-9) ?? speed);
 
 /**
+ * Clamps a moved speed point's frame strictly between its neighbours. Uses whole frames whenever
+ * at least one integer frame fits between them, and falls back to a fractional sub-interval when
+ * closely spaced fractional points leave no whole frame between them.
+ */
+export function clampSpeedPointFrame(
+  frame: number,
+  beforeFrame: number | undefined,
+  afterFrame: number | undefined,
+): number {
+  const low =
+    beforeFrame !== undefined ? Math.floor(beforeFrame) + 1 : -Infinity;
+  const high = afterFrame !== undefined ? Math.ceil(afterFrame) - 1 : Infinity;
+  if (low <= high) return Math.max(low, Math.min(high, frame));
+  const before = beforeFrame!;
+  const after = afterFrame!;
+  const gap = after - before;
+  if (gap <= 0) return before;
+  const margin = Math.min(0.001, gap / 4);
+  const roundedLow = Math.round((before + margin) * 1000) / 1000;
+  const roundedHigh = Math.round((after - margin) * 1000) / 1000;
+  const min =
+    roundedLow > before && roundedLow <= roundedHigh
+      ? roundedLow
+      : before + margin;
+  const max =
+    roundedHigh < after && roundedLow <= roundedHigh
+      ? roundedHigh
+      : after - margin;
+  if (min > max) return (before + after) / 2;
+  return Math.max(min, Math.min(max, frame));
+}
+
+/**
  * The clip's whole length, speed on a log scale from 10% to 1000%, whatever the timeline zoom.
  * A press on the line adds a point there at the line's speed, so nothing changes until a drag.
  * Points drag sideways in whole frames between their neighbours and up and down in speed,
@@ -363,6 +396,8 @@ function SpeedGraph({
   onPoints(label: string, points: SpeedInput[]): void;
 }) {
   const plot = useRef<HTMLDivElement>(null);
+  const dragCleanup = useRef<{ cancel(): void; detach(): void } | null>(null);
+  useEffect(() => () => dragCleanup.current?.detach(), []);
   const [draft, setDraft] = useState<{
     points: SpeedInput[];
     hint: string | null;
@@ -378,9 +413,15 @@ function SpeedGraph({
   const level = (speed: number) => `${speedLevel(speed) * 100}%`;
   const fromPointer = (clientX: number, clientY: number) => {
     const box = plot.current!.getBoundingClientRect();
-    const fraction = Math.min(1, Math.max(0, (clientY - box.top) / box.height));
+    const fraction =
+      box.height > 0
+        ? Math.min(1, Math.max(0, (clientY - box.top) / box.height))
+        : 0.5;
     return {
-      frame: Math.round(((clientX - box.left) / box.width) * clip.duration),
+      frame:
+        box.width > 0
+          ? Math.round(((clientX - box.left) / box.width) * clip.duration)
+          : 0,
       speed: speedAtLevel(fraction),
       height: box.height,
     };
@@ -390,13 +431,9 @@ function SpeedGraph({
     const next = inputs(points);
     const before = points[index - 1];
     const after = points[index + 1];
-    const low = before ? Math.floor(before.frame) + 1 : Math.min(0, frame);
-    const high = after
-      ? Math.ceil(after.frame) - 1
-      : Math.max(clip.duration, frame);
     const clamped = {
       ...next[index]!,
-      frame: Math.max(low, Math.min(high, frame)),
+      frame: clampSpeedPointFrame(frame, before?.frame, after?.frame),
       speed: Math.round(speed * 1e4) / 1e4,
     };
     next[index] = clamped;
@@ -416,22 +453,31 @@ function SpeedGraph({
     if (event.button !== 0 || disabled) return;
     event.preventDefault();
     event.stopPropagation();
+    dragCleanup.current?.cancel();
     onSelect(index);
     const target = event.currentTarget;
     target.focus();
     target.setPointerCapture(event.pointerId);
     const start = points[index]!;
     let latest: ReturnType<typeof place> | null = null;
+    let active = true;
     const move = (moved: globalThis.PointerEvent) => {
       const { frame, speed } = fromPointer(moved.clientX, moved.clientY);
       latest = place(index, frame, speed);
       setDraft(latest);
     };
-    const stop = (commit: boolean) => {
+    const detach = () => {
+      if (!active) return false;
+      active = false;
+      dragCleanup.current = null;
       target.removeEventListener("pointermove", move);
       target.removeEventListener("pointerup", up);
       target.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", escape, true);
+      return true;
+    };
+    const stop = (commit: boolean) => {
+      if (!detach()) return;
       setDraft(null);
       if (!commit) {
         onSelect(null);
@@ -456,6 +502,7 @@ function SpeedGraph({
       key.stopPropagation();
       stop(false);
     };
+    dragCleanup.current = { cancel, detach };
     target.addEventListener("pointermove", move);
     target.addEventListener("pointerup", up);
     target.addEventListener("pointercancel", cancel);
@@ -548,6 +595,7 @@ function SpeedGraph({
               hidden={point.frame < 0 || point.frame > clip.duration}
               style={{ "--at": at(point.frame), "--level": level(point.speed) }}
               onPointerDown={(event) => press(event, index)}
+              onLostPointerCapture={() => dragCleanup.current?.cancel()}
               onDoubleClick={() => remove(index)}
               onContextMenu={(event) => {
                 onSelect(index);

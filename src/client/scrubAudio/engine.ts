@@ -170,7 +170,11 @@ export function startScrubAudio() {
       })
       .catch((error: unknown) => {
         console.warn("Scrub audio could not start", error);
-        sync();
+        if (audio === created) {
+          audio = null;
+          created.cache.close();
+          void created.context.close().catch(() => {});
+        }
       });
   }
 
@@ -245,7 +249,7 @@ export function startScrubAudio() {
     const { context } = audio;
     suspend = window.setTimeout(() => {
       suspend = 0;
-      void context.suspend();
+      void context.suspend().catch(() => {});
     }, SUSPEND_MS);
   }
 
@@ -260,10 +264,18 @@ export function startScrubAudio() {
     clearTimeout(suspend);
     suspend = 0;
     if (context.state === "running") return context;
-    resuming ??= context.resume().finally(() => {
-      resuming = null;
-      sync();
-    });
+    if (!resuming) {
+      const attempt = context.resume().then(
+        () => {
+          if (resuming === attempt) resuming = null;
+          if (audio?.context === context && context.state === "running") sync();
+        },
+        () => {
+          if (resuming === attempt) resuming = null;
+        },
+      );
+      resuming = attempt;
+    }
     return null;
   }
 
@@ -407,10 +419,11 @@ export function startScrubAudio() {
     for (const stop of unsubscribe) stop();
     clearTimeout(suspend);
     clearTimeout(parked);
+    resuming = null;
     if (window.cutroomScrubAudio === hook) delete window.cutroomScrubAudio;
     if (!audio) return;
     audio.cache.close();
-    void audio.context.close();
+    void audio.context.close().catch(() => {});
     audio = null;
   };
 }

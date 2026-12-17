@@ -176,6 +176,7 @@ export function attachPipeline(
   let aboveCompositor: ReturnType<typeof createCompositor> | null = null;
   /** Whether the canvas over the preview holds a picture to clear. */
   let aboveDrawn = false;
+  let aboveContextLost = false;
   const grades = acquireGrades(projectId);
   // A GPU under memory pressure can drop the context; HyperFrames draws until it comes back.
   canvas.addEventListener(
@@ -199,9 +200,19 @@ export function attachPipeline(
     "webglcontextlost",
     (event) => {
       event.preventDefault();
+      aboveContextLost = true;
       aboveCompositor?.dispose();
       aboveCompositor = null;
       aboveDrawn = false;
+      aboveCanvas.hidden = true;
+    },
+    { signal: closing.signal },
+  );
+  aboveCanvas.addEventListener(
+    "webglcontextrestored",
+    () => {
+      aboveContextLost = false;
+      void draw();
     },
     { signal: closing.signal },
   );
@@ -1226,18 +1237,22 @@ export function attachPipeline(
         picture,
       );
       const upper = keep(drawn.slice(lowerCount));
-      if (upper.length || aboveDrawn) {
+      if (!aboveContextLost && (upper.length || aboveDrawn)) {
         aboveCompositor ??= createCompositor(aboveCanvas);
-        await aboveCompositor.draw(
-          upper,
-          null,
-          drawingPlan.width,
-          drawingPlan.height,
-          undefined,
-          picture,
-        );
-        aboveDrawn = upper.length > 0;
-        aboveCanvas.hidden = !aboveDrawn;
+        if (aboveCompositor.isAvailable()) {
+          await aboveCompositor.draw(
+            upper,
+            null,
+            drawingPlan.width,
+            drawingPlan.height,
+            undefined,
+            picture,
+          );
+          if (!aboveContextLost) {
+            aboveDrawn = upper.length > 0;
+            aboveCanvas.hidden = !aboveDrawn;
+          }
+        }
       }
       // HyperFrames keeps the picture if this upload lost its drawing context.
       if (!canPaint()) return;
