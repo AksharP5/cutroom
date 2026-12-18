@@ -2905,6 +2905,7 @@ export function createHyperframesApi(
   });
   // The timeline's mix, rendered without pictures and measured with the EBU R128 meter.
   api.get("/projects/:id/loudness", async (c) => {
+    const signal = c.req.raw.signal;
     const project = await store.get(c.req.param("id"));
     const composition = exportedComposition(c.req.query("composition"));
     const [{ timeline }, mixed] = await Promise.all([
@@ -2916,7 +2917,9 @@ export function createHyperframesApi(
       composition,
       timeline,
       sources: Object.fromEntries(mixed.map(({ path, html }) => [path, html])),
+      signal,
     });
+    if (signal.aborted) return c.body(null, 204);
     c.header("Cache-Control", "no-store");
     return report ? c.json(report) : c.json({ measuring: true }, 202);
   });

@@ -839,8 +839,9 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
       commit(1);
       return;
     }
-    event.currentTarget.setPointerCapture(event.pointerId);
     const box = travel.current.getBoundingClientRect();
+    if (!(box.height > 0)) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
     const onCap = event.target === cap.current;
     const from = onCap
       ? volume
@@ -866,7 +867,7 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const held = drag.current;
-    if (!held) return;
+    if (!held || !(held.height > 0)) return;
     // Shift changed: carry on from the gain shown, without a jump.
     if (held.fine !== event.shiftKey) {
       held.from = held.next;
@@ -923,6 +924,12 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={() => {
+          if (!drag.current) return;
+          end();
+          reset();
+        }}
+        onLostPointerCapture={() => {
+          if (!drag.current) return;
           end();
           reset();
         }}

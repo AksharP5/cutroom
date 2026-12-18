@@ -170,6 +170,7 @@ export function GradeSlider({
   onPreview,
   onCommit,
   onReset,
+  onCancel,
 }: {
   label: string;
   value: number;
@@ -180,6 +181,7 @@ export function GradeSlider({
   onPreview(value: number): void;
   onCommit(value: number): void;
   onReset(): void;
+  onCancel?(): void;
 }) {
   // The slider shows its own value until the saved one catches up, so a held arrow key keeps
   // stepping from where it is rather than from the value before the last save.
@@ -187,19 +189,51 @@ export function GradeSlider({
   // Key and pointer handlers read the latest step, which a render may not have caught up with.
   const latest = useRef<number | null>(null);
   const saved = useRef<number | null>(null);
-  // Saves land in order; an earlier one arriving between key presses must not move the slider.
+  const dragging = useRef(false);
+  const drafting = useRef(false);
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+  // Saves land in order; an earlier one arriving between key presses must not move the slider,
+  // while external updates clear stale live state when no gesture or timer owns the thumb.
   useEffect(() => {
-    if (latest.current === null || value !== latest.current) return;
+    if (latest.current === null) return;
+    if (
+      value !== latest.current &&
+      (dragging.current || pause.current !== undefined || drafting.current)
+    )
+      return;
     setLive(null);
     latest.current = null;
     saved.current = null;
   }, [value]);
-  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(pause.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(pause.current);
+      pause.current = undefined;
+      if (drafting.current) {
+        drafting.current = false;
+        cancelRef.current?.();
+      }
+    },
+    [],
+  );
   const settle = () => {
     clearTimeout(pause.current);
+    pause.current = undefined;
     const next = latest.current;
-    if (next === null || next === value || next === saved.current) return;
+    if (next === null || next === value || next === saved.current) {
+      const hadDraft = drafting.current;
+      drafting.current = false;
+      if (next === null || next === value || hadDraft) {
+        setLive(null);
+        latest.current = null;
+        if (next === value) saved.current = null;
+        if (hadDraft) onCancel?.();
+      }
+      return;
+    }
+    drafting.current = false;
     saved.current = next;
     onCommit(next);
   };
@@ -213,16 +247,25 @@ export function GradeSlider({
       step={step}
       value={live ?? value}
       disabled={disabled}
+      onPointerDown={() => {
+        dragging.current = true;
+      }}
       onChange={(event) => {
         const next = Number(event.currentTarget.value);
         latest.current = next;
+        drafting.current = true;
         setLive(next);
         onPreview(next);
       }}
       onPointerUp={(event) => {
+        dragging.current = false;
         settle();
         // A drag leaves the arrow keys to the playhead; keyboard focus stays for keyboard users.
         event.currentTarget.blur();
+      }}
+      onPointerCancel={() => {
+        dragging.current = false;
+        settle();
       }}
       // A run of key presses saves once, when the keys pause.
       onKeyUp={() => {
@@ -645,7 +688,7 @@ export function ColorSection({
       </Row>
       {grade?.lut && (
         <ValueField
-          key={`${clip.id}:look`}
+          key={`${clip.id}:${scope}:look`}
           label="Amount"
           value={grade.lut.intensity ?? 1}
           initial={1}
@@ -681,7 +724,7 @@ export function ColorSection({
         });
         return (
           <ValueField
-            key={`${clip.id}:${key}`}
+            key={`${clip.id}:${scope}:${key}`}
             label={label}
             value={shown(stored)}
             live={shown(live?.adjust?.[key] ?? 0)}
@@ -694,6 +737,7 @@ export function ColorSection({
             tip={`${tip} Drag the label or use Up/Down, Shift for 10. Double-click the label to reset.`}
             before={
               <GradeSlider
+                key={`${clip.id}:${scope}:${key}`}
                 label={label}
                 value={shown(stored)}
                 min={shown(-limit)}
@@ -701,6 +745,7 @@ export function ColorSection({
                 step={scale === 1 ? 0.01 : 1}
                 disabled={locked}
                 onPreview={(value) => draft(change(value))}
+                onCancel={() => cancelGradePreview(clip.id)}
                 onCommit={(value) =>
                   commit(`Set ${label.toLowerCase()}`, change(value))
                 }
@@ -727,7 +772,7 @@ export function ColorSection({
       })}
       {open && visible && (
         <ColourWheel
-          key={`${clip.id}:${wheel}`}
+          key={`${clip.id}:${scope}:${wheel}`}
           label={WHEELS[wheel]}
           value={grade?.wheels?.[wheel]}
           fps={fps}
@@ -791,7 +836,7 @@ export function ColorSection({
       {open && visible && (
         <>
           <CurveEditor
-            key={`${clip.id}:${channel}:${locked}`}
+            key={`${clip.id}:${scope}:${channel}:${locked}`}
             channel={channel}
             points={grade?.curves?.[channel] ?? IDENTITY}
             disabled={locked}
@@ -840,7 +885,7 @@ export function ColorSection({
           </div>
           <div className="inspector-curve">
             <GradeCurvePlot
-              key={`${clip.id}:${hueCurve}:${locked}`}
+              key={`${clip.id}:${scope}:${hueCurve}:${locked}`}
               label={hue.label}
               points={(grade?.hueCurves?.[hueCurve] ?? NEUTRAL_HUE)
                 .map(

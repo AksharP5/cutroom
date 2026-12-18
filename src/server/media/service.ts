@@ -177,6 +177,7 @@ export function createMediaService(
     nvenc?: () => Promise<boolean>;
     /** Bytes of ramp audio runs a project keeps. Runs in use stay even past it. */
     rampRunBytes?: number;
+    ffmpeg?: string;
   } = {},
 ) {
   const budget = process.env.CUTROOM_RAMP_CACHE_MB?.trim() || "1024";
@@ -416,8 +417,14 @@ export function createMediaService(
     pump();
   };
   /** A piece cut from a finished proxy, for a preview that started on its pieces. */
-  const extract = async (file: string, pieces: Pieces, piece: number) => {
-    const ffmpeg = Bun.which("ffmpeg");
+  const extract = async (
+    file: string,
+    pieces: Pieces,
+    piece: number,
+    signal?: AbortSignal,
+  ) => {
+    signal?.throwIfAborted();
+    const ffmpeg = options.ffmpeg ?? Bun.which("ffmpeg");
     if (!ffmpeg)
       throw new HttpError(
         503,
@@ -443,14 +450,24 @@ export function createMediaService(
       ],
       { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
     );
-    const [bytes, errors, code] = await Promise.all([
-      new Response(child.stdout).bytes(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    if (code !== 0)
-      throw new Error(errors.trim() || `FFmpeg exited with code ${code}.`);
-    return bytes;
+    const abort = () => {
+      child.kill();
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) child.kill();
+    try {
+      const [bytes, errors, code] = await Promise.all([
+        new Response(child.stdout).bytes(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      signal?.throwIfAborted();
+      if (code !== 0)
+        throw new Error(errors.trim() || `FFmpeg exited with code ${code}.`);
+      return bytes;
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
   };
   /**
    * A proxy nobody waits on is background work: after its piece it gives way to a proxy the
@@ -1282,6 +1299,7 @@ export function createMediaService(
           result.artifact,
           pieces,
           piece === "init" ? 0 : piece,
+          signal,
         );
         const start = fragmentsStart(bytes);
         return new Blob([
