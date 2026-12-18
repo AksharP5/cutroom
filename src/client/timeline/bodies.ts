@@ -344,8 +344,9 @@ export function createBodies(
         canvas.style.height = `${height / dpr}px`;
       } else ctx.clearRect(0, 0, width, height);
       canvas.style.transform = `translate(${left}px, ${top}px)`;
-      wanted = [];
     }
+    // Frames this paint could not show yet. A partial paint's go first, ahead of the rest's.
+    const missing: typeof wanted = [];
     const now = Number(document.timeline.currentTime);
     // Sum overlapping slides once per paint. A ripple can move every visible clip.
     const offsets = new Map<string, { x: number; y: number }>();
@@ -648,11 +649,7 @@ export function createBodies(
           start + x < visible.x.to &&
           start + x + tile > visible.x.from
         )
-          if (
-            !columns ||
-            !wanted.some((frame) => frame.src === src && frame.time === time)
-          )
-            wanted.push({ src, time });
+          missing.push({ src, time });
         // The sprite's tile from before this time stands in until the exact frame arrives.
         const cell = filmTileAt(strip, time);
         const sprite = cell && media.sheet(cell.spriteUrl);
@@ -773,10 +770,12 @@ export function createBodies(
       }
     }
 
+    // A clip box is at least a CSS pixel wide, so a clip ending a pixel before the columns can
+    // still paint into them.
     const frames = columns
       ? {
-          from: (columns.x0 + originX) / dpr / ppf - 1,
-          to: (columns.x1 + originX) / dpr / ppf + 1,
+          from: (columns.x0 + originX) / dpr / ppf - 2 / ppf - 1,
+          to: (columns.x1 + originX) / dpr / ppf + 2 / ppf + 1,
         }
       : { from: left / ppf, to: right / ppf };
     const backs = new Map<Clip["kind"], { body: Path2D; rail: Path2D }>();
@@ -998,8 +997,21 @@ export function createBodies(
       }
       ctx.restore();
     }
-    if (columns) ctx.restore();
-    media.grades.endPaint();
+    if (!columns) {
+      wanted = missing;
+      media.grades.endPaint();
+      return;
+    }
+    ctx.restore();
+    wanted = [
+      ...missing,
+      ...wanted.filter(
+        (frame) =>
+          !missing.some(
+            ({ src, time }) => src === frame.src && time === frame.time,
+          ),
+      ),
+    ];
   }
 
   function pick({

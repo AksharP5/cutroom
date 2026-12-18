@@ -154,6 +154,24 @@ test("a drag redraws the frames its clips held and hold, and whole joined bodies
   // Narrow clips of one source draw as one body, which the trim reshapes end to end.
   expect(changedFrames(before, trimmed, 0.01)).toEqual({ from: 0, to: 120 });
   expect(changedFrames(before, clipsByTrack([a, b, c]), 4)).toBeNull();
+  // A graded clip's tiles bake for the whole view, so its edit redraws everything.
+  const graded = { ...b, grade: { adjust: { exposure: 1 } } };
+  expect(
+    changedFrames(
+      clipsByTrack([a, graded, c, sound]),
+      clipsByTrack([a, { ...graded, duration: 30 }, c, sound]),
+      4,
+    ),
+  ).toBeNull();
+  // Ending an overlap regroups the narrow clips after it, which are not the trimmed clip.
+  const over = { ...a, duration: 50, src: "other.mp4" };
+  expect(
+    changedFrames(
+      clipsByTrack([over, b, c]),
+      clipsByTrack([{ ...over, duration: 40 }, b, c]),
+      0.01,
+    ),
+  ).toBeNull();
 });
 
 test("same-source drawings stop at an intervening clip, overlap, gap or source change", () => {
