@@ -6570,7 +6570,8 @@ export type TransitionScope = Track["kind"] | "both";
 /**
  * Default centred transitions at the cuts whose two clips were selected, in timeline order: one
  * second on picture, `fades.cross` frames on sound, none where a sound clip runs straight on into
- * more of itself. A selected sound clip whose start or end touches nothing fades in or out too.
+ * more of itself. A cut that already has a transition or a fade on either side is kept as it is.
+ * A selected sound clip whose start or end touches nothing fades in or out too.
  */
 export function planBatchTransitions(
   { tracks, clips, fps }: Timeline,
@@ -6624,7 +6625,13 @@ export function planBatchTransitions(
     const from = ends.get(`${to.track}:${to.start}`);
     const end = `${to.track}:${clipEnd(to)}`;
     const sound = isAudioKind(to.kind);
-    if (!from || from.transitionOut || to.transitionIn) {
+    if (
+      !from ||
+      from.transitionOut ||
+      to.transitionIn ||
+      from.fadeOut ||
+      to.fadeIn
+    ) {
       if (from) kept++;
       ends.set(end, to);
       continue;
