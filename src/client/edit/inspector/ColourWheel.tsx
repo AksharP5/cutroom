@@ -130,7 +130,7 @@ export function ColourWheel({
       x: (event.clientX - bounds.left) / radius - 1,
       y: (event.clientY - bounds.top) / radius - 1,
     };
-    const grab = (handle.current?.offsetWidth ?? 0) / radius;
+    const grab = (handle.current?.offsetWidth ?? 0) / 2 / radius;
     const onMarker = Math.hypot(pressed.x - at.x, pressed.y - at.y) <= grab;
     editor.current = {
       pointer,

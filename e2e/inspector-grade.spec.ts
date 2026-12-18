@@ -1491,6 +1491,15 @@ test("a wheel picks up its marker where it is and Shift nudges it a tenth as far
     .parse((await grade("a"))?.wheels);
   expect(midtones.hue).toBe(0);
   expect(midtones.amount).toBeCloseTo(0.2 + (0.1 * 12) / (pad.width / 2), 3);
+
+  // Just outside the marker's edge, a click places it under the pointer.
+  const moved = (await wheel.locator(".inspector-wheel-marker").boundingBox())!;
+  await page.mouse.click(
+    moved.x + moved.width / 2,
+    moved.y + moved.height / 2 + moved.height / 2 + 3,
+  );
+  await expect.poll(steps).toBe(before + 2);
+  expect(await grade("a")).not.toEqual({ wheels: { midtones } });
 });
 
 test("an HSL correction changes only the qualified colour and saves once", async ({
