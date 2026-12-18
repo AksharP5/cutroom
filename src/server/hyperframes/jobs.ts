@@ -673,7 +673,7 @@ export function createRenderWorkers(configuration: {
         const node = Bun.which("node");
         if (!node)
           throw new Error(
-            "Node.js 22.18 or newer is required for local exports.",
+            "Node.js 22.19 or newer is required for local exports.",
           );
         await mkdir(dirname(outputPath), { recursive: true });
         // Refuse a taken name before rendering. Publishing refuses it again, so no file is replaced.
