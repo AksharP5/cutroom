@@ -120,6 +120,7 @@ interface PreviewWindow extends DiagnosticWindow {
     };
   };
   __cutroomParkedMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
+  __cutroomEditMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
   __cutroomRefreshAudition?: () => void;
   __cutroomAuditionResident?: (
     media: HTMLMediaElement,
@@ -1758,6 +1759,7 @@ function installPreviewBridge(
   let editCanvas: HTMLCanvasElement | null = null;
   let editFrames: VideoFrame[] = [];
   const editPreloads = new Map<HTMLVideoElement, string | null>();
+  win.__cutroomEditMedia = editPreloads;
   const clearEditPicture = () => {
     editCanvas?.remove();
     editCanvas = null;
@@ -1794,7 +1796,11 @@ function installPreviewBridge(
           // The edit canvas needs real source pixels even when GPU playback owns the clip.
           unpark(element, false);
           element.preload = "auto";
-          if (!element.readyState) element.load();
+          if (
+            !element.readyState &&
+            element.networkState !== HTMLMediaElement.NETWORK_LOADING
+          )
+            element.load();
           while (!element.readyState) {
             if (retired || version !== pictureVersion) return element;
             if (element.error) throw new Error(element.error.message);
@@ -2780,6 +2786,8 @@ function installPreviewBridge(
         (!pipelineActive || !drawnByPipeline(video)) &&
         !parked.has(video) &&
         !offline.has(video) &&
+        !video.hasAttribute("data-hf-color-grading-source-hidden") &&
+        !win.__hf?.colorGrading?.isGraded(video) &&
         video.checkVisibility({
           checkOpacity: true,
           checkVisibilityCSS: true,

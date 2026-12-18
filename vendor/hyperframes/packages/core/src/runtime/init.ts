@@ -2857,10 +2857,16 @@ export function initSandboxRuntimeModular(): void {
       previewSeek?.time !== undefined ||
       clock.isPlaying() ||
       !isMediaElement(el) ||
-      isRenderMode(el)
+      isRenderMode(el) ||
+      window.__cutroomEditMedia?.has(el)
     )
       return;
-    syncMediaForCurrentState(undefined, el);
+    // No full sweep: a clip whose window this metadata moves changes the timing revision, which
+    // reseeds the sweep, and one in the window is already visited. Neighbours preload while the
+    // playhead rests, and visiting every clip for each one cost 30 ms at 1,000 clips. The
+    // visibility pass skips the same way, through the edges a playing pass checks.
+    state.mediaForceSyncNextTick = true;
+    syncMediaForCurrentState(readCompositionTimingRevision(), true);
   };
   // Chromium's software decoders cost threads per loaded video; WebKit's reload of a shared file stalls audio.
   const freesBufferedVideo = (el: unknown): el is HTMLVideoElement =>
@@ -2897,7 +2903,12 @@ export function initSandboxRuntimeModular(): void {
       syncTimedElementVisibility(state.currentTime, [el]);
       return;
     }
-    if (!freesBufferedVideo(el) || mediaNearPlayhead.get(el) !== false || el.readyState === 0)
+    if (
+      !freesBufferedVideo(el) ||
+      mediaNearPlayhead.get(el) !== false ||
+      el.readyState === 0 ||
+      window.__cutroomEditMedia?.has(el)
+    )
       return;
     setRuntimePreload(el, "none");
     withoutOwnTimingRecords(el, () => window.__cutroomParkedMedia?.has(el) || releaseMedia(el, true));
@@ -3520,6 +3531,7 @@ export function initSandboxRuntimeModular(): void {
     }
     mediaNearPlayhead.set(el, near);
     if (!near) {
+      if (window.__cutroomEditMedia?.has(el)) return;
       const wasPreloading = el.preload !== "none";
       setRuntimePreload(el, "none");
       const video = freesBufferedVideo(el);
@@ -3571,6 +3583,9 @@ export function initSandboxRuntimeModular(): void {
     dueAtLoopStart(el, visibleAt);
 
   const visibilityDecided = new WeakMap<Element, boolean>();
+  // The time every clip's visibility was last decided at while paused. A pass at another time decides
+  // only the clips it visits, so it clears this.
+  let pausedPassSeconds: number | null = null;
   // The pass hides with `!important`; a script's write replaces the declaration and drops it. So a
   // plain inline hidden on a clip in its window is the script's, except on a clip authored that way.
   const clipsSeen = new WeakSet<Element>();
@@ -3832,10 +3847,12 @@ export function initSandboxRuntimeModular(): void {
     visibilityNodes: Element[] = queryForTransport("[data-start], [data-hidden]"),
     timingRevision?: number,
     playedFromSeconds?: number,
-  ) =>
+  ) => {
+    if (currentTime !== pausedPassSeconds) pausedPassSeconds = null;
     withTimingResolver(() =>
       applyTimedElementVisibility(currentTime, visibilityNodes, timingRevision, playedFromSeconds),
     );
+  };
 
   // Images a seek to `time` would reveal undecoded: skipped with their hidden clip, or still loading.
   const undecodedImagesShownAt = (time: number): HTMLImageElement[] =>
@@ -4161,7 +4178,7 @@ export function initSandboxRuntimeModular(): void {
   runtimeCleanupCallbacks.push(watchMediaErrors(document));
 
   let lastVisibilityPassSeconds: number | null = null;
-  const syncMediaForCurrentState = (timingRevision?: number, onlyReloaded?: HTMLMediaElement) => {
+  const syncMediaForCurrentState = (timingRevision?: number, metadataAtRest = false) => {
     if (previewSeek?.time !== undefined && !previewSeek.committing) return;
     // Scope 1 of 3 (see `withTimingResolver`). Closes before `syncRuntimeMedia`,
     // which may call `el.load()` and invalidate every cached duration.
@@ -4179,7 +4196,6 @@ export function initSandboxRuntimeModular(): void {
           )
         : 0;
     const mediaClips = withTimingResolver(() => {
-      if (onlyReloaded) return buildRuntimeMediaCache([onlyReloaded]).mediaClips;
       if (!indexed) return buildRuntimeMediaCache().mediaClips;
       const index = resolveMediaClipIndex(timingRevision);
       // Windows come from the index, but every field handed to `syncRuntimeMedia`
@@ -4201,8 +4217,8 @@ export function initSandboxRuntimeModular(): void {
     // below still records a leased clip and the pass after its release visits it.
     const syncedClips = transportMovableClips(mediaClips);
 
-    const forceSync = onlyReloaded !== undefined || state.mediaForceSyncNextTick;
-    if (!onlyReloaded) state.mediaForceSyncNextTick = false;
+    const forceSync = state.mediaForceSyncNextTick;
+    if (forceSync) state.mediaForceSyncNextTick = false;
     if (syncedClips) {
       syncRuntimeMedia({
         clips: syncedClips,
@@ -4243,11 +4259,6 @@ export function initSandboxRuntimeModular(): void {
         },
       });
     }
-    // A reload moves no clip window, so the sweep's cursor and in-window set still hold.
-    if (onlyReloaded) {
-      syncTimedElementVisibility(state.currentTime, [onlyReloaded]);
-      return;
-    }
     if (syncedClips && indexed) {
       lastSyncedMediaTimeSeconds = state.currentTime;
       // Unvisited clips were out of window at both ends of this seek: only visited ones can be in.
@@ -4258,12 +4269,17 @@ export function initSandboxRuntimeModular(): void {
       lastSyncedMediaTimeSeconds = null;
       mediaClipsInWindow = [];
     }
-    const playedFrom =
-      indexed && state.isPlaying && !forceSync && lastVisibilityPassSeconds !== null
-        ? lastVisibilityPassSeconds
-        : undefined;
+    const decidedAt = state.isPlaying
+      ? forceSync
+        ? null
+        : lastVisibilityPassSeconds
+      : metadataAtRest
+        ? pausedPassSeconds
+        : null;
+    const playedFrom = indexed && decidedAt !== null ? decidedAt : undefined;
     syncTimedElementVisibility(state.currentTime, undefined, timingRevision, playedFrom);
     lastVisibilityPassSeconds = state.currentTime;
+    pausedPassSeconds = state.isPlaying ? null : state.currentTime;
   };
 
   let lastHandledPlaySeq = 0;

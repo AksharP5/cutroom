@@ -515,7 +515,20 @@ export function buildStreamingArgs(
   // (PQ-encoded) — tag with bt2020/PQ truthfully.
   // Otherwise, Chrome captures sRGB — tag as bt709.
   const hdrFrames = (codec === "h264" || codec === "h265") && options.rawInputFormat;
-  args.push(...streamColourTagArgs(hdrFrames ? options.hdr : undefined));
+  if (codec === "vp9" && !options.hdr) {
+    args.push(
+      "-colorspace:v",
+      "bt709",
+      "-color_primaries:v",
+      "bt709",
+      "-color_trc:v",
+      "iec61966-2-1",
+      "-color_range",
+      "tv",
+    );
+  } else {
+    args.push(...streamColourTagArgs(hdrFrames ? options.hdr : undefined));
+  }
   if (hdrFrames && options.lockGopForChunkConcat) {
     args.push("-sar", "1", "-chroma_sample_location", "center");
   }

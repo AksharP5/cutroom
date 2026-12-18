@@ -1109,7 +1109,8 @@ export function swapToProxy(
  */
 export function maybeProxyProactively(el: HTMLMediaElement): void {
   if (isRenderMode(el)) return;
-  if (!isVideoElement(el)) return playSoundOnly(el);
+  // Cutroom supplies sound-only copies through its own soundPreview route (`?cutroom-sound=1`).
+  if (!isVideoElement(el)) return;
   if (swappedElements.has(el)) return;
   const entry = codecEntryOf(el);
   const canPlay = entry?.representativeMime ? el.canPlayType(entry.representativeMime) : "";

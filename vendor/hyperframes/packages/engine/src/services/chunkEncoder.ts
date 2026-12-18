@@ -385,8 +385,22 @@ export function buildEncoderArgs(
   appendRateCapArgs(args, options);
 
   // SDR frames are BT.709 pixels and are tagged so; HDR frames are BT.2020 with their transfer.
+  // SDR WebM keeps Chrome's sRGB transfer (`iec61966-2-1`) matching SDR_CAPTURE_TO_WEBM_FILTER.
   // HDR static mastering metadata goes only into the software libx265 params below.
-  args.push(...streamColourTagArgs(codec === "h265" ? options.hdr : undefined));
+  if (codec === "vp9" && !options.hdr) {
+    args.push(
+      "-colorspace:v",
+      "bt709",
+      "-color_primaries:v",
+      "bt709",
+      "-color_trc:v",
+      "iec61966-2-1",
+      "-color_range",
+      "tv",
+    );
+  } else {
+    args.push(...streamColourTagArgs(codec === "h265" ? options.hdr : undefined));
+  }
 
   if (codec === "h264" || codec === "h265") {
     if (shouldUseGpu) {
