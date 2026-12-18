@@ -1443,6 +1443,56 @@ test("a wheel keeps a typed hue across a level edit and skips an unchanged drag"
   expect(await steps()).toBe(before + 1);
 });
 
+test("a wheel picks up its marker where it is and Shift nudges it a tenth as far", async ({
+  page,
+  request,
+}) => {
+  const { project, grade, steps } = await gradeProject(request);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  const wheel = inspector.getByRole("group", { name: "Midtones colour wheel" });
+  const amount = inspector.getByRole("textbox", {
+    name: "Amount",
+    exact: true,
+  });
+  await amount.fill("20%");
+  await amount.press("Enter");
+  await expect
+    .poll(async () => (await grade("a"))?.wheels)
+    .toEqual({ midtones: { hue: 0, amount: 0.2 } });
+  await wheel.scrollIntoViewIfNeeded();
+  const pad = (await wheel.boundingBox())!;
+  const marker = (await wheel
+    .locator(".inspector-wheel-marker")
+    .boundingBox())!;
+  const x = marker.x + marker.width / 2;
+  const y = marker.y + marker.height / 2;
+
+  // A press a few pixels off the marker's centre leaves the push alone.
+  const before = await steps();
+  await page.mouse.click(x + 3, y - 2);
+  await page.waitForTimeout(300);
+  expect(await steps()).toBe(before);
+  await expect(amount).toHaveValue("20%");
+
+  // With Shift, twelve pixels outward add a tenth of what they would without it.
+  await page.mouse.move(x + 3, y);
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(x + 15, y, { steps: 4 });
+  await page.keyboard.up("Shift");
+  await page.mouse.up();
+  await expect.poll(steps).toBe(before + 1);
+  const { midtones } = z
+    .object({ midtones: z.object({ hue: z.number(), amount: z.number() }) })
+    .parse((await grade("a"))?.wheels);
+  expect(midtones.hue).toBe(0);
+  expect(midtones.amount).toBeCloseTo(0.2 + (0.1 * 12) / (pad.width / 2), 3);
+});
+
 test("an HSL correction changes only the qualified colour and saves once", async ({
   page,
   request,
