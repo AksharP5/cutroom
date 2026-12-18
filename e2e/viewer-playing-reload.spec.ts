@@ -359,3 +359,131 @@ for (const holdActivation of [false, true]) {
     }
   });
 }
+
+test("a reload during Play brings the new preview in at the monitor volume", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Monitor level", width: 640, height: 360, duration: 20 },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=320x180:r=30:d=20",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=f=330:d=20",
+    "-c:v",
+    "libvpx-vp9",
+    "-threads",
+    "2",
+    "-deadline",
+    "realtime",
+    "-cpu-used",
+    "8",
+    "-c:a",
+    "libopus",
+    join(project.path, "footage.webm"),
+  ]);
+  const stylesheet = join(project.path, "color.css");
+  await writeFile(stylesheet, "main{background:red}");
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html>
+<link rel="stylesheet" href="color.css">
+<body style="margin:0">
+<main data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="20">
+  <video src="footage.webm" style="width:320px;height:180px" data-start="0" data-duration="20" data-track-index="0"></video>
+</main>`,
+  );
+  await page.addInitScript(() => {
+    if (window === window.top) {
+      localStorage.setItem("cutroom.footagePipeline", "false");
+      return;
+    }
+    const sound: { action: string; volume?: number; muted?: boolean }[] = [];
+    Reflect.set(window, "cutroomSound", sound);
+    addEventListener(
+      "message",
+      ({ data }) => {
+        if (
+          data?.source === "cutroom-viewer" &&
+          (data.action === "volume" || data.action === "mute")
+        )
+          sound.push({
+            action: data.action,
+            volume: data.volume,
+            muted: data.muted,
+          });
+      },
+      true,
+    );
+  });
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+
+  // The monitor level is set from the fullscreen controls.
+  await page.keyboard.press("KeyP");
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement !== null))
+    .toBe(true);
+  await page.mouse.move(600, 400);
+  await page.mouse.move(640, 420);
+  const controls = page.locator(".edit-viewer > .fs-controls");
+  await expect(controls).toHaveAttribute("data-visible");
+  const bar = controls.locator(".fs-bar");
+  await bar.getByRole("button", { name: "Mute", exact: true }).hover();
+  const slider = bar.getByRole("slider", { name: "Monitor volume" });
+  await slider.fill("20");
+  await slider.blur();
+  await page.keyboard.press("KeyP");
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement === null))
+    .toBe(true);
+
+  const live = page.locator("iframe[data-live]");
+  const old = await live.getAttribute("src");
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  const video = live.contentFrame().locator("video");
+  await expect
+    .poll(() =>
+      video.evaluate((element: HTMLVideoElement) => element.currentTime),
+    )
+    .toBeGreaterThan(0.5);
+
+  await writeFile(stylesheet, "main{background:green}");
+  await expect(live).not.toHaveAttribute("src", old!);
+  await waitForPreview(page);
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  const sound = await live
+    .contentFrame()
+    .locator("main")
+    .evaluate(
+      () =>
+        Reflect.get(window, "cutroomSound") as {
+          action: string;
+          volume?: number;
+          muted?: boolean;
+        }[],
+    );
+  const unmuted = sound.findIndex(
+    ({ action, muted }) => action === "mute" && muted === false,
+  );
+  expect(unmuted, JSON.stringify(sound)).toBeGreaterThan(-1);
+  // A new preview starts at full volume. It must hear the monitor level before its sound comes on.
+  expect(
+    sound.slice(0, unmuted).findLast(({ action }) => action === "volume")
+      ?.volume,
+    JSON.stringify(sound),
+  ).toBe(0.2);
+});

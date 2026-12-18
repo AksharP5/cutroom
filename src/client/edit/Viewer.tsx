@@ -1712,8 +1712,11 @@ export function Viewer({
             signal.throwIfAborted();
             if (!samePass() || !beforeRangeEnd() || fellBehind(missedBy()))
               continue;
-            // Let the new sound out now. Promotion renders the editor before it attaches.
-            preview.player.setMuted(useTransport.getState().muted);
+            // Let the new sound out now, at the monitor level. Promotion renders the
+            // editor before it attaches.
+            const { volume, muted } = useTransport.getState();
+            preview.player.setVolume?.(volume);
+            preview.player.setMuted(muted);
             shown = Math.max(
               target,
               Math.floor((playingTime() * fps.num) / fps.den),
