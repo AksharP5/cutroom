@@ -391,6 +391,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const marquee = useRef<HTMLDivElement>(null);
   const pieces = useRef<HTMLDivElement>(null);
   const destinationRow = useRef<Row | null>(null);
+  /** The mix the drawn drag was given, kept while its tracks are, so the canvas redraws only clips. */
+  const shownMix = useRef<{
+    tracks: Timeline["tracks"];
+    groups: Timeline["authoredAudioGroups"];
+    mix: ReturnType<typeof trackMix>;
+  } | null>(null);
 
   const view = () => latest.current.viewport.current?.state();
   const frameAt = (clientX: number) =>
@@ -941,10 +947,18 @@ export function useLaneGestures(options: LaneGestureOptions) {
       tracks: shown === timeline ? tracks : clipsByTrack(shown.clips),
       fps: shown.fps,
       imageSources: latest.current.imageSources,
-      mix: trackMix(shown),
+      mix: mixOf(shown),
       offline: latest.current.offline,
       canvasClips: latest.current.canvasClips,
     });
+  }
+
+  function mixOf({ tracks, authoredAudioGroups: groups }: Timeline) {
+    const kept = shownMix.current;
+    if (kept?.tracks === tracks && kept.groups === groups) return kept.mix;
+    const mix = trackMix({ tracks, authoredAudioGroups: groups });
+    shownMix.current = { tracks, groups, mix };
+    return mix;
   }
 
   /** Reports conflicts against the held destination before pointer geometry can change it. */

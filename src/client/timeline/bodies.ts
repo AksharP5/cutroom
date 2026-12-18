@@ -9,6 +9,7 @@ import {
   CLIP_GAP_MIN_WIDTH,
   clipBox,
   clipNamed,
+  changedFrames,
   clipRuns,
   pictureSound,
   clipsInRange,
@@ -72,6 +73,26 @@ function canvasClipBox(
     height: row.height - 2,
   };
 }
+/**
+ * The frames to redraw when only clips changed between two scenes, or null when more did.
+ */
+function redrawnFrames(
+  previous: BodyScene,
+  next: BodyScene,
+  ppf: number,
+): FrameRange | null {
+  if (
+    previous.rows !== next.rows ||
+    previous.fps !== next.fps ||
+    previous.imageSources !== next.imageSources ||
+    previous.mix !== next.mix ||
+    previous.offline !== next.offline ||
+    previous.canvasClips !== next.canvasClips
+  )
+    return null;
+  return changedFrames(previous.tracks, next.tracks, ppf);
+}
+
 export type Bodies = ReturnType<typeof createBodies>;
 /** A clip's way from where it was drawn to where it is, as its box takes it. */
 export interface Slide {
@@ -275,7 +296,8 @@ export function createBodies(
       ),
     );
 
-  function paint() {
+  /** Draws the scene, or with `only`, redraws just those frames over what is already drawn. */
+  function paint(only?: FrameRange) {
     if (!scene || !view || !(view.ppf > 0)) return;
     const { ppf } = view;
     const { fps } = scene;
@@ -289,18 +311,41 @@ export function createBodies(
     const top = kept?.y.from ?? centred(visible.y, height / dpr, tracks);
     const right = left + width / dpr;
     const bottom = top + height / dpr;
-    area = { x: { from: left, to: right }, y: { from: top, to: bottom }, ppf };
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-      canvas.style.width = `${width / dpr}px`;
-      canvas.style.height = `${height / dpr}px`;
-    } else ctx.clearRect(0, 0, width, height);
-    canvas.style.transform = `translate(${left}px, ${top}px)`;
     const originX = Math.round(left * dpr);
     const originY = Math.round(top * dpr);
     const hair = Math.max(1, Math.round(dpr));
-    wanted = [];
+    // The device pixel columns to redraw, when only some clips changed on a canvas left in place.
+    const columns =
+      only && kept && !slides.length && !held
+        ? {
+            x0: Math.max(
+              0,
+              Math.floor(only.from * ppf * dpr) - originX - 2 * hair,
+            ),
+            x1: Math.min(
+              width,
+              Math.ceil(only.to * ppf * dpr) - originX + 2 * hair,
+            ),
+          }
+        : null;
+    if (columns && columns.x1 <= columns.x0) return;
+    area = { x: { from: left, to: right }, y: { from: top, to: bottom }, ppf };
+    if (columns) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(columns.x0, 0, columns.x1 - columns.x0, height);
+      ctx.clip();
+      ctx.clearRect(columns.x0, 0, columns.x1 - columns.x0, height);
+    } else {
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+        canvas.style.width = `${width / dpr}px`;
+        canvas.style.height = `${height / dpr}px`;
+      } else ctx.clearRect(0, 0, width, height);
+      canvas.style.transform = `translate(${left}px, ${top}px)`;
+      wanted = [];
+    }
     const now = Number(document.timeline.currentTime);
     // Sum overlapping slides once per paint. A ripple can move every visible clip.
     const offsets = new Map<string, { x: number; y: number }>();
@@ -327,7 +372,7 @@ export function createBodies(
         }
       }
     }
-    media.beginPaint(settled);
+    if (!columns) media.beginPaint(settled);
     const look = (clip: Clip, role?: AudioTrackRole | null): Clip["kind"] =>
       clipLook(clip, pictured.has(clip.id), role);
     /** A row's waveform columns by colour, filled once per row. */
@@ -603,7 +648,11 @@ export function createBodies(
           start + x < visible.x.to &&
           start + x + tile > visible.x.from
         )
-          wanted.push({ src, time });
+          if (
+            !columns ||
+            !wanted.some((frame) => frame.src === src && frame.time === time)
+          )
+            wanted.push({ src, time });
         // The sprite's tile from before this time stands in until the exact frame arrives.
         const cell = filmTileAt(strip, time);
         const sprite = cell && media.sheet(cell.spriteUrl);
@@ -724,7 +773,12 @@ export function createBodies(
       }
     }
 
-    const frames = { from: left / ppf, to: right / ppf };
+    const frames = columns
+      ? {
+          from: (columns.x0 + originX) / dpr / ppf - 1,
+          to: (columns.x1 + originX) / dpr / ppf + 1,
+        }
+      : { from: left / ppf, to: right / ppf };
     const backs = new Map<Clip["kind"], { body: Path2D; rail: Path2D }>();
     displaced = [];
     displacedIds = new Set();
@@ -944,6 +998,7 @@ export function createBodies(
       }
       ctx.restore();
     }
+    if (columns) ctx.restore();
     media.grades.endPaint();
   }
 
@@ -1058,11 +1113,21 @@ export function createBodies(
     },
     /** The clips to draw. An edit made while the view rests asks for the frames it uncovers. */
     scene(next: BodyScene) {
+      const previous = scene;
       scene = next;
-      pictured = pictureSound(
+      const sound = pictureSound(
         [...next.tracks.values()].flatMap(({ clips }) => clips),
       );
-      paint();
+      // A drag redraws only the clips it changes; the rest of the canvas already shows them.
+      const only =
+        previous &&
+        view &&
+        sound.size === pictured.size &&
+        [...sound].every((id) => pictured.has(id))
+          ? redrawnFrames(previous, next, view.ppf)
+          : null;
+      pictured = sound;
+      paint(only ?? undefined);
       if (settled) media.wantFrames(wanted);
     },
     /**

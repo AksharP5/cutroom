@@ -616,6 +616,43 @@ export interface TrackClips {
   ends: readonly number[];
 }
 
+/**
+ * The frames whose drawing differs between two sets of tracks: each added, removed or changed
+ * clip, and any run of narrow clips drawn as one body that holds one. Clips an edit leaves alone
+ * keep their objects. Null when the tracks themselves differ; empty when no clip changed.
+ */
+export function changedFrames(
+  before: ReadonlyMap<number, TrackClips>,
+  after: ReadonlyMap<number, TrackClips>,
+  ppf: number,
+): FrameRange | null {
+  if (before.size !== after.size) return null;
+  let from = Infinity;
+  let to = -Infinity;
+  for (const [index, { clips }] of after) {
+    const old = before.get(index)?.clips;
+    if (!old) return null;
+    if (old === clips) continue;
+    const kept = new Set(old);
+    const changed = new Set(clips.filter((clip) => !kept.delete(clip)));
+    for (const clip of kept) changed.add(clip);
+    if (!changed.size) continue;
+    for (const clip of changed) {
+      from = Math.min(from, clip.start);
+      to = Math.max(to, clipEnd(clip));
+    }
+    for (const run of [
+      ...clipRuns(old, { bodyScale: ppf }),
+      ...clipRuns(clips, { bodyScale: ppf }),
+    ])
+      if (run.clips.some((clip) => changed.has(clip))) {
+        from = Math.min(from, run.start);
+        to = Math.max(to, run.end);
+      }
+  }
+  return { from, to };
+}
+
 /** Frames on the ruler where agent work waits for review, and the clips it changed there. */
 export interface AgentSpan {
   from: number;
