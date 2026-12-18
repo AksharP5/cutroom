@@ -24,7 +24,7 @@ export function startMixWorker(input: MixInput) {
   if (!node)
     throw new HttpError(
       503,
-      "Node.js 22.18 or newer is needed to render the mix.",
+      "Node.js 22.19 or newer is needed to render the mix.",
     );
   const chromium = browserExecutable();
   const worker = Bun.spawn(
