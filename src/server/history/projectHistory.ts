@@ -39,7 +39,7 @@ import {
   isSafePath,
 } from "@hyperframes/studio-server";
 import {
-  listProjectFiles,
+  listProjectFilesAsync,
   onFileOverwritten,
   recordFileWriteReceipt,
 } from "@hyperframes/studio-server/history-host";
@@ -273,8 +273,12 @@ export interface ProjectHistory {
   /** Takes in every pending write and commits every open window and the outside group. */
   checkpoint(): Promise<void>;
   flush(): Promise<void>;
+  /** Bytes of changed files that are not yet copied into the blob store. */
+  unsavedBlobBytes(): Promise<number>;
   /** True once another project stands at the folder's path: open that one's history instead. */
   replacedAtPath(): boolean;
+  /** Async check matching studio-server's ProjectHistory contract. */
+  replacedNow(): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -388,9 +392,9 @@ function withoutHiddenPaths(log: HistoryLog): HistoryLog {
   return log;
 }
 
-const historyFiles = (dir: string) =>
-  listProjectFiles(dir).filter((file) => isHistoryPath(file.path));
-type ListedFile = ReturnType<typeof listProjectFiles>[number];
+const historyFiles = async (dir: string) =>
+  (await listProjectFilesAsync(dir)).filter((file) => isHistoryPath(file.path));
+type ListedFile = Awaited<ReturnType<typeof listProjectFilesAsync>>[number];
 const COPY_LATER_ABOVE_BYTES = 1024 ** 2;
 
 const sameWho = (a: HistoryWho, b: HistoryWho) =>
@@ -664,7 +668,9 @@ class Engine {
     await this.recoverReplay();
     const unadopted = (file: { path: string }) =>
       left.has(file.path) && !this.tracked.has(file.path);
-    this.adoptMediaInBackground(historyFiles(this.root).filter(unadopted));
+    this.adoptMediaInBackground(
+      (await historyFiles(this.root)).filter(unadopted),
+    );
     // What changed while the project was closed is one outside entry, or the closed window's.
     this.reopenClosedWindow();
     await this.settleAll();
@@ -749,10 +755,14 @@ class Engine {
       this.log.entries.some((entry) =>
         entry.files.some((file) => file.path === path),
       );
-    const listed = () =>
-      historyFiles(this.root).some((file) => file.path === MEDIA_LEDGER);
+    const listed = async () =>
+      (await historyFiles(this.root)).some(
+        (file) => file.path === MEDIA_LEDGER,
+      );
     const hash =
-      this.log.baseline.has(MEDIA_LEDGER) || named(MEDIA_LEDGER) || !listed()
+      this.log.baseline.has(MEDIA_LEDGER) ||
+      named(MEDIA_LEDGER) ||
+      !(await listed())
         ? null
         : await this.storeIfPresent(MEDIA_LEDGER);
     if (hash !== null) this.log.baseline.set(MEDIA_LEDGER, hash);
@@ -762,7 +772,7 @@ class Engine {
 
   async firstOpen(): Promise<void> {
     const statAt = Date.now();
-    const files = historyFiles(this.root);
+    const files = await historyFiles(this.root);
     const copied = files.filter((file) => file.size <= COPY_LATER_ABOVE_BYTES);
     const hashes = await Promise.allSettled(
       copied.map((file) =>
@@ -925,6 +935,26 @@ class Engine {
     replaceFileAtomically(join(this.home, "stat.json"), files, 0o644);
   }
 
+  async unsavedBlobBytes(): Promise<number> {
+    if (this.whereFolder() !== "here") return 0;
+    const statAt = Date.now();
+    const missing = new Map<string, number>();
+    for (const file of await historyFiles(this.root)) {
+      if (this.adopting.has(file.path) || isUncopied(file.path, file.size))
+        continue;
+      const stat = statKey(file, statAt);
+      if (stat && this.tracked.get(file.path)?.stat === stat) continue;
+      const hash = await hashFile(join(this.root, file.path)).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        },
+      );
+      if (hash && !this.blobs.has(hash)) missing.set(hash, file.size);
+    }
+    return [...missing.values()].reduce((sum, size) => sum + size, 0);
+  }
+
   /**
    * Takes in every write since the last sweep and files each change to its writer. ponytail: always the whole
    * project (a stat per file, a hash only when the stat moved); per-path sweeps if projects reach tens of thousands.
@@ -936,7 +966,7 @@ class Engine {
     const statAt = Date.now();
     const changedAt = (file: { mtimeMs: number; ctimeMs: number }) =>
       Math.min(sweptAt, Math.max(file.mtimeMs, file.ctimeMs));
-    const seen = historyFiles(this.root).filter(
+    const seen = (await historyFiles(this.root)).filter(
       (file) => !this.adopting.has(file.path),
     );
     const heard = new Map(this.overwritten);
@@ -2186,7 +2216,9 @@ class Engine {
           this.stateDirty = true;
           await this.settleAll();
         }),
+      unsavedBlobBytes: () => this.unsavedBlobBytes(),
       replacedAtPath: () => this.whereFolder() === "replaced",
+      replacedNow: async () => this.whereFolder() === "replaced",
       close: () =>
         (this.closing ??= (async () => {
           // A copy cut short would leave its media out of the baseline, so a change made while closed is lost.

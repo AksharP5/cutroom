@@ -36,14 +36,18 @@
  *     same behavior as before this PR.
  */
 
+import { requireOutputDimensions } from "../outputDimensions.js";
 import { existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import type { EngineConfig } from "@hyperframes/engine";
+import { join, relative, resolve } from "node:path";
+import { escapesAssetRoot } from "../../../utils/paths.js";
+import { privateCacheRoot, type ChromaSubsampling, type EngineConfig } from "@hyperframes/engine";
 import { suggestMatchingPreset, type CanvasResolution } from "@hyperframes/core";
 import { extractStandaloneEntryFromIndex, isTemplateEntry } from "@hyperframes/core/compiler";
 import { readTextFile } from "@hyperframes/parsers/asset-resolution";
-import type { CompiledComposition } from "../../htmlCompiler.js";
-import { compileForRender } from "../../htmlCompiler.js";
+import { assertCompositionFileSize } from "@hyperframes/core/compiler";
+import { renderHost } from "@hyperframes/engine/render-host";
+import { compileForRender, type CompiledComposition } from "../../htmlCompiler.js";
+import { compileForRenderInWorker } from "../../compileInWorker.js";
 import type { ProducerLogger } from "../../../logger.js";
 import {
   applyRenderModeHints,
@@ -52,7 +56,19 @@ import {
   type CompositionMetadata,
 } from "../shared.js";
 import type { RenderJob } from "../../renderOrchestrator.js";
-import { preflightCompositionAssetMediaTypes } from "../../assetMediaType.js";
+import {
+  dropMediaOutsideProject,
+  preflightCompositionAssetMediaTypes,
+} from "../../assetMediaType.js";
+
+function animatedGifCacheDir(extractCacheDir: string | undefined): string | undefined {
+  try {
+    const root = extractCacheDir && privateCacheRoot(resolve(extractCacheDir));
+    return root ? join(root, "animated-gif") : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export interface CompileStageInput {
   projectDir: string;
@@ -107,11 +123,8 @@ export interface CompileStageResult {
   compileOnlyMs: number;
   /**
    * Capture-mode decision computed from `cfg.forceScreenshot` (caller
-   * default), `needsAlpha` (alpha output requires screenshot capture
-   * because BeginFrame doesn't preserve alpha on headless-shell), and
-   * the composition's `renderModeHints`. Locked at compile time; the
-   * sequencer threads this value through downstream capture stages
-   * instead of relying on `cfg.forceScreenshot` mutations.
+   * default) and the composition's `renderModeHints`. Locked at compile time;
+   * the sequencer threads this value through downstream capture stages.
    */
   forceScreenshot: boolean;
   /** Low-cardinality compile-time gate that disabled default drawElement:
@@ -164,10 +177,20 @@ export function resolveEntryHtmlPath(input: {
   workDir: string;
   entryFile: string;
   log: ProducerLogger;
+  assetRoot?: string;
 }): string {
   const { projectDir, workDir, entryFile, log } = input;
+  const readEntry = (path: string) => {
+    if (escapesAssetRoot(path, input.assetRoot)) {
+      throw new Error(
+        `Entry file "${relative(projectDir, path)}" leads outside the project folder`,
+      );
+    }
+    assertCompositionFileSize(path, relative(projectDir, path));
+    return readTextFile(path);
+  };
   const htmlPath = join(projectDir, entryFile);
-  const rawEntry = readTextFile(htmlPath);
+  const rawEntry = readEntry(htmlPath);
   if (entryFile === "index.html" || !isTemplateEntry(rawEntry)) return htmlPath;
 
   const projectIndexPath = join(projectDir, "index.html");
@@ -177,7 +200,7 @@ export function resolveEntryHtmlPath(input: {
     );
   }
   const standaloneHtml = extractStandaloneEntryFromIndex(
-    readTextFile(projectIndexPath),
+    readEntry(projectIndexPath),
     entryFile,
     rawEntry,
   );
@@ -190,6 +213,25 @@ export function resolveEntryHtmlPath(input: {
   writeFileSync(wrapperPath, standaloneHtml, "utf-8");
   log.info("Extracted standalone entry from index.html host context", { entryFile });
   return wrapperPath;
+}
+
+/**
+ * 4:4:4 captures opaque PNG, which drawElement cannot verify or worker-encode (JPEG-only), so it
+ * turns drawElement off. Returns the compile gate that applies after this check.
+ */
+function applyChroma444Gate(
+  cfg: EngineConfig,
+  chromaSubsampling: ChromaSubsampling | undefined,
+  gate: string | undefined,
+  log: ProducerLogger,
+): string | undefined {
+  if (!cfg.useDrawElement || chromaSubsampling !== "444") return gate;
+  cfg.useDrawElement = false;
+  log.info(
+    "[Render] Fast capture: chromaSubsampling 444 captures lossless PNG frames, so disabling " +
+      "drawElementImage for this render. Capture uses the platform's baseline route.",
+  );
+  return "chroma_444";
 }
 
 export async function runCompileStage(input: CompileStageInput): Promise<CompileStageResult> {
@@ -207,45 +249,38 @@ export async function runCompileStage(input: CompileStageInput): Promise<Compile
     abortSignal,
   } = input;
 
-  const htmlPath = resolveEntryHtmlPath({ projectDir, workDir, entryFile, log });
+  const assetRoot = job.config.allowOutsideProjectAssets ? undefined : projectDir;
+  const htmlPath = resolveEntryHtmlPath({ projectDir, workDir, entryFile, log, assetRoot });
   const compileStart = Date.now();
-  const compiled = await compileForRender(projectDir, htmlPath, join(workDir, "downloads"), {
-    log,
-    failClosedFontFetch: failClosedFontFetch === true,
-    allowSystemFontCapture,
-    abortSignal,
-    entryFile,
-    variables: input.variables,
-    urlByAbsentLocalPath: input.urlByAbsentLocalPath,
-    pageMotionBlur: input.pageMotionBlur,
-    animatedGifCacheDir: cfg.extractCacheDir
-      ? join(cfg.extractCacheDir, "animated-gif")
-      : undefined,
-    ffmpegProcessTimeout: cfg.ffmpegProcessTimeout,
-  });
+  const host = renderHost();
+  const compile =
+    host.transformSource || host.transformCompiledHtml ? compileForRender : compileForRenderInWorker;
+  const compiled = await compile(
+    projectDir,
+    htmlPath,
+    join(workDir, "downloads"),
+    {
+      log,
+      failClosedFontFetch: failClosedFontFetch === true,
+      allowSystemFontCapture,
+      abortSignal,
+      entryFile,
+      variables: input.variables,
+      urlByAbsentLocalPath: input.urlByAbsentLocalPath,
+      pageMotionBlur: input.pageMotionBlur,
+      animatedGifCacheDir: animatedGifCacheDir(cfg.extractCacheDir),
+      ffmpegProcessTimeout: cfg.ffmpegProcessTimeout,
+      allowOutsideProjectAssets: job.config.allowOutsideProjectAssets,
+      includeOutsideScripts: job.config.includeOutsideScripts,
+    },
+  );
   assertNotAborted();
   const compileOnlyMs = Date.now() - compileStart;
-  // Fold three signals into a single capture-mode decision: caller's
-  // initial `cfg.forceScreenshot`, alpha-output (webm / mov / png-sequence —
-  // BeginFrame doesn't preserve alpha on Linux headless-shell), and the
-  // composition's `renderModeHints.recommendScreenshot`. The single
-  // write to `cfg.forceScreenshot` happens at the end of this block so
-  // the contract is enforceable by inspection.
-  // Alpha output forces screenshot because BeginFrame doesn't preserve alpha —
-  // but drawElement fast capture self-manages alpha (screenshot-launched
-  // browser + png drawElementImage, pixel-perfect; see createCaptureSession).
-  // Folding needsAlpha here would make the engine's forceScreenshot guard
-  // disable fast capture for every transparent render, so skip the fold when
-  // fast capture is on. Render-mode hints (e.g. raw requestAnimationFrame)
-  // still force screenshot below — those are correctness routings that
-  // drawElement must honor.
-  // The fast-capture video gate was REMOVED here once Chrome 151 fixed crbug
-  // 521861819. It keyed on compiled.videos.length > 0 as a proxy for the
-  // word-by-word caption opacity pattern (drawElementImage dropped the promoted
-  // opacity layers mid-fade, ~12 dB). On the 151 pinned floor, video + nested-fade
-  // comps render correctly on the drawElement path (verified PSNR=inf vs baseline);
-  // see docs/fast-capture-limitations.md Lim 2.
-  // Fast-capture 3D-transform gate, same shape as the video gate above.
+  // Fold caller's initial `cfg.forceScreenshot` and the composition's
+  // `renderModeHints.recommendScreenshot` into a single capture-mode decision.
+  // BeginFrame preserves 8-bit PNG alpha on modern headless-shell, so alpha
+  // outputs no longer force screenshot mode.
+  // Fast-capture 3D-transform gate.
   // drawElementImage paints CSS 3D rendering contexts incorrectly:
   // backface-visibility:hidden is ignored (mid-flip elements capture their
   // mirrored backface), siblings of the 3D context can drop out, and the
@@ -259,7 +294,7 @@ export async function runCompileStage(input: CompileStageInput): Promise<Compile
   let deCompileGate: string | undefined;
   if (
     cfg.useDrawElement &&
-    process.env.HF_FAST_CAPTURE_3D !== "true" &&
+    cfg.captureOverrides?.threeD !== true &&
     compiled.usesThreeDTransforms
   ) {
     cfg.useDrawElement = false;
@@ -281,7 +316,7 @@ export async function runCompileStage(input: CompileStageInput): Promise<Compile
   // for R&D.
   if (
     cfg.useDrawElement &&
-    process.env.HF_FAST_CAPTURE_ANCESTOR_BG !== "true" &&
+    cfg.captureOverrides?.ancestorBackground !== true &&
     compiled.hasAncestorBackgroundImage
   ) {
     cfg.useDrawElement = false;
@@ -299,7 +334,7 @@ export async function runCompileStage(input: CompileStageInput): Promise<Compile
   // drawElement opt-in keeps the old preference.
   if (
     cfg.useDrawElement &&
-    process.env.PRODUCER_EXPERIMENTAL_FAST_CAPTURE !== "true" &&
+    cfg.captureOverrides?.drawElementOptIn !== true &&
     compiled.hasShaderTransitions
   ) {
     cfg.useDrawElement = false;
@@ -309,6 +344,7 @@ export async function runCompileStage(input: CompileStageInput): Promise<Compile
         "so page-side compositing stays available.",
     );
   }
+  deCompileGate = applyChroma444Gate(cfg, job.config.chromaSubsampling, deCompileGate, log);
   // Whenever a compile-time gate cleared useDrawElement, restore page-side
   // compositing — but ONLY when resolveConfig auto-disabled it because
   // drawElement was going to run. An explicit enablePageSideCompositing:false
@@ -318,7 +354,7 @@ export async function runCompileStage(input: CompileStageInput): Promise<Compile
     cfg.enablePageSideCompositing = true;
     cfg.pageSideCompositingAutoDisabled = false;
   }
-  const callerForced = cfg.forceScreenshot || (needsAlpha && !cfg.useDrawElement);
+  const callerForced = cfg.forceScreenshot;
   const { forceScreenshot: hintForced } = applyRenderModeHints(callerForced, compiled, log);
   let forceScreenshot = hintForced;
   cfg.forceScreenshot = forceScreenshot;
@@ -344,6 +380,13 @@ export async function runCompileStage(input: CompileStageInput): Promise<Compile
     width: compiled.width,
     height: compiled.height,
   };
+  dropMediaOutsideProject({
+    projectDir,
+    workDir,
+    composition,
+    log,
+    allowOutsideProjectAssets: job.config.allowOutsideProjectAssets,
+  });
   await preflightCompositionAssetMediaTypes({
     projectDir,
     compiledDir: join(workDir, "compiled"),
@@ -368,6 +411,8 @@ export async function runCompileStage(input: CompileStageInput): Promise<Compile
   });
   const outputWidth = Math.round(width * deviceScaleFactor);
   const outputHeight = Math.round(height * deviceScaleFactor);
+  requireOutputDimensions(job.config.expectedOutputDimensions, outputWidth, outputHeight);
+  if (job.config.expectedOutputDimensions !== undefined) job.outputDimensionsChecked = true;
   if (deviceScaleFactor !== 1) {
     log.info("Scaling composition via deviceScaleFactor", {
       compositionWidth: width,

@@ -1,6 +1,6 @@
 {
   "name": "@hyperframes/producer",
-  "version": "0.9.26",
+  "version": "0.10.46",
   "description": "HTML-to-video rendering engine using Chrome's BeginFrame API",
   "repository": {
     "type": "git",
@@ -16,32 +16,52 @@
   "exports": {
     ".": {
       "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
-    "./server": "./dist/public-server.js",
+    "./server": {
+      "import": "./dist/public-server.js",
+      "types": "./dist/server.d.ts",
+      "default": "./dist/public-server.js"
+    },
     "./distributed": {
       "import": "./dist/distributed.js",
-      "types": "./dist/distributed.d.ts"
+      "types": "./dist/distributed.d.ts",
+      "default": "./dist/distributed.js"
+    },
+    "./s3": {
+      "import": "./dist/s3.js",
+      "types": "./dist/s3.d.ts",
+      "default": "./dist/s3.js"
+    }
+  },
+  "peerDependencies": {
+    "@aws-sdk/client-s3": "^3.729.0"
+  },
+  "peerDependenciesMeta": {
+    "@aws-sdk/client-s3": {
+      "optional": true
     }
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19.0"
   },
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
   "dependencies": {
-    "@hono/node-server": "^2.0.5",
-    "@hyperframes/core": "0.9.26",
-    "@hyperframes/engine": "0.9.26",
-    "@hyperframes/lint": "0.9.26",
-    "@hyperframes/parsers": "0.9.26",
-    "@hyperframes/studio-server": "0.9.26",
-    "hono": "^4.6.0",
+    "@hono/node-server": "^2.1.6",
+    "@hyperframes/core": "0.10.46",
+    "@hyperframes/engine": "0.10.46",
+    "@hyperframes/lint": "0.10.46",
+    "@hyperframes/parsers": "0.10.46",
+    "@hyperframes/share": "0.10.46",
+    "@hyperframes/studio-server": "0.10.46",
+    "hono": "^4.13.16",
     "linkedom": "^0.18.12",
     "postcss": "^8.4.0",
-    "puppeteer": "~25.11.0",
-    "puppeteer-core": "^25.11.0"
+    "puppeteer": "~25.13.0",
+    "puppeteer-core": "^25.13.0"
   }
 }

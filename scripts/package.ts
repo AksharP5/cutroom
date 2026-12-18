@@ -121,7 +121,7 @@ try {
   });
   if (nodeResult.exitCode !== 0)
     throw new Error(
-      "Node.js 22.18 or newer is required to package the render worker.",
+      "Node.js 22.19 or newer is required to package the render worker.",
     );
   const node = await realpath(nodeResult.stdout.toString().trim());
   const nodeVersion = Bun.spawnSync([node, "-p", "process.versions.node"], {
@@ -137,10 +137,10 @@ try {
     nodeVersion.exitCode !== 0 ||
     !major ||
     major < 22 ||
-    (major === 22 && (minor ?? 0) < 18)
+    (major === 22 && (minor ?? 0) < 19)
   )
     throw new Error(
-      "Node.js 22.18 or newer is required to package the render worker.",
+      "Node.js 22.19 or newer is required to package the render worker.",
     );
   await cp(node, join(runtime, "bin", "node"));
   const nodeLicense = join(dirname(node), "..", "LICENSE");

@@ -8,6 +8,10 @@ import {
 import { decodeAuthoredAttribute } from "@hyperframes/parsers";
 import { GSAP_CDN_VERSION } from "@hyperframes/core/gsap-cdn";
 import {
+  PREVIEW_ASSET_REVISION_PARAM,
+  withoutAssetRevision,
+} from "@hyperframes/core/preview-quality";
+import {
   decodedUrlPath,
   rewriteSrcsetUrls,
 } from "@hyperframes/parsers/asset-paths";
@@ -629,11 +633,13 @@ export function rewriteIsolatedPreviewUrls(
 ): string {
   const previewBase = `/api/projects/${encodeURIComponent(projectId)}/preview/`;
   const legacyIsolatedBase = `/api/projects/${encodeURIComponent(projectId)}/isolated-preview/`;
+  const revisionParam = `${PREVIEW_ASSET_REVISION_PARAM}=`;
   const hasTargetPrefix = (value: string): boolean =>
     value.includes(previewBase) ||
     value.includes(legacyIsolatedBase) ||
     value.includes(RUNTIME_URL) ||
-    value.includes(VENDOR_ROOT);
+    value.includes(VENDOR_ROOT) ||
+    value.includes(revisionParam);
 
   if (!hasTargetPrefix(html) && !html.includes(CDN_GSAP)) {
     return html;
@@ -663,7 +669,7 @@ export function rewriteIsolatedPreviewUrls(
 
   const rewriteUrl = (raw: string): string => {
     const leading = raw.length - raw.trimStart().length;
-    const trimmed = raw.slice(leading);
+    const trimmed = withoutAssetRevision(raw.slice(leading));
     if (trimmed.startsWith(previewBase)) {
       return `${raw.slice(0, leading)}${isolatedPreviewBase}${trimmed.slice(previewBase.length)}`;
     }
@@ -679,7 +685,9 @@ export function rewriteIsolatedPreviewUrls(
         return `${raw.slice(0, leading)}${isolatedRuntimeUrl}${rest}`;
       }
     }
-    return raw;
+    return trimmed === raw.slice(leading)
+      ? raw
+      : `${raw.slice(0, leading)}${trimmed}`;
   };
 
   const rewriteSrcset = (value: string): string =>

@@ -14,12 +14,13 @@
  * Prepared clips use integer PCM. Group sums use float to retain headroom.
  */
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { readFileSync, rmSync, writeFileSync } from "fs";
 import { renameWithRetry } from "@hyperframes/core/rename-retry";
 import { dirname, join } from "path";
 import type { AudioVolumeKeyframe } from "./audioMixer.types.js";
 import { normaliseEnvelope } from "@hyperframes/core/media-volume-envelope";
 import { riffChunks, wavFormatTag } from "./wavChunks.js";
+import { createStagingDir } from "@hyperframes/core/atomic-file";
 
 const PCM_FORMAT = 1; // WAVE_FORMAT_PCM
 const FLOAT_FORMAT = 3; // WAVE_FORMAT_IEEE_FLOAT
@@ -169,7 +170,7 @@ export function applyVolumeEnvelopeToWav(
 
     // A private sibling directory owns the staging file; the same-filesystem
     // rename keeps a failed write from truncating the original WAV.
-    stagingDir = mkdtempSync(join(dirname(wavPath), ".hf-volume-"));
+    stagingDir = createStagingDir(dirname(wavPath), ".hf-volume-");
     const tempPath = join(stagingDir, "audio.wav");
     writeFileSync(tempPath, buffer, { flag: "wx" });
     renameWithRetry(tempPath, wavPath);

@@ -251,7 +251,7 @@ export async function prepareRampPreview(
       )
         return;
       const path = requestSubPath(url.href, "isolated/:key/preview");
-      if (path.includes("\0") || !mediaKind(path)) return;
+      if (!path || path.includes("\0") || !mediaKind(path)) return;
       const canonical = await projectPath(project, path).catch(
         (error: unknown) => {
           if (error instanceof HttpError && error.status < 500) return null;

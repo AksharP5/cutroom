@@ -277,7 +277,7 @@ async function runNodeScript<T>(script: string, payload: unknown) {
     await writeFile(scriptPath, script);
     const child = spawn(node, ["--experimental-strip-types", scriptPath], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: process.env,
+      env: { ...process.env, HF_DEBUG_RENDER: "1" },
     });
     let stdout = "";
     let stderr = "";

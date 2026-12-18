@@ -95,7 +95,8 @@ export async function soundPreview(
       url.pathname.startsWith(`${assets}comp/`)
     )
       continue;
-    paths.set(src, requestSubPath(url.href, "isolated/:key/preview"));
+    const path = requestSubPath(url.href, "isolated/:key/preview");
+    if (path !== null) paths.set(src, path);
   }
   const copies = new Map(
     await Promise.all(

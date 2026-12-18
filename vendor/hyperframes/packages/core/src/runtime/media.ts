@@ -1,7 +1,10 @@
 // Modified by Cutroom to apply the monitor volume and silence hidden media without
 // either write being mistaken for an authored volume edit, and to leave held sound unloaded and
 // unseeked on a capture page. A joined audio source starts at its first kept sample.
+import { setRuntimeVolume, volumeChangedOutsideRuntime } from "./runtimeVolume";
+import { sourceLengthOf } from "./sourceLength";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
+import { runtimeLoad } from "./runtimeLoad";
 import { swallow } from "./diagnostics";
 import { isClipVisibleAt, isInClipWindow } from "./clipWindow";
 import { isWebKit, mediaElementTime, startsSoundOnlyInsideATap } from "./mediaClock";
@@ -9,7 +12,12 @@ import { sameInstant } from "../clipFacts";
 import { interpolateVolumeGain } from "./mediaVolumeEnvelope.js";
 import { elementVolumeLaneGain } from "./audioAutomationVolume.js";
 import { fadeGain, NO_FADES, readElementFades } from "../audioFade.js";
-import { readElementPlaybackRate, readElementRateSpec, readMediaStart } from "./playbackRate.js";
+import {
+  parseStrictFiniteTimingNumber,
+  readElementPlaybackRate,
+  readElementRateSpec,
+  readMediaStart,
+} from "./playbackRate.js";
 import { rateAt, sourceTimeAt, timeAtSourceTime } from "../speedRamp.js";
 import type { RuntimeMediaClip } from "./types.js";
 import { clampAudioGain, clipGain, gainTimesLane } from "../audioGain.js";
@@ -18,7 +26,7 @@ import { findInjectedRenderFrame } from "./renderFrameSibling.js";
 import { ownsPausedVideoTime } from "./pausedVideoFrames";
 import { isHeldSound, isRenderFrameVideo } from "./preloadMedia.js";
 import { registerSeekCompletion } from "./adapters/seek-dispatch.js";
-import { cutToHostSlots, type HostSlot } from "../mediaTiming.js";
+import { cutToHostSlots, type HostSlot, wrapLoopedSourceTime } from "../mediaTiming.js";
 import {
   forgetSteering,
   markMediaRestarted,
@@ -27,6 +35,7 @@ import {
   MEDIA_SYNC_TOLERANCE_SECONDS,
   steerMedia,
 } from "./mediaSteer.js";
+import { setRuntimePreload } from "./runtimeAttributes";
 export { MEDIA_HARD_SYNC_SECONDS, MEDIA_SYNC_TOLERANCE_SECONDS } from "./mediaSteer.js";
 export type { RuntimeMediaClip } from "./types.js";
 export {
@@ -53,6 +62,10 @@ function frozenAudioFor(el: HTMLMediaElement, ct: number, now: number): number {
   }
   return now - m.at;
 }
+// Where a video held on its tail was last sent, and where the browser put it: a browser lands a seek to the end
+// short of it, so asking again for the same time each tick would seek every frame.
+const heldTailSeekedTo = new WeakMap<HTMLMediaElement, { target: number; landed: number }>();
+const HELD_TAIL_MOVED_SECONDS = 0.05;
 const releaseHeldVideo = new WeakMap<HTMLMediaElement, () => void>();
 
 // A seeking video still paints its previous frame, and one still fetching its first data paints none (its seek
@@ -86,20 +99,22 @@ function holdSeekBarrierUntilVideoLands(el: HTMLMediaElement): void {
  * Resolve a media element's timeline window without conflating a video's
  * authored display slot with the amount of source left to decode.
  *
- * An explicit video slot may outlive its source and holds the final frame.
- * Audio remains source-bounded because it has no visual hold state.
+ * An explicit video slot may outlive its source and hold the final frame; a loop fills its slot.
+ * Other audio remains source-bounded because it has no visual hold state.
  */
 export function resolveRuntimeMediaClipDuration(params: {
   isVideo: boolean;
+  loops: boolean;
   sourceDuration: number | null;
   hostRemaining: number | null;
   explicitDuration: number | null;
 }): number | null {
-  const mediaDuration = params.isVideo
+  const fillsSlot = params.isVideo || params.loops;
+  const mediaDuration = fillsSlot
     ? (params.explicitDuration ?? params.sourceDuration)
     : params.sourceDuration;
   const candidates = (
-    params.isVideo
+    fillsSlot
       ? [mediaDuration, params.hostRemaining]
       : [mediaDuration, params.hostRemaining, params.explicitDuration]
   ).filter((value): value is number => value != null && Number.isFinite(value) && value >= 0);
@@ -149,7 +164,8 @@ export function refreshRuntimeMediaCache(params?: {
     const playbackRate = readElementPlaybackRate(el);
     const rate = readElementRateSpec(el);
     const loop = el.loop;
-    const sourceDuration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null;
+    const length = sourceLengthOf(el);
+    const sourceDuration = Number.isFinite(length) && length > 0 ? length : null;
     let duration =
       params?.resolveDurationSeconds?.(el) ?? Number.parseFloat(el.dataset.duration ?? "");
     if ((!Number.isFinite(duration) || duration < 0) && sourceDuration != null) {
@@ -196,6 +212,8 @@ const lastOffset = new WeakMap<HTMLMediaElement, number>();
 // also covers play/pause and rate changes, a decrease here identifies an actual
 // backward transport seek within an audio clip.
 const lastRelativeTime = new WeakMap<HTMLMediaElement, number>();
+let lastPlayheadSeconds = 0;
+const lastClipWindow = new WeakMap<HTMLMediaElement, { start: number; end: number }>();
 
 const strictDriftSamples = new WeakMap<HTMLMediaElement, number>();
 
@@ -299,6 +317,16 @@ const lastRuntimeAppliedVolume = new WeakMap<HTMLMediaElement, number>();
 const lastRuntimeScriptVolume = new WeakMap<HTMLMediaElement, number>();
 const lastRuntimeFadedVolume = new WeakMap<HTMLMediaElement, number>();
 
+const warnedScriptVolume = new WeakSet<HTMLMediaElement>();
+function warnScriptVolume(el: HTMLMediaElement): void {
+  if (warnedScriptVolume.has(el)) return;
+  warnedScriptVolume.add(el);
+  const name = el.id ? `#${el.id}` : `<${el.tagName.toLowerCase()}>`;
+  console.warn(
+    `[hyperframes] a script changed the volume of ${name}; preview plays it through Web Audio and ignores that`,
+  );
+}
+
 function clampVolume(volume: number): number {
   if (!Number.isFinite(volume)) return 1;
   return Math.max(0, Math.min(1, volume));
@@ -321,7 +349,7 @@ export function silenceRuntimeMedia(el: HTMLMediaElement): void {
   ) {
     lastRuntimeScriptVolume.set(el, clampVolume(el.volume));
   }
-  if (el.volume !== 0) el.volume = 0;
+  if (el.volume !== 0) setRuntimeVolume(el, 0);
   lastRuntimeAppliedVolume.set(el, 0);
 }
 
@@ -348,7 +376,7 @@ export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number)
     faded = author;
   }
   const applied = clampVolume(faded * userVol);
-  if (Math.abs(el.volume - applied) > 1e-6) el.volume = applied;
+  if (Math.abs(el.volume - applied) > 1e-6) setRuntimeVolume(el, applied);
   lastRuntimeAppliedVolume.set(el, applied);
 }
 
@@ -363,6 +391,7 @@ export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number)
  * element at a different file without ever leaving its active window.
  */
 export function evictMediaSyncState(el: HTMLMediaElement, skipVolumeRestore = false): void {
+  heldTailSeekedTo.delete(el);
   lastMoved.delete(el);
   lastOffset.delete(el);
   lastRelativeTime.delete(el);
@@ -379,7 +408,7 @@ export function evictMediaSyncState(el: HTMLMediaElement, skipVolumeRestore = fa
         const base = Number.isFinite(parsed)
           ? clampAudioGain(parsed)
           : (lastRuntimeScriptVolume.get(el) ?? 1);
-        el.volume = clampVolume(base);
+        setRuntimeVolume(el, clampVolume(base));
       }
       lastRuntimeAppliedVolume.delete(el);
       lastRuntimeScriptVolume.delete(el);
@@ -402,6 +431,32 @@ export function sourceTimeAtPlayhead(el: HTMLMediaElement): number | undefined {
   return lastRelativeTime.get(el);
 }
 
+/** The playhead time of the latest media sync tick, in seconds. */
+export function playheadSeconds(): number {
+  return lastPlayheadSeconds;
+}
+
+type MediaStartWindow = Window & {
+  __hfResolveMediaStartSeconds?: (element: Element) => number;
+};
+
+/** Where `el` starts on the composition timeline, in seconds. */
+export function clipStartSeconds(el: HTMLMediaElement): number {
+  const synced = lastClipWindow.get(el);
+  if (synced !== undefined) return synced.start;
+  const resolved =
+    typeof window !== "undefined"
+      ? (window as MediaStartWindow).__hfResolveMediaStartSeconds?.(el)
+      : undefined;
+  if (resolved !== undefined && Number.isFinite(resolved)) return resolved;
+  return parseStrictFiniteTimingNumber(el.getAttribute("data-start")) ?? 0;
+}
+
+/** Where `el` ends on the composition timeline from the latest sync tick, or undefined when unknown. */
+export function clipEndSeconds(el: HTMLMediaElement): number | undefined {
+  return lastClipWindow.get(el)?.end;
+}
+
 /** Test-only seam: whether any per-source sync state is still tracked for `el`. */
 export function hasMediaSyncStateForTest(el: HTMLMediaElement): boolean {
   return (
@@ -420,9 +475,7 @@ export function mediaSourceTimeAt(clip: RuntimeMediaClip, timeSeconds: number): 
   const elapsed = Math.max(0, Math.min(timeSeconds, clip.end) - (clip.origin ?? clip.start));
   const target = clip.mediaStart + sourceTimeAt(clip.rate ?? clip.playbackRate, elapsed);
   if (clip.sourceDuration == null) return target;
-  const loopLength = clip.sourceDuration - clip.mediaStart;
-  if (clip.loop && loopLength > 0 && target >= clip.sourceDuration)
-    return clip.mediaStart + ((target - clip.mediaStart) % loopLength);
+  if (clip.loop) return wrapLoopedSourceTime(target, clip.mediaStart, clip.sourceDuration);
   // A non-loop video past its source holds the last frame.
   if (!clip.loop && clip.el.tagName === "VIDEO") return Math.min(target, clip.sourceDuration);
   return target;
@@ -609,10 +662,12 @@ export function syncRuntimeMedia(params: {
   getCompositionDuration: () => number;
 }): void {
   const forceMuteAll = !!(params.outputMuted || params.userMuted);
+  lastPlayheadSeconds = params.timeSeconds;
   const startWeight = playheadWasRunning ? 1 : 0.5;
   playheadWasRunning = params.playing && params.clockAdvancing !== false;
   for (const clip of params.clips) {
     const { el } = clip;
+    lastClipWindow.set(el, { start: clip.start, end: clip.end });
     // Seeking a held sound would load its source, and the export mixes it from the file anyway.
     if (!el.isConnected || isHeldSound(el)) continue;
     dropSilentAudioTrack(el);
@@ -701,6 +756,7 @@ export function syncRuntimeMedia(params: {
         const elapsedInClip = params.timeSeconds - origin;
         authorVolume = clampAudioGain(interpolateVolumeGain(clip.volumeKeyframes, elapsedInClip));
       } else if (routed) {
+        if (volumeChangedOutsideRuntime(el)) warnScriptVolume(el);
         authorVolume = 1;
       } else if (previousRuntimeVolume === undefined) {
         // First tick this clip is active. The transport has already seeked GSAP
@@ -761,7 +817,7 @@ export function syncRuntimeMedia(params: {
       const mediaElementRouted =
         params.isWebAudioMediaElement?.(el) ?? (routed && !params.isWebAudioOwned?.(el));
       if (!routed) {
-        if (Math.abs(el.volume - effectiveVolume) > 1e-6) el.volume = effectiveVolume;
+        if (Math.abs(el.volume - effectiveVolume) > 1e-6) setRuntimeVolume(el, effectiveVolume);
         lastRuntimeAppliedVolume.set(el, effectiveVolume);
         lastRuntimeFadedVolume.set(el, authorVolume);
       } else if (silencedByHidden && !mediaElementRouted) {
@@ -779,7 +835,7 @@ export function syncRuntimeMedia(params: {
       // past the buffered range. Setting this on every tick is cheap
       // (no-op when already "auto") and catches elements whose preload
       // was overridden after init.ts set it.
-      if (el.preload !== "auto" && !isRenderFrameVideo(el)) el.preload = "auto";
+      if (el.preload !== "auto" && !isRenderFrameVideo(el)) setRuntimePreload(el, "auto");
       if (!params.playing && ownsPausedVideoTime(el)) {
         if (!el.paused) el.pause();
         continue;
@@ -809,8 +865,20 @@ export function syncRuntimeMedia(params: {
       const STRICT_REQUIRED_SAMPLES = 2;
 
       const currentElTime = el.currentTime || 0;
-      const drift = Math.abs(currentElTime - relTime);
-      const offset = relTime - currentElTime;
+      const nativeLoopLap =
+        clip.loop &&
+        clip.mediaStart === 0 &&
+        clip.sourceDuration != null &&
+        params.playing &&
+        !el.paused
+          ? clip.sourceDuration
+          : 0;
+      const offsetWithLaps = relTime - currentElTime;
+      const offset =
+        nativeLoopLap > 0
+          ? offsetWithLaps - Math.round(offsetWithLaps / nativeLoopLap) * nativeLoopLap
+          : offsetWithLaps;
+      const drift = Math.abs(offset);
       const prevOffset = lastOffset.get(el);
       lastOffset.set(el, offset);
       const firstTickOfClip = prevOffset === undefined;
@@ -904,7 +972,14 @@ export function syncRuntimeMedia(params: {
         // ignore unsupported playbackRate
         swallow("runtime.media.site1", err);
       }
-      if (hardSync || strictSync || forceSync || (steerSeeks && !dipped)) {
+      const heldTail = heldTailSeekedTo.get(el);
+      // Only while playing: a paused pass (a seek, a render's prepare) always lands the frame it asks for.
+      const tailSettled =
+        isHeldVideoTail &&
+        params.playing &&
+        heldTail?.target === relTime &&
+        Math.abs(el.currentTime - heldTail.landed) < HELD_TAIL_MOVED_SECONDS;
+      if (!tailSettled && (hardSync || strictSync || forceSync || (steerSeeks && !dipped))) {
         // Skip the per-tick seek (and the `el.load()` drift-recovery retry
         // below) for `<video>` elements that have a sibling
         // `<img id="__render_frame_<id>__">`. The sibling is created only
@@ -923,9 +998,12 @@ export function syncRuntimeMedia(params: {
           } catch (err) {
             swallow("runtime.media.site2", err);
           }
+          if (isHeldVideoTail)
+            heldTailSeekedTo.set(el, { target: relTime, landed: el.currentTime });
+          else heldTailSeekedTo.delete(el);
           if (Math.abs(el.currentTime - relTime) > 0.5 && !seekLoadRetried.has(el)) {
             seekLoadRetried.add(el);
-            el.load();
+            runtimeLoad(el);
             try {
               el.currentTime = mediaElementTime(relTime);
             } catch (err) {

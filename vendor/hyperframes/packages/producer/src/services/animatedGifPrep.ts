@@ -1,9 +1,10 @@
 // Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 // fallow-ignore-file complexity
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -11,10 +12,23 @@ import {
   utimesSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { parseHTML } from "linkedom";
-import { parseAnimatedGifMetadata, type AnimatedGifMetadata } from "@hyperframes/core";
-import { DEFAULT_VP9_CPU_USED, runFfmpeg, renameWithRetry } from "@hyperframes/engine";
+import { parseHTML } from "@hyperframes/parsers/linkedom";
+import {
+  GIF_VIDEO_ATTR,
+  markAuthoredGifs,
+  parseAnimatedGifMetadata,
+  type AnimatedGifMetadata,
+} from "@hyperframes/core";
+import {
+  DEFAULT_VP9_CPU_USED,
+  isPrivateUnderAssetRoots,
+  runFfmpeg,
+  renameWithRetry,
+  urlInputArgs,
+} from "@hyperframes/engine";
+import { namesAnotherNetworkRoot } from "@hyperframes/parsers/asset-resolution";
 import { isHttpUrl } from "../utils/urlDownloader.js";
+import { escapesAssetRoot, outsideAssetRefusal } from "../utils/paths.js";
 import { encoderFailureError } from "./render/encoderInterruption.js";
 
 const PREPARED_GIF_SUBDIR = "_animated_gif";
@@ -39,7 +53,9 @@ export interface PrepareAnimatedGifInputsOptions {
   cacheDir?: string;
   sourceAssets?: Map<string, string>;
   timeoutMs?: number;
+  signal?: AbortSignal;
   transcode?: (input: AnimatedGifTranscodeRequest) => Promise<void>;
+  allowOutsideFiles?: boolean;
 }
 
 export interface AnimatedGifTranscodeRequest {
@@ -47,6 +63,7 @@ export interface AnimatedGifTranscodeRequest {
   outputPath: string;
   args: string[];
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface PrepareAnimatedGifInputsResult {
@@ -87,7 +104,10 @@ function readLoopOverride(el: Element): boolean | null {
 
 export function resolveLocalImageSourcePath(
   src: string,
-  options: Pick<PrepareAnimatedGifInputsOptions, "projectDir" | "downloadDir" | "sourceAssets">,
+  options: Pick<
+    PrepareAnimatedGifInputsOptions,
+    "projectDir" | "downloadDir" | "sourceAssets" | "allowOutsideFiles"
+  >,
 ): string | null {
   const trimmed = src.trim();
   if (!trimmed || trimmed.startsWith("data:")) return null;
@@ -107,12 +127,23 @@ export function resolveLocalImageSourcePath(
     resolve(options.downloadDir, normalizedBase),
   ];
 
-  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+  const assetRoot = options.allowOutsideFiles ? undefined : options.projectDir;
+  const allowed = (candidate: string) =>
+    !namesAnotherNetworkRoot(options.projectDir, candidate) &&
+    !isPrivateUnderAssetRoots(
+      candidate,
+      [options.projectDir, options.downloadDir],
+      options.allowOutsideFiles,
+    ) &&
+    ((!escapesAssetRoot(candidate, assetRoot) &&
+      outsideAssetRefusal(options.projectDir, candidate) !== "blocklisted") ||
+      !escapesAssetRoot(candidate, options.downloadDir));
+  return candidates.find((candidate) => allowed(candidate) && existsSync(candidate)) ?? null;
 }
 
 function isUsableFile(path: string): boolean {
   try {
-    const stat = statSync(path);
+    const stat = lstatSync(path);
     return stat.isFile() && stat.size > 0;
   } catch {
     return false;
@@ -149,6 +180,8 @@ function resolveLoop(metadata: AnimatedGifMetadata, override: boolean | null): b
  */
 const MAX_LOOP_ITERATIONS = 1_000;
 const MAX_PAD_SECONDS = 3_600;
+const FFMPEG_SELF_CPU_SECONDS_CAP = 3_600;
+const FFMPEG_SELF_OUTPUT_BYTES_CAP = 1024 * 1024 * 1024;
 
 function resolveCompositionDurationSeconds(document: Document): number | null {
   let max: number | null = null;
@@ -210,13 +243,20 @@ export function buildAnimatedGifTranscodeArgs(input: {
   loopIterations: number;
   padSeconds?: number;
 }): string[] {
-  const args = ["-hide_banner", "-loglevel", "error"];
+  const args = [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-timelimit",
+    String(FFMPEG_SELF_CPU_SECONDS_CAP),
+  ];
   if (input.loopIterations > 1) {
     args.push("-stream_loop", String(input.loopIterations - 1));
   }
   args.push(
     "-ignore_loop",
     "1",
+    ...urlInputArgs(input.inputPath),
     "-i",
     input.inputPath,
     "-an",
@@ -239,6 +279,8 @@ export function buildAnimatedGifTranscodeArgs(input: {
       : []),
     // Explicit muxer: the transcode writes to a `.tmp-<pid>-<ts>` path whose
     // extension ffmpeg cannot infer the container from.
+    "-fs",
+    String(FFMPEG_SELF_OUTPUT_BYTES_CAP),
     "-f",
     "webm",
     "-y",
@@ -247,10 +289,17 @@ export function buildAnimatedGifTranscodeArgs(input: {
   return args;
 }
 
+function abortError(): Error {
+  const error = new Error("Aborted");
+  error.name = "AbortError";
+  return error;
+}
+
 async function runAnimatedGifTranscode(request: AnimatedGifTranscodeRequest): Promise<void> {
   const timeout = request.timeoutMs ?? 300_000;
-  const result = await runFfmpeg(request.args, { timeout });
+  const result = await runFfmpeg(request.args, { timeout, signal: request.signal });
   if (result.success) return;
+  if (request.signal?.aborted) throw abortError();
   if (result.failureReason === "external_interruption") {
     throw encoderFailureError("Animated GIF transcode failed", {
       error: `exit ${result.exitCode}: ${result.stderr.slice(-500)}`,
@@ -273,6 +322,7 @@ async function ensurePreparedWebm(input: {
   loopIterations: number;
   padSeconds: number;
   timeoutMs?: number;
+  signal?: AbortSignal;
   transcode?: (request: AnimatedGifTranscodeRequest) => Promise<void>;
 }): Promise<void> {
   if (!existsSync(dirname(input.cachePath))) {
@@ -283,7 +333,7 @@ async function ensurePreparedWebm(input: {
   }
 
   if (!isUsableFile(input.cachePath)) {
-    const tmpPath = `${input.cachePath}.tmp-${process.pid}-${Date.now()}`;
+    const tmpPath = `${input.cachePath}.tmp-${process.pid}-${randomUUID()}`;
     const args = buildAnimatedGifTranscodeArgs({
       inputPath: input.sourcePath,
       outputPath: tmpPath,
@@ -297,9 +347,13 @@ async function ensurePreparedWebm(input: {
         outputPath: tmpPath,
         args,
         timeoutMs: input.timeoutMs,
+        signal: input.signal,
       });
       if (!isUsableFile(tmpPath)) {
         throw new Error("Animated GIF transcode produced an empty output");
+      }
+      if (statSync(tmpPath).size >= FFMPEG_SELF_OUTPUT_BYTES_CAP) {
+        throw new Error("Animated GIF transcode reached its output size limit");
       }
       if (!isUsableFile(input.cachePath)) {
         renameWithRetry(tmpPath, input.cachePath);
@@ -320,6 +374,8 @@ async function ensurePreparedWebm(input: {
     // Another render may already have replaced this cache entry.
   }
   if (resolve(input.outputPath) !== resolve(input.cachePath) && !isUsableFile(input.outputPath)) {
+    if (!isUsableFile(input.cachePath))
+      throw new Error("Prepared animated GIF is not a plain file");
     copyFileSync(input.cachePath, input.outputPath);
   }
 }
@@ -369,6 +425,7 @@ function replaceImageWithVideo(input: {
   video.setAttribute("preload", "auto");
   video.setAttribute("data-has-audio", "false");
   video.setAttribute("data-hf-prepared-gif", "true");
+  video.setAttribute(GIF_VIDEO_ATTR, input.outputSrc);
   if (input.loop) {
     video.setAttribute("loop", "");
   } else {
@@ -387,6 +444,7 @@ export async function prepareAnimatedGifInputs(
   const outputSrcPrefix = normalizeRelPath(options.outputSrcPrefix ?? PREPARED_GIF_SUBDIR);
   const cacheDir = options.cacheDir ?? outputDir;
   const { document } = parseHTML(html);
+  const marked = markAuthoredGifs(document);
   const preparedAssets = new Map<string, string>();
   const preparedGifs: PreparedAnimatedGif[] = [];
   const images = Array.from(document.querySelectorAll("img[src]"));
@@ -424,6 +482,7 @@ export async function prepareAnimatedGifInputs(
       loopIterations,
       padSeconds,
       timeoutMs: options.timeoutMs,
+      signal: options.signal,
       transcode: options.transcode,
     });
 
@@ -443,7 +502,7 @@ export async function prepareAnimatedGifInputs(
   }
 
   return {
-    html: preparedGifs.length > 0 ? document.toString() : html,
+    html: marked ? document.toString() : html,
     preparedAssets,
     preparedGifs,
   };

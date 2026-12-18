@@ -1,16 +1,22 @@
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import core from "../vendor/hyperframes/packages/core/package.json";
 import engine from "../vendor/hyperframes/packages/engine/package.json";
 import lint from "../vendor/hyperframes/packages/lint/package.json";
 import parsers from "../vendor/hyperframes/packages/parsers/package.json";
 import producer from "../vendor/hyperframes/packages/producer/package.json";
+import share from "../vendor/hyperframes/packages/share/package.json";
 import studioServer from "../vendor/hyperframes/packages/studio-server/package.json";
 
-// Producer packages the modular runtime from core's dist. The declaration
-// bundlers build against workspace sources and can run in the same phase.
-const phases = [[parsers, lint, studioServer], [core], [engine, producer]];
+// Producer packages the modular runtime from core's dist. Share typechecks
+// against parsers, and core builds after share, lint, and studio-server.
+const phases = [
+  [parsers],
+  [share, lint, studioServer],
+  [core],
+  [engine, producer],
+];
 const packages = phases.flat();
 const root = resolve(import.meta.dir, "..");
 const source = join(root, "vendor", "hyperframes");
@@ -18,7 +24,22 @@ const output = join(root, "vendor", "@hyperframes");
 const scratch = join(root, ".cutroom-dev");
 const markerPath = join(output, ".build-id");
 const marker = Bun.file(markerPath);
-const generated = new Set(["dist", "docs", "schemas", "LICENSE", "README.md"]);
+const generated = new Set([
+  "dist",
+  "docs",
+  "schemas",
+  "scripts",
+  "src",
+  "LICENSE",
+  "README.md",
+]);
+
+function builtEntries(name: string) {
+  const pkgDir = join(output, basename(name));
+  return name === "@hyperframes/share"
+    ? [join(pkgDir, "src", "index.mjs"), join(pkgDir, "dist", "index.d.mts")]
+    : [join(pkgDir, "dist", "index.js")];
+}
 
 const env = { ...process.env };
 delete env.SANDBOX_RUNTIME_VARIANT;
@@ -70,9 +91,9 @@ async function build() {
     (await marker.text()) === id &&
     (
       await Promise.all(
-        packages.map(({ name }) =>
-          Bun.file(join(output, basename(name), "dist", "index.js")).exists(),
-        ),
+        packages
+          .flatMap(({ name }) => builtEntries(name))
+          .map((path) => Bun.file(path).exists()),
       )
     ).every(Boolean)
   ) {
@@ -165,6 +186,7 @@ async function build() {
       );
       const expected = Bun.file(join(packageStage, "package.json"));
       if (updateManifests) {
+        await mkdir(dirname(target), { recursive: true });
         await Bun.write(target, expected);
       } else if ((await expected.text()) !== (await Bun.file(target).text())) {
         throw new Error(

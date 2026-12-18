@@ -17,7 +17,7 @@ import {
   type HfAudioFxNode,
 } from "../audioFx.js";
 import { truePeakLatencySamples } from "./audioFxTruePeak.js";
-import { DENOISE_LATENCY_SAMPLES } from "./audioFxWorklets.js";
+import { DENOISE_LATENCY_SAMPLES } from "./audioFxWorkletDsp.js";
 
 /**
  * Ceiling on the extension, in seconds.

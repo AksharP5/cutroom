@@ -6,6 +6,7 @@ import {
 import { parseRateLane, sourceTimeAt } from "@hyperframes/core/speed-ramp";
 import { z } from "zod";
 import { isCompositionVariable } from "@hyperframes/core/variables";
+import { withoutAssetRevision } from "@hyperframes/core/preview-quality";
 import {
   CSS_URL_RE,
   rewriteSrcsetUrls,
@@ -506,10 +507,13 @@ export function scriptWritesText(
   );
 }
 
-const sourceOf = (element: SourceElement) =>
-  element.attrs.src ??
-  element.children.find((child) => child.tag === "source")?.attrs.src ??
-  null;
+const sourceOf = (element: SourceElement, stripAssetRevision = false) => {
+  const src =
+    element.attrs.src ??
+    element.children.find((child) => child.tag === "source")?.attrs.src ??
+    null;
+  return src !== null && stripAssetRevision ? withoutAssetRevision(src) : src;
+};
 
 /**
  * How HyperFrames loads a composition file. The project's entry document renders its live tree, as
@@ -712,6 +716,7 @@ function resolveElementTimings(
   all: SourceElement[],
   fps: Fps,
   mediaLengths: ReadonlyMap<string, number>,
+  stripAssetRevision = false,
 ) {
   const byId = new Map<string, SourceElement>();
   for (const element of all)
@@ -719,7 +724,7 @@ function resolveElementTimings(
       byId.set(element.attrs.id, element);
   const lengthOf = (element: SourceElement) => {
     if (element.tag !== "video" && element.tag !== "audio") return null;
-    const src = sourceOf(element);
+    const src = sourceOf(element, stripAssetRevision);
     return src ? (mediaLengths.get(src) ?? null) : null;
   };
 
@@ -827,11 +832,14 @@ function projectComposition(
   {
     mediaLengths = new Map(),
     rootId,
+    stripAssetRevision = false,
   }: {
     /** A bundled scene instance whose tracks are mixed independently of its parent. */
     rootId?: string;
     /** Measured source lengths in seconds, by `src`. */
     mediaLengths?: ReadonlyMap<string, number>;
+    /** Ignore studio preview `?hf-rev=` stamps when resolving source roles and lengths. */
+    stripAssetRevision?: boolean;
   } = {},
 ) {
   const root = compositionRoot(all, scope, rootId);
@@ -840,6 +848,7 @@ function projectComposition(
     all,
     fps,
     mediaLengths,
+    stripAssetRevision,
   );
   type Timing = ClipTiming & { begin: ExactTime; finish: ExactTime | null };
   const timing = (element: SourceElement) => timings.get(element)!;
@@ -1209,6 +1218,8 @@ type ProjectionOptions = {
   silentMedia?: ReadonlySet<string>;
   /** Every `src` found on disk; a take outside it is offline. */
   mediaFiles?: ReadonlySet<string>;
+  /** Ignore studio preview `?hf-rev=` stamps when projecting compiled preview HTML. */
+  stripAssetRevision?: boolean;
 };
 
 const legacyRamp = z.object({
@@ -1255,6 +1266,7 @@ export function projectTimeline(
       [...options.mediaLengths].sort(([a], [b]) => (a < b ? -1 : 1)),
     sorted(options.silentMedia),
     sorted(options.mediaFiles),
+    Boolean(options.stripAssetRevision),
   ]);
   const kept = projections.get(markup);
   if (kept?.inputs === inputs) return kept.parsed;
@@ -1272,6 +1284,7 @@ function projectMarkup(
     fonts = new Set(declaredFontsOf(markup)),
     silentMedia = new Set(),
     mediaFiles,
+    stripAssetRevision = false,
   }: ProjectionOptions = {},
 ): ParsedComposition {
   const lengths = new Map(mediaLengths);
@@ -1286,7 +1299,11 @@ function projectMarkup(
     clipIds,
     timing,
     lengthOf,
-  } = projectComposition(markup, { mediaLengths: lengths, rootId });
+  } = projectComposition(markup, {
+    mediaLengths: lengths,
+    rootId,
+    stripAssetRevision,
+  });
   const rows = projected.map(withDuration);
 
   const textElements: SourceElement[] = [];
@@ -1445,7 +1462,7 @@ function projectMarkup(
         ? (element.attrs["data-composition-src"] ?? null)
         : kind === "element"
           ? null
-          : sourceOf(element);
+          : sourceOf(element, stripAssetRevision);
     const list = readVersions(
       kind,
       src,
@@ -3000,7 +3017,11 @@ export function mixCompositionInstances(
   );
   for (const rootId of ids)
     html = applyTrackMix(
-      parseComposition(html, settings, { rootId, mediaLengths }),
+      parseComposition(html, settings, {
+        rootId,
+        mediaLengths,
+        stripAssetRevision: true,
+      }),
     );
   return html;
 }

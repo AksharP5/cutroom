@@ -185,9 +185,11 @@ export function volumeSegmentSampleCount(duration: number): number {
   return Math.min(4096, Math.max(2, Math.ceil(duration * 30)));
 }
 
-/** Whether the segment leaving `point` bends: by `curve`, or through a `viaX`/`viaY` point. */
-export function isBentSegment(point: Pick<HfAutomationPoint, "curve" | "viaX" | "viaY">): boolean {
-  return Boolean(point.curve) || (point.viaX !== undefined && point.viaY !== undefined);
+/** Whether the segment leaving `point` bends: by `ease`, `curve`, or through a `viaX`/`viaY` point. */
+export function isBentSegment(
+  point: Pick<HfAutomationPoint, "ease" | "curve" | "viaX" | "viaY">,
+): boolean {
+  return Boolean(point.ease || point.curve) || (point.viaX !== undefined && point.viaY !== undefined);
 }
 
 // With gain played upstream, leave only the lane's share of the capped product here.
@@ -712,7 +714,7 @@ export function isConstantLane(lane: HfAutomationLane): boolean {
 
 /**
  * Sample a lane onto evenly spaced times, for consumers that want a plain
- * curve rather than a breakpoint list: `setValueCurveAtTime`, the render-side
+ * curve rather than a breakpoint list: the AudioParam scheduler, the render-side
  * volume envelope, and the lane's own drawing code.
  */
 export function sampleAutomationCurve(

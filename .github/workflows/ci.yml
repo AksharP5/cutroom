@@ -60,6 +60,8 @@ jobs:
             vendor/@hyperframes/*/README.md
             vendor/@hyperframes/core/docs
             vendor/@hyperframes/core/schemas
+            vendor/@hyperframes/share/src
+            vendor/@hyperframes/share/scripts
       - run: bun install --frozen-lockfile
       # Static FFmpeg from GitHub instead of apt: Ubuntu mirrors can stall apt-get until the job times out.
       - name: Install FFmpeg

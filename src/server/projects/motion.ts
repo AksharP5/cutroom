@@ -717,6 +717,8 @@ function changeSource(
     // The writer supports __raw internally; an ease here is always a string, never code.
     if (change.kind === "ease" && change.value.startsWith("__raw:"))
       throw new HttpError(422, "Use a literal GSAP ease name.");
+    if (change.kind === "ease" && /<\/script/i.test(change.value))
+      throw new HttpError(422, "An ease cannot close its script element.");
     original =
       change.kind === "position"
         ? props.position

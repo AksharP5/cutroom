@@ -1,4 +1,5 @@
-// Cutroom backport: resolve authored timing independently of a caller fallback.
+// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
+import { sourceLengthOf } from "./sourceLength";
 import type { RuntimeTimelineLike } from "./types";
 import { readTimelineDurationSeconds } from "./timelineDuration";
 import { resolveAuthoredTimingWindow } from "./authoredTiming";
@@ -18,6 +19,7 @@ import {
   type HostSlot,
   isRootGlobalMediaStart,
   MEDIA_START_BASIS_ATTR,
+  readMediaStartBasis,
   resolveMediaStartSeconds,
   type MediaStartInput,
 } from "../mediaTiming";
@@ -71,18 +73,43 @@ export function createRuntimeStartTimeResolver(params: {
   const authoredAttr = (element: Element, name: string) =>
     includeAuthoredTimingAttrs ? element.getAttribute(name) : null;
 
-  const resolveAuthoredDuration = (element: Element): number | null =>
-    resolveAuthoredTimingWindow({
+  const resolveInheritedHostStart = (element: Element): number => {
+    const compositionRoot = compositionScopeOf(element);
+    return compositionRoot ? resolveCompositionOrigin(compositionRoot) : 0;
+  };
+
+  const resolveEffectiveTargetStart = (element: Element): number =>
+    isMediaElement(element)
+      ? resolveMediaStartForElement(element)
+      : resolveStartForElementInternal(element, resolveInheritedHostStart(element));
+
+  const resolveAuthoredDuration = (element: Element): number | null => {
+    const explicit = resolveAuthoredTimingWindow({
       start: 0,
       duration: element.getAttribute("data-duration"),
       authoredDuration: authoredAttr(element, "data-hf-authored-duration"),
-    })?.duration ??
-    resolveAuthoredTimingWindow({
-      start: resolveStartForElementInternal(element, 0),
-      end: element.getAttribute("data-end"),
-      authoredEnd: authoredAttr(element, "data-hf-authored-end"),
-    })?.duration ??
-    null;
+    })?.duration;
+    if (explicit != null) return explicit;
+    const end = element.getAttribute("data-end");
+    const authoredEnd = authoredAttr(element, "data-hf-authored-end");
+    if (end == null && authoredEnd == null) return null;
+    // Local-basis media `data-end` is scene-local (matching renderMediaCollector);
+    // global-basis media and non-media elements measure `data-end` in root time (matching timeline.ts).
+    const isGlobalBasis =
+      readMediaStartBasis(element.getAttribute(MEDIA_START_BASIS_ATTR)) === "global";
+    const start = isMediaElement(element)
+      ? isGlobalBasis
+        ? resolveMediaStartForElement(element)
+        : resolveMediaStartForElement(element) - resolveHostOffsetForElement(element)
+      : resolveEffectiveTargetStart(element);
+    return (
+      resolveAuthoredTimingWindow({
+        start,
+        end,
+        authoredEnd,
+      })?.duration ?? null
+    );
+  };
 
   const positive = (value: number | null | undefined): number | null =>
     value != null && Number.isFinite(value) && value > 0 ? value : null;
@@ -101,7 +128,7 @@ export function createRuntimeStartTimeResolver(params: {
       resolveAuthoredDuration(element) ??
       positive(
         isMediaElement(element)
-          ? resolveNaturalMediaTimelineDuration(element, element.duration)
+          ? resolveNaturalMediaTimelineDuration(element, sourceLengthOf(element))
           : null,
       ) ??
       positive(resolveTimedImageDurationSeconds(element)) ??
@@ -130,7 +157,9 @@ export function createRuntimeStartTimeResolver(params: {
     );
 
   const resolveHostOffsetForElement = (element: Element): number => {
-    const compositionRoot = compositionScopeOf(element);
+    const compositionRoot = element.hasAttribute("data-composition-id")
+      ? element.parentElement?.closest("[data-composition-id]")
+      : element.closest("[data-composition-id]");
     return compositionRoot ? resolveCompositionOrigin(compositionRoot) : 0;
   };
 
@@ -186,15 +215,12 @@ export function createRuntimeStartTimeResolver(params: {
    * cache, WebAudio scheduling — must come through here, or the timeline the
    * editor draws stops matching the timeline that plays.
    */
-  const mediaStartInput = (element: Element): MediaStartInput => {
-    const compositionRoot = element.closest("[data-composition-id]");
-    return {
-      authoredStart: parseStrictFiniteTimingNumber(element.getAttribute("data-start")),
-      hostStart: compositionRoot ? resolveCompositionOrigin(compositionRoot) : 0,
-      hasAutoStart: element.hasAttribute("data-hf-auto-start"),
-      basis: element.getAttribute(MEDIA_START_BASIS_ATTR),
-    };
-  };
+  const mediaStartInput = (element: Element): MediaStartInput => ({
+    authoredStart: parseStrictFiniteTimingNumber(element.getAttribute("data-start")),
+    hostStart: resolveHostOffsetForElement(element),
+    hasAutoStart: element.hasAttribute("data-hf-auto-start"),
+    basis: element.getAttribute(MEDIA_START_BASIS_ATTR),
+  });
 
   const resolveMediaStartForElement = (element: Element): number => {
     const input = mediaStartInput(element);
