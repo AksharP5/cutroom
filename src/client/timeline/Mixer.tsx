@@ -603,6 +603,7 @@ function Strip({
             S
           </button>
         )}
+        {model.kind === "main" && <MainLoudness scope={scope} />}
       </div>
       <div className="mixer-fx">
         {shown.map((node) => (
@@ -639,7 +640,6 @@ function Strip({
       </div>
       <div className="mixer-members">{model.members}</div>
       <Fader model={model} scope={scope} />
-      {model.kind === "main" && <MainLoudness scope={scope} />}
     </div>
   );
 }
@@ -834,7 +834,7 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
     if (event.target instanceof Element && event.target.closest(".mixer-clip"))
       return;
     event.preventDefault();
-    cap.current?.focus();
+    cap.current?.focus({ focusVisible: false });
     if (event.altKey) {
       commit(1);
       return;
