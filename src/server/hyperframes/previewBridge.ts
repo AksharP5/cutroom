@@ -5786,16 +5786,22 @@ function installPreviewBridge(
         case "settle-audio": {
           // Chromium can read a cold file from its start to reach a seek redirected
           // before the first one finishes. Let first positions land before a handoff moves them.
+          // Sound still to come rests at its media start, which a handoff does not move.
           const events = ["seeked", "loadedmetadata", "error", "emptied"];
-          const seeking = () =>
-            [...rootMedia("audio")].some(
-              (audio) =>
+          const seeking = () => {
+            const time = win.__player?.getTime() ?? 0;
+            return [...rootMedia("audio")].some((audio) => {
+              const clip = win.__hf?.clipWindow?.(audio);
+              return (
                 !parked.has(audio) &&
                 !audio.error &&
+                (!clip || (clip.start <= time && time < clip.end)) &&
                 (audio.seeking ||
                   (audio.readyState === HTMLMediaElement.HAVE_NOTHING &&
-                    audio.networkState === HTMLMediaElement.NETWORK_LOADING)),
-            );
+                    audio.networkState === HTMLMediaElement.NETWORK_LOADING))
+              );
+            });
+          };
           while (!retired && seeking())
             await new Promise<void>((resolve) => {
               const changed = () => {

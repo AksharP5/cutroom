@@ -360,130 +360,101 @@ for (const holdActivation of [false, true]) {
   });
 }
 
-test("a reload during Play brings the new preview in at the monitor volume", async ({
+test("a reload during Play waits only for the sound it moves, and Pause ends that wait", async ({
   page,
   request,
 }) => {
+  test.setTimeout(90_000);
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
-        data: { name: "Monitor level", width: 640, height: 360, duration: 20 },
+        data: { name: "Settling sound", width: 640, height: 360, duration: 30 },
       })
     ).json(),
   );
-  await promisify(execFile)("ffmpeg", [
-    "-v",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "testsrc2=s=320x180:r=30:d=20",
-    "-f",
-    "lavfi",
-    "-i",
-    "sine=f=330:d=20",
-    "-c:v",
-    "libvpx-vp9",
-    "-threads",
-    "2",
-    "-deadline",
-    "realtime",
-    "-cpu-used",
-    "8",
-    "-c:a",
-    "libopus",
-    join(project.path, "footage.webm"),
-  ]);
-  const stylesheet = join(project.path, "color.css");
-  await writeFile(stylesheet, "main{background:red}");
+  for (const [name, seconds] of [
+    ["bed", 30],
+    ["later", 5],
+  ] as const)
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `sine=frequency=440:sample_rate=48000:duration=${seconds}`,
+      join(project.path, `${name}.wav`),
+    ]);
+  const stylesheet = join(project.path, "look.css");
+  await writeFile(stylesheet, "#look{background:#9a2338}");
   await writeFile(
     join(project.path, "index.html"),
-    `<!doctype html>
-<link rel="stylesheet" href="color.css">
-<body style="margin:0">
-<main data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="20">
-  <video src="footage.webm" style="width:320px;height:180px" data-start="0" data-duration="20" data-track-index="0"></video>
-</main>`,
+    `<!doctype html><link rel="stylesheet" href="look.css">
+    <style>body{margin:0} #look{position:absolute;inset:0}</style>
+    <main data-composition-id="main" data-fps="30" data-width="640" data-height="360" data-duration="30">
+      <div id="look" class="clip" data-start="0" data-duration="30" data-track-index="0"></div>
+      <audio id="bed" data-start="0" data-duration="30" data-track-index="1" src="bed.wav"></audio>
+      <audio id="later" data-start="20" data-duration="5" data-track-index="2" src="later.wav"></audio>
+    </main>`,
   );
   await page.addInitScript(() => {
     if (window === window.top) {
-      localStorage.setItem("cutroom.footagePipeline", "false");
+      addEventListener("message", ({ data }) => {
+        if (data?.settleRequested === true)
+          document.documentElement.dataset.settleRequested = "";
+      });
       return;
     }
-    const sound: { action: string; volume?: number; muted?: boolean }[] = [];
-    Reflect.set(window, "cutroomSound", sound);
+    // Hold one sound in its first seek in each replacement document: one still to come,
+    // then the one playing at the handoff.
+    const stuck = { "2": "later", "3": "bed" }[
+      new URL(location.href).searchParams.get("v") ?? ""
+    ];
+    if (!stuck) return;
+    addEventListener("DOMContentLoaded", () => {
+      const audio = document.getElementById(stuck);
+      if (audio)
+        Object.defineProperty(audio, "seeking", {
+          configurable: true,
+          get: () => true,
+        });
+    });
     addEventListener(
       "message",
       ({ data }) => {
-        if (
-          data?.source === "cutroom-viewer" &&
-          (data.action === "volume" || data.action === "mute")
-        )
-          sound.push({
-            action: data.action,
-            volume: data.volume,
-            muted: data.muted,
-          });
+        if (data?.source === "cutroom-viewer" && data.action === "settle-audio")
+          parent.postMessage({ settleRequested: true }, "*");
       },
       true,
     );
   });
   await page.goto(`/#project/${project.id}`);
   await waitForPreview(page);
-
-  // The monitor level is set from the fullscreen controls.
-  await page.keyboard.press("KeyP");
-  await expect
-    .poll(() => page.evaluate(() => document.fullscreenElement !== null))
-    .toBe(true);
-  await page.mouse.move(600, 400);
-  await page.mouse.move(640, 420);
-  const controls = page.locator(".edit-viewer > .fs-controls");
-  await expect(controls).toHaveAttribute("data-visible");
-  const bar = controls.locator(".fs-bar");
-  await bar.getByRole("button", { name: "Mute", exact: true }).hover();
-  const slider = bar.getByRole("slider", { name: "Monitor volume" });
-  await slider.fill("20");
-  await slider.blur();
-  await page.keyboard.press("KeyP");
-  await expect
-    .poll(() => page.evaluate(() => document.fullscreenElement === null))
-    .toBe(true);
-
   const live = page.locator("iframe[data-live]");
-  const old = await live.getAttribute("src");
   const play = page.getByRole("button", { name: "Play", exact: true });
   await play.click();
-  const video = live.contentFrame().locator("video");
-  await expect
-    .poll(() =>
-      video.evaluate((element: HTMLVideoElement) => element.currentTime),
-    )
-    .toBeGreaterThan(0.5);
+  await expect(play).toHaveAttribute("aria-pressed", "true");
 
-  await writeFile(stylesheet, "main{background:green}");
-  await expect(live).not.toHaveAttribute("src", old!);
+  // A request times out after ten seconds, so a takeover within eight did not wait for the
+  // clip at 20 s.
+  const first = (await live.getAttribute("src"))!;
+  await writeFile(stylesheet, "#look{background:#188155}");
+  await expect(live).not.toHaveAttribute("src", first, { timeout: 8_000 });
   await waitForPreview(page);
   await expect(play).toHaveAttribute("aria-pressed", "true");
-  const sound = await live
-    .contentFrame()
-    .locator("main")
-    .evaluate(
-      () =>
-        Reflect.get(window, "cutroomSound") as {
-          action: string;
-          volume?: number;
-          muted?: boolean;
-        }[],
-    );
-  const unmuted = sound.findIndex(
-    ({ action, muted }) => action === "mute" && muted === false,
+
+  const second = (await live.getAttribute("src"))!;
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.settleRequested;
+  });
+  await writeFile(stylesheet, "#look{background:#3a4fb0}");
+  await expect(page.locator("html")).toHaveAttribute("data-settle-requested");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await expect(live).not.toHaveAttribute("src", second, { timeout: 4_000 });
+  await expect(live.contentFrame().locator("#look")).toHaveCSS(
+    "background-color",
+    "rgb(58, 79, 176)",
   );
-  expect(unmuted, JSON.stringify(sound)).toBeGreaterThan(-1);
-  // A new preview starts at full volume. It must hear the monitor level before its sound comes on.
-  expect(
-    sound.slice(0, unmuted).findLast(({ action }) => action === "volume")
-      ?.volume,
-    JSON.stringify(sound),
-  ).toBe(0.2);
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });

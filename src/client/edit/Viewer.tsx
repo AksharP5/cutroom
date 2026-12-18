@@ -1602,7 +1602,25 @@ export function Viewer({
             continue;
           }
           // A seek here can move sound the new document is still placing for the first time.
-          await preview.settleAudio();
+          // Pause, a seek or a loop makes the wait irrelevant.
+          const moved = new AbortController();
+          const playingPass = useTransport.getState().state;
+          const stopWatching = useTransport.subscribe((next, previous) => {
+            if (next.state !== playingPass || next.frame < previous.frame)
+              moved.abort();
+          });
+          const settling = AbortSignal.any([
+            moved.signal,
+            outgoing.signal,
+            preview.signal,
+          ]);
+          try {
+            await preview.settleAudio(settling);
+          } catch (reason) {
+            if (!settling.aborted) throw reason;
+          } finally {
+            stopWatching();
+          }
           if (!warming() || useTransport.getState().state.kind !== "playing")
             continue;
           const { fps, state, loop, span } = useTransport.getState();
@@ -1712,11 +1730,6 @@ export function Viewer({
             signal.throwIfAborted();
             if (!samePass() || !beforeRangeEnd() || fellBehind(missedBy()))
               continue;
-            // Let the new sound out now, at the monitor level. Promotion renders the
-            // editor before it attaches.
-            const { volume, muted } = useTransport.getState();
-            preview.player.setVolume?.(volume);
-            preview.player.setMuted(muted);
             shown = Math.max(
               target,
               Math.floor((playingTime() * fps.num) / fps.den),
