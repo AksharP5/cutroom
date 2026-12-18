@@ -1601,6 +1601,10 @@ export function Viewer({
             await nextFrame();
             continue;
           }
+          // A seek here can move sound the new document is still placing for the first time.
+          await preview.settleAudio();
+          if (!warming() || useTransport.getState().state.kind !== "playing")
+            continue;
           const { fps, state, loop, span } = useTransport.getState();
           const { first, end } = transport.playBounds();
           // Even the last frame is too close to the start for a running swap.
@@ -1708,6 +1712,8 @@ export function Viewer({
             signal.throwIfAborted();
             if (!samePass() || !beforeRangeEnd() || fellBehind(missedBy()))
               continue;
+            // Let the new sound out now. Promotion renders the editor before it attaches.
+            preview.player.setMuted(useTransport.getState().muted);
             shown = Math.max(
               target,
               Math.floor((playingTime() * fps.num) / fps.den),
