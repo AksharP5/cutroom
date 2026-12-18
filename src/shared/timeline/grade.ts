@@ -30,7 +30,9 @@ export function adjustmentScale(control: string) {
     neutral,
     scale,
     limit: control === "exposure" ? 2 : 1,
-    shown: (value: number) => Number((neutral + value * scale).toFixed(2)),
+    // Every decimal the schema keeps, so a typed value reads back exactly.
+    shown: (value: number) =>
+      Number((neutral + value * scale).toFixed(scale === 1 ? 4 : 2)),
   };
 }
 

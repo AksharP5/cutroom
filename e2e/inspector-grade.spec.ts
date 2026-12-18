@@ -301,7 +301,7 @@ test("cancelling a HyperFrames grade restores the paused source colours", async 
   expect(before[1]![2]).toBeGreaterThan(230);
   await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.down();
-  await page.mouse.move(x + width / 2 - 20, y + height / 2, { steps: 8 });
+  await page.mouse.move(x + width / 2 - 200, y + height / 2, { steps: 8 });
   await expect.poll(async () => (await swatches())[0]![1]).toBeLessThan(110);
   const draft = await swatches("draft");
 
@@ -358,7 +358,7 @@ test("an authored grade can return to its previous value after cancelling a draf
 
   await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.down();
-  await page.mouse.move(x + width / 2 - 20, y + height / 2, { steps: 4 });
+  await page.mouse.move(x + width / 2 - 200, y + height / 2, { steps: 4 });
   await expect
     .poll(async () => (await centrePixel(page)).green)
     .toBeLessThan(original.green - 20);
@@ -376,6 +376,59 @@ test("an authored grade can return to its previous value after cancelling a draf
   await expect.poll(() => warmth(page)).toBeLessThan(-20);
   await writeGrade(warm);
   await expect.poll(() => warmth(page)).toBeGreaterThan(20);
+});
+
+test("Exposure's value steps in hundredths of a stop from the keys and a label drag", async ({
+  page,
+  request,
+}) => {
+  const { project, steps, grade } = await gradeProject(request);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  const field = inspector.getByRole("textbox", {
+    name: "Exposure",
+    exact: true,
+  });
+  await expect(field).toHaveAttribute(
+    "title",
+    /Up\/Down for 0\.01, Shift for 0\.1\./,
+  );
+  const original = await centrePixel(page);
+  const history = await steps();
+
+  await field.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(() => grade("a")).toEqual({ adjust: { exposure: 0.01 } });
+  await page.keyboard.press("Shift+ArrowUp");
+  await expect.poll(() => grade("a")).toEqual({ adjust: { exposure: 0.11 } });
+  await field.blur();
+
+  const label = inspector.locator("label", { hasText: /^Exposure$/ });
+  const { x, y, width, height } = (await label.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 10, y + height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => grade("a")).toEqual({ adjust: { exposure: 0.21 } });
+  await expect(field).toHaveValue("0.21");
+  expect(await steps()).toBe(history + 3);
+  // A fifth of a stop brightens mid grey a little, far from white.
+  await expect
+    .poll(async () => (await centrePixel(page)).green)
+    .toBeGreaterThan(original.green + 5);
+  expect((await centrePixel(page)).green).toBeLessThan(original.green + 40);
+
+  // Fields with a -100 to 100 range keep whole steps.
+  const temperature = inspector.getByRole("textbox", {
+    name: "Temperature",
+    exact: true,
+  });
+  await temperature.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(temperature).toHaveValue("1");
 });
 
 test("a video grade and a clip zoom compose while dragging and switching between Aim and Result", async ({

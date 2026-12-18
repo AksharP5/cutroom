@@ -27,6 +27,11 @@ type FieldProps = {
   mixed?: boolean;
   min?: number;
   max?: number;
+  /**
+   * How far one Up/Down press or one pixel of label drag moves the value, before modifiers.
+   * Defaults to one unit; a short range such as exposure's -2 to 2 takes a smaller step.
+   */
+  step?: number;
   /** The input's tooltip, in place of the unit's own. */
   tip?: string;
   /** A line under the value, such as the fade length playback actually uses. */
@@ -56,6 +61,7 @@ function useValue({
   mixed = false,
   min = 0,
   max = Infinity,
+  step = 1,
   tip,
   hint,
   bare = false,
@@ -161,6 +167,7 @@ function useValue({
       current.x = event.clientX;
       current.distance +=
         delta *
+        step *
         ((unit === "gain" ? event.altKey : event.shiftKey)
           ? unit === "pixels" || unit === "degrees"
             ? 10
@@ -248,13 +255,14 @@ function useValue({
               draft === null || draft.trim().toLowerCase() === "auto"
                 ? (value ?? 1)
                 : parseField(draft, unit, fps);
-            const step =
+            const delta =
+              step *
               (event.shiftKey ? 10 : 1) *
               (unit === "gain" && event.altKey ? 0.1 : 1) *
               (event.key === "ArrowUp" ? 1 : -1);
             const next = Math.min(
               max,
-              Math.max(min, stepField(current, step, unit)),
+              Math.max(min, stepField(current, delta, unit)),
             );
             setDraft(format(next));
             if (onPreview) {
