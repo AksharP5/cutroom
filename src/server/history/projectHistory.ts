@@ -330,6 +330,9 @@ interface Group extends Pick<
  * resets mtime and ctime to wall time. "" is never trusted, so the file is re-hashed.
  */
 const RACY_MS = 2000;
+const TRUST_MARGIN_MS = 50;
+const trustedFrom = (file: { mtimeMs: number; ctimeMs: number }) =>
+  Math.max(file.mtimeMs, file.ctimeMs) + RACY_MS;
 const isRacy = (timestampMs: number, sweptAt: number) =>
   Math.abs(sweptAt - timestampMs) < RACY_MS;
 const statKey = (
@@ -538,6 +541,7 @@ class Engine {
   quietTimer: NodeJS.Timeout | undefined;
   maxTimer: NodeJS.Timeout | undefined;
   notedTimer: NodeJS.Timeout | null = null;
+  trust: { timer: NodeJS.Timeout; paths: Set<string> } | undefined;
   listeners = new Set<(entry: HistoryEntry) => void>();
   tail: Promise<unknown> = Promise.resolve();
   stateDirty = true;
@@ -996,10 +1000,13 @@ class Engine {
       ...seen.map((file) => ({ at: appearedAt(file), path: file.path, file })),
     ].sort((a, b) => a.at - b.at);
     let changed = false;
+    const racy = new Map<string, number>();
     for (const { at, path, file } of events) {
       if (file) {
-        changed =
-          (await this.observe(path, statKey(file, statAt), at)) || changed;
+        const stat = statKey(file, statAt);
+        if (!stat && file.size > COPY_LATER_ABOVE_BYTES)
+          racy.set(path, trustedFrom(file));
+        changed = (await this.observe(path, stat, at)) || changed;
         continue;
       }
       const known = this.tracked.get(path)!;
@@ -1010,6 +1017,38 @@ class Engine {
       changed = true;
     }
     if (changed) this.saveStatCache();
+    if (racy.size) this.sweepOnceTrusted(racy);
+  }
+
+  /**
+   * A large file read while its stat was racy is read again by the next sweep. Take that sweep as soon as the stat
+   * can be trusted, so the read happens while nobody waits on it rather than in the next edit, Undo or restart.
+   * A file written again meanwhile waits for its new stat to settle, so it is not read twice.
+   */
+  sweepOnceTrusted(racy: ReadonlyMap<string, number>): void {
+    const paths = new Set([...(this.trust?.paths ?? []), ...racy.keys()]);
+    clearTimeout(this.trust?.timer);
+    this.trust = undefined;
+    if (this.closed) return;
+    const timer = setTimeout(
+      () => {
+        this.trust = undefined;
+        this.background(async () => {
+          const statAt = Date.now();
+          const unsettled = new Map<string, number>();
+          for (const path of paths) {
+            const file = await stat(join(this.root, path)).catch(() => null);
+            if (file && !statKey(file, statAt))
+              unsettled.set(path, trustedFrom(file));
+          }
+          if (unsettled.size) this.sweepOnceTrusted(unsettled);
+          else await this.sweep();
+        });
+      },
+      Math.max(...racy.values()) - Date.now() + TRUST_MARGIN_MS,
+    );
+    timer.unref?.();
+    this.trust = { timer, paths };
   }
 
   /** The file's hash once copied in; null when it was removed before the copy (the next sweep records that). */
@@ -2224,6 +2263,7 @@ class Engine {
           // A copy cut short would leave its media out of the baseline, so a change made while closed is lost.
           await this.copying;
           if (this.notedTimer) clearTimeout(this.notedTimer);
+          clearTimeout(this.trust?.timer);
           this.stopHearing?.();
           const settled = this.queue(() => this.settleAll());
           this.closed = true;
