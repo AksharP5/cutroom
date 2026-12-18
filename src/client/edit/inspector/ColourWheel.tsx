@@ -16,6 +16,9 @@ type Drag = {
   bounds: DOMRect;
   start: ColourPush;
   value: ColourPush;
+  /** The push the pointer stands for, in wheel radii, unclamped past the rim. */
+  at: { x: number; y: number };
+  last: { x: number; y: number };
   release(): void;
 };
 
@@ -41,6 +44,7 @@ export function ColourWheel({
   onCancel(): void;
 }) {
   const editor = useRef<Drag | null>(null);
+  const handle = useRef<HTMLSpanElement>(null);
   const cancelPreview = useRef(onCancel);
   cancelPreview.current = onCancel;
   const [draft, setDraft] = useState<ColourPush | null>(null);
@@ -78,14 +82,20 @@ export function ColourWheel({
     else onCancel();
   };
 
+  // The push follows the pointer's travel, a tenth as far with Shift for fine balancing.
   const move = (event: PointerEvent<HTMLDivElement>) => {
     const drag = editor.current;
     if (!drag || drag.pointer !== event.pointerId) return;
-    const { left, top, width, height } = drag.bounds;
-    const x = (2 * (event.clientX - left)) / width - 1;
-    const y = (2 * (event.clientY - top)) / height - 1;
-    const amount = Number(Math.min(1, Math.hypot(x, y)).toFixed(4));
-    const degrees = Math.atan2(y, x) * (180 / Math.PI);
+    const gain = (event.shiftKey ? 0.1 : 1) / (drag.bounds.width / 2);
+    drag.at = {
+      x: drag.at.x + (event.clientX - drag.last.x) * gain,
+      y: drag.at.y + (event.clientY - drag.last.y) * gain,
+    };
+    drag.last = { x: event.clientX, y: event.clientY };
+    const amount = Number(
+      Math.min(1, Math.hypot(drag.at.x, drag.at.y)).toFixed(4),
+    );
+    const degrees = Math.atan2(drag.at.y, drag.at.x) * (180 / Math.PI);
     const hue = (Math.round(degrees * 100) / 100 + 360) % 360;
     const next = { hue: amount ? hue : drag.value.hue, amount };
     drag.value = next;
@@ -93,6 +103,8 @@ export function ColourWheel({
     onPreview(next);
   };
 
+  // Like a slider's thumb, pressing the marker picks it up where it is; pressing elsewhere on the
+  // wheel moves it under the pointer.
   const press = (event: PointerEvent<HTMLDivElement>) => {
     if (disabled || event.button !== 0 || editor.current) return;
     event.preventDefault();
@@ -107,18 +119,33 @@ export function ColourWheel({
     pad.setPointerCapture(pointer);
     window.addEventListener("keydown", escape, true);
     const start = { hue: saved.hue, amount: saved.amount };
+    const bounds = pad.getBoundingClientRect();
+    const radius = bounds.width / 2;
+    const angle = (start.hue * Math.PI) / 180;
+    const at = {
+      x: Math.cos(angle) * start.amount,
+      y: Math.sin(angle) * start.amount,
+    };
+    const pressed = {
+      x: (event.clientX - bounds.left) / radius - 1,
+      y: (event.clientY - bounds.top) / radius - 1,
+    };
+    const grab = (handle.current?.offsetWidth ?? 0) / 2 / radius;
+    const onMarker = Math.hypot(pressed.x - at.x, pressed.y - at.y) <= grab;
     editor.current = {
       pointer,
-      bounds: pad.getBoundingClientRect(),
+      bounds,
       start,
       value: start,
+      at: onMarker ? at : pressed,
+      last: { x: event.clientX, y: event.clientY },
       release() {
         window.removeEventListener("keydown", escape, true);
         if (pad.hasPointerCapture(pointer)) pad.releasePointerCapture(pointer);
       },
     };
     useWorkspace.setState({ gesture: true });
-    move(event);
+    if (!onMarker) move(event);
   };
 
   const angle = (shown.hue * Math.PI) / 180;
@@ -158,7 +185,7 @@ export function ColourWheel({
           role="group"
           aria-label={`${label} colour wheel`}
           aria-disabled={disabled}
-          title="Drag from the centre to push colour toward a hue"
+          title="Drag the marker toward a hue to push colour. Shift for fine control."
           onPointerDown={press}
           onPointerMove={move}
           onPointerUp={(event) =>
@@ -169,7 +196,7 @@ export function ColourWheel({
         >
           <span className="inspector-wheel-centre" aria-hidden />
           <span className="inspector-wheel-travel" style={marker} aria-hidden>
-            <span className="inspector-wheel-marker" />
+            <span ref={handle} className="inspector-wheel-marker" />
           </span>
         </div>
         <div className="inspector-wheel-fields">

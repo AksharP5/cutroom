@@ -190,7 +190,7 @@ Choose **Add adjustment layer** in a video track's menu to grade several shots t
 
 DaVinci Resolve export puts the graded composite in a rendered clip on the adjustment's track. The source clips and their individual grades travel separately. Titles on the adjustment's track still export with transparency, and higher tracks stay separate. Export again from Cutroom to change the baked look.
 
-Colour wheels adjust shadows, midtones and highlights separately. Drag the handle toward a hue and farther from the centre for more colour. Hue and Amount accept exact values, and Level lifts or lowers that tonal range. A drag previews live and saves as one undo step. Escape cancels a drag. Reset clears the selected wheel.
+Colour wheels adjust shadows, midtones and highlights separately. Drag the handle toward a hue and farther from the centre for more colour. Dragging the handle starts from its current push, and clicking elsewhere on the wheel places it there. Hold Shift while dragging for one-tenth speed. Hue and Amount accept exact values, and Level lifts or lowers that tonal range. A drag previews live and saves as one undo step. Escape cancels a drag. Reset clears the selected wheel.
 
 Hue curves change a chosen range of colours. Hue vs hue rotates those colours, Hue vs saturation changes their intensity, and Hue vs luma changes their brightness. The middle line is neutral. The colour strip shows which hue each point controls, and red wraps between the two ends.
 
