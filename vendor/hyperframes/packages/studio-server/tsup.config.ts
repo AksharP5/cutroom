@@ -4,6 +4,8 @@ import { defineConfig } from "tsup";
 export default defineConfig({
   entry: {
     index: "src/index.ts",
+    // Beside the chunks that start it (subCompositionBuild.ts looks next to itself).
+    subCompositionWorker: "src/helpers/subCompositionWorker.ts",
     "helpers/screenshotClip": "src/helpers/screenshotClip.ts",
     "helpers/mediaCodecMap": "src/helpers/mediaCodecMap.ts",
     "helpers/proxyTranscoder": "src/helpers/proxyTranscoder.ts",
@@ -15,9 +17,13 @@ export default defineConfig({
     "helpers/finiteMutation": "src/helpers/finiteMutation.ts",
     "helpers/sourceMutation": "src/helpers/sourceMutation.ts",
     "helpers/safePath": "src/helpers/safePath.ts",
+    "helpers/requestIdentity": "src/helpers/requestIdentity.ts",
     "helpers/hfIdPersist": "src/helpers/hfIdPersist.ts",
     "helpers/encoderOptions": "src/helpers/encoderOptions.ts",
     "helpers/mediaRange": "src/helpers/mediaRange.ts",
+    "helpers/mime": "src/helpers/mime.ts",
+    "helpers/outsideFile": "src/helpers/outsideFile.ts",
+    "helpers/projectSignature": "src/helpers/projectSignature.ts",
     "history/index": "src/history/index.ts",
     "history-host": "src/historyHost.ts",
   },
@@ -33,7 +39,7 @@ export default defineConfig({
   // media-proxy-preview couldn't dedupe against a route's proxy-transcoder.
   splitting: true,
   clean: true,
-  dts: true,
+  dts: process.env.HF_SKIP_DTS !== "1",
   // An optional dependency, so tsup would otherwise inline it.
   external: ["sharp"],
 });

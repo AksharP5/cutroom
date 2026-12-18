@@ -1,4 +1,3 @@
-// Modified by Cutroom. See THIRD_PARTY_NOTICES.md.
 export * from "./types.js";
 export * from "./gsapParserExports.js";
 export * from "./htmlParser.js";
@@ -13,6 +12,7 @@ export * from "./topLevelElements.js";
 export * from "./timingMismatches.js";
 export * from "./mediaDuration.js";
 export * from "./compositionDuration.js";
+export * from "./compositionSize.js";
 
 // Pure, browser-safe composition primitives shared by the linter (so it can
 // consume them without depending on @hyperframes/core). The Node-only asset
@@ -21,8 +21,8 @@ export * from "./compositionDuration.js";
 export { decodeUrlPathVariants, decodedUrlPath, encodeUrlPath } from "./utils/urlPath.js";
 export { scanVariableUsage, type VariableUsageScan } from "./variableUsage.js";
 export {
-  analyzeMediaSrcMutations,
   extractMediaSrcMutations,
+  hasUntracedSrcWrite,
   type MediaSrcMutation,
 } from "./mediaSrcMutation.js";
 export {

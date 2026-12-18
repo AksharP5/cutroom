@@ -4,6 +4,8 @@
 import { Parser } from "htmlparser2";
 import { parse, type CallExpression, type Comment, type Program } from "acorn";
 import { base, recursive, simple } from "acorn-walk";
+import { readClipTiming } from "@hyperframes/parsers/composition-contract";
+import { spansOverlap } from "@hyperframes/parsers/time-spans";
 
 export type OpenTag = {
   raw: string;
@@ -43,7 +45,6 @@ export const TIMELINE_REGISTRY_ASSIGN_PATTERN =
 // callers only `.test()` this pattern.
 export const WINDOW_TIMELINE_ASSIGN_PATTERN =
   /window\.__timelines(?:\[\s*(?:["']([^"']+)["']|[A-Za-z_$][\w$.]*)\s*\]|\.\s*([A-Za-z_$][\w$]*))\s*=\s*([A-Za-z_$][\w$]*)/i;
-export const INVALID_SCRIPT_CLOSE_PATTERN = /<script[^>]*>[\s\S]*?<\s*\/\s*script(?!>)/i;
 
 const TIMELINE_REGISTRY_KEY_PATTERN =
   /window\.__timelines(?:\[\s*["']([^"']+)["']\s*\]|\.\s*([A-Za-z_$][\w$]*))\s*(?:\?\?|\|\||&&)?=/g;
@@ -224,6 +225,28 @@ export function readAttr(tagSource: string, attr: string): string | null {
   return readAttributeValue(tagSource, attr, false) || null;
 }
 
+const tagAttributes = new WeakMap<OpenTag, Map<string, string>>();
+
+/** `readAttr` for a parsed tag, parsing the tag once: rules ask every tag again for each script. */
+export function readTagAttr(tag: OpenTag, attr: string): string | null {
+  let attributes = tagAttributes.get(tag);
+  if (!attributes) {
+    const found = new Map<string, string>();
+    const parser = new Parser(
+      {
+        onattribute(name, value) {
+          const key = name.toLowerCase();
+          if (!found.has(key)) found.set(key, value);
+        },
+      },
+      { decodeEntities: false, lowerCaseAttributeNames: false, lowerCaseTags: true },
+    );
+    parser.end(tag.raw);
+    tagAttributes.set(tag, (attributes = found));
+  }
+  return attributes.get(attr.toLowerCase()) || null;
+}
+
 export function hasAttrName(tagSource: string, attr: string): boolean {
   return readDecodedAttr(tagSource, attr) !== null;
 }
@@ -240,11 +263,12 @@ export function isAudibleVideoTag(tagSource: string): boolean {
 }
 
 export function mediaTimeWindow(tagSource: string): { start: number; end: number } | null {
-  const start = Number(readAttr(tagSource, "data-start"));
-  const duration = Number(readAttr(tagSource, "data-duration"));
   if (!readAttr(tagSource, "data-start") || !readAttr(tagSource, "data-duration")) return null;
-  if (!Number.isFinite(start) || !Number.isFinite(duration)) return null;
-  return { start, end: start + duration };
+  const timing = readClipTiming({
+    getAttribute: (name) => readAttr(tagSource, name),
+  });
+  if (timing.start === null || timing.duration === null) return null;
+  return { start: timing.start, end: timing.start + timing.duration };
 }
 
 export function mediaWindowsOverlap(
@@ -252,12 +276,45 @@ export function mediaWindowsOverlap(
   b: { start: number; end: number } | null,
 ): boolean {
   if (!a || !b) return true;
-  return a.start < b.end && b.start < a.end;
+  return spansOverlap(a.start, a.end, b.start, b.end);
 }
 
 /** Read an HTML attribute using browser-equivalent character-reference decoding. */
 export function readDecodedAttr(tagSource: string, attr: string): string | null {
   return readAttributeValue(tagSource, attr, true);
+}
+
+const ATTR_CACHE_LIMIT = 512;
+const SCRIPT_CACHE_LIMIT = 256;
+
+function setBounded<K, V>(cache: Map<K, V>, key: K, value: V, limit: number): V {
+  if (cache.size >= limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+  return value;
+}
+
+const rawTagAttrCache = new Map<string, Map<string, string>>();
+const decodedTagAttrCache = new Map<string, Map<string, string>>();
+
+function parseTagAttributes(tagSource: string, decodeEntities: boolean): Map<string, string> {
+  const cache = decodeEntities ? decodedTagAttrCache : rawTagAttrCache;
+  const cached = cache.get(tagSource);
+  if (cached) return cached;
+  const found = new Map<string, string>();
+  const parser = new Parser(
+    {
+      onattribute(name, attributeValue) {
+        const key = name.toLowerCase();
+        if (!found.has(key)) found.set(key, attributeValue);
+      },
+    },
+    { decodeEntities, lowerCaseAttributeNames: false, lowerCaseTags: true },
+  );
+  parser.end(tagSource);
+  return setBounded(cache, tagSource, found, ATTR_CACHE_LIMIT);
 }
 
 function readAttributeValue(
@@ -266,17 +323,9 @@ function readAttributeValue(
   decodeEntities: boolean,
 ): string | null {
   if (!tagSource) return null;
-  let value: string | null = null;
-  const parser = new Parser(
-    {
-      onattribute(name, attributeValue) {
-        if (value === null && name.toLowerCase() === attr.toLowerCase()) value = attributeValue;
-      },
-    },
-    { decodeEntities, lowerCaseAttributeNames: false, lowerCaseTags: true },
-  );
-  parser.end(tagSource);
-  return value;
+  const lowerAttr = attr.toLowerCase();
+  if (!tagSource.toLowerCase().includes(lowerAttr)) return null;
+  return parseTagAttributes(tagSource, decodeEntities).get(lowerAttr) ?? null;
 }
 
 /**
@@ -387,10 +436,13 @@ function readTimelineRegistryTopLevelKeys(source: string): string[] {
   return keys;
 }
 
+const syntaxErrorCache = new Map<string, { message: string; offset?: number } | null>();
+
 export function getInlineScriptSyntaxError(
   source: string,
 ): { message: string; offset?: number } | null {
   if (!source.trim()) return null;
+  if (syntaxErrorCache.has(source)) return syntaxErrorCache.get(source) ?? null;
   try {
     // Match the former Function-body grammar (including top-level return), without eval.
     parse(source, {
@@ -398,15 +450,20 @@ export function getInlineScriptSyntaxError(
       sourceType: "script",
       allowReturnOutsideFunction: true,
     });
-    return null;
+    return setBounded(syntaxErrorCache, source, null, SCRIPT_CACHE_LIMIT);
   } catch (error) {
-    return {
-      message: error instanceof Error ? error.message : String(error),
-      offset:
-        error instanceof SyntaxError && "pos" in error && typeof error.pos === "number"
-          ? error.pos
-          : undefined,
-    };
+    return setBounded(
+      syntaxErrorCache,
+      source,
+      {
+        message: error instanceof Error ? error.message : String(error),
+        offset:
+          error instanceof SyntaxError && "pos" in error && typeof error.pos === "number"
+            ? error.pos
+            : undefined,
+      },
+      SCRIPT_CACHE_LIMIT,
+    );
   }
 }
 
@@ -556,22 +613,33 @@ function scanJsComments(source: string): { out: string; balanced: boolean } {
   return { out, balanced: quote === null && !inRegex && !regexMisread };
 }
 
+const strippedJsCommentsCache = new Map<string, string>();
+
 export function stripJsComments(source: string): string {
-  return scanJsComments(source).out;
+  if (!source.includes("//") && !source.includes("/*")) return source;
+  const cached = strippedJsCommentsCache.get(source);
+  if (cached !== undefined) return cached;
+  return setBounded(
+    strippedJsCommentsCache,
+    source,
+    scanJsComments(source).out,
+    SCRIPT_CACHE_LIMIT,
+  );
 }
 
-// A GreenSock banner, or the producer's inlined-source comment when its URL path is an npm gsap dist file.
-function isGsapLibraryComment(comment: Comment): boolean {
+// A GreenSock or Three.js license banner, or the producer's inlined-source comment for an npm gsap dist file.
+function isLibraryBanner(comment: Comment): boolean {
   if (comment.type !== "Block") return false;
   const { value } = comment;
   const src = /^\s*inlined:\s*(\S+)\s*$/.exec(value)?.[1]?.split(/[?#]/)[0];
   return (
     (value.startsWith("!") && /\bGreenSock\b/.test(value)) ||
+    (/@license\b/.test(value) && /\bThree\.js Authors\b/.test(value)) ||
     (src !== undefined && /(?:^|\/)gsap(?:@[^/]+)?\/dist\/[^/]+\.js$/.test(src))
   );
 }
 
-/** GSAP's UMD wrapper `function (g, f) { ...define.amd... }(this, function (e) {...})`, AMD in its own body. */
+/** A library's UMD wrapper `function (g, f) { ...define.amd... }(this, function (e) {...})`, AMD in its own body. */
 function isUmdWrapperCall(call: CallExpression): boolean {
   const [scope, factory] = call.arguments;
   if (
@@ -600,7 +668,7 @@ function isUmdWrapperCall(call: CallExpression): boolean {
 }
 
 /**
- * A GSAP banner belongs only to the wrapper right after it. A banner inside a factory exempts nothing:
+ * A library banner belongs only to the wrapper right after it. A banner inside a factory exempts nothing:
  * a bundler (Rollup ESM to UMD) puts it in the same factory as author code.
  */
 function bannerOwner(
@@ -616,12 +684,12 @@ function bannerOwner(
     if (!comment) break;
     next = comment.end;
   }
-  return wrappers.find((call) => call.start === next);
+  return wrappers.find((call) => call.start >= banner.end && call.start <= next);
 }
 
-/** Offsets of inlined GSAP library code: the UMD wrapper call each GSAP banner belongs to. */
-function findInlinedGsapLibrarySpans(source: string): Array<[number, number]> {
-  if (!/GreenSock|inlined:/.test(source)) return [];
+/** Offsets of inlined library code (GSAP, Three.js): the UMD wrapper call each banner belongs to. */
+function findInlinedLibrarySpans(source: string): Array<[number, number]> {
+  if (!/GreenSock|inlined:|Three\.js Authors/.test(source)) return [];
   const comments: Comment[] = [];
   let program: Program;
   try {
@@ -634,7 +702,7 @@ function findInlinedGsapLibrarySpans(source: string): Array<[number, number]> {
   } catch {
     return [];
   }
-  const banners = comments.filter(isGsapLibraryComment);
+  const banners = comments.filter(isLibraryBanner);
   const wrappers: CallExpression[] = [];
   simple(program, {
     CallExpression(call) {
@@ -650,17 +718,22 @@ function findInlinedGsapLibrarySpans(source: string): Array<[number, number]> {
   return [...owners].map((call): [number, number] => [call.start, call.end]);
 }
 
-export function blankInlinedGsapLibrary(source: string): string {
+export function blankInlinedLibraries(source: string): string {
   let out = source;
-  for (const [start, end] of findInlinedGsapLibrarySpans(source)) {
+  for (const [start, end] of findInlinedLibrarySpans(source)) {
     out = out.slice(0, start) + " ".repeat(end - start) + out.slice(end);
   }
   return out;
 }
 
+const strippedJsCodeCache = new Map<string, string>();
+
 export function stripJsCode(source: string): string {
+  const cached = strippedJsCodeCache.get(source);
+  if (cached !== undefined) return cached;
   const { out, balanced } = scanJsComments(source);
-  return balanced ? stripJsStringLiterals(out) : source;
+  const result = balanced ? stripJsStringLiterals(out) : source;
+  return setBounded(strippedJsCodeCache, source, result, SCRIPT_CACHE_LIMIT);
 }
 
 const REGEX_ALLOWED_BEFORE = new Set("=(,:[!&|?{};+-*%^~<>");

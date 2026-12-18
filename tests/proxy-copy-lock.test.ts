@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import {
   mkdtemp,
   readFile,
@@ -18,7 +19,12 @@ test("an interrupted proxy acquisition leaves no lock for the next copy", async 
     const lock = join(dir, ".lock-source.webm");
     const controller = new AbortController();
     const reason = new Error("Source viewer closed");
-    const pending = acquireCopyLock(cache, controller.signal, 10_000);
+    const pending = acquireCopyLock(
+      cache,
+      existsSync,
+      controller.signal,
+      10_000,
+    );
     controller.abort(reason);
 
     await expect(pending).rejects.toBe(reason);
@@ -26,6 +32,7 @@ test("an interrupted proxy acquisition leaves no lock for the next copy", async 
 
     const release = await acquireCopyLock(
       cache,
+      existsSync,
       AbortSignal.timeout(2_000),
       10_000,
     );
@@ -33,6 +40,7 @@ test("an interrupted proxy acquisition leaves no lock for the next copy", async 
     try {
       const waiting = acquireCopyLock(
         cache,
+        existsSync,
         AbortSignal.timeout(2_000),
         10_000,
       );
@@ -59,6 +67,7 @@ test("a proxy copy can reclaim a lock left empty by an earlier process", async (
 
     const release = await acquireCopyLock(
       cache,
+      existsSync,
       AbortSignal.timeout(2_000),
       10_000,
     );

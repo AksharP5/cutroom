@@ -1975,6 +1975,7 @@ exec "$CUTROOM_TEST_CHROMIUM" "$@"
           workerPath,
           `process.env.CUTROOM_TEST_LAUNCH_LOG = ${JSON.stringify(launchLog)};
 process.env.CUTROOM_TEST_CHROMIUM = ${JSON.stringify(browserPath)};
+process.env.HYPERFRAMES_CHROME_ENV_PASSTHROUGH = "CUTROOM_TEST_LAUNCH_LOG,CUTROOM_TEST_CHROMIUM";
 process.env.HYPERFRAMES_BROWSER_PATH = ${JSON.stringify(launcher)};
 process.env.PRODUCER_HEADLESS_SHELL_PATH = ${JSON.stringify(launcher)};
 process.env.PRODUCER_LOW_MEMORY_MODE = "false";

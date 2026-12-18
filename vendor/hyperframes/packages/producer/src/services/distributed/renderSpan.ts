@@ -5,15 +5,17 @@ import {
   type ReferenceBackgroundResult,
 } from "@hyperframes/engine";
 import { renderHost } from "@hyperframes/engine/render-host";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { ChunkSliceJson } from "../render/stages/freezePlan.js";
+import { assertChunksShareCaptureMode } from "./assemble.js";
 import { writeStitchedMp4 } from "./mp4Stitch.js";
 import { plan, type DistributedRenderConfig } from "./plan.js";
 import { resolvePlanAudioPath } from "./shared.js";
 import { renderChunk } from "./renderChunk.js";
 import { RenderCancelledError } from "../renderOrchestrator.js";
+import { removeWorkDir } from "./removeWorkDir.js";
 
 export interface RenderSpanResult extends ReferenceBackgroundResult {
   startFrame: number;
@@ -48,6 +50,16 @@ export function spanFrameRange(
   return { startFrame, endFrame };
 }
 
+/** A span plans and captures in this process, so the container font guards and Lambda plan cap do not apply. */
+export function spanPlanConfig(config: DistributedRenderConfig): DistributedRenderConfig {
+  return {
+    ...config,
+    rejectOnSystemFonts: false,
+    failClosedFontFetch: false,
+    planDirSizeLimitBytes: Number.MAX_SAFE_INTEGER,
+  };
+}
+
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new RenderCancelledError("render_cancelled", "user_cancelled");
 }
@@ -58,6 +70,7 @@ export async function renderSpan(
   config: DistributedRenderConfig,
   span: { startSeconds: number; endSeconds?: number },
   outputPath: string,
+  options: { allowOutsideProjectAssets?: boolean; includeOutsideScripts?: boolean } = {},
 ): Promise<RenderSpanResult> {
   const host = renderHost().span;
   const format = config.format;
@@ -75,19 +88,12 @@ export async function renderSpan(
     const planDir = join(workDir, "plan");
     const partsDir = join(workDir, "parts");
     mkdirSync(partsDir, { recursive: true });
-    // The span captures here in the browser a full render uses, so the container-only font guards do not apply.
-    const planned = await plan(
-      projectDir,
-      // The plan never leaves this machine, so the transport's size ceiling does not apply.
-      {
-        ...config,
-        rejectOnSystemFonts: false,
-        failClosedFontFetch: false,
-        planDirSizeLimitBytes: Number.MAX_SAFE_INTEGER,
-      },
-      planDir,
-      { chunksCarryAudio: !host, deferVideoExtraction: host?.deferVideoExtraction },
-    );
+    const planned = await plan(projectDir, spanPlanConfig(config), planDir, {
+      chunksCarryAudio: !host,
+      deferVideoExtraction: host?.deferVideoExtraction,
+      allowOutsideProjectAssets: options.allowOutsideProjectAssets,
+      includeOutsideScripts: options.includeOutsideScripts,
+    });
     const { startFrame, endFrame } = spanFrameRange(
       span.startSeconds,
       span.endSeconds,
@@ -97,6 +103,8 @@ export async function renderSpan(
     const slices = JSON.parse(
       readFileSync(join(planDir, "meta", "chunks.json"), "utf-8"),
     ) as ChunkSliceJson[];
+    const partModes: string[] = [];
+    const partLaunchModes: (string | undefined)[] = [];
     const capture = async (
       slice: Pick<ChunkSliceJson, "index">,
       range: { startFrame: number; endFrame: number },
@@ -104,7 +112,13 @@ export async function renderSpan(
     ) => {
       throwIfAborted(config.abortSignal);
       const part = join(partsDir, `part-${String(index).padStart(4, "0")}.${format}`);
-      await renderChunk(planDir, slice.index, part, { frameRange: range, projectDir });
+      const { captureMode, launchCaptureMode } = await renderChunk(planDir, slice.index, part, {
+        frameRange: range,
+        projectDir,
+        ...(config.abortSignal && { signal: config.abortSignal }),
+      });
+      partModes.push(captureMode);
+      partLaunchModes.push(launchCaptureMode);
       return part;
     };
     if (host) {
@@ -132,7 +146,8 @@ export async function renderSpan(
         parts.push(await capture(slice, range, parts.length));
       }
       throwIfAborted(config.abortSignal);
-      await writeStitchedMp4(parts, outputPath);
+      assertChunksShareCaptureMode(partModes, parts.length, { launchModes: partLaunchModes });
+      await writeStitchedMp4(parts, outputPath, undefined, config.abortSignal);
     }
     return {
       ...referenceBackgroundResult(planned[REFERENCE_BACKGROUND_FIELD]),
@@ -140,7 +155,10 @@ export async function renderSpan(
       endFrame,
       framesEncoded: endFrame - startFrame,
     };
+  } catch (error) {
+    throwIfAborted(config.abortSignal);
+    throw error;
   } finally {
-    rmSync(workDir, { recursive: true, force: true });
+    removeWorkDir(workDir);
   }
 }

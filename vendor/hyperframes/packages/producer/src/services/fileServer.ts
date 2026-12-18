@@ -9,10 +9,20 @@
  * all relative URLs (compositions, CSS, JS, assets) resolving correctly.
  */
 
+import { referencedFontResponse } from "@hyperframes/share/referencedFont.mjs";
 import { renderHost } from "@hyperframes/engine/render-host";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
-import { settleOnBrowserSafePort } from "@hyperframes/engine";
+import {
+  answerOwnLoopbackHostOnly,
+  answerPageLoadsFromOwnOriginOnly,
+  refuseSignInReturns,
+  boundedPageText,
+  CAPTURE_OVERRIDE_DEFAULTS,
+  settleOnBrowserSafePort,
+  withCaptureDefaults,
+  type CaptureOverrides,
+} from "@hyperframes/engine";
 import type { IncomingMessage } from "node:http";
 import {
   existsSync,
@@ -30,12 +40,17 @@ import { promisify } from "node:util";
 import { Readable } from "node:stream";
 import { join, extname, resolve, sep } from "node:path";
 import { injectScriptsAtHeadStart, injectScriptsIntoHtml } from "@hyperframes/core/compiler";
-import { fpsToNumber, type Fps } from "@hyperframes/core";
+import { markForAnotherSite } from "@hyperframes/core/compiler/html-document";
+import { serviceWorkerScriptFetch } from "@hyperframes/core/studio-preview-mark";
+import { fpsToNumber, type Fps, terminalText } from "@hyperframes/core";
+import { isPrivateFileUnder, isStudioPrivatePath } from "@hyperframes/core/safe-path";
 import { stripSdrPngColourTags } from "@hyperframes/core/compiler/png-colour-tags";
 import { openRangeEnd } from "@hyperframes/studio-server/media-range";
 import { getVerifiedHyperframeRuntimeSource } from "./hyperframeRuntimeLoader.js";
+import { servedPath } from "./servedPath.js";
 import { getHfEarlyStub } from "../generated/hf-early-stub-inline.js";
 import { defaultLogger, type ProducerLogger } from "../logger.js";
+import { refusesOutsideLink } from "../utils/paths.js";
 
 const readFileAsync = promisify(readFile);
 
@@ -98,6 +113,7 @@ const MIME_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
   ".mjs": "application/javascript; charset=utf-8",
+  ".cjs": "application/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".cube": "text/plain; charset=utf-8",
   ".png": "image/png",
@@ -428,19 +444,7 @@ const VIRTUAL_TIME_SHIM = String.raw`(function() {
  * Render mode extension -- adds renderSeek() for frame-accurate seeking
  * without media sync (videos are replaced with frame images during render).
  */
-const RENDER_SEEK_MODE =
-  process.env.PRODUCER_RUNTIME_RENDER_SEEK_MODE === "strict-boundary"
-    ? "strict-boundary"
-    : "preview-phase";
 const RENDER_SEEK_DIAGNOSTICS = process.env.PRODUCER_DEBUG_SEEK_DIAGNOSTICS === "true";
-const RENDER_SEEK_STEP = Math.max(
-  1 / 600,
-  Number(process.env.PRODUCER_RENDER_SEEK_STEP || 1 / 120),
-);
-const RENDER_SEEK_OFFSET_FRACTION = Math.max(
-  0,
-  Math.min(0.95, Number(process.env.PRODUCER_RUNTIME_RENDER_SEEK_OFFSET_FRACTION || 0.5)),
-);
 
 export function resolveRenderFpsConfig(fps: Fps | undefined): {
   value: number;
@@ -455,17 +459,23 @@ export function resolveRenderFpsConfig(fps: Fps | undefined): {
   return { value, source: "render-options" };
 }
 
-function buildRenderModeScript(fps: Fps | undefined): string {
+function buildRenderModeScript(fps: Fps | undefined, overrides: CaptureOverrides): string {
   const renderFps = resolveRenderFpsConfig(fps);
+  const seekMode = overrides.strictBoundarySeek === true ? "strict-boundary" : "preview-phase";
+  const seekStep = Math.max(1 / 600, overrides.seekStep ?? CAPTURE_OVERRIDE_DEFAULTS.seekStep);
+  const seekOffsetFraction = Math.max(
+    0,
+    Math.min(0.95, overrides.seekOffsetFraction ?? CAPTURE_OVERRIDE_DEFAULTS.seekOffsetFraction),
+  );
   return `(function() {
   var __realSetTimeout =
     window.__HF_VIRTUAL_TIME__ && typeof window.__HF_VIRTUAL_TIME__.originalSetTimeout === "function"
       ? window.__HF_VIRTUAL_TIME__.originalSetTimeout
       : window.setTimeout.bind(window);
-  var __seekMode = ${JSON.stringify(RENDER_SEEK_MODE)};
+  var __seekMode = ${JSON.stringify(seekMode)};
   var __seekDiagnostics = ${RENDER_SEEK_DIAGNOSTICS ? "true" : "false"};
-  var __seekStep = ${RENDER_SEEK_STEP};
-  var __seekOffsetFraction = ${RENDER_SEEK_OFFSET_FRACTION};
+  var __seekStep = ${seekStep};
+  var __seekOffsetFraction = ${seekOffsetFraction};
   var __renderFps = ${renderFps.value};
   var __renderFpsSource = ${JSON.stringify(renderFps.source)};
   var __renderFpsFallbackReason = ${JSON.stringify(renderFps.fallbackReason ?? null)};
@@ -718,8 +728,12 @@ export interface FileServerOptions {
   fps?: Fps;
   /** Suppress browser audio requests when the caller mixes audio separately. */
   framesOnly?: boolean;
+  captureOverrides?: CaptureOverrides;
   /** Strip embedded runtime scripts from HTML before injection. Default: true. */
   stripEmbeddedRuntime?: boolean;
+  /** Serve project symlinks that lead outside projectDir, as local preview does. Default: false. */
+  allowOutsideProjectAssets?: boolean;
+  includeOutsideScripts?: boolean;
 }
 
 export interface FileServerHandle {
@@ -761,17 +775,15 @@ export function closeFileServerSafely(
   }
 }
 
+const NO_FILE_AT_NAME = new Set(["ENOENT", "ENOTDIR", "ENAMETOOLONG"]);
+
 function openRegularFile(filePath: string) {
   let fd: number;
   try {
     // Reject FIFOs with fstat without waiting for a writer to connect.
     fd = openSync(filePath, constants.O_RDONLY | constants.O_NONBLOCK);
   } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      (error.code === "ENOENT" || error.code === "ENOTDIR")
-    )
+    if (error instanceof Error && "code" in error && NO_FILE_AT_NAME.has(String(error.code)))
       return null;
     // A failed open of a directory/socket has platform-specific errors.
     // Classifying it here never authorizes a later pathname read.
@@ -790,7 +802,14 @@ function openRegularFile(filePath: string) {
 }
 
 export function createFileServer(options: FileServerOptions): Promise<FileServerHandle> {
-  const { projectDir, compiledDir, port = 0, stripEmbeddedRuntime = true } = options;
+  const {
+    projectDir,
+    compiledDir,
+    port = 0,
+    stripEmbeddedRuntime = true,
+    allowOutsideProjectAssets = false,
+    includeOutsideScripts = false,
+  } = options;
 
   // HF_EARLY_STUB must run before *any* page script so libraries that write
   // to window.__hf during page-script execution (e.g. shader-transitions
@@ -805,10 +824,12 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
   ];
   // Default scripts: Hyperframe runtime in <head>, render mode in </body>
   const headScripts = options.headScripts ?? [getVerifiedHyperframeRuntimeSource()];
-  const bodyScripts = options.bodyScripts ?? [buildRenderModeScript(options.fps), HF_BRIDGE_SCRIPT];
+  const bodyScripts = options.bodyScripts ?? [
+    buildRenderModeScript(options.fps, withCaptureDefaults(options.captureOverrides)),
+    HF_BRIDGE_SCRIPT,
+  ];
 
   const app = new Hono();
-
   const { captureHeaders, resolveCaptureAsset } = renderHost();
   if (captureHeaders) {
     app.use("*", async (c, next) => {
@@ -818,6 +839,25 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
       }
     });
   }
+  const htmlCache = new Map<string, { key: string; html: string }>();
+  const warnLeftOut = (line: string) => console.warn(`[FileServer] ${terminalText(line)}`);
+  const outsidePolicy = { includeScripts: includeOutsideScripts };
+  let listeningPort = -1;
+
+  const warnRefused = (line: string) => warnLeftOut(boundedPageText(line));
+  refuseSignInReturns(app, warnRefused);
+  answerPageLoadsFromOwnOriginOnly(app, warnRefused);
+  app.use(async function loadEachFileOnlyAsItsNamedType(c, next) {
+    await next();
+    c.res.headers.set("X-Content-Type-Options", "nosniff");
+  });
+  answerOwnLoopbackHostOnly(app, () => listeningPort);
+  app.use(async function refuseServiceWorkerScripts(c, next) {
+    const serviceWorker = c.req.header("service-worker");
+    if (!serviceWorkerScriptFetch({ serviceWorker, fetchDest: c.req.header("sec-fetch-dest") }))
+      return next();
+    return c.text("Forbidden", 403);
+  });
 
   app.get("/*", async (c) => {
     if (options.framesOnly && c.req.header("sec-fetch-dest") === "audio") {
@@ -826,25 +866,11 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
     let requestPath = c.req.path;
     if (requestPath === "/") requestPath = "/index.html";
 
-    const relativePath = requestPath
-      .replace(/^\//, "")
-      .split("/")
-      .map((seg) => {
-        try {
-          return decodeURIComponent(seg);
-        } catch {
-          return seg;
-        }
-      })
-      .join("/");
+    const relativePath = servedPath(requestPath);
 
-    // Resolve against compiledDir first (preferred — overrides project files
-    // for compositions emitted by the build), then projectDir as fallback.
-    // Each candidate is rejected if `..` segments push it outside the
-    // intended root: `path.join` normalizes traversal but does not enforce
-    // containment, so a request like `GET /../etc/passwd` would otherwise
-    // be served straight off the filesystem. Keep this lexical so project
-    // symlinks to sibling asset directories behave like preview mode.
+    // compiledDir (the build's output) wins over projectDir. A candidate `..` pushes outside its root is
+    // rejected: `path.join` does not enforce containment, so `GET /../etc/passwd` would be served.
+    // compiledDir stays lexical: it links extracted frame directories in from the work directory.
     let file: ReturnType<typeof openRegularFile> = null;
     for (const root of compiledDir ? [compiledDir, projectDir] : [projectDir]) {
       if (resolveCaptureAsset) {
@@ -853,14 +879,22 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
         if (asset !== null) file = openRegularFile(asset);
       } else {
         const candidate = join(root, relativePath);
-        if (isPathInside(candidate, root)) file = openRegularFile(candidate);
+        const resolveSymlinks = !allowOutsideProjectAssets && root !== compiledDir;
+        if (!isPathInside(candidate, root, { resolveSymlinks })) continue;
+        if (isPrivateFileUnder(root, candidate, isStudioPrivatePath)) continue;
+        const checksLinks = allowOutsideProjectAssets && root !== compiledDir;
+        if (checksLinks && refusesOutsideLink(root, candidate, warnLeftOut, outsidePolicy))
+          continue;
+        file = openRegularFile(candidate);
       }
       if (file) break;
     }
 
     if (!file) {
+      const font = await referencedFontResponse(projectDir, new URL(c.req.url), c.req.raw.method);
+      if (font) return font;
       if (!/favicon\.ico$/i.test(requestPath)) {
-        console.warn(`[FileServer] 404 Not Found: ${requestPath}`);
+        console.warn(`[FileServer] 404 Not Found: ${terminalText(boundedPageText(requestPath))}`);
       }
       return c.text("Not found", 404);
     }
@@ -872,13 +906,13 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
       const contentType = MIME_TYPES[ext] || "application/octet-stream";
 
       if (ext === ".html") {
-        // Use the async read here so we don't block the Node event loop while
-        // reading an HTML file (typically small, but a 200KB+ AI-generated
-        // composition during a concurrent render still costs a ms of stall).
-        // The injection step is sync — it's pure string ops on the buffered
-        // HTML — but the read itself is the only step that touches the disk.
-        const rawHtml = await readFileAsync(fd, "utf-8");
         const isIndex = relativePath === "index.html";
+        const cacheKey = `${stat.mtimeMs}:${stat.size}:${preHeadScripts.length}:${isIndex ? 1 : 0}`;
+        const cached = htmlCache.get(filePath);
+        if (cached?.key === cacheKey) {
+          return c.text(cached.html, 200, { "Content-Type": contentType });
+        }
+        const rawHtml = await readFileAsync(fd, "utf-8");
         let html = rawHtml;
         if (preHeadScripts.length > 0) {
           html = injectScriptsAtHeadStart(html, preHeadScripts);
@@ -886,20 +920,48 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
         html = isIndex
           ? injectScriptsIntoHtml(html, headScripts, bodyScripts, stripEmbeddedRuntime)
           : html;
+        html = markForAnotherSite(html);
+        if (htmlCache.size >= 32) {
+          const oldest = htmlCache.keys().next().value;
+          if (oldest !== undefined) htmlCache.delete(oldest);
+        }
+        htmlCache.set(filePath, { key: cacheKey, html });
         return c.text(html, 200, { "Content-Type": contentType });
       }
 
       if (ext === ".png") {
-        const untagged = stripSdrPngColourTags(await readFileAsync(fd));
-        if (untagged) {
-          const headers = {
-            "Content-Type": contentType,
-            "Content-Length": String(untagged.length),
-          };
-          return new Response(c.req.method === "HEAD" ? null : new Uint8Array(untagged), {
-            headers,
+        const rawPng = await readFileAsync(fd);
+        const body = stripSdrPngColourTags(rawPng) ?? rawPng;
+        const pngRange = parseRangeHeader(c.req.header("range"), body.length, contentType);
+        if (pngRange.kind === "unsatisfiable") {
+          return new Response(null, {
+            status: 416,
+            headers: {
+              "Content-Type": contentType,
+              "Content-Range": `bytes */${body.length}`,
+              "Accept-Ranges": "bytes",
+            },
           });
         }
+        const slice =
+          pngRange.kind === "satisfiable" ? body.subarray(pngRange.start, pngRange.end + 1) : body;
+        const headers: Record<string, string> = {
+          "Content-Type": contentType,
+          "Content-Length": String(slice.length),
+          "Accept-Ranges": "bytes",
+          ...(pngRange.kind === "satisfiable"
+            ? { "Content-Range": `bytes ${pngRange.start}-${pngRange.end}/${body.length}` }
+            : {}),
+        };
+        const view = new Uint8Array(
+          slice.buffer as ArrayBuffer,
+          slice.byteOffset,
+          slice.byteLength,
+        );
+        return new Response(c.req.method === "HEAD" ? null : view, {
+          status: pngRange.kind === "satisfiable" ? 206 : 200,
+          headers,
+        });
       }
 
       // Stream binary file content rather than buffering it with readFileSync.
@@ -985,6 +1047,7 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
       const bound =
         port === 0 ? settleOnBrowserSafePort(server, "127.0.0.1") : Promise.resolve(info.port);
       bound.then((boundPort) => {
+        listeningPort = boundPort;
         resolve({
           url: `http://localhost:${boundPort}`,
           port: boundPort,

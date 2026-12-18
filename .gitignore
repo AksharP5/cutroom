@@ -21,3 +21,5 @@ vendor/@hyperframes/*/docs/
 vendor/@hyperframes/*/schemas/
 vendor/@hyperframes/*/LICENSE
 vendor/@hyperframes/*/README.md
+vendor/@hyperframes/share/src/
+vendor/@hyperframes/share/scripts/

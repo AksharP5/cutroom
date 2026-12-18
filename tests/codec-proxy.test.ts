@@ -122,7 +122,7 @@ test.skipIf(!tools)(
         "-f",
         "lavfi",
         "-i",
-        "color=c=red@0.65:s=160x96:r=12:d=2,format=rgba",
+        "color=c=red@0.65:s=320x288:r=12:d=2,format=rgba",
         "-threads",
         "1",
         "-c:v",
@@ -144,7 +144,7 @@ test.skipIf(!tools)(
       const warm = await ready(head);
       expect(warm.status).toBe(200);
       expect(warm.body).toBeNull();
-      const cachePath = getProxyCachePath(project.path, source, "vp8");
+      const cachePath = await getProxyCachePath(project.path, source, "vp8");
       const bytes = await Bun.file(cachePath).bytes();
       expect(bytes.byteLength).toBeGreaterThan(100);
       expect(warm.headers.get("content-length")).toBe(String(bytes.byteLength));

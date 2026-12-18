@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import { chromiumSocketPathFits } from "./ownedDirectories.ts";
 
 function replaceOnce(
@@ -16,10 +16,12 @@ function replaceOnce(
 }
 
 export function registerPuppeteerLaunch(scratchDir?: string) {
-  const version = "3.2.2";
+  const version = "3.2.4";
   const manifest: unknown = JSON.parse(
     readFileSync(
-      new URL("../package.json", import.meta.resolve("@puppeteer/browsers")),
+      createRequire(import.meta.resolve("puppeteer-core")).resolve(
+        "@puppeteer/browsers/package.json",
+      ),
       "utf8",
     ),
   );

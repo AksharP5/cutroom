@@ -1,4 +1,5 @@
-// Modified by Cutroom to move samples over loopback as raw bytes and process 24-bit PCM.
+// Modified by Cutroom to move browser-rendered samples over loopback as raw bytes and process
+// 24-bit PCM.
 /**
  * Applies an audio FX chain to a WAV at render time.
  *
@@ -26,19 +27,87 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { getAudioFxRuntimeScript } from "@hyperframes/core/audio-fx-runtime";
-import { enabledAudioFxNodes, type HfAudioFxChain } from "@hyperframes/core/audio-fx";
+import {
+  canRenderAudioFxChainInProcess,
+  renderAudioFxChainInProcess,
+} from "@hyperframes/core/audio-fx-processors";
+import {
+  assertAudioFxChainNodeLimit,
+  AudioFxChainError,
+  enabledAudioFxNodes,
+  MAX_AUDIO_FX_CHAIN_NODES,
+  type HfAudioFxChain,
+} from "@hyperframes/core/audio-fx";
 import { serializeAutomation, type HfAutomation } from "@hyperframes/core/audio-automation";
 import { acquireBrowser, buildChromeArgs } from "./browserManager.js";
 import { listenOnBrowserSafePort } from "../utils/browserSafePort.js";
+import { openPage } from "./openPage.js";
 import { createEnvelopeWalker } from "./audioVolumeEnvelope.js";
 import { riffChunks, wavFormatTag } from "./wavChunks.js";
 import { windowPrerollSeconds } from "./audioFxWarmup.js";
 import type { AudioVolumeKeyframe } from "./audioMixer.types.js";
+import { terminalText } from "@hyperframes/core";
 
+/** `retryable` is false only when the same input fails the same way: a bad WAV, an input past the size limit. */
 export class AudioFxRenderError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly retryable = true,
+    readonly owner: "user" | "system" = "system",
+  ) {
     super(message);
     this.name = "AudioFxRenderError";
+  }
+}
+
+/** Max enabled-node × frame work budget per track (a full chain over 4 hours at 48 kHz). */
+const MAX_AUDIO_FX_WORK_NODE_FRAMES = MAX_AUDIO_FX_CHAIN_NODES * 48_000 * 4 * 3_600;
+
+function assertChainWithinRenderBounds(chain: HfAudioFxChain, trackId: string): void {
+  try {
+    assertAudioFxChainNodeLimit(chain.nodes.length);
+  } catch (err) {
+    if (err instanceof AudioFxChainError) {
+      throw new AudioFxRenderError(`Audio FX for track ${trackId}: ${err.message}`, false, "user");
+    }
+    throw err;
+  }
+}
+
+function assertWorkWithinBudget(
+  enabledCount: number,
+  frames: number,
+  trackId: string,
+  maxWorkNodeFrames = MAX_AUDIO_FX_WORK_NODE_FRAMES,
+): void {
+  const work = enabledCount * frames;
+  if (work > maxWorkNodeFrames) {
+    throw new AudioFxRenderError(
+      `Audio FX for track ${trackId}: ${enabledCount} enabled nodes across ${frames} frames exceeds the render work limit`,
+      false,
+      "user",
+    );
+  }
+}
+
+async function runInProcessPlanes(
+  planes: readonly Float32Array[],
+  sampleRate: number,
+  chain: HfAudioFxChain,
+  elapsed: number,
+  trackId: string,
+  signal: AbortSignal | undefined,
+): Promise<Float32Array[]> {
+  try {
+    return await renderAudioFxChainInProcess(planes, sampleRate, chain, elapsed, { signal });
+  } catch (err) {
+    if (signal?.aborted) {
+      throw new AudioFxRenderError(`Audio FX cancelled for track ${trackId}`);
+    }
+    if (err instanceof AudioFxChainError) {
+      throw new AudioFxRenderError(`Audio FX for track ${trackId}: ${err.message}`, false, "user");
+    }
+    throw err;
   }
 }
 
@@ -66,7 +135,8 @@ function readWavChunks(buf: Buffer): {
   for (const { id, body, size } of riffChunks(buf)) {
     if (id === "fmt ") {
       const format = wavFormatTag(buf, body, size);
-      if (format === null) throw new AudioFxRenderError("Invalid or unsupported WAV format header");
+      if (format === null)
+        throw new AudioFxRenderError("Invalid or unsupported WAV format header", false);
       head.format = format;
       head.channels = buf.readUInt16LE(body + 2);
       head.sampleRate = buf.readUInt32LE(body + 4);
@@ -134,10 +204,10 @@ export function readWavHeader(path: string): WavHeader | null {
 export function readWav(path: string): WavData {
   const buf = readFileSync(path);
   if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF") {
-    throw new AudioFxRenderError(`Not a WAV file: ${path}`);
+    throw new AudioFxRenderError(`Not a WAV file: ${path}`, false);
   }
   const { format, channels, sampleRate, bits, data } = readWavChunks(buf);
-  if (!data) throw new AudioFxRenderError(`WAV has no data chunk: ${path}`);
+  if (!data) throw new AudioFxRenderError(`WAV has no data chunk: ${path}`, false);
   return {
     samples: decodeSamples(data, format, bits, path),
     sampleRate,
@@ -166,7 +236,7 @@ function decodeSamples(data: Buffer, format: number, bits: number, path: string)
     for (let i = 0; i < n; i++) out[i] = data.readIntLE(i * bytes, bytes) / scale;
     return out;
   }
-  throw new AudioFxRenderError(`Unsupported WAV format ${format}/${bits}-bit: ${path}`);
+  throw new AudioFxRenderError(`Unsupported WAV format ${format}/${bits}-bit: ${path}`, false);
 }
 
 function wavHeader(bytes: number, sampleRate: number, channels: number, bits: number): Buffer {
@@ -378,14 +448,23 @@ function chainPrerollSeconds(
   );
   if (capped) {
     console.warn(
-      `Audio FX for track ${trackId}: the chain remembers longer than the ${limits.maxPrerollSeconds}s pre-roll cap, so its oldest repeats are cut at window seams`,
+      terminalText(
+        `Audio FX for track ${trackId}: the chain remembers longer than the ${limits.maxPrerollSeconds}s pre-roll cap, so its oldest repeats are cut at window seams`,
+      ),
     );
   }
   return seconds;
 }
 
+type SegmentPlanesRenderer = (
+  planes: Float32Array[],
+  sampleRate: number,
+  chain: HfAudioFxChain,
+  elapsed: number,
+) => Promise<Float32Array[]>;
+
 async function renderInSegments(
-  render: RenderPlanes,
+  renderPlanes: SegmentPlanesRenderer,
   inputWav: string,
   header: WavHeader,
   chain: HfAudioFxChain,
@@ -418,7 +497,7 @@ async function renderInSegments(
       }
       const planes = deinterleave(readFrames(inFd, header, seg.readFrom, seg.readTo), channels);
       applyInputGain(planes, options.inputGain);
-      const outPlanes = await render(planes, sampleRate, chain, "", seg.readFrom / sampleRate);
+      const outPlanes = await renderPlanes(planes, sampleRate, chain, seg.readFrom / sampleRate);
       const rendered = outPlanes[0]?.length ?? 0;
       if (rendered === 0) {
         throw new AudioFxRenderError(`Audio FX produced no samples for track ${options.trackId}`);
@@ -439,6 +518,21 @@ async function renderInSegments(
     if (outFd !== undefined) closeSync(outFd);
   }
   return gainAt !== null;
+}
+
+function finalizeRenderedPlanes(
+  outPlanes: Float32Array[],
+  input: WavData,
+  outputWav: string,
+  options: { trackId: string; envelope?: AudioFxEnvelope },
+): { path: string; envelopeBaked: boolean } {
+  if (outPlanes.length === 0 || (outPlanes[0]?.length ?? 0) === 0) {
+    throw new AudioFxRenderError(`Audio FX produced no samples for track ${options.trackId}`);
+  }
+  const gainAt = envelopeWalkerFor(options.envelope);
+  if (gainAt) applyEnvelopeToPlanes(outPlanes, input.sampleRate, gainAt);
+  writeWav(outputWav, interleave(outPlanes), input.sampleRate, outPlanes.length, input.bits);
+  return { path: outputWav, envelopeBaked: gainAt !== null };
 }
 
 type AudioFxEnvelope = {
@@ -475,9 +569,12 @@ export async function applyAudioFxChain(
     envelope?: AudioFxEnvelope;
     inputGain?: number;
     streaming?: Partial<AudioFxStreamingLimits>;
+    maxWorkNodeFrames?: number;
   },
 ): Promise<{ path: string; envelopeBaked: boolean }> {
-  if (enabledAudioFxNodes(chain).length === 0) return { path: inputWav, envelopeBaked: false };
+  assertChainWithinRenderBounds(chain, options.trackId);
+  const enabledCount = enabledAudioFxNodes(chain).length;
+  if (enabledCount === 0) return { path: inputWav, envelopeBaked: false };
   if (!existsSync(inputWav)) {
     throw new AudioFxRenderError(`Audio FX input is missing: ${inputWav}`);
   }
@@ -487,11 +584,37 @@ export async function applyAudioFxChain(
   const header = options.automation ? null : readWavHeader(inputWav);
   const streamed = header !== null && header.dataBytes > limits.aboveBytes;
 
+  const inProcess = canRenderAudioFxChainInProcess(chain, options.automation);
+
   if (streamed) {
+    const totalFrames = Math.floor(header.dataBytes / ((header.channels * header.bits) / 8));
+    assertWorkWithinBudget(enabledCount, totalFrames, options.trackId, options.maxWorkNodeFrames);
+    if (inProcess) {
+      return {
+        path: outputWav,
+        envelopeBaked: await renderInSegments(
+          (planes, sampleRate, segChain, elapsed) =>
+            runInProcessPlanes(
+              planes,
+              sampleRate,
+              segChain,
+              elapsed,
+              options.trackId,
+              options.signal,
+            ),
+          inputWav,
+          header,
+          chain,
+          outputWav,
+          options,
+          limits,
+        ),
+      };
+    }
     return withFxBrowser(options, async (render) => ({
       path: outputWav,
       envelopeBaked: await renderInSegments(
-        render,
+        (planes, sampleRate, segChain, elapsed) => render(planes, sampleRate, segChain, "", elapsed),
         inputWav,
         header,
         chain,
@@ -506,19 +629,32 @@ export async function applyAudioFxChain(
     const why = options.automation
       ? "parameter automation is not supported on inputs over 2 GiB"
       : "the WAV header of an input over 2 GiB could not be read";
-    throw new AudioFxRenderError(`Audio FX for track ${options.trackId}: ${why} (${inputWav})`);
+    throw new AudioFxRenderError(
+      `Audio FX for track ${options.trackId}: ${why} (${inputWav})`,
+      false,
+    );
   }
   const input = readWav(inputWav);
   const planes = deinterleave(input.samples, input.channels);
   applyInputGain(planes, options.inputGain);
-  // An empty track has nothing to process — and an OfflineAudioContext of zero
-  // length throws, which is fatal for the WHOLE render rather than this track:
-  // the error travels past the mixer's per-track failure collector. ffmpeg
-  // writes an empty but structurally valid WAV whenever a clip's trim starts
-  // past the end of its source, so one mis-set `data-media-start` used to take
-  // the render down. Guarded here as well as in the runtime so an empty track
-  // never costs a browser.
-  if ((planes[0]?.length ?? 0) === 0) return { path: inputWav, envelopeBaked: false };
+  const frames = planes[0]?.length ?? 0;
+  if (frames === 0) return { path: inputWav, envelopeBaked: false };
+  assertWorkWithinBudget(enabledCount, frames, options.trackId, options.maxWorkNodeFrames);
+
+  if (inProcess) {
+    if (options.signal?.aborted) {
+      throw new AudioFxRenderError(`Audio FX cancelled for track ${options.trackId}`);
+    }
+    const outPlanes = await runInProcessPlanes(
+      planes,
+      input.sampleRate,
+      chain,
+      0,
+      options.trackId,
+      options.signal,
+    );
+    return finalizeRenderedPlanes(outPlanes, input, outputWav, options);
+  }
 
   return withFxBrowser(options, async (render) => {
     const outPlanes = await render(
@@ -527,18 +663,7 @@ export async function applyAudioFxChain(
       chain,
       options.automation ? serializeAutomation(options.automation) : "",
     );
-    if (outPlanes.length === 0 || (outPlanes[0]?.length ?? 0) === 0) {
-      throw new AudioFxRenderError(`Audio FX produced no samples for track ${options.trackId}`);
-    }
-    // Null when the keyframes normalise away to nothing — then the mixer's
-    // own paths still own this track's gain, so say so rather than claiming
-    // a bake that never happened.
-    const gainAt = envelopeWalkerFor(options.envelope);
-    if (gainAt) applyEnvelopeToPlanes(outPlanes, input.sampleRate, gainAt);
-    // Same format in as out: a float input is a group sub-mix whose headroom
-    // must survive to its fader (see writeWav).
-    writeWav(outputWav, interleave(outPlanes), input.sampleRate, outPlanes.length, input.bits);
-    return { path: outputWav, envelopeBaked: gainAt !== null };
+    return finalizeRenderedPlanes(outPlanes, input, outputWav, options);
   });
 }
 
@@ -624,7 +749,7 @@ async function withFxBrowser<T>(
     return await body(async (planes, sampleRate, chain, automationJson, elapsed = 0) => {
       input = planes;
       // A fresh page per render, so the browser never holds more than one window of audio.
-      const page = await browser.newPage();
+      const page = await openPage(browser);
       try {
         await page.goto(`http://127.0.0.1:${port}${base}`, { waitUntil: "domcontentloaded" });
         await page.addScriptTag({ content: getAudioFxRuntimeScript() });

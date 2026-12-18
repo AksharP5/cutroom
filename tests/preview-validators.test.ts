@@ -88,18 +88,21 @@ test("raw nested previews preserve source bytes and revalidate against image def
     await writeFile(join(directory, "scene.htm"), scene);
     const preview = `/api/projects/${project.id}/preview/compositions`;
 
-    const plain = await app.request(`${preview}/plain.html`);
+    const sameOrigin = { "sec-fetch-site": "same-origin" };
+    const plain = await app.request(`${preview}/plain.html`, {
+      headers: sameOrigin,
+    });
     expect(plain.headers.get("Content-Length")).toBe(String(bytes.length));
     expect(Buffer.from(await plain.arrayBuffer())).toEqual(bytes);
 
     // Studio emits source validators for .htm once the file has settled.
     await Bun.sleep(3_100);
     const url = `${preview}/scene.htm`;
-    const initial = await app.request(url);
+    const initial = await app.request(url, { headers: sameOrigin });
     const validator = initial.headers.get("ETag");
     if (!validator) throw new Error("Expected a settled source validator.");
     expect(await initial.text()).toBe(scene);
-    const headers = { "If-None-Match": validator };
+    const headers = { ...sameOrigin, "If-None-Match": validator };
     const unchanged = await app.request(url, { headers });
     expect(unchanged.status).toBe(304);
     expect(unchanged.headers.get("ETag")).toBe(validator);

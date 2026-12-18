@@ -23,16 +23,19 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Fps } from "@hyperframes/core";
 import {
+  AudioFxRenderError,
   MIXED_AUDIO_FILENAME,
   audioFailureDiagnostics,
   processCompositionAudio,
   removeScratch,
   collectScratchLeftovers,
+  withFfmpegProgress,
   type AudioProcessingFailure,
   type MixResult,
 } from "@hyperframes/engine";
-import type { CompositionMetadata } from "../shared.js";
-import type { ProducerLogger } from "../../../logger.js";
+import { audioWorkDir, type CompositionMetadata } from "../shared.js";
+import { mediaAssetRoots } from "../../assetMediaType.js";
+import { logErrorStack, type ProducerLogger } from "../../../logger.js";
 import { encoderFailureError } from "../encoderInterruption.js";
 import { limitDeliveryPeaks } from "../audioDeliveryLimit.js";
 import { deliverLoudness } from "../audioDeliveryLoudness.js";
@@ -44,9 +47,11 @@ export interface AudioStageInput {
   workDir: string;
   /** `join(workDir, "compiled")`; passed through to the audio mixer for asset resolution. */
   compiledDir?: string;
-  /** Probed video frame count and exact frame rate define the delivered audio length. */
+  /** The film's frame count and exact frame rate define the mixed audio length. */
   totalFrames: number;
   fps: Fps;
+  /** Deliver only these film frames' audio, cut from the whole mix. */
+  frameWindow?: { startFrame: number; endFrame: number };
   /** Timeout forwarded to ffmpeg subprocesses used by the audio mixer. */
   ffmpegProcessTimeout: number;
   /** Master gain forwarded to the audio mixer. */
@@ -56,6 +61,7 @@ export interface AudioStageInput {
   masterFxChain?: string;
   urlByAbsentLocalPath?: ReadonlyMap<string, string>;
   audioSidecarUrlByLocalPath?: ReadonlyMap<string, string>;
+  allowOutsideProjectAssets?: boolean;
   abortSignal: AbortSignal | undefined;
   assertNotAborted: () => void;
   /** Where a per-track failure's detail goes. Optional so tests need not pass one. */
@@ -64,11 +70,14 @@ export interface AudioStageInput {
   keepDeliverySource?: boolean;
   /** Seconds of this mix whose loudness is measured; the whole mix when unset. */
   loudnessWindow?: { start: number; end: number };
+  onFfmpegProgress?: () => void;
 }
 
 export interface AudioStageResult {
   /** Actual delivery attenuation, for the render warning and metadata. */
   audioLoweredDb?: number;
+  /** True when `audioOutputPath` passed true-peak guarding in this stage. */
+  audioPeakVerified?: boolean;
   /** Always `join(workDir, MIXED_AUDIO_FILENAME)`. */
   audioOutputPath: string;
   /** The PCM `audioOutputPath` encodes, when `keepDeliverySource` asked for it. */
@@ -104,7 +113,8 @@ function assertAudioNotInterrupted(failures: readonly AudioProcessingFailure[] |
 
 export function runAudioStage(input: AudioStageInput): Promise<AudioStageResult> {
   return collectScratchLeftovers(
-    () => runAudioStageScoped(input),
+    () =>
+      withFfmpegProgress(input.onFfmpegProgress ?? (() => {}), () => runAudioStageScoped(input)),
     (left) => {
       if (left.length > 0) input.log?.warn("[audio] scratch left behind", { count: left.length });
     },
@@ -114,13 +124,18 @@ export function runAudioStage(input: AudioStageInput): Promise<AudioStageResult>
 async function runAudioStageScoped(input: AudioStageInput): Promise<AudioStageResult> {
   const stageStart = Date.now();
   const pcmSourcePath = join(input.workDir, "audio-source.wav");
+  const seconds = (frames: number) => (frames * input.fps.den) / input.fps.num;
   const duration =
-    renderHost().audioDuration?.(input.totalFrames, input.fps) ??
-    (input.totalFrames * input.fps.den) / input.fps.num;
+    renderHost().audioDuration?.(input.totalFrames, input.fps) ?? seconds(input.totalFrames);
+  const window = input.frameWindow && {
+    startSeconds: seconds(input.frameWindow.startFrame),
+    durationSeconds: seconds(input.frameWindow.endFrame - input.frameWindow.startFrame),
+  };
   let deliverySourcePath: string | undefined;
   try {
-    const result = await mixAudioForDelivery(input, duration, pcmSourcePath);
+    const result = await mixAudioForDelivery(input, duration, pcmSourcePath, window);
     let audioLoweredDb: number | undefined;
+    let audioPeakVerified: boolean | undefined;
     if (result.hasAudio) {
       const guardStart = Date.now();
       input.onProgress?.("check", 0, 1);
@@ -129,7 +144,7 @@ async function runAudioStageScoped(input: AudioStageInput): Promise<AudioStageRe
         await deliverLoudness(loudness, {
           audioPath: result.audioOutputPath,
           sourcePath: pcmSourcePath,
-          targetDurationSeconds: duration,
+          targetDurationSeconds: window?.durationSeconds ?? duration,
           window: input.loudnessWindow,
           signal: input.abortSignal,
           timeoutMs: input.ffmpegProcessTimeout,
@@ -138,9 +153,10 @@ async function runAudioStageScoped(input: AudioStageInput): Promise<AudioStageRe
         input,
         result.audioOutputPath,
         pcmSourcePath,
-        duration,
+        window?.durationSeconds ?? duration,
       );
       audioLoweredDb = guard.loweredDb;
+      audioPeakVerified = true;
       input.onProgress?.("check", 1, 1);
       input.log?.info("[audio] phases", { ...result.audioPhaseMs, guard: Date.now() - guardStart });
       if (input.keepDeliverySource && !guard.sourceStale && existsSync(pcmSourcePath)) {
@@ -150,6 +166,7 @@ async function runAudioStageScoped(input: AudioStageInput): Promise<AudioStageRe
     return {
       ...result,
       audioLoweredDb,
+      audioPeakVerified,
       deliverySourcePath,
       audioProcessMs: Date.now() - stageStart,
     };
@@ -176,6 +193,7 @@ async function guardDeliveryPeaks(
   const peak = await constrainAacTruePeak({
     audioPath,
     sourcePath,
+    initialTruePeakDbfs: limited.measuredPeakDbfs,
     targetDurationSeconds: duration,
     signal: input.abortSignal,
     timeoutMs: input.ffmpegProcessTimeout,
@@ -184,10 +202,35 @@ async function guardDeliveryPeaks(
   return { loweredDb: peak.loweredDb, sourceStale: peak.sourceStale };
 }
 
+// The rejection that took the whole mix down, classified for the warning policy like a dropped track.
+// An effects failure keeps its own retry class; anything else may pass on another try.
+function rejectedMixFailure(err: unknown, detail: string): AudioProcessingFailure {
+  return {
+    stage: "internal",
+    reason: "internal",
+    owner: err instanceof AudioFxRenderError ? err.owner : "system",
+    retryable: err instanceof AudioFxRenderError ? err.retryable : true,
+    detail: detail.slice(0, 2_000),
+  };
+}
+
+function logAudioFailure(log: ProducerLogger | undefined, failure: AudioProcessingFailure): void {
+  log?.warn("Audio track failed", {
+    elementId: failure.elementId,
+    stage: failure.stage,
+    reason: failure.reason,
+    owner: failure.owner,
+    retryable: failure.retryable,
+    detail: failure.detail,
+  });
+  if (failure.cause !== undefined) logErrorStack(log, "Audio track failed", failure.cause);
+}
+
 async function mixAudioForDelivery(
   input: AudioStageInput,
   duration: number,
   pcmSourcePath: string,
+  window: { startSeconds: number; durationSeconds: number } | undefined,
 ): Promise<Omit<AudioStageResult, "audioProcessMs">> {
   const {
     projectDir,
@@ -222,7 +265,7 @@ async function mixAudioForDelivery(
       audioResult = await processCompositionAudio(
         audios,
         projectDir,
-        join(workDir, "audio-work"),
+        audioWorkDir(workDir),
         audioOutputPath,
         duration,
         abortSignal,
@@ -236,6 +279,12 @@ async function mixAudioForDelivery(
           // A loudness target changes the mix after this, so it encodes once, there.
           skipEncode: Boolean(renderHost().deliveryLoudness),
           onProgress: input.onProgress,
+          window,
+          assetRoots: input.allowOutsideProjectAssets
+            ? undefined
+            : compiledDir
+              ? mediaAssetRoots(projectDir, compiledDir)
+              : [projectDir],
         },
         compiledDir,
       );
@@ -243,26 +292,12 @@ async function mixAudioForDelivery(
       // An abort is the caller's own signal and must keep its own shape.
       assertNotAborted();
       const detail = err instanceof Error ? err.message : String(err);
+      logErrorStack(log, "Audio mix failed", err);
       return {
         audioOutputPath,
         hasAudio: false,
         audioError: detail,
-        // Synthesised rather than left undefined. The warning policy reads
-        // owner, retryability, reason and stage off this list, so reporting the
-        // FATAL failure — the one that took the whole mix down — with an empty
-        // one gave it strictly less classification than a single dropped track
-        // gets, which is the opposite of what this stage exists to do.
-        // "internal" is the honest bucket: the stages enumerate ffmpeg steps
-        // and this is the FX render, which is none of them.
-        audioFailures: [
-          {
-            stage: "internal",
-            reason: "internal",
-            owner: "system",
-            retryable: false,
-            detail: detail.slice(0, 2_000),
-          },
-        ],
+        audioFailures: [rejectedMixFailure(err, detail)],
       };
     }
     assertNotAborted();
@@ -282,16 +317,7 @@ async function mixAudioForDelivery(
       // and it was going nowhere: the render printed the warning code and
       // dropped everything that said why, so an audio failure could only be
       // diagnosed by re-running the mixer by hand outside the pipeline.
-      for (const failure of audioResult.failures ?? []) {
-        log?.warn("Audio track failed", {
-          elementId: failure.elementId,
-          stage: failure.stage,
-          reason: failure.reason,
-          owner: failure.owner,
-          retryable: failure.retryable,
-          detail: failure.detail,
-        });
-      }
+      for (const failure of audioResult.failures ?? []) logAudioFailure(log, failure);
     }
   }
 

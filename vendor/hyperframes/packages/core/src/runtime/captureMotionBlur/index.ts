@@ -38,7 +38,7 @@ import { swallow } from "../diagnostics";
 import { createCompositor, type MoverFrame } from "./composite";
 import { readMotionBlurSettings } from "../../motionBlurSettings";
 import { scanMovers, whileCallbacksMuted } from "./discover";
-import { createFilterTier } from "./filterTier";
+import { createFilterTier, FILTER_LIGHTER_LEVELS, setFilterPreviewQuality } from "./filterTier";
 import { compositionFingerprint, coverageSampler } from "./fingerprint";
 import { readMoverFrames, shutterTimes } from "./frames";
 import { createPoseReader } from "./pose";
@@ -46,6 +46,7 @@ import type { MotionBlurFingerprint } from "../../motionBlurFingerprint";
 import {
   type CaptureMotionBlurHost,
   type Config,
+  type HandedOffScan,
   type Report,
   type Tier,
   chooseTier,
@@ -198,6 +199,7 @@ function createInstance(host: CaptureMotionBlurHost, config: Config, form: HtmlI
   let scanMs = 0;
   let fingerprint: MotionBlurFingerprint | null = null;
   let scannedTimeline: unknown = undefined;
+  let lastScan: HandedOffScan | null = null;
   let scanDefect: CaptureDefect | null = null;
   let faceNow: () => boolean = () => false;
   const loggedBackstops = new Set<string>();
@@ -254,7 +256,8 @@ function createInstance(host: CaptureMotionBlurHost, config: Config, form: HtmlI
 
   const seek = (t: number): void => host.seek(t, !config.events);
   let readEvents = false;
-  const readSeek = (t: number): void => host.seek(t, !readEvents);
+  const measure = host.measure ?? host.seek;
+  const readSeek = (t: number): void => measure(t, !readEvents);
 
   function discover(restoreTo: number): void {
     scannedTimeline = host.timeline();
@@ -267,7 +270,7 @@ function createInstance(host: CaptureMotionBlurHost, config: Config, form: HtmlI
         scene: root,
         durationSeconds: duration,
         fps: host.fps,
-        seek: host.seek,
+        seek: measure,
         events: config.events,
         onStep: (i, steps) => defects.sample(i, steps, (i / steps) * duration),
         onFast: coverage.sample,
@@ -283,6 +286,13 @@ function createInstance(host: CaptureMotionBlurHost, config: Config, form: HtmlI
     fingerprint = compositionFingerprint(root, movers, coverage.covered);
     reader = createPoseReader(root, found.dynamic);
     scanMs = Math.round(performance.now() - s0);
+    lastScan = {
+      timeline: scannedTimeline,
+      discovery: { movers: found.movers, dynamic: found.dynamic, pads: found.pads },
+      readEvents,
+      fingerprint,
+      scanMs,
+    };
   }
 
   function frames(t: number, reads: number): { els: HTMLElement[]; frames: MoverFrame[] } {
@@ -439,6 +449,7 @@ function createInstance(host: CaptureMotionBlurHost, config: Config, form: HtmlI
     disabled = null;
     disabledCode = null;
     reader = null;
+    lastScan = null;
     src.addEventListener("paint", onPaint);
   }
 
@@ -488,9 +499,12 @@ function createInstance(host: CaptureMotionBlurHost, config: Config, form: HtmlI
   }
 
   /** Who should draw instead of capture: it turned itself off. */
-  function handOff(): CaptureDefect | null {
-    if (disabled) return { code: disabledCode ?? "capture-failures", reason: disabled };
-    return null;
+  function handOff(): { defect: CaptureDefect; scan: HandedOffScan | null } | null {
+    if (!disabled) return null;
+    return {
+      defect: { code: disabledCode ?? "capture-failures", reason: disabled },
+      scan: lastScan && lastScan.timeline === host.timeline() ? lastScan : null,
+    };
   }
 
   /** Scan when the timeline is new; true when the scan found a defect (blur is then off). */
@@ -618,12 +632,15 @@ function createInstance(host: CaptureMotionBlurHost, config: Config, form: HtmlI
     busy: (): boolean => pending !== null,
     rediscover: () => {
       reader = null;
+      lastScan = null;
       clearDefectBlock();
     },
   };
 }
 
-type Active = Tier & { handOff?: () => CaptureDefect | null };
+type Active = Tier & {
+  handOff?: () => { defect: CaptureDefect; scan: HandedOffScan | null } | null;
+};
 let instance: Active | null = null;
 let activeHost: CaptureMotionBlurHost | null = null;
 let activeConfig: Config | null = null;
@@ -750,12 +767,12 @@ function bindApi(w: CompositeWindow, config: Config): void {
 
 /** A scan that found a defect turned capture off for this timeline: draw with filters instead. */
 function settleTier(): void {
-  const defect = instance?.handOff?.();
-  if (!fallbackEnabled || !instance || !defect || !activeHost || !activeConfig) return;
+  const handoff = instance?.handOff?.();
+  if (!fallbackEnabled || !instance || !handoff || !activeHost || !activeConfig) return;
   instance.teardown();
-  instance = createFilterTier(activeHost, activeConfig, defect);
+  instance = createFilterTier(activeHost, activeConfig, handoff.defect, handoff.scan);
   onFallback = true;
-  console.info(`[motion-blur] filter fallback: ${defect.reason}`);
+  console.info(`[motion-blur] filter fallback: ${handoff.defect.reason}`);
 }
 
 /**
@@ -781,6 +798,15 @@ export function paintCaptureMotionBlur(
   // Nothing in flight (nothing moves, or blur turned off): leave the engine's composite step idle.
   if (engineMode && instance.busy()) armPageComposite();
   return done;
+}
+
+export function setMotionBlurPreviewQuality(level: number): void {
+  setFilterPreviewQuality(level);
+}
+
+export function motionBlurLighterLevels(): readonly number[] {
+  if (!instance || !onFallback || suspended) return [];
+  return instance.report().movers > 0 ? FILTER_LIGHTER_LEVELS : [];
 }
 
 /** True while a blurred frame is between its two captures: the page must hold still. */
@@ -817,16 +843,28 @@ function suspendCaptureMotionBlur(): void {
   instance?.suspend();
 }
 
-/** Test-only: drop module state between cases. */
-export function resetCaptureMotionBlurForTests(): void {
+export function teardownCaptureMotionBlur(): void {
   instance?.teardown();
   instance = null;
   activeHost = null;
   activeConfig = null;
   onFallback = false;
   suspended = false;
+  const w = window as CompositeWindow;
+  delete w.__hfMotionBlur;
+  if (ourResolver && w.__hf_page_composite_resolve === ourResolver) {
+    if (priorResolver) w.__hf_page_composite_resolve = priorResolver;
+    else delete w.__hf_page_composite_resolve;
+    w.__hf_page_composite_pending = false;
+  }
   priorResolver = null;
   ourResolver = null;
+}
+
+/** Test-only: drop module state between cases. */
+export function resetCaptureMotionBlurForTests(): void {
+  teardownCaptureMotionBlur();
+  setFilterPreviewQuality(1);
 }
 
 /** Test-only: judge the capture tier alone, without the filter fallback taking over. */

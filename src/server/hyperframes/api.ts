@@ -385,7 +385,11 @@ export function createHyperframesApi(
   api.use("/projects/:id/preview/*", async (c, next) => {
     if (c.req.method !== "GET") return next();
     const composition = requestSubPath(c.req.url, "projects/:id/preview");
-    if (composition.startsWith("comp/") || !/\.html?$/i.test(composition))
+    if (
+      !composition ||
+      composition.startsWith("comp/") ||
+      !/\.html?$/i.test(composition)
+    )
       return next();
     // Studio's raw .htm validator only tracks the source file. A scene or image can
     // resolve differently when a sibling file appears without editing this file.
@@ -439,6 +443,7 @@ export function createHyperframesApi(
     if (!overrides.success) return next();
     const project = await store.get(c.req.param("id"));
     const composition = requestSubPath(c.req.url, "projects/:id/preview/comp");
+    if (composition === null) return next();
     const rebased = rebaseImageOverrides(
       project.path,
       composition,
@@ -2062,6 +2067,7 @@ export function createHyperframesApi(
           c.req.url,
           composition ? "isolated/:key/preview/comp" : "isolated/:key/preview",
         );
+        if (file === null) return c.notFound();
         if (composition) activeCompositionPath = file;
         const canonical = await projectPath(project, file);
         const asset = relative(project.path, canonical)
@@ -2085,6 +2091,7 @@ export function createHyperframesApi(
               const headers = new Headers(c.req.raw.headers);
               headers.delete("If-None-Match");
               headers.set("Range", `bytes=${first}-${last}`);
+              headers.set("Sec-Fetch-Site", "same-origin");
               return api.request(`${url.origin}${target}`, {
                 headers,
                 signal: c.req.raw.signal,
@@ -2134,13 +2141,17 @@ export function createHyperframesApi(
           return proxy;
         }
       }
-      const forward = () =>
-        api.request(`${url.origin}${target}${url.search}`, {
-          headers: c.req.raw.headers,
+      const forward = () => {
+        // Cutroom already authorized the opaque isolated capability and isolates the response.
+        const forwardHeaders = new Headers(c.req.raw.headers);
+        forwardHeaders.set("Sec-Fetch-Site", "same-origin");
+        return api.request(`${url.origin}${target}${url.search}`, {
+          headers: forwardHeaders,
           ...(path.startsWith("preview/") && url.searchParams.has("hf-proxy")
             ? { method: c.req.method }
             : {}),
         });
+      };
       response = await (timingRead
         ? timingBuild.run(timingRead, forward)
         : forward());

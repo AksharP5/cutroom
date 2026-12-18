@@ -1,25 +1,16 @@
 // Modified by Cutroom to declare its live preview's adapter discovery hook, parked media, audition
-// gains, continuous audio runs and mixer controls.
+// gains, and continuous audio runs.
 import type {
-  RuntimeSeekOptions,
   RuntimeTimelineChildLike,
   RuntimeTimelineMessage,
   RuntimeTimelineLike,
   SceneAnimation,
 } from "./types";
-import type { RuntimeColorGradingApi } from "./colorGrading";
 import type { HyperframePickerApi } from "../inline-scripts/pickerApi";
 import type { PlayerAPI } from "../core.types";
 import type { ClipTree } from "./clipTree";
-import type { CompositionLengthSource } from "./compositionLength";
+import type { RuntimeGifFinding } from "./runtimeGif";
 import type { SvgSelectorAliases } from "../compiler/svgSelectorAliases";
-import type { PausedVideoFrameProvider } from "./pausedVideoFrames";
-
-export type AudioRun = {
-  owner: HTMLAudioElement;
-  followers: ReadonlySet<HTMLMediaElement>;
-  end: number;
-};
 
 type ThreeClockLike = {
   elapsedTime: number;
@@ -64,61 +55,12 @@ declare global {
     __clipManifest?: RuntimeTimelineMessage;
     __clipTree?: ClipTree;
     __hfSvgSelectorAliases?: SvgSelectorAliases;
-    __hf?: {
-      colorGrading?: RuntimeColorGradingApi;
-      onSwallowed?: (label: string, err: unknown) => void;
-      seek?: (timeSeconds: number, options?: RuntimeSeekOptions) => void;
-      duration?: number;
-      /** Which input set the length; the producer reports it with the render. */
-      lengthSource?: CompositionLengthSource;
-      /** How a length that no timeline supplied was found: the render telemetry reads this. */
-      durationSource?: {
-        source: "authored" | "derived" | "unresolved";
-        seconds: number | null;
-        pendingClips: number;
-      };
-      /** Where each animation's FIRST cycle ends, latest wins, in seconds (root timeline, CSS and
-       *  Lottie; never script-created WAAPI, media or the declared length); repeats may run past it.
-       *  Null when unknown. Studio reads it. */
-      animationEnd?: () => number | null;
-      /** The window a clip occupies on the composition clock, its start references resolved as the renderer does;
-       *  end is Infinity for the root. Null for an element with no timing. */
-      clipWindow?: (el: Element) => { start: number; end: number } | null;
-      setAudioRun?: (run: AudioRun | null) => void;
-      /** Borrow an element's playback while the transport clock is paused, so the
-       *  runtime's paused-side enforcement leaves it alone. Always release. */
-      leasePausedMedia?: (el: HTMLMediaElement) => void;
-      releasePausedMedia?: (el: HTMLMediaElement) => void;
-      setPausedVideoFrameProvider?: (provider: PausedVideoFrameProvider | null) => void;
-      /** Where Studio's loop wraps to while it plays, or null: the clips due there stay loaded. */
-      setLoopStart?: (seconds: number | null) => void;
-      /** Read-only level taps for the Studio meters: nothing exists until
-       *  `start()`, and `stop()` removes every tap. Peaks are linear per channel. */
-      audioMeter?: {
-        start(): void;
-        stop(): void;
-        read(): {
-          master: { l: number; r: number };
-          groups: Record<string, { l: number; r: number }>;
-        };
-        /** Cutroom: a group's fader, or Main's trim when the id is null. */
-        fade(groupId: string | null, gain: number): void;
-        /** Cutroom: where automation holds each of these groups' faders now. */
-        faders(groupIds: string[]): Record<string, number>;
-        /** Cutroom: peaks of clips entering a bus, by their track index. */
-        pre(): Record<string, { l: number; r: number }>;
-        /** Cutroom: disconnect those taps while the mixer is closed. */
-        clearPre(): void;
-      };
-      /** Declared-compute hold for setup no adapter can see (mesh building,
-       * shader compiles). Runtime and player hold until every promise
-       * registered here, under any key unique to your piece, resolves. */
-      buildReady?: Record<string, PromiseLike<unknown>>;
-    };
     __playerReady?: boolean;
     __renderReady?: boolean;
     /** Set when start-up or the render-ready publish threw; readiness waits fail with it instead of seeking. */
     __hfStartupError?: string;
+    /** The rejected `buildReady` key, the startup error it recorded (a later startup error no longer equals `message`), and the other keys unsettled then. */
+    __hfBuildReadyRejection?: { key: string; message: string; pending: string[] };
     __hfRuntimeTeardown?: (() => void) | null;
     /** What each composition's scripts started on gsap's global timeline, by composition id. */
     __hfSceneAnimations?: Record<string, SceneAnimation[]> | null;
@@ -139,8 +81,7 @@ declare global {
     __HF_PARITY_MODE?: boolean;
     /** Set by still-capture pages: seeks replay skipped frames at the composition fps, as a render does. */
     __HF_REPLAY_SKIPPED_FRAMES?: boolean;
-    /** Set by check and snapshot, which seek through a film: a clip that leaves its window is freed. */
-    __HF_RELEASE_PASSED_MEDIA?: boolean;
+
     /** Legacy debug-only fps hint. Render-mode runtime fps uses __HF_EXPORT_RENDER_SEEK_CONFIG.fps. */
     __HF_FPS?: number;
     __HF_MAX_DURATION_SEC?: number;
@@ -166,6 +107,8 @@ declare global {
     __hfApplyPositionEdit?: (element: HTMLVideoElement) => void;
     /** Media Cutroom's footage pipeline draws itself: the runtime neither proxies nor releases it. */
     __cutroomParkedMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
+    /** Far videos Cutroom is temporarily loading to show trim/roll/slip/slide edge frames. */
+    __cutroomEditMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
     /** Gates of Cutroom's auditioned media versions, after their effects. */
     __cutroomAuditionGains?: WeakMap<HTMLMediaElement, GainNode>;
     /**
@@ -182,6 +125,7 @@ declare global {
      * restoration, and arbitrary composition nesting cannot drift.
      */
     __hfResolveMediaStartSeconds?: (element: Element) => number;
+    __hfRuntimeGifs?: () => Promise<RuntimeGifFinding[]>;
     __HF_PICKER_API?: HyperframePickerApi;
     gsap?: {
       timeline: (params?: { paused?: boolean }) => RuntimeTimelineLike;

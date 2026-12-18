@@ -99,7 +99,7 @@ test("the list keeps valid blocks and components, says which can't be added, and
     expect(byName.get("old-title")?.disabled).toBe(
       "Deprecated: Use title-card instead",
     );
-    expect(byName.get("future-chart")?.disabled).toBe("Needs HyperFrames 0.10");
+    expect(byName.get("future-chart")?.disabled).toBe("Needs HyperFrames 0.11");
     // three.js from a CDN cannot load in preview or export; GSAP and its plugins can, locally.
     expect(byName.get("globe")?.disabled).toBe("Needs online scripts");
     expect(byName.get("eased")?.disabled).toBeUndefined();
