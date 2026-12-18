@@ -6,6 +6,7 @@ import {
 } from "../src/shared/timeline/schema";
 import type { CommandInput, Timeline } from "../src/shared/timeline/schema";
 import {
+  elementAttributes,
   parseComposition,
   patchComposition,
   settingsOf,
@@ -55,23 +56,36 @@ function edited(commands: CommandInput[]) {
 const clip = (timeline: Pick<Timeline, "clips">, id: string) =>
   timeline.clips.find((c) => c.id === id)!;
 
-test("a delivery scene places angles a person placed by hand, keyframes and fit included", () => {
+// A take whose first piece changes scene partway through, then is set to None, which holds each
+// layout as keyframes on both angles. The screen file is smaller than the frame.
+const handPlaced = [
+  ...(["camera", "screen"] as const).map((role) => ({
+    type: "setSource" as const,
+    src: `${role}.mp4`,
+    role,
+    take: { id: "demo", offset: 0 },
+  })),
+  { type: "setScene", from: 0, to: 90, scene: "camera" },
+  { type: "setScene", from: 90, to: 180, scene: "side" },
+  { type: "split", at: 120 },
+  { type: "setScene", from: 0, to: 120, scene: null },
+] as CommandInput[];
+
+test("a delivery scene places angles a person placed by hand, keyframes and own box included", () => {
   const parsed = edited([
-    ...(["camera", "screen"] as const).map((role) => ({
-      type: "setSource" as const,
-      src: `${role}.mp4`,
-      role,
-      take: { id: "demo", offset: 0 },
-    })),
-    { type: "setScene", from: 0, to: 90, scene: "camera" },
-    { type: "setScene", from: 90, to: 180, scene: "side" },
-    { type: "split", at: 120 },
-    // None on a piece whose scene changed inside it holds each layout as keyframes.
-    { type: "setScene", from: 0, to: 120, scene: null },
-    { type: "setClip", clipId: "scr", style: { objectFit: "cover" } },
-  ] as CommandInput[]);
+    ...handPlaced,
+    {
+      type: "setClip",
+      clipId: "scr",
+      style: { width: 480, height: 270, objectFit: "cover" },
+    },
+  ]);
   expect(clip(parsed.timeline, "cam").keyframes?.position).toBeDefined();
-  expect(clip(parsed.timeline, "scr").style.objectFit).toBe("cover");
+  expect(clip(parsed.timeline, "scr").style).toEqual({
+    width: 480,
+    height: 270,
+    objectFit: "cover",
+  });
 
   const delivery = sceneExport(parsed, "screen", frameSize, mediaSizes);
   expect(clip(delivery, "cam")).toMatchObject({
@@ -83,11 +97,41 @@ test("a delivery scene places angles a person placed by hand, keyframes and fit 
     scene: "screen",
     enabled: true,
     keyframes: null,
-    style: { objectFit: "contain" },
   });
   expect(clip(delivery, "voice")).toEqual({
     ...clip(parsed.timeline, "voice"),
     link: null,
   });
+  // Without a width and height the video would draw at its file's 1280 by 720, not the frame.
+  const screen = parseComposition(delivery.html, settingsOf(parsed.timeline), {
+    mediaLengths,
+  });
+  expect(clip(screen.timeline, "scr").style).toEqual({ objectFit: "contain" });
+  expect(elementAttributes(delivery.html, "scr")?.style).toContain(
+    "width: 100%; height: 100%",
+  );
   expect(delivery.html).not.toContain("data-cutroom-keyframes");
+});
+
+test("a delivery scene refuses a picture that rotates with keyframes and points to As cut", () => {
+  const parsed = edited([
+    ...handPlaced,
+    {
+      type: "setKeyframe",
+      clipId: "cam",
+      property: "rotation",
+      frame: 0,
+      value: 0,
+    },
+    {
+      type: "setKeyframe",
+      clipId: "cam",
+      property: "rotation",
+      frame: 48,
+      value: 15,
+    },
+  ] as CommandInput[]);
+  expect(() => sceneExport(parsed, "camera", frameSize, mediaSizes)).toThrow(
+    "camera.mp4 rotates with keyframes, which a scene can't lay out. Choose As cut, or remove its rotation keyframes.",
+  );
 });
