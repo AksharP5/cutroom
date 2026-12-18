@@ -188,7 +188,7 @@ test("selected cuts get transitions by scope in one edit and skip missing handle
     );
     await page.keyboard.press(key);
     await expect(page.locator(".shell-notice [role=status]")).toContainText(
-      `Kept ${ids.length} existing transitions.`,
+      `Kept ${ids.length} existing transitions or fades.`,
     );
     await page.keyboard.press("Control+z");
     await expect(transitionIds).toHaveCount(0);
