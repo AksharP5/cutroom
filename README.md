@@ -5,11 +5,10 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 ![Cutroom with the script open beside a talking head, B-roll, a title, captions and a music bed](docs/editor.png)
 
 - Cut and mix footage, match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions.
-- Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. On supported takes, you can switch angles and adjust track faders in the GPU viewer without restarting the soundtrack. On generated timelines the viewer can show a saved scene change without rebuilding the preview. While a linked angle or a new Side by side preview loads, the previous shot can keep playing past a short switch. Paused scene changes can update in place. Inset shows the camera full frame before the screen starts and after it ends. Click a scene above the video tracks to select its clips. Click either angle in the viewer to inspect it without unlinking the shot. [Export](docs/editing.md#export) one view throughout without changing the cut.
+- Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Click a scene above the video tracks to select its clips, or either angle in the viewer to inspect it. [Export](docs/editing.md#export) one view throughout without changing the cut.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
 - Transcribe footage locally, cut and restore words in the script, and add [captions](docs/editing.md#captions) that adapt to the frame's width. Correct a caption in place without losing your spot. Press Play right after a cut to hear the edited timeline.
 - Even out dialogue levels across selected clips. Export at -16 or -14 LUFS without changing the timeline mix.
-- Preview hard cuts in a [supported WAV track](docs/editing.md) without hearing the start of the removed sound.
 - Save the finished mix as a 48 kHz, 24-bit stereo WAV, with optional dialogue, music and effects stems.
 - Save chapters and SRT captions beside the video.
 - Export MP4, MOV, WebM or GIF locally, or finish the edit in DaVinci Resolve. [Check the saved video](docs/editing.md#export) for missing frames, start times and possible single-frame flashes.
@@ -21,7 +20,7 @@ Download the [Linux release](https://github.com/AksharP5/cutroom/releases), extr
 
 ### From source
 
-Requires Bun 1.4.4 or newer, Node.js 22.18 or newer, Git, FFmpeg, and a Chromium-compatible browser. The first install builds the bundled HyperFrames packages.
+Requires Bun 1.4.4 or newer, Node.js 22.19 or newer, Git, FFmpeg, and a Chromium-compatible browser. The first install builds the bundled HyperFrames packages.
 
 ```sh
 bun install --frozen-lockfile
