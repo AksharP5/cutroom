@@ -290,6 +290,8 @@ async function switchScene(
         expect((await active.plan()).placement?.page).toBe("other");
       }
     }
+    // The open page reports in before the switch, as a live viewer does.
+    if (!sound) expect(await status()).toMatchObject({ placement: !motion });
     const before = await read();
     await switchCamera();
     const target = await plan();

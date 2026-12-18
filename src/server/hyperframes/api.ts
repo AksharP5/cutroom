@@ -314,7 +314,11 @@ export function createHyperframesApi(
     /** Keep the ramp runs and sound copies the document names through cache eviction. */
     pins?: RampPins;
   };
-  type Placement = { record: TimingDocument; check: PlacementCheck };
+  type Placement = {
+    record: TimingDocument;
+    check: PlacementCheck;
+    prepare: () => Promise<void>;
+  };
   let placement: Placement | undefined;
   let pendingPlacement:
     (Placement & { confirm: () => Promise<boolean> }) | undefined;
@@ -1848,11 +1852,21 @@ export function createHyperframesApi(
         const verified = await candidate.confirm().catch(() => false);
         if (pendingPlacement === candidate) {
           pendingPlacement = undefined;
-          if (verified)
-            placement = { record: candidate.record, check: candidate.check };
+          if (verified) {
+            const { record, check, prepare } = candidate;
+            placement = { record, check, prepare };
+          }
         }
       }
       const record = timingDocuments.get(documentId ?? "");
+      // Check the open page's own layout now, so its first scene switch checks only the edit.
+      const owner = placement;
+      if (
+        record &&
+        owner?.record === record &&
+        url.searchParams.has("cutroom-layout")
+      )
+        void owner.prepare().catch(() => {});
       return c.json({
         allowed: record?.projectId === projectId && record.allowed,
         ...(record?.projectId === projectId &&
@@ -2591,7 +2605,7 @@ export function createHyperframesApi(
           served === unsounded &&
           !url.searchParams.has("cutroom-native-ramp")
         ) {
-          const verify = await preparePlacement(
+          const prepared = await preparePlacement(
             { ...linked, project, revision: saved },
             identities,
             originals,
@@ -2608,7 +2622,7 @@ export function createHyperframesApi(
             record.revision === saved &&
             record.footage === footage &&
             previewKeys.get(projectId) === key;
-          if (verify && current()) {
+          if (prepared && current()) {
             const check: PlacementCheck = async (
               target,
               page,
@@ -2617,7 +2631,7 @@ export function createHyperframesApi(
               levelId,
             ) => {
               if (page !== documentId || !current()) return;
-              const checked = await verify(
+              const checked = await prepared.verify(
                 target,
                 shown,
                 mix.signature,
@@ -2646,10 +2660,15 @@ export function createHyperframesApi(
                 (confirmation ??= Promise.all(
                   pending.map((read) => read()),
                 ).then((results) => results.every(Boolean) && current()));
-              pendingPlacement = { record, check, confirm };
+              pendingPlacement = {
+                record,
+                check,
+                prepare: prepared.prepare,
+                confirm,
+              };
             } else {
               pendingPlacement = undefined;
-              placement = { record, check };
+              placement = { record, check, prepare: prepared.prepare };
             }
           }
         }

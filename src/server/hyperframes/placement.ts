@@ -284,10 +284,31 @@ export async function preparePlacement(
   );
   if ([...sounds].some((path) => !originals.has(path))) return;
   const files = await mediaState(input);
-  // Use the shared projection on the first switch, not while opening a page or
-  // replacing one for an unrelated edit. Keep no extra DOM or compiled page.
+  // The open page's own projection, checked once it is showing rather than on the first
+  // switch. Keep no extra DOM or compiled page, and retry one that did not check out.
   let before: ReturnType<typeof placement>;
-  return async (
+  let checking: Promise<ReturnType<typeof placement>> | undefined;
+  const checkBefore = (settings: TimelineSettings) =>
+    (checking ??= (async () => {
+      const loaded = await readTimeline(project, "index.html", html, settings);
+      const checked = placement({
+        project,
+        revision,
+        boxes,
+        facts,
+        parsed: loaded.parsed,
+      });
+      if (!checked || !isDeepStrictEqual(loaded.facts, facts)) return;
+      for (const [id, hf] of checked.ids) if (found.get(id) !== hf) return;
+      return checked;
+    })().finally(() => (checking = undefined)));
+  const prepare = async () => {
+    if (before) return;
+    const settings = (await store.document(project)).timelines["index.html"];
+    if (settings && revisionOf(revision.source, settings) === revision.timeline)
+      before ??= await checkBefore(settings);
+  };
+  const verify = async (
     target: Input,
     shown: string,
     base: string,
@@ -320,20 +341,8 @@ export async function preparePlacement(
     };
     const settings = await current();
     if (!settings) return false;
-    if (!before) {
-      const loaded = await readTimeline(project, "index.html", html, settings);
-      const checked = placement({
-        project,
-        revision,
-        boxes,
-        facts,
-        parsed: loaded.parsed,
-      });
-      if (!checked || !isDeepStrictEqual(loaded.facts, facts)) return false;
-      for (const [id, hf] of checked.ids)
-        if (found.get(id) !== hf) return false;
-      before = checked;
-    }
+    before ??= await checkBefore(settings);
+    if (!before) return false;
     const id = expected?.clip?.id ?? levelId;
     const projection =
       expected && id
@@ -370,4 +379,5 @@ export async function preparePlacement(
     if (!(await current())) return false;
     return clip ?? true;
   };
+  return { verify, prepare };
 }
