@@ -2,6 +2,7 @@ import { HttpError } from "../../shared/errors";
 import type { ExportScene } from "../../shared/export";
 import { apply, TimelineError } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
+import { tracksOf } from "../../shared/timeline/keyframes";
 import { angleOf } from "../../shared/timeline/scene";
 import { patchComposition, rewriteElements } from "../timeline/composition";
 import type { ParsedComposition } from "../timeline/composition";
@@ -25,11 +26,18 @@ export function sceneExport(
       {
         ...timeline,
         tracks: timeline.tracks.map((track) => ({ ...track, locked: false })),
-        clips: timeline.clips.map((clip) =>
-          clip.link && !angleOf(timeline, clip)
-            ? { ...clip, link: null }
-            : clip,
-        ),
+        clips: timeline.clips.map((clip) => {
+          if (!angleOf(timeline, clip))
+            return clip.link ? { ...clip, link: null } : clip;
+          // The delivery places every angle by its scene, including pieces placed by hand.
+          const { position, scale, crop, ...motion } = tracksOf(clip);
+          const { width, height, objectFit, ...style } = clip.style;
+          return {
+            ...clip,
+            keyframes: Object.keys(motion).length ? motion : null,
+            style: objectFit ? { ...style, objectFit: "contain" } : style,
+          };
+        }),
       },
       { type: "setScene", from: 0, to: timeline.duration, scene },
       {
