@@ -1017,41 +1017,51 @@ export async function captionStyleUpdate(
  */
 export async function previewDependencies(dir: string, composition: string) {
   /** One line per file, so a document's structure can leave out the files its scenes are. */
-  const fingerprints: string[] = [];
-  const visit = async (relative: string) => {
+  type Found = { path: string; size: number; identity: string | null };
+  const visit = async (relative: string): Promise<Found[]> => {
     const entries = await readdir(join(dir, relative), { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (unfingerprinted(entry.name)) continue;
-      const path = relative ? `${relative}/${entry.name}` : entry.name;
-      // An atomic write's temp sibling is renamed over its file mid-scan; the file itself is hashed.
-      if (
-        path === composition ||
-        path === "cutroom.json" ||
-        isAtomicTempPath(entry.name)
-      )
-        continue;
-      if (entry.isDirectory()) {
-        await visit(path);
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      const file = Bun.file(join(dir, path));
-      const info = await file.stat();
+    const found = await Promise.all(
+      entries.map(async (entry): Promise<Found[]> => {
+        if (unfingerprinted(entry.name)) return [];
+        const path = relative ? `${relative}/${entry.name}` : entry.name;
+        // An atomic write's temp sibling is renamed over its file mid-scan; the file itself is hashed.
+        if (
+          path === composition ||
+          path === "cutroom.json" ||
+          isAtomicTempPath(entry.name)
+        )
+          return [];
+        if (entry.isDirectory()) return visit(path);
+        if (!entry.isFile()) return [];
+        const info = await Bun.file(join(dir, path)).stat();
+        const text =
+          /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
+          info.size <= 2_000_000;
+        return [
+          {
+            path,
+            size: info.size,
+            identity: text
+              ? null
+              : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+          },
+        ];
+      }),
+    );
+    return found.flat();
+  };
+  try {
+    const fingerprints: string[] = [];
+    // Text is read one file at a time, so memory stays bounded by the largest file.
+    for (const { path, size, identity } of await visit(""))
       fingerprints.push(
         fingerprint(
           path,
-          `${info.size}\0`,
-          /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
-            info.size <= 2_000_000
-            ? await readFile(join(dir, path))
-            : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+          `${size}\0`,
+          identity ?? (await readFile(join(dir, path))),
         ),
       );
-    }
-  };
-  try {
-    await visit("");
     // These hidden manifests affect compiled animation and are not ordinary app state.
     for (const path of STUDIO_SIGNATURE_MANIFEST_PATHS) {
       const info = await lstat(join(dir, path)).catch((error: unknown) => {
