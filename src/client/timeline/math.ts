@@ -621,7 +621,8 @@ export interface TrackClips {
  * clip, and any run of narrow clips drawn as one body that holds one. Clips an edit leaves alone
  * keep their objects. Empty when no clip changed. Null, for a full redraw, when the tracks
  * themselves differ, when a changed track has overlapping clips, whose runs can regroup beyond
- * the changed ones, or when a changed clip is graded, whose tiles bake as a whole view.
+ * the changed ones, or when a changed clip or a run holding one is graded, whose tiles bake as a
+ * whole view.
  */
 export function changedFrames(
   before: ReadonlyMap<number, TrackClips>,
@@ -654,6 +655,7 @@ export function changedFrames(
       ...clipRuns(clips, { bodyScale: ppf }),
     ])
       if (run.clips.some((clip) => changed.has(clip))) {
+        if (run.clips.some((clip) => clip.grade)) return null;
         from = Math.min(from, run.start);
         to = Math.max(to, run.end);
       }

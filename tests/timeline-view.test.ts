@@ -163,6 +163,15 @@ test("a drag redraws the frames its clips held and hold, and whole joined bodies
       4,
     ),
   ).toBeNull();
+  // Trimming one narrow clip reshapes a graded neighbour drawn in the same body.
+  const tinted = { ...c, grade: graded.grade };
+  expect(
+    changedFrames(
+      clipsByTrack([a, b, tinted]),
+      clipsByTrack([a, { ...b, duration: 30 }, tinted]),
+      0.01,
+    ),
+  ).toBeNull();
   // Ending an overlap regroups the narrow clips after it, which are not the trimmed clip.
   const over = { ...a, duration: 50, src: "other.mp4" };
   expect(

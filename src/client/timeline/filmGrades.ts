@@ -29,6 +29,8 @@ export function filmGrades(projectId: string, redraw: () => void) {
   let busy = false;
   let closed = false;
   let settled = false;
+  /** Tiles are queued only between beginPaint and endPaint, which admits them to the cache. */
+  let painting = false;
   let visibleChanged = false;
   let bufferChanged = false;
 
@@ -146,6 +148,7 @@ export function filmGrades(projectId: string, redraw: () => void) {
     identify: cubes.identify,
     beginPaint(atRest: boolean) {
       settled = atRest;
+      painting = true;
       visible.clear();
       buffered.clear();
     },
@@ -166,7 +169,7 @@ export function filmGrades(projectId: string, redraw: () => void) {
       }
       const tile = `${id}:${rect.join(":")}`;
       const key = `${tile}:${grade.key}`;
-      if (settled && !closed && !failed.get(grade.key)?.has(key)) {
+      if (painting && settled && !closed && !failed.get(grade.key)?.has(key)) {
         if (!visible.has(key) && (onscreen || !buffered.has(key))) {
           if (onscreen) buffered.delete(key);
           const queue = onscreen ? visible : buffered;
@@ -186,6 +189,7 @@ export function filmGrades(projectId: string, redraw: () => void) {
       return previous === undefined ? undefined : useImage(previous);
     },
     endPaint() {
+      painting = false;
       if (!settled || closed) return;
       // Admit the same tiles whether they are cached or missing. Prefetch must never
       // evict a tile that this paint would immediately queue again.
