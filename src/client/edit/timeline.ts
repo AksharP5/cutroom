@@ -1435,6 +1435,19 @@ export function readPreviewRevision(
   });
 }
 
+/** An outside edit's preview event can arrive before the file watcher's read of it. */
+export function readOutsideEdit(projectId: string, signal: AbortSignal) {
+  if (refresh) {
+    refresh.prioritize();
+    refresh.endQuiet();
+    return refresh.done;
+  }
+  return serialize(async () => {
+    if (!hasPendingTimelineSaves())
+      await refreshOpenTimeline(projectId, signal);
+  });
+}
+
 /** The first file event gives related events time to join the same read. */
 const REFRESH_QUIET_MS = 100;
 /** A read of outside changes runs before the next queued Undo or Redo, so a burst cannot starve it. */

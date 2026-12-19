@@ -22,7 +22,7 @@ g.matchMedia = () => ({
   removeEventListener() {},
 });
 
-const { openTimeline, refreshTimeline } =
+const { openTimeline, readOutsideEdit, refreshTimeline } =
   await import("../src/client/edit/timeline");
 
 /** Opens a timeline whose reads stay in flight until the editor closes. */
@@ -98,3 +98,25 @@ test("file events alone still wait out the quiet period and share one read", asy
     tab.close();
   }
 });
+
+test.each([
+  ["before its file event", false],
+  ["while its file event's read waits", true],
+])(
+  "an outside edit's preview reads the timeline at once, in one read, %s",
+  async (_, eventFirst) => {
+    const tab = editor();
+    try {
+      if (eventFirst) {
+        void refreshTimeline(tab.projectId, tab.signal, "index.html");
+        await ticks(5);
+        expect(tab.reads()).toBe(0);
+      }
+      void readOutsideEdit(tab.projectId, tab.signal);
+      await ticks(5);
+      expect(tab.reads()).toBe(1);
+    } finally {
+      tab.close();
+    }
+  },
+);
