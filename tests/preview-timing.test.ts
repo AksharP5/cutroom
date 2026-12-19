@@ -1916,9 +1916,9 @@ test("each Script cut on one loaded preview swaps in the caption scene a fresh p
       sourceTiming.mockClear();
       const live = await read(loaded);
       expect(signature).not.toHaveBeenCalled();
-      // The approved scene was proven to serve as compiled once, after the preview loaded, and the
+      // The approved scene is proven to serve as compiled on the preview's first cut only, and the
       // page's timing is read once, from the page with the approved caption timing.
-      expect(served).toHaveBeenCalledTimes(1);
+      expect(served).toHaveBeenCalledTimes(index === 0 ? 2 : 1);
       expect(sourceTiming).toHaveBeenCalledTimes(1);
       const fresh = await read(await load(`caption-cuts-fresh-${index}`));
       expect(live.timing.scenes).toEqual(fresh.timing.scenes);

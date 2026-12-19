@@ -138,12 +138,6 @@ function captionHost(prior: ApprovedPreview, name: string) {
   return host;
 }
 
-/** Read the approved preview's caption hosts ahead of the first Script edit. */
-export function prepareCaptionHosts(prior: ApprovedPreview) {
-  for (const [name, parts] of prior.sceneParts)
-    if (parts.includes(STAGE)) captionHost(prior, name);
-}
-
 /**
  * Generated captions whose words or timing changed since the approved preview was compiled,
  * served as a compile would serve them: the approved scene with the new file's stage, stamped

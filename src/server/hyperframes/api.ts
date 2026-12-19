@@ -134,7 +134,7 @@ import {
   updatePreviewSourceTiming,
 } from "./previewTiming";
 import type { SourceTimingRead } from "./previewTiming";
-import { captionDataUpdate, prepareCaptionHosts } from "./captionScenes";
+import { captionDataUpdate } from "./captionScenes";
 import type { PreviewTiming, TrackGainPreview } from "../../shared/preview";
 import {
   livePictureTable,
@@ -347,10 +347,7 @@ export function createHyperframesApi(
     if (sourceTimings.size > 8)
       sourceTimings.delete(sourceTimings.keys().next().value!);
     // After the response, off the path of the first live edit.
-    setTimeout(() => {
-      prepareLivePictures(timing.served);
-      prepareCaptionHosts(timing);
-    });
+    setTimeout(() => prepareLivePictures(timing.served));
   };
   // Keep the compiler's decision outside authored HTML. The upstream cache's write
   // hook supplies the final, stable response bytes, including all augmentations.

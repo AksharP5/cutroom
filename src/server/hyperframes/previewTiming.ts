@@ -1031,11 +1031,12 @@ export async function captionStyleUpdate(
  */
 export async function previewDependencies(dir: string, composition: string) {
   /** One line per file, so a document's structure can leave out the files its scenes are. */
-  const visit = async (relative: string): Promise<string[]> => {
+  type Found = { path: string; size: number; identity: string | null };
+  const visit = async (relative: string): Promise<Found[]> => {
     const entries = await readdir(join(dir, relative), { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     const found = await Promise.all(
-      entries.map(async (entry): Promise<string[]> => {
+      entries.map(async (entry): Promise<Found[]> => {
         if (unfingerprinted(entry.name)) return [];
         const path = relative ? `${relative}/${entry.name}` : entry.name;
         // An atomic write's temp sibling is renamed over its file mid-scan; the file itself is hashed.
@@ -1047,24 +1048,34 @@ export async function previewDependencies(dir: string, composition: string) {
           return [];
         if (entry.isDirectory()) return visit(path);
         if (!entry.isFile()) return [];
-        const file = Bun.file(join(dir, path));
-        const info = await file.stat();
+        const info = await Bun.file(join(dir, path)).stat();
+        const text =
+          /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
+          info.size <= 2_000_000;
         return [
-          fingerprint(
+          {
             path,
-            `${info.size}\0`,
-            /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
-              info.size <= 2_000_000
-              ? await readFile(join(dir, path))
+            size: info.size,
+            identity: text
+              ? null
               : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
-          ),
+          },
         ];
       }),
     );
     return found.flat();
   };
   try {
-    const fingerprints = await visit("");
+    const fingerprints: string[] = [];
+    // Text is read one file at a time, so memory stays bounded by the largest file.
+    for (const { path, size, identity } of await visit(""))
+      fingerprints.push(
+        fingerprint(
+          path,
+          `${size}\0`,
+          identity ?? (await readFile(join(dir, path))),
+        ),
+      );
     // These hidden manifests affect compiled animation and are not ordinary app state.
     for (const path of STUDIO_SIGNATURE_MANIFEST_PATHS) {
       const info = await lstat(join(dir, path)).catch((error: unknown) => {
