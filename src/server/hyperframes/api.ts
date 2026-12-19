@@ -151,6 +151,7 @@ import {
   mixCompositionInstances,
   parseComposition,
   mediaSources,
+  SCENE_ATTRIBUTE,
   sourceVariables,
 } from "../timeline/composition";
 import { mediaFacts, offlineClipFiles, picturesAt } from "../timeline/media";
@@ -2060,6 +2061,16 @@ export function createHyperframesApi(
           });
         }
       }
+      // The page adds a clip with a transition only through animation discovery, which needs a
+      // fresh document. Without a scene the open page could exempt, it reloads: say so before
+      // compiling the update it would refuse.
+      if (
+        !live &&
+        !sameSource &&
+        (authored || retimed)?.animated &&
+        !prior.served.html.includes(SCENE_ATTRIBUTE)
+      )
+        return c.json({ error: "This clip needs animation discovery." }, 409);
     }
     // A disk write can beat its watch event. Do not label a cached compiled document
     // with the newer source version merely because the watcher has not invalidated it yet.
