@@ -459,6 +459,8 @@ const project = (projectId: string) =>
 let queue = Promise.resolve();
 let compositionRequest = 0;
 let pendingNavigation: { request: number; projectId: string } | null = null;
+/** The open editor's lifetime, which its file events read the timeline under. */
+let editorSignal: AbortSignal | undefined;
 
 /** Monotonic count of timeline and composition opens, so async work from an earlier visit drops. */
 export function currentCompositionEpoch() {
@@ -870,6 +872,7 @@ export function openTimeline(
 ) {
   compositionRequest++;
   pendingNavigation = null;
+  editorSignal = signal;
   dismissAnimationFeedback();
   bumpRefusalEpoch();
   clearRefusalMarks();
@@ -1434,6 +1437,13 @@ export function readPreviewRevision(
       await refreshOpenTimeline(projectId, signal);
   });
 }
+
+/**
+ * An outside edit's preview event can arrive before the file watcher's events for the same
+ * save, which include the history it records. It joins their quiet period, so they share one read.
+ */
+export const readOutsideEdit = (projectId: string) =>
+  editorSignal && refreshTimeline(projectId, editorSignal, ROOT_COMPOSITION);
 
 /** The first file event gives related events time to join the same read. */
 const REFRESH_QUIET_MS = 100;

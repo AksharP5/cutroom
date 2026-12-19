@@ -1438,6 +1438,7 @@ export function createTimelineRoutes(
             ),
           ),
           angles,
+          parsed.scope,
         );
       const plan = classify(boxes);
       const page = c.req.query("placement"),

@@ -151,6 +151,7 @@ import {
   mixCompositionInstances,
   parseComposition,
   mediaSources,
+  SCENE_ATTRIBUTE,
   sourceVariables,
 } from "../timeline/composition";
 import { mediaFacts, offlineClipFiles, picturesAt } from "../timeline/media";
@@ -314,7 +315,11 @@ export function createHyperframesApi(
     /** Keep the ramp runs and sound copies the document names through cache eviction. */
     pins?: RampPins;
   };
-  type Placement = { record: TimingDocument; check: PlacementCheck };
+  type Placement = {
+    record: TimingDocument;
+    check: PlacementCheck;
+    level: (id: string) => string | null | undefined;
+  };
   let placement: Placement | undefined;
   let pendingPlacement:
     (Placement & { confirm: () => Promise<boolean> }) | undefined;
@@ -1849,7 +1854,11 @@ export function createHyperframesApi(
         if (pendingPlacement === candidate) {
           pendingPlacement = undefined;
           if (verified)
-            placement = { record: candidate.record, check: candidate.check };
+            placement = {
+              record: candidate.record,
+              check: candidate.check,
+              level: candidate.level,
+            };
         }
       }
       const record = timingDocuments.get(documentId ?? "");
@@ -1931,6 +1940,9 @@ export function createHyperframesApi(
     const observe = !!media && (compare || (navigation && indexPage));
     const entryRead =
       timingOnly || sourceTimingRequest || observe ? readEntry() : null;
+    // An opened page reads its dependencies before compiling only when it has scenes.
+    const readsDependencies = (entry: Awaited<ReturnType<typeof readEntry>>) =>
+      !!entry?.content.includes("data-cutroom-scene");
     const [sourceBefore, dependenciesBefore, documentBefore] =
       await Promise.all([
         entryRead,
@@ -1938,7 +1950,7 @@ export function createHyperframesApi(
           ? previewDependencies(project.path, "index.html")
           : observe && entryRead
             ? entryRead.then((entry) =>
-                entry?.content.includes("data-cutroom-scene")
+                readsDependencies(entry)
                   ? previewDependencies(project.path, "index.html")
                   : null,
               )
@@ -1955,8 +1967,23 @@ export function createHyperframesApi(
       mixStampBefore === prior.mixStamp
     ) {
       const unchanged = dependenciesBefore === prior.dependencies;
-      const authored =
-        !unchanged && sourceBefore.version === prior.version
+      const sameSource = sourceBefore.version === prior.version;
+      const captionData = () =>
+        captionDataUpdate(
+          project,
+          sourceBefore.content,
+          prior,
+          dependenciesBefore,
+        );
+      // A Script edit rewrites the page and its generated captions. Their scene is rebuilt rather
+      // than compiled, and the page's timing is read from the rebuilt page, so it is not read
+      // first. A style update never applies alongside: each accounts for the one changed file.
+      const rewritten =
+        !unchanged && !sameSource ? await captionData() : undefined;
+      // The approved read came from these exact bytes.
+      const authored = rewritten
+        ? null
+        : sameSource
           ? prior.authored
           : previewSourceTiming(
               sourceBefore.content,
@@ -1985,16 +2012,11 @@ export function createHyperframesApi(
               shownScenes,
             )
           : undefined;
-      // A Script edit rewrites generated captions: their scene is rebuilt rather than compiled.
       const captions =
-        !unchanged && !caption
-          ? await captionDataUpdate(
-              project,
-              sourceBefore.content,
-              prior,
-              dependenciesBefore,
-            )
-          : undefined;
+        rewritten ??
+        (!unchanged && sameSource && !caption
+          ? await captionData()
+          : undefined);
       const retimed =
         captions &&
         previewSourceTiming(captions.page, prior.ids, prior.authored.shapes);
@@ -2050,6 +2072,16 @@ export function createHyperframesApi(
           });
         }
       }
+      // The page adds a clip with a transition only through animation discovery, which needs a
+      // fresh document. Without a scene the open page could exempt, it reloads: say so before
+      // compiling the update it would refuse.
+      if (
+        !live &&
+        !sameSource &&
+        (authored || retimed)?.animated &&
+        !prior.served.html.includes(SCENE_ATTRIBUTE)
+      )
+        return c.json({ error: "This clip needs animation discovery." }, 409);
     }
     // A disk write can beat its watch event. Do not label a cached compiled document
     // with the newer source version merely because the watcher has not invalidated it yet.
@@ -2253,7 +2285,12 @@ export function createHyperframesApi(
       (documentBefore.timelines["index.html"] ?? emptyTimelineSettings());
     const identities =
       navigation && served.length <= 4_000_000
-        ? { found: new Map<string, string>(), outside: new Set<string>() }
+        ? {
+            found: new Map<string, string>(),
+            outside: new Set<string>(),
+            composed: new Set<string>(),
+            referenced: new Set<string>(),
+          }
         : undefined;
     const linked =
       observe &&
@@ -2276,7 +2313,7 @@ export function createHyperframesApi(
           )
             .then(async ({ parsed, facts }) => {
               const boxes = await linkedBoxes(project, parsed, facts.sizes);
-              const clip =
+              const projection =
                 expected?.clip &&
                 original?.footage &&
                 placement?.record === original &&
@@ -2296,14 +2333,17 @@ export function createHyperframesApi(
                       original.footage.mix.signature,
                       url.searchParams.get("cutroom-shown") ?? "",
                       expected.clip.id,
+                      placement.level(expected.clip.id),
                       true,
-                    )?.clip
+                    )
                   : undefined;
+              const clip = projection?.clip;
               if (expected?.clip && !clip) return null;
               const layout =
                 boxes &&
                 sceneLayouts(served, {
                   clip,
+                  kept: projection?.kept,
                   identities,
                   boxes,
                   elements: parsed.elements,
@@ -2557,7 +2597,12 @@ export function createHyperframesApi(
               sourceTimingRequest &&
               compiled &&
               dependencies &&
-              (checked || dependencies === dependenciesBefore)
+              (checked ||
+                dependencies === dependenciesBefore ||
+                (!readsDependencies(sourceBefore) &&
+                  saved &&
+                  doc &&
+                  mixStampBefore === trackMixStamp(doc)))
                 ? pcmTrack(compiled, dependencies)
                 : undefined,
           },
@@ -2646,10 +2691,15 @@ export function createHyperframesApi(
                 (confirmation ??= Promise.all(
                   pending.map((read) => read()),
                 ).then((results) => results.every(Boolean) && current()));
-              pendingPlacement = { record, check, confirm };
+              pendingPlacement = {
+                record,
+                check,
+                level: verify.level,
+                confirm,
+              };
             } else {
               pendingPlacement = undefined;
-              placement = { record, check };
+              placement = { record, check, level: verify.level };
             }
           }
         }

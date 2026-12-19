@@ -40,6 +40,7 @@ import type { PreviewTiming } from "../../shared/preview";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { soundSrc } from "./soundPreview";
+import { hfReferences } from "./hfReferences";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { CaptionsSchema } from "../../shared/captions";
@@ -281,22 +282,7 @@ function timingOf(
 } {
   const swappable = takeSwappableScenes(document);
   const clips: PreviewTiming["clips"] = [];
-  // The pinned compiler stamps short base-36 IDs. Look for all of those
-  // substrings in one pass, including in CSS or JavaScript and inside longer IDs.
-  // Authored IDs can be arbitrary strings, so retain their exact substring check.
-  const references = html.replace(/\sdata-hf-id="[^"]*"/g, "");
-  let generatedReferences: Set<string> | undefined;
-  const isReferenced = (id: string) => {
-    if (id.length !== 7 || !/^hf-[0-9a-z]{4}$/.test(id))
-      return references.includes(id);
-    generatedReferences ??= new Set(
-      Array.from(
-        references.matchAll(/hf-(?=([0-9a-z]{4}))/g),
-        ([, suffix]) => `hf-${suffix}`,
-      ),
-    );
-    return generatedReferences.has(id);
-  };
+  const isReferenced = hfReferences(html).has;
   const { titleData, expectedStyles, styles, elements } = titleContract(
     document,
     html,
@@ -696,6 +682,8 @@ export function previewSourceTiming(
   const shapes = new Map<string, string>();
   /** Each new clip's source clip, and the HF id a compile would give it. */
   const pieces = new Map<string, { of: string; hfId: string }>();
+  /** Whether a new clip has a transition, which the preview adds only through animation discovery. */
+  let animated = false;
   for (const node of children(root)) {
     const id = attribute(node, "id")?.value;
     const scene = attribute(node, "data-composition-src") !== undefined;
@@ -709,6 +697,9 @@ export function previewSourceTiming(
       if (clipIds.has(id)) {
         if (!shapes.has(shape)) shapes.set(shape, id);
       } else {
+        animated ||= node.attrs.some(({ name }) =>
+          name.startsWith("data-transition-"),
+        );
         const of = cutFrom.get(shape);
         // A piece with nested elements would share their HF ids with its source.
         if (
@@ -760,6 +751,7 @@ export function previewSourceTiming(
     timing: timingOf(document, html, "", sourceRegionCss(html)).timing,
     shapes,
     pieces,
+    animated,
   };
 }
 export type SourceTimingRead = NonNullable<
@@ -1031,41 +1023,51 @@ export async function captionStyleUpdate(
  */
 export async function previewDependencies(dir: string, composition: string) {
   /** One line per file, so a document's structure can leave out the files its scenes are. */
-  const fingerprints: string[] = [];
-  const visit = async (relative: string) => {
+  type Found = { path: string; size: number; identity: string | null };
+  const visit = async (relative: string): Promise<Found[]> => {
     const entries = await readdir(join(dir, relative), { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (unfingerprinted(entry.name)) continue;
-      const path = relative ? `${relative}/${entry.name}` : entry.name;
-      // An atomic write's temp sibling is renamed over its file mid-scan; the file itself is hashed.
-      if (
-        path === composition ||
-        path === "cutroom.json" ||
-        isAtomicTempPath(entry.name)
-      )
-        continue;
-      if (entry.isDirectory()) {
-        await visit(path);
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      const file = Bun.file(join(dir, path));
-      const info = await file.stat();
+    const found = await Promise.all(
+      entries.map(async (entry): Promise<Found[]> => {
+        if (unfingerprinted(entry.name)) return [];
+        const path = relative ? `${relative}/${entry.name}` : entry.name;
+        // An atomic write's temp sibling is renamed over its file mid-scan; the file itself is hashed.
+        if (
+          path === composition ||
+          path === "cutroom.json" ||
+          isAtomicTempPath(entry.name)
+        )
+          return [];
+        if (entry.isDirectory()) return visit(path);
+        if (!entry.isFile()) return [];
+        const info = await Bun.file(join(dir, path)).stat();
+        const text =
+          /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
+          info.size <= 2_000_000;
+        return [
+          {
+            path,
+            size: info.size,
+            identity: text
+              ? null
+              : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+          },
+        ];
+      }),
+    );
+    return found.flat();
+  };
+  try {
+    const fingerprints: string[] = [];
+    // Text is read one file at a time, so memory stays bounded by the largest file.
+    for (const { path, size, identity } of await visit(""))
       fingerprints.push(
         fingerprint(
           path,
-          `${info.size}\0`,
-          /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
-            info.size <= 2_000_000
-            ? await readFile(join(dir, path))
-            : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+          `${size}\0`,
+          identity ?? (await readFile(join(dir, path))),
         ),
       );
-    }
-  };
-  try {
-    await visit("");
     // These hidden manifests affect compiled animation and are not ordinary app state.
     for (const path of STUDIO_SIGNATURE_MANIFEST_PATHS) {
       const info = await lstat(join(dir, path)).catch((error: unknown) => {
