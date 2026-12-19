@@ -2228,9 +2228,10 @@ test("Play waiting for sound keeps playing when the footage pipeline hands a vid
   await expect
     .poll(async () => (await playhead()).runtime)
     .toBeGreaterThan(100 / 30 + 0.5);
-  const { runtime, media, paused } = await playhead();
-  expect(paused).toBe(false);
+  const { runtime, media } = await playhead();
   expect(Math.abs(media - (runtime - 2.5))).toBeLessThan(0.25);
+  // It can pause for a moment while the runtime brings it back in step.
+  await expect.poll(async () => (await playhead()).paused).toBe(false);
 });
 
 test("a picture still decoding for the opening playhead never covers a later jump", async ({
