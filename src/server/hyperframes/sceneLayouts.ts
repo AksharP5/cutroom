@@ -36,6 +36,8 @@ export function sceneLayouts(
   linked?: {
     boxes: Record<string, number>;
     clip?: TrackGainPreview["clip"];
+    /** The clip's level in the loaded page, which the comparison puts back. */
+    kept?: string | null;
     identities?: SceneIdentities;
     elements: ParsedComposition["elements"];
     gains: TrackGainPreview["gains"];
@@ -118,7 +120,13 @@ export function sceneLayouts(
         )
           return null;
         matched = true;
-        element.attrs = element.attrs.filter((a) => a.name !== "data-volume");
+        const kept = linked.kept ?? null;
+        element.attrs =
+          kept === null
+            ? element.attrs.filter((a) => a.name !== "data-volume")
+            : element.attrs.map((a) =>
+                a.name === "data-volume" ? { ...a, value: kept } : a,
+              );
       }
       if (linked.identities) {
         const hf = value(element, "data-hf-id");
