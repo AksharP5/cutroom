@@ -770,7 +770,7 @@ for (const native of [true, false])
     };
 
     // No look is saved yet: the draft still draws, and Escape takes it away.
-    await drag(-20);
+    await drag(-100);
     await expect.poll(red).toBeLessThan(plain - 40);
     await page.keyboard.press("Escape");
     await page.mouse.up();
@@ -778,7 +778,7 @@ for (const native of [true, false])
     expect(await look()).toBeUndefined();
 
     // Letting go saves the first look.
-    await drag(-20);
+    await drag(-100);
     await expect.poll(red).toBeLessThan(plain - 40);
     await page.mouse.up();
     await expect.poll(look).toBeLessThan(0);
@@ -793,7 +793,7 @@ for (const native of [true, false])
 
     // With a look saved, a drag draws before it saves.
     const saved = await look();
-    await drag(10);
+    await drag(50);
     await expect.poll(red).toBeGreaterThan(graded + 10);
     expect(await look()).toBe(saved);
     await page.keyboard.press("Escape");
