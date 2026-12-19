@@ -926,3 +926,30 @@ test("a layout that shows an angle hidden with its own sound mutes that sound an
     /\smuted[\s=]/,
   );
 });
+
+test("a crop edited in source on one shot survives switching another shot, and choosing its layout again restores the preset", () => {
+  const base = setup();
+  const cut = save(base.html, base.timeline, [
+    { type: "split", at: 90, clipIds: ["cam", "scr", "voice"] },
+  ]);
+  const edited = cut.html.replace("0px 640px)", "0px 650px)");
+  expect(edited).not.toBe(cut.html);
+  const { timeline } = parseComposition(edited, settingsOf(cut.timeline), {
+    mediaLengths,
+  });
+  const preset = cam(cut.timeline).crop;
+  expect(cam(timeline)).toMatchObject({ scene: "side", crop: { left: 650 } });
+  const switched = save(edited, timeline, [
+    { type: "setScene", from: 90, to: 180, scene: "camera" },
+  ]);
+  expect(cam(switched.timeline)).toEqual(cam(timeline));
+  expect(switched.html).toContain("0px 650px)");
+  const right = switched.timeline.clips.find(
+    (c) => c.track === 1 && c.start === 90,
+  )!;
+  expect(right.scene).toBe("camera");
+  const reset = save(switched.html, switched.timeline, [
+    { type: "setScene", from: 0, to: 90, scene: "side" },
+  ]);
+  expect(cam(reset.timeline).crop).toEqual(preset);
+});

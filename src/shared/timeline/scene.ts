@@ -568,7 +568,7 @@ export function shownScenes(timeline: Pick<Timeline, "clips" | "sources">) {
   };
 }
 
-function samePlacement(clip: Clip, placed: Placement): boolean {
+function samePlacement(clip: Placement, placed: Placement): boolean {
   if (clip.enabled !== placed.enabled) return false;
   if (!placed.enabled) return true;
   if (
@@ -578,7 +578,7 @@ function samePlacement(clip: Clip, placed: Placement): boolean {
     clip.scaleY !== placed.scaleY
   )
     return false;
-  const a = clip.crop;
+  const a = clip.crop ?? null;
   const b = placed.crop ?? null;
   if (a === b) return true;
   if (!a || !b) return false;
@@ -593,12 +593,15 @@ function samePlacement(clip: Clip, placed: Placement): boolean {
 /**
  * Writes every scene's fields into its clips. A piece without an overlapping linked angle
  * shows the angle it has, full frame. A source's stored size wins over `sizes`, measured by the
- * caller; clips whose size is unknown either way are left as they are.
+ * caller; clips whose size is unknown either way are left as they are. Given the timeline `before`
+ * an edit, a clip the edit left untouched keeps its fields while its scene would place it as it
+ * did before, so a placement changed in source survives edits to other clips.
  */
 export function placeScenes(
   timeline: Timeline,
   frame?: Size,
   sizes?: ReadonlyMap<string, Size>,
+  before?: Timeline,
 ): Timeline {
   const { sources, clips } = timeline;
   if (!frame) return timeline;
@@ -622,6 +625,27 @@ export function placeScenes(
     )
       ? { ...clip, enabled: true, audioMuted: true }
       : clip;
+  let untouched: Set<Clip> | undefined;
+  let partnersBefore: ReturnType<typeof scenePartners> | undefined;
+  /** Where the scene placed `clip` before the edit, when the edit left the clip itself alone. */
+  const placedBefore = (clip: Clip, sceneOf: Scene) => {
+    if (!before || clip.src === null) return;
+    if (!(untouched ??= new Set(before.clips)).has(clip)) return;
+    const source = before.sources?.[clip.src];
+    const size = source?.size ?? sizes?.get(clip.src);
+    if (!source?.role || !size) return;
+    const shown = (partnersBefore ??= scenePartners(before))(clip, source.role)
+      .length
+      ? sceneOf
+      : source.role;
+    return scenePlacement(
+      shown,
+      source.role,
+      source.head ?? DEFAULT_HEAD,
+      size,
+      frame,
+    );
+  };
   let nextClips: Clip[] | undefined;
   const replace = (i: number, clip: Clip) => {
     if (!nextClips) nextClips = clips.slice();
@@ -677,6 +701,8 @@ export function placeScenes(
       placements.set(cacheKey, placed);
     }
     if (!only && samePlacement(clip, placed)) continue;
+    const earlier = !only && placedBefore(clip, sceneOf);
+    if (earlier && samePlacement(earlier, placed)) continue;
     replace(i, {
       ...scalar,
       ...placed,
