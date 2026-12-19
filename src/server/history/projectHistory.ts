@@ -331,10 +331,16 @@ interface Group extends Pick<
  */
 const RACY_MS = 2000;
 const TRUST_MARGIN_MS = 50;
-const trustedFrom = (file: { mtimeMs: number; ctimeMs: number }) =>
-  Math.max(file.mtimeMs, file.ctimeMs) + RACY_MS;
 const isRacy = (timestampMs: number, sweptAt: number) =>
   Math.abs(sweptAt - timestampMs) < RACY_MS;
+/** When a racy stat becomes trusted. Only racy timestamps count: one far from the sweep already passes. */
+const trustedFrom = (
+  file: { mtimeMs: number; ctimeMs: number },
+  sweptAt: number,
+) =>
+  Math.max(
+    ...[file.mtimeMs, file.ctimeMs].filter((at) => isRacy(at, sweptAt)),
+  ) + RACY_MS;
 const statKey = (
   file: { size: number; mtimeMs: number; ctimeMs: number },
   sweptAt: number,
@@ -1005,7 +1011,7 @@ class Engine {
       if (file) {
         const stat = statKey(file, statAt);
         if (!stat && file.size > COPY_LATER_ABOVE_BYTES)
-          racy.set(path, trustedFrom(file));
+          racy.set(path, trustedFrom(file, statAt));
         changed = (await this.observe(path, stat, at)) || changed;
         continue;
       }
@@ -1039,7 +1045,7 @@ class Engine {
           for (const path of paths) {
             const file = await stat(join(this.root, path)).catch(() => null);
             if (file && !statKey(file, statAt))
-              unsettled.set(path, trustedFrom(file));
+              unsettled.set(path, trustedFrom(file, statAt));
           }
           if (unsettled.size) this.sweepOnceTrusted(unsettled);
           else await this.sweep();
