@@ -57,6 +57,13 @@ type MediaResult = {
   state: Readonly<JobState>;
   job?: MediaJob;
 };
+/**
+ * Pieces one FFmpeg run makes at most. The run lists their cuts as keyframe times in one
+ * argument, which Linux caps at 128 KiB and Windows' whole command line at 32,767 characters;
+ * a thousand cuts stay under 20 KB.
+ */
+const piecesPerRun = 1000;
+
 /** An editing proxy made piece by piece, the pieces the preview asks for first. */
 type ProxyWork = {
   pieces: Pieces;
@@ -557,7 +564,8 @@ export function createMediaService(
           ) ??
           [...spans.keys()].find(missing)!;
         let end = first + 1;
-        while (end < spans.length && missing(end)) end++;
+        while (end < spans.length && end - first < piecesPerRun && missing(end))
+          end++;
         const worker = task({ step: "encode", pieces, first, end });
         let stopped = false;
         work.run = {
