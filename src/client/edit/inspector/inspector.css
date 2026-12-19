@@ -533,7 +533,16 @@
   background: transparent;
   box-shadow: none;
 }
-/* Keep the focus ring around the value without including its scrub label. */
+.inspector-timing input {
+  scroll-margin-block: var(--space-2);
+}
+.inspector-timing .inspector-cell:has(input:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.inspector-timing .inspector-cell input:focus-visible {
+  outline: none;
+}
 .inspector-field
   input:is([type="text"], [type="color"], [type="checkbox"]):hover:not(
     :disabled,
