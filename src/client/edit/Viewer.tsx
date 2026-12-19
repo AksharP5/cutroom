@@ -604,6 +604,14 @@ export function Viewer({
   const shownComposition = useRef(composition);
   shownComposition.current = composition;
   const documentCompositions = useRef(new Map<number, string>());
+  /** The revision each document was loaded for, before any update in place. */
+  const loadedRevisions = useRef(new Map<number, number>());
+  /**
+   * The latest change the root's bytes may not show: one to another file, or one that arrived
+   * in the same render as a later change, so its file is unknown.
+   */
+  const otherFileChanged = useRef(0);
+  const seenChange = useRef(revision);
   /** The variable overrides each document was requested with, as HyperFrames' query. */
   const documentVariables = useRef(new Map<number, string>());
   /** The clip whose versions each document carries, to switch them within a frame. */
@@ -619,15 +627,27 @@ export function Viewer({
     )}${nativeRampDocuments.current.has(gen) ? "&cutroom-native-ramp=1" : ""}`;
   };
   // A late video can cover the restored frame. Without footage, keep the document reload
-  // required by changes such as an incompatible title stylesheet.
+  // required by changes such as an incompatible title stylesheet. A prepared candidate already
+  // covers the picture, so it only gives way to a document still showing the newly saved bytes,
+  // as after an Undo; any other picture would step back before the next one arrives.
   const discardSuperseded = (gen: number) => {
     const { confirmed } = handoff;
     if (
-      handoff.kind !== "loading" ||
-      handoff.candidate.gen !== gen ||
+      candidate?.gen !== gen ||
       latest.current !== gen ||
       !confirmed ||
       confirmed.gen === gen ||
+      (handoff.kind === "promoting" &&
+        (retained ||
+          confirmed.revision !== loadedRevisions.current.get(confirmed.gen) ||
+          (mixedRevision ?? 0) > confirmed.revision ||
+          otherFileChanged.current > confirmed.revision ||
+          change.path !== ROOT_COMPOSITION ||
+          documentCompositions.current.get(confirmed.gen) !==
+            ROOT_COMPOSITION ||
+          !change.version ||
+          connections.current.get(confirmed.gen)?.saved?.source !==
+            change.version)) ||
       rampSwap.current?.gen === gen ||
       loadingRevision.current?.revision === revision ||
       useTransport.getState().state.kind !== "stopped" ||
@@ -1036,6 +1056,9 @@ export function Viewer({
   }, []);
   useLayoutEffect(() => {
     if (!change.revision) return;
+    if (change.path !== ROOT_COMPOSITION || revision > seenChange.current + 1)
+      otherFileChanged.current = revision;
+    seenChange.current = revision;
     if (loadingRevision.current?.revision !== revision) {
       const pending = starting.current;
       pending?.attempt.abort();
@@ -1565,14 +1588,16 @@ export function Viewer({
           throw new Error("The saved picture changed while loading.");
         releasesHold.current = holding ? gen : null;
         const { width, height, adjustment } = preview.state;
+        const revision =
+          loadingRevision.current?.gen === gen
+            ? loadingRevision.current.revision
+            : (shownHandoff.current.confirmed?.revision ?? 0);
+        loadedRevisions.current.set(gen, revision);
         transition({
           type: "prepared",
           picture: {
             gen,
-            revision:
-              loadingRevision.current?.gen === gen
-                ? loadingRevision.current.revision
-                : (shownHandoff.current.confirmed?.revision ?? 0),
+            revision,
             width,
             height,
             shown,
