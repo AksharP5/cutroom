@@ -5885,9 +5885,9 @@ function installPreviewBridge(
           }
           if (initialTiming && confirmedStructure === null) {
             for (const clip of liveClips) {
+              if (!clip.animated) continue;
               const element = clipElement(clip.id);
               if (
-                clip.animated &&
                 element &&
                 getComputedStyle(element)
                   .animationName.split(",")
