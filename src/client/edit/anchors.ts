@@ -78,6 +78,7 @@ export function editAnchors(
   if (
     !commands.some(
       ({ type }) =>
+        type === "setTransition" ||
         type === "setTransitions" ||
         type === "paste" ||
         type === "remove" ||
