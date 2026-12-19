@@ -1949,8 +1949,16 @@ const fadeOut =
 const fadeIn =
   'data-transition-in="dissolve" data-transition-in-duration="0.1" data-transition-in-align="center"';
 
-for (const fades of [true, false])
-  test(`a Script cut ${fades ? "that adds a crossfaded piece is refused before compiling" : "without fades stays live"}, and Undo keeps its timing`, async () => {
+for (const [kind, outcome] of [
+  [
+    "fades",
+    "is refused before compiling, and Undo on the reloaded page stays live",
+  ],
+  ["scene", "beside a scene the page can exempt still compiles"],
+  ["plain", "without fades stays live, and so does its Undo"],
+] as const)
+  test(`a Script cut ${kind === "plain" ? "" : "that adds a crossfaded piece "}${outcome}`, async () => {
+    const fades = kind !== "plain";
     const root = await mkdtemp(join(tmpdir(), "cutroom-fade-cut-"));
     const store = await createProjectStore({
       dataDir: root,
@@ -1996,44 +2004,50 @@ for (const fades of [true, false])
         duration: string,
         media: string,
         extra = "",
+        video = "",
       ) =>
-        `<video id="talk-${id}" class="clip" src="talk.mp4" muted data-link="${link}" data-start="${start}" data-media-start="${media}" data-duration="${duration}" data-track-index="0"></video>
+        `<video id="talk-${id}" class="clip" src="talk.mp4" muted data-link="${link}" data-start="${start}" data-media-start="${media}" data-duration="${duration}" data-track-index="0"${video}></video>
 <audio id="voice-${id}" class="clip" src="talk.mp4" data-link="${link}" data-start="${start}" data-media-start="${media}" data-duration="${duration}" data-track-index="1"${extra ? ` ${extra}` : ""}></audio>`;
       const page = (clips: string[]) =>
         `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="6">
 ${clips.join("\n")}
 </main></body></html>`;
+      const scene = kind === "scene" ? ' data-cutroom-scene="camera"' : "";
       const original = page([
         pair("0", "lk-0", "0", "2", "0", fades ? fadeOut : ""),
         pair("1", "lk-1", "2", "2", "2", fades ? `${fadeIn} ${fadeOut}` : ""),
-        pair("2", "lk-2", "4", "2", "4", fades ? fadeIn : ""),
+        pair("2", "lk-2", "4", "2", "4", fades ? fadeIn : "", scene),
       ]);
       // The writer's Script cut: the clip keeps its head, and a new piece carries its tail and fade.
       const cut = page([
         pair("0", "lk-0", "0", "0.5", "0"),
         pair("0-cut", "lk-9", "0.5", "1", "1", fades ? fadeOut : ""),
         pair("1", "lk-1", "1.5", "2", "2", fades ? `${fadeIn} ${fadeOut}` : ""),
-        pair("2", "lk-2", "3.5", "2", "4", fades ? fadeIn : ""),
+        pair("2", "lk-2", "3.5", "2", "4", fades ? fadeIn : "", scene),
       ]);
       const path = join(project.path, "index.html");
+      const load = async (document: string) => {
+        const redirect = await app.request(
+          `/api/projects/${project.id}/isolated-preview?document=${document}`,
+        );
+        const url = redirect.headers.get("location")!;
+        const loaded = await app.request(url, {
+          headers: {
+            "sec-fetch-dest": "iframe",
+            "sec-fetch-site": "same-origin",
+          },
+        });
+        expect(loaded.status).toBe(200);
+        return url;
+      };
       await writeFile(path, original);
-      const redirect = await app.request(
-        `/api/projects/${project.id}/isolated-preview?document=fade-cut`,
-      );
-      const url = redirect.headers.get("location")!;
-      const loaded = await app.request(url, {
-        headers: {
-          "sec-fetch-dest": "iframe",
-          "sec-fetch-site": "same-origin",
-        },
-      });
-      expect(loaded.status).toBe(200);
+      const url = await load("fade-cut");
 
       await writeFile(path, cut);
       signature.mockClear();
       const cutTiming = await app.request(`${url}&cutroom-timing=1`);
-      expect(signature).not.toHaveBeenCalled();
-      if (fades) {
+      if (kind === "fades") {
+        expect(signature).not.toHaveBeenCalled();
         expect(cutTiming.status).toBe(409);
         expect(await cutTiming.json()).toEqual({
           error: "This clip needs animation discovery.",
@@ -2041,11 +2055,18 @@ ${clips.join("\n")}
       } else {
         expect(cutTiming.status).toBe(200);
         expect((await cutTiming.json()).live).toBe(true);
+        if (kind === "plain") expect(signature).not.toHaveBeenCalled();
+        else expect(signature).toHaveBeenCalled();
       }
+      if (kind === "scene") return;
 
+      // A refused cut reloads the preview, so Undo arrives on the cut page. Its faded clips are
+      // ones that page already has.
+      const undone = kind === "fades" ? await load("fade-cut-reloaded") : url;
       await writeFile(path, original);
-      const undo = await app.request(`${url}&cutroom-timing=1`);
+      const undo = await app.request(`${undone}&cutroom-timing=1`);
       expect(undo.status).toBe(200);
+      expect((await undo.json()).live).toBe(true);
     } finally {
       signature.mockRestore();
       await editor.dispose();
