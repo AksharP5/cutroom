@@ -342,9 +342,13 @@ export function createMediaService(
           return !regular.some(
             (other) => background(other.kind) && other.kind !== "scrub",
           );
-        // One editing proxy can use the worker reserved by the ordinary background passes.
+        // One editing proxy can use the worker reserved by the ordinary background passes. One
+        // that would give way at once stays queued for the pass it gives way to: started, it
+        // would requeue itself and pump again, forever, without letting the server answer.
         if (job.kind === "proxy")
-          return !regular.some((other) => other.kind === "proxy");
+          return (
+            !regular.some((other) => other.kind === "proxy") && !givesWay(job)
+          );
         return (
           job.foreground ||
           !background(job.kind) ||

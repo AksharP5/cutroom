@@ -134,6 +134,34 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a background proxy gives way to a pass waiting for a shared worker, and the server keeps answering",
+  async () => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        join(import.meta.dir, "fixtures/proxy-yield-runner.ts"),
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    // A scheduler that never yields starves the runner's own event loop.
+    const timeout = setTimeout(() => child.kill(), 15_000);
+    try {
+      const [output, error, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect(code, `${output}\n${error}`).toBe(0);
+      expect(output.trim()).toBe("passed");
+    } finally {
+      clearTimeout(timeout);
+      child.kill();
+    }
+  },
+  20_000,
+);
+
 test.skipIf(!Bun.which("ffmpeg") || process.platform === "win32")(
   "playback holds a running filmstrip until the viewer goes quiet",
   async () => {
