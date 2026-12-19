@@ -1019,20 +1019,77 @@ test("only a crop edited in source survives another edit; other placement writte
   );
 });
 
-test("a camera left with another layout's crop after its screen is deleted in source fills the frame on the next edit", () => {
-  const base = setup();
-  const head = { x: 0.6, y: 0.2, width: 0.3, height: 0.5 };
-  const half = save(base.html, base.timeline, [
-    { type: "setSource", src: "camera.mp4", head },
-    { type: "setScene", from: 0, to: 180, scene: "half" },
+test("a project resized in source places every layout for the new size on the next edit", () => {
+  const sizes = new Map([
+    ["camera.mp4", { width: 1920, height: 1080 }],
+    ["screen.mp4", { width: 1440, height: 1080 }],
   ]);
-  expect(cam(half.timeline)).toMatchObject({ x: null, scaleX: null });
-  expect(cam(half.timeline).crop).not.toBeNull();
-  const alone = parseComposition(
-    half.html.replace(/<video id="scr"[^>]*><\/video>\n?/, ""),
-    settingsOf(half.timeline),
-    { mediaLengths },
-  ).timeline;
-  const after = run(alone, [{ type: "setClip", clipId: "voice", volume: 0.5 }]);
-  expect(cam(after)).toMatchObject({ x: null, scaleX: null, crop: null });
+  const at =
+    (frameSize: { width: number; height: number }) =>
+    (timeline: Timeline, commands: CommandInput[]) =>
+      applyAll(
+        timeline,
+        commands.map((c) => CommandSchema.parse(c)),
+        {
+          mediaLengths,
+          frameSize,
+          mediaSizes: sizes,
+          newId: (b) => `${b}-${++ids}`,
+          onCreate: (id, o) => origins.set(id, o),
+        },
+      );
+  const big = takeHtml().replace(
+    'data-width="1920" data-height="1080"',
+    'data-width="3840" data-height="2160"',
+  );
+  for (const scene of ["camera", "screen", "side", "inset", "half"] as const) {
+    const layout = (
+      frame: { width: number; height: number },
+      source: string,
+    ) => {
+      const parsed = parseComposition(source, emptyTimelineSettings(), {
+        mediaLengths,
+      });
+      const placed = at(frame)(parsed.timeline, [
+        ...(["camera", "screen"] as const).map((role) => ({
+          type: "setSource" as const,
+          src: `${role}.mp4`,
+          role,
+          take: { id: "demo", offset: 0 },
+        })),
+        { type: "setScene", from: 0, to: 180, scene },
+      ]);
+      return {
+        html: patchComposition(parsed, placed, origins),
+        timeline: placed,
+      };
+    };
+    const large = layout({ width: 3840, height: 2160 }, big);
+    const resized = parseComposition(
+      large.html.replace(
+        'data-width="3840" data-height="2160"',
+        'data-width="1920" data-height="1080"',
+      ),
+      settingsOf(large.timeline),
+      { mediaLengths },
+    ).timeline;
+    const small = { width: 1920, height: 1080 };
+    const after = at(small)(resized, [
+      { type: "setClip", clipId: "voice", volume: 0.5 },
+    ]);
+    const fresh = layout(small, takeHtml()).timeline;
+    for (const id of ["cam", "scr"]) {
+      const placement = (t: Timeline) => {
+        const { enabled, x, y, scaleX, scaleY, crop } = t.clips.find(
+          (c) => c.id === id,
+        )!;
+        return { enabled, x, y, scaleX, scaleY, crop };
+      };
+      expect([scene, id, placement(after)]).toEqual([
+        scene,
+        id,
+        placement(fresh),
+      ]);
+    }
+  }
 });

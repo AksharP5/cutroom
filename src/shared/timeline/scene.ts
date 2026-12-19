@@ -594,8 +594,7 @@ function samePlacement(clip: Placement, placed: Placement): boolean {
  * Writes every scene's fields into its clips. A piece without an overlapping linked angle
  * shows the angle it has, full frame. A source's stored size wins over `sizes`, measured by the
  * caller; clips whose size is unknown either way are left as they are. Given the timeline `before`
- * an edit, a shown clip the edit left untouched keeps a crop edited in source while the rest of
- * its placement matches its scene and the scene would place it as it did before.
+ * an edit, a Side by side camera the edit left alone can keep a crop edited in source.
  */
 export function placeScenes(
   timeline: Timeline,
@@ -626,26 +625,31 @@ export function placeScenes(
       ? { ...clip, enabled: true, audioMuted: true }
       : clip;
   let untouched: Set<Clip> | undefined;
-  let partnersBefore: ReturnType<typeof scenePartners> | undefined;
-  /** Where the scene placed `clip` before the edit, when the edit left the clip itself alone. */
-  const placedBefore = (clip: Clip, sceneOf: Scene) => {
-    if (!before || clip.src === null) return;
-    if (!(untouched ??= new Set(before.clips)).has(clip)) return;
-    const source = before.sources?.[clip.src];
-    const size = source?.size ?? sizes?.get(clip.src);
-    if (!source?.role || !size) return;
-    const shown = (partnersBefore ??= scenePartners(before))(clip, source.role)
-      .length
-      ? sceneOf
-      : source.role;
-    return scenePlacement(
-      shown,
-      source.role,
-      source.head ?? DEFAULT_HEAD,
-      size,
-      frame,
-    );
-  };
+  /**
+   * A Side by side camera this edit left alone keeps a crop edited in source while everything
+   * else about the pair is still the layout's: its own position and scale, and each screen beside
+   * it placed exactly as Side places it. A camera's preset crop follows from its position, scale,
+   * box and the frame, so a stale frame or layout would show in the screen's placement.
+   */
+  const keepsCrop = (clip: Clip, placed: Placement, others: Clip[]) =>
+    !!before &&
+    samePlacement({ ...clip, crop: placed.crop }, placed) &&
+    others.every((other) => {
+      const size =
+        other.src === null
+          ? undefined
+          : (sources?.[other.src]?.size ?? sizes?.get(other.src));
+      return (
+        other.scene === "side" &&
+        !other.sceneSteps &&
+        !!size &&
+        samePlacement(
+          other,
+          scenePlacement("side", "screen", DEFAULT_HEAD, size, frame),
+        )
+      );
+    }) &&
+    (untouched ??= new Set(before.clips)).has(clip);
   let nextClips: Clip[] | undefined;
   const replace = (i: number, clip: Clip) => {
     if (!nextClips) nextClips = clips.slice();
@@ -701,21 +705,11 @@ export function placeScenes(
       placements.set(cacheKey, placed);
     }
     if (!only && samePlacement(clip, placed)) continue;
-    // A crop edited in source stays on a clip this edit left alone while the rest of its placement
-    // still matches its scene, unless the crop is the picture another layout gives this angle.
-    const earlier =
-      !only &&
-      samePlacement({ ...clip, crop: placed.crop }, placed) &&
-      placedBefore(clip, sceneOf);
     if (
-      earlier &&
-      samePlacement(earlier, placed) &&
-      !SCENES.some((other) =>
-        samePlacement(
-          clip,
-          scenePlacement(other, role, source.head ?? DEFAULT_HEAD, size, frame),
-        ),
-      )
+      !only &&
+      role === "camera" &&
+      scene === "side" &&
+      keepsCrop(clip, placed, others)
     )
       continue;
     replace(i, {
