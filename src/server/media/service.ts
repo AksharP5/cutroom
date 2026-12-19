@@ -130,9 +130,12 @@ const SHARED_WORKERS = 2;
 /**
  * Frames and the probes they wait on have their own workers, so a picture the viewer waits on
  * never queues behind a proxy or a filmstrip. Two keep a newest frame from waiting on a stale one.
+ * A Media row's thumbnail is one picture too: it starts only while no frame or probe decodes,
+ * one at a time, and never takes a frame's worker.
  */
 const FRAME_WORKERS = 2;
-const framed = (kind: MediaKind) => kind === "frame" || kind === "probe";
+const framed = (kind: MediaKind) =>
+  kind === "frame" || kind === "probe" || kind === "thumbnail";
 /** A sheet the timeline polled this recently is still on screen. */
 const SHEET_POLL_MS = 3000;
 /** A paint asks for the sheets it shows together, within this long of each other. */
@@ -158,8 +161,7 @@ const background = (kind: MediaKind) =>
   kind === "filmstrip" ||
   kind === "scrub" ||
   kind === "ramp" ||
-  kind === "pcm" ||
-  kind === "thumbnail";
+  kind === "pcm";
 
 export type MediaService = ReturnType<typeof createMediaService>;
 export type OriginalSounds = Map<string, true | (() => Promise<boolean>)>;
@@ -322,11 +324,13 @@ export function createMediaService(
       const strips = [...active, ...queue].some(
         (job) => job.kind === "filmstrip",
       );
-      const frames = active.filter((job) => framed(job.kind)).length;
+      const decoding = active.filter((job) => framed(job.kind));
+      const frames = decoding.filter((job) => job.kind !== "thumbnail").length;
       const index = queue.findIndex((job) => {
         // Strips share the sheet decoders rather than a slot, and hold the other background
         // passes back until they are made.
         if (job.kind === "filmstrip") return true;
+        if (job.kind === "thumbnail") return !decoding.length;
         if (framed(job.kind)) return frames < FRAME_WORKERS;
         if (regular.length >= SHARED_WORKERS) return false;
         // A shuttle needs its audio before it lets the paused previews resume.
