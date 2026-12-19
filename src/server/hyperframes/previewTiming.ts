@@ -682,6 +682,8 @@ export function previewSourceTiming(
   const shapes = new Map<string, string>();
   /** Each new clip's source clip, and the HF id a compile would give it. */
   const pieces = new Map<string, { of: string; hfId: string }>();
+  /** Whether a new clip has a transition, which the preview adds only through animation discovery. */
+  let animated = false;
   for (const node of children(root)) {
     const id = attribute(node, "id")?.value;
     const scene = attribute(node, "data-composition-src") !== undefined;
@@ -695,6 +697,9 @@ export function previewSourceTiming(
       if (clipIds.has(id)) {
         if (!shapes.has(shape)) shapes.set(shape, id);
       } else {
+        animated ||= node.attrs.some(({ name }) =>
+          name.startsWith("data-transition-"),
+        );
         const of = cutFrom.get(shape);
         // A piece with nested elements would share their HF ids with its source.
         if (
@@ -746,6 +751,7 @@ export function previewSourceTiming(
     timing: timingOf(document, html, "", sourceRegionCss(html)).timing,
     shapes,
     pieces,
+    animated,
   };
 }
 export type SourceTimingRead = NonNullable<
