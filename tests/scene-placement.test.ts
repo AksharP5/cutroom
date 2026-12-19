@@ -23,7 +23,7 @@ import {
 import { projectFixture } from "./project-fixture";
 
 async function switchScene(
-  motion: boolean,
+  motion: boolean | "static",
   sound?:
     | "original"
     | "copy"
@@ -142,8 +142,16 @@ async function switchScene(
         src: `assets/${role}.mp4`,
         role,
       })),
-      { type: "setScene", from: 0, to: 192, scene: "screen" },
-      { type: "setScene", from: 192, to: 240, scene: "side" },
+      ...(motion === "static"
+        ? [
+            { type: "split", at: 120 } as const,
+            { type: "setScene", from: 0, to: 24, scene: "screen" } as const,
+            { type: "setScene", from: 24, to: 240, scene: "side" } as const,
+          ]
+        : [
+            { type: "setScene", from: 0, to: 192, scene: "screen" } as const,
+            { type: "setScene", from: 192, to: 240, scene: "side" } as const,
+          ]),
     ];
     await edit(clips(sound ? voice : "assets/voice.wav"));
     await edit(scenes);
@@ -164,7 +172,7 @@ async function switchScene(
       ]);
       await edit([{ type: "setClip", clipId: "voice", automation }]);
     }
-    if (motion) {
+    if (motion === true) {
       await edit([
         {
           type: "insert",
@@ -252,6 +260,45 @@ async function switchScene(
     if (active)
       expect(await active.status()).toMatchObject({ placement: true });
     const { status, shown, plan, switchCamera } = await open("first");
+    if (motion === "static") {
+      const undo = async () =>
+        expect((await request(`${api}/history/undo`, "POST", {})).ok).toBe(
+          true,
+        );
+      const { id: whole } = (await read()).timeline.clips.find(
+        (c) => c.kind === "video" && c.track === 0 && c.start === 120,
+      )!;
+      const source = join(path, "index.html");
+      const tag = (html: string) =>
+        new RegExp(`<video[^>]*id="${whole}"[^>]*>`).exec(html)![0];
+      const saved = await readFile(source, "utf8");
+      expect(tag(saved)).toContain('data-cutroom-scene="side"');
+      expect(tag(saved)).toContain("clip-path: inset(");
+      // Into and across a static Side shot: its generated geometry gives way to a held or full Camera.
+      await switchCamera();
+      expect((await plan()).placement?.page).toBe("first");
+      await undo();
+      await edit([{ type: "setScene", from: 120, to: 240, scene: "camera" }]);
+      expect(tag(await readFile(source, "utf8"))).not.toContain("clip-path");
+      expect((await plan()).placement?.page).toBe("first");
+      await undo();
+      expect(await readFile(source, "utf8")).toBe(saved);
+      // An inset written by hand is not the scene's, so the page that shows it is not reused.
+      await writeFile(
+        source,
+        saved.replace(tag(saved), (found) =>
+          found.replace(/([\d.]+)px\)/, (_, left) => `${Number(left) + 10}px)`),
+        ),
+      );
+      const crop = await open("crop");
+      expect(await crop.status()).toMatchObject({ placement: true });
+      expect(
+        (await read()).timeline.clips.find((c) => c.id === whole),
+      ).toMatchObject({ scene: "side" });
+      await crop.switchCamera();
+      expect((await crop.plan()).placement).toBeUndefined();
+      return;
+    }
     if (active)
       expect(await active.status()).toMatchObject({ placement: true });
     if (sound) {
@@ -360,6 +407,8 @@ test("only a verified placement on the open page can use its loaded mix", () =>
   switchScene(false));
 test("one linked level and its Undo keep the page, but a wrong clip or two levels do not", () =>
   switchScene(false, "levels"));
+test("a Camera switch over a static Side shot keeps the page only for its generated geometry", () =>
+  switchScene("static"));
 test("Studio motion can target a title through the changed camera attributes, so neither path retains the page", () =>
   switchScene(true));
 for (const sound of [
