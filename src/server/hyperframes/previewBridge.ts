@@ -1969,7 +1969,7 @@ function installPreviewBridge(
   /** Parked media, and whether parking released media the element had loaded. */
   const parked = new Map<
     HTMLMediaElement,
-    { released: boolean; preload: HTMLMediaElement["preload"] }
+    { released: boolean; preload: HTMLMediaElement["preload"]; asked: boolean }
   >();
   win.__cutroomParkedMedia = parked;
   // Chromium can report HAVE_ENOUGH_DATA even for a WAV with no PCM payload.
@@ -2072,7 +2072,7 @@ function installPreviewBridge(
       media.pause();
       media.srcObject = new MediaStream();
     }
-    const entry = { released, preload: media.preload };
+    const entry = { released, preload: media.preload, asked: false };
     parked.set(media, entry);
     if (media instanceof HTMLVideoElement) {
       if (holds.has(media)) removeHold(media);
@@ -2104,6 +2104,7 @@ function installPreviewBridge(
       play: {
         configurable: true,
         value: () => {
+          entry.asked = true;
           if (paused) {
             paused = false;
             playedAt = performance.now();
@@ -2142,6 +2143,9 @@ function installPreviewBridge(
       // seek again, and a grid that came while it was parked never placed it.
       mediaTime.set.call(media, time);
     if (rampFiles.size) watchRamp(media);
+    // The runtime waits for a play it asked of the stand-in to answer before asking again. The
+    // element is paused, as a real one would report once that request ended.
+    if (entry.asked && media.paused) media.dispatchEvent(new Event("pause"));
   };
   // Inert alternates still have timing attributes. Park them so the runtime neither opens
   // a decoder nor waits for a first picture from a file this row is not using.
@@ -5601,8 +5605,13 @@ function installPreviewBridge(
             await paint();
             break;
           }
-          // The runtime took the parked videos as seeked; seek again so they load and draw.
-          if (setPipeline(data.active, drawn) && !win.__player?.isPlaying()) {
+          // The runtime took the parked videos as seeked; seek again so they load and draw. A Play
+          // still waiting to start syncs them as its clock starts, and a seek would cancel it.
+          if (
+            setPipeline(data.active, drawn) &&
+            !win.__player?.isPlaying() &&
+            !playRequested
+          ) {
             seekRuntime(win.__player?.getTime() ?? 0);
             await refreshPicture();
           }

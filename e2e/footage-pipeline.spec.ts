@@ -2137,6 +2137,102 @@ test("playback keeps following the preview's clock after a clip holds it to load
   expect(idle).toBe(0);
 });
 
+test("Play waiting for sound keeps playing when the footage pipeline hands a video back to HyperFrames", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) =>
+      [
+        `<video id="first" src="a.mp4" muted data-start="0" data-duration="${seconds(75)}" data-media-start="0" data-track-index="0" style="${fill}"></video>`,
+        `<video id="second" src="b.mp4" muted data-start="${seconds(75)}" data-duration="${seconds(150)}" data-media-start="0" data-track-index="0" style="${fill}"></video>`,
+        `<audio id="sound" src="tone.wav" data-start="0" data-duration="${seconds(225)}" data-track-index="1"></audio>`,
+      ].join("\n"),
+    "",
+    225,
+  );
+  await numbered(join(created.path, "a.mp4"), "30/1");
+  await numbered(join(created.path, "b.mp4"), "30/1");
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-y", "-f", "lavfi", "-i"],
+    "sine=frequency=440:duration=8",
+    join(created.path, "tone.wav"),
+  ]);
+  // The second video cannot be read until the test says so, and then it is still being prepared.
+  const unreadable = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route("**/media/source?path=b.mp4", async (route) => {
+    reads++;
+    await unreadable.promise;
+    await route.fulfill({ status: 503, body: "unavailable" });
+  });
+  await page.route("**/media/proxy?path=b.mp4", (route) =>
+    route.fulfill({ status: 202, body: "" }),
+  );
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "true");
+  });
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await typeFrame(page, 100, 30);
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+
+  const preview = page.frameLocator("iframe[data-live]");
+  const sound = preview.locator("#sound");
+  // The sound reports too little data ahead, as one still loading does, so Play waits for it.
+  await sound.evaluate((element) =>
+    Object.defineProperty(element, "readyState", {
+      configurable: true,
+      get: () => HTMLMediaElement.HAVE_METADATA,
+    }),
+  );
+  const running = () =>
+    sound.evaluate(() => {
+      const frame: Window & { __player?: { isPlaying(): boolean } } = window;
+      return frame.__player?.isPlaying() ?? false;
+    });
+  await page.keyboard.press("Space");
+  await expect(
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(running).toBe(false);
+
+  // The read fails while Play waits: the pipeline hands the second video back to HyperFrames.
+  unreadable.resolve();
+  await expect(stage).toHaveAttribute("data-pipeline", "off");
+  await sound.evaluate(
+    (element) => delete (element as { readyState?: number }).readyState,
+  );
+
+  const timecode = page.getByRole("button", {
+    name: "Current time. Click to type a time.",
+  });
+  await expect(timecode).not.toHaveText(/^00:00:\s*03:\s*10$/);
+  await expect(stage).toHaveAttribute("data-pipeline", "off");
+  // HyperFrames now draws the second video itself, playing along from where the playhead is.
+  const second = preview.locator("#second");
+  const playhead = () =>
+    second.evaluate((video: HTMLVideoElement) => {
+      const frame: Window & { __player?: { getTime(): number } } = window;
+      return {
+        runtime: frame.__player?.getTime() ?? -1,
+        media: video.currentTime,
+        paused: video.paused,
+      };
+    });
+  await expect
+    .poll(async () => (await playhead()).runtime)
+    .toBeGreaterThan(100 / 30 + 0.5);
+  const { runtime, media, paused } = await playhead();
+  expect(paused).toBe(false);
+  expect(Math.abs(media - (runtime - 2.5))).toBeLessThan(0.25);
+});
+
 test("a picture still decoding for the opening playhead never covers a later jump", async ({
   page,
   request,
