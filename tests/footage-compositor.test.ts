@@ -354,3 +354,112 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
   },
   30_000,
 );
+
+test.skipIf(!browserExecutable() || !Bun.which("node"))(
+  "a picture meeting two stacked pictures keeps every join pixel, in either stacking order",
+  async () => {
+    const bundle = await Bun.build({
+      entrypoints: [
+        fileURLToPath(
+          new URL("../src/client/pipeline/compositor.ts", import.meta.url),
+        ),
+      ],
+      target: "browser",
+    });
+    expect(bundle.success, bundle.logs.join("\n")).toBe(true);
+    const url =
+      "data:text/javascript;base64," +
+      Buffer.from(await bundle.outputs[0]!.arrayBuffer()).toString("base64");
+    const { default: puppeteer } = await import("puppeteer-core");
+    const browser = await puppeteer.launch({
+      executablePath: browserExecutable(),
+      headless: true,
+      args: ["--no-sandbox", "--mute-audio", "--enable-unsafe-swiftshader"],
+    });
+    try {
+      const page = await browser.newPage();
+      const rows = await page.evaluate(async (url) => {
+        const { createCompositor }: typeof Compositor = await import(url);
+        document.body.style.margin = "0";
+        const frame = (luma: number) =>
+          new VideoFrame(
+            new Uint8Array(640 * 360 * 1.5).fill(128).fill(luma, 0, 640 * 360),
+            {
+              format: "I420",
+              codedWidth: 640,
+              codedHeight: 360,
+              timestamp: 0,
+              colorSpace: {
+                primaries: "bt709",
+                transfer: "bt709",
+                matrix: "bt709",
+                fullRange: true,
+              },
+            },
+          );
+        const frames = [frame(200), frame(120), frame(150)] as const;
+        const base = {
+          intrinsic: { width: 640, height: 360 },
+          turn: 0,
+          fit: "contain",
+          y: 0,
+          rotation: 0,
+          zoom: null,
+          scaleX: 1,
+          scaleY: 1,
+          brightness: 1,
+          grade: null,
+          matte: null,
+          opacity: 1,
+        } as const;
+        // The left picture ends at 961.2; the right ones start at 959.8 (top) and 961.2 (bottom).
+        const left = {
+          ...base,
+          frame: frames[0],
+          x: 1.2,
+          crop: { top: 0, right: 960, bottom: 0, left: 0 },
+        };
+        const top = {
+          ...base,
+          frame: frames[1],
+          x: -0.2,
+          crop: { top: 0, right: 0, bottom: 540, left: 960 },
+        };
+        const bottom = {
+          ...base,
+          frame: frames[2],
+          x: 1.2,
+          crop: { top: 540, right: 0, bottom: 0, left: 960 },
+        };
+        const out = [];
+        for (const layers of [
+          [left, top, bottom],
+          [top, bottom, left],
+        ]) {
+          const stage = document.createElement("div");
+          stage.style.cssText = "width: 1280px; height: 720px";
+          const canvas = document.createElement("canvas");
+          stage.append(canvas);
+          document.body.replaceChildren(stage);
+          const compositor = createCompositor(canvas);
+          await compositor.draw(layers, "#000000", 1920, 1080);
+          const copy = document.createElement("canvas");
+          [copy.width, copy.height] = [canvas.width, canvas.height];
+          const context = copy.getContext("2d")!;
+          context.drawImage(canvas, 0, 0);
+          for (const y of [180, 540]) {
+            const data = context.getImageData(637, y, 7, 1).data;
+            out.push([...data].filter((_, at) => at % 4 === 0));
+          }
+          compositor.dispose();
+        }
+        for (const each of frames) each.close();
+        return out;
+      }, url);
+      for (const row of rows) expect(Math.min(...row)).toBeGreaterThan(100);
+    } finally {
+      await browser.close();
+    }
+  },
+  20_000,
+);

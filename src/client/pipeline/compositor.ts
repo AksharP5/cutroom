@@ -113,7 +113,7 @@ function placement(layer: Geometry, viewWidth: number, height: number) {
 }
 
 type Range = [from: number, to: number];
-/** Where an edge meets another picture: the stretch along it, and the line both pictures split at. */
+/** Where an edge meets other pictures: the stretch along it, and the line it is drawn to there. */
 type Meet = { from: number; to: number; at: number; reach: number };
 
 const SCALE_SLACK = 0.5 * 10 ** -SCALE_DECIMALS;
@@ -124,7 +124,9 @@ const PIXEL_SLACK = 0.5 * 10 ** -PIXEL_DECIMALS;
  * upright layer, in the layer's own coordinates. Edges meet when they overlap by less than a
  * screen pixel (`pixelX` by `pixelY` composition pixels), or leave a gap no wider than the
  * rounding of saved scale, position and crop can open. Partial coverage on both sides would let
- * what lies beneath show through such a join, so both pictures split its pixels at one line.
+ * what lies beneath show through such a join, so each pixel there goes whole to a picture holding
+ * its centre: pictures that touch or overlap keep their own edges, and across a rounding gap both
+ * reach its middle. An edge meeting several pictures is drawn to the farthest of those lines.
  */
 function meetingEdges(
   layers: readonly Layer[],
@@ -196,21 +198,23 @@ function meetingEdges(
       const from = Math.max(edge.from, other.from);
       const to = Math.min(edge.to, other.to);
       if (to <= from) continue;
-      const split = (edge.at + other.at) / 2;
+      const split = overlap < 0 ? (edge.at + other.at) / 2 : null;
       for (const side of [edge, other]) {
         const along = 1 - side.axis;
         const local = (value: number, axis: number) =>
           (value - side.move[axis]!) / side.scale[axis]!;
         const ends = [local(from, along), local(to, along)];
         const meet = meets[side.index]![side.slot];
+        const at = local(split ?? side.at, side.axis);
+        const outward = side.slot < 2 ? -1 : 1;
         meets[side.index]![side.slot] = {
           from: Math.min(meet?.from ?? Infinity, ...ends),
           to: Math.max(meet?.to ?? -Infinity, ...ends),
-          at: meet?.at ?? local(split, side.axis),
-          // How far past the edge the split lies, which the picture's quad must reach.
+          at: meet && meet.at * outward > at * outward ? meet.at : at,
+          // How far past the edge the line lies, which the picture's quad must reach.
           reach: Math.max(
             meet?.reach ?? 0,
-            Math.abs(local(split, side.axis) - local(side.at, side.axis)),
+            Math.abs(at - local(side.at, side.axis)),
           ),
         };
       }
