@@ -2522,17 +2522,9 @@ test("a superseded reload cannot cover a restored picture", async ({
   await restoreDuringReload(page, request, true);
 });
 
-test("an undone edit's prepared page cannot take over the restored picture", async ({
-  page,
-  request,
-}) => {
-  const { project } = await fixture(request, page, "", "", { pipeline: true });
-  const original = await readFile(join(project.path, "index.html"), "utf8");
-  const before = await token(page);
-  const retained = await live(page);
-  // Hold the edited page's confirming paint, so the edit is undone while that page is
-  // prepared and already covering the picture.
-  const hold = await page.addInitScript(() => {
+/** Holds the confirming paint of each page showing this title, so it stays prepared over the picture. */
+async function holdPreparedPage(page: Page, text: string) {
+  const hold = await page.addInitScript((text) => {
     if (window === window.top) return;
     let presented = false;
     const held: MessageEvent[] = [];
@@ -2540,8 +2532,7 @@ test("an undone edit's prepared page cannot take over the restored picture", asy
       "message",
       (event) => {
         if (event.data?.source !== "cutroom-viewer") return;
-        if (document.getElementById("title")?.textContent !== "Undone edit")
-          return;
+        if (document.getElementById("title")?.textContent !== text) return;
         if (event.data.action === "observe-position") presented = true;
         if (!presented || event.data.action !== "paint") return;
         held.push(event);
@@ -2558,7 +2549,33 @@ test("an undone edit's prepared page cannot take over the restored picture", asy
           );
       },
     });
-  });
+  }, text);
+  return {
+    dispose: () => hold.dispose(),
+    release: async () => {
+      for (const frame of page.frames())
+        if (frame !== page.mainFrame())
+          await frame
+            .evaluate(() =>
+              (
+                window as unknown as { releasePaint?: () => void }
+              ).releasePaint?.(),
+            )
+            .catch(() => {});
+    },
+  };
+}
+
+test("an undone edit's prepared page cannot take over the restored picture", async ({
+  page,
+  request,
+}) => {
+  const { project } = await fixture(request, page, "", "", { pipeline: true });
+  const original = await readFile(join(project.path, "index.html"), "utf8");
+  const before = await token(page);
+  const retained = await live(page);
+  // The edit is undone while its page is prepared and already covering the picture.
+  const hold = await holdPreparedPage(page, "Undone edit");
   const write = (html: string) =>
     Promise.all([
       page.waitForResponse("**/timeline"),
@@ -2577,13 +2594,7 @@ test("an undone edit's prepared page cannot take over the restored picture", asy
   await write(original);
   await expect(title).toHaveText("Chapter one", { timeout: 5_000 });
   await expect(stage).not.toHaveAttribute("data-handoff", "promoting");
-  for (const frame of page.frames())
-    if (frame !== page.mainFrame())
-      await frame
-        .evaluate(() =>
-          (window as unknown as { releasePaint?: () => void }).releasePaint?.(),
-        )
-        .catch(() => {});
+  await hold.release();
   await waitForPreview(page, { after: before });
   await expect(title).toHaveText("Chapter one");
   expect(await live(page)).toBe(retained);
@@ -2594,6 +2605,76 @@ test("an undone edit's prepared page cannot take over the restored picture", asy
   await expect(title).toHaveText("Undone edit");
   await expect(stage).toHaveAttribute("data-handoff", "showing");
   expect(await live(page)).not.toBe(retained);
+});
+
+test("a newer edit keeps the prepared page on screen until its own page replaces it", async ({
+  page,
+  request,
+}) => {
+  const { project } = await fixture(request, page, "", "", { pipeline: true });
+  const original = await readFile(join(project.path, "index.html"), "utf8");
+  const hold = await holdPreparedPage(page, "First edit");
+  // The pages that take the picture, in order.
+  await page.evaluate(() => {
+    const live = () =>
+      document.querySelector("iframe[data-live]")?.getAttribute("src");
+    const shown = [live()];
+    new MutationObserver(() => {
+      const src = live();
+      if (src && src !== shown.at(-1)) shown.push(src);
+    }).observe(document.querySelector(".edit-picture")!, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["data-live"],
+    });
+    Object.assign(window, { shownPages: shown });
+  });
+  const network = await page.context().newCDPSession(page);
+  await network.send("Network.enable");
+  const write = (html: string) =>
+    Promise.all([
+      page.waitForResponse("**/timeline"),
+      replaceIndex(project.path, html),
+    ]);
+  const stage = page.locator(".edit-stage");
+  const title = page.frameLocator("iframe[data-live]").locator("#title");
+  // Each stylesheet change needs a fresh document.
+  const edit = (text: string, spacing: number) =>
+    original
+      .replace("Chapter one", text)
+      .replace("</style>", `#title{letter-spacing:${spacing}px}</style>`);
+  await write(edit("First edit", 2));
+  await expect(stage).toHaveAttribute("data-handoff", "promoting");
+  await expect(title).toHaveText("First edit");
+
+  const delivered = new Promise<void>((resolve) =>
+    network.on("Network.eventSourceMessageReceived", (event) => {
+      if (
+        event.eventName === "file-change" &&
+        JSON.parse(event.data).path === "index.html"
+      )
+        resolve();
+    }),
+  );
+  await write(edit("Second edit", 4));
+  await delivered;
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await expect(title).toHaveText("First edit");
+  await expect(stage).toHaveAttribute("data-handoff", "promoting");
+
+  await hold.release();
+  await expect(title).toHaveText("Second edit");
+  await expect(stage).toHaveAttribute("data-handoff", "showing");
+  const shown = await page.evaluate(
+    () => (window as unknown as { shownPages: string[] }).shownPages,
+  );
+  expect(shown).toHaveLength(3);
+  expect(new Set(shown).size).toBe(3);
 });
 
 test("a retained native preview reconnects after reloading itself", async ({
