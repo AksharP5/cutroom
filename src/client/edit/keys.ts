@@ -634,7 +634,7 @@ export function addTransition(
       );
     const note = [
       kept &&
-        `Kept ${kept} existing ${kept === 1 ? "transition" : "transitions"}.`,
+        `Kept ${kept} existing ${kept === 1 ? "transition or fade" : "transitions or fades"}.`,
       skipped &&
         `${skipped} ${skipped === 1 ? "cut had" : "cuts had"} too little media for a transition.`,
       shortened &&
