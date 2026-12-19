@@ -58,6 +58,37 @@ async function rampProject(
   return project;
 }
 
+test("Ctrl+D and R bring the focused Timing field fully into view", async ({
+  browser,
+  request,
+}) => {
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 768 },
+  });
+  await rampProject(page, request);
+  await page.locator('[data-clip="broll"]').click();
+  const timing = page.locator(".inspector-timing");
+  const duration = timing.getByLabel("Duration", { exact: true });
+  const speed = timing.getByLabel("Speed", { exact: true });
+  await page.keyboard.press("Control+d");
+  await expect(duration).toBeFocused();
+  await expect(duration).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await page.locator(".clip-inspector summary", { hasText: /^Colour/ }).click();
+  await page.keyboard.press("r");
+  await expect(speed).toBeFocused();
+  await expect(
+    page.getByRole("combobox", { name: "Hue curves" }),
+  ).toBeVisible();
+  await expect(speed).toBeInViewport({ ratio: 1 });
+  const position = await speed.boundingBox();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+d");
+  await expect(duration).toBeFocused();
+  expect(await speed.boundingBox()).toEqual(position);
+  await page.close();
+});
+
 test("a ramp an agent wrote shows on its clip and in Timing", async ({
   page,
   request,

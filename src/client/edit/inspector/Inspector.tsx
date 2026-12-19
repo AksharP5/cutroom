@@ -4,6 +4,7 @@ import {
   useContext,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -27,6 +28,7 @@ import {
   focusByKeyboard,
   focusPanel,
   keymap,
+  reachedByKeyboard,
   returnPointerFocus,
   useKeymap,
 } from "../../keymap";
@@ -501,6 +503,12 @@ export function Inspector({
       { tone: "info", transient: true },
     );
   }, [timingEdit, open, selectionPending, clip?.id, timingOpen]);
+  useLayoutEffect(() => {
+    if (!fieldFocused) return;
+    const field = root.current?.querySelector(".inspector-timing input:focus");
+    if (field && reachedByKeyboard(field))
+      field.scrollIntoView({ block: "nearest" });
+  }, [fieldFocused, colorOpen]);
   const textWarning = useTextWarning((state) => state.warning);
   const textWarningFrame =
     textWarning &&

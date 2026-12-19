@@ -219,7 +219,7 @@ Ctrl+Shift+, and Ctrl+Shift+. swap one selected clip with the clip next to it on
 
 With an edit point selected, `,` and `.` trim it one frame, or five with Shift. With Trim a one-sided trim ripples. With Select it leaves a gap when shortened and stops at the neighbour when extended.
 
-Ctrl+Alt+L unlinks the selected clips when any is linked and links them otherwise. Ctrl+D and R open the inspector on the selected clip with Duration or Speed ready to type. Ctrl+Alt+[ and Ctrl+Alt+] show the clip's previous and next version.
+Ctrl+Alt+L unlinks the selected clips when any is linked and links them otherwise. Ctrl+D brings the selected clip's Duration into view in the inspector and selects its value. R does the same for Speed on video and audio clips. Press Enter to apply a new value or Esc to cancel. Ctrl+Alt+[ and Ctrl+Alt+] show the clip's previous and next version.
 
 Shift+R holds the whole video clip under the playhead on the current frame, keeping its position, length, fades and keyframes. Freeze frame in the clip menu inserts a two-second freeze instead. Alt+D turns the selected clips off or on. A clip that is off stays on the timeline, dimmed, and preview and export leave it out.
 
