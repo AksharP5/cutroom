@@ -341,6 +341,7 @@ async function directPlan(
     options.project.dir,
     sources,
     libraries,
+    options.fps,
   );
   const planned = planDirectExport(
     html,
@@ -803,6 +804,7 @@ export function createRenderWorkers(configuration: {
             options.project.dir,
             sources,
             await pinnedLibraries(layerHtml, options.project.dir, sources),
+            options.fps,
           );
           if (captions?.layer.length) {
             holds = captionHolds(captions.layer, output.range, options.fps);
