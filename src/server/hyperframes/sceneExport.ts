@@ -2,10 +2,15 @@ import { HttpError } from "../../shared/errors";
 import type { ExportScene } from "../../shared/export";
 import { apply, TimelineError } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
+import { tracksOf } from "../../shared/timeline/keyframes";
 import { angleOf } from "../../shared/timeline/scene";
 import { patchComposition, rewriteElements } from "../timeline/composition";
-import type { ParsedComposition } from "../timeline/composition";
+import type {
+  AttributeChange,
+  ParsedComposition,
+} from "../timeline/composition";
 import type { MediaFacts } from "../timeline/media";
+import { writeClipStyle } from "../timeline/style";
 
 export function sceneExport(
   parsed: ParsedComposition,
@@ -20,16 +25,31 @@ export function sceneExport(
       "Set a scene on this timeline before overriding it.",
     );
   const origins = new Map<string, ClipOrigin>();
+  // Pictures whose own box the scene replaces, drawn in the frame-filling box it places.
+  const boxed = new Set<string>();
   try {
     const placed = apply(
       {
         ...timeline,
         tracks: timeline.tracks.map((track) => ({ ...track, locked: false })),
-        clips: timeline.clips.map((clip) =>
-          clip.link && !angleOf(timeline, clip)
-            ? { ...clip, link: null }
-            : clip,
-        ),
+        clips: timeline.clips.map((clip) => {
+          const angle = angleOf(timeline, clip);
+          if (!angle) return clip.link ? { ...clip, link: null } : clip;
+          // The delivery places every angle by its scene, including pieces placed by hand.
+          const { position, scale, crop, ...motion } = tracksOf(clip);
+          if (motion.rotation)
+            throw new HttpError(
+              400,
+              `${angle.src.split("/").at(-1)} rotates with keyframes, which a scene can't lay out. Choose As cut, or remove its rotation keyframes.`,
+            );
+          const { width, height, objectFit, ...style } = clip.style;
+          if (width !== undefined || height !== undefined) boxed.add(clip.id);
+          return {
+            ...clip,
+            keyframes: Object.keys(motion).length ? motion : null,
+            style: objectFit ? { ...style, objectFit: "contain" } : style,
+          };
+        }),
       },
       { type: "setScene", from: 0, to: timeline.duration, scene },
       {
@@ -69,16 +89,20 @@ export function sceneExport(
     const html = patchComposition(parsed, { ...placed, clips }, origins);
     return {
       clips,
-      html: mute.size
-        ? rewriteElements(html, ({ id }) =>
-            id && mute.has(id)
-              ? [
-                  ["muted", ""],
-                  ["data-cutroom-muted", null],
-                ]
-              : [],
-          )
-        : html,
+      html:
+        mute.size || boxed.size
+          ? rewriteElements(html, ({ id, style }) => {
+              const changes: AttributeChange[] = [];
+              if (id && mute.has(id))
+                changes.push(["muted", ""], ["data-cutroom-muted", null]);
+              if (id && boxed.has(id))
+                changes.push([
+                  "style",
+                  writeClipStyle(style, { width: "100%", height: "100%" }),
+                ]);
+              return changes;
+            })
+          : html,
     };
   } catch (error) {
     if (error instanceof TimelineError) throw new HttpError(400, error.message);
