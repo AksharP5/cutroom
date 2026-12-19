@@ -2253,7 +2253,12 @@ export function createHyperframesApi(
       (documentBefore.timelines["index.html"] ?? emptyTimelineSettings());
     const identities =
       navigation && served.length <= 4_000_000
-        ? { found: new Map<string, string>(), outside: new Set<string>() }
+        ? {
+            found: new Map<string, string>(),
+            outside: new Set<string>(),
+            composed: new Set<string>(),
+            referenced: new Set<string>(),
+          }
         : undefined;
     const linked =
       observe &&

@@ -10,6 +10,7 @@ import {
 import type { SceneLayoutUpdate, TrackGainPreview } from "../../shared/preview";
 import type { TimelineSettings } from "../../shared/timeline/schema";
 import type { ParsedComposition } from "../timeline/composition";
+import { hfReferences } from "./hfReferences";
 
 /** What a scene layout writes on a clip. The element's identity hashes its markup, so it follows. */
 export const LAYOUT_ATTRIBUTES = [
@@ -21,8 +22,14 @@ export const LAYOUT_ATTRIBUTES = [
 const NAMES = [...LAYOUT_ATTRIBUTES, "data-hf-id"];
 
 export type SceneIdentities = {
+  /** Each clip id's element id, as first served. */
   found: Map<string, string>;
+  /** Element ids of everything but the linked clips, minted from the page's own file. */
   outside: Set<string>;
+  /** Element ids a sub-composition file contributes, minted from that file alone. */
+  composed: Set<string>;
+  /** Generated ids the page mentions outside its data-hf-id attributes. */
+  referenced: Set<string>;
 };
 type Values = Record<string, string | null>;
 export type SceneLayouts = NonNullable<ReturnType<typeof sceneLayouts>>;
@@ -74,6 +81,18 @@ export function sceneLayouts(
   visit(document);
   const value = (element: DefaultTreeAdapterTypes.Element, name: string) =>
     element.attrs.find((attr) => attr.name === name)?.value ?? null;
+  const inCompositionFile = (element: DefaultTreeAdapterTypes.Element) => {
+    for (
+      let node = element.parentNode;
+      node && "attrs" in node;
+      node = node.parentNode
+    )
+      if (value(node, "data-composition-file") !== null) return true;
+    return false;
+  };
+  if (linked?.identities)
+    for (const id of hfReferences(html).mentioned())
+      linked.identities.referenced.add(id);
   const root = elements.find((element) =>
     element.attrs.some((attr) => attr.name === "data-composition-id"),
   );
@@ -123,9 +142,10 @@ export function sceneLayouts(
       if (linked.identities) {
         const hf = value(element, "data-hf-id");
         if (hf) {
-          const { found, outside } = linked.identities;
+          const { found, outside, composed } = linked.identities;
           if (id && !found.has(id)) found.set(id, hf);
-          if (!id || !Object.hasOwn(linked.boxes, id)) outside.add(hf);
+          if (!id || !Object.hasOwn(linked.boxes, id))
+            (inCompositionFile(element) ? composed : outside).add(hf);
         }
       }
       if (element.tagName === "hf-audio-group" && element.parentNode === root) {

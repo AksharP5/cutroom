@@ -31,6 +31,7 @@ import { trackMixStamp } from "../timeline/mix";
 import { readTimeline, revisionOf } from "../timeline/read";
 import { previewDependencies } from "./previewTiming";
 import { previewTimingPolicy } from "./previewTimingPolicy";
+import { isGeneratedHfId } from "./hfReferences";
 import type { SceneIdentities } from "./sceneLayouts";
 import { LAYOUT_ATTRIBUTES } from "./sceneLayouts";
 
@@ -260,7 +261,7 @@ export type PlacementCheck = (
 
 export async function preparePlacement(
   input: Input,
-  { found, outside }: SceneIdentities,
+  { found, outside, composed, referenced }: SceneIdentities,
   originals: OriginalSounds,
   dependencies: string,
   mixStamp: string,
@@ -284,6 +285,11 @@ export async function preparePlacement(
   );
   if ([...sounds].some((path) => !originals.has(path))) return;
   const files = await mediaState(input);
+  // A sub-composition's element ids are minted from its own file, so a clip in this one cannot
+  // take or release them; only a mention elsewhere in the page could make one select the clip.
+  const shared = (hf: string) =>
+    outside.has(hf) ||
+    (composed.has(hf) && (!isGeneratedHfId(hf) || referenced.has(hf)));
   // Use the shared projection on the first switch, not while opening a page or
   // replacing one for an unrelated edit. Keep no extra DOM or compiled page.
   let before: ReturnType<typeof placement>;
@@ -358,8 +364,8 @@ export async function preparePlacement(
         if (
           !before.moving.has(id) ||
           !after.moving.has(id) ||
-          outside.has(hf) ||
-          outside.has(next)
+          shared(hf) ||
+          shared(next)
         )
           return false;
       } else if (hf !== next) return false;
