@@ -388,6 +388,50 @@ test("batch fades keep a fade already on either side of a cut instead of crossfa
   expect(changed.y).toMatchObject({ fadeIn: 3, transitionOut: cross });
 });
 
+test("Shift+T on a synced piece fades both of its sounds, while one clip with its linked sound takes the nearest cut", () => {
+  const original = page(
+    [
+      `<video id="cam" src="camera.mp4" muted data-start="0" data-duration="3" data-media-start="1" data-track-index="1" data-link="take"></video>`,
+      `<video id="scr" src="screen.mp4" muted data-start="0" data-duration="3" data-media-start="1" data-track-index="0" data-link="take"></video>`,
+      `<audio id="camSound" src="camera.mp4" data-start="0" data-duration="3" data-media-start="1" data-track-index="2" data-link="take"></audio>`,
+      `<audio id="scrSound" src="screen.mp4" data-start="0" data-duration="3" data-media-start="1" data-track-index="3" data-link="take"></audio>`,
+      `<video id="b" src="talk.mp4" muted data-start="3" data-duration="3" data-media-start="4" data-track-index="1" data-link="lb"></video>`,
+      `<audio id="sb" src="talk.mp4" data-start="3" data-duration="3" data-media-start="4" data-track-index="2" data-link="lb"></audio>`,
+    ].join("\n"),
+  );
+  const timeline = parse(original).timeline;
+  const take = addTransition(
+    timeline,
+    { frame: 90, selection: new Set(["cam", "scr", "camSound", "scrSound"]) },
+    "audio",
+  );
+  expect(take.commands).toEqual([
+    {
+      type: "setTransitions",
+      cuts: [],
+      fades: [
+        { clipId: "camSound", fadeIn: 3 },
+        { clipId: "scrSound", fadeIn: 3, fadeOut: 3 },
+      ],
+    },
+  ]);
+  expect(
+    addTransition(
+      timeline,
+      { frame: 90, selection: new Set(["b", "sb"]) },
+      "audio",
+    ).commands,
+  ).toEqual([
+    {
+      type: "setTransition",
+      from: "camSound",
+      to: "sb",
+      linked: false,
+      transition: { kind: "dissolve", duration: 2, alignment: "center" },
+    },
+  ]);
+});
+
 test("batch fades on more sound clips than one edit's command limit land as one edit", () => {
   const count = MAX_BATCH_COMMANDS + 1;
   const original = page(

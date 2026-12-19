@@ -16,7 +16,8 @@ export function startMediaWorker(
   ) => void = () => {},
 ) {
   const child = Bun.spawn([process.execPath, fileURLToPath(workerUrl)], {
-    stdin: "pipe",
+    // Bun owns a Blob's write, so a worker stopped before it reads a long proxy plan cannot fail the server.
+    stdin: new Blob([JSON.stringify(task)]),
     stdout: "pipe",
     stderr: "pipe",
     detached: process.platform !== "win32",
@@ -66,8 +67,6 @@ export function startMediaWorker(
       tail = (tail + decoder.decode(chunk, { stream: true })).slice(-8000);
     return tail;
   })();
-  child.stdin.write(JSON.stringify(task));
-  child.stdin.end();
   let paused = false;
   return {
     pause(value: boolean) {

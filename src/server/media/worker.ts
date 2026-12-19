@@ -444,7 +444,7 @@ try {
     const video = task.info?.video;
     if (!video) throw new Error("The media has no video stream.");
     if (task.kind === "scrub") {
-      // A scrub proxy takes minutes: it gives way to filmstrips and the preview's own work.
+      // A scrub proxy takes minutes: it gives way to the preview's own work.
       setPriority(19);
       // An opaque proxy would draw black where the clip is transparent.
       if (video.alpha)
@@ -786,6 +786,8 @@ try {
       if (!(await Bun.file(join(task.directory, "frame.jpg")).exists()))
         throw new Error("No video frame exists at that time.");
     } else {
+      // Strips are made while someone edits: they give way to the editor and the preview.
+      setPriority(19);
       const sheet = filmstripLayout(video).sheets[task.sheet ?? 0];
       if (!sheet) throw new Error("The filmstrip has no such sheet.");
       const interval = mediaSettings.filmstripInterval;

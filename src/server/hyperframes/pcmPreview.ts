@@ -14,12 +14,25 @@ const HEADER_LIMIT = 4096;
 const OPEN_RANGE = 4 * 1024 * 1024;
 const CHUNK = 512 * 1024;
 
-// Do not round a partial sample into or out of a hard cut.
+const RATE = BigInt(AUDIO_SAMPLE_RATE);
+
+/**
+ * The sample a time names. The preview writes a clip's window as the floating-point seconds of its
+ * exact frame, and a file saves source times to the microsecond, so a frame at 25, 30 or 60 fps is
+ * that double or within half a microsecond of its sample. Anything further from a whole sample, such
+ * as a frame at 29.97 fps, is a partial sample, which a hard cut must not round into or out of.
+ */
 function frame(value: string | null | undefined) {
-  if (!value || !/^\d{1,6}(?:\.\d{1,9})?$/.test(value)) return NaN;
+  if (!value || !/^\d{1,6}(?:\.\d{1,24})?$/.test(value)) return NaN;
   const { n, d } = decimalFraction(value);
-  const samples = n * BigInt(AUDIO_SAMPLE_RATE);
-  return samples % d === 0n ? Number(samples / d) : NaN;
+  const sample = (2n * n * RATE + d) / (2n * d);
+  if (Number(sample) / AUDIO_SAMPLE_RATE === Number(value))
+    return Number(sample);
+  const error = n * RATE - sample * d;
+  return (value.split(".")[1]?.length ?? 0) <= 6 &&
+    2_000_000n * (error < 0n ? -error : error) <= RATE * d
+    ? Number(sample)
+    : NaN;
 }
 
 const plain = new Set([
