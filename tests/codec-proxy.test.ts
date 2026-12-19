@@ -902,3 +902,44 @@ test.skipIf(!tools)(
   },
   60_000,
 );
+
+test.skipIf(!tools)(
+  "a ten-hour video's editing proxy is made, past the cuts one FFmpeg command line holds, with every source frame at its time",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-long-proxy-"));
+    const projects = await createProjectStore({
+      dataDir: root,
+      projectsDir: join(root, "projects"),
+    });
+    const media = createMediaService({ nvenc: async () => false });
+    try {
+      const project = await projects.create({ name: "Ten hours" });
+      // A tiny picture about every four seconds for ten hours: a piece each, cut at long
+      // fractional times, without encoding ten hours of frames.
+      const source = join(project.path, "long.mov");
+      const encoded = Bun.spawnSync([
+        ...["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i"],
+        "testsrc2=size=16x16:rate=30000/120121:duration=36000",
+        ...["-c:v", "mpeg4", "-an", source],
+      ]);
+      if (encoded.exitCode !== 0)
+        throw new Error(encoded.stderr.toString() || "ffmpeg failed");
+
+      let poll = await media.proxyPoll(project, "long.mov");
+      while (!poll.artifact && poll.state.status !== "failed") {
+        await Bun.sleep(50);
+        poll = await media.proxyPoll(project, "long.mov");
+      }
+      expect(poll.state).toMatchObject({ status: "done" });
+      expect(poll.pieces?.cuts.length).toBeGreaterThan(8000);
+      expect((await frames(poll.artifact!)).times).toEqual(
+        (await frames(source)).times,
+      );
+    } finally {
+      await media.dispose();
+      await projects.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
