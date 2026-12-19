@@ -1931,6 +1931,9 @@ export function createHyperframesApi(
     const observe = !!media && (compare || (navigation && indexPage));
     const entryRead =
       timingOnly || sourceTimingRequest || observe ? readEntry() : null;
+    // An opened page reads its dependencies before compiling only when it has scenes.
+    const readsDependencies = (entry: Awaited<ReturnType<typeof readEntry>>) =>
+      !!entry?.content.includes("data-cutroom-scene");
     const [sourceBefore, dependenciesBefore, documentBefore] =
       await Promise.all([
         entryRead,
@@ -1938,7 +1941,7 @@ export function createHyperframesApi(
           ? previewDependencies(project.path, "index.html")
           : observe && entryRead
             ? entryRead.then((entry) =>
-                entry?.content.includes("data-cutroom-scene")
+                readsDependencies(entry)
                   ? previewDependencies(project.path, "index.html")
                   : null,
               )
@@ -2559,7 +2562,7 @@ export function createHyperframesApi(
               dependencies &&
               (checked ||
                 dependencies === dependenciesBefore ||
-                (dependenciesBefore === null &&
+                (!readsDependencies(sourceBefore) &&
                   saved &&
                   doc &&
                   mixStampBefore === trackMixStamp(doc)))
