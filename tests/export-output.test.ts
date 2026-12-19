@@ -462,18 +462,27 @@ test("an export sized beyond free memory fails with the reason before starting a
   }
 });
 
-test("only a four-CPU machine lifts HyperFrames' one-browser limit for long captures, and never over a hand-set one", async () => {
+test("only a four-CPU machine with default capture lifts HyperFrames' one-browser limit for long captures", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-export-cpus-"));
   const workerPath = join(root, "worker.mjs");
   await writeFile(
     workerPath,
     `import {writeFile} from 'node:fs/promises';import {dirname,join} from 'node:path';let raw='';for await(const chunk of process.stdin)raw+=chunk;const {outputPath}=JSON.parse(raw);await writeFile(join(dirname(dirname(outputPath)),'limits.json'),JSON.stringify({max:process.env.PRODUCER_MAX_WORKERS,large:process.env.PRODUCER_LARGE_RENDER_THRESHOLD??null}));await writeFile(outputPath,'video');console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
   );
-  const handSet = process.env.PRODUCER_LARGE_RENDER_THRESHOLD;
-  const limits = async (cpus: number, threshold?: string) => {
-    if (threshold === undefined)
-      delete process.env.PRODUCER_LARGE_RENDER_THRESHOLD;
-    else process.env.PRODUCER_LARGE_RENDER_THRESHOLD = threshold;
+  const names = [
+    "PRODUCER_LARGE_RENDER_THRESHOLD",
+    "PRODUCER_BROWSER_GPU_MODE",
+  ] as const;
+  const handSet = names.map((name) => [name, process.env[name]] as const);
+  const limits = async (
+    cpus: number,
+    env: Partial<Record<(typeof names)[number], string>> = {},
+  ) => {
+    for (const name of names) {
+      const value = env[name];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     const workers = createRenderWorkers({
       scratchDir: join(root, "scratch"),
       workerPath,
@@ -492,7 +501,7 @@ test("only a four-CPU machine lifts HyperFrames' one-browser limit for long capt
           jobId: "test",
         },
         {
-          filename: `Cut ${cpus} ${threshold}.mp4`,
+          filename: `Cut ${cpus} ${Object.values(env).join(" ")}.mp4`,
           directory: root,
           range: { start: 0, end: 1200 },
         },
@@ -513,11 +522,18 @@ test("only a four-CPU machine lifts HyperFrames' one-browser limit for long capt
     expect(eight.large).toBeNull();
     // The memory plan's browser limit is the same either way.
     expect(four.max).toBe(eight.max);
-    expect((await limits(4, "1000")).large).toBe("1000");
+    const threshold = await limits(4, {
+      PRODUCER_LARGE_RENDER_THRESHOLD: "1000",
+    });
+    expect(threshold.large).toBe("1000");
+    // A hand-chosen GPU can take HyperFrames' three-browser route once sizing allows two.
+    const gpu = await limits(4, { PRODUCER_BROWSER_GPU_MODE: "hardware" });
+    expect(gpu.large).toBeNull();
   } finally {
-    if (handSet === undefined)
-      delete process.env.PRODUCER_LARGE_RENDER_THRESHOLD;
-    else process.env.PRODUCER_LARGE_RENDER_THRESHOLD = handSet;
+    for (const [name, value] of handSet) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     await rm(root, { recursive: true, force: true });
   }
 });

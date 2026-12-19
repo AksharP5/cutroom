@@ -1083,11 +1083,15 @@ export function createRenderWorkers(configuration: {
                     ),
                     // From 1,000 frames HyperFrames allows a browser per 2.5 CPUs, which leaves four
                     // CPUs one browser though its two-spare limit allows two. Larger machines keep
-                    // its limit, as does any limit set by hand.
+                    // its limit, as do hand-set limits and a hand-chosen GPU or fast capture, whose
+                    // drawElement route starts three browsers once sizing allows more than one.
                     ...((configuration.cpus ?? usableCpuCount()) <= 4 &&
-                      process.env.PRODUCER_LARGE_RENDER_THRESHOLD ===
-                        undefined &&
-                      process.env.PRODUCER_CORES_PER_WORKER === undefined && {
+                      [
+                        "PRODUCER_LARGE_RENDER_THRESHOLD",
+                        "PRODUCER_CORES_PER_WORKER",
+                        "PRODUCER_BROWSER_GPU_MODE",
+                        "PRODUCER_EXPERIMENTAL_FAST_CAPTURE",
+                      ].every((name) => process.env[name] === undefined) && {
                         PRODUCER_LARGE_RENDER_THRESHOLD: String(
                           Number.MAX_SAFE_INTEGER,
                         ),
