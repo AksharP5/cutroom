@@ -359,3 +359,102 @@ for (const holdActivation of [false, true]) {
     }
   });
 }
+
+test("a reload during Play waits only for the sound it moves, and Pause ends that wait", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Settling sound", width: 640, height: 360, duration: 30 },
+      })
+    ).json(),
+  );
+  for (const [name, seconds] of [
+    ["bed", 30],
+    ["later", 5],
+  ] as const)
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `sine=frequency=440:sample_rate=48000:duration=${seconds}`,
+      join(project.path, `${name}.wav`),
+    ]);
+  const stylesheet = join(project.path, "look.css");
+  await writeFile(stylesheet, "#look{background:#9a2338}");
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><link rel="stylesheet" href="look.css">
+    <style>body{margin:0} #look{position:absolute;inset:0}</style>
+    <main data-composition-id="main" data-fps="30" data-width="640" data-height="360" data-duration="30">
+      <div id="look" class="clip" data-start="0" data-duration="30" data-track-index="0"></div>
+      <audio id="bed" data-start="0" data-duration="30" data-track-index="1" src="bed.wav"></audio>
+      <audio id="later" data-start="20" data-duration="5" data-track-index="2" src="later.wav"></audio>
+    </main>`,
+  );
+  await page.addInitScript(() => {
+    if (window === window.top) {
+      addEventListener("message", ({ data }) => {
+        if (data?.settleRequested === true)
+          document.documentElement.dataset.settleRequested = "";
+      });
+      return;
+    }
+    // Hold one sound in its first seek in each replacement document: one still to come,
+    // then the one playing at the handoff.
+    const stuck = { "2": "later", "3": "bed" }[
+      new URL(location.href).searchParams.get("v") ?? ""
+    ];
+    if (!stuck) return;
+    addEventListener("DOMContentLoaded", () => {
+      const audio = document.getElementById(stuck);
+      if (audio)
+        Object.defineProperty(audio, "seeking", {
+          configurable: true,
+          get: () => true,
+        });
+    });
+    addEventListener(
+      "message",
+      ({ data }) => {
+        if (data?.source === "cutroom-viewer" && data.action === "settle-audio")
+          parent.postMessage({ settleRequested: true }, "*");
+      },
+      true,
+    );
+  });
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const live = page.locator("iframe[data-live]");
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+
+  // A request times out after ten seconds, so a takeover within eight did not wait for the
+  // clip at 20 s.
+  const first = (await live.getAttribute("src"))!;
+  await writeFile(stylesheet, "#look{background:#188155}");
+  await expect(live).not.toHaveAttribute("src", first, { timeout: 8_000 });
+  await waitForPreview(page);
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+
+  const second = (await live.getAttribute("src"))!;
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.settleRequested;
+  });
+  await writeFile(stylesheet, "#look{background:#3a4fb0}");
+  await expect(page.locator("html")).toHaveAttribute("data-settle-requested");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await expect(live).not.toHaveAttribute("src", second, { timeout: 4_000 });
+  await expect(live.contentFrame().locator("#look")).toHaveCSS(
+    "background-color",
+    "rgb(58, 79, 176)",
+  );
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

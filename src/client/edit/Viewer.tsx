@@ -1601,6 +1601,28 @@ export function Viewer({
             await nextFrame();
             continue;
           }
+          // A seek here can move sound the new document is still placing for the first time.
+          // Pause, a seek or a loop makes the wait irrelevant.
+          const moved = new AbortController();
+          const playingPass = useTransport.getState().state;
+          const stopWatching = useTransport.subscribe((next, previous) => {
+            if (next.state !== playingPass || next.frame < previous.frame)
+              moved.abort();
+          });
+          const settling = AbortSignal.any([
+            moved.signal,
+            outgoing.signal,
+            preview.signal,
+          ]);
+          try {
+            await preview.settleAudio(settling);
+          } catch (reason) {
+            if (!settling.aborted) throw reason;
+          } finally {
+            stopWatching();
+          }
+          if (!warming() || useTransport.getState().state.kind !== "playing")
+            continue;
           const { fps, state, loop, span } = useTransport.getState();
           const { first, end } = transport.playBounds();
           // Even the last frame is too close to the start for a running swap.
