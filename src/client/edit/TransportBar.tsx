@@ -248,6 +248,39 @@ export function ScrubTrack({
   );
 }
 
+const CANCEL_START = "Cancel start";
+
+/**
+ * Play, which turns to a dim Pause from the press while the start waits for an edit to reach the
+ * picture, so the press reads as taken and pressing again as taking it back.
+ */
+function PlayButton({
+  player,
+  className,
+}: {
+  player: Transport;
+  className: string;
+}) {
+  const { state, starting } = player.use(
+    useShallow(({ state, starting }) => ({ state, starting })),
+  );
+  const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
+  return (
+    <button
+      className={className}
+      aria-label="Play"
+      aria-pressed={playing}
+      aria-busy={starting || undefined}
+      aria-description={starting ? CANCEL_START : undefined}
+      data-tip={starting ? CANCEL_START : keymap.controlPlayToggle.label}
+      data-tip-keys={keymap.controlPlayToggle.keys.join(", ")}
+      onClick={() => player.dispatch({ type: "toggle" })}
+    >
+      {playing || starting ? <Pause weight="fill" /> : <Play weight="fill" />}
+    </button>
+  );
+}
+
 /** What the speed slot reads: nothing at rest or at 1x forward. */
 function speedLabel(state: TransportState) {
   if (state.kind !== "shuttle") return "";
@@ -291,7 +324,6 @@ export function TransportBar({
   const snapping = useTimeline((state) => state.snapping);
   const linkedSelection = useTimeline((state) => state.linkedSelection);
   const loaded = useTimeline((state) => state.view !== null);
-  const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
   const armedPicture = pictureTools.find((tool) => tool.mode === mode);
   // The timeline's marks are on its ruler; a source's have no other place on screen.
   const marks =
@@ -394,16 +426,7 @@ export function TransportBar({
         {views}
       </div>
       <div className="shell-transport">
-        <button
-          className="edit-icon"
-          aria-label="Play"
-          aria-pressed={playing}
-          data-tip={keymap.controlPlayToggle.label}
-          data-tip-keys={keymap.controlPlayToggle.keys.join(", ")}
-          onClick={() => player.dispatch({ type: "toggle" })}
-        >
-          {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
-        </button>
+        <PlayButton player={player} className="edit-icon" />
         <span className="edit-shuttle" aria-label="Playback speed">
           {speedLabel(state)}
         </span>
@@ -528,9 +551,9 @@ export function FullscreenControls({
   sourceShown: boolean;
   onExitFullscreen(): void;
 }) {
-  const { state, fps, duration, loop, muted, volume, loadingFrame } =
-    player.use(useShallow(({ frame: _, ...rest }) => rest));
-  const playing = state.kind !== "stopped" && state.kind !== "scrubbing";
+  const { fps, duration, loop, muted, volume, loadingFrame } = player.use(
+    useShallow(({ frame: _, ...rest }) => rest),
+  );
   const effectiveVolume = muted ? 0 : volume;
   const percent = Math.round(effectiveVolume * 100);
 
@@ -712,16 +735,7 @@ export function FullscreenControls({
           }
         }}
       >
-        <button
-          className="fs-btn fs-play"
-          aria-label="Play"
-          aria-pressed={playing}
-          data-tip={keymap.controlPlayToggle.label}
-          data-tip-keys={keymap.controlPlayToggle.keys.join(", ")}
-          onClick={() => player.dispatch({ type: "toggle" })}
-        >
-          {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
-        </button>
+        <PlayButton player={player} className="fs-btn fs-play" />
         <div
           className="fs-volume"
           onMouseEnter={() => {
