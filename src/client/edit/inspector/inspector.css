@@ -1059,11 +1059,23 @@
   font-size: var(--type-xs);
 }
 .inspector-color-scope {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-2);
+  gap: var(--space-1);
+  background: var(--surface-panel);
+  margin-bottom: var(--space-2);
+}
+.inspector-color-scope .inspector-color-note {
+  margin: 0;
+  font-size: var(--type-2xs);
+  white-space: nowrap;
+}
+.inspector-color-scope ~ *,
+.inspector-color-scope ~ * :is(input, button, [tabindex], [role="group"]) {
+  scroll-margin-top: calc(var(--size-field) + var(--space-3));
 }
 .inspector-color-scope .inspector-segments {
   min-width: 0;
@@ -1072,7 +1084,7 @@
   display: block;
   flex: none;
   width: auto;
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-1);
   font-size: var(--type-xs);
   white-space: nowrap;
 }
