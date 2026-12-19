@@ -314,7 +314,11 @@ export function createHyperframesApi(
     /** Keep the ramp runs and sound copies the document names through cache eviction. */
     pins?: RampPins;
   };
-  type Placement = { record: TimingDocument; check: PlacementCheck };
+  type Placement = {
+    record: TimingDocument;
+    check: PlacementCheck;
+    level: (id: string) => string | null | undefined;
+  };
   let placement: Placement | undefined;
   let pendingPlacement:
     (Placement & { confirm: () => Promise<boolean> }) | undefined;
@@ -1849,7 +1853,11 @@ export function createHyperframesApi(
         if (pendingPlacement === candidate) {
           pendingPlacement = undefined;
           if (verified)
-            placement = { record: candidate.record, check: candidate.check };
+            placement = {
+              record: candidate.record,
+              check: candidate.check,
+              level: candidate.level,
+            };
         }
       }
       const record = timingDocuments.get(documentId ?? "");
@@ -1958,8 +1966,23 @@ export function createHyperframesApi(
       mixStampBefore === prior.mixStamp
     ) {
       const unchanged = dependenciesBefore === prior.dependencies;
-      const authored =
-        !unchanged && sourceBefore.version === prior.version
+      const sameSource = sourceBefore.version === prior.version;
+      const captionData = () =>
+        captionDataUpdate(
+          project,
+          sourceBefore.content,
+          prior,
+          dependenciesBefore,
+        );
+      // A Script edit rewrites the page and its generated captions. Their scene is rebuilt rather
+      // than compiled, and the page's timing is read from the rebuilt page, so it is not read
+      // first. A style update never applies alongside: each accounts for the one changed file.
+      const rewritten =
+        !unchanged && !sameSource ? await captionData() : undefined;
+      // The approved read came from these exact bytes.
+      const authored = rewritten
+        ? null
+        : sameSource
           ? prior.authored
           : previewSourceTiming(
               sourceBefore.content,
@@ -1988,16 +2011,11 @@ export function createHyperframesApi(
               shownScenes,
             )
           : undefined;
-      // A Script edit rewrites generated captions: their scene is rebuilt rather than compiled.
       const captions =
-        !unchanged && !caption
-          ? await captionDataUpdate(
-              project,
-              sourceBefore.content,
-              prior,
-              dependenciesBefore,
-            )
-          : undefined;
+        rewritten ??
+        (!unchanged && sameSource && !caption
+          ? await captionData()
+          : undefined);
       const retimed =
         captions &&
         previewSourceTiming(captions.page, prior.ids, prior.authored.shapes);
@@ -2279,7 +2297,7 @@ export function createHyperframesApi(
           )
             .then(async ({ parsed, facts }) => {
               const boxes = await linkedBoxes(project, parsed, facts.sizes);
-              const clip =
+              const projection =
                 expected?.clip &&
                 original?.footage &&
                 placement?.record === original &&
@@ -2299,14 +2317,17 @@ export function createHyperframesApi(
                       original.footage.mix.signature,
                       url.searchParams.get("cutroom-shown") ?? "",
                       expected.clip.id,
+                      placement.level(expected.clip.id),
                       true,
-                    )?.clip
+                    )
                   : undefined;
+              const clip = projection?.clip;
               if (expected?.clip && !clip) return null;
               const layout =
                 boxes &&
                 sceneLayouts(served, {
                   clip,
+                  kept: projection?.kept,
                   identities,
                   boxes,
                   elements: parsed.elements,
@@ -2654,10 +2675,15 @@ export function createHyperframesApi(
                 (confirmation ??= Promise.all(
                   pending.map((read) => read()),
                 ).then((results) => results.every(Boolean) && current()));
-              pendingPlacement = { record, check, confirm };
+              pendingPlacement = {
+                record,
+                check,
+                level: verify.level,
+                confirm,
+              };
             } else {
               pendingPlacement = undefined;
-              placement = { record, check };
+              placement = { record, check, level: verify.level };
             }
           }
         }

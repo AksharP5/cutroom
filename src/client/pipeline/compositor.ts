@@ -1,6 +1,7 @@
 import { GRADE_CACHE_SIZE } from "./grades";
 import type { GradeTexture } from "./grades";
 import { usesPreviewColourMatrix } from "../../shared/videoColour";
+import { PIXEL_DECIMALS, SCALE_DECIMALS } from "../../shared/timeline/scene";
 
 /** One picture as Cutroom places it: the clip's box fills the composition, then CSS moves it. */
 export interface Layer {
@@ -111,6 +112,116 @@ function placement(layer: Geometry, viewWidth: number, height: number) {
   };
 }
 
+type Range = [from: number, to: number];
+/** Where an edge meets other pictures: the stretch along it, and the line it is drawn to there. */
+type Meet = { from: number; to: number; at: number; reach: number };
+
+const SCALE_SLACK = 0.5 * 10 ** -SCALE_DECIMALS;
+const PIXEL_SLACK = 0.5 * 10 ** -PIXEL_DECIMALS;
+
+/**
+ * For each layer, where each edge (left, top, right, bottom) meets the facing edge of another
+ * upright layer, in the layer's own coordinates. Edges meet when they overlap by less than a
+ * screen pixel (`pixelX` by `pixelY` composition pixels), or leave a gap no wider than the
+ * rounding of saved scale, position and crop can open. Partial coverage on both sides would let
+ * what lies beneath show through such a join, so each pixel there goes whole to a picture holding
+ * its centre: pictures that touch or overlap keep their own edges, and across a rounding gap both
+ * reach its middle. An edge meeting several pictures is drawn to the farthest of those lines.
+ */
+function meetingEdges(
+  layers: readonly Layer[],
+  width: number,
+  height: number,
+  pixelX: number,
+  pixelY: number,
+) {
+  const edges = layers.flatMap((layer, index) => {
+    if (layer.rotation !== 0 || layer.opacity <= 0) return [];
+    const {
+      fit,
+      inset,
+      matrix,
+      width: boxWidth,
+    } = placement(layer, width, height);
+    const low = [Math.max(inset[0], fit[0]), Math.max(inset[1], fit[1])];
+    const high = [
+      Math.min(inset[2], fit[0] + fit[2]),
+      Math.min(inset[3], fit[1] + fit[3]),
+    ];
+    if (high[0]! <= low[0]! || high[1]! <= low[1]!) return [];
+    const scale = [matrix[0], matrix[4]];
+    const move = [matrix[6], matrix[7]];
+    const centre = [boxWidth / 2, height / 2];
+    const zoom = layer.zoom?.scale ?? 1;
+    return [0, 1].flatMap((axis) =>
+      [0, 1].map((end) => {
+        const along = 1 - axis;
+        const [from, to] = [low[along]!, high[along]!].map(
+          (value) => value * scale[along]! + move[along]!,
+        ) as Range;
+        const local = (end ? high : low)[axis]!;
+        return {
+          index,
+          axis,
+          // Left, top, right, bottom.
+          slot: end * 2 + axis,
+          at: local * scale[axis]! + move[axis]!,
+          outward: (end ? 1 : -1) * Math.sign(scale[axis]!),
+          from: Math.min(from, to),
+          to: Math.max(from, to),
+          // How far saved rounding can move this edge, in composition pixels.
+          slack:
+            zoom *
+              (SCALE_SLACK * Math.abs(local - centre[axis]!) + PIXEL_SLACK) +
+            Math.abs(scale[axis]!) * PIXEL_SLACK,
+          scale,
+          move,
+        };
+      }),
+    );
+  });
+  const meets = layers.map((): (Meet | null)[] => [null, null, null, null]);
+  for (const edge of edges)
+    for (const other of edges) {
+      if (
+        other.index <= edge.index ||
+        other.axis !== edge.axis ||
+        other.outward !== -edge.outward
+      )
+        continue;
+      const overlap = (edge.at - other.at) * edge.outward;
+      if (
+        overlap < -(edge.slack + other.slack) ||
+        overlap >= (edge.axis ? pixelY : pixelX)
+      )
+        continue;
+      const from = Math.max(edge.from, other.from);
+      const to = Math.min(edge.to, other.to);
+      if (to <= from) continue;
+      const split = overlap < 0 ? (edge.at + other.at) / 2 : null;
+      for (const side of [edge, other]) {
+        const along = 1 - side.axis;
+        const local = (value: number, axis: number) =>
+          (value - side.move[axis]!) / side.scale[axis]!;
+        const ends = [local(from, along), local(to, along)];
+        const meet = meets[side.index]![side.slot];
+        const at = local(split ?? side.at, side.axis);
+        const outward = side.slot < 2 ? -1 : 1;
+        meets[side.index]![side.slot] = {
+          from: Math.min(meet?.from ?? Infinity, ...ends),
+          to: Math.max(meet?.to ?? -Infinity, ...ends),
+          at: meet && meet.at * outward > at * outward ? meet.at : at,
+          // How far past the edge the line lies, which the picture's quad must reach.
+          reach: Math.max(
+            meet?.reach ?? 0,
+            Math.abs(at - local(side.at, side.axis)),
+          ),
+        };
+      }
+    }
+  return meets;
+}
+
 /** The linked layer has no rotation or effects. Its handles surround the box, not its inset. */
 export function pictureLayer(
   clipId: string,
@@ -145,9 +256,10 @@ in vec2 local;
 uniform mat3 place;
 uniform vec2 view;
 uniform vec2 pixel;
+uniform vec2 reach;
 out vec2 at;
 void main() {
-  at = local + sign(local - view * 0.5) * pixel * 0.5;
+  at = local + sign(local - view * 0.5) * (pixel * 0.5 + reach);
   vec2 p = (place * vec3(at, 1.0)).xy / view;
   gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
 }`;
@@ -168,6 +280,9 @@ uniform vec4 content;
 uniform mat3 orient;
 uniform vec4 shown;
 uniform vec2 pixel;
+uniform vec4 meetsX;
+uniform vec4 meetsY;
+uniform vec4 meetAt;
 uniform float opacity;
 uniform float brightness;
 uniform highp sampler3D grade;
@@ -191,15 +306,47 @@ float boxCoverage(vec2 lo, vec2 hi) {
   vec2 weight = clamp(overlap / pixel, 0.0, 1.0);
   return weight.x * weight.y;
 }
+bool within(float value, vec2 range) {
+  return value >= range.x && value <= range.y;
+}
 void main() {
-  vec2 uv = (at - content.xy) / content.zw;
+  vec2 low = max(shown.xy, content.xy);
+  vec2 high = min(shown.zw, content.xy + content.zw);
+  // Where another picture's edge meets this one, both split each pixel whole at one line by its
+  // centre, as two hard-cut pictures share it, so nothing beneath shows through the join.
+  bvec4 meets = bvec4(
+    within(at.y, meetsX.xy),
+    within(at.x, meetsY.xy),
+    within(at.y, meetsX.zw),
+    within(at.x, meetsY.zw)
+  );
+  vec4 edges = vec4(
+    meets.x ? meetAt.x : low.x,
+    meets.y ? meetAt.y : low.y,
+    meets.z ? meetAt.z : high.x,
+    meets.w ? meetAt.w : high.y
+  );
+  vec2 uv = (clamp(at, low, high) - content.xy) / content.zw;
   float coverage = 1.0;
   if (pixel.x > 0.0) {
-    coverage = boxCoverage(shown.xy, shown.zw) * boxCoverage(content.xy, content.xy + content.zw);
+    if ((meets.x && at.x < edges.x) || (meets.y && at.y < edges.y) ||
+        (meets.z && at.x > edges.z) || (meets.w && at.y > edges.w)) discard;
+    vec4 inside = vec4(at - pixel, at + pixel);
+    vec4 box = vec4(shown.xy, shown.zw);
+    vec4 frame = vec4(content.xy, content.xy + content.zw);
+    if (meets.x) box.x = frame.x = inside.x;
+    if (meets.y) box.y = frame.y = inside.y;
+    if (meets.z) box.z = frame.z = inside.z;
+    if (meets.w) box.w = frame.w = inside.w;
+    coverage = boxCoverage(box.xy, box.zw) * boxCoverage(frame.xy, frame.zw);
     if (coverage == 0.0) discard;
-    uv = clamp(uv, 0.0, 1.0);
-  } else if (any(lessThan(at, max(shown.xy, content.xy))) ||
-             any(greaterThan(at, min(shown.zw, content.xy + content.zw)))) discard;
+    // Filter only texels that lie at least partly inside the crop.
+    vec2 texels = vec2(textureSize(luma, 0));
+    if (orient[0][0] == 0.0) texels = texels.yx;
+    vec2 from = floor((low - content.xy) / content.zw * texels) + 0.5;
+    vec2 to = ceil((high - content.xy) / content.zw * texels) - 0.5;
+    uv = clamp(uv * texels, from, max(from, to)) / texels;
+  } else if (any(lessThan(at, edges.xy)) || any(greaterThan(at, edges.zw))) discard;
   // The refined matte is upright at the shown picture's size.
   float alpha = matted ? texture(matte, uv).r : 1.0;
   uv = (orient * vec3(uv, 1.0)).xy;
@@ -376,6 +523,10 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   const orient = uniform("orient");
   const shown = uniform("shown");
   const pixel = uniform("pixel");
+  const meetsX = uniform("meetsX");
+  const meetsY = uniform("meetsY");
+  const meetAt = uniform("meetAt");
+  const reach = uniform("reach");
   const opacity = uniform("opacity");
   const brightness = uniform("brightness");
   const planes = uniform("planes");
@@ -766,6 +917,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     height: number,
     copied: Awaited<ReturnType<typeof copy>>,
     plane: MattePlane | null,
+    meets: readonly (Meet | null)[],
   ) => {
     if (layer.opacity <= 0) return;
     if (layer.matte && plane) {
@@ -792,7 +944,34 @@ export function createCompositor(canvas: HTMLCanvasElement) {
         width / (canvas.width * layer.scaleX),
         height / (canvas.height * layer.scaleY),
       );
+    // A crop through part of a pixel covers that pixel partly, as the browser draws it.
+    else if (
+      layer.rotation === 0 &&
+      !Object.values(layer.crop).every(Number.isInteger)
+    )
+      gl.uniform2f(
+        pixel,
+        width / (canvas.width * matrix[0]),
+        height / (canvas.height * matrix[4]),
+      );
     else gl.uniform2f(pixel, 0, 0);
+    const [left, top, right, bottom] = meets;
+    const range = (meet: Meet | null | undefined): Range =>
+      meet ? [meet.from, meet.to] : [1, 0];
+    gl.uniform4f(meetsX, ...range(left), ...range(right));
+    gl.uniform4f(meetsY, ...range(top), ...range(bottom));
+    gl.uniform2f(
+      reach,
+      Math.max(left?.reach ?? 0, right?.reach ?? 0),
+      Math.max(top?.reach ?? 0, bottom?.reach ?? 0),
+    );
+    gl.uniform4f(
+      meetAt,
+      left?.at ?? 0,
+      top?.at ?? 0,
+      right?.at ?? 0,
+      bottom?.at ?? 0,
+    );
     gl.uniform1f(opacity, layer.opacity);
     gl.uniform1f(brightness, layer.brightness);
     if (copied) {
@@ -873,9 +1052,23 @@ export function createCompositor(canvas: HTMLCanvasElement) {
         new Float32Array([0, 0, width, 0, 0, height, width, height]),
         gl.STREAM_DRAW,
       );
+      const meets = meetingEdges(
+        layers,
+        width,
+        height,
+        width / canvas.width,
+        height / canvas.height,
+      );
       if (!adjustments?.length) {
         for (const [index, layer] of layers.entries())
-          drawPicture(layer, width, height, copies[index], planes[index]!);
+          drawPicture(
+            layer,
+            width,
+            height,
+            copies[index],
+            planes[index]!,
+            meets[index]!,
+          );
         onScreen = picture;
         return;
       }
@@ -884,7 +1077,14 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       for (const [index, layer] of layers.entries()) {
         while (adjustments[adjustment]?.after === index)
           stage.grade(adjustments[adjustment++]!.grade);
-        drawPicture(layer, width, height, copies[index], planes[index]!);
+        drawPicture(
+          layer,
+          width,
+          height,
+          copies[index],
+          planes[index]!,
+          meets[index]!,
+        );
       }
       while (adjustment < adjustments.length)
         stage.grade(adjustments[adjustment++]!.grade);
