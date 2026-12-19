@@ -589,6 +589,7 @@ test("basic colour history uses Inspector units without changing command labels"
   expect(history({ contrast: 0.25 })).toBe("Set contrast to 25");
   expect(history({ temperature: -0.29 })).toBe("Set temperature to -29");
   expect(history({ exposure: 0.75 })).toBe("Set exposure to 0.75");
+  expect(history({ exposure: 0.125 })).toBe("Set exposure to 0.125");
   expect(editLabel(commands({ saturation: -1 }), undefined, "")).toBe(
     "Set saturation to -1",
   );
