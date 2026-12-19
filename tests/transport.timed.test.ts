@@ -689,16 +689,33 @@ test("Space while the picture is taking an edit plays once it has, Space again t
     );
     player.dispatch({ type: "toggle" });
     await Bun.sleep(10);
-    expect(player.use.getState().state.kind).toBe("stopped");
+    expect(player.use.getState()).toMatchObject({
+      state: { kind: "stopped" },
+      starting: true,
+    });
     expect(plays).toBe(0);
     landed();
     await Bun.sleep(10);
-    expect(player.use.getState().state.kind).toBe("playing");
+    expect(player.use.getState()).toMatchObject({
+      state: { kind: "playing" },
+      starting: false,
+    });
     expect(plays).toBe(1);
 
     player.dispatch({ type: "toggle" });
     player.dispatch({ type: "toggle" });
+    expect(player.use.getState().starting).toBe(true);
     player.dispatch({ type: "toggle" });
+    expect(player.use.getState().starting).toBe(false);
+    landed();
+    await Bun.sleep(10);
+    expect(player.use.getState().state.kind).toBe("stopped");
+    expect(plays).toBe(1);
+
+    // Moving the playhead takes a waiting start back too.
+    player.dispatch({ type: "toggle" });
+    player.seek(40);
+    expect(player.use.getState().starting).toBe(false);
     landed();
     await Bun.sleep(10);
     expect(player.use.getState().state.kind).toBe("stopped");

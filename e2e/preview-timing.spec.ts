@@ -1370,8 +1370,10 @@ test("Play after a Script cut whose reply is lost waits for the cut the server s
   await play.click();
   await page.waitForTimeout(1200);
   expect(await play.getAttribute("aria-pressed")).toBe("false");
+  await expect(play).toHaveAttribute("aria-busy", "true");
   hold.resolve();
   await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(play).not.toHaveAttribute("aria-busy");
   expect(await live(page)).not.toBe(original);
   for (const id of ["a1", "v1"])
     await expect(picture.locator(`#${id}`)).toHaveAttribute(

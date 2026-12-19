@@ -136,6 +136,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     held: false as Hold,
     /** The viewer still shows an earlier picture while the playhead's frame loads. */
     loadingFrame: false,
+    /** Play was pressed and waits for the picture to take an edit; Play again takes it back. */
+    starting: false,
     /** Counts frame steps, so a step's sound can follow it. */
     steps: 0,
   }));
@@ -156,6 +158,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let starts = 0;
   let observer: ((now: number) => void) | null = null;
 
+  const endWait = () => {
+    waiting = 0;
+    if (get().starting) set({ starting: false });
+  };
   const clamp = (frame: number) =>
     Number.isFinite(frame)
       ? Math.max(0, Math.min(get().duration - 1, frame))
@@ -184,7 +190,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   }
 
   function park(frame: number, held: Hold = false) {
-    waiting = 0;
+    endWait();
     around = null;
     cancelAnimationFrame(tick);
     player?.pause();
@@ -239,7 +245,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     next: TransportState,
     settleWithin?: { first: number; end: number },
   ) {
-    waiting = 0;
+    endWait();
     const { state: previous, duration, frame: shown } = get();
     if (!duration) return;
     // Read the runtime before pausing: its last clock message can trail the picture.
@@ -293,10 +299,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     },
     dispatch(event: TransportEvent) {
       // Space again before a waiting start runs takes it back.
-      if (waiting && event.type === "toggle") {
-        waiting = 0;
-        return;
-      }
+      if (waiting && event.type === "toggle") return endWait();
       const { state, loop, range, span } = get();
       const next = transition(state, event);
       const settlingMarkedLoop =
@@ -314,6 +317,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         event.type === "toggle" && state.kind === "stopped" ? ready?.() : null;
       if (!wait) return run(next, settlingMarkedLoop);
       const start = (waiting = ++starts);
+      set({ starting: true });
       const result =
         "required" in wait
           ? wait.required
@@ -325,7 +329,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
             ]);
       void result.then((play) => {
         if (waiting !== start) return;
-        waiting = 0;
+        endWait();
         if (play !== false) run(next);
       });
     },
@@ -334,7 +338,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       ready = next;
     },
     cancelStart() {
-      waiting = 0;
+      endWait();
     },
     /** Calls `next` on every display frame of playback, once the playhead has moved. */
     observe(next: ((now: number) => void) | null) {
