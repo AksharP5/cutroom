@@ -475,3 +475,52 @@ send({ type: "complete" });
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("cancelling an export before its worker reads a large project leaves the server running", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cutroom-render-unread-"));
+  const workerPath = join(directory, "worker.mjs");
+  // Like the real worker while its modules load, this one reports progress without reading its input.
+  await writeFile(
+    workerPath,
+    `console.log('CUTROOM_RENDER:'+JSON.stringify({type:'progress',progress:0,stage:'loading'}));setInterval(()=>{},1000);`,
+  );
+  const jobs = join(process.cwd(), "src/server/hyperframes/jobs.ts");
+  const script = `
+    import { createRenderWorkers } from ${JSON.stringify(jobs)};
+    const directory = ${JSON.stringify(directory)};
+    const workers = createRenderWorkers({
+      scratchDir: directory + "/scratch",
+      workerPath: ${JSON.stringify(workerPath)},
+      // A thousand-clip timeline is far more than a pipe holds.
+      sourceOverrides: async () => ({ [directory + "/compositions/intro.html"]: "<main></main>".padEnd(1 << 20) }),
+    });
+    const state = workers.start({
+      project: { id: "test", dir: directory },
+      outputPath: directory + "/render.mp4",
+      format: "mp4",
+      fps: { num: 30, den: 1 },
+      quality: "draft",
+      jobId: "test",
+    });
+    while (state.stage !== "loading" && state.status === "rendering")
+      await Bun.sleep(5);
+    if (state.status === "rendering") await state.cancel();
+    console.log(JSON.stringify({ status: state.status, error: state.error }));
+  `;
+  try {
+    const server = Bun.spawn([process.execPath, "-e", script], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [code, stdout, stderr] = await Promise.all([
+      server.exited,
+      new Response(server.stdout).text(),
+      new Response(server.stderr).text(),
+    ]);
+    expect(stderr).not.toContain("EPIPE");
+    expect(code).toBe(0);
+    expect(JSON.parse(stdout)).toEqual({ status: "cancelled" });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
