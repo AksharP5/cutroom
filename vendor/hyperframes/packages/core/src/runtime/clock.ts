@@ -1,3 +1,5 @@
+// Modified by Cutroom to report which element the playhead was last read from, so media sync can
+// leave a shared audio owner it follows at its authored rate.
 import { timeAtSourceTime, type RateSpec } from "../speedRamp.js";
 import { playRangeHoldTime } from "./protocol.js";
 
@@ -154,6 +156,11 @@ export class TransportClock {
 
   aheadOf(el: HTMLMediaElement): number {
     return this._ahead?.el === el ? this._ahead.seconds : 0;
+  }
+
+  /** Whether the playing playhead was last read from `el`, so `el` cannot drift from it, only move on since. */
+  follows(el: HTMLMediaElement): boolean {
+    return this._playStartMs !== null && this._ahead?.el === el && this.audioElement() === el;
   }
 
   private _heldUntilAudioOutputStarts(seeking: boolean, time: number): number | null | undefined {

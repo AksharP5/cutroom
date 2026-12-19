@@ -6,7 +6,7 @@
 // playhead. Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
-// editing identity.
+// editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -4232,6 +4232,7 @@ export function initSandboxRuntimeModular(): void {
         keepLateMedia,
         cueAheadSeconds,
         clockAhead: (el) => clock.aheadOf(el),
+        followsClock: (el) => audioRun?.owner === el && clock.follows(el),
         clockAdvancing:
           clock.getSource() !== "audio" ||
           lastSyncedMediaTimeSeconds === null ||
