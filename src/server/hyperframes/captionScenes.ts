@@ -49,6 +49,95 @@ const shownCharacters = (scene: string) =>
 const seconds = (value: string) =>
   value.trim() !== "" && Number.isFinite(Number(value)) && Number(value) >= 0;
 
+type ApprovedPreview = {
+  compiled: PreviewTiming;
+  sceneParts: ReadonlyMap<string, string>;
+  served: { html: string };
+  /** Each scene's approved caption host, read once per compiled preview. */
+  captionHosts?: Map<string, CaptionHost | null>;
+};
+type CaptionHost = NonNullable<ReturnType<typeof readCaptionHost>>;
+
+/**
+ * An approved scene's caption host as the compiler wrote it, when serving it again in a page of
+ * its own gives its served markup: the proof that a page built around a new stage serves as a
+ * compile would.
+ */
+function readCaptionHost(
+  name: string,
+  parts: string,
+  base: string,
+  fps: string | undefined,
+) {
+  const split = parts.indexOf("</style>") + "</style>".length;
+  const style = parts.slice(0, split);
+  // Served timing is snapped to the frame grid; the compiler wrote it as the files do.
+  const host = parts
+    .slice(split)
+    .replace(
+      /(\sdata-(?:start|duration)=")([^"]*)"/g,
+      (_, name: string, value: string) =>
+        `${name}${canonicalSeconds(Number(value))}"`,
+    );
+  const hostTag = host.slice(0, host.indexOf(">") + 1);
+  const stageAt = host.indexOf(STAGE);
+  const stageStart = host.lastIndexOf("<div", stageAt);
+  const innerTag = host.slice(hostTag.length, stageStart);
+  const start = attribute(hostTag, "data-start");
+  const duration = attribute(hostTag, "data-duration");
+  const id = attribute(hostTag, "data-hf-id");
+  const innerId = attribute(innerTag, "data-hf-id");
+  if (
+    split < "</style>".length ||
+    sceneHash([style, host]) !== base ||
+    stageAt < 0 ||
+    host.indexOf(STAGE, stageAt + 1) >= 0 ||
+    !host.endsWith(HOST_END) ||
+    !start ||
+    !duration ||
+    !id ||
+    !innerId
+  )
+    return null;
+  const serve = (host: string) =>
+    previewDocument(
+      `<!doctype html><html><head><meta name="hf-scene-parts" content='{"shared":"","scenes":{"${name}":""}}'>${style}</head><body><main data-composition-id="${name}-scene"${fps ? ` data-fps="${fps}"` : ""}>${host}</main></body></html>`,
+      "index.html",
+      "",
+    ).sceneParts.get(name);
+  if (serve(host) !== parts) return null;
+  return {
+    style,
+    host,
+    hostTag,
+    stageStart,
+    innerTag,
+    start,
+    duration,
+    id,
+    innerId,
+    serve,
+    // The page's font subset covers only the characters it was compiled with.
+    shown: shownCharacters(host),
+  };
+}
+
+function captionHost(prior: ApprovedPreview, name: string) {
+  const hosts = (prior.captionHosts ??= new Map());
+  if (hosts.has(name)) return hosts.get(name)!;
+  const parts = prior.sceneParts.get(name);
+  const base = prior.compiled.scenes[name];
+  const root = /<[a-z]+\s[^>]*\sdata-composition-id="[^"]*"[^>]*>/.exec(
+    prior.served.html,
+  )?.[0];
+  const host =
+    parts && base
+      ? readCaptionHost(name, parts, base, root && attribute(root, "data-fps"))
+      : null;
+  hosts.set(name, host);
+  return host;
+}
+
 /**
  * Generated captions whose words or timing changed since the approved preview was compiled,
  * served as a compile would serve them: the approved scene with the new file's stage, stamped
@@ -60,22 +149,13 @@ const seconds = (value: string) =>
 export async function captionDataUpdate(
   project: Project,
   page: string,
-  prior: {
-    dependencies: string;
-    compiled: PreviewTiming;
-    sceneParts: ReadonlyMap<string, string>;
-    served: { html: string };
-  },
+  prior: ApprovedPreview & { dependencies: string },
   dependencies: string,
 ) {
   const files = prior.dependencies.split("\n");
   const hashes: Record<string, string> = {};
   const sceneParts = new Map<string, string>();
   let approved = page;
-  const root = /<[a-z]+\s[^>]*\sdata-composition-id="[^"]*"[^>]*>/.exec(
-    prior.served.html,
-  )?.[0];
-  const fps = root && attribute(root, "data-fps");
   const placed = await placedCaptions(project, "index.html", page);
   for (const item of placed) {
     const { file, content, captions, frame, fileDuration, clipId } = item;
@@ -83,53 +163,40 @@ export async function captionDataUpdate(
       fingerprint(file, `${Buffer.byteLength(text)}\0`, text);
     if (files.includes(entry(content))) continue;
     const name = frame.id;
-    const parts = prior.sceneParts.get(name);
-    const base = prior.compiled.scenes[name];
     const sourceTags = [...page.matchAll(/<div\s[^>]*>/g)]
       .map(([tag]) => tag)
       .filter((tag) => attribute(tag, "id") === clipId);
     const sourceTag = sourceTags[0];
     if (
-      !parts ||
-      !base ||
       !sourceTag ||
       sourceTags.length !== 1 ||
       placed.some((other) => other !== item && other.file === file) ||
       content !== renderCaptions(captions, frame, fileDuration, page)
     )
       return;
-    const split = parts.indexOf("</style>") + "</style>".length;
-    const style = parts.slice(0, split);
-    // Served timing is snapped to the frame grid; the compiler wrote it as the files do.
-    const host = parts
-      .slice(split)
-      .replace(
-        /(\sdata-(?:start|duration)=")([^"]*)"/g,
-        (_, name: string, value: string) =>
-          `${name}${canonicalSeconds(Number(value))}"`,
-      );
-    const hostTag = host.slice(0, host.indexOf(">") + 1);
-    const stageAt = host.indexOf(STAGE);
-    const stageStart = host.lastIndexOf("<div", stageAt);
+    const approvedHost = captionHost(prior, name);
+    if (!approvedHost) return;
+    const {
+      style,
+      host,
+      hostTag,
+      stageStart,
+      innerTag,
+      innerId,
+      serve,
+      shown,
+      start: oldStart,
+      duration: oldDuration,
+      id: servedId,
+    } = approvedHost;
     const fileStart = content.indexOf(`<div${STAGE}`);
-    const oldStart = attribute(hostTag, "data-start");
-    const oldDuration = attribute(hostTag, "data-duration");
     const newStart = attribute(sourceTag, "data-start");
     const newDuration = attribute(sourceTag, "data-duration");
-    const servedId = attribute(hostTag, "data-hf-id");
     if (
-      split < "</style>".length ||
-      sceneHash([style, host]) !== base ||
       attribute(hostTag, "data-composition-file") !== file ||
       attribute(hostTag, "data-hf-cutroom-clip-id") !== clipId ||
-      stageAt < 0 ||
-      host.indexOf(STAGE, stageAt + 1) >= 0 ||
-      !host.endsWith(HOST_END) ||
       fileStart < 0 ||
       !content.endsWith(FILE_END) ||
-      !oldStart ||
-      !oldDuration ||
-      !servedId ||
       !newStart ||
       !newDuration ||
       !seconds(newStart) ||
@@ -152,12 +219,7 @@ export async function captionDataUpdate(
       index < 0 ||
       stamped(approvedTag) !== servedId ||
       !nextId ||
-      (nextId !== servedId && prior.served.html.includes(nextId))
-    )
-      return;
-    // The page's font subset covers only the characters it was compiled with.
-    const shown = shownCharacters(host);
-    if (
+      (nextId !== servedId && prior.served.html.includes(nextId)) ||
       captions.groups.some(({ words }) =>
         words.some(({ text }) => [...text].some((c) => !shown.has(c))),
       )
@@ -175,13 +237,10 @@ export async function captionDataUpdate(
       )?.[0] ?? "",
       "data-hf-id",
     );
-    const innerTag = host.slice(hostTag.length, stageStart);
-    const innerId = attribute(innerTag, "data-hf-id");
     if (
       !stampedFile.endsWith(FILE_END) ||
       stage.replace(STAMP, "") !== content.slice(fileStart, -FILE_END.length) ||
-      !rootId ||
-      !innerId
+      !rootId
     )
       return;
     const next =
@@ -192,14 +251,8 @@ export async function captionDataUpdate(
       innerTag.replace(` data-hf-id="${innerId}"`, ` data-hf-id="${rootId}"`) +
       stage +
       HOST_END;
-    const serve = (host: string) =>
-      previewDocument(
-        `<!doctype html><html><head><meta name="hf-scene-parts" content='{"shared":"","scenes":{"${name}":""}}'>${style}</head><body><main data-composition-id="${name}-scene"${fps ? ` data-fps="${fps}"` : ""}>${host}</main></body></html>`,
-        "index.html",
-        "",
-      ).sceneParts.get(name);
     const served = serve(next);
-    if (!served || serve(host) !== parts) return;
+    if (!served) return;
     files[index] = entry(content);
     approved = approved.replace(sourceTag, approvedTag);
     hashes[name] = sceneHash([style, next]);

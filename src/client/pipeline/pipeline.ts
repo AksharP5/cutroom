@@ -228,6 +228,8 @@ export function attachPipeline(
   let loaded: {
     page: string;
     shown: string | undefined;
+    /** The mix the page opened with, which a clip back at its opening level shows again. */
+    opened: string | undefined;
     applied: Applied;
     previousClipSource?: string;
     plan: Plan;
@@ -332,7 +334,9 @@ export function attachPipeline(
           const old = planned?.view.timeline.clips[i];
           return (
             clip.id === old?.id &&
-            (old.volume === null || loaded?.applied.clip?.id === clip.id) &&
+            (!loaded?.applied.clip ||
+              old.volume === null ||
+              loaded.applied.clip.id === clip.id) &&
             clip.volume !== old.volume &&
             linkedVoice(clip) &&
             linkedVoice(old)
@@ -1766,6 +1770,7 @@ export function attachPipeline(
         plan,
         page,
         shown,
+        opened: shown,
         applied: { ...revision, clip: null },
       };
     },
@@ -1793,7 +1798,6 @@ export function attachPipeline(
         !expected ||
         !sameValue(prior.applied, expected) ||
         (clip && prior.shown !== mix.signature) ||
-        !!prior.applied.clip !== !!clip?.from ||
         (prior.applied.clip &&
           (prior.applied.clip.id !== clip?.id ||
             prior.applied.clip.level !== clip.from))
@@ -1839,7 +1843,10 @@ export function attachPipeline(
         }
         prior.applied = {
           ...after,
-          clip: clip?.to ? { id: clip.id, level: clip.to } : null,
+          clip:
+            clip?.to && clip.next !== prior.opened
+              ? { id: clip.id, level: clip.to }
+              : null,
         };
         planned = { ...after, view };
         plan = target;

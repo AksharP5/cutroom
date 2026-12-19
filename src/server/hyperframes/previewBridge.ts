@@ -1969,7 +1969,7 @@ function installPreviewBridge(
   /** Parked media, and whether parking released media the element had loaded. */
   const parked = new Map<
     HTMLMediaElement,
-    { released: boolean; preload: HTMLMediaElement["preload"] }
+    { released: boolean; preload: HTMLMediaElement["preload"]; asked: boolean }
   >();
   win.__cutroomParkedMedia = parked;
   // Chromium can report HAVE_ENOUGH_DATA even for a WAV with no PCM payload.
@@ -2072,7 +2072,7 @@ function installPreviewBridge(
       media.pause();
       media.srcObject = new MediaStream();
     }
-    const entry = { released, preload: media.preload };
+    const entry = { released, preload: media.preload, asked: false };
     parked.set(media, entry);
     if (media instanceof HTMLVideoElement) {
       if (holds.has(media)) removeHold(media);
@@ -2104,6 +2104,7 @@ function installPreviewBridge(
       play: {
         configurable: true,
         value: () => {
+          entry.asked = true;
           if (paused) {
             paused = false;
             playedAt = performance.now();
@@ -2142,6 +2143,9 @@ function installPreviewBridge(
       // seek again, and a grid that came while it was parked never placed it.
       mediaTime.set.call(media, time);
     if (rampFiles.size) watchRamp(media);
+    // The runtime waits for a play it asked of the stand-in to answer before asking again. The
+    // element is paused, as a real one would report once that request ended.
+    if (entry.asked && media.paused) media.dispatchEvent(new Event("pause"));
   };
   // Inert alternates still have timing attributes. Park them so the runtime neither opens
   // a decoder nor waits for a first picture from a file this row is not using.
@@ -2234,15 +2238,20 @@ function installPreviewBridge(
         confirmedStructure !== liveStructure()
       )
         return;
+      // The server accepts a saved time within half a microsecond (0.024 samples) of its sample. The
+      // page reads it and adds start and length in floating point, which moves a time under a million
+      // seconds by far less than 0.0001 samples, so half a microsecond plus that still names it.
+      const at = (seconds: number, sample: number) =>
+        Math.abs(seconds * 48000 - sample) <= 0.0241;
       for (const [i, el] of track.entries()) {
         const piece = plan.pieces[i]!;
         const clip = win.__hf?.clipWindow?.(el);
         if (
           !clip ||
           el.dataset.hfCutroomClipId !== piece.id ||
-          clip.start !== piece.start / 48000 ||
-          clip.end !== piece.end / 48000 ||
-          Number(el.dataset.mediaStart ?? 0) !== piece.from / 48000 ||
+          !at(clip.start, piece.start) ||
+          !at(clip.end, piece.end) ||
+          !at(Number(el.dataset.mediaStart ?? 0), piece.from) ||
           el.dataset.audioGroup !== group.id ||
           el.muted ||
           el.loop
@@ -5596,8 +5605,13 @@ function installPreviewBridge(
             await paint();
             break;
           }
-          // The runtime took the parked videos as seeked; seek again so they load and draw.
-          if (setPipeline(data.active, drawn) && !win.__player?.isPlaying()) {
+          // The runtime took the parked videos as seeked; seek again so they load and draw. A Play
+          // still waiting to start syncs them as its clock starts, and a seek would cancel it.
+          if (
+            setPipeline(data.active, drawn) &&
+            !win.__player?.isPlaying() &&
+            !playRequested
+          ) {
             seekRuntime(win.__player?.getTime() ?? 0);
             await refreshPicture();
           }

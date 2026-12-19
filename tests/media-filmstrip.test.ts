@@ -179,6 +179,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       spy,
       `#!/usr/bin/env bun
 import { appendFile } from "node:fs/promises";
+import { getPriority } from "node:os";
 const args = process.argv.slice(2);
 const child = Bun.spawn([${JSON.stringify(Bun.which("ffmpeg"))}, ...args], {
   stdin: "ignore",
@@ -186,7 +187,7 @@ const child = Bun.spawn([${JSON.stringify(Bun.which("ffmpeg"))}, ...args], {
   stderr: "inherit",
 });
 const code = await child.exited;
-await appendFile(${JSON.stringify(log)}, JSON.stringify({ code, args }) + "\\n");
+await appendFile(${JSON.stringify(log)}, JSON.stringify({ code, args, priority: getPriority() }) + "\\n");
 process.exitCode = code;
 `,
     );
@@ -242,7 +243,13 @@ process.exitCode = await child.exited;
         res = await media.request(project, "g60.mp4", "filmstrip");
       }
       const calls60 = z
-        .array(z.object({ code: z.number(), args: z.array(z.string()) }))
+        .array(
+          z.object({
+            code: z.number(),
+            args: z.array(z.string()),
+            priority: z.number(),
+          }),
+        )
         .parse(
           (await readFile(log, "utf8"))
             .trim()
@@ -251,6 +258,8 @@ process.exitCode = await child.exited;
         );
       const ok60 = calls60.filter((call) => call.code === 0);
       expect(ok60).toHaveLength(1);
+      // Strips run below the editor and the preview.
+      for (const call of calls60) expect(call.priority).toBe(19);
       expect(calls60.length).toBeLessThanOrEqual(2);
       const sprite60 = (await media.sprite(project, res.key, 0))!;
       expect(await spriteDims(sprite60)).toBe("800,90");
