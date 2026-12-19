@@ -462,6 +462,82 @@ test("an export sized beyond free memory fails with the reason before starting a
   }
 });
 
+test("only a four-CPU machine with default capture lifts HyperFrames' one-browser limit for long captures", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-export-cpus-"));
+  const workerPath = join(root, "worker.mjs");
+  await writeFile(
+    workerPath,
+    `import {writeFile} from 'node:fs/promises';import {dirname,join} from 'node:path';let raw='';for await(const chunk of process.stdin)raw+=chunk;const {outputPath}=JSON.parse(raw);await writeFile(join(dirname(dirname(outputPath)),'limits.json'),JSON.stringify({max:process.env.PRODUCER_MAX_WORKERS,large:process.env.PRODUCER_LARGE_RENDER_THRESHOLD??null}));await writeFile(outputPath,'video');console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
+  );
+  const names = [
+    "PRODUCER_LARGE_RENDER_THRESHOLD",
+    "PRODUCER_BROWSER_GPU_MODE",
+  ] as const;
+  const handSet = names.map((name) => [name, process.env[name]] as const);
+  const limits = async (
+    cpus: number,
+    env: Partial<Record<(typeof names)[number], string>> = {},
+  ) => {
+    for (const name of names) {
+      const value = env[name];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    const workers = createRenderWorkers({
+      scratchDir: join(root, "scratch"),
+      workerPath,
+      freeMemory: 16 * 1024 ** 3,
+      cpus,
+      workload: async () => ({ durationFrames: 1200 }),
+    });
+    try {
+      const state = workers.start(
+        {
+          project: { id: "test", dir: root },
+          outputPath: join(root, "internal.mp4"),
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "standard",
+          jobId: "test",
+        },
+        {
+          filename: `Cut ${cpus} ${Object.values(env).join(" ")}.mp4`,
+          directory: root,
+          range: { start: 0, end: 1200 },
+        },
+      );
+      await until(() => state.status !== "rendering");
+      expect(state.status).toBe("complete");
+      return z
+        .object({ max: z.string(), large: z.string().nullable() })
+        .parse(JSON.parse(await readFile(join(root, "limits.json"), "utf8")));
+    } finally {
+      await workers.cancelAll();
+    }
+  };
+  try {
+    const four = await limits(4);
+    const eight = await limits(8);
+    expect(Number(four.large)).toBeGreaterThan(1200);
+    expect(eight.large).toBeNull();
+    // The memory plan's browser limit is the same either way.
+    expect(four.max).toBe(eight.max);
+    const threshold = await limits(4, {
+      PRODUCER_LARGE_RENDER_THRESHOLD: "1000",
+    });
+    expect(threshold.large).toBe("1000");
+    // A hand-chosen GPU can take HyperFrames' three-browser route once sizing allows two.
+    const gpu = await limits(4, { PRODUCER_BROWSER_GPU_MODE: "hardware" });
+    expect(gpu.large).toBeNull();
+  } finally {
+    for (const [name, value] of handSet) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a timeline too big to capture still exports from its sources, and a fallback keeps the refusal", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-export-direct-memory-"));
   const workerPath = join(root, "worker.mjs");

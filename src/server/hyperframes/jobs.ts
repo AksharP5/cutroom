@@ -15,7 +15,7 @@ import { basename, dirname, join } from "node:path";
 import { freemem, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { runFfmpeg } from "@hyperframes/engine";
+import { runFfmpeg, usableCpuCount } from "@hyperframes/engine";
 import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { RenderRequestOptions } from "@hyperframes/producer";
@@ -373,6 +373,8 @@ export function createRenderWorkers(configuration: {
   freeBytes?: number;
   /** The free memory capture browsers are budgeted against, in place of the machine's. */
   freeMemory?: number;
+  /** The CPUs capture browsers are sized for, in place of the ones this process may use. */
+  cpus?: number;
   workerPath?: string;
   /** Draw plain footage with FFmpeg instead of the browser where the planner allows. On by default. */
   directExport?: boolean;
@@ -1081,6 +1083,22 @@ export function createRenderWorkers(configuration: {
                     PRODUCER_MIN_PARALLEL_FRAMES: String(
                       Number.MAX_SAFE_INTEGER,
                     ),
+                    // From 1,000 frames HyperFrames allows a browser per 2.5 CPUs, which leaves four
+                    // CPUs one browser though its two-spare limit allows two. Larger machines keep
+                    // its limit, as do hand-set limits and a hand-chosen GPU or fast capture. Those turn
+                    // on drawElement capture, whose parallel route starts three browsers once sizing
+                    // allows more than one.
+                    ...((configuration.cpus ?? usableCpuCount()) <= 4 &&
+                      [
+                        "PRODUCER_LARGE_RENDER_THRESHOLD",
+                        "PRODUCER_CORES_PER_WORKER",
+                        "PRODUCER_BROWSER_GPU_MODE",
+                        "PRODUCER_EXPERIMENTAL_FAST_CAPTURE",
+                      ].every((name) => process.env[name] === undefined) && {
+                        PRODUCER_LARGE_RENDER_THRESHOLD: String(
+                          Number.MAX_SAFE_INTEGER,
+                        ),
+                      }),
                   }
                 : {}),
             },
