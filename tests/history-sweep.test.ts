@@ -143,6 +143,71 @@ describe("projectHistory sweep and budget fixes", () => {
     );
   }, 15_000);
 
+  it.each([
+    ["new media", 0],
+    ["media dated a year ahead", 365 * 24 * 60 * 60 * 1000],
+  ])(
+    "reads %s once more as soon as its stat settles, so the next edit does not",
+    async (_, aheadMs) => {
+      const projectDir = tempDir("cutroom-settle-media-project-");
+      const historyRoot = tempDir("cutroom-settle-media-root-");
+      const indexPath = join(projectDir, "index.html");
+      const mediaPath = join(projectDir, "talk.mp4");
+      writeFileSync(indexPath, "v1");
+
+      const hashedPaths: string[] = [];
+      const realOpen = blobStoreModule.openBlobStore;
+      const openSpy = spyOn(
+        blobStoreModule,
+        "openBlobStore",
+      ).mockImplementation(async (dir) => {
+        const store = await realOpen(dir);
+        const realRef = store.reference;
+        return {
+          ...store,
+          reference: async (absPath) => {
+            hashedPaths.push(realpathSync.native(absPath));
+            return realRef(absPath);
+          },
+        };
+      });
+      cleanups.push(() => openSpy.mockRestore());
+      const reads = () => hashedPaths.filter((p) => p === mediaPath).length;
+
+      const history = await open(projectDir, historyRoot);
+      const importWindow = await history.beginWindow(you, "Import talk.mp4");
+      writeFileSync(mediaPath, Buffer.alloc(4 * MiB, 1));
+      if (aheadMs) {
+        const cameraClock = new Date(Date.now() + aheadMs);
+        utimesSync(mediaPath, cameraClock, cameraClock);
+      }
+      const warnings: Error[] = [];
+      const onWarning = (warning: Error) => warnings.push(warning);
+      process.on("warning", onWarning);
+      cleanups.push(() => process.off("warning", onWarning));
+      const imported = await importWindow.close();
+      expect(imported?.files.map((file) => file.path)).toEqual(["talk.mp4"]);
+      const readsWhileRacy = reads();
+      expect(readStatCache(historyRoot, history)["talk.mp4"]?.stat).toBe("");
+
+      await waitFor(
+        () =>
+          expect(
+            readStatCache(historyRoot, history)["talk.mp4"]?.stat,
+          ).not.toBe(""),
+        { timeout: 5_000 },
+      );
+      expect(reads()).toBe(readsWhileRacy + 1);
+
+      const edit = await history.beginWindow(you, "Edit");
+      writeFileSync(indexPath, "v2");
+      await edit.close();
+      expect(reads()).toBe(readsWhileRacy + 1);
+      expect(warnings).toEqual([]);
+    },
+    10_000,
+  );
+
   it("still detects same-size writes within RACY_MS, even with a mocked past clock", async () => {
     const projectDir = tempDir("cutroom-racy-same-size-project-");
     const historyRoot = tempDir("cutroom-racy-same-size-root-");
