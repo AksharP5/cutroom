@@ -332,7 +332,9 @@ export function attachPipeline(
           const old = planned?.view.timeline.clips[i];
           return (
             clip.id === old?.id &&
-            (old.volume === null || loaded?.applied.clip?.id === clip.id) &&
+            (!loaded?.applied.clip ||
+              old.volume === null ||
+              loaded.applied.clip.id === clip.id) &&
             clip.volume !== old.volume &&
             linkedVoice(clip) &&
             linkedVoice(old)
@@ -1793,7 +1795,6 @@ export function attachPipeline(
         !expected ||
         !sameValue(prior.applied, expected) ||
         (clip && prior.shown !== mix.signature) ||
-        !!prior.applied.clip !== !!clip?.from ||
         (prior.applied.clip &&
           (prior.applied.clip.id !== clip?.id ||
             prior.applied.clip.level !== clip.from))

@@ -31,7 +31,7 @@ export const linkedVoice = (clip: Clip) =>
   !clip.versions &&
   (clip.volume === null || (clip.volume > 0 && clip.volume < 1));
 
-const attenuation = z
+export const attenuation = z
   .string()
   .refine((s) => Number(s) > 0 && Number(s) < 1 && String(Number(s)) === s);
 export const AppliedSchema = PreviewRevisionSchema.extend({
