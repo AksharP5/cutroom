@@ -40,6 +40,7 @@ import type { PreviewTiming } from "../../shared/preview";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { soundSrc } from "./soundPreview";
+import { hfReferences } from "./hfReferences";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { CaptionsSchema } from "../../shared/captions";
@@ -281,22 +282,7 @@ function timingOf(
 } {
   const swappable = takeSwappableScenes(document);
   const clips: PreviewTiming["clips"] = [];
-  // The pinned compiler stamps short base-36 IDs. Look for all of those
-  // substrings in one pass, including in CSS or JavaScript and inside longer IDs.
-  // Authored IDs can be arbitrary strings, so retain their exact substring check.
-  const references = html.replace(/\sdata-hf-id="[^"]*"/g, "");
-  let generatedReferences: Set<string> | undefined;
-  const isReferenced = (id: string) => {
-    if (id.length !== 7 || !/^hf-[0-9a-z]{4}$/.test(id))
-      return references.includes(id);
-    generatedReferences ??= new Set(
-      Array.from(
-        references.matchAll(/hf-(?=([0-9a-z]{4}))/g),
-        ([, suffix]) => `hf-${suffix}`,
-      ),
-    );
-    return generatedReferences.has(id);
-  };
+  const isReferenced = hfReferences(html).has;
   const { titleData, expectedStyles, styles, elements } = titleContract(
     document,
     html,

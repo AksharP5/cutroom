@@ -351,6 +351,35 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
+  "a Media thumbnail starts beside a filmstrip once no frame decodes, and leaves both frame workers free",
+  async () => {
+    const f = await controlledFixture("frames");
+    const frame = (time: number) =>
+      f.media.request(f.project, "frame.mp4", "frame", time);
+    const thumbnail = (path: string) =>
+      f.media.request(f.project, path, "thumbnail");
+    try {
+      expect(
+        (await f.media.request(f.project, "one.mp4", "filmstrip")).state.status,
+      ).toBe("running");
+      expect((await frame(1)).state.status).toBe("running");
+      expect((await thumbnail("one.mp4")).state.status).toBe("queued");
+
+      await writeFile(`${f.release}-1`, "release frame");
+      await until(
+        () => thumbnail("one.mp4"),
+        (result) => result.state.status === "running",
+      );
+      expect((await frame(2)).state.status).toBe("running");
+      expect((await frame(3)).state.status).toBe("running");
+      expect((await thumbnail("two.mp4")).state.status).toBe("queued");
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
   "filmstrips go before scrub proxies, which start once the strips are made",
   async () => {
     const f = await controlledFixture("queue");

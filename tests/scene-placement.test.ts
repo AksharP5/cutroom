@@ -10,9 +10,12 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
+import { createCaptionRoutes } from "../src/server/captions/routes";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createMediaService } from "../src/server/media/service";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { createTranscriptService } from "../src/server/transcript/service";
 import { PipelineResponseSchema } from "../src/shared/pipeline";
 import { TrackGainPreviewSchema } from "../src/shared/preview";
 import type { Applied } from "../src/shared/preview";
@@ -31,15 +34,30 @@ async function switchScene(
     | "evicted"
     | "late"
     | "replaced"
-    | "levels",
+    | "levels"
+    | "reopened",
+  /** A caption word whose element id matches the camera's before or after the switch. */
+  shared?: {
+    word: string;
+    id: string;
+    when: "before" | "after";
+    mentioned?: boolean;
+  },
 ) {
   const fixture = await projectFixture();
   const { store, review, app, request } = fixture;
   const media = createMediaService({});
   const editor = createHyperframesApi(store, review, media);
+  const timeline = createTimelineRoutes(store, review, editor.checkPlacement);
+  app.route("/api/cutroom", timeline);
   app.route(
     "/api/cutroom",
-    createTimelineRoutes(store, review, editor.checkPlacement),
+    createCaptionRoutes(
+      store,
+      review,
+      createTranscriptService(store, timeline.editInWindow),
+      timeline.editInWindow,
+    ),
   );
   app.route("/api", editor);
   const server = Bun.serve({
@@ -147,7 +165,28 @@ async function switchScene(
     ];
     await edit(clips(sound ? voice : "assets/voice.wav"));
     await edit(scenes);
-    if (sound === "levels") {
+    if (shared) {
+      const words = [
+        { id: "w1", text: shared.word, start: 0.5, end: 1 },
+        ...(shared.mentioned
+          ? [{ id: "w2", text: shared.id, start: 6, end: 6.5 }]
+          : []),
+      ];
+      const transcript = await request(`${api}/transcripts/import`, "POST", {
+        mediaPath: "assets/camera.mp4",
+        words,
+      });
+      const { id: transcriptId } = z
+        .object({ id: z.string() })
+        .parse(await transcript.json());
+      const captions = await request(`${api}/captions`, "POST", {
+        action: "generate",
+        transcriptId,
+      });
+      expect(captions.status).toBe(200);
+    }
+    const levels = sound === "levels" || sound === "reopened";
+    if (levels) {
       const automation = {
         volume: [
           { frame: 0, gain: 1 },
@@ -163,6 +202,8 @@ async function switchScene(
         },
       ]);
       await edit([{ type: "setClip", clipId: "voice", automation }]);
+      if (sound === "reopened")
+        await edit([{ type: "setClip", clipId: "voice", volume: 0.38 }]);
     }
     if (motion) {
       await edit([
@@ -211,9 +252,8 @@ async function switchScene(
           "sec-fetch-site": "same-origin",
         },
       });
-      const shown = /cutroom-mix-signature" content="([^"]+)"/.exec(
-        await result.text(),
-      )![1]!;
+      const html = await result.text();
+      const shown = /cutroom-mix-signature" content="([^"]+)"/.exec(html)![1]!;
       const status = async () =>
         (await fetch(`${url}&cutroom-status=1&cutroom-layout=1`)).json();
       const plan = async (
@@ -236,7 +276,7 @@ async function switchScene(
         );
       const switchCamera = () =>
         edit([{ type: "setScene", from: 48, to: 192, scene: "camera" }], base);
-      return { status, shown, plan, switchCamera };
+      return { html, status, shown, plan, switchCamera };
     };
     const openOther = async () => {
       const other = await create();
@@ -251,7 +291,14 @@ async function switchScene(
     const active = sound === "copy" ? await openOther() : undefined;
     if (active)
       expect(await active.status()).toMatchObject({ placement: true });
-    const { status, shown, plan, switchCamera } = await open("first");
+    const { html, status, shown, plan, switchCamera } = await open("first");
+    // The camera and a caption word carry the same id on the page shown before or after the switch.
+    const sharing = (page: string) =>
+      [...page.matchAll(/<(\w+)\b[^>]*>/g)]
+        .filter(([tag]) => tag.includes(` data-hf-id="${shared?.id}"`))
+        .map(([tag, name]) =>
+          name === "video" ? /\sid="([^"]+)"/.exec(tag)?.[1] : name,
+        );
     if (active)
       expect(await active.status()).toMatchObject({ placement: true });
     if (sound) {
@@ -281,7 +328,7 @@ async function switchScene(
             : undefined;
       expect(await status()).toMatchObject({
         linked: true,
-        placement: sound === "original" || sound === "levels",
+        placement: sound === "original" || levels,
       });
       if (newer)
         expect(await newer.status()).toMatchObject({ placement: true });
@@ -291,8 +338,15 @@ async function switchScene(
       }
     }
     const before = await read();
+    if (shared?.when === "before")
+      expect(sharing(html)).toEqual(["camera", "span"]);
     await switchCamera();
     const target = await plan();
+    if (shared?.mentioned) {
+      expect(target.placement).toBeUndefined();
+      expect(sharing((await open("fresh")).html)).toEqual(["camera", "span"]);
+      return;
+    }
     if (sound === "levels") {
       const initial = { ...target.placement!.after, clip: null };
       const lower = { type: "setClip", clipId: "voice", volume: 0.38 } as const;
@@ -318,6 +372,33 @@ async function switchScene(
         next: shown,
       });
       await edit([lower, { ...lower, clipId: "other" }]);
+      expect((await plan(shown, initial, "voice")).placement).toBeUndefined();
+      return;
+    }
+    if (sound === "reopened") {
+      const initial = { ...target.placement!.after, clip: null };
+      const raise = { type: "setClip", clipId: "voice", volume: 0.57 } as const;
+      await edit([raise]);
+      const saved = (await plan(shown, initial, "voice")).placement!;
+      expect(saved.mix.clip).toMatchObject({
+        id: "voice",
+        from: "0.38",
+        to: "0.57",
+      });
+      const held = { ...saved.after, clip: { id: "voice", level: "0.57" } };
+      const next = saved.mix.clip!.next;
+      expect((await request(`${api}/history/undo`, "POST", {})).ok).toBe(true);
+      const undo = (await plan(next, held)).placement!;
+      expect(undo.after).toEqual(target.placement!.after);
+      expect(undo.mix.clip).toMatchObject({
+        from: "0.57",
+        to: "0.38",
+        next: shown,
+      });
+      await edit([{ ...raise, volume: null }]);
+      expect((await plan(shown, initial, "voice")).placement).toBeUndefined();
+      expect((await request(`${api}/history/undo`, "POST", {})).ok).toBe(true);
+      await edit([raise, { ...raise, clipId: "other", volume: 0.5 }]);
       expect((await plan(shown, initial, "voice")).placement).toBeUndefined();
       return;
     }
@@ -347,7 +428,9 @@ async function switchScene(
     await writeFile(source, saved.replace("</head>", "\n</head>"));
     expect((await plan()).placement).toBeUndefined();
     await writeFile(source, saved);
-    await open("next");
+    const next = await open("next");
+    if (shared?.when === "after")
+      expect(sharing(next.html)).toEqual(["camera", "span"]);
     expect((await plan()).placement).toBeUndefined();
   } finally {
     await server.stop(true);
@@ -360,8 +443,30 @@ test("only a verified placement on the open page can use its loaded mix", () =>
   switchScene(false));
 test("one linked level and its Undo keep the page, but a wrong clip or two levels do not", () =>
   switchScene(false, "levels"));
+test("a level the page opened with can change and Undo in place, but not back to unity or with a second clip", () =>
+  switchScene(false, "reopened"));
 test("Studio motion can target a title through the changed camera attributes, so neither path retains the page", () =>
   switchScene(true));
+// Each word's element id, hashed from its content, equals the camera's id before or after the switch.
+test("a caption word sharing the camera's id keeps the page, as its own file names it either way", () =>
+  switchScene(false, undefined, {
+    word: "takehj1s",
+    id: "hf-6rkx",
+    when: "before",
+  }));
+test("a caption word taking the switched camera's id keeps the page, as its own file names it either way", () =>
+  switchScene(false, undefined, {
+    word: "take3puh",
+    id: "hf-u93x",
+    when: "after",
+  }));
+test("a shared id the page mentions elsewhere could select the camera, so the switch takes the full check", () =>
+  switchScene(false, undefined, {
+    word: "take3puh",
+    id: "hf-u93x",
+    when: "after",
+    mentioned: true,
+  }));
 for (const sound of [
   "original",
   "copy",
