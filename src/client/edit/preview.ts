@@ -1075,6 +1075,9 @@ export function connectPreview(
       player.setMuted(muted);
     },
     painted: async () => void (await request("paint")),
+    /** Resolves once sound playing at this document's time is no longer seeking. */
+    settleAudio: async (signal: AbortSignal) =>
+      void (await request("settle-audio", {}, signal)),
     get hasTimingHint() {
       return Boolean(timingRevision);
     },
