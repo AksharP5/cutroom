@@ -224,10 +224,13 @@ export function HslSecondaries({
             <FieldRow label="Hue">
               <ValueCell
                 axis="Ctr"
-                {...hueField("center", "Hue center", secondary.key.hue.center, {
-                  min: hueDegrees.min,
-                  max: hueDegrees.max - RANGE_STEP,
-                })}
+                {...hueField(
+                  "center",
+                  "Hue center",
+                  // Normalizing wraps the angle, which can turn 326.31 into 326.30999999999995.
+                  stored(secondary.key.hue.center),
+                  { min: hueDegrees.min, max: hueDegrees.max - RANGE_STEP },
+                )}
               />
               <ValueCell
                 axis="Span"
