@@ -165,10 +165,7 @@ const nextSheet = (film: FilmWork, making: ReadonlyMap<number, unknown>) => {
     ?.index;
 };
 const background = (kind: MediaKind) =>
-  kind === "filmstrip" ||
-  kind === "scrub" ||
-  kind === "ramp" ||
-  kind === "pcm";
+  kind === "filmstrip" || kind === "scrub" || kind === "ramp" || kind === "pcm";
 
 export type MediaService = ReturnType<typeof createMediaService>;
 export type OriginalSounds = Map<string, true | (() => Promise<boolean>)>;
