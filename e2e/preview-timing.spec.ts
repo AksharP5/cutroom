@@ -2646,6 +2646,7 @@ test("a newer edit keeps the prepared page on screen until its own page replaces
   await write(edit("First edit", 2));
   await expect(stage).toHaveAttribute("data-handoff", "promoting");
   await expect(title).toHaveText("First edit");
+  const covering = await live(page);
 
   const delivered = new Promise<void>((resolve) =>
     network.on("Network.eventSourceMessageReceived", (event) => {
@@ -2664,8 +2665,8 @@ test("a newer edit keeps the prepared page on screen until its own page replaces
         requestAnimationFrame(() => requestAnimationFrame(resolve)),
       ),
   );
-  await expect(title).toHaveText("First edit");
-  await expect(stage).toHaveAttribute("data-handoff", "promoting");
+  expect(await live(page)).toBe(covering);
+  expect(await title.textContent()).toBe("First edit");
 
   await hold.release();
   await expect(title).toHaveText("Second edit");
@@ -2675,6 +2676,73 @@ test("a newer edit keeps the prepared page on screen until its own page replaces
   );
   expect(shown).toHaveLength(3);
   expect(new Set(shown).size).toBe(3);
+});
+
+test("undoing a root edit keeps a prepared page that also carries a stylesheet edit", async ({
+  page,
+  request,
+}) => {
+  const { project } = await fixture(request, page, "", "", { pipeline: true });
+  const look = (color: string) =>
+    writeFile(join(project.path, "look.css"), `#title{color:${color}}`);
+  await look("rgb(255, 255, 255)");
+  const write = (html: string) =>
+    Promise.all([
+      page.waitForResponse("**/timeline"),
+      replaceIndex(project.path, html),
+    ]);
+  const linked = (
+    await readFile(join(project.path, "index.html"), "utf8")
+  ).replace("</head>", '<link rel="stylesheet" href="look.css"></head>');
+  const before = await token(page);
+  await write(linked);
+  await waitForPreview(page, { after: before });
+  const hold = await holdPreparedPage(page, "Root edit");
+  const network = await page.context().newCDPSession(page);
+  await network.send("Network.enable");
+  const stage = page.locator(".edit-stage");
+  const title = page.frameLocator("iframe[data-live]").locator("#title");
+
+  // The page that takes over carries both the stylesheet and the root edit.
+  await look("rgb(255, 0, 0)");
+  await write(
+    linked
+      .replace("Chapter one", "Root edit")
+      .replace("</style>", "#title{letter-spacing:3px}</style>"),
+  );
+  await expect(stage).toHaveAttribute("data-handoff", "promoting");
+  await expect(title).toHaveText("Root edit");
+  await expect(title).toHaveCSS("color", "rgb(255, 0, 0)");
+  const covering = await live(page);
+
+  // The page from before the stylesheet edit has the root's bytes again, but not the stylesheet.
+  const delivered = new Promise<void>((resolve) =>
+    network.on("Network.eventSourceMessageReceived", (event) => {
+      if (
+        event.eventName === "file-change" &&
+        JSON.parse(event.data).path === "index.html"
+      )
+        resolve();
+    }),
+  );
+  await write(linked);
+  await delivered;
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  // Read once: the stylesheet comes back within a moment either way.
+  expect(await live(page)).toBe(covering);
+  expect(
+    await title.evaluate((element) => getComputedStyle(element).color),
+  ).toBe("rgb(255, 0, 0)");
+
+  await hold.release();
+  await expect(title).toHaveText("Chapter one");
+  await expect(title).toHaveCSS("color", "rgb(255, 0, 0)");
+  await expect(stage).toHaveAttribute("data-handoff", "showing");
 });
 
 test("a retained native preview reconnects after reloading itself", async ({

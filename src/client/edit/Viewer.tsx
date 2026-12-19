@@ -605,6 +605,12 @@ export function Viewer({
   const documentCompositions = useRef(new Map<number, string>());
   /** The revision each document was loaded for, before any update in place. */
   const loadedRevisions = useRef(new Map<number, number>());
+  /**
+   * The latest change the root's bytes may not show: one to another file, or one that arrived
+   * in the same render as a later change, so its file is unknown.
+   */
+  const otherFileChanged = useRef(0);
+  const seenChange = useRef(revision);
   /** The variable overrides each document was requested with, as HyperFrames' query. */
   const documentVariables = useRef(new Map<number, string>());
   /** The clip whose versions each document carries, to switch them within a frame. */
@@ -634,6 +640,7 @@ export function Viewer({
         (retained ||
           confirmed.revision !== loadedRevisions.current.get(confirmed.gen) ||
           (mixedRevision ?? 0) > confirmed.revision ||
+          otherFileChanged.current > confirmed.revision ||
           change.path !== ROOT_COMPOSITION ||
           documentCompositions.current.get(confirmed.gen) !==
             ROOT_COMPOSITION ||
@@ -1036,6 +1043,9 @@ export function Viewer({
   }, []);
   useLayoutEffect(() => {
     if (!change.revision) return;
+    if (change.path !== ROOT_COMPOSITION || revision > seenChange.current + 1)
+      otherFileChanged.current = revision;
+    seenChange.current = revision;
     if (loadingRevision.current?.revision !== revision) {
       const pending = starting.current;
       pending?.attempt.abort();
