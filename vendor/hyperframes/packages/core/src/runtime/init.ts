@@ -5680,10 +5680,11 @@ export function initSandboxRuntimeModular(): void {
       }
       pauseTimelineIfPossible(tl);
       // Nothing has played from here yet: when the media here has no data, hold before the clock
-      // runs, so it gains no lead the sound would lose. Once playback has begun, the tick holds.
+      // runs, so it gains no lead the sound would lose. Clips played before the playhead moved here
+      // free their connections, as in the tick's hold. Once playback has begun, the tick holds.
       const notReady = ranSincePlaced ? [] : mediaNotReadyAt(state.currentTime);
       if (notReady.length > 0) {
-        bufferingFor = notReady;
+        bufferingFor = [...notReady, ...reloadPlayedClipsForHold(state.currentTime, notReady)];
         postState(true);
         return;
       }
