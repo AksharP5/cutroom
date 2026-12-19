@@ -617,13 +617,13 @@ export function Viewer({
       documentAuditions.current.get(gen) ?? null,
     )}${nativeRampDocuments.current.has(gen) ? "&cutroom-native-ramp=1" : ""}`;
   };
-  // A late video can cover the restored frame. Without footage, keep the document reload
-  // required by changes such as an incompatible title stylesheet.
+  // A late video can cover the restored frame, even from a candidate already prepared and
+  // shown over it. Without footage, keep the document reload required by changes such as an
+  // incompatible title stylesheet.
   const discardSuperseded = (gen: number) => {
     const { confirmed } = handoff;
     if (
-      handoff.kind !== "loading" ||
-      handoff.candidate.gen !== gen ||
+      candidate?.gen !== gen ||
       latest.current !== gen ||
       !confirmed ||
       confirmed.gen === gen ||

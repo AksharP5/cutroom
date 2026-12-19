@@ -2522,6 +2522,80 @@ test("a superseded reload cannot cover a restored picture", async ({
   await restoreDuringReload(page, request, true);
 });
 
+test("an undone edit's prepared page cannot take over the restored picture", async ({
+  page,
+  request,
+}) => {
+  const { project } = await fixture(request, page, "", "", { pipeline: true });
+  const original = await readFile(join(project.path, "index.html"), "utf8");
+  const before = await token(page);
+  const retained = await live(page);
+  // Hold the edited page's confirming paint, so the edit is undone while that page is
+  // prepared and already covering the picture.
+  const hold = await page.addInitScript(() => {
+    if (window === window.top) return;
+    let presented = false;
+    const held: MessageEvent[] = [];
+    window.addEventListener(
+      "message",
+      (event) => {
+        if (event.data?.source !== "cutroom-viewer") return;
+        if (document.getElementById("title")?.textContent !== "Undone edit")
+          return;
+        if (event.data.action === "observe-position") presented = true;
+        if (!presented || event.data.action !== "paint") return;
+        held.push(event);
+        event.stopImmediatePropagation();
+      },
+      true,
+    );
+    Object.assign(window, {
+      releasePaint: () => {
+        presented = false;
+        for (const { data, origin, source } of held.splice(0))
+          window.dispatchEvent(
+            new MessageEvent("message", { data, origin, source }),
+          );
+      },
+    });
+  });
+  const write = (html: string) =>
+    Promise.all([
+      page.waitForResponse("**/timeline"),
+      replaceIndex(project.path, html),
+    ]);
+  const stage = page.locator(".edit-stage");
+  const title = page.frameLocator("iframe[data-live]").locator("#title");
+  // A stylesheet change needs a fresh document.
+  const edited = original
+    .replace("Chapter one", "Undone edit")
+    .replace("</style>", "#title{letter-spacing:2px}</style>");
+  await write(edited);
+  await expect(stage).toHaveAttribute("data-handoff", "promoting");
+  await expect(title).toHaveText("Undone edit");
+
+  await write(original);
+  await expect(title).toHaveText("Chapter one", { timeout: 5_000 });
+  await expect(stage).not.toHaveAttribute("data-handoff", "promoting");
+  for (const frame of page.frames())
+    if (frame !== page.mainFrame())
+      await frame
+        .evaluate(() =>
+          (window as unknown as { releasePaint?: () => void }).releasePaint?.(),
+        )
+        .catch(() => {});
+  await waitForPreview(page, { after: before });
+  await expect(title).toHaveText("Chapter one");
+  expect(await live(page)).toBe(retained);
+
+  // Redo still gets its page.
+  await hold.dispose();
+  await write(edited);
+  await expect(title).toHaveText("Undone edit");
+  await expect(stage).toHaveAttribute("data-handoff", "showing");
+  expect(await live(page)).not.toBe(retained);
+});
+
 test("a retained native preview reconnects after reloading itself", async ({
   page,
   request,
