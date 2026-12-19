@@ -938,7 +938,7 @@ export function Viewer({
               ) {
                 // An outside edit, such as an agent's: once the timeline shows it, the
                 // pipeline can check its placement before the slower compiled check.
-                await readOutsideEdit(projectId, signal);
+                await readOutsideEdit(projectId);
                 if (signal.aborted || !isLatest()) return;
               }
               if (

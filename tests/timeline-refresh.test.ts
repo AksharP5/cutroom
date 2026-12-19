@@ -100,23 +100,42 @@ test("file events alone still wait out the quiet period and share one read", asy
 });
 
 test.each([
-  ["before its file event", false],
-  ["while its file event's read waits", true],
+  ["after its file events", true],
+  ["before its file events", false],
 ])(
-  "an outside edit's preview reads the timeline at once, in one read, %s",
-  async (_, eventFirst) => {
+  "an outside edit's preview shares one read with the file events of its save, %s",
+  async (_, eventsFirst) => {
     const tab = editor();
+    const events = () => {
+      void refreshTimeline(tab.projectId, tab.signal, "index.html");
+      void refreshTimeline(
+        tab.projectId,
+        tab.signal,
+        ".cutroom/review-ledger.json",
+      );
+    };
     try {
-      if (eventFirst) {
-        void refreshTimeline(tab.projectId, tab.signal, "index.html");
-        await ticks(5);
-        expect(tab.reads()).toBe(0);
-      }
-      void readOutsideEdit(tab.projectId, tab.signal);
+      if (eventsFirst) events();
+      void readOutsideEdit(tab.projectId);
+      if (!eventsFirst) events();
       await ticks(5);
+      expect(tab.reads()).toBe(0);
+      while (!tab.reads()) await ticks(1);
+      await Bun.sleep(150);
       expect(tab.reads()).toBe(1);
     } finally {
       tab.close();
     }
   },
 );
+
+test("an outside edit's preview still reads when no file event follows", async () => {
+  const tab = editor();
+  try {
+    void readOutsideEdit(tab.projectId);
+    while (!tab.reads()) await ticks(1);
+    expect(tab.reads()).toBe(1);
+  } finally {
+    tab.close();
+  }
+});
