@@ -34,7 +34,8 @@ export function startMixWorker(input: MixInput) {
       fileURLToPath(new URL("./loudnessWorker.ts", import.meta.url)),
     ],
     {
-      stdin: "pipe",
+      // Bun owns a Blob's write, so a worker stopped before reading it cannot fail the server.
+      stdin: new Blob([JSON.stringify(input)]),
       stdout: "pipe",
       stderr: "inherit",
       detached: !!input.wav && process.platform !== "win32",
@@ -46,8 +47,6 @@ export function startMixWorker(input: MixInput) {
       },
     },
   );
-  worker.stdin.write(JSON.stringify(input));
-  worker.stdin.end();
   return { worker, events: workerEvents(worker.stdout) };
 }
 
