@@ -479,7 +479,7 @@ send({ type: "complete" });
 test("cancelling an export before its worker reads a large project leaves the server running", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cutroom-render-unread-"));
   const workerPath = join(directory, "worker.mjs");
-  // Like the real worker while it loads, this one has not read its input when the cancel lands.
+  // Like the real worker while its modules load, this one reports progress without reading its input.
   await writeFile(
     workerPath,
     `console.log('CUTROOM_RENDER:'+JSON.stringify({type:'progress',progress:0,stage:'loading'}));setInterval(()=>{},1000);`,
@@ -502,9 +502,10 @@ test("cancelling an export before its worker reads a large project leaves the se
       quality: "draft",
       jobId: "test",
     });
-    while (state.stage !== "loading") await Bun.sleep(5);
-    await state.cancel();
-    console.log(state.status);
+    while (state.stage !== "loading" && state.status === "rendering")
+      await Bun.sleep(5);
+    if (state.status === "rendering") await state.cancel();
+    console.log(JSON.stringify({ status: state.status, error: state.error }));
   `;
   try {
     const server = Bun.spawn([process.execPath, "-e", script], {
@@ -518,7 +519,7 @@ test("cancelling an export before its worker reads a large project leaves the se
     ]);
     expect(stderr).not.toContain("EPIPE");
     expect(code).toBe(0);
-    expect(stdout.trim()).toBe("cancelled");
+    expect(JSON.parse(stdout)).toEqual({ status: "cancelled" });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
