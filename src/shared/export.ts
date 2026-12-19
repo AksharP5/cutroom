@@ -70,7 +70,7 @@ export const ExportOptionsSchema = z.object({
   range: ExportRangeSchema.nullable(),
   /** Encode on the GPU when the export is drawn wholly from its sources and NVENC works. */
   gpu: z.boolean().default(true),
-  /** Integrated loudness the sound is delivered at, in LUFS; unset leaves the mix as it is. */
+  /** Integrated loudness the sound is delivered at, in LUFS; unset skips normalization. */
   loudness: ExportLoudnessSchema.optional(),
 });
 export type ExportOptions = z.infer<typeof ExportOptionsSchema>;
@@ -212,7 +212,7 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
       "MP4 only: the most megabits per second the picture may use, on top of quality, for upload limits; omit for none",
     ),
     loudness: ExportLoudnessSchema.optional().describe(
-      "Deliver the sound at -16 or -14 LUFS integrated: one gain measured over the exported range, then a true-peak limiter at -1.5 dBTP; Main and WAV stems are unchanged. Omit to leave the mix as it is. Not for GIF or resolve",
+      "Deliver the sound at -16 or -14 LUFS integrated: one gain measured over the exported range, then a true-peak limiter at -1.5 dBTP; Main and WAV stems are unchanged. Omit to skip normalization. AAC exports still guard against clipping. Not for GIF or resolve",
     ),
     variables: VariableValuesSchema.optional().describe(
       "Composition variable overrides by id, as variables_list declares them, like hyperframes render --variables. Each value must fit its declaration; omitted variables render their defaults. The preview's overrides are not applied unless passed here",
