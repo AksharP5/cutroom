@@ -38,6 +38,7 @@ import {
   afterEditBurst,
   editsLanding,
   loadTimeline,
+  readOutsideEdit,
   readPreviewRevision,
   ROOT_COMPOSITION,
   savedView,
@@ -946,6 +947,18 @@ export function Viewer({
                 pipeline.current?.clipHistory(change.version)
               ) {
                 await editsLanding(projectId, ROOT_COMPOSITION);
+                if (signal.aborted || !isLatest()) return;
+              }
+              if (
+                linked &&
+                live &&
+                change.path === ROOT_COMPOSITION &&
+                change.version !== pipeline.current?.applied?.source &&
+                savedView()?.revision === pipeline.current?.applied?.timeline
+              ) {
+                // An outside edit, such as an agent's: once the timeline shows it, the
+                // pipeline can check its placement before the slower compiled check.
+                await readOutsideEdit(projectId);
                 if (signal.aborted || !isLatest()) return;
               }
               if (
