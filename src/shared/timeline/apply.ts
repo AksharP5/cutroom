@@ -605,7 +605,12 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   const settled = settle(timeline, next, state);
   if (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
     return settled;
-  const placed = placeScenes(settled, batch.frameSize, batch.mediaSizes);
+  const placed = placeScenes(
+    settled,
+    batch.frameSize,
+    batch.mediaSizes,
+    timeline,
+  );
   if (placed !== settled) {
     state.clips = placed.clips;
     for (let i = 0; i < placed.clips.length; i++) {

@@ -568,7 +568,7 @@ export function shownScenes(timeline: Pick<Timeline, "clips" | "sources">) {
   };
 }
 
-function samePlacement(clip: Clip, placed: Placement): boolean {
+function samePlacement(clip: Placement, placed: Placement): boolean {
   if (clip.enabled !== placed.enabled) return false;
   if (!placed.enabled) return true;
   if (
@@ -578,7 +578,7 @@ function samePlacement(clip: Clip, placed: Placement): boolean {
     clip.scaleY !== placed.scaleY
   )
     return false;
-  const a = clip.crop;
+  const a = clip.crop ?? null;
   const b = placed.crop ?? null;
   if (a === b) return true;
   if (!a || !b) return false;
@@ -593,12 +593,14 @@ function samePlacement(clip: Clip, placed: Placement): boolean {
 /**
  * Writes every scene's fields into its clips. A piece without an overlapping linked angle
  * shows the angle it has, full frame. A source's stored size wins over `sizes`, measured by the
- * caller; clips whose size is unknown either way are left as they are.
+ * caller; clips whose size is unknown either way are left as they are. Given the timeline `before`
+ * an edit, a Side by side camera the edit left alone can keep a crop edited in source.
  */
 export function placeScenes(
   timeline: Timeline,
   frame?: Size,
   sizes?: ReadonlyMap<string, Size>,
+  before?: Timeline,
 ): Timeline {
   const { sources, clips } = timeline;
   if (!frame) return timeline;
@@ -622,6 +624,32 @@ export function placeScenes(
     )
       ? { ...clip, enabled: true, audioMuted: true }
       : clip;
+  let untouched: Set<Clip> | undefined;
+  /**
+   * A Side by side camera this edit left alone keeps a crop edited in source while everything
+   * else about the pair is still the layout's: its own position and scale, and each screen beside
+   * it placed exactly as Side places it. A camera's preset crop follows from its position, scale,
+   * box and the frame, so a stale frame or layout would show in the screen's placement.
+   */
+  const keepsCrop = (clip: Clip, placed: Placement, others: Clip[]) =>
+    !!before &&
+    samePlacement({ ...clip, crop: placed.crop }, placed) &&
+    others.every((other) => {
+      const size =
+        other.src === null
+          ? undefined
+          : (sources?.[other.src]?.size ?? sizes?.get(other.src));
+      return (
+        other.scene === "side" &&
+        !other.sceneSteps &&
+        !!size &&
+        samePlacement(
+          other,
+          scenePlacement("side", "screen", DEFAULT_HEAD, size, frame),
+        )
+      );
+    }) &&
+    (untouched ??= new Set(before.clips)).has(clip);
   let nextClips: Clip[] | undefined;
   const replace = (i: number, clip: Clip) => {
     if (!nextClips) nextClips = clips.slice();
@@ -677,6 +705,13 @@ export function placeScenes(
       placements.set(cacheKey, placed);
     }
     if (!only && samePlacement(clip, placed)) continue;
+    if (
+      !only &&
+      role === "camera" &&
+      scene === "side" &&
+      keepsCrop(clip, placed, others)
+    )
+      continue;
     replace(i, {
       ...scalar,
       ...placed,
