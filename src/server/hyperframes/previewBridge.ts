@@ -6092,6 +6092,62 @@ function servedMarkupEdits(
   return { edits, placement };
 }
 
+/**
+ * The runtime gives a page root without a start `data-start="0"` once the page has been styled,
+ * and a stylesheet that matches clips under a timed element then restyles every element. Serving
+ * the default lets the first style pass include it. Only a root the runtime is certain to pick is
+ * written: the first composition outside templates, with no explicit root, mount or template.
+ */
+function rootStartEdit(
+  document: DefaultTreeAdapterTypes.Document,
+): PreviewEdit | null {
+  let root: DefaultTreeAdapterTypes.Element | undefined;
+  let mounted = false;
+  let explicit = false;
+  const ids = new Set<string>();
+  const visit = (
+    nodes: DefaultTreeAdapterTypes.ChildNode[],
+    inMount: boolean,
+    inTemplate: boolean,
+  ) => {
+    for (const node of nodes) {
+      if (!("tagName" in node)) continue;
+      const attrs = new Map(node.attrs.map(({ name, value }) => [name, value]));
+      const id = attrs.get("id");
+      if (id !== undefined) ids.add(id);
+      explicit ||= attrs.has("data-root");
+      if (!root && !inTemplate && attrs.has("data-composition-id")) {
+        root = node;
+        mounted = inMount;
+      }
+      const mount =
+        inMount ||
+        attrs.has("data-composition-src") ||
+        attrs.has("data-composition-file") ||
+        attrs.has("data-hf-inner-root");
+      visit(node.childNodes, mount, inTemplate);
+      if ("content" in node) visit(node.content.childNodes, mount, true);
+    }
+  };
+  visit(document.childNodes, false, false);
+  const tag = root?.sourceCodeLocation?.startTag;
+  if (!root || !tag || mounted || explicit || root.tagName === "template")
+    return null;
+  const attrs = new Map(root.attrs.map(({ name, value }) => [name, value]));
+  const id =
+    attrs.get("data-hf-original-composition-id") ??
+    attrs.get("data-composition-id");
+  if (
+    attrs.has("data-start") ||
+    attrs.has("data-composition-src") ||
+    attrs.has("data-composition-file") ||
+    ids.has(`${id}-template`)
+  )
+    return null;
+  const at = tag.startOffset + root.tagName.length + 1;
+  return { at, end: at, text: ' data-start="0"' };
+}
+
 /** A scene file a page's runtime fetches: the page's media and timing treatment, but no bridge. */
 export function previewScene(html: string) {
   const { edits } = servedMarkupEdits(
@@ -6222,10 +6278,13 @@ export function previewDocument(
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
   const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
-  // All normalization edits are in the body or attributes after the head's opening tag.
-  const insertion = location?.startTag ? offset : normalized.length;
+  const rootStart = rootStartEdit(document);
   return {
-    html: normalized.slice(0, insertion) + bridge + normalized.slice(insertion),
+    html: applyPreviewEdits(html, [
+      { at: offset, end: offset, text: bridge },
+      ...(rootStart ? [rootStart] : []),
+      ...edits,
+    ]),
     timing,
     sceneParts: served?.sceneParts ?? new Map<string, string>(),
     pictures,

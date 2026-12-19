@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { parse } from "parse5";
+import { parseHTML } from "linkedom";
+import { findPageCompositionRoot } from "@hyperframes/parsers/sub-composition-validity";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { parseComposition } from "../src/server/timeline/composition";
@@ -35,6 +37,26 @@ test("a scene file the runtime fetches keeps the page's media treatment without 
   expect(scene).toContain(`data-start="${101 / 30}"`);
   expect(scene).not.toContain("<script");
   expect(scene).not.toContain("data-hf-cutroom-clip-id");
+});
+
+test("a page root without a start is served the runtime's default only when the runtime is sure to pick it", () => {
+  const served = (body: string) =>
+    parseHTML(
+      withPreviewBridge(`<html><head></head><body>${body}</body></html>`),
+    ).document as unknown as Document;
+  const page = served(
+    `<main data-composition-id="main" data-duration="4"><div data-start="1" data-duration="2">Words</div></main>`,
+  );
+  expect(findPageCompositionRoot(page)?.getAttribute("data-start")).toBe("0");
+  expect(page.querySelectorAll('[data-start="0"]')).toHaveLength(1);
+  for (const body of [
+    `<main data-composition-id="main" data-start="2" data-duration="4"></main>`,
+    `<div data-composition-id="intro" data-duration="1"></div><main data-composition-id="main" data-root="true" data-duration="4"></main>`,
+    `<div data-composition-id="intro" data-composition-src="intro.html"></div><main data-composition-id="main" data-duration="4"></main>`,
+    `<div data-composition-id="intro"></div><template id="intro-template"><div data-composition-id="intro" data-duration="1"></div></template><main data-composition-id="main" data-duration="4"></main>`,
+    `<div data-hf-inner-root><main data-composition-id="main" data-duration="4"></main></div>`,
+  ])
+    expect(served(body).querySelector('[data-start="0"]')).toBeNull();
 });
 
 test("served split boundaries use exact frames, keeping source offsets and authored fractional timing", () => {
