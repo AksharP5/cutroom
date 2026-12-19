@@ -4,7 +4,11 @@ import {
   CommandSchema,
   emptyTimelineSettings,
 } from "../src/shared/timeline/schema";
-import type { CommandInput, Timeline } from "../src/shared/timeline/schema";
+import type {
+  Clip,
+  CommandInput,
+  Timeline,
+} from "../src/shared/timeline/schema";
 import {
   parseComposition,
   patchComposition,
@@ -952,4 +956,83 @@ test("a crop edited in source on one shot survives switching another shot, and c
     { type: "setScene", from: 0, to: 90, scene: "side" },
   ]);
   expect(cam(reset.timeline).crop).toEqual(preset);
+});
+
+test("only a crop edited in source survives another edit; other placement written outside the scene is placed again", () => {
+  const base = setup();
+  const settings = settingsOf(base.timeline);
+  const read = (html: string, from = settings) =>
+    parseComposition(html, from, { mediaLengths }).timeline;
+  const other: CommandInput = { type: "setClip", clipId: "voice", volume: 0.5 };
+  const placement = ({ enabled, x, y, scaleX, scaleY, crop }: Clip) => ({
+    enabled,
+    x,
+    y,
+    scaleX,
+    scaleY,
+    crop,
+  });
+  const placedAs = (edited: Timeline, commands: CommandInput[]) =>
+    placement(cam(run(edited, commands)));
+
+  const withoutScreen = read(
+    base.html.replace(/<video id="scr"[^>]*><\/video>\n?/, ""),
+  );
+  expect(cam(withoutScreen).x).toBe(640);
+  expect(placedAs(withoutScreen, [other])).toEqual(
+    placedAs(withoutScreen, [
+      { type: "setScene", from: 0, to: 180, scene: "side" },
+    ]),
+  );
+
+  const head = { x: 0.05, y: 0.05, width: 0.2, height: 0.3 };
+  const newHead = read(base.html, {
+    ...settings,
+    sources: {
+      ...settings.sources,
+      "camera.mp4": { ...settings.sources!["camera.mp4"]!, head },
+    },
+  });
+  expect(placedAs(newHead, [other])).toEqual(
+    placedAs(base.timeline, [{ type: "setSource", src: "camera.mp4", head }]),
+  );
+
+  const hidden = {
+    ...base.timeline,
+    clips: base.timeline.clips.map((c) =>
+      c.id === "cam" ? { ...c, enabled: false } : c,
+    ),
+  };
+  expect(placedAs(hidden, [other])).toEqual(placement(cam(base.timeline)));
+
+  const onCamera = run(base.timeline, [
+    { type: "setScene", from: 0, to: 180, scene: "camera" },
+  ]);
+  const shown = {
+    ...onCamera,
+    clips: onCamera.clips.map((c) =>
+      c.id === "scr" ? { ...c, enabled: true } : c,
+    ),
+  };
+  expect(run(shown, [other]).clips.find((c) => c.id === "scr")!.enabled).toBe(
+    false,
+  );
+});
+
+test("a camera left with another layout's crop after its screen is deleted in source fills the frame on the next edit", () => {
+  const base = setup();
+  const head = { x: 0.6, y: 0.2, width: 0.3, height: 0.5 };
+  const half = save(base.html, base.timeline, [
+    { type: "setSource", src: "camera.mp4", head },
+    { type: "setScene", from: 0, to: 180, scene: "half" },
+  ]);
+  expect(cam(half.timeline)).toMatchObject({ x: null, scaleX: null });
+  expect(cam(half.timeline).crop).not.toBeNull();
+  const alone = parseComposition(
+    half.html.replace(/<video id="scr"[^>]*><\/video>\n?/, ""),
+    settingsOf(half.timeline),
+    { mediaLengths },
+  ).timeline;
+  const after = run(alone, [{ type: "setClip", clipId: "voice", volume: 0.5 }]);
+  expect(cam(after)).toMatchObject({ x: null, scaleX: null, crop: null });
 });

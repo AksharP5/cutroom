@@ -594,8 +594,8 @@ function samePlacement(clip: Placement, placed: Placement): boolean {
  * Writes every scene's fields into its clips. A piece without an overlapping linked angle
  * shows the angle it has, full frame. A source's stored size wins over `sizes`, measured by the
  * caller; clips whose size is unknown either way are left as they are. Given the timeline `before`
- * an edit, a clip the edit left untouched keeps its fields while its scene would place it as it
- * did before, so a placement changed in source survives edits to other clips.
+ * an edit, a shown clip the edit left untouched keeps a crop edited in source while the rest of
+ * its placement matches its scene and the scene would place it as it did before.
  */
 export function placeScenes(
   timeline: Timeline,
@@ -701,8 +701,23 @@ export function placeScenes(
       placements.set(cacheKey, placed);
     }
     if (!only && samePlacement(clip, placed)) continue;
-    const earlier = !only && placedBefore(clip, sceneOf);
-    if (earlier && samePlacement(earlier, placed)) continue;
+    // A crop edited in source stays on a clip this edit left alone while the rest of its placement
+    // still matches its scene, unless the crop is the picture another layout gives this angle.
+    const earlier =
+      !only &&
+      samePlacement({ ...clip, crop: placed.crop }, placed) &&
+      placedBefore(clip, sceneOf);
+    if (
+      earlier &&
+      samePlacement(earlier, placed) &&
+      !SCENES.some((other) =>
+        samePlacement(
+          clip,
+          scenePlacement(other, role, source.head ?? DEFAULT_HEAD, size, frame),
+        ),
+      )
+    )
+      continue;
     replace(i, {
       ...scalar,
       ...placed,
