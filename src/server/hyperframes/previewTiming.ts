@@ -1031,41 +1031,40 @@ export async function captionStyleUpdate(
  */
 export async function previewDependencies(dir: string, composition: string) {
   /** One line per file, so a document's structure can leave out the files its scenes are. */
-  const fingerprints: string[] = [];
-  const visit = async (relative: string) => {
+  const visit = async (relative: string): Promise<string[]> => {
     const entries = await readdir(join(dir, relative), { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (unfingerprinted(entry.name)) continue;
-      const path = relative ? `${relative}/${entry.name}` : entry.name;
-      // An atomic write's temp sibling is renamed over its file mid-scan; the file itself is hashed.
-      if (
-        path === composition ||
-        path === "cutroom.json" ||
-        isAtomicTempPath(entry.name)
-      )
-        continue;
-      if (entry.isDirectory()) {
-        await visit(path);
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      const file = Bun.file(join(dir, path));
-      const info = await file.stat();
-      fingerprints.push(
-        fingerprint(
-          path,
-          `${info.size}\0`,
-          /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
-            info.size <= 2_000_000
-            ? await readFile(join(dir, path))
-            : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
-        ),
-      );
-    }
+    const found = await Promise.all(
+      entries.map(async (entry): Promise<string[]> => {
+        if (unfingerprinted(entry.name)) return [];
+        const path = relative ? `${relative}/${entry.name}` : entry.name;
+        // An atomic write's temp sibling is renamed over its file mid-scan; the file itself is hashed.
+        if (
+          path === composition ||
+          path === "cutroom.json" ||
+          isAtomicTempPath(entry.name)
+        )
+          return [];
+        if (entry.isDirectory()) return visit(path);
+        if (!entry.isFile()) return [];
+        const file = Bun.file(join(dir, path));
+        const info = await file.stat();
+        return [
+          fingerprint(
+            path,
+            `${info.size}\0`,
+            /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
+              info.size <= 2_000_000
+              ? await readFile(join(dir, path))
+              : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+          ),
+        ];
+      }),
+    );
+    return found.flat();
   };
   try {
-    await visit("");
+    const fingerprints = await visit("");
     // These hidden manifests affect compiled animation and are not ordinary app state.
     for (const path of STUDIO_SIGNATURE_MANIFEST_PATHS) {
       const info = await lstat(join(dir, path)).catch((error: unknown) => {

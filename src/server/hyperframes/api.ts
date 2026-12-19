@@ -134,7 +134,7 @@ import {
   updatePreviewSourceTiming,
 } from "./previewTiming";
 import type { SourceTimingRead } from "./previewTiming";
-import { captionDataUpdate } from "./captionScenes";
+import { captionDataUpdate, prepareCaptionHosts } from "./captionScenes";
 import type { PreviewTiming, TrackGainPreview } from "../../shared/preview";
 import {
   livePictureTable,
@@ -347,7 +347,10 @@ export function createHyperframesApi(
     if (sourceTimings.size > 8)
       sourceTimings.delete(sourceTimings.keys().next().value!);
     // After the response, off the path of the first live edit.
-    setTimeout(() => prepareLivePictures(timing.served));
+    setTimeout(() => {
+      prepareLivePictures(timing.served);
+      prepareCaptionHosts(timing);
+    });
   };
   // Keep the compiler's decision outside authored HTML. The upstream cache's write
   // hook supplies the final, stable response bytes, including all augmentations.
@@ -1955,8 +1958,23 @@ export function createHyperframesApi(
       mixStampBefore === prior.mixStamp
     ) {
       const unchanged = dependenciesBefore === prior.dependencies;
-      const authored =
-        !unchanged && sourceBefore.version === prior.version
+      const sameSource = sourceBefore.version === prior.version;
+      const captionData = () =>
+        captionDataUpdate(
+          project,
+          sourceBefore.content,
+          prior,
+          dependenciesBefore,
+        );
+      // A Script edit rewrites the page and its generated captions. Their scene is rebuilt rather
+      // than compiled, and the page's timing is read from the rebuilt page, so it is not read
+      // first. A style update never applies alongside: each accounts for the one changed file.
+      const rewritten =
+        !unchanged && !sameSource ? await captionData() : undefined;
+      // The approved read came from these exact bytes.
+      const authored = rewritten
+        ? null
+        : sameSource
           ? prior.authored
           : previewSourceTiming(
               sourceBefore.content,
@@ -1985,16 +2003,11 @@ export function createHyperframesApi(
               shownScenes,
             )
           : undefined;
-      // A Script edit rewrites generated captions: their scene is rebuilt rather than compiled.
       const captions =
-        !unchanged && !caption
-          ? await captionDataUpdate(
-              project,
-              sourceBefore.content,
-              prior,
-              dependenciesBefore,
-            )
-          : undefined;
+        rewritten ??
+        (!unchanged && sameSource && !caption
+          ? await captionData()
+          : undefined);
       const retimed =
         captions &&
         previewSourceTiming(captions.page, prior.ids, prior.authored.shapes);
