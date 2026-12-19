@@ -286,7 +286,22 @@ test("Ctrl+T, Alt+T and Shift+T pick the nearest cut and shorten to fit with a r
       ...at(0),
       transition: "b",
     }),
-  ).toEqual([{ type: "setTransition", from: "a", to: "b", transition: null }]);
+  ).toEqual([
+    {
+      type: "setTransition",
+      from: "a",
+      to: "b",
+      transition: null,
+      linked: false,
+    },
+    {
+      type: "setTransition",
+      from: "sa",
+      to: "sb",
+      transition: null,
+      linked: false,
+    },
+  ]);
 });
 
 test("a sound transition ignores a hard picture cut, including its lack of handles", () => {
@@ -321,13 +336,32 @@ test("changing picture alone preserves manual fades on linked sound", () => {
   for (const id of ["sa", "sb"]) expect(tag(changed, id)).toBe(tag(html, id));
 });
 
-test("resize and Delete follow matching linked transitions but leave a different one alone", () => {
-  const original = shots.replace(
-    "</main>",
-    `<audio id="x" src="talk.mp4" data-start="0" data-duration="3" data-media-start="1" data-track-index="2" data-link="la"></audio>
+const twoSounds = shots.replace(
+  "</main>",
+  `<audio id="x" src="talk.mp4" data-start="0" data-duration="3" data-media-start="1" data-track-index="2" data-link="la"></audio>
 <audio id="y" src="talk.mp4" data-start="3" data-duration="3" data-media-start="4" data-track-index="2" data-link="lb"></audio></main>`,
-  );
-  const html = edit(original, [
+);
+
+test("retrying a paired sound edit does not pick up a picture cut rolled into place", () => {
+  const roll = { type: "roll", from: "a", to: "b", linked: false } as const;
+  const before = edit(twoSounds, [
+    { ...roll, by: 30 },
+    { ...dissolve(2), from: "sa", to: "sb" },
+  ]);
+  const sound = transitionEdit(parse(before).timeline, clips(before).sb!)!;
+  const resize = sound.commands({ duration: 4 });
+  const remove = sound.commands(null);
+  const rolled = edit(before, [{ ...roll, by: -30 }]);
+  const resized = clips(edit(rolled, resize));
+  expect(resized.b!.transitionIn).toBeNull();
+  expect(resized.sb!.transitionIn?.duration).toBe(4);
+  expect(resized.y!.transitionIn?.duration).toBe(4);
+  const manual = edit(rolled, [{ ...dissolve(30), linked: false }]);
+  expect(clips(edit(manual, remove)).b!.transitionIn).toEqual(second);
+});
+
+test("resize and Delete follow matching linked transitions but leave a different one alone", () => {
+  const html = edit(twoSounds, [
     dissolve(2),
     { ...dissolve(30), linked: false },
   ]);

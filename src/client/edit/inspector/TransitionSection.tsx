@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import {
   TRANSITION_ALIGNMENTS,
   TRANSITION_KINDS,
@@ -30,6 +31,7 @@ export function TransitionSection({
   incoming: string;
 }) {
   const linked = useTimeline((state) => state.linkedSelection);
+  const lengthEdit = useRef<(change: Partial<Transition>) => void>(null);
   const to = timeline.clips.find((clip) => clip.id === incoming);
   const selected = to && transitionEdit(timeline, to, linked);
   if (!to || !selected)
@@ -82,8 +84,15 @@ export function TransitionSection({
           min={1}
           max={selected.maxDuration}
           fps={timeline.fps}
+          onStart={() => {
+            lengthEdit.current = edit;
+          }}
           onCommit={(duration) => {
-            if (duration !== null) edit({ duration });
+            if (duration !== null) lengthEdit.current?.({ duration });
+            lengthEdit.current = null;
+          }}
+          onCancel={() => {
+            lengthEdit.current = null;
           }}
         />
         <div className="inspector-field">

@@ -21,12 +21,11 @@ export function transitionEdit(timeline: Timeline, to: Clip, linked = true) {
       sameTransition(clip.transitionOut, transition),
   );
   if (!from) return;
-  const cuts = linked
-    ? linkedCuts(timeline.clips, from, to)
+  const matches = linked
+    ? linkedCuts(timeline.clips, from, to).filter(([, incoming]) =>
+        sameTransition(transition, incoming.transitionIn),
+      )
     : [[from, to] as const];
-  const matches = cuts.filter(([, incoming]) =>
-    sameTransition(transition, incoming.transitionIn),
-  );
   return {
     transition,
     maxDuration: Math.min(
@@ -38,10 +37,6 @@ export function transitionEdit(timeline: Timeline, to: Clip, linked = true) {
     ),
     commands(change: Partial<Transition> | null): CommandInput[] {
       const next = change && { ...transition, ...change };
-      if (matches.length > 1 && matches.length === cuts.length)
-        return [
-          { type: "setTransition", from: from.id, to: to.id, transition: next },
-        ];
       return matches.map(([left, right]) => ({
         type: "setTransition",
         from: left.id,
