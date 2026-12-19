@@ -998,10 +998,11 @@
   margin-right: auto;
 }
 
-/* Colour: a slider before each basic value, as in Lumetri, on the field's own scale. */
+/* Colour: a slider before each basic value, on the field's own scale.
+   The value holds a signed four-decimal number such as -1.1234 at full size. */
 .inspector-color .inspector-value {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--size-inspector-value);
+  grid-template-columns: minmax(0, 1fr) 76px;
 }
 .inspector-slider {
   width: 100%;
@@ -1188,14 +1189,23 @@
   border: var(--stroke-hair) solid var(--text-primary);
   box-shadow: 0 0 0 var(--stroke-hair) var(--surface-panel);
 }
+/* Labels share the width of the longest, and values take the rest out to the panel's edge with
+   short insets, so a hue such as 359.9999° or a level such as -12.34% shows whole beside the wheel. */
+.inspector-wheel-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin-right: calc(-1 * var(--space-2));
+}
 .inspector-wheel-fields .inspector-field {
-  grid-template-columns: minmax(0, 1fr) var(--size-inspector-value);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
 }
 .inspector-color .inspector-wheel-fields .inspector-value {
   display: block;
 }
-.inspector-wheel-fields input {
+.inspector-wheel-fields .inspector-field input {
   width: 100%;
+  padding-inline: var(--space-1);
 }
 
 .inspector-hue-spectrum {

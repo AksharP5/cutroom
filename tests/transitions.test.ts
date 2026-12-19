@@ -356,6 +356,38 @@ test("batch fades give an open end only the frames its crossfade leaves, so the 
   });
 });
 
+test("batch fades keep a fade already on either side of a cut instead of crossfading over it", () => {
+  const original = page(
+    [
+      `<audio id="w" src="talk.mp4" data-start="0" data-duration="2" data-media-start="1" data-track-index="0" data-fade-out="0.2"></audio>`,
+      `<audio id="x" src="talk.mp4" data-start="2" data-duration="2" data-media-start="5" data-track-index="0"></audio>`,
+      `<audio id="y" src="talk.mp4" data-start="4" data-duration="2" data-media-start="9" data-track-index="0" data-fade-in="0.1"></audio>`,
+      `<audio id="z" src="talk.mp4" data-start="6" data-duration="2" data-media-start="13" data-track-index="0"></audio>`,
+    ].join("\n"),
+  );
+  const result = addTransition(
+    parse(original).timeline,
+    { frame: 0, selection: new Set(["w", "x", "y", "z"]) },
+    "audio",
+  );
+  expect(result.note).toBe("Kept 2 existing transitions or fades.");
+  const cross: Transition = { ...second, duration: 2 };
+  expect(result.commands).toEqual([
+    {
+      type: "setTransitions",
+      cuts: [{ from: "y", to: "z", transition: cross }],
+      fades: [
+        { clipId: "w", fadeIn: 3 },
+        { clipId: "z", fadeOut: 3 },
+      ],
+    },
+  ]);
+  const changed = clips(edit(original, result.commands));
+  expect(changed.w).toMatchObject({ fadeOut: 6, transitionOut: null });
+  expect(changed.x).toMatchObject({ transitionIn: null, transitionOut: null });
+  expect(changed.y).toMatchObject({ fadeIn: 3, transitionOut: cross });
+});
+
 test("batch fades on more sound clips than one edit's command limit land as one edit", () => {
   const count = MAX_BATCH_COMMANDS + 1;
   const original = page(

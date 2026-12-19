@@ -572,7 +572,7 @@ test("each strip reads its highest peak since play under its meter, keeps it thr
   const gaps = await mixer.evaluate((el) =>
     [...el.querySelectorAll(".mixer-strip")].flatMap((strip) => {
       const name = strip.querySelector(".mixer-name")!.getBoundingClientRect();
-      const mute = strip.querySelector(".mixer-switches button");
+      const mute = strip.querySelector(".mixer-switches .tl-track-button");
       return mute
         ? [Math.round(mute.getBoundingClientRect().top - name.bottom)]
         : [];
@@ -892,4 +892,71 @@ test("faders tell assistive tech a finite range, the level in dB, and Silent at 
     "aria-valuenow": "-60",
     "aria-valuetext": "Silent",
   });
+});
+
+test("on a laptop screen the fader scale stays legible, Main reads its loudness under its name, and pressing a cap shows no focus ring", async ({
+  page,
+  request,
+}) => {
+  const { project } = await bench(request, "Mixer laptop");
+  const { revision } = TimelineViewSchema.parse(
+    await (
+      await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+    ).json(),
+  );
+  // Three effects and a routed track: the FX and members bands at their tallest.
+  const response = await request.post(
+    `/api/cutroom/projects/${project.id}/commands`,
+    {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "setTrack",
+            index: 1,
+            kind: "audio",
+            fx: [
+              { type: "highpass" },
+              { type: "compressor" },
+              { type: "limiter" },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  expect(response.ok(), await response.text()).toBe(true);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const mixer = await openMixer(page, project.id);
+
+  const layout = await mixer.evaluate((el) => {
+    const strip = el.querySelector('[data-strip="track:1"]')!;
+    const labels = [...strip.querySelectorAll(".mixer-scale span")].map(
+      (label) => label.getBoundingClientRect(),
+    );
+    const main = el.querySelector('[data-strip="main"]')!;
+    const rect = (selector: string, within: Element) =>
+      within.querySelector(selector)!.getBoundingClientRect();
+    return {
+      gaps: labels
+        .slice(1)
+        .map((label, index) => label.top - labels[index]!.bottom),
+      loudnessTop: Math.round(rect(".mixer-loudness", main).top),
+      switchesTop: Math.round(rect(".mixer-switches", strip).top),
+      valueBottom: Math.round(rect(".mixer-value", main).bottom),
+      mainBottom: Math.round(main.getBoundingClientRect().bottom),
+    };
+  });
+  for (const gap of layout.gaps) expect(gap).toBeGreaterThanOrEqual(1);
+  expect(layout.loudnessTop).toBe(layout.switchesTop);
+  expect(layout.valueBottom).toBe(layout.mainBottom);
+
+  const cap = mixer.getByRole("slider", { name: "A1 gain" });
+  await cap.click();
+  await expect(cap).toBeFocused();
+  expect(await cap.evaluate((el) => el.matches(":focus-visible"))).toBe(false);
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(cap).toBeFocused();
+  expect(await cap.evaluate((el) => el.matches(":focus-visible"))).toBe(true);
 });

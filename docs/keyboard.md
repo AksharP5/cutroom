@@ -237,7 +237,7 @@ Alt+V pastes the copied clip's transform, keyframes, grade, region, gain, audio 
 
 Ctrl+T adds a one-second cross dissolve centred on the cut nearest the playhead, between two clips on unlocked auto-select tracks, preferring picture, and the linked sound crossfades with it. With one clip selected it takes the nearest cut touching it. Alt+T works on picture alone, and Shift+T on sound alone with a 2-frame crossfade. Where the media runs short, the transition is shortened to fit and a notice says so. On a cut that already has a transition, it keeps its kind and gets the default length again.
 
-With two or more clips selected, these keys add a transition at every cut between selected clips on the same unlocked track, in one undo step, and keep transitions already there. Ctrl+T and Shift+T also fade each selected sound clip in or out over 3 frames where its start or end touches nothing. Sound gets no crossfade where a clip runs straight on into more of the same file. The notice counts kept, shortened and skipped cuts.
+With two or more clips selected, these keys add a transition at every cut between selected clips on the same unlocked track, in one undo step. A cut that already has a transition, or a fade on either clip's edge there, keeps it and gets no new transition on that track, including a video with its own fade. A separate linked picture track can still get its dissolve. Ctrl+T and Shift+T also fade each selected sound clip in or out over 3 frames where its start or end touches nothing. Sound gets no crossfade where a clip runs straight on into more of the same file. The notice counts kept, shortened and skipped cuts.
 
 ## View and review
 
