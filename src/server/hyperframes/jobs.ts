@@ -978,6 +978,7 @@ export function createRenderWorkers(configuration: {
               ),
           );
         await startup;
+        const nvencWorks = (await nvenc) ?? false;
         if (isCancelling()) return;
         // The worker's temporary files stay outside the project, which the producer copies.
         scratch = await createOwnedDirectory(
@@ -1014,7 +1015,48 @@ export function createRenderWorkers(configuration: {
               fileURLToPath(new URL("./renderWorker.ts", import.meta.url)),
           ],
           {
-            stdin: "pipe",
+            // Bun owns a Blob's write, so a worker stopped before reading it cannot fail the server.
+            stdin: new Blob([
+              JSON.stringify({
+                projectDir: options.project.dir,
+                outputPath: rendered,
+                options: config,
+                sources,
+                holds,
+                rampRuns: rampRuns?.runs,
+                range: output?.range,
+                loudness: output?.loudness,
+                scopedMedia: workload?.timedMedia !== undefined,
+                scratchDir: scratch,
+                frameCacheDir: configuration.frameCache?.maxBytes
+                  ? configuration.frameCache.dir
+                  : undefined,
+                freeBytes: configuration.freeBytes,
+                gpu: nvencWorks,
+                direct: direct && {
+                  plan: direct.plan,
+                  html: direct.html,
+                  layers: layers &&
+                    layerPlan && {
+                      documents: layers,
+                      holds: holdLayers,
+                      browsers: layerPlan.browsers,
+                      overlap,
+                    },
+                  captureSource: runs.length ? captureSource : undefined,
+                  ...(runs.length > 0 &&
+                    plan &&
+                    "browsers" in plan && {
+                      captureBrowsers: plan.browsers,
+                      captureEncoders: plan.encoders,
+                    }),
+                  captureRefusal:
+                    fallback && "refusal" in fallback
+                      ? fallback.refusal
+                      : undefined,
+                },
+              }),
+            ]),
             stdout: "pipe",
             stderr: "pipe",
             detached: process.platform !== "win32",
@@ -1043,48 +1085,6 @@ export function createRenderWorkers(configuration: {
           },
         );
         worker = child;
-        child.stdin.write(
-          JSON.stringify({
-            projectDir: options.project.dir,
-            outputPath: rendered,
-            options: config,
-            sources,
-            holds,
-            rampRuns: rampRuns?.runs,
-            range: output?.range,
-            loudness: output?.loudness,
-            scopedMedia: workload?.timedMedia !== undefined,
-            scratchDir: scratch,
-            frameCacheDir: configuration.frameCache?.maxBytes
-              ? configuration.frameCache.dir
-              : undefined,
-            freeBytes: configuration.freeBytes,
-            gpu: (await nvenc) ?? false,
-            direct: direct && {
-              plan: direct.plan,
-              html: direct.html,
-              layers: layers &&
-                layerPlan && {
-                  documents: layers,
-                  holds: holdLayers,
-                  browsers: layerPlan.browsers,
-                  overlap,
-                },
-              captureSource: runs.length ? captureSource : undefined,
-              ...(runs.length > 0 &&
-                plan &&
-                "browsers" in plan && {
-                  captureBrowsers: plan.browsers,
-                  captureEncoders: plan.encoders,
-                }),
-              captureRefusal:
-                fallback && "refusal" in fallback
-                  ? fallback.refusal
-                  : undefined,
-            },
-          }),
-        );
-        child.stdin.end();
         errors = diagnostics(child.stderr);
         const reader = child.stdout.getReader();
         const decoder = new TextDecoder();
