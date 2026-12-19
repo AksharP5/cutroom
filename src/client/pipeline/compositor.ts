@@ -111,6 +111,82 @@ function placement(layer: Geometry, viewWidth: number, height: number) {
   };
 }
 
+type Range = [from: number, to: number];
+
+/**
+ * For each layer, the stretch of each edge (left, top, right, bottom) that meets the facing edge
+ * of another upright layer, in the layer's own coordinates. Edges meet when the two pictures touch
+ * or overlap by less than a screen pixel (`pixelX` by `pixelY` composition pixels): partial
+ * coverage on both sides would then let what lies beneath show through the join.
+ */
+function meetingEdges(
+  layers: readonly Layer[],
+  width: number,
+  height: number,
+  pixelX: number,
+  pixelY: number,
+) {
+  const edges = layers.flatMap((layer, index) => {
+    if (layer.rotation !== 0 || layer.opacity <= 0) return [];
+    const { fit, inset, matrix } = placement(layer, width, height);
+    const low = [Math.max(inset[0], fit[0]), Math.max(inset[1], fit[1])];
+    const high = [
+      Math.min(inset[2], fit[0] + fit[2]),
+      Math.min(inset[3], fit[1] + fit[3]),
+    ];
+    if (high[0]! <= low[0]! || high[1]! <= low[1]!) return [];
+    const scale = [matrix[0], matrix[4]];
+    const move = [matrix[6], matrix[7]];
+    return [0, 1].flatMap((axis) =>
+      [0, 1].map((end) => {
+        const along = 1 - axis;
+        const [from, to] = [low[along]!, high[along]!].map(
+          (value) => value * scale[along]! + move[along]!,
+        ) as Range;
+        return {
+          index,
+          axis,
+          // Left, top, right, bottom.
+          slot: end * 2 + axis,
+          at: (end ? high : low)[axis]! * scale[axis]! + move[axis]!,
+          outward: (end ? 1 : -1) * Math.sign(scale[axis]!),
+          from: Math.min(from, to),
+          to: Math.max(from, to),
+          scale: scale[along]!,
+          move: move[along]!,
+        };
+      }),
+    );
+  });
+  const meets = layers.map(() =>
+    Array.from({ length: 4 }, (): Range => [1, 0]),
+  );
+  for (const edge of edges)
+    for (const other of edges) {
+      if (
+        other.index <= edge.index ||
+        other.axis !== edge.axis ||
+        other.outward !== -edge.outward
+      )
+        continue;
+      const overlap = (edge.at - other.at) * edge.outward;
+      if (overlap < 0 || overlap >= (edge.axis ? pixelY : pixelX)) continue;
+      const from = Math.max(edge.from, other.from);
+      const to = Math.min(edge.to, other.to);
+      if (to <= from) continue;
+      for (const side of [edge, other]) {
+        const ends = [from, to].map(
+          (value) => (value - side.move) / side.scale,
+        );
+        const range = meets[side.index]![side.slot]!;
+        const empty = range[0] > range[1];
+        range[0] = Math.min(empty ? Infinity : range[0], ...ends);
+        range[1] = Math.max(empty ? -Infinity : range[1], ...ends);
+      }
+    }
+  return meets;
+}
+
 /** The linked layer has no rotation or effects. Its handles surround the box, not its inset. */
 export function pictureLayer(
   clipId: string,
@@ -168,6 +244,8 @@ uniform vec4 content;
 uniform mat3 orient;
 uniform vec4 shown;
 uniform vec2 pixel;
+uniform vec4 meetsX;
+uniform vec4 meetsY;
 uniform float opacity;
 uniform float brightness;
 uniform highp sampler3D grade;
@@ -191,13 +269,40 @@ float boxCoverage(vec2 lo, vec2 hi) {
   vec2 weight = clamp(overlap / pixel, 0.0, 1.0);
   return weight.x * weight.y;
 }
+bool within(float value, vec2 range) {
+  return value >= range.x && value <= range.y;
+}
 void main() {
   vec2 uv = (at - content.xy) / content.zw;
   float coverage = 1.0;
   if (pixel.x > 0.0) {
-    coverage = boxCoverage(shown.xy, shown.zw) * boxCoverage(content.xy, content.xy + content.zw);
+    vec2 low = max(shown.xy, content.xy);
+    vec2 high = min(shown.zw, content.xy + content.zw);
+    // Where another picture's edge meets this one, each pixel goes whole to the picture holding
+    // its centre, as two hard-cut pictures share it, so nothing beneath shows through the join.
+    bvec4 meets = bvec4(
+      within(at.y, meetsX.xy),
+      within(at.x, meetsY.xy),
+      within(at.y, meetsX.zw),
+      within(at.x, meetsY.zw)
+    );
+    if ((meets.x && at.x < low.x) || (meets.y && at.y < low.y) ||
+        (meets.z && at.x > high.x) || (meets.w && at.y > high.y)) discard;
+    vec4 inside = vec4(at - pixel, at + pixel);
+    vec4 box = vec4(shown.xy, shown.zw);
+    vec4 frame = vec4(content.xy, content.xy + content.zw);
+    if (meets.x) box.x = frame.x = inside.x;
+    if (meets.y) box.y = frame.y = inside.y;
+    if (meets.z) box.z = frame.z = inside.z;
+    if (meets.w) box.w = frame.w = inside.w;
+    coverage = boxCoverage(box.xy, box.zw) * boxCoverage(frame.xy, frame.zw);
     if (coverage == 0.0) discard;
-    uv = clamp(uv, 0.0, 1.0);
+    // Filter only texels that lie at least partly inside the crop.
+    vec2 texels = vec2(textureSize(luma, 0));
+    if (orient[0][0] == 0.0) texels = texels.yx;
+    vec2 from = floor((low - content.xy) / content.zw * texels) + 0.5;
+    vec2 to = ceil((high - content.xy) / content.zw * texels) - 0.5;
+    uv = clamp(uv * texels, from, max(from, to)) / texels;
   } else if (any(lessThan(at, max(shown.xy, content.xy))) ||
              any(greaterThan(at, min(shown.zw, content.xy + content.zw)))) discard;
   // The refined matte is upright at the shown picture's size.
@@ -376,6 +481,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   const orient = uniform("orient");
   const shown = uniform("shown");
   const pixel = uniform("pixel");
+  const meetsX = uniform("meetsX");
+  const meetsY = uniform("meetsY");
   const opacity = uniform("opacity");
   const brightness = uniform("brightness");
   const planes = uniform("planes");
@@ -766,6 +873,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     height: number,
     copied: Awaited<ReturnType<typeof copy>>,
     plane: MattePlane | null,
+    meets: readonly Range[],
   ) => {
     if (layer.opacity <= 0) return;
     if (layer.matte && plane) {
@@ -792,7 +900,20 @@ export function createCompositor(canvas: HTMLCanvasElement) {
         width / (canvas.width * layer.scaleX),
         height / (canvas.height * layer.scaleY),
       );
+    // A crop through part of a pixel covers that pixel partly, as the browser draws it.
+    else if (
+      layer.rotation === 0 &&
+      !Object.values(layer.crop).every(Number.isInteger)
+    )
+      gl.uniform2f(
+        pixel,
+        width / (canvas.width * matrix[0]),
+        height / (canvas.height * matrix[4]),
+      );
     else gl.uniform2f(pixel, 0, 0);
+    const [left, top, right, bottom] = meets;
+    gl.uniform4f(meetsX, ...left!, ...right!);
+    gl.uniform4f(meetsY, ...top!, ...bottom!);
     gl.uniform1f(opacity, layer.opacity);
     gl.uniform1f(brightness, layer.brightness);
     if (copied) {
@@ -873,9 +994,23 @@ export function createCompositor(canvas: HTMLCanvasElement) {
         new Float32Array([0, 0, width, 0, 0, height, width, height]),
         gl.STREAM_DRAW,
       );
+      const meets = meetingEdges(
+        layers,
+        width,
+        height,
+        width / canvas.width,
+        height / canvas.height,
+      );
       if (!adjustments?.length) {
         for (const [index, layer] of layers.entries())
-          drawPicture(layer, width, height, copies[index], planes[index]!);
+          drawPicture(
+            layer,
+            width,
+            height,
+            copies[index],
+            planes[index]!,
+            meets[index]!,
+          );
         onScreen = picture;
         return;
       }
@@ -884,7 +1019,14 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       for (const [index, layer] of layers.entries()) {
         while (adjustments[adjustment]?.after === index)
           stage.grade(adjustments[adjustment++]!.grade);
-        drawPicture(layer, width, height, copies[index], planes[index]!);
+        drawPicture(
+          layer,
+          width,
+          height,
+          copies[index],
+          planes[index]!,
+          meets[index]!,
+        );
       }
       while (adjustment < adjustments.length)
         stage.grade(adjustments[adjustment++]!.grade);

@@ -329,7 +329,13 @@ export function planPreviewPipeline(
           ),
         },
         // The pipeline draws whatever lies beneath, so coverage never matters here.
-        { width, height, beneath: "#000000", previewBox: boxes?.[id] },
+        {
+          width,
+          height,
+          beneath: "#000000",
+          previewBox: boxes?.[id],
+          coverage: true,
+        },
         colorGroups,
       );
     // A held layout is drawable when every interval's placement is, as the export draws it.

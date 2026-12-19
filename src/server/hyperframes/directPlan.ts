@@ -1854,6 +1854,8 @@ export function placedClip(
     height: number;
     beneath: string | null;
     previewBox?: number;
+    /** The preview canvas weighs each pixel by how much of it a crop covers. */
+    coverage?: boolean;
   },
   /** The grade of each `<hf-color-group>` in the composition, by id. */
   colorGroups: ReadonlyMap<string, string | undefined>,
@@ -1941,6 +1943,7 @@ export function placedClip(
   });
   if (
     !frame.previewBox &&
+    !(frame.coverage && !image && placement.rotation === 0) &&
     !Object.values(crop).every(Number.isInteger) &&
     (image ||
       attrs[SCENE_ATTRIBUTE] !== "inset" ||
