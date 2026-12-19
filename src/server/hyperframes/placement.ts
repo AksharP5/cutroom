@@ -16,11 +16,15 @@ import {
 } from "../../shared/preview";
 import type { TimelineSettings } from "../../shared/timeline/schema";
 import { sceneRuns } from "../../shared/timeline/scene";
+import type { Placement } from "../../shared/timeline/scene";
+import { transformStyle } from "../../shared/timeline/transform";
 import { mediaFingerprint } from "../media/cacheKeys";
 import type { MediaService, OriginalSounds } from "../media/service";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { attributeMarkup } from "../timeline/composition";
+import { positionAttributes } from "../timeline/position";
+import { writeClipStyle } from "../timeline/style";
 import type { ParsedComposition } from "../timeline/composition";
 import {
   keyframeStyle,
@@ -36,6 +40,8 @@ import { isGeneratedHfId } from "./hfReferences";
 import type { SceneIdentities } from "./sceneLayouts";
 import { LAYOUT_ATTRIBUTES } from "./sceneLayouts";
 
+type Span = { key: string; startOffset: number; endOffset: number };
+
 type Input = {
   project: Project;
   parsed: ParsedComposition;
@@ -43,6 +49,42 @@ type Input = {
   boxes: Record<string, number>;
   revision: PreviewRevision;
 };
+
+/** Where a static scene writes its picture: position offsets, and `scale` and `clip-path` in the style. */
+const GEOMETRY = [
+  "style",
+  "data-x",
+  "data-y",
+  "data-hf-edit-base-x",
+  "data-hf-edit-base-y",
+] as const;
+const NEUTRAL = { x: null, y: null, scaleX: null, scaleY: null, crop: null };
+
+/** Whether the clip's geometry is exactly what its scene writes, in the form Cutroom writes it. */
+function generated(
+  attrs: Record<string, string>,
+  placed: Omit<Placement, "enabled"> | undefined,
+) {
+  if (!placed) return false;
+  const values = { ...NEUTRAL, ...placed };
+  const owned = transformStyle({ ...values, rotation: null });
+  const style = attrs.style ?? null;
+  const declarations = (text: string | null) =>
+    (text ?? "").split("; ").toSorted().join("; ");
+  return (
+    writeClipStyle(attrs.style, {}) === style &&
+    declarations(style) ===
+      declarations(
+        writeClipStyle(attrs.style, {
+          scale: owned.scale,
+          "clip-path": owned["clip-path"],
+        }),
+      ) &&
+    positionAttributes({}, values).every(
+      ([name, value]) => (attrs[name] ?? null) === value,
+    )
+  );
+}
 
 // Remove only the exact bytes written by the scene editor. Serializing the DOM
 // would also erase changes to whitespace, quoting and duplicate attributes.
@@ -78,7 +120,8 @@ function placement(
       ? html.slice(start, omit[0]) + restore + html.slice(omit[1], end)
       : html.slice(start, end);
   const fixed = [html.slice(0, sheet.start)],
-    moving = new Map<string, string>();
+    moving = new Map<string, string>(),
+    geometry = new Map<string, { markup: string; generated: boolean }>();
   let cursor = sheet.end;
   for (const node of root.nodes) {
     if (!("tagName" in node)) continue;
@@ -112,22 +155,47 @@ function placement(
       attrs["data-cutroom-scene-steps"] !== JSON.stringify(clip.sceneSteps)
     )
       return;
-    const spans = LAYOUT_ATTRIBUTES.flatMap((key) => {
-      const at = loc.attrs?.[key];
-      return at ? [{ key, ...at }] : [];
-    }).sort((a, b) => a.startOffset - b.startOffset);
+    const located = (keys: readonly string[]) =>
+      keys.flatMap((key) => {
+        const at = loc.attrs?.[key];
+        return at ? [{ key, ...at }] : [];
+      });
+    const exact = ({ key, startOffset, endOffset }: Span) =>
+      html.slice(startOffset - 1, endOffset) ===
+      attributeMarkup([[key, attrs[key]]]);
+    // A scene's geometry leaves the fixed text only when it is written exactly, so the check
+    // below can compare it whole; the rest of the style stays fixed.
+    const shape = located(GEOMETRY);
+    const cut = shape.every(exact) ? shape : [];
+    const style = cut.length
+      ? writeClipStyle(attrs.style, { scale: null, "clip-path": null })
+      : null;
+    const spans = [...located(LAYOUT_ATTRIBUTES), ...cut].sort(
+      (a, b) => a.startOffset - b.startOffset,
+    );
     let at = source.start,
       rest = "";
-    for (const { startOffset, endOffset, key } of spans) {
-      if (
-        startOffset <= at ||
-        html.slice(startOffset - 1, endOffset) !==
-          attributeMarkup([[key, attrs[key]]])
-      )
-        return;
-      rest += html.slice(at, startOffset - 1);
-      at = endOffset;
+    for (const span of spans) {
+      if (span.startOffset <= at || !exact(span)) return;
+      rest += html.slice(at, span.startOffset - 1);
+      if (span.key === "style" && style !== null)
+        rest += attributeMarkup([["style", style]]);
+      at = span.endOffset;
     }
+    const only = steps.length === 1 ? steps[0]!.placement : undefined;
+    geometry.set(id, {
+      markup: cut
+        .map(({ startOffset, endOffset }) =>
+          html.slice(startOffset - 1, endOffset),
+        )
+        .join(""),
+      generated:
+        cut === shape &&
+        generated(
+          attrs,
+          clip.sceneSteps ? NEUTRAL : only?.enabled ? only : undefined,
+        ),
+    });
     fixed.push(
       fixedText(cursor, source.start),
       rest + html.slice(at, source.openEnd),
@@ -153,7 +221,12 @@ function placement(
     moving.size !== Object.keys(boxes).length
   )
     return;
-  return { fixed: fileContentVersion(JSON.stringify(fixed)), moving, ids };
+  return {
+    fixed: fileContentVersion(JSON.stringify(fixed)),
+    moving,
+    ids,
+    geometry,
+  };
 }
 
 async function mediaState({ project, parsed, facts }: Input) {
@@ -386,6 +459,15 @@ export async function preparePlacement(
           before.ids.get(clip.id) !== clip.hf))
     )
       return false;
+    // A scene switch may rewrite a static clip's geometry only from one generated layout to another.
+    for (const [id, shape] of before.geometry) {
+      const next = after.geometry.get(id);
+      if (
+        !next ||
+        (shape.markup !== next.markup && !(shape.generated && next.generated))
+      )
+        return false;
+    }
     for (const [id, hf] of before.ids) {
       const next = after.ids.get(id);
       if (!next) return false;
