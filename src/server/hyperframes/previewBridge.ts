@@ -2234,15 +2234,19 @@ function installPreviewBridge(
         confirmedStructure !== liveStructure()
       )
         return;
+      // Saved times are microseconds and the page adds a clip's start and length in floating point,
+      // so a time names its sample when it lands within half a microsecond of it.
+      const at = (seconds: number, sample: number) =>
+        Math.abs(seconds * 48000 - sample) <= 0.024;
       for (const [i, el] of track.entries()) {
         const piece = plan.pieces[i]!;
         const clip = win.__hf?.clipWindow?.(el);
         if (
           !clip ||
           el.dataset.hfCutroomClipId !== piece.id ||
-          clip.start !== piece.start / 48000 ||
-          clip.end !== piece.end / 48000 ||
-          Number(el.dataset.mediaStart ?? 0) !== piece.from / 48000 ||
+          !at(clip.start, piece.start) ||
+          !at(clip.end, piece.end) ||
+          !at(Number(el.dataset.mediaStart ?? 0), piece.from) ||
           el.dataset.audioGroup !== group.id ||
           el.muted ||
           el.loop

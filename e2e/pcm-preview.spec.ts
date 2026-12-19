@@ -208,3 +208,32 @@ test("a late seek after preview eviction reopens the original voice at the same 
     .poll(() => second.evaluate((el: HTMLAudioElement) => el.played.length))
     .toBeGreaterThan(0);
 });
+
+test("cuts saved on a 25 or 30 fps frame grid play the WAV track as one stream", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  // At 25 fps 2.72 + 1.2 is 3.9200000000000004 in floating point; at 30 fps frames are saved to the microsecond.
+  for (const [fps, starts, lengths, from] of [
+    ["25", ["0", "2.72", "3.92"], ["2.72", "1.2", "1.08"], ["0.5", "3.4", "5"]],
+    [
+      "30",
+      ["0", "1.033333", "2.466667"],
+      ["1.033333", "1.433333", "2.533333"],
+      ["0.5", "2.333333", "4.066667"],
+    ],
+  ] as const) {
+    const project = await voiceProject(request, baseURL!, 5, 8);
+    await writeFile(
+      join(project.path, "index.html"),
+      `<!doctype html><html><head></head><body><main data-no-timeline data-composition-id="main" data-width="320" data-height="240" data-duration="5" data-fps="${fps}">
+    ${from.map((start, i) => `<audio id="voice${i}" src="take.wav" data-track-index="1" data-start="${starts[i]}" data-duration="${lengths[i]}" data-media-start="${start}"></audio>`).join("\n")}
+  </main></body></html>`,
+    );
+    await page.goto(`/#project/${project.id}`);
+    await expect(
+      page.frameLocator("iframe[data-live]").locator("audio#voice0"),
+    ).toHaveJSProperty("duration", 5);
+  }
+});
