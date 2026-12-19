@@ -102,3 +102,88 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
     await fixture.close();
   }
 });
+
+test("the preview joins cuts at whole-sample frame times and leaves partial samples to clip playback", async () => {
+  const fixture = await projectFixture();
+  const { store, review, app } = fixture;
+  const editor = createHyperframesApi(store, review);
+  app.route("/api", editor);
+  try {
+    const project = await store.create({
+      name: "Frames",
+      width: 320,
+      height: 240,
+      duration: 2,
+    });
+    const path = join(project.path, "take.wav");
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc=sin(400*t*t):d=4:s=48000",
+      path,
+    ]);
+    const source = await readFile(path);
+    const offset = source.indexOf("data") + 8;
+    const html = (fps: string, start: string, end: string, from: string) =>
+      `<!doctype html><html><head></head><body><main data-no-timeline data-composition-id="main" data-width="320" data-height="240" data-duration="2" data-fps="${fps}">
+      <audio id="left" data-track-index="2" data-start="0" data-duration="${start}" data-media-start="0.5" src="take.wav"></audio>
+      <audio id="right" data-track-index="2" data-start="${start}" data-duration="${end}" data-media-start="${from}" src="take.wav"></audio>
+    </main></body></html>`;
+    const entry = join(project.path, "index.html");
+    // Frames 31 and 29 at 30 fps as the editor saves them, the second from source frame 70.
+    await writeFile(entry, html("30", "1.033333", "0.966667", "2.333333"));
+    const redirect = await app.request(
+      `/api/projects/${project.id}/isolated-preview?document=frames`,
+    );
+    const page = redirect.headers.get("location")!;
+    await app.request(page, {
+      headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+    });
+    const asset = page.split("?")[0] + "/take.wav?document=frames";
+    const offer = async () => {
+      const response = await app.request(`${page}&cutroom-timing=1`);
+      const { timing } = z
+        .object({ timing: PreviewTimingSchema })
+        .parse(await response.json());
+      return app.request(`${asset}&cutroom-pcm-plan=${timing.revision}`);
+    };
+    const plan = z
+      .object({
+        key: z.string(),
+        pieces: z.array(
+          z.object({ start: z.number(), end: z.number(), from: z.number() }),
+        ),
+      })
+      .parse(await (await offer()).json());
+    expect(plan.pieces).toEqual([
+      expect.objectContaining({ start: 0, end: 49600, from: 24000 }),
+      expect.objectContaining({ start: 49600, end: 96000, from: 112000 }),
+    ]);
+    const boundary = offset + 49600 * 2;
+    const slice = await app.request(`${asset}&cutroom-pcm=${plan.key}`, {
+      headers: { range: `bytes=${boundary - 6}-${boundary + 5}` },
+    });
+    expect(Buffer.from(await slice.arrayBuffer())).toEqual(
+      Buffer.concat([
+        source.subarray(offset + 73600 * 2 - 6, offset + 73600 * 2),
+        source.subarray(offset + 112000 * 2, offset + 112000 * 2 + 6),
+      ]),
+    );
+
+    // Frame 31 at 29.97 fps is 49649.6 samples.
+    await writeFile(
+      entry,
+      html("30000/1001", "1.034367", "0.965633", "2.333333"),
+    );
+    expect((await offer()).status).toBe(204);
+    // A source time one microsecond from a whole sample is a partial sample too.
+    await writeFile(entry, html("30", "1.033333", "0.966667", "2.333334"));
+    expect((await offer()).status).toBe(204);
+  } finally {
+    await editor.dispose();
+    await fixture.close();
+  }
+});
