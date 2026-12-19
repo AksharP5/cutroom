@@ -716,6 +716,7 @@ export function ColorSection({
       )}
       {BASIC.map(({ key, label, tip }) => {
         const { neutral, scale, limit, shown } = adjustmentScale(key);
+        const step = scale === 1 ? 0.01 : 1;
         const stored = grade?.adjust?.[key] ?? 0;
         const stores = (value: number) =>
           Math.min(limit, Math.max(-limit, (value - neutral) / scale));
@@ -732,9 +733,10 @@ export function ColorSection({
             unit="number"
             min={shown(-limit)}
             max={shown(limit)}
+            step={step}
             fps={fps}
             disabled={locked}
-            tip={`${tip} Drag the label or use Up/Down, Shift for 10. Double-click the label to reset.`}
+            tip={`${tip} Drag the label, Shift for fine, or use Up/Down for ${step}, Shift for ${step * 10}. Double-click the label to reset.`}
             before={
               <GradeSlider
                 key={`${clip.id}:${scope}:${key}`}
@@ -742,7 +744,7 @@ export function ColorSection({
                 value={shown(stored)}
                 min={shown(-limit)}
                 max={shown(limit)}
-                step={scale === 1 ? 0.01 : 1}
+                step={step}
                 disabled={locked}
                 onPreview={(value) => draft(change(value))}
                 onCancel={() => cancelGradePreview(clip.id)}
