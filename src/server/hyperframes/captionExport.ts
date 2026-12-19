@@ -14,6 +14,7 @@ import {
   activeContent,
   attribute,
   elements,
+  isKeyframeSheet,
   ROOT_ATTRIBUTES,
   scriptAnchor,
 } from "./directPlan";
@@ -52,6 +53,7 @@ export async function captionExport(
   projectDir: string,
   sources: Record<string, string> | undefined,
   libraries: ReadonlySet<string>,
+  fps: Fps,
 ) {
   if (!html.includes("data-track-kind")) return;
   const page = elements(parse(html)).find(({ tagName }) => tagName === "html");
@@ -104,9 +106,11 @@ export async function captionExport(
       libraries.has(attribute(element, "src") ?? "")
     )
       continue;
+    // The keyframe sheet animates only clips that carry keyframes, which a host never does.
     if (
       element.tagName === "style" &&
       (knownStyles.has(serializeOuter(element)) ||
+        isKeyframeSheet(element, root, fps) ||
         staticPageStyle(
           element.childNodes
             .filter(defaultTreeAdapter.isTextNode)
