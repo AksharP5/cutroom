@@ -1,6 +1,7 @@
 import { GRADE_CACHE_SIZE } from "./grades";
 import type { GradeTexture } from "./grades";
 import { usesPreviewColourMatrix } from "../../shared/videoColour";
+import { PIXEL_DECIMALS, SCALE_DECIMALS } from "../../shared/timeline/scene";
 
 /** One picture as Cutroom places it: the clip's box fills the composition, then CSS moves it. */
 export interface Layer {
@@ -112,12 +113,18 @@ function placement(layer: Geometry, viewWidth: number, height: number) {
 }
 
 type Range = [from: number, to: number];
+/** Where an edge meets another picture: the stretch along it, and the line both pictures split at. */
+type Meet = { from: number; to: number; at: number; reach: number };
+
+const SCALE_SLACK = 0.5 * 10 ** -SCALE_DECIMALS;
+const PIXEL_SLACK = 0.5 * 10 ** -PIXEL_DECIMALS;
 
 /**
- * For each layer, the stretch of each edge (left, top, right, bottom) that meets the facing edge
- * of another upright layer, in the layer's own coordinates. Edges meet when the two pictures touch
- * or overlap by less than a screen pixel (`pixelX` by `pixelY` composition pixels): partial
- * coverage on both sides would then let what lies beneath show through the join.
+ * For each layer, where each edge (left, top, right, bottom) meets the facing edge of another
+ * upright layer, in the layer's own coordinates. Edges meet when they overlap by less than a
+ * screen pixel (`pixelX` by `pixelY` composition pixels), or leave a gap no wider than the
+ * rounding of saved scale, position and crop can open. Partial coverage on both sides would let
+ * what lies beneath show through such a join, so both pictures split its pixels at one line.
  */
 function meetingEdges(
   layers: readonly Layer[],
@@ -128,7 +135,12 @@ function meetingEdges(
 ) {
   const edges = layers.flatMap((layer, index) => {
     if (layer.rotation !== 0 || layer.opacity <= 0) return [];
-    const { fit, inset, matrix } = placement(layer, width, height);
+    const {
+      fit,
+      inset,
+      matrix,
+      width: boxWidth,
+    } = placement(layer, width, height);
     const low = [Math.max(inset[0], fit[0]), Math.max(inset[1], fit[1])];
     const high = [
       Math.min(inset[2], fit[0] + fit[2]),
@@ -137,30 +149,36 @@ function meetingEdges(
     if (high[0]! <= low[0]! || high[1]! <= low[1]!) return [];
     const scale = [matrix[0], matrix[4]];
     const move = [matrix[6], matrix[7]];
+    const centre = [boxWidth / 2, height / 2];
+    const zoom = layer.zoom?.scale ?? 1;
     return [0, 1].flatMap((axis) =>
       [0, 1].map((end) => {
         const along = 1 - axis;
         const [from, to] = [low[along]!, high[along]!].map(
           (value) => value * scale[along]! + move[along]!,
         ) as Range;
+        const local = (end ? high : low)[axis]!;
         return {
           index,
           axis,
           // Left, top, right, bottom.
           slot: end * 2 + axis,
-          at: (end ? high : low)[axis]! * scale[axis]! + move[axis]!,
+          at: local * scale[axis]! + move[axis]!,
           outward: (end ? 1 : -1) * Math.sign(scale[axis]!),
           from: Math.min(from, to),
           to: Math.max(from, to),
-          scale: scale[along]!,
-          move: move[along]!,
+          // How far saved rounding can move this edge, in composition pixels.
+          slack:
+            zoom *
+              (SCALE_SLACK * Math.abs(local - centre[axis]!) + PIXEL_SLACK) +
+            Math.abs(scale[axis]!) * PIXEL_SLACK,
+          scale,
+          move,
         };
       }),
     );
   });
-  const meets = layers.map(() =>
-    Array.from({ length: 4 }, (): Range => [1, 0]),
-  );
+  const meets = layers.map((): (Meet | null)[] => [null, null, null, null]);
   for (const edge of edges)
     for (const other of edges) {
       if (
@@ -170,18 +188,31 @@ function meetingEdges(
       )
         continue;
       const overlap = (edge.at - other.at) * edge.outward;
-      if (overlap < 0 || overlap >= (edge.axis ? pixelY : pixelX)) continue;
+      if (
+        overlap < -(edge.slack + other.slack) ||
+        overlap >= (edge.axis ? pixelY : pixelX)
+      )
+        continue;
       const from = Math.max(edge.from, other.from);
       const to = Math.min(edge.to, other.to);
       if (to <= from) continue;
+      const split = (edge.at + other.at) / 2;
       for (const side of [edge, other]) {
-        const ends = [from, to].map(
-          (value) => (value - side.move) / side.scale,
-        );
-        const range = meets[side.index]![side.slot]!;
-        const empty = range[0] > range[1];
-        range[0] = Math.min(empty ? Infinity : range[0], ...ends);
-        range[1] = Math.max(empty ? -Infinity : range[1], ...ends);
+        const along = 1 - side.axis;
+        const local = (value: number, axis: number) =>
+          (value - side.move[axis]!) / side.scale[axis]!;
+        const ends = [local(from, along), local(to, along)];
+        const meet = meets[side.index]![side.slot];
+        meets[side.index]![side.slot] = {
+          from: Math.min(meet?.from ?? Infinity, ...ends),
+          to: Math.max(meet?.to ?? -Infinity, ...ends),
+          at: meet?.at ?? local(split, side.axis),
+          // How far past the edge the split lies, which the picture's quad must reach.
+          reach: Math.max(
+            meet?.reach ?? 0,
+            Math.abs(local(split, side.axis) - local(side.at, side.axis)),
+          ),
+        };
       }
     }
   return meets;
@@ -221,9 +252,10 @@ in vec2 local;
 uniform mat3 place;
 uniform vec2 view;
 uniform vec2 pixel;
+uniform vec2 reach;
 out vec2 at;
 void main() {
-  at = local + sign(local - view * 0.5) * pixel * 0.5;
+  at = local + sign(local - view * 0.5) * (pixel * 0.5 + reach);
   vec2 p = (place * vec3(at, 1.0)).xy / view;
   gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
 }`;
@@ -246,6 +278,7 @@ uniform vec4 shown;
 uniform vec2 pixel;
 uniform vec4 meetsX;
 uniform vec4 meetsY;
+uniform vec4 meetAt;
 uniform float opacity;
 uniform float brightness;
 uniform highp sampler3D grade;
@@ -273,21 +306,27 @@ bool within(float value, vec2 range) {
   return value >= range.x && value <= range.y;
 }
 void main() {
-  vec2 uv = (at - content.xy) / content.zw;
+  vec2 low = max(shown.xy, content.xy);
+  vec2 high = min(shown.zw, content.xy + content.zw);
+  // Where another picture's edge meets this one, both split each pixel whole at one line by its
+  // centre, as two hard-cut pictures share it, so nothing beneath shows through the join.
+  bvec4 meets = bvec4(
+    within(at.y, meetsX.xy),
+    within(at.x, meetsY.xy),
+    within(at.y, meetsX.zw),
+    within(at.x, meetsY.zw)
+  );
+  vec4 edges = vec4(
+    meets.x ? meetAt.x : low.x,
+    meets.y ? meetAt.y : low.y,
+    meets.z ? meetAt.z : high.x,
+    meets.w ? meetAt.w : high.y
+  );
+  vec2 uv = (clamp(at, low, high) - content.xy) / content.zw;
   float coverage = 1.0;
   if (pixel.x > 0.0) {
-    vec2 low = max(shown.xy, content.xy);
-    vec2 high = min(shown.zw, content.xy + content.zw);
-    // Where another picture's edge meets this one, each pixel goes whole to the picture holding
-    // its centre, as two hard-cut pictures share it, so nothing beneath shows through the join.
-    bvec4 meets = bvec4(
-      within(at.y, meetsX.xy),
-      within(at.x, meetsY.xy),
-      within(at.y, meetsX.zw),
-      within(at.x, meetsY.zw)
-    );
-    if ((meets.x && at.x < low.x) || (meets.y && at.y < low.y) ||
-        (meets.z && at.x > high.x) || (meets.w && at.y > high.y)) discard;
+    if ((meets.x && at.x < edges.x) || (meets.y && at.y < edges.y) ||
+        (meets.z && at.x > edges.z) || (meets.w && at.y > edges.w)) discard;
     vec4 inside = vec4(at - pixel, at + pixel);
     vec4 box = vec4(shown.xy, shown.zw);
     vec4 frame = vec4(content.xy, content.xy + content.zw);
@@ -303,8 +342,7 @@ void main() {
     vec2 from = floor((low - content.xy) / content.zw * texels) + 0.5;
     vec2 to = ceil((high - content.xy) / content.zw * texels) - 0.5;
     uv = clamp(uv * texels, from, max(from, to)) / texels;
-  } else if (any(lessThan(at, max(shown.xy, content.xy))) ||
-             any(greaterThan(at, min(shown.zw, content.xy + content.zw)))) discard;
+  } else if (any(lessThan(at, edges.xy)) || any(greaterThan(at, edges.zw))) discard;
   // The refined matte is upright at the shown picture's size.
   float alpha = matted ? texture(matte, uv).r : 1.0;
   uv = (orient * vec3(uv, 1.0)).xy;
@@ -483,6 +521,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   const pixel = uniform("pixel");
   const meetsX = uniform("meetsX");
   const meetsY = uniform("meetsY");
+  const meetAt = uniform("meetAt");
+  const reach = uniform("reach");
   const opacity = uniform("opacity");
   const brightness = uniform("brightness");
   const planes = uniform("planes");
@@ -873,7 +913,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     height: number,
     copied: Awaited<ReturnType<typeof copy>>,
     plane: MattePlane | null,
-    meets: readonly Range[],
+    meets: readonly (Meet | null)[],
   ) => {
     if (layer.opacity <= 0) return;
     if (layer.matte && plane) {
@@ -912,8 +952,22 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       );
     else gl.uniform2f(pixel, 0, 0);
     const [left, top, right, bottom] = meets;
-    gl.uniform4f(meetsX, ...left!, ...right!);
-    gl.uniform4f(meetsY, ...top!, ...bottom!);
+    const range = (meet: Meet | null | undefined): Range =>
+      meet ? [meet.from, meet.to] : [1, 0];
+    gl.uniform4f(meetsX, ...range(left), ...range(right));
+    gl.uniform4f(meetsY, ...range(top), ...range(bottom));
+    gl.uniform2f(
+      reach,
+      Math.max(left?.reach ?? 0, right?.reach ?? 0),
+      Math.max(top?.reach ?? 0, bottom?.reach ?? 0),
+    );
+    gl.uniform4f(
+      meetAt,
+      left?.at ?? 0,
+      top?.at ?? 0,
+      right?.at ?? 0,
+      bottom?.at ?? 0,
+    );
     gl.uniform1f(opacity, layer.opacity);
     gl.uniform1f(brightness, layer.brightness);
     if (copied) {
