@@ -2557,7 +2557,12 @@ export function createHyperframesApi(
               sourceTimingRequest &&
               compiled &&
               dependencies &&
-              (checked || dependencies === dependenciesBefore)
+              (checked ||
+                dependencies === dependenciesBefore ||
+                (dependenciesBefore === null &&
+                  saved &&
+                  doc &&
+                  mixStampBefore === trackMixStamp(doc)))
                 ? pcmTrack(compiled, dependencies)
                 : undefined,
           },
