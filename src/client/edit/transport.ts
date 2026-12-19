@@ -461,14 +461,24 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     },
     /**
      * Hands the playhead to a newly loaded player, which already shows frame `shown`. While
-     * the playhead is held, a document from before the edit keeps that frame.
+     * the playhead is held, a document from before the edit keeps that frame. `startedForPlay`
+     * means `next` is already playing and the outgoing player was muted for the handoff.
      */
     attach(next: RuntimePlayer | null, shown?: number, startedForPlay = false) {
-      player?.pause();
+      const previous = player;
+      // A playing handoff already silenced the old document. Previews can share a busy process,
+      // where the new document's level would otherwise wait behind the old one's pause.
+      const handoff =
+        startedForPlay &&
+        next !== null &&
+        next !== previous &&
+        get().state.kind === "playing";
+      if (!handoff) previous?.pause();
       player = next;
       if (!next) return park(get().frame);
       next.setVolume?.(get().volume);
       next.setMuted(get().muted);
+      if (handoff) previous?.pause();
       const { state, frame, held } = get();
       if (startedForPlay && state.kind === "playing" && shown !== undefined) {
         set({ frame: Math.max(frame, shown) });
