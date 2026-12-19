@@ -9,7 +9,7 @@ import { audioGainToText } from "@hyperframes/core/audio-gain";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReviewItem, ReviewStatus } from "../../shared/review";
 import { toFrames } from "../../shared/timeline/apply";
-import { audioTrackRoles, isAudioKind } from "../../shared/timeline/schema";
+import { audioTrackRoles } from "../../shared/timeline/schema";
 import type { AudioTrackRole } from "../../shared/timeline/schema";
 import {
   audioTrackRoleLabels,
@@ -19,7 +19,12 @@ import {
 } from "../../shared/timeline/tracks";
 import { addTitleCommands } from "../edit/addTitle";
 import { addLayerCommands } from "../edit/regionCommands";
-import { addTransition, editKeys, editedPlayhead } from "../edit/keys";
+import {
+  addTransition,
+  batchesTransitions,
+  editKeys,
+  editedPlayhead,
+} from "../edit/keys";
 import { useTextEdit } from "../edit/preview";
 import { showSource, useSource } from "../edit/source";
 import { pendingBatchLabel } from "../edit/reviewChanges";
@@ -300,15 +305,14 @@ export function ProjectTimeline({
     };
     let note: string | null = null;
     let noChanges = false;
-    const sounds =
-      useTimeline
-        .getState()
-        .view?.timeline.clips.filter(
-          (clip) => target.selection.has(clip.id) && isAudioKind(clip.kind),
-        ).length ?? 0;
+    const view = useTimeline.getState().view;
     void editTimeline(
       projectId,
-      scope === "audio" && sounds > 1 ? "Batch fades" : "Add transition",
+      scope === "audio" &&
+        view &&
+        batchesTransitions(view.timeline, target, scope)
+        ? "Batch fades"
+        : "Add transition",
       (current) => {
         const added = addTransition(current, target, scope);
         note = added.note;
