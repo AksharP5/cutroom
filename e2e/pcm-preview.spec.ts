@@ -215,13 +215,14 @@ test("cuts saved on a 25 or 30 fps frame grid play the WAV track as one stream",
   baseURL,
 }) => {
   // At 25 fps 2.72 + 1.2 is 3.9200000000000004 in floating point; at 30 fps frames are saved to the microsecond.
+  // 0.000063 s is half a microsecond past sample 3.
   for (const [fps, starts, lengths, from] of [
     ["25", ["0", "2.72", "3.92"], ["2.72", "1.2", "1.08"], ["0.5", "3.4", "5"]],
     [
       "30",
       ["0", "1.033333", "2.466667"],
       ["1.033333", "1.433333", "2.533333"],
-      ["0.5", "2.333333", "4.066667"],
+      ["0.000063", "2.333333", "4.066667"],
     ],
   ] as const) {
     const project = await voiceProject(request, baseURL!, 5, 8);

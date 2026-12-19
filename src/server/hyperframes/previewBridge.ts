@@ -2234,10 +2234,11 @@ function installPreviewBridge(
         confirmedStructure !== liveStructure()
       )
         return;
-      // Saved times are microseconds and the page adds a clip's start and length in floating point,
-      // so a time names its sample when it lands within half a microsecond of it.
+      // The server accepts a saved time within half a microsecond (0.024 samples) of its sample. The
+      // page reads it and adds start and length in floating point, which moves a time under a million
+      // seconds by far less than 0.0001 samples, so half a microsecond plus that still names it.
       const at = (seconds: number, sample: number) =>
-        Math.abs(seconds * 48000 - sample) <= 0.024;
+        Math.abs(seconds * 48000 - sample) <= 0.0241;
       for (const [i, el] of track.entries()) {
         const piece = plan.pieces[i]!;
         const clip = win.__hf?.clipWindow?.(el);
