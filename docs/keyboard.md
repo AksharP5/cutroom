@@ -201,13 +201,19 @@ While text is selected in chat, notes, code or a field, Ctrl+A, Ctrl+C and Ctrl+
 
 Each key press is one undo step and acts on the clips that were on screen when you pressed it. If an agent changed those clips first, nothing happens and the notice says "An agent changed those clips first. Press it again." When an edit is refused, the notice says why.
 
-Q, W, E and Ctrl+\ act on the selected clips under the playhead, or, when none is selected there, on the clips under it on unlocked auto-select tracks. At a cut the playhead is on the incoming clip. Q and W ripple trim one clip and its linked partners, picture first, and every other auto-select track loses the same time so sync holds. If that would take a whole clip off another track, such as a short title, the trim is refused and a red bracket marks the clip in the way. Turn auto-select off on a track to leave it alone. Q leaves the playhead on the clip's new start and W at the cut. E and Ctrl+\ razor only where the playhead is inside a clip.
+Q, W, E and Ctrl+\ use the selected clips under the playhead, even with Auto-select off. If none is selected there, they use unlocked tracks with Auto-select on. At a cut the playhead is on the incoming clip. E and Ctrl+\ razor only where the playhead is inside a clip.
+
+Q and W ripple trim one clip, including its partners when Linked selection is on. With no selection under the playhead, they prefer picture over sound. Q leaves the playhead on the clip's new start and W at the cut.
+
+Other unlocked tracks follow the trim when **Sync lock** is on. To trim a shot without shortening a separate music bed, select the shot and turn off Sync lock on the music track. Turning off Auto-select alone won't protect the bed. The trim is refused if it would put protected linked clips out of sync or remove a whole clip on another track. A red bracket marks a clip that would be removed.
 
 Shift+[ and Shift+] trim the start or end of every clip under the playhead on unlocked auto-select tracks to the playhead. With Select they leave gaps. With Trim they close the time as Q and W do.
 
 X and Backspace lift the selection and leave a gap. Shift+X and Delete ripple delete it. A ripple delete that would take an unselected whole clip off another track is refused, the clips in the way get a red bracket, and the viewer says what it would remove and, when one long selected clip such as a music bed causes it, which clip to deselect. With a gap selected, all four keys close it.
 
-With nothing selected and both In and Out marked, X and Shift+X take In to Out off every unlocked auto-select track, so I, O, Shift+X cuts out a pause. The marks clear, the playhead parks on In, and one undo puts it all back. The notice says when the range removed a whole clip from another track, and a ripple delete is refused when it would remove a clip from a track that only follows through sync lock. With only one mark set, the notice says which one is missing.
+With nothing selected and both In and Out marked, X lifts the range from unlocked tracks with Auto-select on. Shift+X also closes the range on those tracks and on other unlocked tracks with Sync lock on. To leave a track out of a marked ripple delete, turn off both switches there. Cutroom refuses a lift that leaves a linked partner behind, or a ripple that breaks linked sync or removes a whole clip on a track that only follows through Sync lock.
+
+Press I, O, Shift+X to cut out a pause. The marks clear, the playhead parks on In, and one undo puts it all back. The notice says when the range removed a whole clip from another track. With only one mark set, it says which one is missing.
 
 Ctrl+Shift+X copies the selected clips and ripple deletes them, so Ctrl+V or Ctrl+Shift+V puts them back elsewhere.
 
