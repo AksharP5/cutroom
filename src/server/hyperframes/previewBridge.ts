@@ -17,6 +17,7 @@ import {
   compositionDocument,
 } from "../timeline/composition";
 import type { CompositionScope } from "../timeline/composition";
+import { previewTransitionCss } from "../timeline/transitions";
 import { TimelineError } from "../../shared/timeline/apply";
 import { canonicalText } from "../../shared/timeline/schema";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
@@ -6030,6 +6031,7 @@ function servedMarkupEdits(
   visitElement?: (
     node: DefaultTreeAdapterTypes.Element,
     attributes: Map<string, string>,
+    edits: PreviewEdit[],
   ) => void,
 ) {
   const edits: PreviewEdit[] = [];
@@ -6069,7 +6071,7 @@ function servedMarkupEdits(
         trimmed ||
         (node.attrs.some(({ name }) => HOST_ATTRIBUTES.includes(name)) &&
           hostInPointSeconds({ getAttribute }) > 0);
-      visitElement?.(node, timing);
+      visitElement?.(node, timing, edits);
       const {
         fps: nodeFps,
         start,
@@ -6179,13 +6181,26 @@ export function previewDocument(
   const { edits, placement } = servedMarkupEdits(
     html,
     document,
-    (node, timing) => {
-      if (node.tagName === "style")
+    (node, timing, edits) => {
+      if (node.tagName === "style") {
         styles.push(
           node.childNodes
             .map((child) => ("value" in child ? child.value : ""))
             .join(""),
         );
+        // Only live timing rules out scripts that reveal controls after animation discovery.
+        const location = node.childNodes[0]?.sourceCodeLocation;
+        if (
+          dependencies !== null &&
+          !capture &&
+          node.parentNode === head &&
+          location
+        ) {
+          const { startOffset: at, endOffset: end } = location;
+          const text = previewTransitionCss(html.slice(at, end), timing);
+          if (text) edits.push({ at, end, text });
+        }
+      }
       if (
         node.tagName === "link" &&
         /(?:^|\s)stylesheet(?:\s|$)/i.test(timing.get("rel") ?? "")

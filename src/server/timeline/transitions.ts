@@ -14,6 +14,7 @@ export const TRANSITION_STYLE_ATTRIBUTE = "data-cutroom-transitions";
 
 type Edge = "in" | "out";
 const name = (edge: Edge, part = "") => `data-transition-${edge}${part}`;
+const selector = `[${name("in")}],[${name("out")}]`;
 
 /**
  * The one stylesheet that draws every transition from its clips' attributes. Each clip's element
@@ -31,7 +32,7 @@ const RULES = [
   "@keyframes cutroom-dissolve-out{to{opacity:0}}",
   "@keyframes cutroom-dip-in{0%{opacity:0;filter:brightness(0);animation-timing-function:steps(1,end)}50%{opacity:1;filter:brightness(0)}to{opacity:1;filter:brightness(1)}}",
   "@keyframes cutroom-dip-out{0%{filter:brightness(1)}50%{opacity:1;filter:brightness(0);animation-timing-function:steps(1,start)}to{opacity:0;filter:brightness(0)}}",
-  "[data-transition-in],[data-transition-out]{" +
+  `${selector}{` +
     "--cutroom-transition-length:attr(data-duration type(<number>),0);" +
     "--cutroom-transition-in:0;--cutroom-transition-out:0;" +
     "--cutroom-transition-in-name:none;--cutroom-transition-out-name:none;" +
@@ -51,8 +52,29 @@ const RULES = [
   ),
 ];
 
+export const TRANSITION_CSS = RULES.join("\n");
 export const transitionStyle = () =>
-  `<style ${TRANSITION_STYLE_ATTRIBUTE}="${STYLE_VERSION}">\n${RULES.join("\n")}\n</style>`;
+  `<style ${TRANSITION_STYLE_ATTRIBUTE}="${STYLE_VERSION}">\n${TRANSITION_CSS}\n</style>`;
+
+// The runtime seeks every named animation, even on audio without visible controls.
+// Tie the generated selector's specificity and keep any following author rules last.
+const hiddenAudio = `:where(audio:not([controls])):is(${selector}){animation-name:none}`;
+const sheets = [TRANSITION_CSS, RULES.join("\r\n")];
+export function previewTransitionCss(
+  text: string,
+  attributes: ReadonlyMap<string, string>,
+) {
+  const rules = sheets.find((sheet) => text.includes(sheet));
+  if (!rules) return null;
+  const prefix = text.slice(0, text.indexOf(rules));
+  // The compiler can merge transitions immediately after the single-line stacking sheet.
+  const generated = attributes.has("data-cutroom-track-stacking")
+    ? /^@layer cutroom-tracks\{[^\r\n/]*\}\s+$/.test(prefix)
+    : attributes.get(TRANSITION_STYLE_ATTRIBUTE) === STYLE_VERSION &&
+      !prefix.trim();
+  if (!generated) return null;
+  return text.replace(rules, `${rules}\n${hiddenAudio}`);
+}
 
 type Attributes = Readonly<Record<string, string | undefined>>;
 

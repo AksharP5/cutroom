@@ -2,9 +2,17 @@ import { expect, test } from "bun:test";
 import { parse } from "parse5";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import { parseComposition } from "../src/server/timeline/composition";
+import {
+  parseComposition,
+  trackStackingStyle,
+} from "../src/server/timeline/composition";
+import {
+  TRANSITION_CSS,
+  transitionStyle,
+} from "../src/server/timeline/transitions";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import {
+  previewDocument,
   previewScene,
   withPreviewBridge,
   withPreviewClipIdentities,
@@ -35,6 +43,39 @@ test("a scene file the runtime fetches keeps the page's media treatment without 
   expect(scene).toContain(`data-start="${101 / 30}"`);
   expect(scene).not.toContain("<script");
   expect(scene).not.toContain("data-hf-cutroom-clip-id");
+});
+
+test("the preview skips picture animations on hidden audio before any merged author rules", () => {
+  const audio =
+    ":where(audio:not([controls])):is([data-transition-in],[data-transition-out]){animation-name:none}";
+  const authored = ".pulse{animation-name:pulse}";
+  const merged = trackStackingStyle("main", [0]).replace(
+    "</style>",
+    `\r\n\r\n${TRANSITION_CSS}\r\n\r\n${authored}</style>`,
+  );
+  const page = `<html><head>${merged}</head><body></body></html>`;
+  expect(previewDocument(page, "index.html", "").html).toContain(
+    merged.replace(TRANSITION_CSS, `${TRANSITION_CSS}\n${audio}`),
+  );
+  expect(
+    previewDocument(
+      transitionStyle().replaceAll("\n", "\r\n"),
+      "index.html",
+      "",
+    ).html,
+  ).toContain(`\n${audio}\r\n</style>`);
+  expect(withPreviewBridge(page)).toContain(merged);
+});
+
+test("copies of the transition rules in authored text and unrelated styles stay intact", () => {
+  const saved = transitionStyle();
+  const source = `<head><style>${TRANSITION_CSS}</style>
+    <style data-cutroom-track-stacking="main">/*\n${TRANSITION_CSS}\n*/</style>
+    <script>const example = \`${saved}\`;</script></head>
+    <body><template>${saved}</template><svg>${saved}</svg></body>`;
+  expect(previewDocument(source, "index.html", "").html).not.toContain(
+    ":where(audio:not([controls]))",
+  );
 });
 
 test("served split boundaries use exact frames, keeping source offsets and authored fractional timing", () => {
