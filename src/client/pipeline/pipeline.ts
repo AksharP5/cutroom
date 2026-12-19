@@ -228,6 +228,8 @@ export function attachPipeline(
   let loaded: {
     page: string;
     shown: string | undefined;
+    /** The mix the page opened with, which a clip back at its opening level shows again. */
+    opened: string | undefined;
     applied: Applied;
     previousClipSource?: string;
     plan: Plan;
@@ -1768,6 +1770,7 @@ export function attachPipeline(
         plan,
         page,
         shown,
+        opened: shown,
         applied: { ...revision, clip: null },
       };
     },
@@ -1840,7 +1843,10 @@ export function attachPipeline(
         }
         prior.applied = {
           ...after,
-          clip: clip?.to ? { id: clip.id, level: clip.to } : null,
+          clip:
+            clip?.to && clip.next !== prior.opened
+              ? { id: clip.id, level: clip.to }
+              : null,
         };
         planned = { ...after, view };
         plan = target;
