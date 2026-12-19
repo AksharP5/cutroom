@@ -34,7 +34,8 @@ async function switchScene(
     | "evicted"
     | "late"
     | "replaced"
-    | "levels",
+    | "levels"
+    | "reopened",
   /** A caption word whose element id matches the camera's before or after the switch. */
   shared?: {
     word: string;
@@ -184,7 +185,8 @@ async function switchScene(
       });
       expect(captions.status).toBe(200);
     }
-    if (sound === "levels") {
+    const levels = sound === "levels" || sound === "reopened";
+    if (levels) {
       const automation = {
         volume: [
           { frame: 0, gain: 1 },
@@ -200,6 +202,8 @@ async function switchScene(
         },
       ]);
       await edit([{ type: "setClip", clipId: "voice", automation }]);
+      if (sound === "reopened")
+        await edit([{ type: "setClip", clipId: "voice", volume: 0.38 }]);
     }
     if (motion) {
       await edit([
@@ -324,7 +328,7 @@ async function switchScene(
             : undefined;
       expect(await status()).toMatchObject({
         linked: true,
-        placement: sound === "original" || sound === "levels",
+        placement: sound === "original" || levels,
       });
       if (newer)
         expect(await newer.status()).toMatchObject({ placement: true });
@@ -371,6 +375,33 @@ async function switchScene(
       expect((await plan(shown, initial, "voice")).placement).toBeUndefined();
       return;
     }
+    if (sound === "reopened") {
+      const initial = { ...target.placement!.after, clip: null };
+      const raise = { type: "setClip", clipId: "voice", volume: 0.57 } as const;
+      await edit([raise]);
+      const saved = (await plan(shown, initial, "voice")).placement!;
+      expect(saved.mix.clip).toMatchObject({
+        id: "voice",
+        from: "0.38",
+        to: "0.57",
+      });
+      const held = { ...saved.after, clip: { id: "voice", level: "0.57" } };
+      const next = saved.mix.clip!.next;
+      expect((await request(`${api}/history/undo`, "POST", {})).ok).toBe(true);
+      const undo = (await plan(next, held)).placement!;
+      expect(undo.after).toEqual(target.placement!.after);
+      expect(undo.mix.clip).toMatchObject({
+        from: "0.57",
+        to: "0.38",
+        next: shown,
+      });
+      await edit([{ ...raise, volume: null }]);
+      expect((await plan(shown, initial, "voice")).placement).toBeUndefined();
+      expect((await request(`${api}/history/undo`, "POST", {})).ok).toBe(true);
+      await edit([raise, { ...raise, clipId: "other", volume: 0.5 }]);
+      expect((await plan(shown, initial, "voice")).placement).toBeUndefined();
+      return;
+    }
     if (sound) {
       expect(!!target.placement).toBe(sound === "original");
       return;
@@ -412,6 +443,8 @@ test("only a verified placement on the open page can use its loaded mix", () =>
   switchScene(false));
 test("one linked level and its Undo keep the page, but a wrong clip or two levels do not", () =>
   switchScene(false, "levels"));
+test("a level the page opened with can change and Undo in place, but not back to unity or with a second clip", () =>
+  switchScene(false, "reopened"));
 test("Studio motion can target a title through the changed camera attributes, so neither path retains the page", () =>
   switchScene(true));
 // Each word's element id, hashed from its content, equals the camera's id before or after the switch.

@@ -8,6 +8,7 @@ import { mediaKind } from "../../shared/media";
 import type { Project } from "../../shared/project";
 import {
   AppliedSchema,
+  attenuation,
   linkedVoice,
   type Applied,
   type PreviewRevision,
@@ -45,7 +46,11 @@ type Input = {
 
 // Remove only the exact bytes written by the scene editor. Serializing the DOM
 // would also erase changes to whitespace, quoting and duplicate attributes.
-function placement({ project, parsed, boxes }: Input, omit?: [number, number]) {
+function placement(
+  { project, parsed, boxes }: Input,
+  omit?: [number, number],
+  restore = "",
+) {
   const { html, roots, root, timeline } = parsed;
   if (parsed.parseError || html.length > 2_000_000) return;
   const policy = previewTimingPolicy(project.path);
@@ -70,7 +75,7 @@ function placement({ project, parsed, boxes }: Input, omit?: [number, number]) {
   });
   const fixedText = (start: number, end = html.length) =>
     omit && start <= omit[0] && end >= omit[1]
-      ? html.slice(start, omit[0]) + html.slice(omit[1], end)
+      ? html.slice(start, omit[0]) + restore + html.slice(omit[1], end)
       : html.slice(start, end);
   const fixed = [html.slice(0, sheet.start)],
     moving = new Map<string, string>();
@@ -188,11 +193,14 @@ export function clipProjection(
   base: string,
   shown: string,
   levelId: string,
+  kept: string | null | undefined,
   compiled = false,
 ) {
   const { html, root } = parsed;
   const held = previous.clip;
-  if (parsed.parseError || html.length > 2_000_000) return;
+  if (parsed.parseError || html.length > 2_000_000 || kept === undefined)
+    return;
+  if (kept !== null && !attenuation.safeParse(kept).success) return;
   const e = parsed.elements.get(levelId);
   if (!e || e.tag !== "audio" || !root.children.includes(e)) return;
   const {
@@ -203,7 +211,7 @@ export function clipProjection(
     "data-audio-group": group,
   } = e.attrs;
   const to = raw ?? null,
-    from = held?.level ?? null;
+    from = held?.level ?? kept;
   if (
     id !== levelId ||
     !group ||
@@ -214,11 +222,12 @@ export function clipProjection(
     e.attrs["data-fx-chain"] !== undefined ||
     e.attrs["data-cutroom-version-owner"] !== undefined ||
     e.attrs["data-hidden"] !== undefined ||
-    (held ? held.id !== id : to === null)
+    (held ? held.id !== id : to === kept) ||
+    (kept !== null && to === null)
   )
     return;
   const marker = (v: string | null) =>
-    v === null
+    v === kept
       ? base
       : fileContentVersion(JSON.stringify([base, id, src, hf, group, v]));
   if (shown !== marker(from)) return;
@@ -248,6 +257,8 @@ export function clipProjection(
   return {
     clip: { id, hf, src, group, from, to, next: marker(to) },
     omit: [start, end] as [number, number],
+    kept,
+    restore: attr(kept),
   };
 }
 
@@ -293,7 +304,10 @@ export async function preparePlacement(
   // Use the shared projection on the first switch, not while opening a page or
   // replacing one for an unrelated edit. Keep no extra DOM or compiled page.
   let before: ReturnType<typeof placement>;
-  return async (
+  // Levels root audio had when the page loaded. The fixed bytes or compiled rest prove the element.
+  let levels: Map<string, string> | undefined;
+  const level = (id: string) => levels && (levels.get(id) ?? null);
+  const check = async (
     target: Input,
     shown: string,
     base: string,
@@ -339,14 +353,29 @@ export async function preparePlacement(
       for (const [id, hf] of checked.ids)
         if (found.get(id) !== hf) return false;
       before = checked;
+      levels = new Map(
+        loaded.parsed.root.children.flatMap((e) =>
+          e.tag === "audio" && e.attrs.id && e.attrs["data-volume"]
+            ? [[e.attrs.id, e.attrs["data-volume"]]]
+            : [],
+        ),
+      );
     }
     const id = expected?.clip?.id ?? levelId;
     const projection =
       expected && id
-        ? clipProjection(target.parsed, settings, expected, base, shown, id)
+        ? clipProjection(
+            target.parsed,
+            settings,
+            expected,
+            base,
+            shown,
+            id,
+            level(id),
+          )
         : undefined;
     if (!projection && (expected?.clip || shown !== base)) return false;
-    const after = placement(target, projection?.omit);
+    const after = placement(target, projection?.omit, projection?.restore);
     if (!after) return false;
     const clip = projection?.clip;
     if (
@@ -376,4 +405,5 @@ export async function preparePlacement(
     if (!(await current())) return false;
     return clip ?? true;
   };
+  return Object.assign(check, { level });
 }
