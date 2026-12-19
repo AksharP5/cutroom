@@ -946,6 +946,25 @@ const TrackHeads = memo(function TrackHeads({
     const destination = destinations[track.kind] === track.index;
     const bypassed = track.fx.every((node) => !node.enabled);
     const compact = height < FULL_HEADER_HEIGHT;
+    const compactAudio = compact && track.kind === "audio";
+    const autoSelect = `Auto-select ${track.autoSelect ? "on" : "off"}`;
+    const syncLock = `Sync lock ${track.syncLock ? "on" : "off"}`;
+    const trackMenu = `${track.locked ? "Locked. " : ""}${autoSelect}, ${syncLock}`;
+    const excluded = track.locked
+      ? "Track locked"
+      : !track.autoSelect && !track.syncLock
+        ? "Skips marked cuts and ripples from other tracks"
+        : null;
+    const targetHint =
+      excluded ??
+      (track.autoSelect
+        ? "Edits without a selection target this track"
+        : "Sync lock still includes this track in ripples");
+    const rippleHint =
+      excluded ??
+      (track.syncLock
+        ? "Follows ripple edits on other tracks"
+        : "Auto-select still includes this track in marked cuts");
     return (
       <div
         key={track.index}
@@ -966,12 +985,23 @@ const TrackHeads = memo(function TrackHeads({
           >
             {id}
           </button>
-          <label className="tl-head-name-field">
+          <label
+            className="tl-head-name-field"
+            data-tip={
+              compact
+                ? `${name}: ${trackMenu}. Right-click for track menu`
+                : undefined
+            }
+            data-tip-keys={compact ? "Shift+F10" : undefined}
+          >
             <input
               key={`${track.index}:${track.name}`}
               className="tl-head-name"
               aria-label={`Name ${id}`}
-              title="Rename track"
+              title={compact ? undefined : "Rename track"}
+              aria-description={
+                compact ? `${trackMenu}. Shift+F10 for track menu` : undefined
+              }
               maxLength={200}
               defaultValue={track.name ?? ""}
               placeholder={fallbackName}
@@ -987,6 +1017,15 @@ const TrackHeads = memo(function TrackHeads({
                   event.currentTarget.blur();
               }}
             />
+            {compactAudio &&
+              (!track.autoSelect || (track.locked && !track.syncLock)) && (
+                <span className="tl-head-status" aria-hidden="true">
+                  {!track.autoSelect && <s>Auto</s>}
+                  {track.locked && !track.syncLock && (
+                    <LockSimple size={11} weight="fill" />
+                  )}
+                </span>
+              )}
           </label>
           {track.kind === "audio" && (
             <TrackGain
@@ -1000,7 +1039,7 @@ const TrackHeads = memo(function TrackHeads({
         </div>
         <div className="tl-head-buttons">
           <button
-            className={`tl-track-button optional${track.locked ? " exception" : ""}`}
+            className={`tl-track-button optional track-lock${track.locked ? " exception" : ""}`}
             data-flash={flashing(track, "locked")}
             aria-label={`Lock ${id}`}
             aria-pressed={track.locked}
@@ -1018,9 +1057,8 @@ const TrackHeads = memo(function TrackHeads({
             data-flash={flashing(track, "autoSelect")}
             aria-label={`Auto-select ${id}`}
             aria-pressed={track.autoSelect}
-            data-tip={
-              track.autoSelect ? "Turn auto-select off" : "Turn auto-select on"
-            }
+            aria-description={targetHint}
+            data-tip={`${autoSelect}. ${targetHint}`}
             onClick={() => onToggleTrack(track, "autoSelect")}
           >
             <CursorClick
@@ -1029,13 +1067,12 @@ const TrackHeads = memo(function TrackHeads({
             />
           </button>
           <button
-            className={`tl-track-button optional sync-lock${track.syncLock ? "" : " exception"}`}
+            className={`tl-track-button optional sync-lock${track.syncLock ? "" : " exception struck"}`}
             data-flash={flashing(track, "syncLock")}
             aria-label={`Sync lock ${id}`}
             aria-pressed={track.syncLock}
-            data-tip={
-              track.syncLock ? "Turn sync lock off" : "Turn sync lock on"
-            }
+            aria-description={rippleHint}
+            data-tip={`${syncLock}. ${rippleHint}`}
             onClick={() => onToggleTrack(track, "syncLock")}
           >
             <ArrowsLeftRight size={13} />

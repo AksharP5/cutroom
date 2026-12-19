@@ -383,6 +383,30 @@ for (const [width, height] of [
     }
   });
 
+test("clicking the middle of a compact track name edits it instead of locking the track", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, { density: "compact" });
+  await page.goto(`/#project/${project.id}`);
+  const name = page.getByRole("textbox", { name: "Name A1", exact: true });
+  for (const setting of ["Auto-select", "Sync lock"]) {
+    await name.click({ button: "right", position: { x: 4, y: 4 } });
+    await page
+      .getByRole("menuitemcheckbox", { name: setting, exact: true })
+      .click();
+  }
+  await expect(
+    page.getByRole("button", { name: "Sync lock A1" }),
+  ).toHaveAttribute("aria-pressed", "false");
+  const box = (await name.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(name).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Lock A1", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
+});
+
 test("a muted compact head keeps M, its name and the gain in place on hover", async ({
   page,
   request,
