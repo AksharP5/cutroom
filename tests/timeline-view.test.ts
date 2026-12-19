@@ -10,6 +10,7 @@ import { normalizeTimeline } from "../src/shared/timeline/apply";
 import type { Clip, Timeline, Track } from "../src/shared/timeline/schema";
 import {
   MAX_PPF,
+  changedFrames,
   clipWidthZoom,
   clipWidthZooms,
   clipNamed,
@@ -139,6 +140,47 @@ test("clip names and grouping switch at the exact projected widths", () => {
     [clips],
   );
   expect(clipRuns(clips, { bodyScale: 0.5 })).toEqual([]);
+});
+
+test("a drag redraws the frames its clips held and hold, and whole joined bodies", () => {
+  const a = clip("a", 0, 0, 40);
+  const b = clip("b", 0, 40, 40);
+  const c = clip("c", 0, 80, 40);
+  const sound = clip("sound", 1, 0, 120, { kind: "audio" });
+  const before = clipsByTrack([a, b, c, sound]);
+  const trimmed = clipsByTrack([a, { ...b, duration: 30 }, c, sound]);
+  // Wide clips: only the trimmed clip's old length, so its cut-off tail is cleared.
+  expect(changedFrames(before, trimmed, 4)).toEqual({ from: 40, to: 80 });
+  // Narrow clips of one source draw as one body, which the trim reshapes end to end.
+  expect(changedFrames(before, trimmed, 0.01)).toEqual({ from: 0, to: 120 });
+  expect(changedFrames(before, clipsByTrack([a, b, c]), 4)).toBeNull();
+  // A graded clip's tiles bake for the whole view, so its edit redraws everything.
+  const graded = { ...b, grade: { adjust: { exposure: 1 } } };
+  expect(
+    changedFrames(
+      clipsByTrack([a, graded, c, sound]),
+      clipsByTrack([a, { ...graded, duration: 30 }, c, sound]),
+      4,
+    ),
+  ).toBeNull();
+  // Trimming one narrow clip reshapes a graded neighbour drawn in the same body.
+  const tinted = { ...c, grade: graded.grade };
+  expect(
+    changedFrames(
+      clipsByTrack([a, b, tinted]),
+      clipsByTrack([a, { ...b, duration: 30 }, tinted]),
+      0.01,
+    ),
+  ).toBeNull();
+  // Ending an overlap regroups the narrow clips after it, which are not the trimmed clip.
+  const over = { ...a, duration: 50, src: "other.mp4" };
+  expect(
+    changedFrames(
+      clipsByTrack([over, b, c]),
+      clipsByTrack([{ ...over, duration: 40 }, b, c]),
+      0.01,
+    ),
+  ).toBeNull();
 });
 
 test("same-source drawings stop at an intervening clip, overlap, gap or source change", () => {
