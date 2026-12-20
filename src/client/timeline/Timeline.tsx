@@ -2535,6 +2535,7 @@ export function Timeline({
                               timeline={timeline}
                               clip={clip}
                               transition={clip.transitionIn}
+                              linked={linkedSelection}
                               track={row.track.kind}
                               selected={selection.transition === clip.id}
                               frameAt={(x) =>
@@ -2548,8 +2549,8 @@ export function Timeline({
                                 })
                               }
                               onGesture={onGesture}
-                              onEdit={(command) =>
-                                onEdit("Transition length", [command])
+                              onEdit={(commands, basis) =>
+                                onEdit("Transition length", commands, basis)
                               }
                             />
                           ),

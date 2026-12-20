@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
@@ -195,15 +195,12 @@ test("selected cuts get transitions by scope in one edit and skip missing handle
   }
 });
 
-test("in Trim, a press at a crossfaded sound cut rolls the cut instead of taking the crossfade", async ({
-  page,
-  request,
-}) => {
+async function audioCrossfade(page: Page, request: APIRequestContext) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
         data: {
-          name: "Roll a crossfade",
+          name: "Audio crossfade",
           width: 320,
           height: 240,
           duration: 4,
@@ -231,9 +228,89 @@ test("in Trim, a press at a crossfaded sound cut rolls the cut instead of taking
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator(".tl-lanes [data-clip]")).toHaveCount(4);
   await page.keyboard.press("Control+a");
+  const commands = `/api/cutroom/projects/${project.id}/commands`;
+  const saved = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === commands,
+  );
   await page.keyboard.press("Shift+t");
+  const { revision } = TimelineViewSchema.parse(await (await saved).json());
   const mark = page.locator('[data-transition="a1"]');
   await expect(mark).toBeVisible();
+  const lengths = async () =>
+    Object.fromEntries(
+      (await read()).flatMap(({ id, transitionIn }) =>
+        transitionIn ? [[id, transitionIn.duration]] : [],
+      ),
+    );
+  return { mark, read, lengths, commands, revision };
+}
+
+test("changing a Shift+T crossfade in the inspector keeps the picture cut hard", async ({
+  page,
+  request,
+}) => {
+  const { mark, lengths } = await audioCrossfade(page, request);
+  await mark.click();
+  const length = page.getByRole("textbox", { name: "Length", exact: true });
+  await expect(length).toHaveValue("2 f");
+  await length.fill("4");
+  await length.press("Enter");
+  await expect.poll(lengths).toEqual({ a1: 4 });
+  await page.reload();
+  await mark.click();
+  await expect(length).toHaveValue("4 f");
+  await expect(page.locator("[data-transition]")).toHaveCount(1);
+});
+
+for (const track of ["a", "v"]) {
+  const sound = track === "a";
+  test(`a pending Length edit ${sound ? "refuses a changed crossfade" : "leaves a new picture dissolve alone"}`, async ({
+    page,
+    request,
+  }) => {
+    const { mark, lengths, commands, revision } = await audioCrossfade(
+      page,
+      request,
+    );
+    await mark.click();
+    const length = page.getByRole("textbox", { name: "Length", exact: true });
+    await length.fill("4");
+    const duration = sound ? 8 : 2;
+    const saved = await request.post(commands, {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "setTransition",
+            from: `${track}0`,
+            to: `${track}1`,
+            linked: false,
+            transition: { duration },
+          },
+        ],
+      },
+    });
+    expect(saved.ok(), await saved.text()).toBe(true);
+    await expect(
+      page.locator(`[data-transition-length="${track}1"]`),
+    ).toHaveText(String(duration));
+    await expect(length).toHaveValue("4");
+    await length.press(sound ? "Enter" : "Tab");
+    if (sound) {
+      await expect(page.locator(".toast")).toContainText(
+        "An agent changed those clips first.",
+      );
+      await expect(length).toHaveValue("8 f");
+    }
+    await expect.poll(lengths).toEqual(sound ? { a1: 8 } : { a1: 4, v1: 2 });
+  });
+}
+
+test("in Trim, a press at a crossfaded sound cut rolls the cut instead of taking the crossfade", async ({
+  page,
+  request,
+}) => {
+  const { mark, read } = await audioCrossfade(page, request);
   await page.keyboard.press("t");
 
   const box = (await mark.boundingBox())!;

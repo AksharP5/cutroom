@@ -463,12 +463,12 @@ export function ColorSection({
       gradeCommand(clip.id, change, source),
     ]);
   // A source edit draws on this clip only when it follows the source grade; an override keeps its own.
-  const drafts =
+  const previewsOnClip =
     source === undefined ||
     clip.gradeFrom === "source" ||
     (!sourceGrade && !clip.grade);
   const draft = (change: GradeEdit) => {
-    if (!drafts) return;
+    if (!previewsOnClip) return;
     const next = editGrade(grade, change);
     if ("grade" in next) previewGrade(clip.id, next.grade);
   };
@@ -567,7 +567,9 @@ export function ColorSection({
         className="inspector-section-reset"
         aria-label="Reset grade"
         data-tip="Reset grade"
-        disabled={!grade || locked}
+        disabled={
+          !grade || locked || (source === undefined && !!clip.gradeFrom)
+        }
         onClick={() => void save("Reset grade", null)}
       >
         <ArrowCounterClockwise size={12} aria-hidden />
@@ -601,27 +603,33 @@ export function ColorSection({
                 type="button"
                 role="radio"
                 aria-checked={scope === each}
+                data-tip={each === "source" ? media : undefined}
                 tabIndex={scope === each ? 0 : -1}
                 disabled={disabled}
                 onClick={() => setScope(each)}
               >
                 {each === "clip"
                   ? "This clip"
-                  : `All of ${media.split("/").at(-1)}`}
+                  : `Source: ${media.split("/").at(-1)}`}
               </button>
             ))}
           </div>
-          {source === undefined && !clip.gradeFrom && sourceGrade && (
-            <button
-              type="button"
-              className="text-button quiet"
-              disabled={disabled}
-              onClick={() => void save("Reset to source grade", null)}
-            >
-              Reset to source
-            </button>
+          {!previewsOnClip && (
+            <span className="inspector-color-note" role="status">
+              Clip grade kept
+            </span>
           )}
         </div>
+      )}
+      {source === undefined && !clip.gradeFrom && sourceGrade && (
+        <button
+          type="button"
+          className="text-button quiet"
+          disabled={disabled}
+          onClick={() => void save("Reset to source grade", null)}
+        >
+          Reset to source
+        </button>
       )}
       {restriction && <p className="inspector-color-note">{restriction}</p>}
       {clip.adjustment && <UngradedHere clip={clip} />}
@@ -914,7 +922,7 @@ export function ColorSection({
             projectId={projectId}
             clip={source === undefined ? clip : { ...clip, grade }}
             media={source}
-            drafts={drafts}
+            drafts={previewsOnClip}
             fps={fps}
             disabled={locked}
           />

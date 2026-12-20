@@ -1,4 +1,4 @@
-import { clipEnd, cutRoom } from "../../../shared/timeline/apply";
+import { useRef } from "react";
 import {
   TRANSITION_ALIGNMENTS,
   TRANSITION_KINDS,
@@ -9,7 +9,8 @@ import { TimecodeText } from "../../components/TimecodeText";
 import { TRANSITION_NAMES } from "../../../shared/timeline/transition";
 import { SelectMenu } from "../../components/SelectMenu";
 import { trackRows } from "../../timeline/math";
-import { editTimeline } from "../timeline";
+import { editTimeline, useTimeline } from "../timeline";
+import { transitionEdit } from "../transitionEdit";
 import { ValueField } from "./ValueField";
 
 const ALIGNMENT_LABELS: Record<Transition["alignment"], string> = {
@@ -29,18 +30,13 @@ export function TransitionSection({
   /** The clip the transition leads into. */
   incoming: string;
 }) {
+  const linked = useTimeline((state) => state.linkedSelection);
+  const lengthEdit = useRef<(change: Partial<Transition>) => void>(null);
   const to = timeline.clips.find((clip) => clip.id === incoming);
-  const from =
-    to &&
-    timeline.clips.find(
-      (clip) =>
-        clip.track === to.track &&
-        clipEnd(clip) === to.start &&
-        clip.transitionOut,
-    );
-  const transition = to?.transitionIn;
-  if (!to || !from || !transition)
+  const selected = to && transitionEdit(timeline, to, linked);
+  if (!to || !selected)
     return <p className="inspector-empty">Select a clip to inspect it.</p>;
+  const { transition } = selected;
   const track = trackRows(timeline.tracks, {
     video: 0,
     audio: 0,
@@ -48,14 +44,12 @@ export function TransitionSection({
     divider: 0,
   }).rows.find((row) => row.track.index === to.track);
   const edit = (change: Partial<Transition>) =>
-    void editTimeline(projectId, "Edit transition", () => [
-      {
-        type: "setTransition",
-        from: from.id,
-        to: to.id,
-        transition: { ...transition, ...change },
-      },
-    ]);
+    void editTimeline(
+      projectId,
+      "Edit transition",
+      () => selected.commands(change),
+      timeline,
+    );
   return (
     <div className="inspector-content">
       <div className="inspector-clip" data-kind={to.kind}>
@@ -88,10 +82,17 @@ export function TransitionSection({
           value={transition.duration}
           unit="frames"
           min={1}
-          max={cutRoom(timeline, from, to, transition.alignment).frames}
+          max={selected.maxDuration}
           fps={timeline.fps}
+          onStart={() => {
+            lengthEdit.current = edit;
+          }}
           onCommit={(duration) => {
-            if (duration !== null) edit({ duration });
+            if (duration !== null) lengthEdit.current?.({ duration });
+            lengthEdit.current = null;
+          }}
+          onCancel={() => {
+            lengthEdit.current = null;
           }}
         />
         <div className="inspector-field">

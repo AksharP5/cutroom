@@ -247,7 +247,7 @@ A clip and its linked partners count as one selection. With two or more selected
 
 ## View and review
 
-Alt+Shift+S shows the viewer's safe zones and Shift+G its thirds grid. Shift+D shows every graded clip ungraded in the viewer until you press it again, and the Colour section reads Bypassed meanwhile. Exports keep the grade. G shows an RGB parade and vectorscope in the inspector, opening it if needed. Use the scopes to compare a source before and after **Colour → All of → Match**. Scopes need GPU playback.
+Alt+Shift+S shows the viewer's safe zones and Shift+G its thirds grid. Shift+D shows every graded clip ungraded in the viewer until you press it again, and the Colour section reads Bypassed meanwhile. Exports keep the grade. G shows an RGB parade and vectorscope in the inspector, opening it if needed. Use the scopes to compare a source before and after **Colour → Source → Match**. Scopes need GPU playback.
 
 While typing a note, Enter adds it and Shift+Enter starts a new line. Esc discards the draft. Ctrl+Z undoes typing first, then strokes, and Ctrl+Shift+Z brings them back.
 
@@ -304,7 +304,7 @@ On the picture, a Select click picks the topmost clip under the pointer, Alt-cli
 
 Drag a file from Media onto a track to add it, or drag the source viewer's picture or waveform to add its marked part. A drop overwrites only the frames it covers. Hold Ctrl+Shift, or Cmd+Shift on macOS, while dropping to insert instead. Drop picture above the top video track or sound below the last audio track to add a track.
 
-A transition is a box with a diagonal across its cut. Click it to select it, drag either end to change its length, and press Delete or Backspace to remove it.
+A transition is a box with a diagonal across its cut. Click it to select it, drag either end to change its length, and press Delete or Backspace to remove it. With linked selection on, linked transitions at the same cut follow only if their kind, length and alignment match. Turn it off with Ctrl+Shift+L to change just the selected transition.
 
 Alt-click or Ctrl-click a clip's gain line to add a volume point, and again on a point to delete it. Drag the line to set the clip's gain, or a point to move it. Hold Shift for fine steps. A mostly sideways drag that starts on the line moves the clip instead.
 

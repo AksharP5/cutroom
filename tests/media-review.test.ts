@@ -524,9 +524,12 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       `#!/usr/bin/env bun
 import {appendFile} from "node:fs/promises";
 const args=process.argv.slice(2);
-await appendFile(${JSON.stringify(log)},JSON.stringify(args)+"\\n");
-const child=Bun.spawn([${JSON.stringify(Bun.which("ffmpeg"))},...args],{stdin:"ignore",stdout:"inherit",stderr:"inherit"});
-process.exitCode=await child.exited;
+const child=Bun.spawn([${JSON.stringify(Bun.which("ffmpeg"))},...args],{stdin:"ignore",stdout:"inherit",stderr:"pipe"});
+const stderr=await new Response(child.stderr).text();
+const code=await child.exited;
+await appendFile(${JSON.stringify(log)},JSON.stringify({args,error:code===0 ? null : stderr})+"\\n");
+process.stderr.write(stderr);
+process.exitCode=code;
 `,
     );
     await chmod(executable, 0o755);
@@ -574,16 +577,38 @@ process.exitCode=await child.exited;
           result = await media.request(f.project, name, "filmstrip");
         }
         expect(result.metadata?.count).toBe(11);
-        const calls = z.array(z.array(z.string())).parse(
-          (await readFile(log, "utf8"))
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line)),
+        const attempt = z.object({
+          args: z.array(z.string()),
+          error: z.string().nullable(),
+        });
+        const calls = (await readFile(log, "utf8"))
+          .trim()
+          .split("\n")
+          .map((line) => attempt.parse(JSON.parse(line)));
+        const first = calls[0]!;
+        const bsf = first.args.indexOf("-bsf:v");
+        expect(bsf).toBeGreaterThanOrEqual(0);
+        expect(bsf).toBeLessThan(first.args.indexOf("-i"));
+        expect(first.args[bsf + 1]).toBe("noise=drop=not(key)");
+        if (first.error !== null) {
+          expect(first.error).toMatch(
+            /option\s+bsf(?::v)?\b.*cannot be applied to input/i,
+          );
+          expect(calls[1]!.args).toEqual(first.args.toSpliced(bsf, 2));
+          calls.shift();
+        }
+        expect(calls.map(({ error }) => error)).toEqual([null, null]);
+        const pass = calls[0]!.args;
+        const seek = calls[1]!.args;
+        expect(pass.filter((arg) => arg === "-skip_frame")).toHaveLength(1);
+        expect(pass[pass.indexOf("-skip_frame") + 1]).toBe("nokey");
+        expect(pass).not.toContain("-ss");
+        expect(seek).not.toContain("-skip_frame");
+        expect(seek.filter((arg) => arg === "-ss")).toHaveLength(1);
+        expect(Number(seek[seek.indexOf("-ss") + 1])).toBeCloseTo(
+          (599 * 1001) / 30000,
+          5,
         );
-        expect(
-          calls.filter((args) => args.includes("-skip_frame")),
-        ).toHaveLength(1);
-        expect(calls.filter((args) => args.includes("-ss"))).toHaveLength(1);
         const sprite = z
           .string()
           .parse(await media.sprite(f.project, result.key));
