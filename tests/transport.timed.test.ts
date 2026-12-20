@@ -5,6 +5,7 @@ import {
   velocity,
 } from "../src/client/edit/transport";
 import type {
+  RuntimePlayer,
   TransportEvent,
   TransportState,
 } from "../src/client/edit/transport";
@@ -689,16 +690,33 @@ test("Space while the picture is taking an edit plays once it has, Space again t
     );
     player.dispatch({ type: "toggle" });
     await Bun.sleep(10);
-    expect(player.use.getState().state.kind).toBe("stopped");
+    expect(player.use.getState()).toMatchObject({
+      state: { kind: "stopped" },
+      starting: true,
+    });
     expect(plays).toBe(0);
     landed();
     await Bun.sleep(10);
-    expect(player.use.getState().state.kind).toBe("playing");
+    expect(player.use.getState()).toMatchObject({
+      state: { kind: "playing" },
+      starting: false,
+    });
     expect(plays).toBe(1);
 
     player.dispatch({ type: "toggle" });
     player.dispatch({ type: "toggle" });
+    expect(player.use.getState().starting).toBe(true);
     player.dispatch({ type: "toggle" });
+    expect(player.use.getState().starting).toBe(false);
+    landed();
+    await Bun.sleep(10);
+    expect(player.use.getState().state.kind).toBe("stopped");
+    expect(plays).toBe(1);
+
+    // Moving the playhead takes a waiting start back too.
+    player.dispatch({ type: "toggle" });
+    player.seek(40);
+    expect(player.use.getState().starting).toBe(false);
     landed();
     await Bun.sleep(10);
     expect(player.use.getState().state.kind).toBe("stopped");
@@ -777,6 +795,57 @@ test("a shuttle keeps running when the first animation frame timestamp precedes 
     expect(player.use.getState().frame).toBeLessThan(119);
   } finally {
     player.attach(null);
+    [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
+  }
+});
+
+test("a playing handoff restores the new document's sound before pausing the muted old one; any other swap pauses first", () => {
+  const globals = globalThis as Record<string, unknown>;
+  const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
+  globals.requestAnimationFrame = () => 1;
+  globals.cancelAnimationFrame = () => {};
+  const calls: string[] = [];
+  const player = (name: string): RuntimePlayer => ({
+    play: () => calls.push(`${name} play`),
+    pause: () => calls.push(`${name} pause`),
+    seek() {},
+    time: () => 1,
+    clock: () => null,
+    playing: () => true,
+    setMuted: (muted) => calls.push(`${name} muted ${muted}`),
+    setVolume: (volume) => calls.push(`${name} volume ${volume}`),
+  });
+  try {
+    const swap = (playing: boolean, startedForPlay: boolean) => {
+      const transport = createTransport();
+      transport.setTimeline({
+        fps: { num: 30, den: 1 },
+        duration: 300,
+        range: { in: null, out: null },
+      });
+      transport.attach(player("old"), 0);
+      if (playing) transport.dispatch({ type: "toggle" });
+      transport.setVolume(0.2);
+      calls.length = 0;
+      transport.attach(player("new"), 60, startedForPlay);
+      return calls.filter((call) => !call.endsWith("play"));
+    };
+    expect(swap(true, true)).toEqual([
+      "new volume 0.2",
+      "new muted false",
+      "old pause",
+    ]);
+    for (const [playing, startedForPlay] of [
+      [true, false],
+      [false, true],
+      [false, false],
+    ] as const)
+      expect(swap(playing, startedForPlay)).toEqual([
+        "old pause",
+        "new volume 0.2",
+        "new muted false",
+      ]);
+  } finally {
     [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
   }
 });

@@ -4,7 +4,11 @@ import {
   CommandSchema,
   emptyTimelineSettings,
 } from "../src/shared/timeline/schema";
-import type { CommandInput, Timeline } from "../src/shared/timeline/schema";
+import type {
+  Clip,
+  CommandInput,
+  Timeline,
+} from "../src/shared/timeline/schema";
 import {
   parseComposition,
   patchComposition,
@@ -925,4 +929,167 @@ test("a layout that shows an angle hidden with its own sound mutes that sound an
   expect(unmuted.html.match(/<video id="scr"[^>]*>/)![0]).not.toMatch(
     /\smuted[\s=]/,
   );
+});
+
+test("a crop edited in source on one shot survives switching another shot, and choosing its layout again restores the preset", () => {
+  const base = setup();
+  const cut = save(base.html, base.timeline, [
+    { type: "split", at: 90, clipIds: ["cam", "scr", "voice"] },
+  ]);
+  const edited = cut.html.replace("0px 640px)", "0px 650px)");
+  expect(edited).not.toBe(cut.html);
+  const { timeline } = parseComposition(edited, settingsOf(cut.timeline), {
+    mediaLengths,
+  });
+  const preset = cam(cut.timeline).crop;
+  expect(cam(timeline)).toMatchObject({ scene: "side", crop: { left: 650 } });
+  const switched = save(edited, timeline, [
+    { type: "setScene", from: 90, to: 180, scene: "camera" },
+  ]);
+  expect(cam(switched.timeline)).toEqual(cam(timeline));
+  expect(switched.html).toContain("0px 650px)");
+  const right = switched.timeline.clips.find(
+    (c) => c.track === 1 && c.start === 90,
+  )!;
+  expect(right.scene).toBe("camera");
+  const reset = save(switched.html, switched.timeline, [
+    { type: "setScene", from: 0, to: 90, scene: "side" },
+  ]);
+  expect(cam(reset.timeline).crop).toEqual(preset);
+});
+
+test("only a crop edited in source survives another edit; other placement written outside the scene is placed again", () => {
+  const base = setup();
+  const settings = settingsOf(base.timeline);
+  const read = (html: string, from = settings) =>
+    parseComposition(html, from, { mediaLengths }).timeline;
+  const other: CommandInput = { type: "setClip", clipId: "voice", volume: 0.5 };
+  const placement = ({ enabled, x, y, scaleX, scaleY, crop }: Clip) => ({
+    enabled,
+    x,
+    y,
+    scaleX,
+    scaleY,
+    crop,
+  });
+  const placedAs = (edited: Timeline, commands: CommandInput[]) =>
+    placement(cam(run(edited, commands)));
+
+  const withoutScreen = read(
+    base.html.replace(/<video id="scr"[^>]*><\/video>\n?/, ""),
+  );
+  expect(cam(withoutScreen).x).toBe(640);
+  expect(placedAs(withoutScreen, [other])).toEqual(
+    placedAs(withoutScreen, [
+      { type: "setScene", from: 0, to: 180, scene: "side" },
+    ]),
+  );
+
+  const head = { x: 0.05, y: 0.05, width: 0.2, height: 0.3 };
+  const newHead = read(base.html, {
+    ...settings,
+    sources: {
+      ...settings.sources,
+      "camera.mp4": { ...settings.sources!["camera.mp4"]!, head },
+    },
+  });
+  expect(placedAs(newHead, [other])).toEqual(
+    placedAs(base.timeline, [{ type: "setSource", src: "camera.mp4", head }]),
+  );
+
+  const hidden = {
+    ...base.timeline,
+    clips: base.timeline.clips.map((c) =>
+      c.id === "cam" ? { ...c, enabled: false } : c,
+    ),
+  };
+  expect(placedAs(hidden, [other])).toEqual(placement(cam(base.timeline)));
+
+  const onCamera = run(base.timeline, [
+    { type: "setScene", from: 0, to: 180, scene: "camera" },
+  ]);
+  const shown = {
+    ...onCamera,
+    clips: onCamera.clips.map((c) =>
+      c.id === "scr" ? { ...c, enabled: true } : c,
+    ),
+  };
+  expect(run(shown, [other]).clips.find((c) => c.id === "scr")!.enabled).toBe(
+    false,
+  );
+});
+
+test("a project resized in source places every layout for the new size on the next edit", () => {
+  const sizes = new Map([
+    ["camera.mp4", { width: 1920, height: 1080 }],
+    ["screen.mp4", { width: 1440, height: 1080 }],
+  ]);
+  const at =
+    (frameSize: { width: number; height: number }) =>
+    (timeline: Timeline, commands: CommandInput[]) =>
+      applyAll(
+        timeline,
+        commands.map((c) => CommandSchema.parse(c)),
+        {
+          mediaLengths,
+          frameSize,
+          mediaSizes: sizes,
+          newId: (b) => `${b}-${++ids}`,
+          onCreate: (id, o) => origins.set(id, o),
+        },
+      );
+  const big = takeHtml().replace(
+    'data-width="1920" data-height="1080"',
+    'data-width="3840" data-height="2160"',
+  );
+  for (const scene of ["camera", "screen", "side", "inset", "half"] as const) {
+    const layout = (
+      frame: { width: number; height: number },
+      source: string,
+    ) => {
+      const parsed = parseComposition(source, emptyTimelineSettings(), {
+        mediaLengths,
+      });
+      const placed = at(frame)(parsed.timeline, [
+        ...(["camera", "screen"] as const).map((role) => ({
+          type: "setSource" as const,
+          src: `${role}.mp4`,
+          role,
+          take: { id: "demo", offset: 0 },
+        })),
+        { type: "setScene", from: 0, to: 180, scene },
+      ]);
+      return {
+        html: patchComposition(parsed, placed, origins),
+        timeline: placed,
+      };
+    };
+    const large = layout({ width: 3840, height: 2160 }, big);
+    const resized = parseComposition(
+      large.html.replace(
+        'data-width="3840" data-height="2160"',
+        'data-width="1920" data-height="1080"',
+      ),
+      settingsOf(large.timeline),
+      { mediaLengths },
+    ).timeline;
+    const small = { width: 1920, height: 1080 };
+    const after = at(small)(resized, [
+      { type: "setClip", clipId: "voice", volume: 0.5 },
+    ]);
+    const fresh = layout(small, takeHtml()).timeline;
+    for (const id of ["cam", "scr"]) {
+      const placement = (t: Timeline) => {
+        const { enabled, x, y, scaleX, scaleY, crop } = t.clips.find(
+          (c) => c.id === id,
+        )!;
+        return { enabled, x, y, scaleX, scaleY, crop };
+      };
+      expect([scene, id, placement(after)]).toEqual([
+        scene,
+        id,
+        placement(fresh),
+      ]);
+    }
+  }
 });

@@ -4,7 +4,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { createMediaService } from "../src/server/media/service";
+import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { PreviewTimingSchema } from "../src/shared/preview";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import type { CommandInput } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 
 test("the preview joins kept stereo samples and a pending edit cannot invalidate the playing range", async () => {
@@ -184,6 +188,81 @@ test("the preview joins cuts at whole-sample frame times and leaves partial samp
     expect((await offer()).status).toBe(204);
   } finally {
     await editor.dispose();
+    await fixture.close();
+  }
+});
+
+test("a WAV track whose routing Cutroom saved joins on the first open", async () => {
+  const fixture = await projectFixture();
+  const { store, review, app, request } = fixture;
+  const media = createMediaService({});
+  const editor = createHyperframesApi(store, review, media);
+  app.route("/api/cutroom", createTimelineRoutes(store, review));
+  app.route("/api", editor);
+  try {
+    const project = await store.create({
+      name: "Interview",
+      width: 320,
+      height: 240,
+      duration: 2,
+    });
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "anoisesrc=d=3:r=48000",
+      "-ac",
+      "2",
+      join(project.path, "take.wav"),
+    ]);
+    const timeline = `/projects/${project.id}`;
+    const edit = async (commands: CommandInput[]) => {
+      const { revision } = TimelineViewSchema.parse(
+        await (await request(`${timeline}/timeline`)).json(),
+      );
+      const result = await request(`${timeline}/commands`, "POST", {
+        expectedRevision: revision,
+        commands,
+      });
+      expect(result.status).toBe(200);
+    };
+    await edit([
+      {
+        type: "insert",
+        track: 0,
+        at: 0,
+        clip: { id: "voice", kind: "audio", src: "take.wav", duration: 60 },
+      },
+    ]);
+    await edit([{ type: "split", at: 30, clipIds: ["voice"] }]);
+    // Setting a fader saves the track's routing; returning it to 1 leaves that routing in place.
+    await edit([{ type: "setTrack", index: 0, volume: 0.5 }]);
+    await edit([{ type: "setTrack", index: 0, volume: 1 }]);
+    const redirect = await app.request(
+      `/api/projects/${project.id}/isolated-preview?document=open`,
+    );
+    const page = redirect.headers.get("location")!;
+    const navigation = await app.request(page, {
+      headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+    });
+    const revision = /"revision":"([0-9a-f]{64})"/.exec(
+      await navigation.text(),
+    )?.[1];
+    const plan = await app.request(
+      `${page.split("?")[0]}/take.wav?document=open&cutroom-pcm-plan=${revision}`,
+    );
+    expect(plan.status).toBe(200);
+    expect(
+      z
+        .object({ pieces: z.array(z.object({ id: z.string() })) })
+        .parse(await plan.json())
+        .pieces.at(0)?.id,
+    ).toBe("voice");
+  } finally {
+    await editor.dispose();
+    await media.dispose();
     await fixture.close();
   }
 });

@@ -12,6 +12,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
+import { setPriority } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -89,6 +90,8 @@ async function scan() {
     body += typeof chunk === "string" ? chunk : chunk.toString("utf8");
   const input = Input.parse(JSON.parse(body));
   const { wav } = input;
+  // Measuring the mix runs while someone edits and plays: it gives way to the editor and the preview.
+  if (!wav) setPriority(19);
   const progress = (stage: string, progress: number) => {
     if (wav) send({ type: "progress", stage, progress });
   };

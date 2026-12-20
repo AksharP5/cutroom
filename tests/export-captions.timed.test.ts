@@ -6,6 +6,7 @@ import { renderCaptions } from "../src/server/captions/captions";
 import { captionExport } from "../src/server/hyperframes/captionExport";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import { keyframeStyle } from "../src/server/timeline/keyframes";
 
 const fps = { num: 30000, den: 1001 };
 const dimensions = { id: "captions", width: 320, height: 180 };
@@ -62,7 +63,7 @@ test("authored motion and other drawable content cannot be held as generated cap
   try {
     await writeFile(join(root, "captions.html"), captions("karaoke"));
     const eligible = (html: string) =>
-      captionExport(html, root, undefined, new Set());
+      captionExport(html, root, undefined, new Set(), fps);
     expect((await eligible(page))?.layer).toHaveLength(2);
     for (const rule of [
       ".stage{animation:fade 2s}",
@@ -75,6 +76,35 @@ test("authored motion and other drawable content cannot be held as generated cap
     expect(
       await eligible(page.replace("</head>", "<script>void 0</script></head>")),
     ).toBeUndefined();
+    // A scene's Hold keyframes on footage leave the captions' changes where they were.
+    const keyframes = "position 0 0 0 hold, 1.668333 -106.67 0 hold";
+    const sheet = keyframeStyle([keyframes], fps)!;
+    const keyframed = (style: string) =>
+      eligible(
+        page
+          .replace("</head>", `${style}</head>`)
+          .replace(
+            "</main>",
+            `<video id="v" src="v.mp4" muted data-start="0" data-duration="5.005" data-track-index="1" data-cutroom-keyframes="${keyframes}"></video></main>`,
+          ),
+      );
+    expect((await keyframed(sheet))?.hosts.size).toBe(2);
+    expect(
+      await keyframed(sheet.replace("--cutroom-keyframes-span:", "--x:")),
+    ).toBeUndefined();
+    // The sheet would move a host that carried keyframes, so that host is not held.
+    expect(
+      (
+        await eligible(
+          page
+            .replace("</head>", `${sheet}</head>`)
+            .replace(
+              'id="first"',
+              `id="first" data-cutroom-keyframes="${keyframes}"`,
+            ),
+        )
+      )?.hosts.has("first"),
+    ).toBe(false);
     expect(
       (await eligible(page.replace("</main>", "<div>Art</div></main>")))?.layer,
     ).toHaveLength(0);

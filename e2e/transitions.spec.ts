@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
@@ -195,15 +195,12 @@ test("selected cuts get transitions by scope in one edit and skip missing handle
   }
 });
 
-test("in Trim, a press at a crossfaded sound cut rolls the cut instead of taking the crossfade", async ({
-  page,
-  request,
-}) => {
+async function audioCrossfade(page: Page, request: APIRequestContext) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
         data: {
-          name: "Roll a crossfade",
+          name: "Audio crossfade",
           width: 320,
           height: 240,
           duration: 4,
@@ -231,9 +228,89 @@ test("in Trim, a press at a crossfaded sound cut rolls the cut instead of taking
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator(".tl-lanes [data-clip]")).toHaveCount(4);
   await page.keyboard.press("Control+a");
+  const commands = `/api/cutroom/projects/${project.id}/commands`;
+  const saved = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === commands,
+  );
   await page.keyboard.press("Shift+t");
+  const { revision } = TimelineViewSchema.parse(await (await saved).json());
   const mark = page.locator('[data-transition="a1"]');
   await expect(mark).toBeVisible();
+  const lengths = async () =>
+    Object.fromEntries(
+      (await read()).flatMap(({ id, transitionIn }) =>
+        transitionIn ? [[id, transitionIn.duration]] : [],
+      ),
+    );
+  return { mark, read, lengths, commands, revision };
+}
+
+test("changing a Shift+T crossfade in the inspector keeps the picture cut hard", async ({
+  page,
+  request,
+}) => {
+  const { mark, lengths } = await audioCrossfade(page, request);
+  await mark.click();
+  const length = page.getByRole("textbox", { name: "Length", exact: true });
+  await expect(length).toHaveValue("2 f");
+  await length.fill("4");
+  await length.press("Enter");
+  await expect.poll(lengths).toEqual({ a1: 4 });
+  await page.reload();
+  await mark.click();
+  await expect(length).toHaveValue("4 f");
+  await expect(page.locator("[data-transition]")).toHaveCount(1);
+});
+
+for (const track of ["a", "v"]) {
+  const sound = track === "a";
+  test(`a pending Length edit ${sound ? "refuses a changed crossfade" : "leaves a new picture dissolve alone"}`, async ({
+    page,
+    request,
+  }) => {
+    const { mark, lengths, commands, revision } = await audioCrossfade(
+      page,
+      request,
+    );
+    await mark.click();
+    const length = page.getByRole("textbox", { name: "Length", exact: true });
+    await length.fill("4");
+    const duration = sound ? 8 : 2;
+    const saved = await request.post(commands, {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "setTransition",
+            from: `${track}0`,
+            to: `${track}1`,
+            linked: false,
+            transition: { duration },
+          },
+        ],
+      },
+    });
+    expect(saved.ok(), await saved.text()).toBe(true);
+    await expect(
+      page.locator(`[data-transition-length="${track}1"]`),
+    ).toHaveText(String(duration));
+    await expect(length).toHaveValue("4");
+    await length.press(sound ? "Enter" : "Tab");
+    if (sound) {
+      await expect(page.locator(".toast")).toContainText(
+        "An agent changed those clips first.",
+      );
+      await expect(length).toHaveValue("8 f");
+    }
+    await expect.poll(lengths).toEqual(sound ? { a1: 8 } : { a1: 4, v1: 2 });
+  });
+}
+
+test("in Trim, a press at a crossfaded sound cut rolls the cut instead of taking the crossfade", async ({
+  page,
+  request,
+}) => {
+  const { mark, read } = await audioCrossfade(page, request);
   await page.keyboard.press("t");
 
   const box = (await mark.boundingBox())!;
@@ -255,4 +332,99 @@ test("in Trim, a press at a crossfaded sound cut rolls the cut instead of taking
   const crossfade = (await read()).find((clip) => clip.id === "a1")!;
   expect(crossfade.transitionIn?.duration).toBe(2);
   await expect(mark).not.toHaveClass(/selected/);
+});
+
+test("a paused sound crossfade leaves a picture effect that starts later where Go to time puts it", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Late effect", width: 640, height: 360, duration: 8 },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-nostdin",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:sample_rate=48000:d=12",
+    join(project.path, "tone.wav"),
+  ]);
+  // The badge's slide is on a pseudo-element of a clip that only shows from 2 s, so the
+  // runtime cannot see it when the page loads.
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>
+#badge::before{content:"";display:block;width:160px;height:160px;background:#f44;animation:slide 4s linear both}
+@keyframes slide{to{transform:translateX(400px)}}
+</style></head><body><main data-composition-id="main" data-fps="30" data-duration="8" data-width="640" data-height="360">
+<div class="clip" data-start="0" data-duration="8" data-track-index="0"><div id="first" data-start="0" data-duration="2"></div><div id="badge" data-start="2" data-duration="6"></div></div>
+<audio id="a" class="clip" data-start="0" data-duration="4" data-track-index="1" src="tone.wav" data-media-start="1"></audio>
+<audio id="b" class="clip" data-start="4" data-duration="4" data-track-index="1" src="tone.wav" data-media-start="6"></audio>
+</main></body></html>`,
+  );
+  const { revision } = TimelineViewSchema.parse(
+    await (
+      await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+    ).json(),
+  );
+  const edit = await request.post(
+    `/api/cutroom/projects/${project.id}/commands`,
+    {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "setTransitions",
+            cuts: [
+              {
+                from: "a",
+                to: "b",
+                transition: {
+                  kind: "dissolve",
+                  duration: 12,
+                  alignment: "center",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  expect(edit.ok(), await edit.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const badge = page.frameLocator("iframe[data-live]").locator("#badge");
+  for (const time of ["0200", "0400"]) {
+    await page.getByRole("button", { name: /^Current time/ }).click();
+    await page.getByLabel("Go to time").pressSequentially(time);
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("button", { name: /^Current time/ }),
+    ).toHaveText(`00:00:${time.slice(0, 2)}:${time.slice(2)}`);
+  }
+  await expect
+    .poll(() =>
+      badge.evaluate(async (element) => {
+        const frame: Window & {
+          __player?: { getTime(): number };
+          __hfWaitForSeekCompletion?: () => Promise<void>;
+        } = window;
+        if (frame.__player?.getTime() !== 4) return null;
+        await frame.__hfWaitForSeekCompletion?.();
+        return getComputedStyle(element, "::before").transform;
+      }),
+    )
+    .toBe("matrix(1, 0, 0, 1, 200, 0)");
+  expect(
+    await badge.evaluate(() =>
+      document.getAnimations().map(({ playState }) => playState),
+    ),
+  ).toEqual(["paused"]);
 });
