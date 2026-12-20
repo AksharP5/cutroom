@@ -91,20 +91,24 @@ test("hidden audio keeps its animations wherever authored CSS could start one la
 
 test("a scene page's own keyframe sheet still lets hidden audio skip its animations", () => {
   const motion = "position 0 0 0, 1 120 0";
-  const sheet = keyframeStyle([motion], { num: 30, den: 1 })!;
-  const page = (keyframes: string) =>
-    `<html><head>${transitionStyle()}${keyframes}</head><body><main data-composition-id="main" data-fps="30"><video src="v.mp4" muted data-start="0" data-duration="2" data-cutroom-keyframes="${motion}"></video><audio src="a.wav" data-start="0" data-duration="2" data-transition-out="dissolve"></audio></main></body></html>`;
+  const keyframes = (value: string) =>
+    keyframeStyle([value], { num: 30, den: 1 })!
+      .split("\n")
+      .slice(1, -1)
+      .join("\n");
+  // The compiled page merges Cutroom's sheets and the page's own styles into one.
+  const page = (sheet: string, authored: string) =>
+    `<html><head>${trackStackingStyle("main", [0]).replace("</style>", `\n\n${TRANSITION_CSS}\n\n${sheet}\n\n${authored}</style>`)}</head><body><main data-composition-id="main" data-fps="30"><video src="v.mp4" muted data-start="0" data-duration="2" data-cutroom-keyframes="${motion}"></video><audio src="a.wav" data-start="0" data-duration="2" data-transition-out="dissolve"></audio></main></body></html>`;
   const served = (source: string) =>
     previewDocument(source, "index.html", "").html.includes(
       ":where(audio:not([controls]))",
     );
-  expect(served(page(sheet))).toBe(true);
+  expect(served(page(keyframes(motion), "main{color:white}"))).toBe(true);
   expect(
-    served(
-      page(
-        sheet.replace("</style>", "#badge::before{animation:slide 4s}</style>"),
-      ),
-    ),
+    served(page(keyframes(motion), "#badge::before{animation:slide 4s}")),
+  ).toBe(false);
+  expect(
+    served(page(keyframes("position 0 0 0, 1 60 0"), "main{color:white}")),
   ).toBe(false);
 });
 

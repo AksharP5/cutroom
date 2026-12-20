@@ -75,7 +75,8 @@ export function previewTransitionCss(
   if (!generated) return null;
   return {
     text: text.replace(rules, `${rules}\n${hiddenAudio}`),
-    authored: text.replace(rules, ""),
+    before: prefix,
+    after: text.slice(prefix.length + rules.length),
   };
 }
 
