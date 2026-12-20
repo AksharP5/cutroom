@@ -49,6 +49,7 @@ g.cancelAnimationFrame ??= (h: number) => clearTimeout(h);
 
 const { connectPreview } = await import("../src/client/edit/preview");
 const { useWorkspace } = await import("../src/client/workspace");
+const { usePipeline } = await import("../src/client/pipeline/setting");
 
 const sent: { id: string; action: string }[] = [];
 const contentWindow = {
@@ -159,6 +160,37 @@ test("an abandoned mix confirmation cannot replace the current playing level", a
     deliver({ id, mixApplied: true, state: { ...state, mixSignature: "old" } });
     expect(preview.state.mixSignature).toBe("current");
   } finally {
+    preview.dispose();
+  }
+});
+
+test("parking videos in a playing preview keeps its clock", async () => {
+  const preview = connectPreview(frame, {
+    onUnload() {},
+    onRampFailure() {},
+    mixScope: {} as never,
+  });
+  usePipeline.setState({ active: true });
+  try {
+    deliver({});
+    const activating = preview.activate();
+    deliver({ id: await answer("paint") });
+    await activating;
+    preview.player.play();
+    deliver({
+      id: await answer("play"),
+      state: { ...state, playing: true, time: 10 },
+    });
+    // A replacement repaints after parking; its document keeps playing meanwhile.
+    preview.pipeline(true, ["v0"], []);
+    deliver({
+      type: "clock",
+      time: 12,
+      at: performance.timeOrigin + performance.now(),
+    });
+    expect(preview.player.time(performance.now())).toBeGreaterThanOrEqual(12);
+  } finally {
+    usePipeline.setState({ active: false });
     preview.dispose();
   }
 });
