@@ -185,6 +185,11 @@ export const PreviewTimingSchema = z.object({
       body: z.string().nullable(),
       /** The whitespace text just before the clip, which comes and goes with it. */
       space: z.string(),
+      /**
+       * The captions host just before the clip's gap, when nothing else sits between them, so
+       * a clip added to an otherwise empty gap goes right after it in place.
+       */
+      follows: z.string().optional(),
       /** The clip's served markup, for adding it to a loaded document. */
       html: z.string().nullable(),
     }),

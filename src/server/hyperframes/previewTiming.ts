@@ -234,6 +234,11 @@ function takeSwappableScenes(document: DefaultTreeAdapterTypes.Document) {
     string,
     { hash: string; file: string | undefined; parts: string[] }
   >();
+  /** The marker left where each scene's host was. */
+  const markers = new Map<
+    DefaultTreeAdapterTypes.ChildNode,
+    DefaultTreeAdapterTypes.Element
+  >();
   for (const [name, elements] of parts) {
     const hosts = elements.filter((element) => element.tagName !== "style");
     const host = hosts[0];
@@ -257,9 +262,10 @@ function takeSwappableScenes(document: DefaultTreeAdapterTypes.Document) {
       const marker = defaultTreeAdapter.createCommentNode(`hf-scene:${name}`);
       marker.parentNode = parent;
       parent.childNodes[parent.childNodes.indexOf(element)] = marker;
+      if (element === host) markers.set(marker, host);
     }
   }
-  return scenes;
+  return { scenes, markers };
 }
 
 /** The text of the zoom stylesheet a source holds, as Cutroom writes it. */
@@ -280,7 +286,8 @@ function timingOf(
   timing: PreviewTiming;
   sceneParts: ReadonlyMap<string, string>;
 } {
-  const swappable = takeSwappableScenes(document);
+  const { scenes: swappable, markers: sceneHosts } =
+    takeSwappableScenes(document);
   const clips: PreviewTiming["clips"] = [];
   const isReferenced = hfReferences(html).has;
   const { titleData, expectedStyles, styles, elements } = titleContract(
@@ -475,8 +482,37 @@ function timingOf(
   // remains around it is structure, so the clip's place is its parent and the gap it fills.
   const places = new Map<
     DefaultTreeAdapterTypes.Element,
-    { parent: DefaultTreeAdapterTypes.ParentNode; gap: number; space: string }
+    {
+      parent: DefaultTreeAdapterTypes.ParentNode;
+      gap: number;
+      space: string;
+      follows: string | undefined;
+    }
   >();
+  // New clips are written after every other child, so the first one after generated captions
+  // has no clip beside it. The captions host it follows is the one structure it can be placed by.
+  let byClipId: Map<string, DefaultTreeAdapterTypes.Element[]> | undefined;
+  const captionsHost = (
+    node: DefaultTreeAdapterTypes.ChildNode | undefined,
+  ) => {
+    const host = node && ("tagName" in node ? node : sceneHosts.get(node));
+    const id = host && attribute(host, "data-hf-cutroom-clip-id");
+    if (!host || !id || attribute(host, "data-track-kind") !== "captions")
+      return undefined;
+    if (!byClipId) {
+      byClipId = new Map();
+      for (const element of elements) {
+        const elementId = attribute(element, "data-hf-cutroom-clip-id");
+        if (!elementId) continue;
+        const same = byClipId.get(elementId);
+        if (same) same.push(element);
+        else byClipId.set(elementId, [element]);
+      }
+    }
+    return (byClipId.get(id) ?? []).every((element) => element === host)
+      ? id
+      : undefined;
+  };
   for (const parent of new Set(
     [...movable.keys()].map((node) => node.parentNode!),
   )) {
@@ -495,7 +531,12 @@ function timingOf(
         continue;
       }
       if ("tagName" in child && movable.has(child)) {
-        places.set(child, { parent, gap: kept.length, space });
+        places.set(child, {
+          parent,
+          gap: kept.length,
+          space,
+          follows: captionsHost(kept.at(-1)),
+        });
         space = "";
         continue;
       }
@@ -520,6 +561,7 @@ function timingOf(
         slot: `${order.get(place.parent)}:${place.gap}`,
         body: hash(serializeOuter(node)),
         space: place.space,
+        ...(place.follows && { follows: place.follows }),
       };
   }
   // A live document must install capture when its first adjustment arrives.

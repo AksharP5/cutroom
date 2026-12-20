@@ -155,7 +155,7 @@ interface PreviewWindow extends DiagnosticWindow {
 
 type LiveClip = Pick<
   PreviewTiming["clips"][number],
-  "id" | "slot" | "body" | "space"
+  "id" | "slot" | "body" | "space" | "follows"
 >;
 
 /**
@@ -163,7 +163,8 @@ type LiveClip = Pick<
  * come from the server. Clips that stay keep their place, their other attributes and their
  * order. A clip that changed otherwise is removed and added again. Removed clips leave
  * with the whitespace they own; each added clip goes next to a neighbour that stays, or
- * that was added before it, in its gap. A gap with no clip that stays reloads.
+ * that was added before it, in its gap. A gap with no clip that stays reloads, unless the
+ * server proved the element it follows: the first clip added there goes right after it.
  * Runs inside the preview too, so it uses nothing outside itself.
  */
 export function liveUpdatePlan(
@@ -176,10 +177,8 @@ export function liveUpdatePlan(
     }
   | { refuse: string } {
   const before = new Map(current.map((clip) => [clip.id, clip]));
-  if (
-    before.size !== current.length ||
-    new Set(next.map((clip) => clip.id)).size !== next.length
-  )
+  const listed = new Set(next.map((clip) => clip.id));
+  if (before.size !== current.length || listed.size !== next.length)
     return { refuse: "The preview clips are ambiguous." };
   const stays = (clip: LiveClip) => {
     const old = before.get(clip.id);
@@ -211,8 +210,13 @@ export function liveUpdatePlan(
   for (const [index, clip] of next.entries()) {
     if (kept.has(clip.id)) continue;
     const first = firstInGap.get(clip.slot);
-    if (first === undefined)
-      return { refuse: "Added clips need a fresh document." };
+    if (first === undefined) {
+      if (!clip.follows || before.has(clip.follows) || listed.has(clip.follows))
+        return { refuse: "Added clips need a fresh document." };
+      firstInGap.set(clip.slot, index);
+      after.push({ id: clip.id, after: clip.follows, before: null });
+      continue;
+    }
     // Clips in one gap are adjacent, so the neighbour in the list is the one in the page.
     if (index > first)
       after.push({ id: clip.id, after: next[index - 1]!.id, before: null });
@@ -4923,7 +4927,10 @@ function installPreviewBridge(
               !("body" in clip) ||
               !(clip.body === null || typeof clip.body === "string") ||
               !("space" in clip) ||
-              typeof clip.space !== "string"
+              typeof clip.space !== "string" ||
+              ("follows" in clip &&
+                clip.follows !== undefined &&
+                typeof clip.follows !== "string")
             )
               throw new Error("The preview clips changed.");
             markup.set(clip.id, Reflect.get(clip, "html"));
@@ -4932,6 +4939,9 @@ function installPreviewBridge(
               slot: clip.slot,
               body: clip.body,
               space: clip.space,
+              ...("follows" in clip && typeof clip.follows === "string"
+                ? { follows: clip.follows }
+                : {}),
             };
           });
           const change = plan(liveClips, incoming);
@@ -6287,11 +6297,12 @@ export function previewDocument(
     sourceTexts,
     timing && {
       ...timing,
-      clips: timing.clips.map(({ id, title, slot, body, space }) => ({
+      clips: timing.clips.map(({ id, title, slot, body, space, follows }) => ({
         id,
         slot,
         body,
         space,
+        follows,
         titleAttributes: title?.attributes.map(([name]) => name) ?? null,
         animated: Boolean(
           title?.attributes.some(
