@@ -25,6 +25,8 @@ import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type { PreviewTiming } from "../../shared/preview";
 import type { PcmPlan } from "./pcmPreview";
 import { safeMediaStyles } from "./rampPreview";
+import { isKeyframeSheet } from "./directPlan";
+import { KEYFRAME_STYLE_ATTRIBUTE } from "../timeline/keyframes";
 import type { EditFrame } from "../../shared/preview";
 import { adjustmentCapture } from "./adjustmentCapture";
 import { structureMarkup } from "./structureMarkup";
@@ -6178,6 +6180,8 @@ export function previewDocument(
   let externalStyle = false;
   const hiddenAudio: PreviewEdit[] = [];
   let authoredMotion = false;
+  const keyframeSheets: DefaultTreeAdapterTypes.Element[] = [];
+  const roots: { node: DefaultTreeAdapterTypes.Element; fps: Fps }[] = [];
   const { sources, edits: scriptEdits } = compositionScriptSources(
     document,
     composition,
@@ -6198,8 +6202,14 @@ export function previewDocument(
             ? previewTransitionCss(html.slice(at, end), timing)
             : null;
         if (preview) hiddenAudio.push({ at, end, text: preview.text });
-        authoredMotion ||= MAY_ANIMATE.test(preview?.authored ?? text);
+        if (timing.has(KEYFRAME_STYLE_ATTRIBUTE)) keyframeSheets.push(node);
+        else authoredMotion ||= MAY_ANIMATE.test(preview?.authored ?? text);
       }
+      if (!roots.length && timing.has("data-composition-id"))
+        roots.push({
+          node,
+          fps: snappedPreviewWindow(timing, { num: 30, den: 1 }).fps,
+        });
       authoredMotion ||=
         MAY_ANIMATE.test(timing.get("style") ?? "") ||
         timing.has("data-composition-src");
@@ -6243,7 +6253,14 @@ export function previewDocument(
     edits.push({ at: offset, end, text });
   // Once discovery finds no CSS animation, the runtime stops looking for ones that start later.
   // Keep the hidden audio's unless live timing rules out scripts and no authored CSS could start one.
-  if (dependencies !== null && !capture && !externalStyle && !authoredMotion)
+  // Cutroom's own keyframe sheet animates only clips that carry keyframes, from the start.
+  const [main] = roots;
+  const motion =
+    authoredMotion ||
+    keyframeSheets.some(
+      (sheet) => !main || !isKeyframeSheet(sheet, main.node, main.fps),
+    );
+  if (dependencies !== null && !capture && !externalStyle && !motion)
     edits.push(...hiddenAudio);
   const normalized = applyPreviewEdits(html, edits);
   const served =
