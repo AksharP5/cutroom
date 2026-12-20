@@ -916,8 +916,11 @@ export function connectPreview(
       drawn: readonly string[],
       native: readonly string[],
     ) => {
+      const id = send("pipeline", { active, drawn, native });
+      // Parking never seeks a playing document, so its clock stays good while it repaints.
+      if (state.playing) return;
       frame.setAttribute("data-seek-pending", "");
-      playbackRequest = send("pipeline", { active, drawn, native });
+      playbackRequest = id;
     },
     signal: closing.signal,
     async activate() {
