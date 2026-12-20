@@ -224,8 +224,9 @@ function MediaRow({
   useEffect(() => {
     const element = row.current;
     if (!element || seen) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) setSeen(true);
+    // One callback can carry several entries, such as a hidden panel's and then the shown one's.
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
     });
     observer.observe(element);
     return () => observer.disconnect();

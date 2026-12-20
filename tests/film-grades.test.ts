@@ -123,6 +123,24 @@ test("graded filmstrips settle when the canvas asks for more tiles than the cach
     await flush(6);
     expect(redraws).toBe(before);
     expect(baked).toHaveLength(10);
+
+    // A drag redraws only part of the canvas, outside any paint, while a bake is in flight.
+    // The baked tiles it draws again are shown from the cache, not baked a second time.
+    paint(8);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(waiting).toHaveLength(1);
+    const redrawn = [0, 1].map((i) =>
+      grades.tile(
+        "clip",
+        sheet,
+        [i * tileSize, 0, tileSize, tileSize],
+        grade,
+        true,
+      ),
+    );
+    expect(redrawn.every((image) => image?.width)).toBe(true);
+    await flush(8);
+    expect(baked.slice(10).map((x) => x / tileSize)).toEqual([8, 9]);
   } finally {
     grades.dispose();
     for (const [name, descriptor] of descriptors) {

@@ -17,6 +17,7 @@ import {
   compositionDocument,
 } from "../timeline/composition";
 import type { CompositionScope } from "../timeline/composition";
+import { previewTransitionCss } from "../timeline/transitions";
 import { TimelineError } from "../../shared/timeline/apply";
 import { canonicalText } from "../../shared/timeline/schema";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
@@ -24,6 +25,7 @@ import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type { PreviewTiming } from "../../shared/preview";
 import type { PcmPlan } from "./pcmPreview";
 import { safeMediaStyles } from "./rampPreview";
+import { KEYFRAMES_ATTRIBUTE, keyframeStyle } from "../timeline/keyframes";
 import type { EditFrame } from "../../shared/preview";
 import { adjustmentCapture } from "./adjustmentCapture";
 import { structureMarkup } from "./structureMarkup";
@@ -1969,7 +1971,7 @@ function installPreviewBridge(
   /** Parked media, and whether parking released media the element had loaded. */
   const parked = new Map<
     HTMLMediaElement,
-    { released: boolean; preload: HTMLMediaElement["preload"] }
+    { released: boolean; preload: HTMLMediaElement["preload"]; asked: boolean }
   >();
   win.__cutroomParkedMedia = parked;
   // Chromium can report HAVE_ENOUGH_DATA even for a WAV with no PCM payload.
@@ -2072,7 +2074,7 @@ function installPreviewBridge(
       media.pause();
       media.srcObject = new MediaStream();
     }
-    const entry = { released, preload: media.preload };
+    const entry = { released, preload: media.preload, asked: false };
     parked.set(media, entry);
     if (media instanceof HTMLVideoElement) {
       if (holds.has(media)) removeHold(media);
@@ -2104,6 +2106,7 @@ function installPreviewBridge(
       play: {
         configurable: true,
         value: () => {
+          entry.asked = true;
           if (paused) {
             paused = false;
             playedAt = performance.now();
@@ -2142,6 +2145,9 @@ function installPreviewBridge(
       // seek again, and a grid that came while it was parked never placed it.
       mediaTime.set.call(media, time);
     if (rampFiles.size) watchRamp(media);
+    // The runtime waits for a play it asked of the stand-in to answer before asking again. The
+    // element is paused, as a real one would report once that request ended.
+    if (entry.asked && media.paused) media.dispatchEvent(new Event("pause"));
   };
   // Inert alternates still have timing attributes. Park them so the runtime neither opens
   // a decoder nor waits for a first picture from a file this row is not using.
@@ -2234,15 +2240,20 @@ function installPreviewBridge(
         confirmedStructure !== liveStructure()
       )
         return;
+      // The server accepts a saved time within half a microsecond (0.024 samples) of its sample. The
+      // page reads it and adds start and length in floating point, which moves a time under a million
+      // seconds by far less than 0.0001 samples, so half a microsecond plus that still names it.
+      const at = (seconds: number, sample: number) =>
+        Math.abs(seconds * 48000 - sample) <= 0.0241;
       for (const [i, el] of track.entries()) {
         const piece = plan.pieces[i]!;
         const clip = win.__hf?.clipWindow?.(el);
         if (
           !clip ||
           el.dataset.hfCutroomClipId !== piece.id ||
-          clip.start !== piece.start / 48000 ||
-          clip.end !== piece.end / 48000 ||
-          Number(el.dataset.mediaStart ?? 0) !== piece.from / 48000 ||
+          !at(clip.start, piece.start) ||
+          !at(clip.end, piece.end) ||
+          !at(Number(el.dataset.mediaStart ?? 0), piece.from) ||
           el.dataset.audioGroup !== group.id ||
           el.muted ||
           el.loop
@@ -5596,8 +5607,13 @@ function installPreviewBridge(
             await paint();
             break;
           }
-          // The runtime took the parked videos as seeked; seek again so they load and draw.
-          if (setPipeline(data.active, drawn) && !win.__player?.isPlaying()) {
+          // The runtime took the parked videos as seeked; seek again so they load and draw. A Play
+          // still waiting to start syncs them as its clock starts, and a seek would cancel it.
+          if (
+            setPipeline(data.active, drawn) &&
+            !win.__player?.isPlaying() &&
+            !playRequested
+          ) {
             seekRuntime(win.__player?.getTime() ?? 0);
             await refreshPicture();
           }
@@ -5871,9 +5887,9 @@ function installPreviewBridge(
           }
           if (initialTiming && confirmedStructure === null) {
             for (const clip of liveClips) {
+              if (!clip.animated) continue;
               const element = clipElement(clip.id);
               if (
-                clip.animated &&
                 element &&
                 getComputedStyle(element)
                   .animationName.split(",")
@@ -6132,6 +6148,9 @@ export function previewScene(html: string) {
   return applyPreviewEdits(html, edits);
 }
 
+/** CSS that could start an animation or transition after discovery, or bring in more that could. */
+const MAY_ANIMATE = /animation|transition|@import|\\/i;
+
 export function previewDocument(
   html: string,
   composition = "index.html",
@@ -6158,6 +6177,12 @@ export function previewDocument(
   const sourceTexts: [string, string[]][] = [];
   const styles: string[] = [];
   let externalStyle = false;
+  const hiddenAudio: PreviewEdit[] = [];
+  let authoredMotion = false;
+  // Style text outside Cutroom's transition rules, each part from the top level of its sheet.
+  const authoredCss: string[] = [];
+  const keyframes: string[] = [];
+  const rates: Fps[] = [];
   const { sources, edits: scriptEdits } = compositionScriptSources(
     document,
     composition,
@@ -6166,12 +6191,29 @@ export function previewDocument(
     html,
     document,
     (node, timing) => {
-      if (node.tagName === "style")
-        styles.push(
-          node.childNodes
-            .map((child) => ("value" in child ? child.value : ""))
-            .join(""),
+      if (node.tagName === "style") {
+        const text = node.childNodes
+          .map((child) => ("value" in child ? child.value : ""))
+          .join("");
+        styles.push(text);
+        const { startOffset: at = 0, endOffset: end = 0 } =
+          node.childNodes[0]?.sourceCodeLocation ?? {};
+        const preview =
+          node.parentNode === head
+            ? previewTransitionCss(html.slice(at, end), timing)
+            : null;
+        if (preview) hiddenAudio.push({ at, end, text: preview.text });
+        authoredCss.push(
+          ...(preview ? [preview.before, preview.after] : [text]),
         );
+      }
+      const keyframed = timing.get(KEYFRAMES_ATTRIBUTE);
+      if (keyframed !== undefined) keyframes.push(keyframed);
+      if (timing.has("data-composition-id"))
+        rates.push(snappedPreviewWindow(timing, { num: 30, den: 1 }).fps);
+      authoredMotion ||=
+        MAY_ANIMATE.test(timing.get("style") ?? "") ||
+        timing.has("data-composition-src");
       if (
         node.tagName === "link" &&
         /(?:^|\s)stylesheet(?:\s|$)/i.test(timing.get("rel") ?? "")
@@ -6210,6 +6252,26 @@ export function previewDocument(
   );
   for (const { offset, end, text } of scriptEdits)
     edits.push({ at: offset, end, text });
+  // Once discovery finds no CSS animation, the runtime stops looking for ones that start later.
+  // Keep the hidden audio's unless live timing rules out scripts and no authored CSS could start one.
+  // Cutroom's keyframe sheet, alone or merged after them, animates only clips with keyframes.
+  const sheet = rates[0] && keyframeStyle(keyframes, rates[0]);
+  const generated = sheet?.slice(
+    sheet.indexOf("\n") + 1,
+    sheet.lastIndexOf("\n"),
+  );
+  const motion =
+    authoredMotion ||
+    authoredCss.some((css) => {
+      const start = css.trimStart();
+      return MAY_ANIMATE.test(
+        generated && start.startsWith(generated)
+          ? start.slice(generated.length)
+          : css,
+      );
+    });
+  if (dependencies !== null && !capture && !externalStyle && !motion)
+    edits.push(...hiddenAudio);
   const normalized = applyPreviewEdits(html, edits);
   const served =
     dependencies === null

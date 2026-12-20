@@ -616,6 +616,53 @@ export interface TrackClips {
   ends: readonly number[];
 }
 
+/**
+ * The frames whose drawing differs between two sets of tracks: each added, removed or changed
+ * clip, and any run of narrow clips drawn as one body that holds one. Clips an edit leaves alone
+ * keep their objects. Empty when no clip changed. Null, for a full redraw, when the tracks
+ * themselves differ, when a changed track has overlapping clips, whose runs can regroup beyond
+ * the changed ones, or when a changed clip or a run holding one is graded, whose tiles bake as a
+ * whole view.
+ */
+export function changedFrames(
+  before: ReadonlyMap<number, TrackClips>,
+  after: ReadonlyMap<number, TrackClips>,
+  ppf: number,
+): FrameRange | null {
+  if (before.size !== after.size) return null;
+  const overlaps = ({ clips, ends }: TrackClips) =>
+    clips.some((clip, index) => index > 0 && clip.start < ends[index - 1]!);
+  let from = Infinity;
+  let to = -Infinity;
+  for (const [index, track] of after) {
+    const previous = before.get(index);
+    if (!previous) return null;
+    const { clips } = track;
+    const old = previous.clips;
+    if (old === clips) continue;
+    const kept = new Set(old);
+    const changed = new Set(clips.filter((clip) => !kept.delete(clip)));
+    for (const clip of kept) changed.add(clip);
+    if (!changed.size) continue;
+    if (overlaps(previous) || overlaps(track)) return null;
+    for (const clip of changed) {
+      if (clip.grade) return null;
+      from = Math.min(from, clip.start);
+      to = Math.max(to, clipEnd(clip));
+    }
+    for (const run of [
+      ...clipRuns(old, { bodyScale: ppf }),
+      ...clipRuns(clips, { bodyScale: ppf }),
+    ])
+      if (run.clips.some((clip) => changed.has(clip))) {
+        if (run.clips.some((clip) => clip.grade)) return null;
+        from = Math.min(from, run.start);
+        to = Math.max(to, run.end);
+      }
+  }
+  return { from, to };
+}
+
 /** Frames on the ruler where agent work waits for review, and the clips it changed there. */
 export interface AgentSpan {
   from: number;

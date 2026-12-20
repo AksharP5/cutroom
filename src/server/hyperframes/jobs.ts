@@ -15,7 +15,7 @@ import { basename, dirname, join } from "node:path";
 import { freemem, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { runFfmpeg } from "@hyperframes/engine";
+import { runFfmpeg, usableCpuCount } from "@hyperframes/engine";
 import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { RenderRequestOptions } from "@hyperframes/producer";
@@ -341,6 +341,7 @@ async function directPlan(
     options.project.dir,
     sources,
     libraries,
+    options.fps,
   );
   const planned = planDirectExport(
     html,
@@ -372,6 +373,8 @@ export function createRenderWorkers(configuration: {
   freeBytes?: number;
   /** The free memory capture browsers are budgeted against, in place of the machine's. */
   freeMemory?: number;
+  /** The CPUs capture browsers are sized for, in place of the ones this process may use. */
+  cpus?: number;
   workerPath?: string;
   /** Draw plain footage with FFmpeg instead of the browser where the planner allows. On by default. */
   directExport?: boolean;
@@ -801,6 +804,7 @@ export function createRenderWorkers(configuration: {
             options.project.dir,
             sources,
             await pinnedLibraries(layerHtml, options.project.dir, sources),
+            options.fps,
           );
           if (captions?.layer.length) {
             holds = captionHolds(captions.layer, output.range, options.fps);
@@ -978,6 +982,7 @@ export function createRenderWorkers(configuration: {
               ),
           );
         await startup;
+        const nvencWorks = (await nvenc) ?? false;
         if (isCancelling()) return;
         // The worker's temporary files stay outside the project, which the producer copies.
         scratch = await createOwnedDirectory(
@@ -1014,7 +1019,48 @@ export function createRenderWorkers(configuration: {
               fileURLToPath(new URL("./renderWorker.ts", import.meta.url)),
           ],
           {
-            stdin: "pipe",
+            // Bun owns a Blob's write, so a worker stopped before reading it cannot fail the server.
+            stdin: new Blob([
+              JSON.stringify({
+                projectDir: options.project.dir,
+                outputPath: rendered,
+                options: config,
+                sources,
+                holds,
+                rampRuns: rampRuns?.runs,
+                range: output?.range,
+                loudness: output?.loudness,
+                scopedMedia: workload?.timedMedia !== undefined,
+                scratchDir: scratch,
+                frameCacheDir: configuration.frameCache?.maxBytes
+                  ? configuration.frameCache.dir
+                  : undefined,
+                freeBytes: configuration.freeBytes,
+                gpu: nvencWorks,
+                direct: direct && {
+                  plan: direct.plan,
+                  html: direct.html,
+                  layers: layers &&
+                    layerPlan && {
+                      documents: layers,
+                      holds: holdLayers,
+                      browsers: layerPlan.browsers,
+                      overlap,
+                    },
+                  captureSource: runs.length ? captureSource : undefined,
+                  ...(runs.length > 0 &&
+                    plan &&
+                    "browsers" in plan && {
+                      captureBrowsers: plan.browsers,
+                      captureEncoders: plan.encoders,
+                    }),
+                  captureRefusal:
+                    fallback && "refusal" in fallback
+                      ? fallback.refusal
+                      : undefined,
+                },
+              }),
+            ]),
             stdout: "pipe",
             stderr: "pipe",
             detached: process.platform !== "win32",
@@ -1037,54 +1083,28 @@ export function createRenderWorkers(configuration: {
                     PRODUCER_MIN_PARALLEL_FRAMES: String(
                       Number.MAX_SAFE_INTEGER,
                     ),
+                    // From 1,000 frames HyperFrames allows a browser per 2.5 CPUs, which leaves four
+                    // CPUs one browser though its two-spare limit allows two. Larger machines keep
+                    // its limit, as do hand-set limits and a hand-chosen GPU or fast capture. Those turn
+                    // on drawElement capture, whose parallel route starts three browsers once sizing
+                    // allows more than one.
+                    ...((configuration.cpus ?? usableCpuCount()) <= 4 &&
+                      [
+                        "PRODUCER_LARGE_RENDER_THRESHOLD",
+                        "PRODUCER_CORES_PER_WORKER",
+                        "PRODUCER_BROWSER_GPU_MODE",
+                        "PRODUCER_EXPERIMENTAL_FAST_CAPTURE",
+                      ].every((name) => process.env[name] === undefined) && {
+                        PRODUCER_LARGE_RENDER_THRESHOLD: String(
+                          Number.MAX_SAFE_INTEGER,
+                        ),
+                      }),
                   }
                 : {}),
             },
           },
         );
         worker = child;
-        child.stdin.write(
-          JSON.stringify({
-            projectDir: options.project.dir,
-            outputPath: rendered,
-            options: config,
-            sources,
-            holds,
-            rampRuns: rampRuns?.runs,
-            range: output?.range,
-            loudness: output?.loudness,
-            scopedMedia: workload?.timedMedia !== undefined,
-            scratchDir: scratch,
-            frameCacheDir: configuration.frameCache?.maxBytes
-              ? configuration.frameCache.dir
-              : undefined,
-            freeBytes: configuration.freeBytes,
-            gpu: (await nvenc) ?? false,
-            direct: direct && {
-              plan: direct.plan,
-              html: direct.html,
-              layers: layers &&
-                layerPlan && {
-                  documents: layers,
-                  holds: holdLayers,
-                  browsers: layerPlan.browsers,
-                  overlap,
-                },
-              captureSource: runs.length ? captureSource : undefined,
-              ...(runs.length > 0 &&
-                plan &&
-                "browsers" in plan && {
-                  captureBrowsers: plan.browsers,
-                  captureEncoders: plan.encoders,
-                }),
-              captureRefusal:
-                fallback && "refusal" in fallback
-                  ? fallback.refusal
-                  : undefined,
-            },
-          }),
-        );
-        child.stdin.end();
         errors = diagnostics(child.stderr);
         const reader = child.stdout.getReader();
         const decoder = new TextDecoder();

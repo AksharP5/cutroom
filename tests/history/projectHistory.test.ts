@@ -1560,30 +1560,32 @@ describe("openProjectHistory", () => {
       "c.html": "c1",
     });
     await history.close();
-    // A file's change time is its ctime, which only the clock sets: the writes are spaced in real time.
-    const lastWriteAt = Date.now();
-    await pause(300);
-    write("a.html", "2");
-    await pause(300);
-    write("b.html", "2"); // 600 ms after the window's last write, but 300 ms after a.html: still the window's
-    await pause(700);
-    write("c.html", "2"); // 700 ms without a write: the window had ended
-    const closedWindow = {
-      id: "turn-1",
-      who: agent,
-      label: "Turn",
-      startedAt: 1,
-      lastWriteAt,
-    };
+    // Keep each mtime after the filesystem's ctime but before the scan.
+    const lastWriteAt = Date.now() + 60_000;
+    const writes = { "a.html": 300, "b.html": 600, "c.html": 1300 };
+    for (const [path, offsetMs] of Object.entries(writes)) {
+      write(path, "2");
+      const at = (lastWriteAt + offsetMs) / 1000;
+      utimesSync(join(projectDir, path), at, at);
+    }
 
     const reopened = await open(projectDir, historyRoot, {
-      closedWindow: { ...closedWindow, idleMs: 400 },
+      now: () => lastWriteAt + 2000,
+      closedWindow: {
+        id: "turn-1",
+        who: agent,
+        label: "Turn",
+        startedAt: 1,
+        lastWriteAt,
+        idleMs: 400,
+      },
     });
-    const [turn, outside] = reopened.list();
+    const entries = reopened.list();
     expect(
-      [turn, outside].map((entry) => entry?.files.map((file) => file.path)),
+      entries.map((entry) => entry.files.map((file) => file.path)),
     ).toEqual([["a.html", "b.html"], ["c.html"]]);
-    expect(outside?.who.kind).toBe("outside");
+    expect(entries[0]).toMatchObject({ id: "turn-1", who: agent });
+    expect(entries[1]?.who.kind).toBe("outside");
     const onDisk = readFileSync(
       join(historyRoot, reopened.projectId, "log.jsonl"),
       "utf-8",

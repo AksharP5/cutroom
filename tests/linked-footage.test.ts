@@ -66,6 +66,24 @@ test("the viewer can reserve both angles across a fractional crop without changi
   ).toHaveProperty("reason");
 });
 
+test("the viewer draws a camera cropped through part of a pixel, which export still refuses", () => {
+  const shown = page.replace(" data-hidden", "");
+  expect(
+    planPreviewPipeline(shown, fps, libraries, new Map(), new Map()),
+  ).toMatchObject({
+    drawable: { a: "contain", b: "contain" },
+    hyperframes: {},
+  });
+  const alone = shown.replace(/<video id="b"[^>]*><\/video>/, "");
+  expect(planDirectExport(alone, fps, null, libraries)).toMatchObject({
+    reason: expect.stringContaining("pixel"),
+  });
+  const turned = shown.replace("clip-path:", "rotate: 2deg; clip-path:");
+  expect(
+    planPreviewPipeline(turned, fps, libraries, new Map(), new Map()),
+  ).not.toMatchObject({ drawable: { a: "contain" } });
+});
+
 test("a selector watching a hidden sibling, unknown markup and unprobed media keep native ownership", async () => {
   expect(
     await boxesFor(

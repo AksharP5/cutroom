@@ -22,7 +22,7 @@ g.matchMedia = () => ({
   removeEventListener() {},
 });
 
-const { openTimeline, refreshTimeline } =
+const { openTimeline, readOutsideEdit, refreshTimeline } =
   await import("../src/client/edit/timeline");
 
 /** Opens a timeline whose reads stay in flight until the editor closes. */
@@ -93,6 +93,47 @@ test("file events alone still wait out the quiet period and share one read", asy
     expect(tab.reads()).toBe(0);
     while (!tab.reads()) await ticks(1);
     await ticks(5);
+    expect(tab.reads()).toBe(1);
+  } finally {
+    tab.close();
+  }
+});
+
+test.each([
+  ["after its file events", true],
+  ["before its file events", false],
+])(
+  "an outside edit's preview shares one read with the file events of its save, %s",
+  async (_, eventsFirst) => {
+    const tab = editor();
+    const events = () => {
+      void refreshTimeline(tab.projectId, tab.signal, "index.html");
+      void refreshTimeline(
+        tab.projectId,
+        tab.signal,
+        ".cutroom/review-ledger.json",
+      );
+    };
+    try {
+      if (eventsFirst) events();
+      void readOutsideEdit(tab.projectId);
+      if (!eventsFirst) events();
+      await ticks(5);
+      expect(tab.reads()).toBe(0);
+      while (!tab.reads()) await ticks(1);
+      await Bun.sleep(150);
+      expect(tab.reads()).toBe(1);
+    } finally {
+      tab.close();
+    }
+  },
+);
+
+test("an outside edit's preview still reads when no file event follows", async () => {
+  const tab = editor();
+  try {
+    void readOutsideEdit(tab.projectId);
+    while (!tab.reads()) await ticks(1);
     expect(tab.reads()).toBe(1);
   } finally {
     tab.close();

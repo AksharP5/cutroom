@@ -982,6 +982,12 @@ input.edit-now {
   width: var(--icon-xl);
   height: var(--icon-xl);
 }
+/* A start waiting for an edit dims its Pause like a loading clock, and brightens as it plays. */
+:is(.shell-transport .edit-icon, .fs-play)[aria-busy="true"],
+:is(.shell-transport .edit-icon, .fs-play)[aria-busy="true"]:hover {
+  color: var(--text-tertiary);
+  transition: color var(--duration-hover) var(--ease-out);
+}
 .fs-btn[aria-label="Loop"]:not([aria-pressed="true"]) {
   color: var(--text-secondary);
 }

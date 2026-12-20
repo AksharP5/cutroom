@@ -694,9 +694,7 @@ export const MainSchema = z.object({
     .array(FxNodeSchema)
     .max(MAX_FX_NODES)
     .default([])
-    .describe(
-      "Effects on the whole mix, in order, before its gain. audio_loudness keeps the mix's loudness gain here",
-    ),
+    .describe("Effects on the whole mix, in order, before its gain"),
   sourceRestriction: z.string().optional(),
 });
 

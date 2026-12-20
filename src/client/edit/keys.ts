@@ -27,6 +27,7 @@ import type { EditPoint, Gap } from "../timeline/selection";
 import type { FrameRange } from "../timeline/math";
 import { showHudAction } from "./hud";
 import type { Transport } from "./transport";
+import { transitionEdit } from "./transitionEdit";
 
 export function stepWithHud(
   player: Transport,
@@ -421,17 +422,8 @@ const removeSelection =
     // A selected transition is what Delete and Backspace remove.
     if (target.transition !== undefined) {
       const to = timeline.clips.find((clip) => clip.id === target.transition);
-      const from = to?.transitionIn && outgoing(timeline, to);
-      return to && from
-        ? [
-            {
-              type: "setTransition",
-              from: from.id,
-              to: to.id,
-              transition: null,
-            },
-          ]
-        : [];
+      const selected = to && transitionEdit(timeline, to, target.linked);
+      return selected?.commands(null) ?? [];
     }
     if (target.selection.size || target.editPoint) {
       const clipIds = selectedIn(timeline, target).map((clip) => clip.id);
@@ -593,6 +585,24 @@ const moveTrack =
   };
 
 /**
+ * Whether Ctrl+T, Alt+T and Shift+T take every cut between the selected clips instead of the one
+ * nearest the playhead: the selection holds more than one clip or linked group, or for Shift+T
+ * two or more sound clips, such as a synced camera and screen take.
+ */
+export function batchesTransitions(
+  timeline: Timeline,
+  target: EditTarget,
+  scope: "both" | "video" | "audio",
+) {
+  const selected = selectedIn(timeline, target);
+  return (
+    onePerLink(selected).length > 1 ||
+    (scope === "audio" &&
+      selected.filter((clip) => isAudioKind(clip.kind)).length > 1)
+  );
+}
+
+/**
  * Ctrl+T, Alt+T and Shift+T: a one-second cross dissolve, centred on the cut nearest the playhead
  * between two clips on unlocked auto-select tracks, or touching the selected clips when there are
  * some. Ctrl+T takes a picture cut first and its linked sound with it; Alt+T only picture, Shift+T
@@ -611,7 +621,7 @@ export function addTransition(
           scope === "both" || (scope === "audio") === isAudioKind(clip.kind),
       )
       .map((clip) => clip.id);
-  if (onePerLink(selectedIn(timeline, target)).length > 1) {
+  if (batchesTransitions(timeline, target, scope)) {
     const { cuts, edgeFades, kept, continued, skipped, shortened } =
       planBatchTransitions(timeline, target.selection, scope);
     if (!cuts.length && !edgeFades.length && !skipped && !kept && !continued)

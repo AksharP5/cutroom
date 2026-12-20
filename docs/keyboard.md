@@ -201,13 +201,19 @@ While text is selected in chat, notes, code or a field, Ctrl+A, Ctrl+C and Ctrl+
 
 Each key press is one undo step and acts on the clips that were on screen when you pressed it. If an agent changed those clips first, nothing happens and the notice says "An agent changed those clips first. Press it again." When an edit is refused, the notice says why.
 
-Q, W, E and Ctrl+\ act on the selected clips under the playhead, or, when none is selected there, on the clips under it on unlocked auto-select tracks. At a cut the playhead is on the incoming clip. Q and W ripple trim one clip and its linked partners, picture first, and every other auto-select track loses the same time so sync holds. If that would take a whole clip off another track, such as a short title, the trim is refused and a red bracket marks the clip in the way. Turn auto-select off on a track to leave it alone. Q leaves the playhead on the clip's new start and W at the cut. E and Ctrl+\ razor only where the playhead is inside a clip.
+Q, W, E and Ctrl+\ use the selected clips under the playhead, even with Auto-select off. If none is selected there, they use unlocked tracks with Auto-select on. At a cut the playhead is on the incoming clip. E and Ctrl+\ razor only where the playhead is inside a clip.
+
+Q and W ripple trim one clip, including its partners when Linked selection is on. With no selection under the playhead, they prefer picture over sound. Q leaves the playhead on the clip's new start and W at the cut.
+
+Other unlocked tracks follow the trim when **Sync lock** is on. To trim a shot without shortening a separate music bed, select the shot and turn off Sync lock on the music track. Turning off Auto-select alone won't protect the bed. The trim is refused if it would put protected linked clips out of sync or remove a whole clip on another track. A red bracket marks a clip that would be removed.
 
 Shift+[ and Shift+] trim the start or end of every clip under the playhead on unlocked auto-select tracks to the playhead. With Select they leave gaps. With Trim they close the time as Q and W do.
 
 X and Backspace lift the selection and leave a gap. Shift+X and Delete ripple delete it. A ripple delete that would take an unselected whole clip off another track is refused, the clips in the way get a red bracket, and the viewer says what it would remove and, when one long selected clip such as a music bed causes it, which clip to deselect. With a gap selected, all four keys close it.
 
-With nothing selected and both In and Out marked, X and Shift+X take In to Out off every unlocked auto-select track, so I, O, Shift+X cuts out a pause. The marks clear, the playhead parks on In, and one undo puts it all back. The notice says when the range removed a whole clip from another track, and a ripple delete is refused when it would remove a clip from a track that only follows through sync lock. With only one mark set, the notice says which one is missing.
+With nothing selected and both In and Out marked, X lifts the range from unlocked tracks with Auto-select on. Shift+X also closes the range on those tracks and on other unlocked tracks with Sync lock on. To leave a track out of a marked ripple delete, turn off both switches there. Cutroom refuses a lift that leaves a linked partner behind, or a ripple that breaks linked sync or removes a whole clip on a track that only follows through Sync lock.
+
+Press I, O, Shift+X to cut out a pause. The marks clear, the playhead parks on In, and one undo puts it all back. The notice says when the range removed a whole clip from another track. With only one mark set, it says which one is missing.
 
 Ctrl+Shift+X copies the selected clips and ripple deletes them, so Ctrl+V or Ctrl+Shift+V puts them back elsewhere.
 
@@ -219,7 +225,7 @@ Ctrl+Shift+, and Ctrl+Shift+. swap one selected clip with the clip next to it on
 
 With an edit point selected, `,` and `.` trim it one frame, or five with Shift. With Trim a one-sided trim ripples. With Select it leaves a gap when shortened and stops at the neighbour when extended.
 
-Ctrl+Alt+L unlinks the selected clips when any is linked and links them otherwise. Ctrl+D and R open the inspector on the selected clip with Duration or Speed ready to type. Ctrl+Alt+[ and Ctrl+Alt+] show the clip's previous and next version.
+Ctrl+Alt+L unlinks the selected clips when any is linked and links them otherwise. Ctrl+D brings the selected clip's Duration into view in the inspector and selects its value. R does the same for Speed on video and audio clips. Press Enter to apply a new value or Esc to cancel. Ctrl+Alt+[ and Ctrl+Alt+] show the clip's previous and next version.
 
 Shift+R holds the whole video clip under the playhead on the current frame, keeping its position, length, fades and keyframes. Freeze frame in the clip menu inserts a two-second freeze instead. Alt+D turns the selected clips off or on. A clip that is off stays on the timeline, dimmed, and preview and export leave it out.
 
@@ -235,13 +241,13 @@ Alt+V pastes the copied clip's transform, keyframes, grade, region, gain, audio 
 
 ## Transitions and fades
 
-Ctrl+T adds a one-second cross dissolve centred on the cut nearest the playhead, between two clips on unlocked auto-select tracks, preferring picture, and the linked sound crossfades with it. With one clip selected it takes the nearest cut touching it. Alt+T works on picture alone, and Shift+T on sound alone with a 2-frame crossfade. Where the media runs short, the transition is shortened to fit and a notice says so. On a cut that already has a transition, it keeps its kind and gets the default length again.
+Ctrl+T adds a one-second cross dissolve centred on the cut nearest the playhead, between two clips on unlocked auto-select tracks, preferring picture, and the linked sound crossfades with it. With one clip and its linked partners selected it takes the nearest cut touching it. Alt+T works on picture alone, and Shift+T on sound alone with a 2-frame crossfade. Where the media runs short, the transition is shortened to fit and a notice says so. On a cut that already has a transition, it keeps its kind and gets the default length again.
 
-With two or more clips selected, these keys add a transition at every cut between selected clips on the same unlocked track, in one undo step. A cut that already has a transition, or a fade on either clip's edge there, keeps it and gets no new transition on that track, including a video with its own fade. A separate linked picture track can still get its dissolve. Ctrl+T and Shift+T also fade each selected sound clip in or out over 3 frames where its start or end touches nothing. Sound gets no crossfade where a clip runs straight on into more of the same file. The notice counts kept, shortened and skipped cuts.
+A clip and its linked partners count as one selection. With two or more selected, these keys add a transition at every cut between selected clips on the same unlocked track, in one undo step. Shift+T also does this with two or more sound clips selected, even when they all belong to one linked group, such as the camera and screen sounds of a synced take. A cut that already has a transition, or a fade on either clip's edge there, keeps it and gets no new transition on that track, including a video with its own fade. A separate linked picture track can still get its dissolve. Ctrl+T and Shift+T also fade each selected sound clip in or out over 3 frames where its start or end touches nothing. Sound gets no crossfade where a clip runs straight on into more of the same file. The notice counts kept, shortened and skipped cuts.
 
 ## View and review
 
-Alt+Shift+S shows the viewer's safe zones and Shift+G its thirds grid. Shift+D shows every graded clip ungraded in the viewer until you press it again, and the Colour section reads Bypassed meanwhile. Exports keep the grade. G shows an RGB parade and vectorscope in the inspector, opening it if needed. Use the scopes to compare a source before and after **Colour → All of → Match**. Scopes need GPU playback.
+Alt+Shift+S shows the viewer's safe zones and Shift+G its thirds grid. Shift+D shows every graded clip ungraded in the viewer until you press it again, and the Colour section reads Bypassed meanwhile. Exports keep the grade. G shows an RGB parade and vectorscope in the inspector, opening it if needed. Use the scopes to compare a source before and after **Colour → Source → Match**. Scopes need GPU playback.
 
 While typing a note, Enter adds it and Shift+Enter starts a new line. Esc discards the draft. Ctrl+Z undoes typing first, then strokes, and Ctrl+Shift+Z brings them back.
 
@@ -298,7 +304,7 @@ On the picture, a Select click picks the topmost clip under the pointer, Alt-cli
 
 Drag a file from Media onto a track to add it, or drag the source viewer's picture or waveform to add its marked part. A drop overwrites only the frames it covers. Hold Ctrl+Shift, or Cmd+Shift on macOS, while dropping to insert instead. Drop picture above the top video track or sound below the last audio track to add a track.
 
-A transition is a box with a diagonal across its cut. Click it to select it, drag either end to change its length, and press Delete or Backspace to remove it.
+A transition is a box with a diagonal across its cut. Click it to select it, drag either end to change its length, and press Delete or Backspace to remove it. With linked selection on, linked transitions at the same cut follow only if their kind, length and alignment match. Turn it off with Ctrl+Shift+L to change just the selected transition.
 
 Alt-click or Ctrl-click a clip's gain line to add a volume point, and again on a point to delete it. Drag the line to set the clip's gain, or a point to move it. Hold Shift for fine steps. A mostly sideways drag that starts on the line moves the clip instead.
 

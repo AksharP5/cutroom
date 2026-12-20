@@ -6,7 +6,7 @@ import {
 } from "../../shared/timeline/regionStyle.ts";
 import { transform } from "lightningcss";
 import type { Declaration } from "lightningcss";
-import { defaultTreeAdapter, parse } from "parse5";
+import { defaultTreeAdapter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import type { PipelinePlan } from "../../shared/pipeline.ts";
@@ -36,6 +36,8 @@ import {
 } from "./directPlan.ts";
 import type { SceneSteps, Stacking } from "./directPlan.ts";
 import { KEYFRAMES_ATTRIBUTE } from "../timeline/keyframes.ts";
+import { compositionDocument } from "../timeline/composition.ts";
+import type { CompositionScope } from "../timeline/composition.ts";
 
 type Element = DefaultTreeAdapterTypes.Element;
 
@@ -114,8 +116,10 @@ export function planPreviewPipeline(
   /** The layout steps of each held video, by id, as read back against its keyframes. */
   held: ReadonlyMap<string, SceneSteps> = new Map(),
   boxes?: Record<string, number>,
+  /** Which read of `html` to share: the timeline read just parsed these bytes. */
+  scope: CompositionScope = "document",
 ): PipelinePlan {
-  const document = parse(html);
+  const document = compositionDocument(html, scope);
   const page = elements(document).find((element) => element.tagName === "html");
   const head =
     page && elements(page).find((element) => element.tagName === "head");
@@ -329,7 +333,13 @@ export function planPreviewPipeline(
           ),
         },
         // The pipeline draws whatever lies beneath, so coverage never matters here.
-        { width, height, beneath: "#000000", previewBox: boxes?.[id] },
+        {
+          width,
+          height,
+          beneath: "#000000",
+          previewBox: boxes?.[id],
+          coverage: true,
+        },
         colorGroups,
       );
     // A held layout is drawable when every interval's placement is, as the export draws it.

@@ -134,6 +134,34 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a background proxy gives way to a pass waiting for a shared worker, and the server keeps answering",
+  async () => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        join(import.meta.dir, "fixtures/proxy-yield-runner.ts"),
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    // A scheduler that never yields starves the runner's own event loop.
+    const timeout = setTimeout(() => child.kill(), 15_000);
+    try {
+      const [output, error, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect(code, `${output}\n${error}`).toBe(0);
+      expect(output.trim()).toBe("passed");
+    } finally {
+      clearTimeout(timeout);
+      child.kill();
+    }
+  },
+  20_000,
+);
+
 test.skipIf(!Bun.which("ffmpeg") || process.platform === "win32")(
   "playback holds a running filmstrip until the viewer goes quiet",
   async () => {
@@ -316,6 +344,35 @@ test.skipIf(!Bun.which("ffmpeg"))(
       expect(
         (await f.media.request(f.project, "two.mp4", "peaks")).state.status,
       ).toBe("queued");
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a Media thumbnail starts beside a filmstrip once no frame decodes, and leaves both frame workers free",
+  async () => {
+    const f = await controlledFixture("frames");
+    const frame = (time: number) =>
+      f.media.request(f.project, "frame.mp4", "frame", time);
+    const thumbnail = (path: string) =>
+      f.media.request(f.project, path, "thumbnail");
+    try {
+      expect(
+        (await f.media.request(f.project, "one.mp4", "filmstrip")).state.status,
+      ).toBe("running");
+      expect((await frame(1)).state.status).toBe("running");
+      expect((await thumbnail("one.mp4")).state.status).toBe("queued");
+
+      await writeFile(`${f.release}-1`, "release frame");
+      await until(
+        () => thumbnail("one.mp4"),
+        (result) => result.state.status === "running",
+      );
+      expect((await frame(2)).state.status).toBe("running");
+      expect((await frame(3)).state.status).toBe("running");
+      expect((await thumbnail("two.mp4")).state.status).toBe("queued");
     } finally {
       await f.close();
     }

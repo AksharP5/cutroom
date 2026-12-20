@@ -57,6 +57,13 @@ type MediaResult = {
   state: Readonly<JobState>;
   job?: MediaJob;
 };
+/**
+ * Pieces one FFmpeg run makes at most. The run lists their cuts as keyframe times in one
+ * argument, which Linux caps at 128 KiB and Windows' whole command line at 32,767 characters;
+ * a thousand cuts stay under 20 KB.
+ */
+const piecesPerRun = 1000;
+
 /** An editing proxy made piece by piece, the pieces the preview asks for first. */
 type ProxyWork = {
   pieces: Pieces;
@@ -130,9 +137,12 @@ const SHARED_WORKERS = 2;
 /**
  * Frames and the probes they wait on have their own workers, so a picture the viewer waits on
  * never queues behind a proxy or a filmstrip. Two keep a newest frame from waiting on a stale one.
+ * A Media row's thumbnail is one picture too: it starts only while no frame or probe decodes,
+ * one at a time, and never takes a frame's worker.
  */
 const FRAME_WORKERS = 2;
-const framed = (kind: MediaKind) => kind === "frame" || kind === "probe";
+const framed = (kind: MediaKind) =>
+  kind === "frame" || kind === "probe" || kind === "thumbnail";
 /** A sheet the timeline polled this recently is still on screen. */
 const SHEET_POLL_MS = 3000;
 /** A paint asks for the sheets it shows together, within this long of each other. */
@@ -155,11 +165,7 @@ const nextSheet = (film: FilmWork, making: ReadonlyMap<number, unknown>) => {
     ?.index;
 };
 const background = (kind: MediaKind) =>
-  kind === "filmstrip" ||
-  kind === "scrub" ||
-  kind === "ramp" ||
-  kind === "pcm" ||
-  kind === "thumbnail";
+  kind === "filmstrip" || kind === "scrub" || kind === "ramp" || kind === "pcm";
 
 export type MediaService = ReturnType<typeof createMediaService>;
 export type OriginalSounds = Map<string, true | (() => Promise<boolean>)>;
@@ -322,11 +328,13 @@ export function createMediaService(
       const strips = [...active, ...queue].some(
         (job) => job.kind === "filmstrip",
       );
-      const frames = active.filter((job) => framed(job.kind)).length;
+      const decoding = active.filter((job) => framed(job.kind));
+      const frames = decoding.filter((job) => job.kind !== "thumbnail").length;
       const index = queue.findIndex((job) => {
         // Strips share the sheet decoders rather than a slot, and hold the other background
         // passes back until they are made.
         if (job.kind === "filmstrip") return true;
+        if (job.kind === "thumbnail") return !decoding.length;
         if (framed(job.kind)) return frames < FRAME_WORKERS;
         if (regular.length >= SHARED_WORKERS) return false;
         // A shuttle needs its audio before it lets the paused previews resume.
@@ -334,9 +342,13 @@ export function createMediaService(
           return !regular.some(
             (other) => background(other.kind) && other.kind !== "scrub",
           );
-        // One editing proxy can use the worker reserved by the ordinary background passes.
+        // One editing proxy can use the worker reserved by the ordinary background passes. One
+        // that would give way at once stays queued for the pass it gives way to: started, it
+        // would requeue itself and pump again, forever, without letting the server answer.
         if (job.kind === "proxy")
-          return !regular.some((other) => other.kind === "proxy");
+          return (
+            !regular.some((other) => other.kind === "proxy") && !givesWay(job)
+          );
         return (
           job.foreground ||
           !background(job.kind) ||
@@ -557,7 +569,8 @@ export function createMediaService(
           ) ??
           [...spans.keys()].find(missing)!;
         let end = first + 1;
-        while (end < spans.length && missing(end)) end++;
+        while (end < spans.length && end - first < piecesPerRun && missing(end))
+          end++;
         const worker = task({ step: "encode", pieces, first, end });
         let stopped = false;
         work.run = {

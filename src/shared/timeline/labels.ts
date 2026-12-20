@@ -712,11 +712,11 @@ export function editLabel(
         case "setSourceGrade": {
           const file = command.src.split("/").at(-1);
           if (command.grade === null)
-            return `${pending ? "Remove" : "Removed"} the grade of all of ${file}`;
+            return `${pending ? "Remove" : "Removed"} the source grade for ${file}`;
           const parts = gradeParts(command.grade, tense);
           return parts.length
-            ? `${parts.join("; ")} for all of ${file}`
-            : `${pending ? "Change" : "Changed"} the grade of all of ${file}`;
+            ? `${parts.join("; ")} in the source grade for ${file}`
+            : `${pending ? "Change" : "Changed"} the source grade for ${file}`;
         }
         case "setMaster":
           return command.volume !== undefined && command.fx === undefined

@@ -4,6 +4,7 @@ import {
   useContext,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -27,6 +28,7 @@ import {
   focusByKeyboard,
   focusPanel,
   keymap,
+  reachedByKeyboard,
   returnPointerFocus,
   useKeymap,
 } from "../../keymap";
@@ -501,6 +503,12 @@ export function Inspector({
       { tone: "info", transient: true },
     );
   }, [timingEdit, open, selectionPending, clip?.id, timingOpen]);
+  useLayoutEffect(() => {
+    if (!fieldFocused) return;
+    const field = root.current?.querySelector(".inspector-timing input:focus");
+    if (field && reachedByKeyboard(field))
+      field.scrollIntoView({ block: "nearest" });
+  }, [fieldFocused, colorOpen]);
   const textWarning = useTextWarning((state) => state.warning);
   const textWarningFrame =
     textWarning &&
@@ -994,6 +1002,11 @@ export function Inspector({
           )}
           {subject?.audio.map((audio, index) => {
             const fades = clipFades(audio);
+            const { transitionIn, transitionOut } = audio;
+            const transitions = {
+              fadeIn: transitionIn,
+              fadeOut: transitionOut,
+            };
             const locked = timeline.tracks.find(
               (track) => track.index === audio.track,
             )?.locked;
@@ -1078,14 +1091,14 @@ export function Inspector({
                 )}
                 <FieldRow
                   label="Fade"
-                  disabled={locked}
+                  disabled={locked || !!(transitionIn && transitionOut)}
                   onReset={() =>
                     void editTimeline(projectId, "Reset fades", () => [
                       {
                         type: "setClip",
                         clipId: audio.id,
-                        fadeIn: 0,
-                        fadeOut: 0,
+                        ...(!transitionIn && { fadeIn: 0 }),
+                        ...(!transitionOut && { fadeOut: 0 }),
                       },
                     ])
                   }
@@ -1095,13 +1108,13 @@ export function Inspector({
                       key={`${audio.id}:${field}`}
                       axis={field === "fadeIn" ? "In" : "Out"}
                       label={field === "fadeIn" ? "Fade in" : "Fade out"}
-                      value={audio[field]}
+                      value={transitions[field]?.duration ?? audio[field]}
                       initial={0}
                       unit="frames"
                       fps={timeline.fps}
-                      disabled={locked}
+                      disabled={locked || !!transitions[field]}
                       hint={
-                        fades[field] !== audio[field]
+                        !transitions[field] && fades[field] !== audio[field]
                           ? `${field === "fadeIn" ? "In" : "Out"} plays as ${Math.round(fades[field])} f (scaled to fit)`
                           : undefined
                       }
@@ -1113,6 +1126,15 @@ export function Inspector({
                       }}
                     />
                   ))}
+                  {(transitionIn || transitionOut) && (
+                    <small className="inspector-field-hint">
+                      {transitionIn && transitionOut
+                        ? "Transitions set both fades."
+                        : transitionIn
+                          ? "The transition sets Fade in."
+                          : "The transition sets Fade out."}
+                    </small>
+                  )}
                 </FieldRow>
                 {audio.sourceRestrictions?.fx && (
                   <p className="inspector-warning" role="note">

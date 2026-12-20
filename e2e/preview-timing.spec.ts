@@ -1370,8 +1370,10 @@ test("Play after a Script cut whose reply is lost waits for the cut the server s
   await play.click();
   await page.waitForTimeout(1200);
   expect(await play.getAttribute("aria-pressed")).toBe("false");
+  await expect(play).toHaveAttribute("aria-busy", "true");
   hold.resolve();
   await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(play).not.toHaveAttribute("aria-busy");
   expect(await live(page)).not.toBe(original);
   for (const id of ["a1", "v1"])
     await expect(picture.locator(`#${id}`)).toHaveAttribute(
@@ -2520,6 +2522,229 @@ test("a superseded reload cannot cover a restored picture", async ({
   request,
 }) => {
   await restoreDuringReload(page, request, true);
+});
+
+/** Holds the confirming paint of each page showing this title, so it stays prepared over the picture. */
+async function holdPreparedPage(page: Page, text: string) {
+  const hold = await page.addInitScript((text) => {
+    if (window === window.top) return;
+    let presented = false;
+    const held: MessageEvent[] = [];
+    window.addEventListener(
+      "message",
+      (event) => {
+        if (event.data?.source !== "cutroom-viewer") return;
+        if (document.getElementById("title")?.textContent !== text) return;
+        if (event.data.action === "observe-position") presented = true;
+        if (!presented || event.data.action !== "paint") return;
+        held.push(event);
+        event.stopImmediatePropagation();
+      },
+      true,
+    );
+    Object.assign(window, {
+      releasePaint: () => {
+        presented = false;
+        for (const { data, origin, source } of held.splice(0))
+          window.dispatchEvent(
+            new MessageEvent("message", { data, origin, source }),
+          );
+      },
+    });
+  }, text);
+  return {
+    dispose: () => hold.dispose(),
+    release: async () => {
+      for (const frame of page.frames())
+        if (frame !== page.mainFrame())
+          await frame
+            .evaluate(() =>
+              (
+                window as unknown as { releasePaint?: () => void }
+              ).releasePaint?.(),
+            )
+            .catch(() => {});
+    },
+  };
+}
+
+test("an undone edit's prepared page cannot take over the restored picture", async ({
+  page,
+  request,
+}) => {
+  const { project } = await fixture(request, page, "", "", { pipeline: true });
+  const original = await readFile(join(project.path, "index.html"), "utf8");
+  const before = await token(page);
+  const retained = await live(page);
+  // The edit is undone while its page is prepared and already covering the picture.
+  const hold = await holdPreparedPage(page, "Undone edit");
+  const write = (html: string) =>
+    Promise.all([
+      page.waitForResponse("**/timeline"),
+      replaceIndex(project.path, html),
+    ]);
+  const stage = page.locator(".edit-stage");
+  const title = page.frameLocator("iframe[data-live]").locator("#title");
+  // A stylesheet change needs a fresh document.
+  const edited = original
+    .replace("Chapter one", "Undone edit")
+    .replace("</style>", "#title{letter-spacing:2px}</style>");
+  await write(edited);
+  await expect(stage).toHaveAttribute("data-handoff", "promoting");
+  await expect(title).toHaveText("Undone edit");
+
+  await write(original);
+  await expect(title).toHaveText("Chapter one", { timeout: 5_000 });
+  await expect(stage).not.toHaveAttribute("data-handoff", "promoting");
+  await hold.release();
+  await waitForPreview(page, { after: before });
+  await expect(title).toHaveText("Chapter one");
+  expect(await live(page)).toBe(retained);
+
+  // Redo still gets its page.
+  await hold.dispose();
+  await write(edited);
+  await expect(title).toHaveText("Undone edit");
+  await expect(stage).toHaveAttribute("data-handoff", "showing");
+  expect(await live(page)).not.toBe(retained);
+});
+
+test("a newer edit keeps the prepared page on screen until its own page replaces it", async ({
+  page,
+  request,
+}) => {
+  const { project } = await fixture(request, page, "", "", { pipeline: true });
+  const original = await readFile(join(project.path, "index.html"), "utf8");
+  const hold = await holdPreparedPage(page, "First edit");
+  // The pages that take the picture, in order.
+  await page.evaluate(() => {
+    const live = () =>
+      document.querySelector("iframe[data-live]")?.getAttribute("src");
+    const shown = [live()];
+    new MutationObserver(() => {
+      const src = live();
+      if (src && src !== shown.at(-1)) shown.push(src);
+    }).observe(document.querySelector(".edit-picture")!, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["data-live"],
+    });
+    Object.assign(window, { shownPages: shown });
+  });
+  const network = await page.context().newCDPSession(page);
+  await network.send("Network.enable");
+  const write = (html: string) =>
+    Promise.all([
+      page.waitForResponse("**/timeline"),
+      replaceIndex(project.path, html),
+    ]);
+  const stage = page.locator(".edit-stage");
+  const title = page.frameLocator("iframe[data-live]").locator("#title");
+  // Each stylesheet change needs a fresh document.
+  const edit = (text: string, spacing: number) =>
+    original
+      .replace("Chapter one", text)
+      .replace("</style>", `#title{letter-spacing:${spacing}px}</style>`);
+  await write(edit("First edit", 2));
+  await expect(stage).toHaveAttribute("data-handoff", "promoting");
+  await expect(title).toHaveText("First edit");
+  const covering = await live(page);
+
+  const delivered = new Promise<void>((resolve) =>
+    network.on("Network.eventSourceMessageReceived", (event) => {
+      if (
+        event.eventName === "file-change" &&
+        JSON.parse(event.data).path === "index.html"
+      )
+        resolve();
+    }),
+  );
+  await write(edit("Second edit", 4));
+  await delivered;
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  expect(await live(page)).toBe(covering);
+  expect(await title.textContent()).toBe("First edit");
+
+  await hold.release();
+  await expect(title).toHaveText("Second edit");
+  await expect(stage).toHaveAttribute("data-handoff", "showing");
+  const shown = await page.evaluate(
+    () => (window as unknown as { shownPages: string[] }).shownPages,
+  );
+  expect(shown).toHaveLength(3);
+  expect(new Set(shown).size).toBe(3);
+});
+
+test("undoing a root edit keeps a prepared page that also carries a stylesheet edit", async ({
+  page,
+  request,
+}) => {
+  const { project } = await fixture(request, page, "", "", { pipeline: true });
+  const look = (color: string) =>
+    writeFile(join(project.path, "look.css"), `#title{color:${color}}`);
+  await look("rgb(255, 255, 255)");
+  const write = (html: string) =>
+    Promise.all([
+      page.waitForResponse("**/timeline"),
+      replaceIndex(project.path, html),
+    ]);
+  const linked = (
+    await readFile(join(project.path, "index.html"), "utf8")
+  ).replace("</head>", '<link rel="stylesheet" href="look.css"></head>');
+  const before = await token(page);
+  await write(linked);
+  await waitForPreview(page, { after: before });
+  const hold = await holdPreparedPage(page, "Root edit");
+  const network = await page.context().newCDPSession(page);
+  await network.send("Network.enable");
+  const stage = page.locator(".edit-stage");
+  const title = page.frameLocator("iframe[data-live]").locator("#title");
+
+  // The page that takes over carries both the stylesheet and the root edit.
+  await look("rgb(255, 0, 0)");
+  await write(
+    linked
+      .replace("Chapter one", "Root edit")
+      .replace("</style>", "#title{letter-spacing:3px}</style>"),
+  );
+  await expect(stage).toHaveAttribute("data-handoff", "promoting");
+  await expect(title).toHaveText("Root edit");
+  await expect(title).toHaveCSS("color", "rgb(255, 0, 0)");
+  const covering = await live(page);
+
+  // The page from before the stylesheet edit has the root's bytes again, but not the stylesheet.
+  const delivered = new Promise<void>((resolve) =>
+    network.on("Network.eventSourceMessageReceived", (event) => {
+      if (
+        event.eventName === "file-change" &&
+        JSON.parse(event.data).path === "index.html"
+      )
+        resolve();
+    }),
+  );
+  await write(linked);
+  await delivered;
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  // Read once: the stylesheet comes back within a moment either way.
+  expect(await live(page)).toBe(covering);
+  expect(
+    await title.evaluate((element) => getComputedStyle(element).color),
+  ).toBe("rgb(255, 0, 0)");
+
+  await hold.release();
+  await expect(title).toHaveText("Chapter one");
+  await expect(title).toHaveCSS("color", "rgb(255, 0, 0)");
+  await expect(stage).toHaveAttribute("data-handoff", "showing");
 });
 
 test("a retained native preview reconnects after reloading itself", async ({
