@@ -305,6 +305,8 @@ An agent's edit or an undo shows on the timeline as soon as the file changes. Vi
 
 Net in the inspector's Audio section reads clip gain times track gain, without fades, automation or authored-group clips, and reads Mixed when the selected clips differ. Clips in an authored audio group keep that group and show a warning that track gain does not apply; [how to set it](keyboard.md). Clips on a locked track dim and cannot be selected.
 
+In **Audio → Fade**, an edge with a [transition](#transitions) shows the full transition length in frames. Select the transition on the timeline to edit it. Double-clicking **Fade** resets only the edges without a transition.
+
 Insert, Overwrite, and a Media file's Insert at playhead and Overwrite at playhead use the destination tracks, whose codes are filled in their headers. Click a track's code to choose it, or click a lit code to turn that kind off. A kind remembers its track while off. [Keyboard](keyboard.md) lists the keys.
 
 Picture goes to the enabled video destination; music, voice and a video's sound go to the enabled audio destination. With audio off, placing b-roll preserves the interview sound. With video off, a video file places only its sound. With both off, placement leaves the timeline and playhead alone. F9 still opens time on the destinations and unlocked tracks with sync lock on; turning a destination off skips incoming media of that kind, rather than excluding existing tracks from ripple edits. A locked enabled destination refuses the placement and names the track. With nothing chosen, or after a chosen track is removed, its remembered destination falls back to V1 or A1. Destinations are saved per composition, outside undo history. Dragging media still lands where it is dropped.
