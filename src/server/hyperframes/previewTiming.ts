@@ -491,19 +491,25 @@ function timingOf(
   >();
   // New clips are written after every other child, so the first one after generated captions
   // has no clip beside it. The captions host it follows is the one structure it can be placed by.
+  let byClipId: Map<string, DefaultTreeAdapterTypes.Element[]> | undefined;
   const captionsHost = (
     node: DefaultTreeAdapterTypes.ChildNode | undefined,
   ) => {
     const host = node && ("tagName" in node ? node : sceneHosts.get(node));
     const id = host && attribute(host, "data-hf-cutroom-clip-id");
-    return host &&
-      id &&
-      attribute(host, "data-track-kind") === "captions" &&
-      elements.filter(
-        (element) =>
-          element !== host &&
-          attribute(element, "data-hf-cutroom-clip-id") === id,
-      ).length === 0
+    if (!host || !id || attribute(host, "data-track-kind") !== "captions")
+      return undefined;
+    if (!byClipId) {
+      byClipId = new Map();
+      for (const element of elements) {
+        const elementId = attribute(element, "data-hf-cutroom-clip-id");
+        if (!elementId) continue;
+        const same = byClipId.get(elementId);
+        if (same) same.push(element);
+        else byClipId.set(elementId, [element]);
+      }
+    }
+    return (byClipId.get(id) ?? []).every((element) => element === host)
       ? id
       : undefined;
   };
