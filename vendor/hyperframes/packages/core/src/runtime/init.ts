@@ -6,7 +6,8 @@
 // playhead. Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
-// editing identity.
+// editing identity. A Play from where nothing has played yet waits for the media there to have
+// data before the clock starts.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -3432,6 +3433,9 @@ export function initSandboxRuntimeModular(): void {
     }
   };
   let bufferingFor: HTMLMediaElement[] = [];
+  // Whether the clock has run since the playhead was last placed, so a Play knows whether any
+  // sound or picture has already advanced from here.
+  let ranSincePlaced = false;
   let audioRun: AudioRun | null = null;
   const playbackStart = (el: HTMLMediaElement) =>
     audioRun?.owner === el ? 0 : readElementPlaybackStart(el);
@@ -5413,6 +5417,7 @@ export function initSandboxRuntimeModular(): void {
     const wasPlaying = playingOrHeldForData();
     if (clock.isPlaying()) clock.pause();
     clock.seek(quantized);
+    ranSincePlaced = false;
     state.currentTime = clock.now();
     state.isPlaying = false;
     state.mediaForceSyncNextTick = true;
@@ -5668,12 +5673,23 @@ export function initSandboxRuntimeModular(): void {
         if (clock.reachedEnd()) {
           const start = clock.getPlayStart();
           clock.seek(start);
+          ranSincePlaced = false;
           state.currentTime = start;
           seekTimelineAndAdapters(start);
         }
       }
       pauseTimelineIfPossible(tl);
+      // Nothing has played from here yet: when the media here has no data, hold before the clock
+      // runs, so it gains no lead the sound would lose. Clips played before the playhead moved here
+      // free their connections, as in the tick's hold. Once playback has begun, the tick holds.
+      const notReady = ranSincePlaced ? [] : mediaNotReadyAt(state.currentTime);
+      if (notReady.length > 0) {
+        bufferingFor = [...notReady, ...reloadPlayedClipsForHold(state.currentTime, notReady)];
+        postState(true);
+        return;
+      }
       if (!clock.play()) return;
+      ranSincePlaced = true;
       state.isPlaying = true;
       state.mediaForceSyncNextTick = !resumingStarved;
       keepLateMedia = resumingStarved;
@@ -5772,6 +5788,7 @@ export function initSandboxRuntimeModular(): void {
       clock.detachAudioSource();
       if (clock.isPlaying()) clock.pause();
       clock.seek(seekTime);
+      ranSincePlaced = false;
       state.currentTime = clock.now();
       state.isPlaying = false;
       state.mediaForceSyncNextTick = true;
