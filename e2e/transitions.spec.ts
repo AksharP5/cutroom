@@ -256,3 +256,98 @@ test("in Trim, a press at a crossfaded sound cut rolls the cut instead of taking
   expect(crossfade.transitionIn?.duration).toBe(2);
   await expect(mark).not.toHaveClass(/selected/);
 });
+
+test("a paused sound crossfade leaves a picture effect that starts later where Go to time puts it", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Late effect", width: 640, height: 360, duration: 8 },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-nostdin",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:sample_rate=48000:d=12",
+    join(project.path, "tone.wav"),
+  ]);
+  // The badge's slide is on a pseudo-element of a clip that only shows from 2 s, so the
+  // runtime cannot see it when the page loads.
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>
+#badge::before{content:"";display:block;width:160px;height:160px;background:#f44;animation:slide 4s linear both}
+@keyframes slide{to{transform:translateX(400px)}}
+</style></head><body><main data-composition-id="main" data-fps="30" data-duration="8" data-width="640" data-height="360">
+<div class="clip" data-start="0" data-duration="8" data-track-index="0"><div id="first" data-start="0" data-duration="2"></div><div id="badge" data-start="2" data-duration="6"></div></div>
+<audio id="a" class="clip" data-start="0" data-duration="4" data-track-index="1" src="tone.wav" data-media-start="1"></audio>
+<audio id="b" class="clip" data-start="4" data-duration="4" data-track-index="1" src="tone.wav" data-media-start="6"></audio>
+</main></body></html>`,
+  );
+  const { revision } = TimelineViewSchema.parse(
+    await (
+      await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+    ).json(),
+  );
+  const edit = await request.post(
+    `/api/cutroom/projects/${project.id}/commands`,
+    {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "setTransitions",
+            cuts: [
+              {
+                from: "a",
+                to: "b",
+                transition: {
+                  kind: "dissolve",
+                  duration: 12,
+                  alignment: "center",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  expect(edit.ok(), await edit.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const badge = page.frameLocator("iframe[data-live]").locator("#badge");
+  for (const time of ["0200", "0400"]) {
+    await page.getByRole("button", { name: /^Current time/ }).click();
+    await page.getByLabel("Go to time").pressSequentially(time);
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("button", { name: /^Current time/ }),
+    ).toHaveText(`00:00:${time.slice(0, 2)}:${time.slice(2)}`);
+  }
+  await expect
+    .poll(() =>
+      badge.evaluate(async (element) => {
+        const frame: Window & {
+          __player?: { getTime(): number };
+          __hfWaitForSeekCompletion?: () => Promise<void>;
+        } = window;
+        if (frame.__player?.getTime() !== 4) return null;
+        await frame.__hfWaitForSeekCompletion?.();
+        return getComputedStyle(element, "::before").transform;
+      }),
+    )
+    .toBe("matrix(1, 0, 0, 1, 200, 0)");
+  expect(
+    await badge.evaluate(() =>
+      document.getAnimations().map(({ playState }) => playState),
+    ),
+  ).toEqual(["paused"]);
+});
