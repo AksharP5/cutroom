@@ -586,10 +586,6 @@ input.tl-track-gain {
   border-radius: var(--radius-control);
   color: var(--text-secondary);
 }
-.tl-track-button.exception {
-  background: var(--surface-active);
-  color: var(--text-primary);
-}
 /* The hover overlay holds ::before and the flash ::after, so the strike is a background. */
 .tl-track-button.struck {
   background: linear-gradient(
@@ -600,6 +596,10 @@ input.tl-track-gain {
     )
     center / 70% 70% no-repeat;
   color: var(--text-tertiary);
+}
+.tl-track-button.exception {
+  background-color: var(--surface-active);
+  color: var(--text-primary);
 }
 /* At rest only switches that differ from a new track and recently used switches are drawn. */
 @media (hover: hover) and (pointer: fine) {
@@ -1669,9 +1669,7 @@ input.tl-track-gain {
 .tl-head[data-compact] {
   --size-track-button: var(--size-track-button-compact);
   display: grid;
-  grid-template-columns:
-    var(--size-track-id) minmax(40px, 1fr) minmax(0, auto)
-    auto;
+  grid-template-columns: var(--size-track-id) minmax(40px, 1fr) auto auto;
   align-items: center;
   padding-right: var(--space-2);
 }
@@ -1691,32 +1689,48 @@ input.tl-track-gain {
   grid-column: 4;
   height: var(--size-track-button);
 }
-/*
-  On a compact head the switches are a strip over the name's trailing space. A switch that is off
-  its default stays in view, so the strip then takes its own column and the name ends before it.
-*/
 .tl-head[data-compact] .tl-head-buttons {
-  grid-column: 2;
-  justify-self: end;
-  z-index: 1;
-  padding-left: var(--space-4);
+  grid-column: 3;
+  padding-left: 0;
+}
+.tl-head.audio[data-compact] {
+  grid-template-columns:
+    calc(var(--size-track-id) - var(--stroke-rail)) minmax(40px, 1fr)
+    auto auto;
+}
+.tl-head.audio[data-compact] .tl-track-gain {
+  width: 4.5ch;
+  padding-inline: 0;
+}
+.tl-head.audio[data-compact] .tl-head-buttons {
+  gap: 0;
+}
+.tl-head.audio[data-compact] .tl-head-name {
+  padding-left: var(--stroke-rail);
+}
+.tl-head.audio[data-compact] :focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring-offset));
+}
+.tl-head.audio[data-compact] .auto-select,
+.tl-head.audio[data-compact]:has(.vo-arm.armed):has(.sync-lock.exception)
+  .track-lock,
+.tl-head:not(:has(.vo-arm.armed)) .tl-head-status svg {
+  display: none;
+}
+.tl-head-status {
+  display: flex;
+  align-items: center;
+  padding-left: var(--stroke-rail);
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-sans);
   pointer-events: none;
 }
-.tl-head[data-compact] .tl-head-buttons > * {
-  pointer-events: auto;
+.tl-head-status svg {
+  color: var(--text-primary);
 }
-.tl-head[data-compact]:has(.exception, .struck, .vo-arm.armed)
-  .tl-head-buttons {
-  grid-column: 3;
-  padding-left: var(--space-1);
-}
-.tl-head[data-compact]:is(:hover, :focus-within):not(:has(.tl-head-name:focus))
-  .tl-head-buttons {
-  background: linear-gradient(
-    to right,
-    transparent,
-    var(--surface-panel) var(--space-4)
-  );
+.tl-head-name-field:has(.tl-head-status) .tl-head-name {
+  display: block;
+  line-height: 16px;
 }
 .tl-head[data-compact]
   :is(
@@ -1724,6 +1738,7 @@ input.tl-track-gain {
     .sync-lock:not(.exception),
     .vo-arm:not(.armed)
   ):not([data-flash]),
+.tl-head.audio[data-compact] .sync-lock:not(.exception),
 .tl-head[data-compact]
   :is(.vo-input:not(.vo-recover), .vo-record:not(.recording), .tl-track-fx),
 .tl-head[data-compact]:has(.vo-recover, .vo-record.recording) .vo-arm {
@@ -1731,10 +1746,6 @@ input.tl-track-gain {
 }
 .tl-head[data-compact] :is(.vo-arm, .vo-recover, .vo-record) {
   order: -1;
-}
-.tl-head[data-compact] .tl-track-button {
-  flex-shrink: 1;
-  min-width: 0;
 }
 @media (hover: hover) and (pointer: fine) {
   /* Keep the name's space while typing and let Tab reach the switches. */
