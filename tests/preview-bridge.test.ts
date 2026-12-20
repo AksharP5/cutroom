@@ -48,7 +48,7 @@ test("a scene file the runtime fetches keeps the page's media treatment without 
 test("the preview skips picture animations on hidden audio before any merged author rules", () => {
   const audio =
     ":where(audio:not([controls])):is([data-transition-in],[data-transition-out]){animation-name:none}";
-  const authored = ".pulse{animation-name:pulse}";
+  const authored = ".title{color:white}";
   const merged = trackStackingStyle("main", [0]).replace(
     "</style>",
     `\r\n\r\n${TRANSITION_CSS}\r\n\r\n${authored}</style>`,
@@ -65,6 +65,27 @@ test("the preview skips picture animations on hidden audio before any merged aut
     ).html,
   ).toContain(`\n${audio}\r\n</style>`);
   expect(withPreviewBridge(page)).toContain(merged);
+});
+
+test("hidden audio keeps its animations wherever authored CSS could start one later", () => {
+  const audio = '<audio src="a.wav" data-transition-out="dissolve"></audio>';
+  const page = (head: string, body = "") =>
+    `<html><head>${transitionStyle()}${head}</head><body>${body}${audio}</body></html>`;
+  const served = (source: string) =>
+    previewDocument(source, "index.html", "").html.includes(
+      ":where(audio:not([controls]))",
+    );
+  expect(served(page("<style>#badge{color:red}</style>"))).toBe(true);
+  for (const source of [
+    page("<style>#badge::before{animation:slide 4s}</style>"),
+    page("<style>.late ~ #badge{transition:transform 1s}</style>"),
+    page("<style>@import url(motion.css);</style>"),
+    page('<link rel="stylesheet" href="motion.css">'),
+    page("", '<div style="animation:slide 4s"></div>'),
+    page("", '<div data-composition-src="scene.html"></div>'),
+    page("", "<svg><style>rect{animation:slide 4s}</style></svg>"),
+  ])
+    expect(served(source)).toBe(false);
 });
 
 test("copies of the transition rules in authored text and unrelated styles stay intact", () => {

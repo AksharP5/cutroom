@@ -73,7 +73,10 @@ export function previewTransitionCss(
     : attributes.get(TRANSITION_STYLE_ATTRIBUTE) === STYLE_VERSION &&
       !prefix.trim();
   if (!generated) return null;
-  return text.replace(rules, `${rules}\n${hiddenAudio}`);
+  return {
+    text: text.replace(rules, `${rules}\n${hiddenAudio}`),
+    authored: text.replace(rules, ""),
+  };
 }
 
 type Attributes = Readonly<Record<string, string | undefined>>;

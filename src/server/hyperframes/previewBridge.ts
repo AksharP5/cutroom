@@ -6031,7 +6031,6 @@ function servedMarkupEdits(
   visitElement?: (
     node: DefaultTreeAdapterTypes.Element,
     attributes: Map<string, string>,
-    edits: PreviewEdit[],
   ) => void,
 ) {
   const edits: PreviewEdit[] = [];
@@ -6071,7 +6070,7 @@ function servedMarkupEdits(
         trimmed ||
         (node.attrs.some(({ name }) => HOST_ATTRIBUTES.includes(name)) &&
           hostInPointSeconds({ getAttribute }) > 0);
-      visitElement?.(node, timing, edits);
+      visitElement?.(node, timing);
       const {
         fps: nodeFps,
         start,
@@ -6148,6 +6147,9 @@ export function previewScene(html: string) {
   return applyPreviewEdits(html, edits);
 }
 
+/** CSS that could start an animation or transition after discovery, or bring in more that could. */
+const MAY_ANIMATE = /animation|transition|@import|\\/i;
+
 export function previewDocument(
   html: string,
   composition = "index.html",
@@ -6174,6 +6176,8 @@ export function previewDocument(
   const sourceTexts: [string, string[]][] = [];
   const styles: string[] = [];
   let externalStyle = false;
+  const hiddenAudio: PreviewEdit[] = [];
+  let authoredMotion = false;
   const { sources, edits: scriptEdits } = compositionScriptSources(
     document,
     composition,
@@ -6181,26 +6185,24 @@ export function previewDocument(
   const { edits, placement } = servedMarkupEdits(
     html,
     document,
-    (node, timing, edits) => {
+    (node, timing) => {
       if (node.tagName === "style") {
-        styles.push(
-          node.childNodes
-            .map((child) => ("value" in child ? child.value : ""))
-            .join(""),
-        );
-        // Only live timing rules out scripts that reveal controls after animation discovery.
-        const location = node.childNodes[0]?.sourceCodeLocation;
-        if (
-          dependencies !== null &&
-          !capture &&
-          node.parentNode === head &&
-          location
-        ) {
-          const { startOffset: at, endOffset: end } = location;
-          const text = previewTransitionCss(html.slice(at, end), timing);
-          if (text) edits.push({ at, end, text });
-        }
+        const text = node.childNodes
+          .map((child) => ("value" in child ? child.value : ""))
+          .join("");
+        styles.push(text);
+        const { startOffset: at = 0, endOffset: end = 0 } =
+          node.childNodes[0]?.sourceCodeLocation ?? {};
+        const preview =
+          node.parentNode === head
+            ? previewTransitionCss(html.slice(at, end), timing)
+            : null;
+        if (preview) hiddenAudio.push({ at, end, text: preview.text });
+        authoredMotion ||= MAY_ANIMATE.test(preview?.authored ?? text);
       }
+      authoredMotion ||=
+        MAY_ANIMATE.test(timing.get("style") ?? "") ||
+        timing.has("data-composition-src");
       if (
         node.tagName === "link" &&
         /(?:^|\s)stylesheet(?:\s|$)/i.test(timing.get("rel") ?? "")
@@ -6239,6 +6241,10 @@ export function previewDocument(
   );
   for (const { offset, end, text } of scriptEdits)
     edits.push({ at: offset, end, text });
+  // Once discovery finds no CSS animation, the runtime stops looking for ones that start later.
+  // Keep the hidden audio's unless live timing rules out scripts and no authored CSS could start one.
+  if (dependencies !== null && !capture && !externalStyle && !authoredMotion)
+    edits.push(...hiddenAudio);
   const normalized = applyPreviewEdits(html, edits);
   const served =
     dependencies === null
