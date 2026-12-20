@@ -1,6 +1,7 @@
 // Modified by Cutroom to apply the monitor volume and silence hidden media without
 // either write being mistaken for an authored volume edit, and to leave held sound unloaded and
-// unseeked on a capture page. A joined audio source starts at its first kept sample.
+// unseeked on a capture page. A joined audio source starts at its first kept sample. An element
+// the playhead follows can be left unsteered.
 import { setRuntimeVolume, volumeChangedOutsideRuntime } from "./runtimeVolume";
 import { sourceLengthOf } from "./sourceLength";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
@@ -632,6 +633,8 @@ export function syncRuntimeMedia(params: {
    */
   onAutoplayBlocked?: () => void;
   clockAhead?: (el: HTMLMediaElement) => number;
+  /** True for an element the playhead was read from: its offset is only how far it moved since. */
+  followsClock?: (el: HTMLMediaElement) => boolean;
   /** `clipGain` is `data-volume` for a routed clip, played ahead of its FX; 1 otherwise. */
   onElementVolume?: (
     el: HTMLMediaElement,
@@ -959,7 +962,9 @@ export function syncRuntimeMedia(params: {
       }
       const forceSync = !isPlayingMedia && !holdingAhead && params.forceSync && drift > 0.02;
       const steered =
-        isPlayingMedia && !hardSync ? steerMedia(el, offset, baseRate, offsetStabilized) : null;
+        isPlayingMedia && !hardSync && !params.followsClock?.(el)
+          ? steerMedia(el, offset, baseRate, offsetStabilized)
+          : null;
       const steerSeeks = steered?.seek === true;
       const dipped = steerSeeks && params.seekUnderDip?.(el, relTime) === true;
       try {
