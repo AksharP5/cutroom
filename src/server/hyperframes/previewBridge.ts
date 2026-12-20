@@ -17,6 +17,7 @@ import {
   compositionDocument,
 } from "../timeline/composition";
 import type { CompositionScope } from "../timeline/composition";
+import { previewTransitionCss } from "../timeline/transitions";
 import { TimelineError } from "../../shared/timeline/apply";
 import { canonicalText } from "../../shared/timeline/schema";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
@@ -24,6 +25,7 @@ import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type { PreviewTiming } from "../../shared/preview";
 import type { PcmPlan } from "./pcmPreview";
 import { safeMediaStyles } from "./rampPreview";
+import { KEYFRAMES_ATTRIBUTE, keyframeStyle } from "../timeline/keyframes";
 import type { EditFrame } from "../../shared/preview";
 import { adjustmentCapture } from "./adjustmentCapture";
 import { structureMarkup } from "./structureMarkup";
@@ -6146,6 +6148,9 @@ export function previewScene(html: string) {
   return applyPreviewEdits(html, edits);
 }
 
+/** CSS that could start an animation or transition after discovery, or bring in more that could. */
+const MAY_ANIMATE = /animation|transition|@import|\\/i;
+
 export function previewDocument(
   html: string,
   composition = "index.html",
@@ -6172,6 +6177,12 @@ export function previewDocument(
   const sourceTexts: [string, string[]][] = [];
   const styles: string[] = [];
   let externalStyle = false;
+  const hiddenAudio: PreviewEdit[] = [];
+  let authoredMotion = false;
+  // Style text outside Cutroom's transition rules, each part from the top level of its sheet.
+  const authoredCss: string[] = [];
+  const keyframes: string[] = [];
+  const rates: Fps[] = [];
   const { sources, edits: scriptEdits } = compositionScriptSources(
     document,
     composition,
@@ -6180,12 +6191,29 @@ export function previewDocument(
     html,
     document,
     (node, timing) => {
-      if (node.tagName === "style")
-        styles.push(
-          node.childNodes
-            .map((child) => ("value" in child ? child.value : ""))
-            .join(""),
+      if (node.tagName === "style") {
+        const text = node.childNodes
+          .map((child) => ("value" in child ? child.value : ""))
+          .join("");
+        styles.push(text);
+        const { startOffset: at = 0, endOffset: end = 0 } =
+          node.childNodes[0]?.sourceCodeLocation ?? {};
+        const preview =
+          node.parentNode === head
+            ? previewTransitionCss(html.slice(at, end), timing)
+            : null;
+        if (preview) hiddenAudio.push({ at, end, text: preview.text });
+        authoredCss.push(
+          ...(preview ? [preview.before, preview.after] : [text]),
         );
+      }
+      const keyframed = timing.get(KEYFRAMES_ATTRIBUTE);
+      if (keyframed !== undefined) keyframes.push(keyframed);
+      if (timing.has("data-composition-id"))
+        rates.push(snappedPreviewWindow(timing, { num: 30, den: 1 }).fps);
+      authoredMotion ||=
+        MAY_ANIMATE.test(timing.get("style") ?? "") ||
+        timing.has("data-composition-src");
       if (
         node.tagName === "link" &&
         /(?:^|\s)stylesheet(?:\s|$)/i.test(timing.get("rel") ?? "")
@@ -6224,6 +6252,26 @@ export function previewDocument(
   );
   for (const { offset, end, text } of scriptEdits)
     edits.push({ at: offset, end, text });
+  // Once discovery finds no CSS animation, the runtime stops looking for ones that start later.
+  // Keep the hidden audio's unless live timing rules out scripts and no authored CSS could start one.
+  // Cutroom's keyframe sheet, alone or merged after them, animates only clips with keyframes.
+  const sheet = rates[0] && keyframeStyle(keyframes, rates[0]);
+  const generated = sheet?.slice(
+    sheet.indexOf("\n") + 1,
+    sheet.lastIndexOf("\n"),
+  );
+  const motion =
+    authoredMotion ||
+    authoredCss.some((css) => {
+      const start = css.trimStart();
+      return MAY_ANIMATE.test(
+        generated && start.startsWith(generated)
+          ? start.slice(generated.length)
+          : css,
+      );
+    });
+  if (dependencies !== null && !capture && !externalStyle && !motion)
+    edits.push(...hiddenAudio);
   const normalized = applyPreviewEdits(html, edits);
   const served =
     dependencies === null

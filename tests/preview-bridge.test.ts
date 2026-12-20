@@ -2,9 +2,18 @@ import { expect, test } from "bun:test";
 import { parse } from "parse5";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import { parseComposition } from "../src/server/timeline/composition";
+import {
+  parseComposition,
+  trackStackingStyle,
+} from "../src/server/timeline/composition";
+import {
+  TRANSITION_CSS,
+  transitionStyle,
+} from "../src/server/timeline/transitions";
+import { keyframeStyle } from "../src/server/timeline/keyframes";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import {
+  previewDocument,
   previewScene,
   withPreviewBridge,
   withPreviewClipIdentities,
@@ -35,6 +44,83 @@ test("a scene file the runtime fetches keeps the page's media treatment without 
   expect(scene).toContain(`data-start="${101 / 30}"`);
   expect(scene).not.toContain("<script");
   expect(scene).not.toContain("data-hf-cutroom-clip-id");
+});
+
+test("the preview skips picture animations on hidden audio before any merged author rules", () => {
+  const audio =
+    ":where(audio:not([controls])):is([data-transition-in],[data-transition-out]){animation-name:none}";
+  const authored = ".title{color:white}";
+  const merged = trackStackingStyle("main", [0]).replace(
+    "</style>",
+    `\r\n\r\n${TRANSITION_CSS}\r\n\r\n${authored}</style>`,
+  );
+  const page = `<html><head>${merged}</head><body></body></html>`;
+  expect(previewDocument(page, "index.html", "").html).toContain(
+    merged.replace(TRANSITION_CSS, `${TRANSITION_CSS}\n${audio}`),
+  );
+  expect(
+    previewDocument(
+      transitionStyle().replaceAll("\n", "\r\n"),
+      "index.html",
+      "",
+    ).html,
+  ).toContain(`\n${audio}\r\n</style>`);
+  expect(withPreviewBridge(page)).toContain(merged);
+});
+
+test("hidden audio keeps its animations wherever authored CSS could start one later", () => {
+  const audio = '<audio src="a.wav" data-transition-out="dissolve"></audio>';
+  const page = (head: string, body = "") =>
+    `<html><head>${transitionStyle()}${head}</head><body>${body}${audio}</body></html>`;
+  const served = (source: string) =>
+    previewDocument(source, "index.html", "").html.includes(
+      ":where(audio:not([controls]))",
+    );
+  expect(served(page("<style>#badge{color:red}</style>"))).toBe(true);
+  for (const source of [
+    page("<style>#badge::before{animation:slide 4s}</style>"),
+    page("<style>.late ~ #badge{transition:transform 1s}</style>"),
+    page("<style>@import url(motion.css);</style>"),
+    page('<link rel="stylesheet" href="motion.css">'),
+    page("", '<div style="animation:slide 4s"></div>'),
+    page("", '<div data-composition-src="scene.html"></div>'),
+    page("", "<svg><style>rect{animation:slide 4s}</style></svg>"),
+  ])
+    expect(served(source)).toBe(false);
+});
+
+test("a scene page's own keyframe sheet still lets hidden audio skip its animations", () => {
+  const motion = "position 0 0 0, 1 120 0";
+  const keyframes = (value: string) =>
+    keyframeStyle([value], { num: 30, den: 1 })!
+      .split("\n")
+      .slice(1, -1)
+      .join("\n");
+  // The compiled page merges Cutroom's sheets and the page's own styles into one.
+  const page = (sheet: string, authored: string) =>
+    `<html><head>${trackStackingStyle("main", [0]).replace("</style>", `\n\n${TRANSITION_CSS}\n\n${sheet}\n\n${authored}</style>`)}</head><body><main data-composition-id="main" data-fps="30"><video src="v.mp4" muted data-start="0" data-duration="2" data-cutroom-keyframes="${motion}"></video><audio src="a.wav" data-start="0" data-duration="2" data-transition-out="dissolve"></audio></main></body></html>`;
+  const served = (source: string) =>
+    previewDocument(source, "index.html", "").html.includes(
+      ":where(audio:not([controls]))",
+    );
+  expect(served(page(keyframes(motion), "main{color:white}"))).toBe(true);
+  expect(
+    served(page(keyframes(motion), "#badge::before{animation:slide 4s}")),
+  ).toBe(false);
+  expect(
+    served(page(keyframes("position 0 0 0, 1 60 0"), "main{color:white}")),
+  ).toBe(false);
+});
+
+test("copies of the transition rules in authored text and unrelated styles stay intact", () => {
+  const saved = transitionStyle();
+  const source = `<head><style>${TRANSITION_CSS}</style>
+    <style data-cutroom-track-stacking="main">/*\n${TRANSITION_CSS}\n*/</style>
+    <script>const example = \`${saved}\`;</script></head>
+    <body><template>${saved}</template><svg>${saved}</svg></body>`;
+  expect(previewDocument(source, "index.html", "").html).not.toContain(
+    ":where(audio:not([controls]))",
+  );
 });
 
 test("served split boundaries use exact frames, keeping source offsets and authored fractional timing", () => {
