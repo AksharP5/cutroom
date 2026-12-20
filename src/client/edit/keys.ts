@@ -27,6 +27,7 @@ import type { EditPoint, Gap } from "../timeline/selection";
 import type { FrameRange } from "../timeline/math";
 import { showHudAction } from "./hud";
 import type { Transport } from "./transport";
+import { transitionEdit } from "./transitionEdit";
 
 export function stepWithHud(
   player: Transport,
@@ -421,17 +422,8 @@ const removeSelection =
     // A selected transition is what Delete and Backspace remove.
     if (target.transition !== undefined) {
       const to = timeline.clips.find((clip) => clip.id === target.transition);
-      const from = to?.transitionIn && outgoing(timeline, to);
-      return to && from
-        ? [
-            {
-              type: "setTransition",
-              from: from.id,
-              to: to.id,
-              transition: null,
-            },
-          ]
-        : [];
+      const selected = to && transitionEdit(timeline, to, target.linked);
+      return selected?.commands(null) ?? [];
     }
     if (target.selection.size || target.editPoint) {
       const clipIds = selectedIn(timeline, target).map((clip) => clip.id);

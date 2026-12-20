@@ -6455,7 +6455,11 @@ function throughEdits(clips: Clip[], from: Clip, to: Clip, fps: Fps) {
 }
 
 /** The cut itself, then each pair of linked partners meeting at the same frame on one track. */
-function linkedCuts(clips: Clip[], from: Clip, to: Clip): [Clip, Clip][] {
+export function linkedCuts(
+  clips: Clip[],
+  from: Clip,
+  to: Clip,
+): [Clip, Clip][] {
   const cut = clipEnd(from);
   const partners = (clip: Clip) =>
     clip.link === null
