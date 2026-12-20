@@ -1,3 +1,5 @@
+// Modified by Cutroom so a scene swap's media check reads composition variables only for
+// elements bound to one.
 /**
  * Declarative variable bindings — the no-script consumption channel for
  * composition variables (values are fixed for the page's lifetime, so this is
@@ -173,6 +175,8 @@ export function boundMediaSrc(
 }
 
 function variableSrcFor(el: Element, cache: ScopeValuesCache, warn = true): string | null {
+  // Reading a scope's values queries the whole document, so only a bound element reads them.
+  if (!el.hasAttribute("data-var-src")) return null;
   return boundMediaSrc(el, valuesForElement(el, cache), warn);
 }
 
