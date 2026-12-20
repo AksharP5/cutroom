@@ -1,6 +1,5 @@
 import { useRef } from "react";
 import type { PointerEvent } from "react";
-import { clipEnd, cutRoom } from "../../shared/timeline/apply";
 import type {
   Clip,
   CommandInput,
@@ -14,6 +13,7 @@ import {
   framesBefore,
 } from "../../shared/timeline/transition";
 import { spanBox } from "./math";
+import { transitionEdit } from "../edit/transitionEdit";
 
 /** A transition's length without its zero groups: `24` frames, `1:00` for a second. */
 export const transitionLength = (duration: number, fps: Timeline["fps"]) =>
@@ -41,6 +41,7 @@ export function TransitionMark({
   timeline,
   clip,
   transition,
+  linked,
   track,
   selected,
   frameAt,
@@ -52,26 +53,22 @@ export function TransitionMark({
   /** The incoming clip, which carries the transition in. */
   clip: Clip;
   transition: Transition;
+  linked: boolean;
   /** The kind of track it is on: on sound, which has no name strip, it is full height. */
   track: Track["kind"];
   selected: boolean;
   frameAt(clientX: number): number;
   onSelect(): void;
-  onEdit(command: CommandInput): void;
+  onEdit(commands: CommandInput[], basis: Timeline): boolean;
   onGesture(active: boolean): void;
 }) {
   const start = clip.start - framesBefore(transition);
-  const from = timeline.clips.find(
-    (item) =>
-      item.track === clip.track &&
-      clipEnd(item) === clip.start &&
-      item.transitionOut,
-  );
   const mark = useRef<HTMLElement>(null);
   const drag = useRef<{
     edge: "start" | "end";
     duration: number;
-    room: number;
+    selected: NonNullable<ReturnType<typeof transitionEdit>>;
+    basis: Timeline;
     cancel(): void;
   } | null>(null);
   const draw = (duration: number) => {
@@ -96,14 +93,13 @@ export function TransitionMark({
     held.cancel();
     showLength(true);
     onGesture(false);
-    if (commit && from && held.duration !== transition.duration)
-      onEdit({
-        type: "setTransition",
-        from: from.id,
-        to: clip.id,
-        transition: { ...transition, duration: held.duration },
-      });
-    else draw(transition.duration);
+    if (
+      commit &&
+      held.duration !== held.selected.transition.duration &&
+      onEdit(held.selected.commands({ duration: held.duration }), held.basis)
+    )
+      return;
+    draw(transition.duration);
   };
 
   function onPointerDown(event: PointerEvent<HTMLElement>) {
@@ -118,7 +114,9 @@ export function TransitionMark({
         : box.right - event.clientX <= EDGE_PX
           ? "end"
           : null;
-    if (!edge || !from) return;
+    if (!edge) return;
+    const selected = transitionEdit(timeline, clip, linked);
+    if (!selected) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const key = (keyEvent: KeyboardEvent) => {
       if (keyEvent.key !== "Escape") return;
@@ -130,7 +128,8 @@ export function TransitionMark({
     drag.current = {
       edge,
       duration: transition.duration,
-      room: cutRoom(timeline, from, clip, transition.alignment).frames,
+      selected,
+      basis: timeline,
       cancel: () => document.removeEventListener("keydown", key, true),
     };
     showLength(false);
@@ -142,9 +141,9 @@ export function TransitionMark({
     if (!held) return;
     const frame = frameAt(event.clientX);
     const reach = held.edge === "end" ? frame - clip.start : clip.start - frame;
-    const length = draggedLength(transition, held.edge, reach);
+    const length = draggedLength(held.selected.transition, held.edge, reach);
     if (!length) return;
-    held.duration = Math.max(1, Math.min(held.room, length));
+    held.duration = Math.max(1, Math.min(held.selected.maxDuration, length));
     draw(held.duration);
   }
 

@@ -775,6 +775,50 @@ test("the Look section says when a look is on and stays open across selections",
   ).toBeVisible();
 });
 
+test("Colour keeps the source target in view and identifies a clip with its own grade", async ({
+  browser,
+  request,
+}) => {
+  const { project, grade } = await gradeProject(request, [], true);
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 768 },
+  });
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await page.keyboard.press("g");
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  const colour = page.locator(".inspector-color");
+  await colour.locator("summary").click();
+  const temperature = colour.getByRole("textbox", { name: "Temperature" });
+  await temperature.fill("60");
+  await temperature.press("Enter");
+  await expect.poll(() => grade("a")).toEqual({ adjust: { temperature: 0.6 } });
+
+  const source = colour.getByRole("radio", { name: "Source: grey.mp4" });
+  await source.click();
+  await expect(colour.getByRole("status")).toHaveText("Clip grade kept");
+  await temperature.fill("-60");
+  await temperature.press("Enter");
+  await expect
+    .poll(() => grade("b"))
+    .toEqual({ adjust: { temperature: -0.6 } });
+  expect(await grade("a")).toEqual({ adjust: { temperature: 0.6 } });
+  await colour.getByRole("textbox", { name: "Vibrance" }).click();
+  await expect(source).toBeInViewport({ ratio: 1 });
+  await expect(colour.getByRole("status")).toBeInViewport({ ratio: 1 });
+  await page.locator('.tl-lanes [data-clip="b"]').click();
+  await expect(source).toBeChecked();
+  await expect(colour.getByRole("status")).toHaveCount(0);
+  const reset = colour.getByRole("button", {
+    name: "Reset grade",
+    exact: true,
+  });
+  await expect(reset).toBeEnabled();
+  await colour.getByRole("radio", { name: "This clip" }).click();
+  await expect(reset).toBeDisabled();
+  await page.close();
+});
+
 test("Match grades every piece from a still and keeps earlier looks through undo and redo", async ({
   page,
   request,
@@ -834,7 +878,7 @@ test("Match grades every piece from a still and keeps earlier looks through undo
     .getByRole("complementary", { name: "Inspector" })
     .locator("summary", { hasText: /^Colour/ })
     .click();
-  await page.getByRole("radio", { name: "All of grey.mp4" }).click();
+  await page.getByRole("radio", { name: "Source: grey.mp4" }).click();
   await page.keyboard.press("g");
   const parade = page.getByRole("img", { name: "RGB parade" });
   await expect(parade).toBeVisible();

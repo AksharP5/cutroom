@@ -12,7 +12,8 @@
   color: var(--text-primary);
   font: var(--weight-medium) var(--type-xs) / var(--leading-tight)
     var(--font-sans);
-  white-space: nowrap;
+  max-width: calc(100vw - 2 * var(--space-2));
+  overflow-wrap: anywhere;
   pointer-events: none;
   opacity: 0;
   transition:
@@ -39,6 +40,7 @@
   transition: none;
 }
 .tooltip kbd {
+  white-space: nowrap;
   font: var(--weight-medium) var(--type-2xs) / 1 var(--font-sans);
   color: var(--text-tertiary);
 }

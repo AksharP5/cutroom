@@ -16,6 +16,8 @@ import {
   timelineContent,
 } from "../src/server/timeline/composition";
 import { addTransition, editKeys } from "../src/client/edit/keys";
+import { anchorsChanged, editAnchors } from "../src/client/edit/anchors";
+import { transitionEdit } from "../src/client/edit/transitionEdit";
 import { countingIds } from "./clip-ids";
 
 const mediaLengths = new Map([["talk.mp4", 20]]);
@@ -284,7 +286,125 @@ test("Ctrl+T, Alt+T and Shift+T pick the nearest cut and shorten to fit with a r
       ...at(0),
       transition: "b",
     }),
-  ).toEqual([{ type: "setTransition", from: "a", to: "b", transition: null }]);
+  ).toEqual([
+    {
+      type: "setTransition",
+      from: "a",
+      to: "b",
+      transition: null,
+      linked: false,
+    },
+    {
+      type: "setTransition",
+      from: "sa",
+      to: "sb",
+      transition: null,
+      linked: false,
+    },
+  ]);
+});
+
+test("a sound transition ignores a hard picture cut, including its lack of handles", () => {
+  const html = edit(
+    shots.replace('data-media-start="4"', 'data-media-start="0"'),
+    [{ ...dissolve(2), from: "sa", to: "sb", linked: false }],
+  );
+  const { timeline } = parse(html);
+  const sound = transitionEdit(timeline, clips(html).sb!)!;
+  expect(sound.maxDuration).toBeGreaterThanOrEqual(4);
+  const resized = edit(html, sound.commands({ duration: 4 }));
+  expect(clips(resized).sb!.transitionIn?.duration).toBe(4);
+  for (const id of ["a", "b"]) expect(tag(resized, id)).toBe(tag(html, id));
+});
+
+test("changing picture alone preserves manual fades on linked sound", () => {
+  const html = edit(shots, [
+    { ...dissolve(30), linked: false },
+    { type: "setClip", clipId: "sa", fadeOut: 6 },
+    { type: "setClip", clipId: "sb", fadeIn: 3 },
+  ]);
+  const picture = transitionEdit(parse(html).timeline, clips(html).b!)!;
+  const changed = edit(
+    html,
+    picture.commands({ kind: "dip", alignment: "end" }),
+  );
+  expect(clips(changed).b!.transitionIn).toEqual({
+    kind: "dip",
+    duration: 30,
+    alignment: "end",
+  });
+  for (const id of ["sa", "sb"]) expect(tag(changed, id)).toBe(tag(html, id));
+});
+
+const twoSounds = shots.replace(
+  "</main>",
+  `<audio id="x" src="talk.mp4" data-start="0" data-duration="3" data-media-start="1" data-track-index="2" data-link="la"></audio>
+<audio id="y" src="talk.mp4" data-start="3" data-duration="3" data-media-start="4" data-track-index="2" data-link="lb"></audio></main>`,
+);
+
+test("retrying a paired sound edit does not pick up a picture cut rolled into place", () => {
+  const roll = { type: "roll", from: "a", to: "b", linked: false } as const;
+  const before = edit(twoSounds, [
+    { ...roll, by: 30 },
+    { ...dissolve(2), from: "sa", to: "sb" },
+  ]);
+  const sound = transitionEdit(parse(before).timeline, clips(before).sb!)!;
+  const resize = sound.commands({ duration: 4 });
+  const remove = sound.commands(null);
+  const rolled = edit(before, [{ ...roll, by: -30 }]);
+  const resized = clips(edit(rolled, resize));
+  expect(resized.b!.transitionIn).toBeNull();
+  expect(resized.sb!.transitionIn?.duration).toBe(4);
+  expect(resized.y!.transitionIn?.duration).toBe(4);
+  const manual = edit(rolled, [{ ...dissolve(30), linked: false }]);
+  expect(clips(edit(manual, remove)).b!.transitionIn).toEqual(second);
+});
+
+test("resize and Delete follow matching linked transitions but leave a different one alone", () => {
+  const html = edit(twoSounds, [
+    dissolve(2),
+    { ...dissolve(30), linked: false },
+  ]);
+  const { timeline } = parse(html);
+  const sound = transitionEdit(timeline, clips(html).sb!)!;
+  const resized = clips(edit(html, sound.commands({ duration: 4 })));
+  expect(resized.sb!.transitionIn?.duration).toBe(4);
+  expect(resized.y!.transitionIn?.duration).toBe(4);
+  expect(resized.b!.transitionIn).toEqual(second);
+  const remove = (linked: boolean) => {
+    const commands = editKeys.editDelete.commands(timeline, {
+      frame: 90,
+      selection: new Set(),
+      transition: "sb",
+      linked,
+    });
+    return clips(edit(html, commands));
+  };
+  const together = remove(true);
+  expect(together.sb!.transitionIn).toBeNull();
+  expect(together.y!.transitionIn).toBeNull();
+  expect(together.b!.transitionIn).toEqual(second);
+  expect(remove(false).y!.transitionIn?.duration).toBe(2);
+});
+
+test("a linked transition edit refuses a locked or concurrently changed partner", () => {
+  const html = edit(shots, [dissolve(30)]);
+  const { timeline } = parse(html);
+  const sound = transitionEdit(timeline, clips(html).sb!)!;
+  const commands = sound
+    .commands({ duration: 12 })
+    .map((c) => CommandSchema.parse(c));
+  const anchors = editAnchors(timeline, applyAll(timeline, commands), commands);
+  const changed = edit(html, [{ ...dissolve(8), linked: false }]);
+  expect(anchorsChanged(anchors, parse(changed).timeline)).toBe(true);
+  const locked = {
+    ...timeline,
+    tracks: timeline.tracks.map((track) => ({
+      ...track,
+      locked: track.index === 0,
+    })),
+  };
+  expect(() => applyAll(locked, commands)).toThrow("locked");
 });
 
 test("a selected sound run crossfades each cut for 2 frames, skips a continuing source and a cut without handles, and fades its open start", () => {
