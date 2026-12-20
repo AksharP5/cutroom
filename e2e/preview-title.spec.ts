@@ -1,4 +1,4 @@
-import { copyFile, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -606,3 +606,119 @@ for (const failure of [
       page.locator("iframe[data-live]").contentFrame().locator("#lower"),
     ).toHaveText("Saved words");
   });
+
+test("a title added after generated captions joins the paused document, types in place and matches a fresh one", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "Title after captions",
+          width: 640,
+          height: 360,
+          duration: 10,
+        },
+      })
+    ).json(),
+  );
+  await mkdir(join(project.path, "compositions"), { recursive: true });
+  await writeFile(
+    join(project.path, "compositions", "subs.html"),
+    `<template><div id="subs-root" data-composition-id="subs" data-width="640" data-height="360" data-duration="10"><div id="line" class="clip" data-start="0" data-duration="10" data-track-index="0" style="position:absolute;left:0;right:0;bottom:24px;text-align:center;color:#fff;font:20px sans-serif">Spoken words</div></div></template>`,
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    `<!doctype html><html><head><style>html,body{margin:0;background:#111}main{position:relative;width:640px;height:360px}</style></head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="10">
+<div id="background" class="clip" data-start="0" data-duration="10" data-track-index="0" style="position:absolute;inset:0;background:#335"></div>
+</main></body></html>`,
+  );
+  // An earlier title, then captions generated after it, so a new clip lands after their host.
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const inserted = await request.post(`${path}/commands`, {
+    data: {
+      composition: "index.html",
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "insert",
+          track: 1,
+          at: 0,
+          clip: { kind: "title", id: "intro", text: "Intro", duration: 30 },
+        },
+      ],
+    },
+  });
+  expect(inserted.ok(), await inserted.text()).toBe(true);
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      "</main>",
+      `<div id="subs" class="clip" data-composition-id="subs" data-composition-src="compositions/subs.html" data-start="0" data-duration="10" data-track-index="2" data-width="640" data-height="360" data-track-kind="captions"></div>\n</main>`,
+    ),
+  );
+  // Its track, as generating captions makes one.
+  const { revision: hosted } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const tracked = await request.post(`${path}/commands`, {
+    data: {
+      composition: "index.html",
+      expectedRevision: hosted,
+      commands: [
+        { type: "setTrack", index: 2, name: "Captions", autoSelect: false },
+      ],
+    },
+  });
+  expect(tracked.ok(), await tracked.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await ready(page);
+  await eligible(page);
+  await seekFrame(page, 90);
+  const original = await live(page);
+  const preview = page.locator("iframe[data-live]").contentFrame();
+  const title = preview.locator("[data-cutroom-title]:not(#intro)");
+
+  await page.keyboard.press("Alt+Shift+T");
+  await expect(title).toHaveText("Title");
+  await page.keyboard.type("Chapter one");
+  await page.keyboard.press("Enter");
+  await expect(title).toHaveText("Chapter one");
+  await expect(preview.locator("#line")).toHaveText("Spoken words");
+  expect(await live(page)).toBe(original);
+
+  // A document compiled after the edit draws the same picture.
+  const fresh = await page.context().newPage();
+  try {
+    await fresh.goto(`/#project/${project.id}`);
+    await ready(fresh);
+    // Selected on both, so each draws the same outline.
+    await fresh
+      .locator(`[data-clip="${await title.getAttribute("id")}"]`)
+      .click();
+    await seekFrame(fresh, 90);
+    await paint(page);
+    await paint(fresh);
+    expect(
+      (await page.locator("iframe[data-live]").screenshot()).equals(
+        await fresh.locator("iframe[data-live]").screenshot(),
+      ),
+    ).toBe(true);
+  } finally {
+    await fresh.close();
+  }
+
+  // Undo takes back the words, then the title, in the same document.
+  await page.keyboard.press("Escape");
+  await historyStep(page, "Undo");
+  await expect(title).toHaveText("Title");
+  await historyStep(page, "Undo");
+  await expect(title).toHaveCount(0);
+  expect(await live(page)).toBe(original);
+});

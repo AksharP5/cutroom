@@ -275,6 +275,46 @@ test("added clips go next to a clip that stays in their gap, and changed clips a
   expect(liveChange(empty, source)).toBe("reload");
 });
 
+test("a clip added right after generated captions goes after their host; other structure there still reloads", () => {
+  const captions = (kind = ' data-track-kind="captions"') =>
+    `\n<div id="subs" class="clip" data-composition-id="subs" data-start="0" data-duration="10" data-track-index="3"${kind}><div class="caption-group clip" data-start="0" data-duration="1">Hi</div></div>`;
+  const title = (id: string) =>
+    `\n<div id="${id}" class="clip" data-start="1" data-duration="2">New</div>`;
+  const saved = (...parts: string[]) =>
+    source.replace("</main>", `${parts.join("")}\n</main>`);
+  expect(liveChange(saved(captions()), saved(captions(), title("t1")))).toEqual(
+    { remove: [], insert: [{ id: "t1", after: "subs", before: null }] },
+  );
+  // Undo takes it out again, and the next title goes beside the first one.
+  expect(liveChange(saved(captions(), title("t1")), saved(captions()))).toEqual(
+    { remove: ["t1"], insert: [] },
+  );
+  expect(
+    liveChange(
+      saved(captions(), title("t1")),
+      saved(captions(), title("t1"), title("t2")),
+    ),
+  ).toEqual({ remove: [], insert: [{ id: "t2", after: "t1", before: null }] });
+  // Only the captions host is a known place: an authored scene, or anything between, reloads.
+  expect(
+    liveChange(saved(captions("")), saved(captions(""), title("t1"))),
+  ).toBe("reload");
+  expect(
+    liveChange(
+      saved(captions(), "<span></span>"),
+      saved(captions(), "<span></span>", title("t1")),
+    ),
+  ).toBe("reload");
+  // A host the page lists as a clip cannot be the place an added clip follows.
+  const [v, a, words] = snapshot(source).clips;
+  expect(
+    liveUpdatePlan(
+      [v!, a!],
+      [v!, a!, { ...words!, slot: "9:0", follows: "v" }],
+    ),
+  ).toEqual({ refuse: "Added clips need a fresh document." });
+});
+
 test("a removed clip takes the whitespace before it, so indented sources stay live", () => {
   const indented = source.replace(/(<video|<audio|<div)/g, "\n    $1");
   const lifted = indented.replace(/\n {4}<audio.*?<\/audio>/, "");
