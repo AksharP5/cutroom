@@ -180,6 +180,10 @@ export function createMcpServer(options: McpOptions = {}) {
       const warningContent = warning
         ? [{ type: "text" as const, text: warning }]
         : [];
+      // Clients that read only text blocks need the ID to name this edit in history_undo.
+      const historyContent = historyId
+        ? [{ type: "text" as const, text: `historyId: ${historyId}` }]
+        : [];
       const summary = response.headers.get(EDIT_SUMMARY_HEADER);
       // Last, on its own line, where the agent panel reads the row's sentence.
       const summaryContent = summary
@@ -215,6 +219,7 @@ export function createMcpServer(options: McpOptions = {}) {
         return {
           content: [
             { type: "text" as const, text: JSON.stringify(result) },
+            ...historyContent,
             ...warningContent,
             ...summaryContent,
           ],
