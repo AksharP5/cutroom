@@ -49,9 +49,11 @@ async function applyPlan(
       showToast("The timeline changed while it was measured. Try again.");
       return;
     }
+    // Several commands read as the plan's name, with each one in its details. One command says
+    // what it did, such as the gain it set.
     const applied = await editTimeline(
       projectId,
-      plan.label,
+      plan.commands.length > 1 ? { name: plan.label } : plan.label,
       () => plan.commands,
     );
     dismiss();
