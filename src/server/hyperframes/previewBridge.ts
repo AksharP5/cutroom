@@ -2936,14 +2936,6 @@ function installPreviewBridge(
             const videos = originals.length
               ? showing.filter((video) => !originals.includes(video))
               : showing;
-            const failed = videos.filter((video) => video.error);
-            if (failed.length) {
-              await setAsideOffline(
-                failed,
-                (src) => `The preview could not load ${src}.`,
-              );
-              continue;
-            }
             // A graded video shows through the runtime's grading canvas, which keeps the last
             // picture the video presented. A capture waits for it to rest on its own picture too.
             const placed = capturePage
@@ -2954,6 +2946,14 @@ function installPreviewBridge(
                   ),
                 ]
               : videos;
+            const failed = placed.filter((video) => video.error);
+            if (failed.length) {
+              await setAsideOffline(
+                failed,
+                (src) => `The preview could not load ${src}.`,
+              );
+              continue;
+            }
             if (placed.some((video) => video.readyState < 2 || video.seeking)) {
               findUnmade();
               await new Promise<void>((resolve) =>
