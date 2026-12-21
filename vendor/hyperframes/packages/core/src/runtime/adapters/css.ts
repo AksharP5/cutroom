@@ -1,8 +1,12 @@
-// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, and to keep a finished animation in place when it plays.
+// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, and to drive ::before and ::after animations on their element's clip time.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
 import { isHtmlElement } from "../domRealm";
 import { holdAnimationAt } from "./_holdAnimationAt";
+
+// "" is the element itself.
+const PSEUDO_ELEMENTS = ["", "::before", "::after"] as const;
+type PseudoElement = (typeof PSEUDO_ELEMENTS)[number];
 
 export function createCssAdapter(params?: {
   resolveStartSeconds?: (element: Element) => number;
@@ -12,13 +16,14 @@ export function createCssAdapter(params?: {
 } {
   let entries: Array<{
     el: HTMLElement;
+    pseudo: PseudoElement;
     baseDelay: string;
     basePlayState: string;
     cycleSeconds: number;
     delays: number[];
     handles?: Animation[];
   }> = [];
-  let entryElements = new Set<Element>();
+  let entriesByElement = new Map<Element, typeof entries>();
 
   const safeGetAnimations = (
     source: Document | HTMLElement,
@@ -42,13 +47,19 @@ export function createCssAdapter(params?: {
     for (const animation of safeGetAnimations(document, pageAnimations)) {
       if (canTellCss && !(animation instanceof CSSAnimation)) continue;
       const effect = animation.effect as KeyframeEffect | null;
-      if (!effect?.target || effect.pseudoElement) continue;
+      if (!effect?.target) continue;
       const list = byElement.get(effect.target);
       if (list) list.push(animation);
       else byElement.set(effect.target, [animation]);
     }
     return byElement;
   };
+
+  const liveFor = (live: Map<Element, Animation[]>, entry: (typeof entries)[number]) =>
+    (live.get(entry.el) ?? []).filter(
+      (animation) =>
+        ((animation.effect as KeyframeEffect).pseudoElement ?? "") === entry.pseudo,
+    );
 
   // A finished no-fill animation leaves the scan but stays; a write revives a cancelled (idle) one.
   const keepHandles = (known: Animation[] = [], scanned: Animation[] = []): Animation[] => [
@@ -131,7 +142,9 @@ export function createCssAdapter(params?: {
     }
   };
 
+  // Inline styles are the element's own; a pseudo-element's animation never reads them.
   const restoreInlineStyles = (entry: (typeof entries)[number]) => {
+    if (entry.pseudo) return;
     if (entry.baseDelay) {
       if (entry.el.style.animationDelay !== entry.baseDelay) {
         entry.el.style.animationDelay = entry.baseDelay;
@@ -151,7 +164,9 @@ export function createCssAdapter(params?: {
   const ownsAnimation = (animation: Animation) => {
     if (typeof CSSAnimation === "undefined" || !(animation instanceof CSSAnimation)) return false;
     const effect = animation.effect as KeyframeEffect | null;
-    return !!effect?.target && !effect.pseudoElement && entryElements.has(effect.target);
+    if (!effect?.target) return false;
+    const pseudo = effect.pseudoElement ?? "";
+    return !!entriesByElement.get(effect.target)?.some((entry) => entry.pseudo === pseudo);
   };
 
   return {
@@ -161,22 +176,29 @@ export function createCssAdapter(params?: {
     discover: () => {
       // A fallback seek's inline delay must not be read back as the authored one.
       for (const entry of entries) restoreInlineStyles(entry);
-      const known = new Map(entries.map((entry) => [entry.el, entry.handles]));
+      const known = entriesByElement;
       entries = [];
-      entryElements = new Set<Element>();
+      entriesByElement = new Map();
       const all = document.querySelectorAll("*");
       for (const rawEl of all) {
         if (!isHtmlElement(rawEl)) continue;
-        const style = window.getComputedStyle(rawEl);
-        if (!style.animationName || style.animationName === "none") continue;
-        entryElements.add(rawEl);
-        entries.push({
-          el: rawEl,
-          baseDelay: rawEl.style.animationDelay || "",
-          basePlayState: rawEl.style.animationPlayState || "",
-          ...readAnimationTimes(style),
-          handles: known.get(rawEl),
-        });
+        // A pseudo-element animates only while its element shows; its computed style lasts.
+        for (const pseudo of PSEUDO_ELEMENTS) {
+          const style = window.getComputedStyle(rawEl, pseudo || null);
+          if (!style.animationName || style.animationName === "none") continue;
+          const entry = {
+            el: rawEl,
+            pseudo,
+            baseDelay: pseudo ? "" : rawEl.style.animationDelay || "",
+            basePlayState: pseudo ? "" : rawEl.style.animationPlayState || "",
+            ...readAnimationTimes(style),
+            handles: known.get(rawEl)?.find((old) => old.pseudo === pseudo)?.handles,
+          };
+          entries.push(entry);
+          const list = entriesByElement.get(rawEl);
+          if (list) list.push(entry);
+          else entriesByElement.set(rawEl, [entry]);
+        }
       }
     },
     getAnimationCycleEndSeconds: () => {
@@ -194,7 +216,7 @@ export function createCssAdapter(params?: {
       for (const entry of entries) {
         if (!entry.el.isConnected) continue;
         const start = resolveEntryStartSeconds(entry.el);
-        for (const animation of live.get(entry.el) ?? []) {
+        for (const animation of liveFor(live, entry)) {
           const result = inferAnimationEndSeconds(animation, start);
           // Unbounded (Infinity/NaN endTime) animations are skipped here —
           // they never contribute to maxEndSeconds. A finite animation
@@ -215,7 +237,7 @@ export function createCssAdapter(params?: {
         handlesToUpdate: Array<{ animation: Animation; paused: boolean }>;
       }> = [];
       for (const entry of entries) {
-        entry.handles = keepHandles(entry.handles, live.get(entry.el));
+        entry.handles = keepHandles(entry.handles, liveFor(live, entry));
         if (!entry.el.isConnected) continue;
         const start = resolveEntryStartSeconds(entry.el);
         const localTimeMs = Math.max(0, time - start) * 1000;
@@ -228,11 +250,16 @@ export function createCssAdapter(params?: {
               handlesToUpdate.push({ animation, paused });
             }
           }
-          if (handlesToUpdate.length > 0 || entry.el.style.animationDelay !== entry.baseDelay) {
+          if (
+            handlesToUpdate.length > 0 ||
+            (!entry.pseudo && entry.el.style.animationDelay !== entry.baseDelay)
+          ) {
             toSeek.push({ entry, localTimeMs, handlesToUpdate });
           }
           continue;
         }
+        // A hidden element draws no pseudo-element; its animation starts when it shows.
+        if (entry.pseudo) continue;
         toSeek.push({ entry, localTimeMs, handlesToUpdate: [] });
       }
       for (const { entry, localTimeMs, handlesToUpdate } of toSeek) {
@@ -267,7 +294,7 @@ export function createCssAdapter(params?: {
       const toPause: Array<{ entry: (typeof entries)[number]; animations: Animation[] }> = [];
       for (const entry of entries) {
         if (!entry.el.isConnected) continue;
-        const animations = keepHandles(entry.handles, live.get(entry.el));
+        const animations = keepHandles(entry.handles, liveFor(live, entry));
         entry.handles = animations;
         if (animations.length === 0) continue;
         toPause.push({
@@ -287,12 +314,12 @@ export function createCssAdapter(params?: {
       for (const entry of entries) {
         if (!entry.el.isConnected) continue;
         restoreInlineStyles(entry);
-        playAnimations(live.get(entry.el) ?? []);
+        playAnimations(liveFor(live, entry));
       }
     },
     revert: () => {
       entries = [];
-      entryElements = new Set<Element>();
+      entriesByElement = new Map();
     },
   };
 }
