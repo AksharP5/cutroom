@@ -208,6 +208,8 @@ A linked picture and sound that play different moments of their file carry `sync
 
 `{ "type": "removeTrack", "index": 0 }` removes an unlocked empty track. An occupied track refuses with `unsupported`, a locked one with `locked`. Other tracks keep their indexes.
 
+`setMarker` adds a marker or changes one, and `removeMarker` deletes it. `color` takes the stored names, which the editor shows as other colours: `blue` and `cyan` show grey, `purple` violet, `pink` and `red` rose, and `yellow` teal; `green` is green. For a teal marker send `{ "type": "setMarker", "frame": 300, "name": "Intro", "color": "yellow" }`. `"teal"` is refused. [Markers](editing.md#timeline).
+
 ### Placing media
 
 `insert` places a clip. Its `mode` defaults to `"place"`, which refuses overlaps; pass `"overwrite"` to replace what is there, or `"insert"` to split and shift unlocked tracks. (Drops in the editor default to overwrite.) To place part of a file, give `clip.mediaStart` in source seconds and `clip.duration` in timeline frames: `{ "type": "insert", "mode": "overwrite", "track": 0, "at": 240, "clip": { "kind": "video", "src": "assets/interview.mp4", "mediaStart": 2, "duration": 90 } }` places three seconds from two seconds into the file on a 30 fps timeline. A range past the end of the file is refused with `out_of_bounds`.
@@ -359,6 +361,8 @@ A title is words on screen with a preset entrance and exit: a lower third, a nam
 | `stroke`   | `{ "color": "#rrggbb", "width": 1 to 100 px }` outline outside the letters, or `null` | `null`       |
 | `in`       | `{ "preset": "none" \| "fade" \| "slide" \| "scale" \| "wipe", "frames": n }`         | fade, 0.4 s  |
 | `out`      | the same                                                                              | fade, 0.3 s  |
+
+A title added in the editor with Alt+Shift+T has `"in": { "preset": "none" }` and the default `out`, so its words show at the playhead while the person types. Send the same `in` to match it.
 
 The lower positions put the title's bottom edge 27% up a wide or square frame, above two caption lines, and 10% up a vertical one. The default size suits 1920x1080. `font: null` uses Instrument Sans where the timeline declares it and Inter otherwise. A font no `@font-face` rule declares is refused with the declared families. New projects declare Instrument Sans, Oswald, Fraunces and Martian Mono; add others with [`fonts_add`](#fonts).
 
