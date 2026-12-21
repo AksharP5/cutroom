@@ -142,6 +142,36 @@ test("the mixer shows each track and bus, and a bus fader is heard while it move
   ).toBeVisible();
 });
 
+test("a track strip goes by the name its timeline header shows, its role until it is named", async ({
+  page,
+  request,
+}) => {
+  const { project } = await bench(request, "Mixer track names");
+  const mixer = await openMixer(page, project.id);
+  await mixer
+    .getByRole("group", { name: "A1 Audio 1" })
+    .locator(".mixer-name")
+    .click({ button: "right" });
+  await page
+    .getByRole("menu")
+    .getByRole("menuitemradio", { name: "Dialogue", exact: true })
+    .click();
+  await expect(
+    page.getByRole("group", { name: "A1: Dialogue", exact: true }),
+  ).toBeVisible();
+  await expect(
+    mixer.getByRole("group", { name: "A1 Dialogue", exact: true }),
+  ).toBeVisible();
+  await expect(
+    mixer.getByRole("group", { name: "A2 Audio 2", exact: true }),
+  ).toBeVisible();
+
+  await historyStep(page, "Undo");
+  await expect(
+    mixer.getByRole("group", { name: "A1 Audio 1", exact: true }),
+  ).toBeVisible();
+});
+
 test("bus solo and Main gain are saved, named in the export notice and heard in the MP4", async ({
   page,
   request,
