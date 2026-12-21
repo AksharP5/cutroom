@@ -7,6 +7,10 @@ import { z } from "zod";
 import { parseAutomation } from "@hyperframes/core/audio-automation";
 import { normalizeCarveSettings } from "@hyperframes/core/audio-carve";
 import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
+import {
+  MAX_AUDIO_GAIN,
+  MAX_AUDIO_GAIN_DB,
+} from "@hyperframes/core/audio-gain";
 import { volumePoints } from "../src/shared/timeline/mix";
 import {
   ProjectDocumentSchema,
@@ -2610,6 +2614,99 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       await stepMcp(client, project.id);
       await stepMcp(client, project.id);
       expect(await timeline()).toEqual(initial);
+    } finally {
+      await client.close();
+      server.stop(true);
+      await fixture.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "normalizing a batch with a line too quiet for +12 dB holds that clip at the limit and levels the rest, in one undo step",
+  async () => {
+    const fixture = await timelineFixture();
+    const { project } = fixture;
+    // Three 2 s lines of one voice: one far too quiet for +12 dB to reach -16 LUFS, two within it.
+    expect(
+      Bun.spawnSync([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc='(0.004*between(t,0,2)+0.1*between(t,2,4)+0.06*between(t,4,6))*sin(2*PI*440*t)':d=6:s=48000",
+        join(project.path, "voice.wav"),
+      ]).exitCode,
+    ).toBe(0);
+    const ids = ["quiet", "loud", "middle"];
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="6" data-fps="30">${ids
+        .map(
+          (id, index) =>
+            `<audio id="${id}" src="voice.wav" data-start="${index * 2}" data-duration="2" data-media-start="${index * 2}" data-track-index="0"></audio>`,
+        )
+        .join("")}</main>`,
+    );
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: createMcpHttpHandler({
+        fetch: (url, init) => fixture.app.request(url, init),
+      }),
+    });
+    const client = new Client({ name: "audio-test", version: "1" });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(
+          new URL(`http://127.0.0.1:${server.port}/mcp`),
+        ),
+      );
+      const volumes = async () =>
+        TimelineViewSchema.parse(
+          await (
+            await fixture.request(`/projects/${project.id}/timeline`)
+          ).json(),
+        ).timeline.clips.map(({ volume }) => volume);
+      const reply = await client.callTool({
+        name: "audio_loudness",
+        arguments: { projectId: project.id, clipIds: ids },
+      });
+      expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+      const { clips } = z
+        .object({
+          structuredContent: z.object({
+            result: z.object({
+              measured: z.object({
+                clips: z.array(
+                  z.object({
+                    measured: z.number(),
+                    volume: z.number(),
+                    reaches: z.number(),
+                  }),
+                ),
+              }),
+            }),
+          }),
+        })
+        .parse(reply).structuredContent.result.measured;
+      const [quiet, loud, middle] = clips;
+      expect(quiet!.volume).toBe(MAX_AUDIO_GAIN);
+      expect(quiet!.reaches).toBe(
+        Math.round((quiet!.measured + MAX_AUDIO_GAIN_DB) * 10) / 10,
+      );
+      expect(quiet!.reaches).toBeLessThan(-17);
+      expect([loud!.reaches, middle!.reaches]).toEqual([-16, -16]);
+      const applied = await volumes();
+      expect(applied[0]).toBe(MAX_AUDIO_GAIN);
+      expect(applied[1]).toBeCloseTo(10 ** ((-16 - loud!.measured) / 20), 4);
+      expect(applied[2]).toBeCloseTo(10 ** ((-16 - middle!.measured) / 20), 4);
+      await stepMcp(client, project.id);
+      expect(await volumes()).toEqual([null, null, null]);
+      await stepMcp(client, project.id, "redo");
+      expect(await volumes()).toEqual(applied);
     } finally {
       await client.close();
       server.stop(true);
