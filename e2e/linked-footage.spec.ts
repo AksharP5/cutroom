@@ -170,6 +170,53 @@ test("a playing linked shot and Undo keep the page; after setting In, GPU off re
   await shot("camera");
 });
 
+test("Undo while a playing split's replacement is still loading keeps the playing page", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { read, live, first, shot } = await playingCamera(
+    page,
+    request,
+    baseURL,
+  );
+  const before = (await read()).revision;
+  const documents = new Set<string>();
+  page.on("request", (sent) => {
+    const url = new URL(sent.url());
+    if (url.searchParams.has("document"))
+      documents.add(url.searchParams.get("v")!);
+  });
+  // The split's replacement arrives slowly, so it is still loading when Undo comes. A
+  // navigation's redirect is not reliably routed, so hold the first request too.
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await page.route(
+    (url) =>
+      (url.pathname.endsWith("/isolated-preview") ||
+        url.pathname.endsWith("/preview")) &&
+      url.searchParams.has("document"),
+    async (route) => {
+      await held;
+      await route.continue().catch(() => {});
+    },
+  );
+  await page.keyboard.press("Control+Backslash");
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-handoff",
+    "loading",
+  );
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).revision).toBe(before);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-handoff",
+    "showing",
+  );
+  release();
+  await expect(live).toHaveAttribute("src", first!);
+  await shot("camera");
+  expect(documents.size).toBe(1);
+});
+
 test("Play retries a failed GPU-off replacement without showing the old Screen shot", async ({
   page,
   request,

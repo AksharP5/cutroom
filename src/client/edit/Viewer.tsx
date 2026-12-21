@@ -1067,6 +1067,23 @@ export function Viewer({
         transition({ type: "cancelled", gen: candidate.gen });
       else if (candidate && connections.current.has(candidate.gen))
         discardSuperseded(candidate.gen);
+      else if (
+        candidate &&
+        handoff.confirmed &&
+        handoff.confirmed.gen !== candidate.gen &&
+        latest.current === candidate.gen &&
+        rampSwap.current?.gen !== candidate.gen &&
+        !needsPage &&
+        useTransport.getState().state.kind === "playing" &&
+        previewQuery(candidate.gen) === previewQuery(handoff.confirmed.gen)
+      ) {
+        // A replacement still downloading for an older save has nothing running yet. Dropping
+        // it lets this change be checked against the playing page, which an Undo back to the
+        // shown bytes can update in place instead of loading two more pages.
+        latest.current = handoff.confirmed.gen;
+        loadingRevision.current = null;
+        transition({ type: "cancelled", gen: candidate.gen });
+      }
     }
     checking.current?.abort();
     refresh.current?.push(change);
