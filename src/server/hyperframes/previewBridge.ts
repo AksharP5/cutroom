@@ -3582,13 +3582,23 @@ function installPreviewBridge(
     "currentTime",
   )!;
   /**
-   * Whether a paused video sits where its resting picture is placed, as the media clock reads
-   * it back. Elsewhere inside that picture on the index's grid is not enough: Matroska rounds
-   * each picture's start to the millisecond, so the browser can still show the one before.
+   * Whether a paused video shows its resting picture where it sits: at the picture's placed
+   * position, as the media clock reads it back, or past the last picture's, where the runtime
+   * holds the tail. Elsewhere inside a picture on the index's grid is not enough: Matroska rounds
+   * each picture's start to the millisecond, so the browser can still show a neighbour there.
    */
-  const restsOn = (video: HTMLVideoElement, rest: { at: number }) =>
-    Math.abs(nativeTime.get!.call(video) - clampMediaTime(video, rest.at)) <=
-    1e-4;
+  const restsOn = (
+    video: HTMLVideoElement,
+    rest: NonNullable<ReturnType<typeof restingPicture>>,
+  ) => {
+    const native = nativeTime.get!.call(video);
+    const at = clampMediaTime(video, rest.at);
+    if (Math.abs(native - at) <= 1e-4) return true;
+    const { index } = rest.source;
+    const last =
+      "ticks" in index ? BigInt(index.ticks.length - 1) : index.count - 1n;
+    return rest.ordinal === last && native > at;
+  };
   // The runtime later wraps these APIs to report its cached paused pictures too.
   const requestVideoFrame =
     HTMLVideoElement.prototype.requestVideoFrameCallback;
