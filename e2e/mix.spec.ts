@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { parseAutomation } from "@hyperframes/core/audio-automation";
+import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import type {
   APIRequestContext,
   Locator,
@@ -1651,6 +1652,47 @@ test("Alt-click adds volume points, a drag moves one, Alt-click deletes one, eac
   const [unity, , low] = evidence;
   const expected = 20 * Math.log10(lowered[1]!.gain);
   expect(low!.exportDb[0]! - unity!.exportDb[0]!).toBeCloseTo(expected, 0);
+});
+
+test("Alt-click on a gain line held at +12 dB adds a point at exactly +12 dB, in one undo step", async ({
+  page,
+  request,
+}) => {
+  const automation = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "volume",
+        points: [
+          { t: 0, v: MAX_AUDIO_GAIN },
+          { t: 9, v: MAX_AUDIO_GAIN },
+        ],
+      },
+    ],
+  }).replaceAll('"', "&quot;");
+  const { read, music } = await openTone(
+    page,
+    request,
+    "Point at +12 dB",
+    `data-automation="${automation}"`,
+  );
+  const initial = (await read()).timeline;
+  const points = async () =>
+    volumePoints((await music()).automation, initial.fps);
+  const point = await lineAt(page, 0.5);
+  await page.keyboard.down("Alt");
+  await page.mouse.click(point.x, point.y);
+  await page.keyboard.up("Alt");
+  const added = [
+    { frame: 0, gain: MAX_AUDIO_GAIN },
+    { frame: 150, gain: MAX_AUDIO_GAIN },
+    { frame: 270, gain: MAX_AUDIO_GAIN },
+  ];
+  await expect.poll(points).toEqual(added);
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).timeline).toEqual(initial);
+  await page.keyboard.press("Control+Shift+z");
+  await expect.poll(points).toEqual(added);
 });
 
 test("an effect chain built in the inspector and a track's effects play alike in preview and export, each change one undo step", async ({
