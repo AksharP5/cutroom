@@ -1894,7 +1894,7 @@ test("Space keeps the step it was set to through save, undo and reload, and rese
   await expect.poll(async () => (await music()).fx[0]?.params.wet).toBe(0.3);
 });
 
-test("Even out levels is one named undo step that keeps each clip's gain in its details", async ({
+test("Even out levels is one named undo step that keeps each clip's gain in its details, and a one-clip plan names its gain", async ({
   page,
   request,
 }) => {
@@ -1972,6 +1972,22 @@ test("Even out levels is one named undo step that keeps each clip's gain in its 
     .toBe("Redo Even out levels");
   await historyStep(page, "Redo");
   await expect.poll(gains).toEqual(evened);
+
+  // A plan for one clip names the gain it set, as before.
+  await page
+    .locator('[data-clip="line1"]')
+    .click({ position: { x: 20, y: 7 } });
+  await page
+    .locator('[data-clip="line1"]')
+    .click({ button: "right", position: { x: 20, y: 7 } });
+  await openMenuGroup(page, "Audio");
+  await page
+    .getByRole("menuitem", { name: "Normalize loudness to -16 LUFS" })
+    .click();
+  await expect.poll(async () => (await gains())[1]).not.toBe(evened[1]);
+  await expect
+    .poll(async () => (await readRow(page, "Project", /^Undo/)).label)
+    .toMatch(/^Undo Set gain to [+-]\d+\.\d dB$/);
 });
 
 test("Duck under voice lowers a music bed only while the voice speaks, Normalize loudness sets clip gain, and an export at -16 LUFS delivers the mix there", async ({
