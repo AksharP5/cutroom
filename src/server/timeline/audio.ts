@@ -328,7 +328,7 @@ export async function measureLoudness(
 /** Clip gain that moves a clip measured at `lufs` with `gain` to `target`, held at +12 dB. */
 export function normalizedGain(lufs: number, gain: number, target: number) {
   const wanted = audioDbToGain(target - lufs) * gain;
-  return Math.round(Math.min(MAX_AUDIO_GAIN, wanted) * 1e6) / 1e6;
+  return Math.min(MAX_AUDIO_GAIN, Math.round(wanted * 1e6) / 1e6);
 }
 
 /** Share FFmpeg startup across cuts, with a separate meter and gate per clip. */
