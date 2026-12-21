@@ -403,6 +403,7 @@ export function createCaptionRoutes(
           historyWho(reviews, c, project),
         ),
       input.noteId,
+      { label },
     );
     return c.json(await viewOf(project, transcript));
   });
