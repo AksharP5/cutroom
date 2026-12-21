@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
+import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import {
   CommandSchema,
@@ -347,6 +348,27 @@ test("a duck comes down over its attack before speech, holds through short pause
     6,
   );
   expect(lowered[0]).toEqual({ frame: 0, gain: 0.5 });
+});
+
+test("a bed at +12 dB keeps its points within the limit with or without speech to duck under", () => {
+  const fps = { num: 30, den: 1 };
+  const bed = parseComposition(voice(), emptyTimelineSettings(), {
+    mediaLengths,
+  }).timeline.clips[0]!;
+  const loud = {
+    ...bed,
+    automation: JSON.stringify({
+      version: 1,
+      lanes: [{ target: "volume", points: [{ t: 0, v: MAX_AUDIO_GAIN }] }],
+    }),
+  };
+  const request = { depth: -12, attack: 0.5, release: 1 };
+  const ducked = duckPoints(loud, fps, [{ start: 2, end: 3 }], request);
+  expect(ducked[0]).toEqual({ frame: 0, gain: MAX_AUDIO_GAIN });
+  expect(ducked.find(({ frame }) => frame === 60)!.gain).toBeCloseTo(1, 5);
+  expect(duckPoints(loud, fps, [], request)).toEqual([
+    { frame: 0, gain: MAX_AUDIO_GAIN },
+  ]);
 });
 
 test.skipIf(!Bun.which("ffmpeg"))(

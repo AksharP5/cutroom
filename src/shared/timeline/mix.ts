@@ -12,6 +12,7 @@ import {
 } from "@hyperframes/core/audio-automation";
 import type { HfAutomationLane } from "@hyperframes/core/audio-automation";
 import { clampFadesToDuration } from "@hyperframes/core/audio-fade";
+import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { TimelineError } from "./errors.ts";
 import type { Clip, Fps } from "./schema.ts";
 
@@ -256,6 +257,10 @@ export interface VolumePoint {
   gain: number;
 }
 
+/** A volume point's gain to six places, without rounding +12 dB above its limit. */
+export const volumePointGain = (gain: number) =>
+  Math.min(MAX_AUDIO_GAIN, Math.round(gain * 1e6) / 1e6);
+
 /** The clip's volume lane as points, or null when it has none. */
 export function volumePoints(
   automation: string | null,
@@ -268,7 +273,7 @@ export function volumePoints(
   return (
     lane?.points.map((point) => ({
       frame: automationFrame(point.t, fps),
-      gain: Math.round(point.v * 1e6) / 1e6,
+      gain: volumePointGain(point.v),
     })) ?? null
   );
 }
