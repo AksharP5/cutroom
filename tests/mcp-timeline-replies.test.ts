@@ -1108,6 +1108,7 @@ test("a client reading only text undoes its own timeline edit by the reply's his
     ]);
     expect(historyLine(unchanged.content)).toEqual([]);
     expect(unchanged.structuredContent.historyId).toBeUndefined();
+    expect(unchanged.content.at(-1)!.text).toBe("Changed nothing");
 
     await mcp.result("history_undo", { entryId: historyId });
     const after = await mcp.read();

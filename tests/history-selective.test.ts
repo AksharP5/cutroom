@@ -388,6 +388,50 @@ ${Array.from({ length: 4 }, (_, index) => {
   }
 });
 
+test("an agent's blocked undo names who made the edit in its way", async () => {
+  const { fixture, agent, edit, step, read } = await projectWithHistory();
+  try {
+    const fade = await edit(
+      [{ type: "setClip", clipId: "t0", opacity: 0.3 }],
+      agent,
+    );
+    await edit([{ type: "setClip", clipId: "t0", opacity: 0.6 }]);
+    const saved = await read();
+    expect(await step("undo", { entryId: fade }, agent)).toMatchObject({
+      status: 409,
+      body: {
+        error: expect.stringContaining("The owner made a related edit"),
+        conflict: { blocking: [{ author: { kind: "person", name: "You" } }] },
+      },
+    });
+    expect(await read()).toEqual(saved);
+
+    await edit([{ type: "setClip", clipId: "t0", opacity: 0.8 }], agent);
+    expect(await step("undo", { entryId: fade }, agent)).toMatchObject({
+      status: 409,
+      body: { error: expect.stringContaining("You made a related edit") },
+    });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("an agent with nothing to undo hears that the owner made the last change", async () => {
+  const { fixture, agent, edit, step } = await projectWithHistory();
+  try {
+    await edit([{ type: "setClip", clipId: "t0", opacity: 0.3 }]);
+    expect(await step("undo", {}, agent)).toMatchObject({
+      status: 200,
+      body: {
+        entry: null,
+        message: "Nothing of yours to undo. The owner made the last change.",
+      },
+    });
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("a same-name MCP session is named separately and cannot reverse the other session", async () => {
   const { fixture, agent, edit, step } = await projectWithHistory();
   try {

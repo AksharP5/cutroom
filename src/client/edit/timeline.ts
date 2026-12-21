@@ -1779,7 +1779,8 @@ function tellBurst(projectId: string, report = "", followed = "") {
  */
 export async function editTimeline(
   projectId: string,
-  label: string,
+  /** Named after the commands, falling back to `label`. `{ name }` names a whole command, such as Even out levels, whose commands are its details. */
+  label: string | { name: string },
   build: (timeline: Timeline) => CommandInput[],
   /** A mouse gesture keeps the timeline it was pressed on, even across server answers. */
   basis?: Timeline,
@@ -1879,7 +1880,10 @@ export async function editTimeline(
     edit = {
       projectId,
       composition: view.composition,
-      label: editLabel(commands, from, label, "history"),
+      label:
+        typeof label === "string"
+          ? editLabel(commands, from, label, "history")
+          : label.name,
       commands,
       fps: from.fps,
       uses: new Set(
