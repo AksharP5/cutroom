@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
 import { z } from "zod";
+import { StillSchema } from "../src/shared/export";
 import { ProjectSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 
@@ -210,6 +211,65 @@ test("a graded Matroska recording opens on the frame export writes when its fram
     });
     await expect.poll(() => shownFrame(page)).toBe(121);
   }
+});
+
+test("Save Frame writes each requested frame of a graded Matroska recording, saved one after another", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Graded stills", width: WIDTH, height: HEIGHT },
+      })
+    ).json(),
+  );
+  await run("ffmpeg", [
+    ...["-v", "error", "-y", "-f", "lavfi", "-i"],
+    `testsrc2=size=${WIDTH}x${HEIGHT}:rate=60:duration=4`,
+    "-vf",
+    `drawbox=x=0:y=0:w=${WIDTH}:h=36:color=black:t=fill,${BITS.join(",")}`,
+    ...["-c:v", "libx264", "-preset", "ultrafast"],
+    join(project.path, "recording.mkv"),
+  ]);
+  // Timeline frame 0 is recording frame 121, which starts a third of a millisecond after its slot.
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#111111}</style></head><body><main id="main" data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0.5" data-fps="60">
+<hf-color-group id="grade" data-color-grading='{"adjust":{"saturation":-0.15}}'></hf-color-group>
+<video id="recording" src="recording.mkv" muted data-start="0" data-duration="0.5" data-media-start="2.016667" data-track-index="0" data-color-group="grade" style="position:absolute;inset:0;width:100%;height:100%"></video>
+</main></body></html>`,
+  );
+  const saved: number[] = [];
+  for (const frame of [0, 1, 2, 20, 21]) {
+    const response = await request.post(`/api/projects/${project.id}/still`, {
+      data: { frame },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    const { path } = StillSchema.parse(await response.json());
+    const png = (await readFile(path)).toString("base64");
+    saved.push(
+      numberIn(
+        new Uint8Array(
+          await page.evaluate(async (png) => {
+            const bitmap = await createImageBitmap(
+              new Blob(
+                [Uint8Array.from(atob(png), (char) => char.charCodeAt(0))],
+                {
+                  type: "image/png",
+                },
+              ),
+            );
+            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+            const context = canvas.getContext("2d")!;
+            context.drawImage(bitmap, 0, 0);
+            return [...context.getImageData(0, 0, bitmap.width, 36).data];
+          }, png),
+        ),
+      ),
+    );
+  }
+  expect(saved).toEqual([121, 122, 123, 141, 142]);
 });
 
 /**
