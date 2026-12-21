@@ -1066,6 +1066,60 @@ test("large timeline edits report counts within a bounded MCP reply", async () =
   }
 });
 
+test("a client reading only text undoes its own timeline edit by the reply's historyId while the owner edits too", async () => {
+  const mcp = await connect();
+  try {
+    const textReply = z.object({
+      content: z.array(z.object({ text: z.string() })),
+      structuredContent: z.object({ historyId: z.string().optional() }),
+    });
+    const edit = async (commands: unknown[]) =>
+      textReply.parse(
+        await mcp.client.callTool({
+          name: "timeline_edit",
+          arguments: {
+            projectId: mcp.project.id,
+            expectedRevision: (await mcp.read()).revision,
+            commands,
+          },
+        }),
+      );
+    const historyLine = (lines: { text: string }[]) =>
+      lines.flatMap(({ text }) => text.match(/^historyId: (\S+)$/)?.[1] ?? []);
+
+    const agent = await edit([{ type: "setMarker", frame: 30, name: "Cue" }]);
+    const [historyId] = historyLine(agent.content);
+    expect(historyId).toBe(agent.structuredContent.historyId!);
+    expect(agent.content.at(-1)!.text).toBe("Set marker at 00:00:01:00");
+
+    const clipId = (await mcp.read()).timeline.clips[0]!.id;
+    const owner = await mcp.request(
+      `/projects/${mcp.project.id}/commands`,
+      "POST",
+      {
+        expectedRevision: (await mcp.read()).revision,
+        commands: [{ type: "setClip", clipId, opacity: 0.5 }],
+      },
+    );
+    expect(owner.status).toBe(200);
+
+    const unchanged = await edit([
+      { type: "setMarker", id: "marker-1", name: "Cue" },
+    ]);
+    expect(historyLine(unchanged.content)).toEqual([]);
+    expect(unchanged.structuredContent.historyId).toBeUndefined();
+
+    await mcp.result("history_undo", { entryId: historyId });
+    const after = await mcp.read();
+    expect(after.timeline.markers).toEqual([]);
+    expect(after.timeline.clips.find(({ id }) => id === clipId)?.opacity).toBe(
+      0.5,
+    );
+  } finally {
+    await mcp.close();
+  }
+});
+
 test("history_list pages back from the newest entries without changing session undo", async () => {
   const mcp = await connect();
   try {
