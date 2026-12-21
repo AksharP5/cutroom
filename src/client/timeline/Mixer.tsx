@@ -47,6 +47,7 @@ import { openFile } from "../edit/code/code";
 import { focusByKeyboard } from "../keymap";
 import { showToast, useWorkspace } from "../workspace";
 import { meterHeight, meterPainter } from "./meters";
+import { trackName } from "./math";
 import type { Row } from "./math";
 import "./mixer.css";
 
@@ -198,7 +199,8 @@ export function Mixer({
   const audioRows = rows.filter((row) => row.track.kind === "audio");
   const trackId = new Map(rows.map((row) => [row.track.index, row.id]));
 
-  const tracks = audioRows.map(({ track, id }): StripModel => {
+  const tracks = audioRows.map((row): StripModel => {
+    const { track, id } = row;
     const sounds = timeline.clips.filter(
       (clip) => clip.track === track.index && clip.hasAudio,
     );
@@ -214,7 +216,7 @@ export function Mixer({
     return {
       key: `track:${track.index}`,
       kind: "track",
-      name: track.name ?? `Audio ${id.slice(1)}`,
+      name: trackName(row),
       code: id,
       fx: track.fx,
       members: routed.length
