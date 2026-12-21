@@ -1301,7 +1301,11 @@ test("opening generated captions goes to their footage's caption settings in Scr
       mimeType: "text/plain",
       buffer: Buffer.from(SRT),
     });
-    await page.getByRole("button", { name: "Add captions" }).click();
+    // Changes lists the first footage's "Add captions" too; the step is the Script panel's button.
+    await page
+      .getByRole("region", { name: "Script editor" })
+      .getByRole("button", { name: "Add captions" })
+      .click();
     await expect(
       page.getByRole("combobox", { name: "Caption style" }),
     ).toBeVisible();
