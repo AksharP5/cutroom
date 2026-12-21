@@ -219,6 +219,60 @@ test("a take that is present but cannot be decoded still fails timeline_view by 
   }
 });
 
+for (const broken of ["missing", "undecodable"] as const)
+  test(`timeline_view handles a graded take that is ${broken} as it does an ungraded one`, async ({
+    request,
+    baseURL,
+  }) => {
+    const { project, missing } = await withTake(request, () => [
+      {
+        type: "setSourceGrade",
+        src: TAKE,
+        grade: { adjust: { saturation: -0.15 } },
+      },
+    ]);
+    if (broken === "missing") await missing();
+    else await writeFile(join(project.path, TAKE), "not a video");
+    const client = new Client({ name: "Graded take", version: "1" });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
+          requestInit: { headers: { origin: baseURL! } },
+        }),
+      );
+      const reply = await client.callTool({
+        name: "timeline_view",
+        arguments: { projectId: project.id, frame: 30, width: 320 },
+      });
+      const content = z
+        .array(
+          z.union([
+            z.object({ type: z.literal("image") }),
+            z.object({ type: z.literal("text"), text: z.string() }),
+          ]),
+        )
+        .parse(reply.content);
+      const texts = content.map((part) =>
+        part.type === "text" ? part.text : "image",
+      );
+      if (broken === "missing") {
+        expect(reply.isError, JSON.stringify(texts)).not.toBe(true);
+        expect(texts).toEqual([
+          "image",
+          "Frame 30 (1.000s)",
+          `Media offline on V4: ${TAKE} is missing and draws nothing in this frame.`,
+        ]);
+      } else {
+        expect(reply.isError).toBe(true);
+        expect(texts.join("\n")).toContain(
+          `The preview could not load ${TAKE}.`,
+        );
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
 test("layers above a missing take draw over its sign, and their empty space does not hide it", async ({
   page,
   request,
