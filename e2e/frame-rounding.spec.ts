@@ -277,13 +277,14 @@ test("Save Frame writes each requested frame of a graded Matroska recording, sav
  * frame 1 at 17 ms, a third of a millisecond after its slot. Export snaps frames back to their
  * slots. The preview stepped one frame at a time used to show the frame before at many of them.
  */
-for (const { codec, pipeline, delayed } of [
-  { codec: "hevc", pipeline: false, delayed: false },
-  { codec: "hevc", pipeline: false, delayed: true },
-  { codec: "hevc", pipeline: true, delayed: false },
-  { codec: "h264", pipeline: false, delayed: false },
+for (const { codec, pipeline, delayed, graded } of [
+  { codec: "hevc", pipeline: false, delayed: false, graded: false },
+  { codec: "hevc", pipeline: false, delayed: true, graded: false },
+  { codec: "hevc", pipeline: true, delayed: false, graded: false },
+  { codec: "h264", pipeline: false, delayed: false, graded: false },
+  { codec: "h264", pipeline: false, delayed: false, graded: true },
 ] as const)
-  test(`a 60 fps ${codec === "hevc" ? "HEVC" : "H.264"} recording on a millisecond clock shows every frame export writes on a 60 fps timeline, with the footage pipeline ${pipeline ? "on" : "off"}${delayed ? " while decoded pixels lag behind the media clock" : ""}`, async ({
+  test(`a 60 fps ${graded ? "graded " : ""}${codec === "hevc" ? "HEVC" : "H.264"} recording on a millisecond clock shows every frame export writes on a 60 fps timeline, with the footage pipeline ${pipeline ? "on" : "off"}${delayed ? " while decoded pixels lag behind the media clock" : ""}`, async ({
     page,
     request,
   }, testInfo) => {
@@ -311,7 +312,7 @@ for (const { codec, pipeline, delayed } of [
     await writeFile(
       join(project.path, "index.html"),
       `<!doctype html><html><head><style>html,body{margin:0;background:#111111}</style></head><body><main id="main" data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0.5" data-fps="60">
-<video id="recording" src="recording.mkv" muted data-start="0" data-duration="0.5" data-media-start="2" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>
+${graded ? `<hf-color-group id="grade" data-color-grading='{"adjust":{"saturation":-0.15}}'></hf-color-group>\n` : ""}<video id="recording" src="recording.mkv" muted data-start="0" data-duration="0.5" data-media-start="2" data-track-index="0"${graded ? ' data-color-group="grade"' : ""} style="position:absolute;inset:0;width:100%;height:100%"></video>
 </main></body></html>`,
     );
     await page.addInitScript((on) => {
