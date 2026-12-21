@@ -1,17 +1,18 @@
+import { basename } from "node:path";
 import { Hono } from "hono";
 import { HttpError } from "../../shared/errors";
 import { LutImportSchema, LutPathSchema } from "../../shared/timeline/grade";
 import { projectMutationGuard } from "../projects/authorization";
 import type { ReviewService } from "../projects/review";
-import { parseInput } from "../projects/routes";
+import { historyWho, parseInput } from "../projects/routes";
 import type { ProjectStore } from "../projects/store";
 import {
   LUT_FILE_BYTES,
-  importLutFile,
+  addLut,
   listLuts,
   readCube,
+  readLutFile,
   readProjectLutBytes,
-  saveLut,
 } from "./luts";
 
 export function createGradeRoutes(store: ProjectStore, reviews: ReviewService) {
@@ -48,15 +49,28 @@ export function createGradeRoutes(store: ProjectStore, reviews: ReviewService) {
       if (file.size > LUT_FILE_BYTES)
         throw new HttpError(413, "A .cube LUT must be smaller than 16 MB.");
       return c.json(
-        await saveLut(
+        await addLut(
+          store,
           project,
+          historyWho(reviews, c, project),
+          `Import ${file.name}`,
           file.name,
           readCube(new Uint8Array(await file.arrayBuffer())),
         ),
       );
     }
     const { path } = parseInput(LutImportSchema, await c.req.json());
-    return c.json(await importLutFile(project, path));
+    const name = basename(path);
+    return c.json(
+      await addLut(
+        store,
+        project,
+        historyWho(reviews, c, project),
+        `Import ${name}`,
+        name,
+        await readLutFile(path),
+      ),
+    );
   });
   return api;
 }

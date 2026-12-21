@@ -1,10 +1,12 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, posix } from "node:path";
+import { dirname, isAbsolute, posix } from "node:path";
 import { bakeHfColorGradingCube } from "@hyperframes/core";
 import { CubeLutParseError, parseCubeLut } from "@hyperframes/core/color-luts";
 import type { CubeLut3D } from "@hyperframes/core/color-luts";
 import { HttpError } from "../../shared/errors.ts";
 import type { Project } from "../../shared/project.ts";
+import type { HistoryWho } from "../history/historyLog.ts";
+import type { ProjectStore } from "../projects/store.ts";
 import { LUT_DIRECTORY, LutPathSchema } from "../../shared/timeline/grade.ts";
 import type { Grade, LutInfo } from "../../shared/timeline/grade.ts";
 import {
@@ -119,12 +121,16 @@ export async function saveLut(
   project: Pick<Project, "path">,
   name: string,
   lut: CubeLut3D,
+  capture?: (absolute: string, content: string) => void,
 ): Promise<LutInfo> {
   const { title } = lutName(name);
   const content = writeCube(lut, title);
   const path = await chooseLutPath(project, name, (absolute) =>
     writeFile(absolute, content, { flag: "wx" }).then(
-      () => true,
+      () => {
+        capture?.(absolute, content);
+        return true;
+      },
       (error: unknown) => {
         if (
           error instanceof Error &&
@@ -139,11 +145,27 @@ export async function saveLut(
   return { path, title, size: lut.size };
 }
 
-/** A LUT from a file on this computer, which only an owner-approved call may read. */
-export async function importLutFile(
-  project: Pick<Project, "path">,
-  path: string,
+/** Saves a LUT as `who`'s import in history, so Undo leaves it on disk like imported media. */
+export async function addLut(
+  store: ProjectStore,
+  project: Project,
+  who: HistoryWho,
+  label: string,
+  name: string,
+  lut: CubeLut3D,
 ) {
+  const { value } = await store.mutateWithEntry(
+    project,
+    label,
+    (pinned) => saveLut(pinned, name, lut, store.captureHistoryCreation),
+    who,
+    { category: "import" },
+  );
+  return value;
+}
+
+/** A LUT from a file on this computer, which only an owner-approved call may read. */
+export async function readLutFile(path: string) {
   if (!isAbsolute(path) || !/\.cube$/i.test(path))
     throw new HttpError(400, "Name a .cube file by its full path.");
   const info = await stat(path).catch((error: unknown) => {
@@ -154,7 +176,7 @@ export async function importLutFile(
   if (!info.isFile()) throw new HttpError(400, "That path is not a file.");
   if (info.size > LUT_FILE_BYTES)
     throw new HttpError(413, "A .cube LUT must be smaller than 16 MB.");
-  return saveLut(project, basename(path), readCube(await readFile(path)));
+  return readCube(await readFile(path));
 }
 
 /** A project LUT, named relative to the composition file as its grade names it. */
