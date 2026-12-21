@@ -256,6 +256,7 @@ function installPreviewBridge(
         | "structure"
         | "revision"
         | "titleStyle"
+        | "trackStyle"
         | "regionStyle"
         | "duration"
         | "scenes"
@@ -285,6 +286,7 @@ function installPreviewBridge(
   let timingRevision = initialTiming?.revision;
   let timingScenes = initialTiming?.scenes ?? {};
   let titleStyle = initialTiming?.titleStyle;
+  let trackStyle = initialTiming?.trackStyle;
   let regionStyle = initialTiming?.regionStyle;
   // The clips and length of the document as last confirmed; edits can add and remove clips.
   let liveClips = initialTiming?.clips ?? [];
@@ -4869,6 +4871,42 @@ function installPreviewBridge(
           );
           if (titleStyle !== null && styles.length !== 1)
             throw new Error("The title stylesheet changed.");
+          const nextTrackStyle =
+            "trackStyle" in timing ? timing.trackStyle : undefined;
+          const trackSheets = [...document.querySelectorAll("style")].filter(
+            (style) => trackStyle && style.textContent?.includes(trackStyle),
+          );
+          if (
+            !(nextTrackStyle === null || typeof nextTrackStyle === "string") ||
+            (nextTrackStyle === null) !== (trackStyle === null) ||
+            (trackStyle !== null && trackSheets.length !== 1)
+          )
+            throw new Error("The track stylesheet changed.");
+          const restack = nextTrackStyle !== trackStyle;
+          // A rule that comes or goes may only style the clips that come and go with it: the
+          // runtime reads a clip's stacking as it arrives, as a fresh document's would be.
+          const restacked = (() => {
+            if (!restack) return [];
+            const rules = (css: string) => {
+              const sheet = new CSSStyleSheet();
+              sheet.replaceSync(css);
+              const found = new Map<string, string>();
+              const collect = (list: CSSRuleList) => {
+                for (const rule of list)
+                  if (rule instanceof CSSStyleRule)
+                    found.set(rule.cssText, rule.selectorText);
+                  else if (rule instanceof CSSGroupingRule)
+                    collect(rule.cssRules);
+              };
+              collect(sheet.cssRules);
+              return found;
+            };
+            const [old, next] = [rules(trackStyle!), rules(nextTrackStyle!)];
+            return [
+              ...[...old].filter(([text]) => !next.has(text)),
+              ...[...next].filter(([text]) => !old.has(text)),
+            ].map(([, selector]) => selector);
+          })();
           const nextRegionStyle =
             "regionStyle" in timing ? timing.regionStyle : undefined;
           const regionSheets = [...document.querySelectorAll("style")].filter(
@@ -4973,6 +5011,12 @@ function installPreviewBridge(
             return { id, element: element!, space };
           });
           const removed = new Set(change.remove);
+          for (const selector of restacked)
+            for (const element of document.querySelectorAll(selector))
+              if (
+                !removed.has(element.getAttribute("data-hf-cutroom-clip-id")!)
+              )
+                throw new Error("A track's stacking changed under its clips.");
           // Added clips come from saved markup, parsed inertly.
           const added = new Map<string, Element>();
           const applyPosition = win.__hfApplyPositionEdit;
@@ -5359,6 +5403,15 @@ function installPreviewBridge(
               for (const { element, text } of writes)
                 if (text) reanimated.add(element);
             }
+            if (restack) {
+              const style = trackSheets[0]!;
+              const old = style.textContent!;
+              undo.push(() => (style.textContent = old));
+              style.textContent = old.replace(
+                trackStyle!,
+                () => nextTrackStyle!,
+              );
+            }
             if (rezoom) {
               const style = regionSheets[0]!;
               const old = style.textContent!;
@@ -5566,6 +5619,7 @@ function installPreviewBridge(
             timingRevision = timing.revision;
             timingScenes = nextScenes;
             titleStyle = nextTitleStyle;
+            trackStyle = nextTrackStyle;
             regionStyle = nextRegionStyle;
             parkRootVideos();
             const graded = resumeAdjustment?.();

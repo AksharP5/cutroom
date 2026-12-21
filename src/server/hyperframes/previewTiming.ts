@@ -39,6 +39,7 @@ import { defaultTitle } from "../../shared/timeline/title";
 import type { PreviewTiming } from "../../shared/preview";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
+import { trackStackingStyle } from "../timeline/composition";
 import { soundSrc } from "./soundPreview";
 import { hfReferences } from "./hfReferences";
 import { z } from "zod";
@@ -353,6 +354,42 @@ function timingOf(
     (node) => attribute(node, "data-composition-id") !== undefined,
   );
   const duration = (root && attribute(root, "data-duration")) ?? null;
+  // A new track adds one rule to Cutroom's stacking rules and an empty one loses it. Exactly the
+  // generated rules, once in the document, travel with the timing so the page swaps them in place.
+  const compositionId = root && attribute(root, "data-composition-id");
+  const stackingStyles = allStyles.filter(
+    (node) => attribute(node, "data-cutroom-track-stacking") !== undefined,
+  );
+  const trackStyle = (() => {
+    const stacking = stackingStyles[0];
+    if (
+      !stacking ||
+      stackingStyles.length !== 1 ||
+      compositionId === undefined ||
+      attribute(stacking, "data-cutroom-track-stacking") !== compositionId
+    )
+      return null;
+    const text = serialize(stacking);
+    const start = text.indexOf("@layer cutroom-tracks{");
+    let end = start;
+    for (let depth = 0; start >= 0 && end < text.length; end++) {
+      if (text[end] === "{") depth++;
+      if (text[end] === "}" && --depth === 0) break;
+    }
+    const rules = text.slice(start, end + 1);
+    const generated = trackStackingStyle(
+      compositionId,
+      Array.from(rules.matchAll(/\[data-track-index="(\d+)"\]/g), ([, index]) =>
+        Number(index),
+      ),
+    );
+    return start >= 0 &&
+      generated.slice(generated.indexOf(">") + 1, -"</style>".length) ===
+        rules &&
+      text.indexOf(rules) === text.lastIndexOf(rules)
+      ? rules
+      : null;
+  })();
   if (root && validTiming(duration ?? undefined))
     root.attrs = root.attrs.filter(({ name }) => name !== "data-duration");
   // The look lasts as long as the timeline, so its length changes with most edits, like the root's.
@@ -444,6 +481,11 @@ function timingOf(
       if (sheet && node === managedStyle) {
         for (const child of node.childNodes)
           if ("value" in child) child.value = child.value.replace(sheet, "");
+      }
+      if (trackStyle && node === stackingStyles[0]) {
+        for (const child of node.childNodes)
+          if ("value" in child)
+            child.value = child.value.replace(trackStyle, "");
       }
       if (regionStyle && node === regionStyles[0]) {
         for (const child of node.childNodes)
@@ -584,13 +626,14 @@ function timingOf(
       revision: hash(
         structure +
           JSON.stringify(clips) +
-          JSON.stringify([sheet, regionStyle]) +
+          JSON.stringify([sheet, regionStyle, trackStyle]) +
           JSON.stringify([duration, lookDuration]) +
           JSON.stringify(scenes),
       ),
       clips,
       titleStyle: sheet,
       regionStyle,
+      trackStyle,
       duration,
       lookDuration,
       scenes,
@@ -909,6 +952,7 @@ export function updatePreviewSourceTiming(
   if (
     before.structure !== timing.structure ||
     before.titleStyle !== timing.titleStyle ||
+    before.trackStyle !== timing.trackStyle ||
     // The compiler copies the zoom stylesheet's text, so the new text is what it would serve.
     before.regionStyle !== compiled.regionStyle ||
     before.duration !== compiled.duration ||
