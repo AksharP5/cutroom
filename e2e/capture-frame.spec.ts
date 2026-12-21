@@ -179,83 +179,94 @@ test("stills and notes capture the incoming picture even after a nearby thumbnai
   expect(await pixel(await frame.body())).toEqual([0, 255, 0, 255]);
 });
 
-test("a pseudo-element effect on a clip that starts later holds where Go to time puts it, as Save Frame draws it", async ({
-  page,
-  request,
-}) => {
-  const project = ProjectSchema.parse(
-    await (
-      await request.post("/api/cutroom/projects", {
-        data: { name: "Late badge", width: 640, height: 360, duration: 8 },
-      })
-    ).json(),
-  );
-  // The runtime cannot see the slide when the page loads: it is on a pseudo-element of a
-  // clip that only shows from 2 s.
-  await writeFile(
-    join(project.path, "index.html"),
-    `<!doctype html><html><head><style>
+for (const [title, selector] of [
+  [
+    "a pseudo-element effect on a clip that starts later holds where Go to time puts it, as Save Frame draws it",
+    "#badge::before",
+  ],
+  // The slide only exists once the clip before it ends and the selector starts matching.
+  [
+    "an effect whose selector starts matching when an earlier clip ends holds where Go to time puts it, as Save Frame draws it",
+    "#first[data-hf-clip-hidden] ~ #badge::before",
+  ],
+] as const)
+  test(title, async ({ page, request }) => {
+    const project = ProjectSchema.parse(
+      await (
+        await request.post("/api/cutroom/projects", {
+          data: { name: "Late badge", width: 640, height: 360, duration: 8 },
+        })
+      ).json(),
+    );
+    // The runtime cannot see the slide when the page loads: it is on a pseudo-element of a
+    // clip that only shows from 2 s.
+    await writeFile(
+      join(project.path, "index.html"),
+      `<!doctype html><html><head><style>
 html,body{margin:0;background:#000}
 #badge{position:absolute;top:100px;left:0}
-#badge::before{content:"";display:block;width:160px;height:160px;background:#f00;animation:slide 4s linear both}
+#badge::before{content:"";display:block;width:160px;height:160px;background:#f00}
+${selector}{animation:slide 4s linear both}
 @keyframes slide{to{transform:translateX(400px)}}
 </style></head><body><main data-composition-id="main" data-fps="30" data-duration="8" data-width="640" data-height="360">
 <div class="clip" data-start="0" data-duration="8" data-track-index="0"><div id="first" data-start="0" data-duration="2"></div><div id="badge" data-start="2" data-duration="6"></div></div>
 </main></body></html>`,
-  );
-  await page.goto(`/#project/${project.id}`);
-  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
-  const badge = page.frameLocator("iframe[data-live]").locator("#badge");
-  const pose = (seconds: number) =>
-    badge.evaluate(async (element, seconds) => {
-      const frame: Window & {
-        __player?: { getTime(): number };
-        __hfWaitForSeekCompletion?: () => Promise<void>;
-      } = window;
-      if (frame.__player?.getTime() !== seconds) return null;
-      await frame.__hfWaitForSeekCompletion?.();
-      return {
-        transform: getComputedStyle(element, "::before").transform,
-        animations: document
-          .getAnimations()
-          .map(({ playState, currentTime }) => [playState, currentTime]),
+    );
+    await page.goto(`/#project/${project.id}`);
+    await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+    const badge = page.frameLocator("iframe[data-live]").locator("#badge");
+    const pose = (seconds: number) =>
+      badge.evaluate(async (element, seconds) => {
+        const frame: Window & {
+          __player?: { getTime(): number };
+          __hfWaitForSeekCompletion?: () => Promise<void>;
+        } = window;
+        if (frame.__player?.getTime() !== seconds) return null;
+        await frame.__hfWaitForSeekCompletion?.();
+        return {
+          transform: getComputedStyle(element, "::before").transform,
+          animations: document
+            .getAnimations()
+            .map(({ playState, currentTime }) => [playState, currentTime]),
+        };
+      }, seconds);
+    for (const [frame, x] of [
+      [120, 200],
+      [90, 100],
+    ] as const) {
+      await seekFrame(page, frame);
+      const held = {
+        transform: `matrix(1, 0, 0, 1, ${x}, 0)`,
+        animations: [["paused", (frame / 30 - 2) * 1000]],
       };
-    }, seconds);
-  for (const [frame, x] of [
-    [120, 200],
-    [90, 100],
-  ] as const) {
-    await seekFrame(page, frame);
-    const held = {
-      transform: `matrix(1, 0, 0, 1, ${x}, 0)`,
-      animations: [["paused", (frame / 30 - 2) * 1000]],
-    };
-    await expect.poll(() => pose(frame / 30)).toEqual(held);
-    expect(await pose(frame / 30)).toEqual(held);
-  }
+      await expect.poll(() => pose(frame / 30)).toEqual(held);
+      expect(await pose(frame / 30)).toEqual(held);
+    }
 
-  const still = await request.post(`/api/projects/${project.id}/still`, {
-    data: { frame: 120 },
+    const still = await request.post(`/api/projects/${project.id}/still`, {
+      data: { frame: 120 },
+    });
+    expect(still.ok(), await still.text()).toBe(true);
+    const { path } = StillSchema.parse(await still.json());
+    const reds = await page.evaluate(
+      async (encoded) => {
+        const png = Uint8Array.from(atob(encoded), (char) =>
+          char.charCodeAt(0),
+        );
+        const bitmap = await createImageBitmap(
+          new Blob([png], { type: "image/png" }),
+        );
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(bitmap, 0, 0);
+        return [195, 205, 355, 365].map(
+          (x) => context.getImageData(x, 180, 1, 1).data[0]! > 128,
+        );
+      },
+      (await readFile(path)).toString("base64"),
+    );
+    expect(reds).toEqual([false, true, true, false]);
   });
-  expect(still.ok(), await still.text()).toBe(true);
-  const { path } = StillSchema.parse(await still.json());
-  const reds = await page.evaluate(
-    async (encoded) => {
-      const png = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-      const bitmap = await createImageBitmap(
-        new Blob([png], { type: "image/png" }),
-      );
-      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-      const context = canvas.getContext("2d")!;
-      context.drawImage(bitmap, 0, 0);
-      return [195, 205, 355, 365].map(
-        (x) => context.getImageData(x, 180, 1, 1).data[0]! > 128,
-      );
-    },
-    (await readFile(path)).toString("base64"),
-  );
-  expect(reds).toEqual([false, true, true, false]);
-});
 
 test("Ctrl+Alt+G and the Export dialog save the playhead's frame as a PNG at the composition's size", async ({
   page,

@@ -1,4 +1,4 @@
-// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, and to drive ::before and ::after animations on their element's clip time.
+// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, to drive ::before and ::after animations on their element's clip time, and to take over animations a selector starts after discovery.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
 import { isHtmlElement } from "../domRealm";
@@ -42,7 +42,6 @@ export function createCssAdapter(params?: {
     cssOnly = true,
   ): Map<Element, Animation[]> => {
     const byElement = new Map<Element, Animation[]>();
-    if (entries.length === 0) return byElement;
     const canTellCss = cssOnly && typeof CSSAnimation !== "undefined";
     for (const animation of safeGetAnimations(document, pageAnimations)) {
       if (canTellCss && !(animation instanceof CSSAnimation)) continue;
@@ -161,6 +160,38 @@ export function createCssAdapter(params?: {
     }
   };
 
+  const addEntry = (el: HTMLElement, pseudo: PseudoElement, handles?: Animation[]) => {
+    const style = window.getComputedStyle(el, pseudo || null);
+    if (!style.animationName || style.animationName === "none") return;
+    const entry = {
+      el,
+      pseudo,
+      baseDelay: pseudo ? "" : el.style.animationDelay || "",
+      basePlayState: pseudo ? "" : el.style.animationPlayState || "",
+      ...readAnimationTimes(style),
+      handles,
+    };
+    entries.push(entry);
+    const list = entriesByElement.get(el);
+    if (list) list.push(entry);
+    else entriesByElement.set(el, [entry]);
+  };
+
+  // A selector that starts matching mid-composition (a clip that hides, a class a timeline sets)
+  // creates its animation after discovery; the page snapshot is the only place it shows up.
+  const adoptLateAnimations = (live: Map<Element, Animation[]>) => {
+    for (const [target, animations] of live) {
+      if (!isHtmlElement(target)) continue;
+      for (const animation of animations) {
+        const name = (animation.effect as KeyframeEffect).pseudoElement ?? "";
+        const pseudo = PSEUDO_ELEMENTS.find((known) => known === name);
+        if (pseudo === undefined) continue;
+        if (entriesByElement.get(target)?.some((entry) => entry.pseudo === pseudo)) continue;
+        addEntry(target, pseudo);
+      }
+    }
+  };
+
   const ownsAnimation = (animation: Animation) => {
     if (typeof CSSAnimation === "undefined" || !(animation instanceof CSSAnimation)) return false;
     const effect = animation.effect as KeyframeEffect | null;
@@ -184,20 +215,7 @@ export function createCssAdapter(params?: {
         if (!isHtmlElement(rawEl)) continue;
         // A pseudo-element animates only while its element shows; its computed style lasts.
         for (const pseudo of PSEUDO_ELEMENTS) {
-          const style = window.getComputedStyle(rawEl, pseudo || null);
-          if (!style.animationName || style.animationName === "none") continue;
-          const entry = {
-            el: rawEl,
-            pseudo,
-            baseDelay: pseudo ? "" : rawEl.style.animationDelay || "",
-            basePlayState: pseudo ? "" : rawEl.style.animationPlayState || "",
-            ...readAnimationTimes(style),
-            handles: known.get(rawEl)?.find((old) => old.pseudo === pseudo)?.handles,
-          };
-          entries.push(entry);
-          const list = entriesByElement.get(rawEl);
-          if (list) list.push(entry);
-          else entriesByElement.set(rawEl, [entry]);
+          addEntry(rawEl, pseudo, known.get(rawEl)?.find((old) => old.pseudo === pseudo)?.handles);
         }
       }
     },
@@ -230,6 +248,7 @@ export function createCssAdapter(params?: {
     seek: (ctx) => {
       const time = Number(ctx.time) || 0;
       const live = readLiveAnimations(ctx.pageAnimations);
+      adoptLateAnimations(live);
       // All playState/currentTime reads before any write: each read flushes the style a write dirties.
       const toSeek: Array<{
         entry: (typeof entries)[number];
