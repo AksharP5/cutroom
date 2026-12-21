@@ -166,6 +166,52 @@ for (const held of ["VFR gap", "audio tail"] as const)
     });
   });
 
+test("a graded Matroska recording opens on the frame export writes when its frame starts after its slot", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Graded reopen", width: WIDTH, height: HEIGHT },
+      })
+    ).json(),
+  );
+  await run("ffmpeg", [
+    ...["-v", "error", "-y", "-f", "lavfi", "-i"],
+    `testsrc2=size=${WIDTH}x${HEIGHT}:rate=60:duration=4`,
+    "-vf",
+    `drawbox=x=0:y=0:w=${WIDTH}:h=36:color=black:t=fill,${BITS.join(",")}`,
+    ...["-c:v", "libx264", "-preset", "ultrafast"],
+    join(project.path, "recording.mkv"),
+  ]);
+  // Frame 121 starts at 2017 ms, a third of a millisecond after its slot, where the clip opens.
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#111111}</style></head><body><main id="main" data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0.5" data-fps="60">
+<hf-color-group id="grade" data-color-grading='{"adjust":{"saturation":-0.15}}'></hf-color-group>
+<video id="recording" src="recording.mkv" muted data-start="0" data-duration="0.5" data-media-start="2.016667" data-track-index="0" data-color-group="grade" style="position:absolute;inset:0;width:100%;height:100%"></video>
+</main></body></html>`,
+  );
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  const stage = page.locator(".edit-stage");
+  for (const open of [
+    () => page.goto(`/#project/${project.id}`),
+    () => page.reload(),
+    () => page.reload(),
+  ]) {
+    await open();
+    await expect(stage).toHaveAttribute("data-preview-ready");
+    await expect(page.locator(".edit-preparing")).toBeHidden({
+      timeout: 60_000,
+    });
+    await expect.poll(() => shownFrame(page)).toBe(121);
+  }
+});
+
 /**
  * OBS records 60 fps on Matroska's millisecond clock, so frame k starts at round(k * 1000 / 60) ms:
  * frame 1 at 17 ms, a third of a millisecond after its slot. Export snaps frames back to their

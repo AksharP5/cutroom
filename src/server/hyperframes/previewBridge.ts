@@ -2977,8 +2977,6 @@ function installPreviewBridge(
             // once that seek has settled, the runtime's own placement stands.
             // A video with a placed piece rests on the picture export writes, whatever time the
             // runtime gave it; it keeps reporting the runtime's time.
-            // It already rests there when its position is inside that picture, such as at the
-            // end of the file, where the runtime leaves a held tail.
             const stale = videos.flatMap((video) => {
               if (corrected.has(video)) return [];
               const native = nativeTime.get!.call(video);
@@ -2986,8 +2984,7 @@ function installPreviewBridge(
                 ? null
                 : restingPicture(video);
               if (rest)
-                return pictures.timePicture(rest.source.index, native) ===
-                  rest.ordinal
+                return restsOn(video, rest)
                   ? []
                   : [{ video, time: mediaTime.get.call(video) }];
               const expected = expectedMediaTime(video);
@@ -3327,8 +3324,7 @@ function installPreviewBridge(
               const native = nativeTime.get!.call(video);
               if (
                 rest
-                  ? editingProxyPath(video) ||
-                    pictures.timePicture(found.index, native) !== rest.ordinal
+                  ? editingProxyPath(video) || !restsOn(video, rest)
                   : !asked.has(video)
               ) {
                 mediaTime.set.call(
@@ -3585,6 +3581,14 @@ function installPreviewBridge(
     HTMLMediaElement.prototype,
     "currentTime",
   )!;
+  /**
+   * Whether a paused video sits where its resting picture is placed, as the media clock reads
+   * it back. Elsewhere inside that picture on the index's grid is not enough: Matroska rounds
+   * each picture's start to the millisecond, so the browser can still show the one before.
+   */
+  const restsOn = (video: HTMLVideoElement, rest: { at: number }) =>
+    Math.abs(nativeTime.get!.call(video) - clampMediaTime(video, rest.at)) <=
+    1e-4;
   // The runtime later wraps these APIs to report its cached paused pictures too.
   const requestVideoFrame =
     HTMLVideoElement.prototype.requestVideoFrameCallback;
@@ -3662,15 +3666,11 @@ function installPreviewBridge(
       }
       const path = editingProxyPath(this);
       const rest = restingPicture(this);
-      const native = nativeTime.get!.call(this);
-      // A source already inside the picture stays: seeking within it presents no new frame.
+      // A source already placed on the picture stays: seeking there again presents no new frame.
       // An editing proxy goes to the sample of that picture, below.
       const target =
-        rest &&
-        !path &&
-        !this.seeking &&
-        pictures.timePicture(rest.source.index, native) === rest.ordinal
-          ? native
+        rest && !path && !this.seeking && restsOn(this, rest)
+          ? nativeTime.get!.call(this)
           : (rest?.at ?? framePosition(this, time));
       const page = path ? cachedSamples(path, target) : undefined;
       const position = page
