@@ -2937,15 +2937,13 @@ function installPreviewBridge(
               ? showing.filter((video) => !originals.includes(video))
               : showing;
             // A graded video shows through the runtime's grading canvas, which keeps the last
-            // picture the video presented. A capture waits for it to rest on its own picture too.
-            const placed = capturePage
-              ? [
-                  ...videos,
-                  ...visibleVideos(false, true).filter(
-                    (video) => !captureFromSource(video),
-                  ),
-                ]
-              : videos;
+            // picture the video presented. It must rest on its own picture too.
+            const placed = [
+              ...videos,
+              ...visibleVideos(false, true).filter(
+                (video) => !captureFromSource(video),
+              ),
+            ];
             const failed = placed.filter((video) => video.error);
             if (failed.length) {
               await setAsideOffline(
