@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bakeHfColorGradingCube } from "@hyperframes/core";
+import { z } from "zod";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
 import {
@@ -29,7 +30,9 @@ import {
   writeBakedGrade,
   writeCube,
 } from "../src/server/grade/luts";
+import { createGradeRoutes } from "../src/server/grade/routes";
 import { countingIds } from "./clip-ids";
+import { projectFixture } from "./project-fixture";
 import { applyFilmGrade } from "../src/client/timeline/filmGradeLookup";
 
 test("a filmstrip cube interpolates the eight corners and keeps alpha", () => {
@@ -422,6 +425,68 @@ test(".cube files are read strictly, and saved in one canonical form", async () 
     ]);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an imported LUT is recorded as your import, which Undo leaves in the project", async () => {
+  const fixture = await projectFixture();
+  try {
+    fixture.app.route(
+      "/api/cutroom",
+      createGradeRoutes(fixture.store, fixture.review),
+    );
+    const project = await fixture.store.create({ name: "Look" });
+    const outside = join(fixture.directory, "Film Look.cube");
+    await Bun.write(outside, cube(2));
+    const form = new FormData();
+    form.set("file", new File([cube(2)], "Warm Film.cube"));
+    const uploaded = await fixture.app.request(
+      `/api/cutroom/projects/${project.id}/luts`,
+      { method: "POST", body: form },
+    );
+    expect(uploaded.status).toBe(200);
+    const named = await fixture.request(
+      `/projects/${project.id}/luts`,
+      "POST",
+      {
+        path: outside,
+      },
+    );
+    expect(named.status).toBe(200);
+    await (await fixture.store.history(project)).checkpoint();
+
+    const history = z
+      .object({
+        entries: z.array(
+          z.object({
+            who: z.object({ kind: z.string() }),
+            category: z.string().optional(),
+            files: z.array(z.object({ path: z.string() })),
+          }),
+        ),
+        canUndo: z.boolean(),
+      })
+      .parse(
+        await (await fixture.request(`/projects/${project.id}/history`)).json(),
+      );
+    const luts = history.entries.filter(({ files }) =>
+      files.some(({ path }) => path.startsWith("luts/")),
+    );
+    expect(luts).toEqual([
+      {
+        who: { kind: "person" },
+        category: "import",
+        files: [expect.objectContaining({ path: "luts/warm-film.cube" })],
+      },
+      {
+        who: { kind: "person" },
+        category: "import",
+        files: [expect.objectContaining({ path: "luts/film-look.cube" })],
+      },
+    ]);
+    expect(history.canUndo).toBe(false);
+  } finally {
+    await fixture.close();
   }
 });
 

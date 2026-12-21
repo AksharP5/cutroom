@@ -143,7 +143,7 @@ import {
   GradeMatchSchema,
 } from "../../shared/timeline/grade";
 import { matchGrade } from "../grade/match";
-import { bakeGrade, readCube, saveLut } from "../grade/luts";
+import { addLut, bakeGrade, readCube } from "../grade/luts";
 import { followEdit, generatedCaptionIds } from "../captions/project";
 import { linkedBoxes } from "../hyperframes/linkedFootage";
 import {
@@ -1383,10 +1383,14 @@ export function createTimelineRoutes(
         `${clip.label ?? clip.id} has no grade to save.`,
       );
     const cube = await bakeGrade(project, composition, clip.grade, input.size);
+    const name = input.name ?? `${clip.label ?? clip.id} grade`;
     return c.json(
-      await saveLut(
+      await addLut(
+        store,
         project,
-        input.name ?? `${clip.label ?? clip.id} grade`,
+        historyWho(reviews, c, project),
+        `Save LUT ${name}`,
+        name,
         readCube(new TextEncoder().encode(cube)),
       ),
     );
