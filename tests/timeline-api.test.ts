@@ -2716,6 +2716,142 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "agents duck a bed whose points reach +12 dB, keeping those points and reading back points they can write, in one undo step",
+  async () => {
+    const fixture = await timelineFixture();
+    const { project } = fixture;
+    // Speech 1-2 s and 5-6 s over a 7 s bed that rises from half level to +12 dB at 3.5 s.
+    for (const [name, expression] of [
+      ["voice.wav", "0.1*sin(2*PI*440*t)*(between(t,1,2)+between(t,5,6))"],
+      ["music.wav", "0.3*sin(2*PI*110*t)"],
+    ])
+      expect(
+        Bun.spawnSync([
+          "ffmpeg",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          `aevalsrc='${expression}':d=7:s=48000`,
+          join(project.path, name!),
+        ]).exitCode,
+      ).toBe(0);
+    const automation = JSON.stringify({
+      version: 1,
+      lanes: [
+        {
+          target: "volume",
+          points: [
+            { t: 0, v: 0.5 },
+            { t: 3.5, v: MAX_AUDIO_GAIN },
+            { t: 7, v: MAX_AUDIO_GAIN },
+          ],
+        },
+      ],
+    }).replaceAll('"', "&quot;");
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="7" data-fps="30"><audio id="voice" src="voice.wav" data-start="0" data-duration="7" data-track-index="0"></audio><audio id="music" src="music.wav" data-start="0" data-duration="7" data-track-index="1" data-automation="${automation}"></audio></main>`,
+    );
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: createMcpHttpHandler({
+        fetch: (url, init) => fixture.app.request(url, init),
+      }),
+    });
+    const client = new Client({ name: "audio-test", version: "1" });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(
+          new URL(`http://127.0.0.1:${server.port}/mcp`),
+        ),
+      );
+      const view = async () =>
+        TimelineViewSchema.parse(
+          await (
+            await fixture.request(`/projects/${project.id}/timeline`)
+          ).json(),
+        );
+      const initial = await view();
+      const read = z
+        .object({
+          structuredContent: z.object({
+            result: z.object({
+              timeline: z.object({
+                clips: z.array(
+                  z.looseObject({
+                    id: z.string(),
+                    automation: z
+                      .object({ volume: z.array(z.looseObject({})) })
+                      .nullable(),
+                  }),
+                ),
+              }),
+            }),
+          }),
+        })
+        .parse(
+          await client.callTool({
+            name: "timeline_read",
+            arguments: { projectId: project.id },
+          }),
+        );
+      const written = await client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: project.id,
+          expectedRevision: initial.revision,
+          commands: [
+            {
+              type: "setClip",
+              clipId: "music",
+              automation: {
+                volume: read.structuredContent.result.timeline.clips.find(
+                  ({ id }) => id === "music",
+                )!.automation!.volume,
+              },
+            },
+          ],
+        },
+      });
+      expect(written.isError, JSON.stringify(written.content)).not.toBe(true);
+      const ducked = await client.callTool({
+        name: "audio_duck",
+        arguments: { projectId: project.id, bed: "music" },
+      });
+      expect(ducked.isError, JSON.stringify(ducked.content)).not.toBe(true);
+      const after = await view();
+      const points = volumePoints(
+        after.timeline.clips.find(({ id }) => id === "music")!.automation,
+        after.timeline.fps,
+      )!;
+      expect(
+        points.every(({ gain }) => gain <= MAX_AUDIO_GAIN),
+        JSON.stringify(points),
+      ).toBe(true);
+      // Between the phrases the bed keeps its +12 dB point; under the second it comes down 12 dB.
+      expect(points.find(({ frame }) => frame === 105)!.gain).toBe(
+        MAX_AUDIO_GAIN,
+      );
+      expect(points.find(({ frame }) => frame >= 165)!.gain).toBeCloseTo(
+        MAX_AUDIO_GAIN * 10 ** (-12 / 20),
+        5,
+      );
+      await stepMcp(client, project.id);
+      expect((await view()).timeline).toEqual(initial.timeline);
+      await stepMcp(client, project.id, "redo");
+      expect((await view()).timeline).toEqual(after.timeline);
+    } finally {
+      await client.close();
+      server.stop(true);
+      await fixture.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "agents carve a bed under a voice in the bands it speaks in, replacing a carve HyperFrames Studio wrote, in one undo step",
   async () => {
     const fixture = await timelineFixture();

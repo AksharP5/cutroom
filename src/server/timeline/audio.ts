@@ -33,7 +33,7 @@ import {
   subtract,
 } from "../../shared/timeline/piece";
 import { clipName } from "../../shared/timeline/labels";
-import { volumePoints } from "../../shared/timeline/mix";
+import { volumePointGain, volumePoints } from "../../shared/timeline/mix";
 import { MAX_BATCH_COMMANDS } from "../../shared/timeline/schema";
 import type {
   Clip,
@@ -632,7 +632,7 @@ export function duckPoints(
   const points: { frame: number; gain: number }[] = [];
   for (const time of edges) {
     const frame = Math.round(((time * fps.num) / fps.den) * 1e3) / 1e3;
-    const gain = Math.round(own(time) * duck(time) * 1e6) / 1e6;
+    const gain = volumePointGain(own(time) * duck(time));
     const last = points.at(-1);
     if (last?.frame === frame) last.gain = Math.min(last.gain, gain);
     else points.push({ frame, gain });
