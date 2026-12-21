@@ -931,7 +931,16 @@ export function createTimelineRoutes(
         [...gaps].sort(([a], [b]) => a - b).map(([, gap]) => gap),
       );
     const factual = joinEditLabels(summaries, "Edited timeline");
-    const summary = factual + cutSuffix + agentLabel;
+    const settingsKept = Bun.deepEquals(
+      settings,
+      current.document.timelines[composition] ?? emptyTimelineSettings(),
+    );
+    // The save writes nothing, so no edit happened whatever the commands asked for.
+    const unchanged =
+      settingsKept && html === current.source.content && !captionFiles.length;
+    const summary = unchanged
+      ? "Changed nothing"
+      : factual + cutSuffix + agentLabel;
     // Encode before any project write or history window. A label failure cannot follow a saved edit.
     const encodedSummary = encodeURIComponent(summary);
     const markers =
@@ -940,10 +949,7 @@ export function createTimelineRoutes(
         ({ type }) => type === "setMarker" || type === "removeMarker",
       );
     const text =
-      Bun.deepEquals(
-        settings,
-        current.document.timelines[composition] ?? emptyTimelineSettings(),
-      ) &&
+      settingsKept &&
       (composition === "index.html" ||
         !html.includes("<style data-cutroom-track-stacking=")) &&
       batch.commands.every(

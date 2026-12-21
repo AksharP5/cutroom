@@ -62,6 +62,9 @@ function belongsTo(entry: Entry, who: HistoryWho) {
 }
 
 function actorName(author: HistoryWho, caller: HistoryWho) {
+  if (author.key && author.kind === caller.kind && author.key === caller.key)
+    return "You";
+  if (isOwner(author)) return "The owner";
   return author.kind === "agent" &&
     caller.kind === "agent" &&
     author.name === caller.name &&
