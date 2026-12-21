@@ -31,6 +31,7 @@ import type { Title } from "../src/shared/timeline/schema";
 import { PreviewTimingSchema } from "../src/shared/preview";
 import { z } from "zod";
 import { renderCaptions } from "../src/server/captions/captions";
+import { trackStackingStyle } from "../src/server/timeline/composition";
 
 test("concurrent timing readers share approval when the compiled cache cannot finalize", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-shared-timing-"));
@@ -313,6 +314,38 @@ test("a clip added right after generated captions goes after their host; other s
       [v!, a!, { ...words!, slot: "9:0", follows: "v" }],
     ),
   ).toEqual({ refuse: "Added clips need a fresh document." });
+});
+
+test("a new track's stacking rule travels with the timing; other stacking CSS reloads", () => {
+  const stacking = (tracks: number[], extra = "") =>
+    trackStackingStyle("main", tracks).replace("</style>", `${extra}</style>`);
+  const saved = (tracks: number[], extra = "", clips = "") =>
+    source
+      .replace("<head>", `<head>${stacking(tracks, extra)}`)
+      .replace("</main>", `${clips}</main>`);
+  const title = `<div id="t1" class="clip" data-start="1" data-duration="2" data-track-index="3">New</div>`;
+  expect(liveChange(saved([0, 1, 2]), saved([0, 1, 2, 3], "", title))).toEqual({
+    remove: [],
+    insert: [{ id: "t1", after: "title", before: null }],
+  });
+  expect(snapshot(saved([0, 1, 2, 3])).trackStyle).toContain(
+    '[data-track-index="3"]',
+  );
+  // Undo takes the rule out with the title.
+  expect(liveChange(saved([0, 1, 2, 3], "", title), saved([0, 1, 2]))).toEqual({
+    remove: ["t1"],
+    insert: [],
+  });
+  // Rules Cutroom does not write, and CSS beside its own, stay structure.
+  expect(
+    liveChange(
+      saved([0, 1, 2]),
+      saved([0, 1, 2]).replace("z-index:2}", "z-index:9}"),
+    ),
+  ).toBe("reload");
+  expect(liveChange(saved([0, 1, 2], "p{}"), saved([0, 1, 2], "q{}"))).toBe(
+    "reload",
+  );
 });
 
 test("a removed clip takes the whitespace before it, so indented sources stay live", () => {

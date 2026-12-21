@@ -195,6 +195,8 @@ export const PreviewTimingSchema = z.object({
     }),
   ),
   titleStyle: z.string().nullable(),
+  /** Cutroom's track stacking rules, which gain a rule with a new track, so they are not structure. */
+  trackStyle: z.string().nullable(),
   /** Cutroom's zoom stylesheet, which changes with a punch-in's timing, so it is not structure. */
   regionStyle: z.string().nullable(),
   /** The top-level composition's data-duration. */

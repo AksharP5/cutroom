@@ -1,10 +1,11 @@
 /**
  * The live document as the preview compares it between edits: `documentElement.outerHTML` of a
- * copy whose attributes are in name order, without Cutroom's own marks, and with saved values in
- * place of the runtime's seek writes and of grade drafts. It walks the page rather than copying
- * it, which took most of the comparison's time on a large timeline. Template contents are written
- * as they are, as the copy left them. Processing instructions and prefixed elements throw, so the
- * update reloads. Runs inside the preview too, so it uses nothing outside itself.
+ * copy whose attributes are in name order, without Cutroom's own marks or the runtime's grading
+ * canvases, and with saved values in place of the runtime's seek writes and of grade drafts. It
+ * walks the page rather than copying it, which took most of the comparison's time on a large
+ * timeline. Template contents are written as they are, as the copy left them. Processing
+ * instructions and prefixed elements throw, so the update reloads. Runs inside the preview too,
+ * so it uses nothing outside itself.
  */
 export function structureMarkup(
   root: Element,
@@ -90,7 +91,10 @@ export function structureMarkup(
       attributes.delete("data-cutroom-media-corrections");
     } else if (
       attributes.has("data-cutroom-video-hold") ||
-      attributes.has("data-cutroom-edit-frame")
+      attributes.has("data-cutroom-edit-frame") ||
+      // The runtime draws a graded video on its own canvas and moves it beside whichever
+      // element it draws above; a fresh document makes its own.
+      attributes.has("data-hf-color-grading-canvas")
     )
       return null;
     const name = element.namespaceURI === HTML ? element.localName : null;
