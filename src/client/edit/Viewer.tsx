@@ -1071,15 +1071,17 @@ export function Viewer({
         candidate &&
         handoff.confirmed &&
         handoff.confirmed.gen !== candidate.gen &&
+        otherFileChanged.current <= handoff.confirmed.revision &&
         latest.current === candidate.gen &&
         rampSwap.current?.gen !== candidate.gen &&
         !needsPage &&
         useTransport.getState().state.kind === "playing" &&
         previewQuery(candidate.gen) === previewQuery(handoff.confirmed.gen)
       ) {
-        // A replacement still downloading for an older save has nothing running yet. Dropping
-        // it lets this change be checked against the playing page, which an Undo back to the
-        // shown bytes can update in place instead of loading two more pages.
+        // A replacement that has not connected yet, for an older root save, gives way: this
+        // change is checked against the playing page, which an Undo back to the shown bytes can
+        // update in place instead of loading two more pages. A change to another file keeps
+        // its replacement, since the root's bytes cannot show it.
         latest.current = handoff.confirmed.gen;
         loadingRevision.current = null;
         transition({ type: "cancelled", gen: candidate.gen });
