@@ -12,7 +12,11 @@ import {
 import type { GainDrag } from "./mix";
 import { audioGainToText, gainTimesLane } from "@hyperframes/core/audio-gain";
 import { sampleAutomationLane } from "@hyperframes/core/audio-automation";
-import { clipFades, volumePoints } from "../../shared/timeline/mix";
+import {
+  clipFades,
+  volumePointGain,
+  volumePoints,
+} from "../../shared/timeline/mix";
 import { isAudioKind } from "../../shared/timeline/schema";
 import {
   speedAtFrame,
@@ -2450,12 +2454,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
     if (points.some((point) => Math.round(point.frame) === frame)) return;
     const lane = volumeLane(clip);
     const gain = lane
-      ? Math.round(
+      ? volumePointGain(
           sampleAutomationLane(
             lane,
             (frame * timeline.fps.den) / timeline.fps.num,
-          ) * 1e6,
-        ) / 1e6
+          ),
+        )
       : 1;
     onEdit("Add volume point", [
       {
