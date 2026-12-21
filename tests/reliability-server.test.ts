@@ -422,11 +422,30 @@ test("scanLoudness reuses an in-flight worker across concurrent calls and 202 re
     workers[0]!.emitKey();
 
     // Subsequent 202 retry poll must reuse the running scan without spawning another worker.
+    // The retry listens for aborts once it waits on a scan; report only after that, or the
+    // finished scan is gone before the retry looks for it.
+    const retrySignal = new AbortController().signal;
+    const listen = retrySignal.addEventListener.bind(retrySignal);
+    let retryWaiting = false;
+    retrySignal.addEventListener = (
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      options?: boolean | AddEventListenerOptions,
+    ) => {
+      listen(type, listener, options);
+      if (type === "abort") retryWaiting = true;
+    };
     const retry = scanLoudness(
-      { project, composition: "index.html", timeline, sources: {} },
+      {
+        project,
+        composition: "index.html",
+        timeline,
+        sources: {},
+        signal: retrySignal,
+      },
       { startWorker, answerWithinMs: 500 },
     );
-    await Bun.sleep(10);
+    await until(async () => retryWaiting, Boolean);
     expect(workers).toHaveLength(1);
 
     const expected = makeReport(-16.2);
