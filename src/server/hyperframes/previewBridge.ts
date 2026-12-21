@@ -2791,7 +2791,7 @@ function installPreviewBridge(
     },
     true,
   );
-  const visibleVideos = (includePending = false) => {
+  const visibleVideos = (includePending = false, graded = false) => {
     const hidden = new Set([
       ...holds.keys(),
       ...deferredSeeks.keys(),
@@ -2803,8 +2803,8 @@ function installPreviewBridge(
         (!pipelineActive || !drawnByPipeline(video)) &&
         !parked.has(video) &&
         !offline.has(video) &&
-        !video.hasAttribute("data-hf-color-grading-source-hidden") &&
-        !win.__hf?.colorGrading?.isGraded(video) &&
+        (video.hasAttribute("data-hf-color-grading-source-hidden") ||
+          !!win.__hf?.colorGrading?.isGraded(video)) === graded &&
         video.checkVisibility({
           checkOpacity: true,
           checkVisibilityCSS: true,
@@ -2936,7 +2936,17 @@ function installPreviewBridge(
             const videos = originals.length
               ? showing.filter((video) => !originals.includes(video))
               : showing;
-            const failed = videos.filter((video) => video.error);
+            // A graded video shows through the runtime's grading canvas, which keeps the last
+            // picture the video presented. A capture waits for it to rest on its own picture too.
+            const placed = capturePage
+              ? [
+                  ...videos,
+                  ...visibleVideos(false, true).filter(
+                    (video) => !captureFromSource(video),
+                  ),
+                ]
+              : videos;
+            const failed = placed.filter((video) => video.error);
             if (failed.length) {
               await setAsideOffline(
                 failed,
@@ -2944,7 +2954,7 @@ function installPreviewBridge(
               );
               continue;
             }
-            if (videos.some((video) => video.readyState < 2 || video.seeking)) {
+            if (placed.some((video) => video.readyState < 2 || video.seeking)) {
               findUnmade();
               await new Promise<void>((resolve) =>
                 requestAnimationFrame(() => resolve()),
@@ -2954,10 +2964,16 @@ function installPreviewBridge(
             // Pictures are selected by each source's index, which a new source reads first.
             // A long recording's first scan takes seconds: hold the runtime's picture meanwhile,
             // and the index's arrival moves it to export's.
-            await Promise.race([
-              Promise.all(videos.map(loadPictures)),
-              new Promise((resolve) => setTimeout(resolve, PICTURES_WAIT_MS)),
-            ]);
+            // A capture is written once, so it waits for the index instead.
+            const indexed = Promise.all(placed.map(loadPictures));
+            await (capturePage
+              ? indexed
+              : Promise.race([
+                  indexed,
+                  new Promise((resolve) =>
+                    setTimeout(resolve, PICTURES_WAIT_MS),
+                  ),
+                ]));
             if (!current()) return;
             // The footage pipeline can take a video while its index loads; it no longer shows
             // natively, so look again at which videos do before checking where they rest.
@@ -2969,7 +2985,7 @@ function installPreviewBridge(
             )
               continue;
             // An index that just came moved its videos; their frames are on the way.
-            if (videos.some((video) => video.seeking)) continue;
+            if (placed.some((video) => video.seeking)) continue;
             // A video the runtime has not moved to this time would be held at its old frame,
             // for instance one that came back into view while its seek stalled, or one a step
             // of a frame moved less than the runtime's 20 ms tolerance at 50 fps and above.
@@ -2977,7 +2993,7 @@ function installPreviewBridge(
             // once that seek has settled, the runtime's own placement stands.
             // A video with a placed piece rests on the picture export writes, whatever time the
             // runtime gave it; it keeps reporting the runtime's time.
-            const stale = videos.flatMap((video) => {
+            const stale = placed.flatMap((video) => {
               if (corrected.has(video)) return [];
               const native = nativeTime.get!.call(video);
               const rest = editingProxyPath(video)
@@ -3309,7 +3325,9 @@ function installPreviewBridge(
         .then((found) => {
           knownSources.set(path, found);
           // A paused video placed before the index came moves to export's picture, keeping
-          // the time the runtime asked for.
+          // the time the runtime asked for. A capture moves one still seeking once that seek
+          // lands: seeking again while Chromium reads a Matroska file's cues makes it scan the
+          // file from its start, which takes seconds deep into a long recording.
           let moved = false;
           if (found)
             for (const video of document.querySelectorAll("video")) {
@@ -3317,7 +3335,8 @@ function installPreviewBridge(
                 scrubPath(video) !== path ||
                 !video.paused ||
                 parked.has(video) ||
-                deferredSeeks.has(video)
+                deferredSeeks.has(video) ||
+                (capturePage && video.seeking)
               )
                 continue;
               const rest = restingPicture(video);
