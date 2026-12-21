@@ -51,7 +51,7 @@ async function applyPlan(
     }
     const applied = await editTimeline(
       projectId,
-      plan.label,
+      { name: plan.label },
       () => plan.commands,
     );
     dismiss();

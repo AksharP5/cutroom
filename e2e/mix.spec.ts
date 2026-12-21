@@ -14,7 +14,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { volumePoints } from "../src/shared/timeline/mix";
 import { z } from "zod";
 import { expect, test } from "./fixtures";
-import { historyStep, openMenuGroup } from "./menus";
+import { historyStep, openMenuGroup, readRow } from "./menus";
 import { shownFrames } from "./timeline-picks";
 
 const exec = promisify(execFile);
@@ -1892,6 +1892,86 @@ test("Space keeps the step it was set to through save, undo and reload, and rese
   await expect(output).toHaveText("50%");
   await rack.locator(".inspector-fx-profile label").dblclick();
   await expect.poll(async () => (await music()).fx[0]?.params.wet).toBe(0.3);
+});
+
+test("Even out levels is one named undo step that keeps each clip's gain in its details", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Even out levels", duration: 6 },
+      })
+    ).json(),
+  );
+  // Three lines of one recording, each at its own level.
+  await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc='(0.03*between(t,0,2)+0.4*between(t,2,4)+0.12*between(t,4,6))*sin(2*PI*180*t)':d=6:s=48000",
+    join(project.path, "Dialogue.wav"),
+  ]);
+  const lines = [0, 1, 2]
+    .map(
+      (i) =>
+        `<audio id="line${i}" src="Dialogue.wav" data-start="${2 * i}" data-duration="2" data-media-start="${2 * i}" data-track-index="1"></audio>`,
+    )
+    .join("");
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="6" data-fps="30">${lines}</main></body></html>`,
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  const gains = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${api}/timeline`)).json(),
+    ).timeline.clips.map((clip) => clip.volume);
+  await defaultAudioRows(request, api);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+
+  await page
+    .locator('[data-clip="line0"]')
+    .click({ position: { x: 20, y: 7 } });
+  for (const id of ["line1", "line2"])
+    await page
+      .locator(`[data-clip="${id}"]`)
+      .click({ position: { x: 20, y: 7 }, modifiers: ["Shift"] });
+  await page
+    .locator('[data-clip="line2"]')
+    .click({ button: "right", position: { x: 20, y: 7 } });
+  await openMenuGroup(page, "Audio");
+  await page.getByRole("menuitem", { name: "Even out levels" }).click();
+  await expect.poll(gains).not.toContain(null);
+  const evened = await gains();
+  expect(new Set(evened).size).toBe(3);
+
+  await expect
+    .poll(async () => (await readRow(page, "Project", /^Undo/)).label)
+    .toBe("Undo Even out levels");
+  const { entries } = z
+    .object({ entries: z.array(z.object({ label: z.string() })) })
+    .parse(await (await request.get(`${api}/history`)).json());
+  expect(entries.at(-1)?.label).toBe("Even out levels");
+  // The change list still says what each clip's gain became.
+  await expect(
+    page.locator(".inspector-history .inspector-change").first(),
+  ).toHaveAttribute(
+    "title",
+    /(Set gain to [+-]\d+\.\d dB for Dialogue\.wav\n){3}/,
+  );
+
+  await historyStep(page, "Undo");
+  await expect.poll(gains).toEqual([null, null, null]);
+  await expect
+    .poll(async () => (await readRow(page, "Project", /^Redo/)).label)
+    .toBe("Redo Even out levels");
+  await historyStep(page, "Redo");
+  await expect.poll(gains).toEqual(evened);
 });
 
 test("Duck under voice lowers a music bed only while the voice speaks, Normalize loudness sets clip gain, and an export at -16 LUFS delivers the mix there", async ({
