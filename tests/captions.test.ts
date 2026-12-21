@@ -100,6 +100,32 @@ test("captions placed after another clip use its exact end in the SRT", async ()
   }
 });
 
+test("adding captions is named for the step in Changes, not as a composition edit", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    });
+    const { rows } = z
+      .object({ rows: z.array(z.object({ label: z.string() })) })
+      .parse(
+        await json("/timeline/changes?composition=index.html", "POST", {
+          view: "inspector",
+        }),
+      );
+    expect(rows.map(({ label }) => label)).toEqual(["Add captions"]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("captions follow script cuts in the same undo step, and keep a corrected word", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
