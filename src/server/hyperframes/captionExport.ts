@@ -225,16 +225,18 @@ export function captionHolds(
 }
 
 /**
- * Why a scene can't draw on its own layer, by host id: its markup blends with or filters the
- * picture beneath it, or it plays media whose sound the export's own mix would not hear.
+ * What each scene's file says about drawing it on its own layer, by host id. `refusals` is why it
+ * can't: its markup blends with or filters the picture beneath it, or it plays media whose sound
+ * the export's own mix would not hear. `scripted` scenes run code, or may through a file they load.
  */
-export async function sceneRefusals(
+export async function sceneLayers(
   html: string,
   projectDir: string,
   sources: Record<string, string> | undefined,
 ) {
-  const found = new Map<string, string>();
-  if (!html.includes("data-composition-src")) return found;
+  const refusals = new Map<string, string>();
+  const scripted = new Set<string>();
+  if (!html.includes("data-composition-src")) return { refusals, scripted };
   const visit = async (node: DefaultTreeAdapterTypes.ParentNode) => {
     for (const element of elements(node)) {
       const id = attribute(element, "id");
@@ -244,17 +246,24 @@ export async function sceneRefusals(
           .then((path) => sources?.[path] ?? readFile(path, "utf8"))
           .catch(() => "");
         if (
+          !source ||
+          /<script\b|<iframe\b|\bdata-composition-src\b|[\s"'/]on[a-z]+\s*=/i.test(
+            source,
+          )
+        )
+          scripted.add(id);
+        if (
           /mix-blend-mode|backdrop-filter|mixBlendMode|backdropFilter/.test(
             source,
           )
         )
-          found.set(id, "it blends with the picture beneath it");
+          refusals.set(id, "it blends with the picture beneath it");
         else if (/<(audio|video)\b/i.test(source))
-          found.set(id, "it plays media of its own");
+          refusals.set(id, "it plays media of its own");
       }
       await visit(element);
     }
   };
   await visit(parse(html));
-  return found;
+  return { refusals, scripted };
 }

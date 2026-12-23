@@ -1224,6 +1224,73 @@ exec '${Bun.which("ffmpeg")}' "$@"
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a scene's GSAP animation plays over footage in an MP4 drawn from the source",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-scene-motion-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({ scratchDir });
+    const fps = { num: 30, den: 1 };
+    const filename = "export.mp4";
+    try {
+      await titledProject(root, fps);
+      await mkdir(join(root, "assets", "vendor"), { recursive: true });
+      await copyFile(
+        fileURLToPath(import.meta.resolve("gsap/dist/gsap.min.js")),
+        join(root, "assets", "vendor", "gsap.min.js"),
+      );
+      const html = (await readFile(join(root, "index.html"), "utf8"))
+        .replace(/<div id="t\d+"[^]*?<\/div>/g, "")
+        .replace(
+          "</head>",
+          '<script src="assets/vendor/gsap.min.js"></script></head>',
+        )
+        .replace(
+          "</main>",
+          `<div id="wipe" class="clip" data-composition-id="wipe" data-composition-src="wipe.html" data-start="${10 / 30}" data-duration="${20 / 30}" data-track-index="2" data-width="${WIDTH}" data-height="${HEIGHT}"></div></main>`,
+        );
+      await writeFile(join(root, "index.html"), html);
+      await writeFile(
+        join(root, "wipe.html"),
+        `<template><div data-composition-id="wipe" data-width="${WIDTH}" data-height="${HEIGHT}"><div id="cover" style="position:absolute;inset:0;background:#000"></div></div>
+<script>
+const wipe = gsap.timeline({ paused: true });
+wipe.fromTo("#cover", { opacity: 0 }, { opacity: 1, duration: ${10 / 30}, ease: "none" }, 0);
+window.__timelines ??= {};
+window.__timelines.wipe = wipe;
+</script></template>`,
+      );
+      const state = workers.start(
+        {
+          project: { id: "scene-motion", dir: root },
+          outputPath: join(root, filename),
+          format: "mp4",
+          fps,
+          quality: "high",
+          jobId: filename,
+        },
+        { filename, directory: root, range: null },
+      );
+      const deadline = Date.now() + 90_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(50);
+      expect(state.error).toBeUndefined();
+      expect(state.captureNotes ?? []).toEqual([]);
+      const decoded = await decode(state.outputPath);
+      const frameSize = WIDTH * HEIGHT * 3;
+      const shade = (frame: number) => decoded[frame * frameSize]!;
+      expect(shade(10)).toBeGreaterThan(245);
+      expect(Math.abs(shade(15) - 128)).toBeLessThan(12);
+      expect(shade(25)).toBeLessThan(10);
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a title that fails to capture beside the encode falls back to frame capture",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-title-failure-"));
