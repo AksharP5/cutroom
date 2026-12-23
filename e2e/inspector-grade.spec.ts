@@ -246,6 +246,24 @@ test("the timeline filmstrip holds a grade through edits, undo and redo", async 
     .toBeLessThanOrEqual(2);
 });
 
+test("opening Colour brings its controls into view under a head that stays", async ({
+  page,
+  request,
+}) => {
+  const { project } = await gradeProject(request);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const head = inspector.locator("summary", { hasText: /^Colour/ });
+  await head.click();
+  await expect(
+    inspector.getByRole("slider", { name: "Vibrance" }),
+  ).toBeInViewport({ ratio: 1 });
+  await inspector.getByText("Curves", { exact: true }).scrollIntoViewIfNeeded();
+  await expect(head).toBeInViewport({ ratio: 1 });
+});
+
 test("cancelling a HyperFrames grade restores the paused source colours", async ({
   page,
   request,

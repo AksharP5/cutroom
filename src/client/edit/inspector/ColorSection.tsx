@@ -165,6 +165,7 @@ export function GradeSlider({
   value,
   min,
   max,
+  neutral = min,
   step,
   disabled,
   onPreview,
@@ -176,6 +177,8 @@ export function GradeSlider({
   value: number;
   min: number;
   max: number;
+  /** Where the control changes nothing. The line is lit from here to the value. */
+  neutral?: number;
   step: number;
   disabled: boolean;
   onPreview(value: number): void;
@@ -237,15 +240,19 @@ export function GradeSlider({
     saved.current = next;
     onCommit(next);
   };
+  const shown = live ?? value;
+  const along = (position: number) => (position - min) / (max - min);
   return (
     <input
       type="range"
       className="inspector-slider"
+      style={{ "--from": along(neutral), "--at": along(shown) }}
+      data-default={shown === neutral || undefined}
       aria-label={label}
       min={min}
       max={max}
       step={step}
-      value={live ?? value}
+      value={shown}
       disabled={disabled}
       onPointerDown={() => {
         dragging.current = true;
@@ -752,6 +759,7 @@ export function ColorSection({
                 value={shown(stored)}
                 min={shown(-limit)}
                 max={shown(limit)}
+                neutral={shown(0)}
                 step={step}
                 disabled={locked}
                 onPreview={(value) => draft(change(value))}
@@ -829,7 +837,8 @@ export function ColorSection({
           onCancel={() => cancelGradePreview(clip.id)}
         />
       )}
-      <Row label="Curves">
+      <div className="inspector-wheel-header">
+        <span className="inspector-group-name">Curves</span>
         <button
           type="button"
           className="inspector-curve-reset"
@@ -842,7 +851,7 @@ export function ColorSection({
         >
           Reset
         </button>
-      </Row>
+      </div>
       {open && visible && (
         <>
           <CurveEditor

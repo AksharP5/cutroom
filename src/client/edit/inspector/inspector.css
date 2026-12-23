@@ -93,10 +93,19 @@
   opacity: 1;
   cursor: default;
 }
+/*
+ * Values, counts and resets end on one edge, as far from the panel's side as labels start from
+ * the other. The scrollbar has its own space inside that margin, so nothing moves when it shows.
+ */
 .inspector-content {
+  --inspector-end: calc(var(--space-3) - var(--scrollbar-size));
+  --inspector-line: linear-gradient(var(--line-subtle) 0 0) var(--space-3)
+    100% / calc(100% - var(--space-3) - var(--inspector-end)) var(--stroke-hair)
+    no-repeat;
   min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
+  scroll-padding-top: var(--size-inspector-section);
 }
 .inspector-subject {
   display: contents;
@@ -141,9 +150,9 @@
   display: grid;
   grid-template-columns: var(--space-3) minmax(0, 1fr);
   column-gap: var(--space-2);
-  row-gap: var(--space-1);
-  padding: var(--space-3);
-  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+  row-gap: 2px;
+  padding: var(--space-3) var(--inspector-end) var(--space-3) var(--space-3);
+  background: var(--inspector-line);
 }
 .inspector-clip::before {
   content: "";
@@ -151,7 +160,6 @@
   height: var(--space-2);
   border-radius: var(--radius-clip);
   background: var(--clip-comp);
-  grid-row: 1 / 3;
   align-self: center;
 }
 .inspector-clip[data-kind="video"]::before {
@@ -164,11 +172,13 @@
   background: var(--clip-image);
 }
 .inspector-clip strong {
+  font-size: var(--type-lg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .inspector-clip > span {
+  grid-column: 2;
   color: var(--text-tertiary);
   font-size: var(--type-xs);
 }
@@ -184,38 +194,51 @@
 .inspector-clip-action {
   grid-column: 2;
   justify-self: start;
-  margin-inline-start: calc(-1 * var(--space-2));
+  margin-inline-start: calc(-1 * var(--space-1));
 }
 .inspector-section {
   position: relative;
-  border-bottom: var(--stroke-hair) solid var(--line-subtle);
-  padding: 0 var(--space-3) var(--space-2);
+  padding: 0 var(--inspector-end) var(--space-3) var(--space-3);
+  background: var(--inspector-line);
 }
-/* A section's reset sits on its head left of the caret and shows on approach; one row resets from its label. */
+.inspector-section:last-child {
+  background: none;
+}
+/* A section's reset ends its head over the values, and is there only while it has something to put
+   back, so it also says which sections were changed. One row resets from its label. */
 .clip-inspector .inspector-section-reset {
-  position: absolute;
-  top: calc((32px - var(--size-field)) / 2);
-  right: calc(var(--space-3) + var(--icon-xs) + var(--space-1));
+  --inset: calc((var(--size-inspector-section) - var(--size-field)) / 2);
+  position: sticky;
+  z-index: 2;
+  top: var(--inset);
   display: grid;
   place-items: center;
-  width: var(--size-field);
-  min-height: var(--size-field);
+  width: calc(var(--icon-xs) + 2 * var(--inspector-end));
+  height: var(--size-field);
+  margin: calc(-1 * var(--size-field) - var(--inset))
+    calc(-1 * var(--inspector-end)) var(--inset) auto;
   padding: 0;
   color: var(--text-tertiary);
-  opacity: 0;
-  transition:
-    opacity var(--duration-hover) var(--ease-fade),
-    transform var(--duration-press) var(--ease-out);
 }
-.inspector-section:is(:hover, :focus-within)
-  > .inspector-section-reset:not(:disabled) {
-  opacity: 1;
+.clip-inspector .inspector-section-reset:hover {
+  color: var(--text-primary);
+}
+.clip-inspector .inspector-section-reset:disabled {
+  opacity: 0;
+  pointer-events: none;
+}
+/* A section's head stays in view while its rows scroll. */
+.inspector-section > summary {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--surface-panel);
 }
 .inspector-section summary {
-  min-height: 32px;
+  min-height: var(--size-inspector-section);
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   list-style: none;
   color: var(--text-primary);
   font-size: var(--type-sm);
@@ -223,11 +246,9 @@
   border-radius: var(--radius-control);
   cursor: pointer;
 }
+/* The heading's words and count sit in the head beside the caret, as every other section's do. */
 .inspector-history-heading {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  margin: 0;
+  display: contents;
   font: inherit;
 }
 .inspector-section summary::-webkit-details-marker {
@@ -235,7 +256,6 @@
 }
 .inspector-section > summary > svg {
   order: 1;
-  margin-left: auto;
   flex: none;
   color: var(--glyph);
   opacity: 0;
@@ -251,8 +271,16 @@
 .inspector-section[open] > summary > svg {
   transform: rotate(90deg);
 }
-.inspector-section:not([open]) {
-  padding-bottom: 0;
+/* The room kept for a head is not kept over the head itself, so focus reaching it scrolls nothing. */
+:is(
+  details.inspector-section,
+  .inspector-section > summary,
+  .inspector-section-reset
+) {
+  scroll-margin-top: calc(-1 * var(--size-inspector-section));
+}
+details.inspector-section:not([open]) {
+  padding-bottom: var(--stroke-hair);
 }
 .inspector-clear-automation {
   padding: var(--space-1) var(--space-2);
@@ -270,7 +298,7 @@
   color: var(--text-tertiary);
 }
 .inspector-section > h3 {
-  min-height: 32px;
+  min-height: var(--size-inspector-section);
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -282,7 +310,7 @@
 }
 /* A ledger: one row per change or marker, verb or name first, time on the right. */
 :is(.inspector-changes, .inspector-markers) {
-  margin: 0 calc(-1 * var(--space-3));
+  margin: 0 calc(-1 * var(--space-1)) 0 calc(-1 * var(--space-3));
   padding: 0;
   list-style: none;
 }
@@ -290,7 +318,6 @@
   display: flex;
   align-items: center;
   min-height: var(--size-ledger-row);
-  padding-right: var(--space-3);
 }
 /* Agent work waiting for review carries the agent's dashed rule until it is accepted. */
 .inspector-changes li[data-pending] {
@@ -484,6 +511,10 @@
 .inspector-value[data-paired] > button {
   justify-self: start;
 }
+.inspector-value[data-paired] > .select-trigger {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+}
 .inspector-value[data-paired] > .inspector-field-hint {
   grid-column: 1 / -1;
   padding-bottom: 0;
@@ -552,9 +583,12 @@
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong);
 }
 .inspector-net {
-  padding-right: var(--space-1);
+  padding-right: var(--space-2);
   background: transparent;
   cursor: default;
+}
+.inspector-timing .inspector-net {
+  padding-right: 3px;
 }
 .inspector-net span {
   color: var(--text-tertiary);
@@ -622,6 +656,7 @@
 }
 
 .inspector-count {
+  order: 2;
   margin-left: auto;
   color: var(--text-tertiary);
   font: var(--weight-medium) var(--type-xs) var(--font-num);
@@ -733,10 +768,11 @@
 
 /* With nothing selected: the timeline's name, format and markers. */
 .inspector-timeline {
-  padding: var(--space-3);
-  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+  padding: var(--space-3) var(--inspector-end) var(--space-3) var(--space-3);
+  background: var(--inspector-line);
 }
 .inspector-timeline strong {
+  font-size: var(--type-lg);
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -915,6 +951,8 @@
   gap: var(--space-1);
 }
 .inspector-fx-add button {
+  flex: 1;
+  height: var(--size-field);
   padding: var(--space-1) var(--space-2);
   background: var(--surface-raised);
   border: 0;
@@ -1009,6 +1047,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 76px;
 }
+.inspector-color .inspector-value > .select-trigger {
+  grid-column: 1 / -1;
+}
 .inspector-slider {
   width: 100%;
   height: var(--size-field);
@@ -1017,20 +1058,39 @@
   appearance: none;
   cursor: ew-resize;
 }
+/* The line is lit from where the control does nothing to where it is, so a changed one reads at a
+   glance. Both ends sit under the thumb's centre, which stops half its width from either side. */
 .inspector-slider::-webkit-slider-runnable-track {
-  height: var(--stroke-hair);
-  background: var(--line-strong);
+  --travel: 100% - var(--space-3);
+  --start: calc(
+    var(--space-3) / 2 + min(var(--from), var(--at)) * (var(--travel))
+  );
+  --end: calc(
+    var(--space-3) / 2 + max(var(--from), var(--at)) * (var(--travel))
+  );
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(
+    to right,
+    var(--line) var(--start),
+    var(--text-secondary) 0 var(--end),
+    var(--line) 0
+  );
 }
 .inspector-slider::-webkit-slider-thumb {
-  width: var(--space-2);
+  width: var(--space-3);
   height: var(--space-3);
-  margin-top: calc((var(--stroke-hair) - var(--space-3)) / 2);
-  border-radius: var(--radius-clip);
-  background: var(--text-secondary);
+  margin-top: calc((2px - var(--space-3)) / 2);
+  border: 0;
+  border-radius: 50%;
+  background: var(--text-primary);
   appearance: none;
 }
-.inspector-slider:is(:hover, :focus-visible)::-webkit-slider-thumb {
-  background: var(--text-primary);
+.inspector-slider[data-default]:not(
+    :hover,
+    :focus-visible
+  )::-webkit-slider-thumb {
+  background: var(--glyph);
 }
 .inspector-slider:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
@@ -1043,8 +1103,9 @@
   background: var(--glyph-faint);
 }
 .inspector-color-state {
+  order: 2;
   margin-left: auto;
-  margin-right: calc(var(--size-field) + var(--space-2));
+  margin-right: var(--size-field);
   color: var(--text-secondary);
   font-weight: var(--weight-regular);
   font-size: var(--type-xs);
@@ -1056,7 +1117,7 @@
 }
 .inspector-color-scope {
   position: sticky;
-  top: 0;
+  top: var(--size-inspector-section);
   z-index: 1;
   display: flex;
   align-items: center;
@@ -1074,18 +1135,19 @@
   scroll-margin-top: calc(var(--size-field) + var(--space-3));
 }
 .inspector-color-scope .inspector-segments {
+  flex: 1;
   min-width: 0;
 }
 .inspector-color-scope .inspector-segments button {
   display: block;
   flex: none;
   width: auto;
-  padding: 0 var(--space-1);
+  padding: 0 var(--space-2);
   font-size: var(--type-xs);
   white-space: nowrap;
 }
 .inspector-color-scope .inspector-segments button + button {
-  flex: 0 1 auto;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1157,9 +1219,6 @@
   color: var(--text-primary);
   font-size: var(--type-xs);
   font-weight: var(--weight-semibold);
-}
-.inspector-wheel-header .inspector-curve-reset {
-  margin-left: auto;
 }
 .inspector-wheel {
   display: grid;
@@ -1311,13 +1370,18 @@
   stroke: var(--focus-ring-color);
   stroke-width: var(--focus-ring-width);
 }
+.inspector-group-name {
+  font-size: var(--type-xs);
+  font-weight: var(--weight-semibold);
+}
 .clip-inspector .inspector-curve-reset {
-  margin-left: auto;
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
 
-.inspector-format-edit {
+/* Words end where the values under them do; the button's own padding hangs past. */
+.clip-inspector :is(.inspector-format-edit, .inspector-curve-reset) {
+  margin-right: calc(-1 * var(--space-1));
   margin-left: auto;
 }
 
@@ -1325,7 +1389,11 @@
 .matte-row .inspector-value {
   gap: var(--space-1);
 }
+.matte-row .inspector-segments {
+  flex: 1;
+}
 .matte-row .inspector-segments button {
+  flex: 1;
   width: auto;
   padding: 0 var(--space-2);
   font-size: var(--type-xs);
