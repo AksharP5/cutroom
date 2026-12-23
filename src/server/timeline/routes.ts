@@ -144,7 +144,11 @@ import {
 } from "../../shared/timeline/grade";
 import { matchGrade } from "../grade/match";
 import { addLut, bakeGrade, readCube } from "../grade/luts";
-import { followEdit, generatedCaptionIds } from "../captions/project";
+import {
+  followEdit,
+  generatedCaptionIds,
+  resizeHosts,
+} from "../captions/project";
 import { linkedBoxes } from "../hyperframes/linkedFootage";
 import {
   TimelineReplyFormatSchema,
@@ -769,17 +773,34 @@ export function createTimelineRoutes(
       throw new TimelineError("unsupported", [...notices].join(" "));
     // Captions follow where their words play now, in the same undo step. A Script edit names
     // the captions it may take whole, and they follow it whatever their track allows.
-    const { timeline, files: captionFiles } = await followEdit(
+    const frame = compositionSize(current.parsed.root);
+    const size =
+      format && (format.width !== frame.width || format.height !== frame.height)
+        ? { width: format.width, height: format.height }
+        : undefined;
+    const {
+      timeline,
+      files: captionFiles,
+      resized,
+      kept,
+    } = await followEdit(
       project,
       current.document.transcripts,
       composition,
       current.parsed,
       edited,
-      rippleTakes && {
-        before: new Set(current.parsed.timeline.clips.map((clip) => clip.id)),
-        captions: rippleTakes,
+      {
+        script: rippleTakes && {
+          before: new Set(current.parsed.timeline.clips.map((clip) => clip.id)),
+          captions: rippleTakes,
+        },
+        size,
       },
     );
+    if (kept.length)
+      notices.add(
+        `Captions edited by hand keep their old layout: ${kept.join(", ")}. To lay them out for the new format, choose Update captions in Script. This replaces those edits.`,
+      );
     const freezes = new Map(
       timeline.clips.flatMap(({ id }) => {
         const origin = origins.get(id);
@@ -834,15 +855,19 @@ export function createTimelineRoutes(
       silentMedia: silent,
       mediaFiles: files,
     };
-    const html = patchComposition(
-      current.parsed,
-      timeline,
-      origins,
-      snapshots,
-      hosted,
-      freezeExports,
-      format,
-      readBack,
+    const html = resizeHosts(
+      patchComposition(
+        current.parsed,
+        timeline,
+        origins,
+        snapshots,
+        hosted,
+        freezeExports,
+        format,
+        readBack,
+      ),
+      resized,
+      size ?? frame,
     );
     const settings = settingsOf(timeline);
     // Compare authored content; removing markup can change the remaining source restrictions.

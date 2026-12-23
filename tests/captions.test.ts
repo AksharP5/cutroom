@@ -1181,3 +1181,138 @@ test("captions take a declared font through Script cuts, ripples and regeneratin
     await fixture.close();
   }
 });
+
+test("a format change lays captions out for the new picture in the same undo step, keeping words, style and moves", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const long = Array.from({ length: 9 }, (_, index) => ({
+      id: `w${index + 1}`,
+      text: "caption",
+      start: 1 + index / 2,
+      end: 1.4 + index / 2,
+    }));
+    const { id: transcriptId } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words: long,
+      }),
+    );
+    const caption = (edit: object) =>
+      json("/captions", "POST", { ...edit, transcriptId });
+    const { clipId, file } = CaptionsViewSchema.parse(
+      await caption({ action: "generate" }),
+    );
+    await caption({ action: "style", style: "highlight" });
+    await caption({ action: "word", wordId: "w2", text: "corrected" });
+    await caption({
+      action: "transform",
+      wordIds: ["w1"],
+      transform: { y: -20, scale: 1.5 },
+    });
+    const path = join(project.path, "index.html");
+    const captionsPath = join(project.path, file);
+    const saved = () =>
+      Promise.all([readFile(path, "utf8"), readFile(captionsPath, "utf8")]);
+    const read = async () =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json("/captions")).captions[0]!;
+    const setFormat = async (width: number, height: number) => {
+      const { revision, timeline } = TimelineViewSchema.parse(
+        await json("/timeline"),
+      );
+      return TimelineViewSchema.parse(
+        await json("/commands", "POST", {
+          expectedRevision: revision,
+          commands: [{ type: "setFormat", width, height, fps: timeline.fps }],
+        }),
+      );
+    };
+    const undo = async () =>
+      expect(
+        (await fixture.request(`/projects/${project.id}/history/undo`, "POST"))
+          .status,
+      ).toBe(200);
+    const host = async () =>
+      new RegExp(`<div id="${clipId}"[^>]*>`).exec(
+        await readFile(path, "utf8"),
+      )![0];
+    const wide = await saved();
+
+    await setFormat(1080, 1920);
+    const [, vertical] = await saved();
+    expect(await host()).toContain('data-width="1080" data-height="1920"');
+    expect(vertical).toContain('data-width="1080" data-height="1920"');
+    // Lines of up to 42 characters break again at 24, and sit 28% up.
+    for (const { text } of lines(vertical))
+      expect(text!.length).toBeLessThanOrEqual(24);
+    expect(vertical).toContain("bottom:28%");
+    await expect(read()).resolves.toMatchObject({
+      stale: false,
+      style: "highlight",
+      edits: { w2: "corrected" },
+      wordTransforms: { w1: { y: -20, scale: 1.5 } },
+    });
+    await undo();
+    expect(await saved()).toEqual(wide);
+
+    // Text doubles with the picture, and a moved word moves with it.
+    await setFormat(3840, 2160);
+    expect((await read()).wordTransforms).toEqual({
+      w1: { y: -40, scale: 1.5 },
+    });
+    await undo();
+    expect(await saved()).toEqual(wide);
+
+    // Changes made to the file by hand stay until its owner asks for the new layout.
+    const edited = wide[1].replace("color:#fff", "color:#0ff");
+    expect(edited).not.toBe(wide[1]);
+    await writeFile(captionsPath, edited);
+    const { notices } = await setFormat(1080, 1920);
+    expect(notices?.join(" ")).toContain("Update captions");
+    expect(await readFile(captionsPath, "utf8")).toBe(edited);
+    expect((await read()).stale).toBe(true);
+    await caption({ action: "generate" });
+    expect((await saved())[1]).toBe(vertical);
+    expect(await host()).toContain('data-width="1080" data-height="1920"');
+    expect((await read()).stale).toBe(false);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("locked captions keep their lines but fit a new format", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const { id: transcriptId } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId, file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", { action: "generate", transcriptId }),
+    );
+    const edit = async (command: unknown) =>
+      json("/commands", "POST", {
+        expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+          .revision,
+        commands: [command],
+      });
+    const { timeline } = TimelineViewSchema.parse(await json("/timeline"));
+    const { track } = timeline.clips.find(({ id }) => id === clipId)!;
+    await edit({ type: "setTrack", index: track, locked: true });
+    const captions = () => readFile(join(project.path, file), "utf8");
+    const before = lines(await captions());
+    await edit({
+      type: "setFormat",
+      width: 1080,
+      height: 1080,
+      fps: timeline.fps,
+    });
+    expect(await captions()).toContain('data-width="1080" data-height="1080"');
+    expect(lines(await captions())).toEqual(before);
+  } finally {
+    await fixture.close();
+  }
+});

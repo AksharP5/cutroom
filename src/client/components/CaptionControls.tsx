@@ -138,7 +138,7 @@ export function CaptionControls({
       </MenuButton>
       {captions.stale && (
         <p className="script-captions-stale">
-          The footage changed since these captions were made.
+          The footage or format changed since these captions were made.
           <button
             className="text-button"
             disabled={busy}

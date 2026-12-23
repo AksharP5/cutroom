@@ -33,7 +33,7 @@ export function registerCaptionTools(
     "captions_list",
     {
       description:
-        "List each transcript's captions: the captions clip and file, style, font (null for the default), fonts (the families their timeline declares), lines in composition seconds, word text corrections, word transforms by transcript word ID, and stale, which is true when the transcript's clip changed since the captions were written.",
+        "List each transcript's captions: the captions clip and file, style, font (null for the default), fonts (the families their timeline declares), lines in composition seconds, word text corrections, word transforms by transcript word ID, and stale, which is true when the transcript's clip or the picture's size changed since the captions were written.",
       inputSchema: { projectId },
       annotations: readOnly,
     },

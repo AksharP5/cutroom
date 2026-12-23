@@ -35,6 +35,7 @@ import {
   compositionSize,
   compositionWindows,
   patchComposition,
+  setElementAttributes,
 } from "../timeline/composition";
 import type { ParsedComposition } from "../timeline/composition";
 import { transcriptView } from "../transcript/cuts";
@@ -308,6 +309,11 @@ export function layoutCaptions(
   };
 }
 
+type Size = Pick<CaptionsFrame, "width" | "height">;
+
+const sameSize = (a: Size, b: Size) =>
+  a.width === b.width && a.height === b.height;
+
 /** Whether two layouts show the same words over the same frames. */
 const sameCaptions = (a: Captions, b: Captions) =>
   a.style === b.style &&
@@ -419,7 +425,9 @@ export function captionsView(
       placed.captions.wordTransforms,
     );
     const placement = layout.placement;
-    stale = !sameCaptions(layout.captions, placed.captions);
+    stale =
+      !sameCaptions(layout.captions, placed.captions) ||
+      !sameSize(placed.frame, composition);
     if (placement)
       stale ||=
         Math.abs(
@@ -450,7 +458,29 @@ export function captionsView(
 }
 
 /**
- * The file write that replaces placed captions with `captions`, keeping their frame. `page` is the
+ * Words' moves at another picture size. Captions are as large as the picture's shorter side makes
+ * them, so a moved word keeps its place in the line.
+ */
+function transformsAt(captions: Captions, from: Size, to: Size) {
+  const ratio =
+    Math.min(to.width, to.height) / Math.min(from.width, from.height);
+  if (ratio === 1) return captions.wordTransforms;
+  const scaled = (offset: number | undefined) =>
+    offset === undefined ? undefined : Number((offset * ratio).toFixed(3));
+  return Object.fromEntries(
+    Object.entries(captions.wordTransforms).map(([id, { x, y, ...rest }]) => [
+      id,
+      {
+        ...rest,
+        ...(x !== undefined && { x: scaled(x) }),
+        ...(y !== undefined && { y: scaled(y) }),
+      },
+    ]),
+  );
+}
+
+/**
+ * The file write that replaces placed captions with `captions`, laid out for `size`. `page` is the
  * timeline they play in.
  */
 export async function captionsWrite(
@@ -459,11 +489,17 @@ export async function captionsWrite(
   captions: Captions,
   page: string,
   duration = placed.duration,
+  size: Size = placed.frame,
 ): Promise<FileMutationInput> {
-  const after = renderCaptions(captions, placed.frame, duration, page);
+  const frame = { id: placed.frame.id, width: size.width, height: size.height };
+  const written = {
+    ...captions,
+    wordTransforms: transformsAt(captions, placed.frame, frame),
+  };
+  const after = renderCaptions(written, frame, duration, page);
   remember(fileContentVersion(after), {
-    captions,
-    frame: placed.frame,
+    captions: written,
+    frame,
     fileDuration: duration,
   });
   return {
@@ -473,6 +509,21 @@ export async function captionsWrite(
     after,
     expectedVersion: placed.version,
   };
+}
+
+/** The page with these captions clips' hosts as large as their files now draw. */
+export function resizeHosts(
+  html: string,
+  clipIds: Iterable<string>,
+  size: Size,
+) {
+  for (const id of clipIds)
+    html =
+      setElementAttributes(html, id, [
+        ["data-width", String(size.width)],
+        ["data-height", String(size.height)],
+      ]) ?? html;
+  return html;
 }
 
 /**
@@ -506,6 +557,8 @@ export async function followCaptions(
 ): Promise<{
   timeline: Timeline;
   files: FileMutationInput[];
+  /** Captions clips whose hosts must take the frame's size, as their files now have it. */
+  resized: string[];
   cleared: number;
 } | null> {
   const [placed, ...pieces] = placedAll
@@ -587,8 +640,10 @@ export async function followCaptions(
   const unchanged =
     !split.size &&
     !replaced &&
-    [placed, ...others].every((file) =>
-      sameCaptions(layout.captions, file.captions),
+    [placed, ...others].every(
+      (file) =>
+        sameCaptions(layout.captions, file.captions) &&
+        sameSize(file.frame, frame),
     ) &&
     kept.every(({ clipId, start, duration, offset }, at) => {
       const span = spans.get(clipId);
@@ -602,7 +657,7 @@ export async function followCaptions(
         ) < 0.0005
       );
     });
-  if (unchanged) return { timeline, files: [], cleared };
+  if (unchanged) return { timeline, files: [], resized: [], cleared };
   const clips = timeline.clips.flatMap((clip) => {
     if (split.has(clip.id)) return [];
     const span = spans.get(clip.id);
@@ -632,8 +687,12 @@ export async function followCaptions(
           { ...layout.captions, font: file.captions.font },
           page,
           duration,
+          frame,
         ),
       ),
+    ),
+    resized: kept.flatMap((piece) =>
+      sameSize(piece.frame, frame) ? [] : [piece.clipId],
     ),
     cleared,
   };
@@ -669,10 +728,13 @@ export async function followTranscript(
   );
   if (!followed) return null;
   return {
-    html:
+    html: resizeHosts(
       followed.timeline === parsed.timeline
         ? html
         : patchComposition(parsed, followed.timeline, new Map()),
+      followed.resized,
+      compositionSize(parsed.root),
+    ),
     files: followed.files,
     cleared: followed.cleared,
   };
@@ -684,6 +746,10 @@ export async function followTranscript(
  * on, and every track holding them is unlocked with sync lock on, as a ripple would move them.
  * A Script edit's own captions, named in `script.captions`, follow regardless, merging pieces the
  * edit split from the clips `script.before` held.
+ *
+ * An edit that gives the picture a new `size` lays every captions file out for it. Captions that
+ * can't follow their words keep their lines, and `kept` names the files changed by hand, which
+ * stay as they are.
  */
 export async function followEdit(
   project: Project,
@@ -691,13 +757,22 @@ export async function followEdit(
   sourceFile: string,
   parsed: ParsedComposition,
   timeline: Timeline,
-  script?: { before: ReadonlySet<string>; captions: ReadonlySet<string> },
+  {
+    script,
+    size,
+  }: {
+    script?: { before: ReadonlySet<string>; captions: ReadonlySet<string> };
+    size?: Size;
+  } = {},
 ) {
   const files: FileMutationInput[] = [];
+  const resized: string[] = [];
+  const kept: string[] = [];
+  const result = { timeline, files, resized, kept };
   const own = transcripts.filter(
     (transcript) => transcript.sourceFile === sourceFile,
   );
-  if (!own.length) return { timeline, files };
+  if (!own.length && !size) return result;
   // Placed as the edit left them: a ripple shortens or moves the captions clips, and an edit
   // that opens time inside one splits it into pieces that play the same file.
   const byFile = new Map(
@@ -723,19 +798,50 @@ export async function followEdit(
         ]
       : [];
   });
-  if (!placed.length) return { timeline, files };
+  if (!placed.length) return result;
+  // The versions a captions clip isn't showing need the new size too, before it shows them.
+  if (size)
+    for (const item of placed)
+      for (const { src } of timeline.clips.find(({ id }) => id === item.clipId)!
+        .versions ?? []) {
+        const file = localMediaPath(sourceFile, src);
+        if (!file || byFile.has(file)) continue;
+        // A version that is not captions, or can't be read back, has no lines to lay out.
+        const version = await readSource(project, file)
+          .then(({ version, content }) => {
+            const read = readCaptionsAt(version, content);
+            return read && { ...item, file, version, content, ...read };
+          })
+          .catch(() => null);
+        if (version) byFile.set(file, version);
+      }
+  const authored = size
+    ? new Set(
+        [...byFile.values()].flatMap((item) =>
+          item.content ===
+          renderCaptions(
+            item.captions,
+            item.frame,
+            item.fileDuration,
+            parsed.html,
+          )
+            ? []
+            : [item.file],
+        ),
+      )
+    : undefined;
   const mixChanged =
     !Bun.deepEquals(parsed.timeline.tracks, timeline.tracks) ||
     !Bun.deepEquals(
       parsed.timeline.authoredAudioGroups,
       timeline.authoredAudioGroups,
     );
-  let followed = timeline;
   for (const transcript of own) {
     const captions = placed.filter(
       (item) => item.captions.transcriptId === transcript.id,
     );
-    if (!captions.length) continue;
+    if (!captions.length || captions.some(({ file }) => authored?.has(file)))
+      continue;
     const scripted = captions.some(({ clipId }) =>
       script?.captions.has(clipId),
     );
@@ -754,29 +860,57 @@ export async function followEdit(
           ({ clipId }) => timeline.clips.find(({ id }) => id === clipId)!.track,
         ),
       );
+      const playing = plays(timeline.clips);
       if (
         timeline.tracks.some(
           (track) => held.has(track.index) && (track.locked || !track.syncLock),
         ) ||
-        (!mixChanged &&
-          Bun.deepEquals(plays(parsed.timeline.clips), plays(timeline.clips)))
+        (size
+          ? !playing.length
+          : !mixChanged &&
+            Bun.deepEquals(plays(parsed.timeline.clips), playing))
       )
         continue;
     }
-    const result = await followCaptions(
+    const followed = await followCaptions(
       project,
       transcript,
-      followed,
-      captionsFrame(parsed, followed),
+      result.timeline,
+      { ...captionsFrame(parsed, result.timeline), ...size },
       captions,
       parsed.html,
       { before: scripted ? script?.before : undefined },
     );
-    if (!result) continue;
-    followed = result.timeline;
-    files.push(...result.files);
+    if (!followed) continue;
+    result.timeline = followed.timeline;
+    files.push(...followed.files);
+    resized.push(...followed.resized);
   }
-  return { timeline: followed, files };
+  if (!size) return result;
+  const written = new Set(files.map(({ sourceFile }) => sourceFile));
+  for (const item of byFile.values()) {
+    if (written.has(item.file) || sameSize(item.frame, size)) continue;
+    if (authored?.has(item.file)) {
+      kept.push(item.file);
+      continue;
+    }
+    files.push(
+      await captionsWrite(
+        project,
+        item,
+        item.captions,
+        parsed.html,
+        item.fileDuration,
+        size,
+      ),
+    );
+    resized.push(
+      ...placed.flatMap(({ file, clipId }) =>
+        file === item.file ? [clipId] : [],
+      ),
+    );
+  }
+  return result;
 }
 
 /** A new captions file beside `sourceFile`, `compositions/captions.html` unless that is taken. */
