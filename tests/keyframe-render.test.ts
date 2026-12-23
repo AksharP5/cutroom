@@ -89,7 +89,7 @@ const read = (row: number[][]) => ({
 });
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "keyframes set over MCP draw the same frames in a fresh preview and in an export, under a dissolve too",
+  "keyframes set over MCP draw the same frames in a fresh preview and in an export, on a scene and under a dissolve too",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-keyframes-"));
     const store = await createProjectStore({ dataDir: root });
@@ -112,17 +112,22 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         name: "Keyframes",
         width: WIDTH,
         height: HEIGHT,
-        duration: 4,
+        duration: 6,
       });
       await media(join(project.path, "red.mp4"), "red");
       await media(join(project.path, "blue.mp4"), "blue");
       const box = `style="position:absolute;inset:0;width:100%;height:100%"`;
       await writeFile(
         join(project.path, "index.html"),
-        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}</style></head><body><main data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-fps="30" data-duration="4" style="position:relative;width:${WIDTH}px;height:${HEIGHT}px;background:#000;overflow:hidden">
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}</style></head><body><main data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-fps="30" data-duration="6" style="position:relative;width:${WIDTH}px;height:${HEIGHT}px;background:#000;overflow:hidden">
 <video id="a" muted src="red.mp4" ${box} data-start="0" data-duration="2" data-media-start="1" data-track-index="0"></video>
 <video id="b" muted src="blue.mp4" ${box} data-start="2" data-duration="2" data-media-start="1" data-track-index="0"></video>
+<div id="c" data-composition-id="card" data-composition-src="card.html" data-width="${WIDTH}" data-height="${HEIGHT}" data-start="4" data-duration="2" data-track-index="0"></div>
 </main></body></html>`,
+      );
+      await writeFile(
+        join(project.path, "card.html"),
+        `<template><div data-composition-id="card" data-width="${WIDTH}" data-height="${HEIGHT}"><div ${box.replace("inset:0", "inset:0;background:#00f")}></div></div></template>`,
       );
       await client.connect(
         new StreamableHTTPClientTransport(new URL(`${server.url.origin}/mcp`)),
@@ -174,6 +179,21 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             frame: 30,
             value: { x: 80 },
           },
+          // The scene slides the same way at a steady pace.
+          {
+            type: "setKeyframe",
+            clipId: "c",
+            property: "position",
+            frame: 0,
+            value: { x: 0, y: 0 },
+          },
+          {
+            type: "setKeyframe",
+            clipId: "c",
+            property: "position",
+            frame: 30,
+            value: { x: 80 },
+          },
           // A dissolve from frame 45 to 75 brings the blue shot in from half a second before its start.
           {
             type: "setTransition",
@@ -185,7 +205,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       });
 
       // Frame 40 shows only the red shot and frame 100 only the blue one, as the files decode.
-      const frames = [15, 40, 52, 60, 75, 90, 100];
+      const frames = [15, 40, 52, 60, 75, 90, 100, 135];
       const viewed = await call("timeline_view", { frames });
       const preview = await Promise.all(
         viewed.content
@@ -212,6 +232,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       // Half way through the ease-in-out the shot is half way across; at its last keyframe it holds.
       expect(Math.abs(at(75).blueFrom - 40)).toBeLessThanOrEqual(1);
       expect(Math.abs(at(90).blueFrom - 80)).toBeLessThanOrEqual(1);
+      expect(Math.abs(at(135).blueFrom - 40)).toBeLessThanOrEqual(1);
 
       const exported = z.object({ jobId: z.string() }).parse(
         await (
@@ -221,7 +242,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
               method: "POST",
               headers: { "content-type": "application/json" },
               body: JSON.stringify({
-                range: { start: 0, end: 120 },
+                range: { start: 0, end: 180 },
                 quality: "high",
                 directory: project.path,
                 filename: "keyframes.mp4",
