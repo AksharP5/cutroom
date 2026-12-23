@@ -1224,6 +1224,72 @@ exec '${Bun.which("ffmpeg")}' "$@"
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a nested timeline's sound is in an MP4 with footage under it, however it is named or nested",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-nested-sound-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({ scratchDir });
+    const fps = { num: 30, den: 1 };
+    const filename = "export.mp4";
+    const timeline = (id: string, body: string) =>
+      `<!doctype html><html><head></head><body><main data-composition-id="${id}" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="${40 / 30}">${body}</main></body></html>`;
+    const nested = (id: string, src: string, start: number) =>
+      `<div id="${id}" class="clip" data-composition-id="${id}" data-composition-src="${src}" data-start="${start}" data-duration="${20 / 30}" data-track-index="2" data-width="${WIDTH}" data-height="${HEIGHT}"></div>`;
+    try {
+      await titledProject(root, fps);
+      await command([
+        "ffmpeg",
+        ...["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440"],
+        ...["-t", "2", join(root, "tone.wav")],
+      ]);
+      const tone = `<audio id="tone" src="tone.wav" data-start="0" data-duration="${20 / 30}" data-track-index="0"></audio>`;
+      await writeFile(
+        join(root, "index.html"),
+        (await readFile(join(root, "index.html"), "utf8"))
+          .replace(/<div id="t\d+"[^]*?<\/div>/g, "")
+          .replace(
+            "</main>",
+            `${nested("spaced", "Cold%20open.html", 0)}${nested("outer", "Outer.html", 20 / 30)}</main>`,
+          ),
+      );
+      await writeFile(
+        join(root, "Cold open.html"),
+        timeline("cold-open", tone),
+      );
+      await writeFile(
+        join(root, "Outer.html"),
+        timeline("outer-timeline", nested("inner", "Cold%20open.html", 0)),
+      );
+      const state = workers.start(
+        {
+          project: { id: "nested-sound", dir: root },
+          outputPath: join(root, filename),
+          format: "mp4",
+          fps,
+          quality: "high",
+          jobId: filename,
+        },
+        { filename, directory: root, range: null },
+      );
+      const deadline = Date.now() + 90_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(50);
+      expect(state.error).toBeUndefined();
+      const samples = await sound(state.outputPath);
+      const peak = (frame: number) =>
+        Math.max(...samples.slice(frame * 1600, (frame + 5) * 1600));
+      expect(peak(5)).toBeGreaterThan(0.05);
+      expect(peak(27)).toBeGreaterThan(0.05);
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a scene's GSAP animation plays over footage in an MP4 drawn from the source",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-scene-motion-"));

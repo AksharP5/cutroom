@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
+import { resolvePreviewCompositionSrc } from "@hyperframes/core/compiler";
 import { defaultTreeAdapter, parse, serializeOuter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { generatedCaptionChanges } from "../captions/captions";
 import { projectPath } from "../projects/path";
+import { playedCompositions } from "../projects/sceneSources";
 import { transparentLayerStyle } from "../resolve/layers";
 import { trackStackingStyle } from "../timeline/composition";
 import { declaredFonts, titleStyle } from "../timeline/titles";
@@ -225,9 +227,10 @@ export function captionHolds(
 }
 
 /**
- * What each scene's file says about drawing it on its own layer, by host id. `refusals` is why it
- * can't: its markup blends with or filters the picture beneath it, or it plays media whose sound
- * the export's own mix would not hear. `scripted` scenes run code, or may through a file they load.
+ * What each scene says about drawing it on its own layer, by host id, from its file and the scenes
+ * it plays. `refusals` is why it can't: its markup blends with or filters the picture beneath it,
+ * or it plays media whose sound the export's own mix would not hear. `scripted` scenes run code, or
+ * may through a file they load.
  */
 export async function sceneLayers(
   html: string,
@@ -242,9 +245,26 @@ export async function sceneLayers(
       const id = attribute(element, "id");
       const src = attribute(element, "data-composition-src");
       if (id && src) {
-        const source = await projectPath({ path: projectDir }, src)
-          .then((path) => sources?.[path] ?? readFile(path, "utf8"))
-          .catch(() => "");
+        // Its own scenes draw on the same layer, and their sound is missing from the mix too.
+        const selected = resolvePreviewCompositionSrc(
+          projectDir,
+          "index.html",
+          src,
+        );
+        const files = selected
+          ? await playedCompositions(
+              projectDir,
+              relative(projectDir, selected.file).split(sep).join("/"),
+            )
+          : [];
+        const read = await Promise.all(
+          [...files].map((file) =>
+            projectPath({ path: projectDir }, file)
+              .then((path) => sources?.[path] ?? readFile(path, "utf8"))
+              .catch(() => ""),
+          ),
+        );
+        const source = read.join("\n");
         if (
           !source ||
           /<script\b|<iframe\b|\bdata-composition-src\b|[\s"'/]on[a-z]+\s*=/i.test(
