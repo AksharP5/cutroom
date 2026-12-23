@@ -242,7 +242,12 @@ test("Settings copies both named folder paths and keeps the external agent comma
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     status.dataDir,
   );
-  await dialog.getByRole("button", { name: "Copy command" }).click();
+  const command = dialog.getByRole("button", { name: "Copy command" });
+  const width = (await command.boundingBox())?.width;
+  await command.click();
+  const copied = dialog.getByRole("button", { name: "Copied", exact: true });
+  await expect(copied).toBeVisible();
+  expect((await copied.boundingBox())?.width).toBe(width);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     status.mcpCommand,
   );

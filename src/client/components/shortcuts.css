@@ -14,7 +14,7 @@
 }
 .shortcuts > input {
   flex: none;
-  margin: var(--space-3) var(--space-4);
+  margin: var(--space-4) var(--modal-inset) var(--space-3);
   height: var(--size-row);
 }
 /* While more rows sit below, the list fades out at the bottom instead of cutting a row. */
@@ -26,7 +26,7 @@
 .shortcut-scroll {
   min-height: 0;
   overflow-y: auto;
-  padding: 0 var(--space-4) var(--space-4);
+  padding: 0 var(--modal-inset) var(--space-4);
   mask-image: linear-gradient(
     to bottom,
     #000 calc(100% - var(--shortcut-fade)),

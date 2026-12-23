@@ -101,7 +101,7 @@
 }
 .vo-discard-message {
   margin: 0;
-  padding: var(--space-4);
+  padding: var(--space-3) var(--modal-inset) 0;
   color: var(--text-secondary);
 }
 .tl-head.audio:not([data-compact]) .tl-head-buttons {
