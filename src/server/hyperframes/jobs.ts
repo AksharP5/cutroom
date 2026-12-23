@@ -30,7 +30,7 @@ import { LIBRARY_SCRIPTS, planDirectExport } from "./directPlan";
 import { foregroundSpans } from "./directSchema";
 import type { DirectPlan, DirectPlanRefusal } from "./directSchema";
 import { foregroundDocument, titleMotion } from "./foregroundTitle";
-import { captionExport, captionHolds, sceneRefusals } from "./captionExport";
+import { captionExport, captionHolds, sceneLayers } from "./captionExport";
 import { isPinnedGsap } from "./previewTimingPolicy";
 import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
@@ -296,6 +296,7 @@ async function directPlan(
       plan: DirectPlan;
       html: string;
       captions: Awaited<ReturnType<typeof captionExport>>;
+      scripted: ReadonlySet<string>;
     }
   | DirectPlanRefusal
   | undefined
@@ -343,12 +344,13 @@ async function directPlan(
     libraries,
     options.fps,
   );
+  const scenes = await sceneLayers(html, options.project.dir, sources);
   const planned = planDirectExport(
     html,
     options.fps,
     output?.range ?? null,
     libraries,
-    await sceneRefusals(html, options.project.dir, sources),
+    scenes.refusals,
     output?.heldLayouts,
   );
   const plan =
@@ -359,7 +361,7 @@ async function directPlan(
     console.info(`Exporting with frame capture: ${plan.reason}.`);
     return plan;
   }
-  return { plan, html, captions };
+  return { plan, html, captions, scripted: scenes.scripted };
 }
 
 /** Producer runs in Node because its HTTP adapter changes globals that Bun's API server owns. */
@@ -913,6 +915,7 @@ export function createRenderWorkers(configuration: {
                 overlay,
                 direct.plan.durationFrames,
                 options.fps,
+                direct.scripted.has(overlay),
               ),
             ]),
           );

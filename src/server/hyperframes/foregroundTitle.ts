@@ -93,11 +93,17 @@ export function staticPageStyle(css: string, allowDynamicStyles = true) {
   return safe;
 }
 
+/**
+ * The timeline with only one clip on it, for capture over transparency. A `scripted` scene keeps
+ * the library the timeline loads, which its scripts may use. Anything else captures faster
+ * without it.
+ */
 export function foregroundDocument(
   html: string,
   id: string,
   duration: number,
   fps: Fps,
+  scripted = false,
 ) {
   const document = parse(html);
   const children = (node: DefaultTreeAdapterTypes.ParentNode) =>
@@ -111,8 +117,9 @@ export function foregroundDocument(
   for (const element of children(root))
     if (!element.attrs.some(({ name, value }) => name === "id" && value === id))
       defaultTreeAdapter.detachNode(element);
-  for (const element of children(head))
-    if (element.tagName === "script") defaultTreeAdapter.detachNode(element);
+  if (!scripted)
+    for (const element of children(head))
+      if (element.tagName === "script") defaultTreeAdapter.detachNode(element);
   root.attrs.find(({ name }) => name === "data-duration")!.value = String(
     frameTime(duration, fps),
   );
