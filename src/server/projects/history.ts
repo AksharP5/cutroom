@@ -61,16 +61,19 @@ function belongsTo(entry: Entry, who: HistoryWho) {
   return entry.who.key === who.key;
 }
 
+/** History stores the owner as "You", which is only true when the owner is asking. */
+const authorName = (author: HistoryWho, caller: HistoryWho) =>
+  author.kind === "person" && !isOwner(caller) ? "The owner" : author.name;
+
 function actorName(author: HistoryWho, caller: HistoryWho) {
   if (author.key && author.kind === caller.kind && author.key === caller.key)
     return "You";
-  if (isOwner(author)) return "The owner";
   return author.kind === "agent" &&
     caller.kind === "agent" &&
     author.name === caller.name &&
     author.key !== caller.key
     ? `Another ${author.name} session`
-    : author.name;
+    : authorName(author, caller);
 }
 
 function isMediaOperation(entry: Entry) {
@@ -213,7 +216,7 @@ export async function historySummary(
   return {
     entries: entries.slice(start, end).map((entry) => {
       const { who: author, requestId: _requestId, ...details } = entry;
-      const display = { kind: author.kind, name: author.name };
+      const display = { kind: author.kind, name: authorName(author, who) };
       const label = isImport(entry)
         ? `${author.kind === "outside" ? "Added" : "Imported"} ${entry.files.length} ${entry.files.length === 1 ? "file" : "files"}`
         : entry.label;
@@ -912,10 +915,10 @@ export async function replayHistory(
                 row.files.some(({ path }) => files.includes(path)),
               );
             const blocking = related(later, conflicts);
-            const describe = ({ id, label, who }: Entry) => ({
+            const describe = ({ id, label, who: author }: Entry) => ({
               id,
               label,
-              author: { kind: who.kind, name: who.name },
+              author: { kind: author.kind, name: authorName(author, who) },
             });
             const canGroup = (entry: Entry) =>
               editable(entry) &&
@@ -1117,7 +1120,9 @@ export async function replayHistory(
         entry && {
           kept: {
             count: kept.length,
-            authors: [...new Set(kept.map(({ who }) => who.name))],
+            authors: [
+              ...new Set(kept.map((entry) => authorName(entry.who, who))),
+            ],
           },
         }),
       originalId:
