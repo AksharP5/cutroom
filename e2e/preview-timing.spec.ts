@@ -883,6 +883,42 @@ test("Space pressed just after a razor or a ripple delete plays the edited cut i
     }
 });
 
+test("an edit whose picture is still loading when Play stops waiting keeps the page, and so does its Undo", async ({
+  page,
+  request,
+}) => {
+  await fixture(request, page);
+  const original = await live(page);
+  let loads = 0;
+  page.on("framenavigated", (frame) => {
+    if (frame !== page.mainFrame()) loads++;
+  });
+  await seek(page, 150);
+  await waitForPreview(page);
+  let slow = true;
+  await page.route("**/preview/talk.mp4*", async (route) => {
+    if (slow) await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  const at = await clock.textContent();
+  await page.keyboard.press("e");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(clock).not.toHaveText(at!);
+  await waitForPreview(page);
+  slow = false;
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await waitForPreview(page);
+  const previous = await token(page);
+  await page.keyboard.press("Control+z");
+  await waitForPreview(page, { after: previous });
+  expect(await live(page)).toBe(original);
+  expect(loads).toBe(0);
+});
+
 test("the preview's structure check reads the live page exactly as a sorted copy's markup", async ({
   page,
   request,
