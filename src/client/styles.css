@@ -458,10 +458,9 @@ option {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  height: calc(40px + var(--stroke-hair));
-  padding: 0 8px 0 10px;
-  border-bottom: var(--stroke-hair) solid var(--line-subtle);
-  background: var(--surface-panel);
+  height: var(--size-bar);
+  /* The logo sits where the editor's does, so opening a project never moves it. */
+  padding: 0 14px;
 }
 .header-start,
 .header-end {

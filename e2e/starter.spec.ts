@@ -14,8 +14,9 @@ test("a new project opens on an empty V1 and A1, and its first clip sets the len
   const timeline = page.getByRole("region", { name: "Timeline" });
   await expect(timeline.locator(".tl-head")).toHaveText([/V1/, /A1/]);
   await expect(timeline.locator("[data-clip]")).toHaveCount(0);
-  // The stage stays quiet: Media holds the one invitation in an empty project.
   await expect(page.locator(".edit-empty")).toHaveCount(0);
+  const start = page.getByRole("region", { name: "Start", exact: true });
+  await expect(start.getByRole("heading")).toHaveText("Add your footage");
 
   const route = `/api/cutroom/projects/${id}`;
   const view = TimelineViewSchema.parse(
@@ -36,9 +37,72 @@ test("a new project opens on an empty V1 and A1, and its first clip sets the len
   });
   expect(added.ok()).toBe(true);
   await expect(timeline.locator("[data-clip]")).toHaveCount(1);
+  await expect(start).toHaveCount(0);
   expect(
     TimelineViewSchema.parse(
       await (await request.get(`${route}/timeline`)).json(),
     ).timeline.duration,
   ).toBe(60);
+});
+
+test("an empty project imports footage from its picture, or opens the agent", async ({
+  page,
+}) => {
+  let available = false;
+  await page.route("**/api/cutroom/agents/capabilities?**", (route) =>
+    route.fulfill({
+      json: {
+        provider: "codex",
+        available,
+        ...(!available && { error: "Codex is not installed." }),
+        skills: [],
+        models: [],
+        mcpServers: [],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "New project", exact: true }).click();
+  await page.keyboard.type("First import");
+  await page.keyboard.press("Enter");
+  const start = page.getByRole("region", { name: "Start", exact: true });
+  const media = page.getByRole("region", { name: "Media", exact: true });
+
+  // One column: Media is a tab, so an import has to bring it forward.
+  const above = page.getByRole("button", { name: "Media above", exact: true });
+  if ((await above.getAttribute("aria-pressed")) === "true")
+    await above.click();
+  await expect(media).toBeHidden();
+  // With no agent installed, it leads to the way to set one up.
+  await start.getByRole("button", { name: "Set up an agent" }).click();
+  const refresh = page.getByRole("button", { name: "Refresh agents" }).first();
+  await expect(refresh).toBeFocused();
+  available = true;
+  await refresh.click();
+  await start.getByRole("button", { name: "Ask the agent" }).click();
+  await expect(page.getByLabel("Message your agent")).toBeFocused();
+
+  const image = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const chooser = page.waitForEvent("filechooser");
+  await start.getByRole("button", { name: "Import media" }).click();
+  await (
+    await chooser
+  ).setFiles({ name: "picked.png", mimeType: "image/png", buffer: image });
+  await expect(media.getByText("picked.png")).toBeVisible();
+
+  // Files dropped on the picture go to Media too, from whichever panel is open.
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(media).toBeHidden();
+  const files = await page.evaluateHandle((base64) => {
+    const data = new DataTransfer();
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    data.items.add(new File([bytes], "dropped.png", { type: "image/png" }));
+    return data;
+  }, image.toString("base64"));
+  await start.dispatchEvent("dragover", { dataTransfer: files });
+  await start.dispatchEvent("drop", { dataTransfer: files });
+  await expect(media.getByText("dropped.png")).toBeVisible();
 });

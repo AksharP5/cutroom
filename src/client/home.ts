@@ -79,3 +79,32 @@ export function listStep(
       return null;
   }
 }
+
+/** The same in a grid of `columns`, where Up and Down keep the column. */
+export function gridStep(
+  key: string,
+  index: number,
+  count: number,
+  columns: number,
+): number | null {
+  const within = (next: number) => (next >= 0 && next < count ? next : null);
+  switch (key) {
+    case "ArrowLeft":
+      return within(index - 1);
+    case "ArrowRight":
+      return within(index + 1);
+    case "ArrowUp":
+      return within(index - columns);
+    case "ArrowDown":
+      // From a row over a short last one, Down lands on its last tile.
+      return Math.floor(index / columns) < Math.floor((count - 1) / columns)
+        ? Math.min(index + columns, count - 1)
+        : null;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}

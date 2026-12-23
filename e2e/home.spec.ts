@@ -80,7 +80,7 @@ test("projects are ordered by last edit, and an edit elsewhere reorders an open 
   await expect(tile(page, older.name).locator("time")).toHaveText("Just now");
 });
 
-test("the keyboard walks the list and opens a project", async ({
+test("the keyboard walks the grid and opens a project", async ({
   page,
   request,
 }) => {
@@ -92,28 +92,28 @@ test("the keyboard walks the list and opens a project", async ({
   await page.goto("/");
   await expect(tile(page, first!.name)).toBeFocused();
   await expect(tile(page, first!.name)).toHaveCSS("outline-style", "none");
-  // The selected row is lit only once the keyboard is in the list.
-  await expect(tile(page, first!.name)).toHaveCSS(
-    "background-color",
-    "rgba(0, 0, 0, 0)",
-  );
-  // Header and rows share one inset, so the heading sits over the posters.
+  // Its poster's edge is lit only once the keyboard is in the grid.
+  const edge = (name: string) =>
+    tile(page, name)
+      .locator(".home-well")
+      .evaluate((well) => getComputedStyle(well, "::after").boxShadow);
+  const resting = await edge(second!.name);
+  expect(await edge(first!.name)).toBe(resting);
+  // Header and grid share one inset, so the heading sits over the posters.
   const left = async (selector: string) =>
     (await page.locator(selector).first().boundingBox())!.x;
   expect(await left(".home-head h1")).toBe(await left(".home-well"));
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
   await expect(tile(page, second!.name)).toBeFocused();
   await expect(tile(page, second!.name)).toHaveCSS("outline-style", "solid");
-  await expect(tile(page, second!.name)).toHaveCSS(
-    "background-color",
-    "rgb(14, 14, 14)",
-  );
-  await page.keyboard.press("ArrowUp");
+  await expect.poll(() => edge(second!.name)).not.toBe(resting);
+  await page.keyboard.press("ArrowLeft");
   await expect(tile(page, first!.name)).toBeFocused();
-  await page.keyboard.press("ArrowDown");
+  // Two columns put the third project under the first.
+  await page.setViewportSize({ width: 700, height: 900 });
   await page.keyboard.press("ArrowDown");
   await expect(tile(page, third!.name)).toBeFocused();
-  // The selection stays on the row while its name is typed and after focus leaves the list.
+  // The selection stays on the project while its name is typed and after focus leaves the list.
   await page.keyboard.press("F2");
   await expect(page.locator(".home-project[data-selected]")).toHaveCount(1);
   await expect(
@@ -123,10 +123,7 @@ test("the keyboard walks the list and opens a project", async ({
   await expect(tile(page, third!.name)).toBeFocused();
   await page.mouse.click(5, 300);
   await expect(tile(page, third!.name)).toHaveAttribute("data-selected");
-  await expect(tile(page, third!.name)).toHaveCSS(
-    "background-color",
-    "rgba(0, 0, 0, 0)",
-  );
+  await expect.poll(() => edge(third!.name)).toBe(resting);
   await tile(page, third!.name).focus();
   // Only the tile last focused is a tab stop.
   await expect(page.locator('.home-project[tabindex="0"]')).toHaveCount(1);
@@ -160,16 +157,6 @@ test("a poster is a placeholder until its frame has rendered", async ({
   await expect(page.locator(".home-columns")).toHaveCount(0);
   await expect(portrait.locator(".home-clips")).toHaveCount(0);
   await expect(portrait.locator(".home-selection")).toHaveCount(0);
-  await expect(
-    page
-      .getByRole("button", { name: "Open folder", exact: true })
-      .locator("svg"),
-  ).toHaveCount(0);
-  await expect(
-    page
-      .getByRole("button", { name: "New project", exact: true })
-      .locator("svg"),
-  ).toHaveCount(0);
   await expect(portrait).toHaveAttribute("data-poster", "pending");
   await expect(portrait.locator("img")).toHaveCSS("opacity", "0");
   release();
@@ -212,7 +199,10 @@ test("home dates direct composition and document edits", async ({
   await expect(date).toHaveText("Just now");
 });
 
-test("an empty project has a black poster", async ({ page, request }) => {
+test("an empty project has a mark in place of a poster", async ({
+  page,
+  request,
+}) => {
   const project = await create(request, { name: "Empty rushes" });
   const path = `/api/cutroom/projects/${project.id}`;
   const { revision, timeline } = TimelineViewSchema.parse(
@@ -237,10 +227,7 @@ test("an empty project has a black poster", async ({ page, request }) => {
   // Nothing to count: Length stays blank rather than reading 0:00.
   await expect(poster.locator(".home-length")).toHaveText("");
   await expect(poster.locator(".home-frame img")).toHaveCount(0);
-  await expect(poster.locator(".home-frame")).toHaveCSS(
-    "background-color",
-    "rgb(0, 0, 0)",
-  );
+  await expect(poster.locator(".home-blank")).toBeVisible();
 });
 
 test("a project with agent work waiting says how many passes, and its folder", async ({
@@ -310,17 +297,17 @@ test("a project with agent work waiting says how many passes, and its folder", a
 
   // The poster ring is drawn inside the clipped frame bounds so 16:9 posters never clip it.
   const ringShadow = await targetRow
-    .locator(".home-frame")
+    .locator(".home-well")
     .evaluate((el) => getComputedStyle(el, "::after").boxShadow);
   expect(ringShadow).toContain("inset");
 
-  // At narrow widths (<= 720px), rows with and without pending reviews align posters identically.
+  // At narrow widths the count stays, and projects with and without one line up.
   await page.setViewportSize({ width: 700, height: 900 });
   const duplicateRow = page.locator(
     `.home-project[data-project="${duplicate.id}"]`,
   );
-  await expect(targetRow.locator(".home-review")).toBeHidden();
-  await expect(duplicateRow.locator(".home-review-empty")).toBeHidden();
+  await expect(targetRow.locator(".home-review")).toBeVisible();
+  await expect(duplicateRow.locator(".home-review")).toHaveCount(0);
   const [withReviewOffset, withoutReviewOffset] = await Promise.all([
     targetRow.evaluate(
       (row) =>

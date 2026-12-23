@@ -1100,8 +1100,13 @@ input.tl-track-gain {
   place-items: center;
   width: var(--view);
   margin: 0;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   pointer-events: none;
+}
+/* The ground behind the words, so a lane's seam stops either side of them. */
+.tl-empty span {
+  padding: var(--space-1) var(--space-3);
+  background: var(--surface-ground);
 }
 .tl-marquee {
   position: absolute;

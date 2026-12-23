@@ -69,9 +69,10 @@ Martian Mono (`--font-code` at `--stretch-code`) belongs only on code, file path
 | `--type-xs`      | Metadata, durations, key names, inspector labels, code blocks.              |
 | `--type-sm`      | Rows, controls, tabs, section heads, fields.                                |
 | `--type-md`      | Chat body, dialog body, project names, HUD.                                 |
-| `--type-lg`      | Dialog titles, Projects heading on Home.                                    |
+| `--type-lg`      | Dialog titles.                                                              |
 | `--type-clock`   | Transport timecode.                                                         |
-| `--type-display` | Home display heading.                                                       |
+| `--type-display` | An empty project's heading.                                                 |
+| `--type-title`   | Projects heading on Home.                                                   |
 
 Timecode renders as `HH:MM:SS:FF` through [TimecodeText.tsx](../src/client/components/TimecodeText.tsx) inside a `--font-num` parent, quieting leading zero groups with `--text-quiet` (or `--on-selection-quiet` on paper).
 
