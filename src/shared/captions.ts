@@ -103,7 +103,7 @@ export const CaptionsViewSchema = z.object({
   font: captionFont,
   /** Families the captions' timeline declares, which `font` can name. */
   fonts: z.array(z.string()),
-  /** True when the transcript's timing or cuts changed since the captions were written. */
+  /** True when the words' timing or cuts, or the picture's size, changed since the captions were written. */
   stale: z.boolean(),
   /** Lines in the composition's time, in seconds, as an SRT export writes them. */
   cues: z.array(

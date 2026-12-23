@@ -34,12 +34,12 @@ export function previewFormat(
   );
 }
 
-export function changeFormat(
+export async function changeFormat(
   projectId: string,
   { composition, revision }: TimelineView,
   format: ProjectFormat | MediaFormat,
 ) {
-  return editCompositionSource(projectId, composition, () =>
+  const view = await editCompositionSource(projectId, composition, () =>
     api(
       `/projects/${encodeURIComponent(projectId)}/commands`,
       TimelineViewSchema,
@@ -56,6 +56,9 @@ export function changeFormat(
       },
     ),
   );
+  if (view.notices?.length)
+    showToast(view.notices.join(" "), undefined, { tone: "info" });
+  return view;
 }
 
 export function offerMediaFormat(

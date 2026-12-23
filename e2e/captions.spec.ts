@@ -262,7 +262,9 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     .click();
   await shownAt(page, preview, 125, "Keep the [ending]");
   await expect(
-    page.getByText("The footage changed since these captions were made."),
+    page.getByText(
+      "The footage or format changed since these captions were made.",
+    ),
   ).toHaveCount(0);
 
   const [download] = await Promise.all([
