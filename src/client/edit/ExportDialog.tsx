@@ -1027,7 +1027,7 @@ function ExportDialog({
                           />
                           <span
                             id="export-bitrate-unit"
-                            className="export-filename-ext"
+                            className="export-unit"
                             aria-hidden="true"
                           >
                             Mbps

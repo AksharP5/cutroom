@@ -188,7 +188,8 @@
   box-shadow: none;
   outline: none;
 }
-.export-filename-ext {
+.export-filename-ext,
+.export-unit {
   flex: none;
   color: var(--text-tertiary);
   font-size: var(--type-xs);
