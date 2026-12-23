@@ -3063,6 +3063,56 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "pieces shorter than the loudness meter's window normalize like the rest of their take",
+  async () => {
+    const fixture = await timelineFixture();
+    const { project } = fixture;
+    expect(
+      Bun.spawnSync([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc='0.2*sin(2*PI*440*t)':d=4:s=48000",
+        join(project.path, "voice.wav"),
+      ]).exitCode,
+    ).toBe(0);
+    const pieces = [
+      { id: "long", start: 0, frames: 60 },
+      { id: "short", start: 60, frames: 10 },
+      { id: "frame", start: 70, frames: 1 },
+    ];
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="4" data-fps="30">${pieces
+        .map(
+          ({ id, start, frames }) =>
+            `<audio id="${id}" src="voice.wav" data-start="${start / 30}" data-duration="${frames / 30}" data-media-start="${start / 30}" data-track-index="0"></audio>`,
+        )
+        .join("")}</main>`,
+    );
+    try {
+      const response = await fixture.request(
+        `/projects/${project.id}/audio/loudness`,
+        "POST",
+        { clipIds: pieces.map(({ id }) => id) },
+      );
+      expect(response.status).toBe(200);
+      const { clips } = z
+        .object({ clips: z.array(z.object({ measured: z.number() })) })
+        .parse(await response.json());
+      const [long, ...short] = clips.map(({ measured }) => measured);
+      for (const measured of short)
+        expect(Math.abs(measured - long!)).toBeLessThan(0.5);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
 test("join refuses source-only differences and boundaries rounded to the same frame", async () => {
   const { request, project, files, close } = await timelineFixture();
   const api = `/projects/${project.id}`;

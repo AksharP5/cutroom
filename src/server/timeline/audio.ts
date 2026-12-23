@@ -45,6 +45,8 @@ import { projectPath } from "../projects/path";
 
 /** Speech is found at this rate; a word needs no more to be told from a pause. */
 const ANALYSIS_RATE = 16_000;
+/** Seconds of sound the EBU R128 meter reads at once; it hears nothing in a shorter clip. */
+const METER_WINDOW = 0.4;
 /** Seconds of quiet, as the timeline plays it, that count as a pause in speech. */
 const MIN_PAUSE = 0.3;
 
@@ -298,6 +300,10 @@ export async function measureLoudness(
     sound && exactAudioRead(sound.from, sound.seconds, await probe(path));
   // Preview and export play mono clips at unity in both channels. Meter finished files as stored.
   const meter = part ? "ebur128=peak=true:dualmono=true" : "ebur128=peak=true";
+  const repeat =
+    sound &&
+    sound.seconds < METER_WINDOW &&
+    `aloop=loop=${Math.ceil(METER_WINDOW / sound.seconds)}:size=192000`;
   const { stderr } = await run(
     [
       "-hide_banner",
@@ -308,7 +314,7 @@ export async function measureLoudness(
       path,
       "-vn",
       "-af",
-      [read?.filter, meter].filter(Boolean).join(","),
+      [read?.filter, repeat, meter].filter(Boolean).join(","),
       "-f",
       "null",
       "-",
@@ -391,7 +397,9 @@ async function measureLevels(
       if (Number.isNaN(lufs) || Number.isNaN(samplePeak))
         throw new HttpError(422, `Could not measure ${clipName(clip)}.`);
       const measured =
-        frameTime(clip.duration, fps) >= 0.4 && lufs > -70 ? lufs : null;
+        frameTime(clip.duration, fps) >= METER_WINDOW && lufs > -70
+          ? lufs
+          : null;
       return { clip, measured, samplePeak };
     });
   });
