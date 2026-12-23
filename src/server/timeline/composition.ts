@@ -3643,6 +3643,50 @@ function insertMarkup(
   return tag === "img" ? `<img${text}>` : `<${tag}${text}></${tag}>`;
 }
 
+/** New markup with the settings later commands in the same edit gave its clip. */
+function withClipSettings(
+  markup: string,
+  clip: Clip,
+  fps: Fps,
+  normalizeTracks: boolean,
+  mix: TrackMix,
+): string {
+  const element = parseElements(markup).roots[0]!;
+  const after = elementClip(clip, fps);
+  const unset: Clip = {
+    ...after,
+    mediaStart: after.mediaStart === null ? null : 0,
+    playbackRate: 1,
+    speedSpan: undefined,
+    x: 0,
+    y: 0,
+    opacity: null,
+    scaleX: null,
+    scaleY: null,
+    rotation: null,
+    crop: null,
+    keyframes: null,
+    region: null,
+    volume: null,
+    fadeIn: 0,
+    fadeOut: 0,
+    automation: null,
+    grade: null,
+    background: null,
+    fx: [],
+    carve: null,
+    link: null,
+  };
+  return rewriteAttributes(
+    markup,
+    element,
+    clip.id,
+    clipChanges(unset, after, element, fps, normalizeTracks, mix).filter(
+      ([name]) => element.attrs[name] === undefined,
+    ),
+  );
+}
+
 /** CSS strings must also keep a composition id from closing the HTML style element. */
 function cssString(value: string): string {
   return `"${value.replace(/[\0-\x1f\x7f"\\<]/g, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;
@@ -4830,7 +4874,7 @@ export function patchComposition(
       at = last ? elementEnd(parsed, last[1], last[0]) : parsed.root.openEnd;
       anchor = last ? last[1] : null;
       prefix = `\n${last ? indentOf(html, last[1].start) : ""}`;
-      markup =
+      const written =
         origin.insert.kind === "title"
           ? titleMarkup(clip, fps, mix)
           : origin.insert.kind === "adjustment"
@@ -4847,6 +4891,7 @@ export function patchComposition(
                   freezeExports.get(origin.insert.src),
                   colorGroupOf(clip, undefined),
                 );
+      markup = withClipSettings(written, clip, fps, normalizeTracks, mix);
       audioGroupAfterPass1 = clip.authoredAudioGroupId;
     } else if ("clipboardId" in origin) {
       const snapshot = clipboards.get(origin.clipboardId)!;

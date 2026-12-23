@@ -3065,6 +3065,56 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "pieces shorter than the loudness meter's window normalize like the rest of their take",
+  async () => {
+    const fixture = await timelineFixture();
+    const { project } = fixture;
+    expect(
+      Bun.spawnSync([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc='0.2*sin(2*PI*440*t)':d=4:s=48000",
+        join(project.path, "voice.wav"),
+      ]).exitCode,
+    ).toBe(0);
+    const pieces = [
+      { id: "long", start: 0, frames: 60 },
+      { id: "short", start: 60, frames: 10 },
+      { id: "frame", start: 70, frames: 1 },
+    ];
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="4" data-fps="30">${pieces
+        .map(
+          ({ id, start, frames }) =>
+            `<audio id="${id}" src="voice.wav" data-start="${start / 30}" data-duration="${frames / 30}" data-media-start="${start / 30}" data-track-index="0"></audio>`,
+        )
+        .join("")}</main>`,
+    );
+    try {
+      const response = await fixture.request(
+        `/projects/${project.id}/audio/loudness`,
+        "POST",
+        { clipIds: pieces.map(({ id }) => id) },
+      );
+      expect(response.status).toBe(200);
+      const { clips } = z
+        .object({ clips: z.array(z.object({ measured: z.number() })) })
+        .parse(await response.json());
+      const [long, ...short] = clips.map(({ measured }) => measured);
+      for (const measured of short)
+        expect(Math.abs(measured - long!)).toBeLessThan(0.5);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
 test("join refuses source-only differences and boundaries rounded to the same frame", async () => {
   const { request, project, files, close } = await timelineFixture();
   const api = `/projects/${project.id}`;
@@ -3473,5 +3523,104 @@ test("a range delete's change row reads as one edit at its In point", async () =
     ]);
   } finally {
     await fixture.close();
+  }
+});
+
+test("one edit can insert a clip and change it, saving what two edits would", async () => {
+  const { request, store, review, app, close } = await projectFixture();
+  app.route("/api/cutroom", createTimelineRoutes(store, review));
+  const saved = async (...batches: CommandInput[][]) => {
+    const project = await store.create({ name: "Place and set", duration: 8 });
+    const api = `/projects/${project.id}`;
+    await writeFile(join(project.path, "take.mp4"), "media");
+    await writeFile(
+      join(project.path, "card.html"),
+      `<template><div data-composition-id="card" data-width="1920" data-height="1080">Card</div></template>`,
+    );
+    const read = async () =>
+      TimelineViewSchema.parse(await (await request(`${api}/timeline`)).json());
+    for (const commands of batches) {
+      const response = await request(`${api}/commands`, "POST", {
+        expectedRevision: (await read()).revision,
+        commands,
+      });
+      expect(response.status, await response.text()).toBe(200);
+    }
+    return (await read()).timeline.clips;
+  };
+  const inserts: CommandInput[] = [
+    {
+      type: "insert",
+      track: 0,
+      at: 0,
+      clip: { id: "take", kind: "video", src: "take.mp4", duration: 120 },
+      linkedAudio: { id: "sound" },
+    },
+    {
+      type: "insert",
+      track: 2,
+      at: 0,
+      clip: {
+        id: "card",
+        kind: "composition",
+        src: "card.html",
+        duration: 60,
+      },
+    },
+    {
+      type: "insert",
+      track: 2,
+      at: 90,
+      clip: { id: "name", kind: "title", text: "Ada", duration: 60 },
+    },
+  ];
+  const fade = {
+    opacity: [
+      { frame: 0, value: 0, ease: "linear" as const },
+      { frame: 20, value: 1, ease: "linear" as const },
+    ],
+  };
+  const changes: CommandInput[] = [
+    {
+      type: "setClip",
+      clipId: "take",
+      grade: { adjust: { exposure: 0.3 } },
+    },
+    { type: "setTiming", clipId: "take", playbackRate: 2 },
+    {
+      type: "setClip",
+      clipId: "sound",
+      automation: {
+        volume: [
+          { frame: 0, gain: 1 },
+          { frame: 30, gain: 0.5 },
+        ],
+      },
+      fx: [{ type: "limiter" }],
+    },
+    {
+      type: "setClip",
+      clipId: "card",
+      x: 40,
+      scaleX: 0.5,
+      scaleY: 0.5,
+      keyframes: fade,
+    },
+    { type: "trim", clipId: "card", edge: "start", to: 10 },
+    { type: "setClip", clipId: "name", keyframes: fade },
+  ];
+  try {
+    const together = await saved([...inserts, ...changes]);
+    const clip = (id: string) => together.find((item) => item.id === id)!;
+    expect(clip("take")).toMatchObject({ playbackRate: 2, duration: 60 });
+    expect(clip("take").grade?.adjust?.exposure).toBe(0.3);
+    expect(clip("card")).toMatchObject({ x: 40, scaleX: 0.5, start: 10 });
+    const stable = (clips: typeof together) =>
+      JSON.stringify(clips, (key, value: unknown) =>
+        key === "fx" ? (value as object[]).length : value,
+      );
+    expect(stable(together)).toBe(stable(await saved(inserts, changes)));
+  } finally {
+    await close();
   }
 });
