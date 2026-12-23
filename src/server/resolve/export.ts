@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import {
   copyFile,
   mkdir,
+  readdir,
   realpath,
   rm,
   stat,
@@ -29,7 +30,7 @@ import {
   projectStatePath,
   unavailableProjectFile,
 } from "../projects/path";
-import { layerTracks } from "./layers";
+import { isScene, layerTracks } from "./layers";
 import type { LayerTrack, TransitionEdge } from "./layers";
 import { isSound, isSpeedRamped, label, planResolveTimeline } from "./plan";
 import { writeResolveImporter } from "./importer";
@@ -173,6 +174,11 @@ async function copyMedia(
 /** Sound Resolve on Linux can't decode: it plays these files silent. */
 const SILENT_ON_LINUX = new Set(["aac"]);
 
+/** Mono sound, and sound Resolve can't decode, reach it as a stereo WAV. */
+const needsWav = ({ channels, codec }: NonNullable<MediaFacts["audio"]>) =>
+  channels === 1 ||
+  (process.platform === "linux" && SILENT_ON_LINUX.has(codec));
+
 function soundCopies(
   clips: readonly Clip[],
   media: ReadonlyMap<string, ClipMedia>,
@@ -183,12 +189,7 @@ function soundCopies(
     const entry = media.get(clip.id);
     if (entry?.kind !== "file") continue;
     const { audio, path } = entry.facts;
-    if (
-      audio &&
-      (audio.channels === 1 ||
-        (process.platform === "linux" && SILENT_ON_LINUX.has(audio.codec)))
-    )
-      files.set(path, audio);
+    if (audio && needsWav(audio)) files.set(path, audio);
   }
   return files;
 }
@@ -205,8 +206,8 @@ async function prepareSound(
   if (!files.size) return [];
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg) throw new Error("FFmpeg is needed to read media.");
-  await mkdir(folder);
-  const taken = new Set<string>();
+  await mkdir(folder, { recursive: true });
+  const taken = new Set<string>(await readdir(folder));
   const decoded = new Map<string, MediaFacts>();
   for (const [path, audio] of files) {
     // Resolve swaps a WAV named like its video (a.wav, a.mp4) back to the video's silent sound.
@@ -264,12 +265,16 @@ export async function exportResolve(
     copyMedia: boolean;
     signal?: AbortSignal;
     onAssemble?: () => void;
-    /** Renders one layer as a ProRes 4444 MOV in `directory`, answering its path. */
+    /**
+     * Renders one layer as a ProRes 4444 MOV in `directory`, answering its path. Only the scenes in
+     * `scenesHeard` sound in it.
+     */
     render: (
       layer: LayerTrack,
       output: { directory: string; filename: string },
       index: number,
       total: number,
+      scenesHeard: ReadonlySet<string>,
     ) => Promise<string>;
     /**
      * The file of a ramp's stretched sound as export mixes it, from the media service the
@@ -482,6 +487,29 @@ async function rampSound(
   return files;
 }
 
+/** Whether a stretch of a file is louder than the faint noise a codec leaves in silence. */
+async function sounds(path: string, start: number, duration: number) {
+  const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
+  if (!ffmpeg) throw new Error("FFmpeg is needed to read media.");
+  const child = Bun.spawn(
+    [
+      ffmpeg,
+      ...["-nostdin", "-hide_banner", ...localMediaInputOptions],
+      ...["-ss", String(start), "-t", String(duration), "-i", path],
+      ...["-map", "0:a:0", "-af", "volumedetect", "-f", "null", "-"],
+    ],
+    { stdout: "ignore", stderr: "pipe" },
+  );
+  const [log, code] = await Promise.all([
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0)
+    throw new Error(`The sound of ${basename(path)} could not be read.`);
+  const peak = /max_volume: (\S+) dB/.exec(log)?.[1];
+  return peak !== undefined && Number(peak) > -80;
+}
+
 /**
  * A clip drawn into a layer render: plain video of that file, every look already in it. It keeps
  * the transitions the render left to Resolve, and its link to its sound.
@@ -489,13 +517,14 @@ async function rampSound(
 const rendered = (
   clip: Clip,
   mediaStart: number,
+  hasAudio: boolean,
   handles: readonly TransitionEdge[] = [],
 ): Clip => ({
   ...clip,
   kind: "video",
   mediaStart,
   playbackRate: 1,
-  hasAudio: false,
+  hasAudio,
   volume: null,
   opacity: null,
   x: null,
@@ -589,20 +618,58 @@ async function writePackage(
   >();
   if (layers.length) await mkdir(join(folder, "Layers"));
   const layerCounts = new Map<number, number>();
+  const fileList = new Intl.ListFormat("en", { type: "conjunction" });
+  const frameLength = fps.den / fps.num;
+  const placed = (clip: Clip) =>
+    `"${oneLine(label(clip))}" at ${formatTimecode(clip.start, fps)}`;
+  const sceneNotes: string[] = [];
+  const layerSound = new Map<string, NonNullable<MediaFacts["audio"]>>();
   for (const [index, layer] of layers.entries()) {
     options.signal?.throwIfAborted();
     const count = (layerCounts.get(layer.track) ?? 0) + 1;
     layerCounts.set(layer.track, count);
     const filename = `${trackName(layer.track)}${count > 1 ? `-${count}` : ""}.mov`;
-    const path = await options.render(
-      layer,
-      { directory: join(folder, "Layers"), filename },
-      index,
-      layers.length,
-    );
+    const scenes = layer.clips.filter(isScene);
+    const render = (heard: readonly Clip[]) =>
+      options.render(
+        layer,
+        { directory: join(folder, "Layers"), filename },
+        index,
+        layers.length,
+        new Set(heard.map(({ id }) => id)),
+      );
+    // A scene whose sound can't be mixed still has a picture to deliver.
+    const path = await render(scenes).catch(async (error: unknown) => {
+      if (options.signal?.aborted || !scenes.length) throw error;
+      const silent = await render([]).catch(() => {
+        throw error;
+      });
+      sceneNotes.push(
+        `The sound inside ${fileList.format(scenes.map(placed))} is missing, because it could not be rendered. ${(error instanceof Error ? error.message : String(error)).replace(/\.*$/, ".")}`,
+      );
+      return silent;
+    });
     const facts = await probeMedia(path);
     if (!facts?.video)
       throw new Error(`The ${filename} layer could not be read back.`);
+    const heard: Clip[] = [];
+    if (facts.audio)
+      for (const clip of scenes)
+        if (
+          await sounds(
+            path,
+            (clip.start - layer.start) * frameLength,
+            clip.duration * frameLength,
+          )
+        )
+          heard.push(clip);
+    if (heard.length) {
+      const wav = needsWav(facts.audio!);
+      if (wav) layerSound.set(path, facts.audio!);
+      sceneNotes.push(
+        `The sound inside ${fileList.format(heard.map(placed))} plays from ${wav ? "a WAV copy of " : ""}Layers/${filename}, with the clip's own gain and fades already in it.`,
+      );
+    }
     for (const clip of layer.clips) {
       if (ramped.has(clip.id)) rampFiles.set(clip.id, `Layers/${filename}`);
       media.set(clip.id, { kind: "file", facts });
@@ -611,6 +678,7 @@ async function writePackage(
         rendered(
           clip,
           ((clip.start - layer.start) * fps.den) / fps.num,
+          heard.includes(clip),
           layer.handles.get(clip.id),
         ),
       );
@@ -627,7 +695,7 @@ async function writePackage(
         files: [filename],
       });
   }
-  const fileList = new Intl.ListFormat("en", { type: "conjunction" });
+  await prepareSound(join(folder, "Sound"), media, layerSound);
   const layerNotes = [...layerFiles.values()].map(
     ({ track, flatten, files }) => {
       const where =
@@ -735,7 +803,11 @@ async function writePackage(
         : []),
       "",
       ...(layerNotes.length
-        ? ["Rendered as layers:", ...layerNotes.map((note) => `- ${note}`), ""]
+        ? [
+            "Rendered as layers:",
+            ...[...layerNotes, ...sceneNotes].map((note) => `- ${note}`),
+            "",
+          ]
         : []),
       ...(rampNotes.length
         ? ["Speed ramps:", ...rampNotes.map((note) => `- ${note}`), ""]
@@ -757,6 +829,6 @@ async function writePackage(
     summary,
     importScript: importer.script,
     gradeScript: plan.grades.length ? importer.script : null,
-    notes: [...layerNotes, ...rampNotes, ...notes],
+    notes: [...layerNotes, ...sceneNotes, ...rampNotes, ...notes],
   };
 }

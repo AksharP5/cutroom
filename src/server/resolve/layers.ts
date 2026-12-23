@@ -160,11 +160,19 @@ export function layerTracks(
   return layers.sort((a, b) => a.track - b.track || a.start - b.start);
 }
 
+/** A nested timeline or scene, which can have sound of its own. */
+export const isScene = (clip: Clip) => clip.kind === "composition";
+
 /**
  * The composition with only one layer showing: that track's clips (and, under a blur or
- * highlight, every track below it) plus the zoom layers that move them, all without sound.
+ * highlight, every track below it) plus the zoom layers that move them. `scenesHeard` are the scenes that keep
+ * their sound; nothing else has any.
  */
-export function layerHtml(parsed: ParsedComposition, layer: LayerTrack) {
+export function layerHtml(
+  parsed: ParsedComposition,
+  layer: LayerTrack,
+  scenesHeard: ReadonlySet<string> = new Set(),
+) {
   const { timeline } = parsed;
   const shown = new Set(layer.clips.map((clip) => clip.id));
   const order = timeline.tracks
@@ -202,8 +210,8 @@ export function layerHtml(parsed: ParsedComposition, layer: LayerTrack) {
       },
     },
     layer.handles,
-    // Resolve grades the whole timeline itself, so a layer never carries the look.
-    true,
+    // Resolve grades and mixes the whole timeline itself, so a layer never carries the look or Main.
+    scenesHeard,
   );
   return /<\/head>/i.test(html)
     ? html.replace(/<\/head>/i, () => `${clear}</head>`)
