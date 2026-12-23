@@ -18,6 +18,7 @@ import {
   fitsVersion,
   mediaVersions,
 } from "../../shared/timeline/versions";
+import { VERSION_SILENT_ATTRIBUTE } from "../hyperframes/silentVersions";
 import { resolveProjectPath } from "../projects/path";
 import type { AttributeChange, HostedComposition } from "./composition";
 
@@ -25,7 +26,6 @@ import type { AttributeChange, HostedComposition } from "./composition";
 export const VERSIONS_ATTRIBUTE = "data-cutroom-versions";
 
 export const VERSION_INDEX_ATTRIBUTE = "data-cutroom-version-index";
-export const VERSION_SILENT_ATTRIBUTE = "data-cutroom-version-silent";
 
 function storedList(attribute: string | undefined) {
   if (attribute === undefined) return undefined;

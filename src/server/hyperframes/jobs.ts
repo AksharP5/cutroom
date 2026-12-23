@@ -34,6 +34,7 @@ import { captionExport, captionHolds, sceneRefusals } from "./captionExport";
 import { isPinnedGsap } from "./previewTimingPolicy";
 import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
+import { dropSilentVersions } from "./silentVersions";
 import { placeStills } from "./directStill";
 import {
   createOwnedDirectory,
@@ -334,7 +335,7 @@ async function directPlan(
       throw error;
     }));
   if (source === undefined) return undefined;
-  const html = useFreezeExportSources(source);
+  const html = dropSilentVersions(useFreezeExportSources(source));
   const libraries = await pinnedLibraries(html, options.project.dir, sources);
   const captions = await captionExport(
     html,

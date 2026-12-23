@@ -92,8 +92,8 @@ import {
   versionChanges,
   VERSIONS_ATTRIBUTE,
   VERSION_INDEX_ATTRIBUTE,
-  VERSION_SILENT_ATTRIBUTE,
 } from "./versions";
+import { VERSION_SILENT_ATTRIBUTE } from "../hyperframes/silentVersions";
 import {
   GRADE_ATTRIBUTE,
   canHaveGrade,

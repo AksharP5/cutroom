@@ -18,6 +18,7 @@ import {
   sampleGridAudio,
 } from "./audioClock.ts";
 import { useFreezeExportSources } from "./freezeSources.ts";
+import { dropSilentVersions } from "./silentVersions.ts";
 import { ExportStageError } from "./renderFailure.ts";
 import { MEDIA_TRASH, mediaKind } from "../../shared/media.ts";
 import { adjustmentCapture } from "./adjustmentCapture.ts";
@@ -348,7 +349,9 @@ export function registerRenderIsolation(
       (await import("./rampSource.ts")).readRampAudio(read),
     transformSource: (path, read) => {
       const html = transitionSourceTimes(
-        useFreezeExportSources(project.sources?.[path] ?? read()),
+        dropSilentVersions(
+          useFreezeExportSources(project.sources?.[path] ?? read()),
+        ),
       );
       return project.dir
         ? rebasePreviewSceneSources(
