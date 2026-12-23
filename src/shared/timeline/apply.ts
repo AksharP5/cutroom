@@ -5368,9 +5368,13 @@ const compositionSpeed = (clip: Clip) =>
   );
 
 /** Graphics have no video or audio source frames to preserve after a gap, so time taken out of their middle shortens them. */
-const shortensThrough = (clip: Clip) =>
+const shortensThrough = (
+  clip: Clip,
+  footageScenes: Timeline["footageScenes"],
+) =>
   clip.kind === "image" ||
-  clip.kind === "composition" ||
+  (clip.kind === "composition" &&
+    !(clip.src !== null && footageScenes?.includes(clip.src))) ||
   (clip.kind === "element" && (clip.text !== null || clip.textPreview));
 
 type RangeShortening = {
@@ -5625,7 +5629,10 @@ function cutTime(
       clipEnd(clip) <= start
     )
       continue;
-    if (trim.has(clip.id) || (spans(clip) && shortensThrough(clip))) {
+    if (
+      trim.has(clip.id) ||
+      (spans(clip) && shortensThrough(clip, timeline.footageScenes))
+    ) {
       shortened.add(clip.id);
       continue;
     }

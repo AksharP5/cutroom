@@ -2,6 +2,7 @@ import { fileContentVersion } from "@hyperframes/studio-server";
 import type { Project } from "../../shared/project";
 import { TimelineSettingsSchema } from "../../shared/timeline/schema";
 import type { TimelineSettings } from "../../shared/timeline/schema";
+import { scenesWithFootage } from "../projects/sceneSources";
 import { readSource } from "../projects/store";
 import {
   compositionMarkup,
@@ -30,17 +31,20 @@ export async function readTimeline(
   // One scope for reading, media discovery, and the readback after an edit.
   const scope = compositionScope(composition);
   const markup = compositionMarkup(html, scope);
-  const [facts, fonts] = await Promise.all([
+  const [facts, fonts, footageScenes] = await Promise.all([
     mediaFacts(project, composition, markup.sources({ versions: true })),
     compositionFonts(project, composition, html),
+    scenesWithFootage(project.path, composition, markup.scenes()),
   ]);
   return {
     scope,
     facts,
+    footageScenes,
     parsed: projectTimeline(markup, settings, {
       mediaLengths: facts.lengths,
       silentMedia: facts.silent,
       mediaFiles: facts.files,
+      footageScenes,
       fonts,
     }),
   };

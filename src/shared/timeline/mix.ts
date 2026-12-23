@@ -457,6 +457,50 @@ export function windowMix(
   };
 }
 
+/**
+ * `automation` with `level` multiplied into its volume lane, for a clip `length` seconds long.
+ * `turns` are the times `level` changes direction. All times are the clip's own seconds.
+ */
+export function scaledAutomation(
+  automation: string | null,
+  length: number,
+  turns: readonly number[],
+  level: (time: number) => number,
+): string | null {
+  const parsed = automation
+    ? parseAutomation(automation)
+    : { version: HF_AUDIO_AUTOMATION_VERSION, lanes: [] };
+  const volume = parsed.lanes.find(({ target }) => target === VOLUME_TARGET);
+  const times = [
+    ...new Set(
+      [0, ...turns, ...(volume?.points.map(({ t }) => t) ?? []), length].map(
+        microseconds,
+      ),
+    ),
+  ]
+    .filter((time) => time >= 0 && time <= length)
+    .sort((a, b) => a - b);
+  const middles = times.slice(1).map((time, i) => (times[i]! + time) / 2);
+  if ([...times, ...middles].every((time) => level(time) === 1))
+    return automation;
+  const value = (time: number) =>
+    (volume ? sampleAutomationLane(volume, time) : 1) * level(time);
+  const curved = [{ t: times[0]!, v: value(times[0]!) }];
+  for (let index = 1; index < times.length; index++)
+    curved.push(...linearRun(value, times[index - 1]!, times[index]!));
+  const points =
+    curved.length > MAX_AUTOMATION_POINTS
+      ? times.slice(-MAX_AUTOMATION_POINTS).map((t) => ({ t, v: value(t) }))
+      : curved;
+  return serializeAutomation({
+    ...parsed,
+    lanes: [
+      ...parsed.lanes.filter((lane) => lane !== volume),
+      { target: VOLUME_TARGET, points },
+    ],
+  });
+}
+
 /** Fades in seconds, clip-local automation and linear gain: what HyperFrames reads from a clip. */
 export type ClipMix = {
   fadeIn: number;

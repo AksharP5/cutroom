@@ -1,4 +1,5 @@
 import { MEDIA_ELEMENT_LEAD_SECONDS } from "@hyperframes/core/runtime/media-clock";
+import type { AudioFades } from "@hyperframes/core/audio-fade";
 import {
   rateAt,
   sourceTimeAt,
@@ -98,6 +99,7 @@ type AuthoredWindow = {
 type Host = AuthoredWindow & {
   kind: "host";
   mediaStartUs?: bigint;
+  mix?: SceneMix;
   child: Composition;
 };
 type Visual = AuthoredWindow & { kind: "text" | "image" };
@@ -116,6 +118,9 @@ export type Composition = {
   elements: readonly (Host | Visual | Media)[];
 };
 type Window = { start: ExactTime; end: ExactTime };
+/** A scene clip's own fades and automation, in seconds from its start. */
+export type SceneMix = AudioFades & { automation: string | null };
+export type MixedHost = SceneMix & Window;
 type Placement = {
   path: string;
   ownFps: Fps;
@@ -123,6 +128,8 @@ type Placement = {
   local: Window;
   edge: Window;
   played: Window;
+  /** The scenes with fades or automation that it plays through. */
+  mixedHosts?: MixedHost[];
 };
 export type PlacedMedia = Pick<
   Media,
@@ -198,6 +205,7 @@ export function place(root: Composition): PlacedElement[] {
     parentOrigin: ExactTime,
     limit: ExactTime | null,
     trimStart: ExactTime | null,
+    mixedHosts: MixedHost[],
   ) {
     for (const { el, start, end } of localWindows(comp)) {
       const path = `${parentPath}/${el.id}`;
@@ -214,6 +222,9 @@ export function place(root: Composition): PlacedElement[] {
             (!trimStart || difference(hostStart, trimStart) > 0n)
             ? hostStart
             : trimStart,
+          el.mix && hostEnd
+            ? [...mixedHosts, { ...el.mix, start: hostStart, end: hostEnd }]
+            : mixedHosts,
         );
         continue;
       }
@@ -242,11 +253,12 @@ export function place(root: Composition): PlacedElement[] {
         local: { start, end },
         edge,
         played: { start: playedStart, end: max(playedStart, edge.end) },
+        ...(mixedHosts.length > 0 && { mixedHosts }),
       });
     }
   }
 
-  walk(root, "", ZERO, null, null);
+  walk(root, "", ZERO, null, null, []);
   return placed;
 }
 

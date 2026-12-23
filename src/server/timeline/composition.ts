@@ -93,6 +93,7 @@ import {
   VERSIONS_ATTRIBUTE,
   VERSION_INDEX_ATTRIBUTE,
 } from "./versions";
+import { SCENE_GAIN_ATTRIBUTE } from "../hyperframes/sceneSound";
 import { VERSION_SILENT_ATTRIBUTE } from "../hyperframes/silentVersions";
 import {
   GRADE_ATTRIBUTE,
@@ -631,7 +632,24 @@ function readMarkup(html: string, scope: CompositionScope) {
     }
     return [...urls];
   };
-  return { ...tree, html, scope, all, styles, allStyles, sources };
+  /** The scene files its clips play or list as versions, as authored `src` values. */
+  const scenes = () => {
+    const urls = new Set<string>();
+    for (const { attrs } of all) {
+      const src = attrs["data-composition-src"];
+      if (!src) continue;
+      urls.add(src);
+      const { versions = [] } = readVersions(
+        "composition",
+        src,
+        attrs[VERSIONS_ATTRIBUTE],
+        attrs[VERSION_INDEX_ATTRIBUTE],
+      );
+      for (const version of versions) urls.add(version.src);
+    }
+    return [...urls];
+  };
+  return { ...tree, html, scope, all, styles, allStyles, sources, scenes };
 }
 
 /** Local or remote media references, as authored `src` values. */
@@ -1223,6 +1241,8 @@ type ProjectionOptions = {
   silentMedia?: ReadonlySet<string>;
   /** Every `src` found on disk; a take outside it is offline. */
   mediaFiles?: ReadonlySet<string>;
+  /** Every scene `src` known to play video or audio. */
+  footageScenes?: ReadonlySet<string>;
   /** Ignore studio preview `?hf-rev=` stamps when projecting compiled preview HTML. */
   stripAssetRevision?: boolean;
 };
@@ -1271,6 +1291,7 @@ export function projectTimeline(
       [...options.mediaLengths].sort(([a], [b]) => (a < b ? -1 : 1)),
     sorted(options.silentMedia),
     sorted(options.mediaFiles),
+    sorted(options.footageScenes),
     Boolean(options.stripAssetRevision),
   ]);
   const kept = projections.get(markup);
@@ -1289,6 +1310,7 @@ function projectMarkup(
     fonts = new Set(declaredFontsOf(markup)),
     silentMedia = new Set(),
     mediaFiles,
+    footageScenes,
     stripAssetRevision = false,
   }: ProjectionOptions = {},
 ): ParsedComposition {
@@ -1832,9 +1854,13 @@ function projectMarkup(
   };
   parsedMarkups.set(parsed, markup);
   const referencedIds = extractReferencedIds(parsed.scriptsAndStyles);
+  const footage = footageScenes?.size
+    ? markup.scenes().filter((src) => footageScenes.has(src))
+    : [];
   parsed.timeline = updateVersionFits({
     ...timeline,
     ...(fonts.size > 0 && { fonts: [...fonts] }),
+    ...(footage.length > 0 && { footageScenes: footage }),
     clips: timeline.clips.map((clip) => {
       const element = parsed.elements.get(clip.id)!;
       const restrictions = sourceRestrictions(
@@ -1860,7 +1886,10 @@ export function authoredAudioGroupContent({
 }
 
 /** Source restrictions describe the current document; they are not authored timeline content. */
-export function timelineContent(timeline: Timeline) {
+export function timelineContent({
+  footageScenes: _footageScenes,
+  ...timeline
+}: Timeline) {
   return {
     ...timeline,
     ...(timeline.authoredAudioGroups && {
@@ -2949,6 +2978,14 @@ export function applyTrackMix(
   for (const clip of timeline.clips) {
     const element = parsed.elements.get(clip.id)!;
     const changes = clipChanges(clip, clip, element, timeline.fps, false, mix);
+    if (clip.kind === "composition") {
+      const gain = mixSilences(mix, clip)
+        ? 0
+        : (timeline.tracks.find(({ index }) => index === clip.track)?.volume ??
+          1);
+      if (gain !== 1 || element.attrs[SCENE_GAIN_ATTRIBUTE] !== undefined)
+        changes.push([SCENE_GAIN_ATTRIBUTE, gain === 1 ? null : String(gain)]);
+    }
     for (const edge of plain.get(clip.id) ?? [])
       changes.push(...transitionAttributes(edge, null, false, timeline.fps));
     if ((clip.hasAudio || clip.versionSilent) && !clip.authoredAudioGroupId) {

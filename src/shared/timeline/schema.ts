@@ -770,6 +770,13 @@ export const TimelineSchema = z.object({
     .describe(
       "Font families the project declares; a title's font is one of these or null. Omitted when it declares none.",
     ),
+  /** Projected by the server from the scene files on disk, never written back. */
+  footageScenes: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Scenes on this timeline that play video or audio, in their own file or a scene inside it, by src. A ripple cuts them as it cuts footage, and shortens other scenes in place. Omitted when there are none.",
+    ),
 });
 
 export const InsertClipSchema = z.object({

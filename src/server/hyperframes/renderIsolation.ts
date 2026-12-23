@@ -18,6 +18,7 @@ import {
   sampleGridAudio,
 } from "./audioClock.ts";
 import { useFreezeExportSources } from "./freezeSources.ts";
+import { mixSceneSound } from "./sceneSound.ts";
 import { dropSilentVersions } from "./silentVersions.ts";
 import { ExportStageError } from "./renderFailure.ts";
 import { MEDIA_TRASH, mediaKind } from "../../shared/media.ts";
@@ -365,11 +366,8 @@ export function registerRenderIsolation(
     transformCompiledHtml: async (html, projectDir, entryFile, variables) => {
       const { rebaseCompiledImageVariables } =
         await import("./imageVariables.ts");
-      return rebaseCompiledImageVariables(
-        html,
-        projectDir,
-        entryFile,
-        variables,
+      return mixSceneSound(
+        rebaseCompiledImageVariables(html, projectDir, entryFile, variables),
       );
     },
     captureRuntime: (source) => renderCaptureRuntime(source, adjustment),

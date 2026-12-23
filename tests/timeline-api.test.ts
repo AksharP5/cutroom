@@ -16,9 +16,11 @@ import {
   ProjectDocumentSchema,
   ProjectSummarySchema,
 } from "../src/shared/project";
-import type { CommandInput } from "../src/shared/timeline/schema";
+import { applyAll } from "../src/shared/timeline/apply";
+import type { CommandInput, Timeline } from "../src/shared/timeline/schema";
 import {
   ClipboardSchema,
+  CommandSchema,
   EDIT_HISTORY_HEADER,
   TimelineViewSchema,
 } from "../src/shared/timeline/schema";
@@ -3327,6 +3329,139 @@ test("a sped-up clip whose written source start falls between frames joins back 
     expect(await readFile(join(project.path, "index.html"), "utf8")).toBe(html);
   } finally {
     await close();
+  }
+});
+
+test("ripple cuts scenes that play footage, however deep, and shortens the rest", async () => {
+  const fixture = await timelineFixture();
+  const { project } = fixture;
+  const page = (id: string, body: string) =>
+    `<main data-composition-id="${id}" data-duration="10" data-fps="30">\n${body}\n</main>\n`;
+  const host = (id: string, src: string, track: number, extra = "") =>
+    `  <div id="${id}" class="clip" data-composition-src="${src}" data-start="0" data-duration="10" data-track-index="${track}"${extra}></div>`;
+  const video =
+    '  <video id="shot" src="shot.mp4" data-start="0" data-duration="10" data-track-index="0"></video>';
+  const card = '  <h1 id="words">Ada &lt;video&gt;</h1><!-- <video> -->';
+  try {
+    const html = page(
+      "main",
+      [
+        host("footage", "Footage.html", 0),
+        host("outer", "Outer.html", 1),
+        host("sound", "Sound.html", 2),
+        host("graphic", "Graphic.html", 3),
+        host("missing", "Missing.html", 4),
+        host(
+          "versioned",
+          "Graphic.html",
+          5,
+          ` data-cutroom-versions='${JSON.stringify([
+            { name: "Card", src: "Graphic.html" },
+            { name: "Take", src: "Footage.html" },
+          ])}'`,
+        ),
+      ].join("\n"),
+    );
+    const files = {
+      "index.html": html,
+      "Footage.html": page("footage", `${video}\n${card}`),
+      "Outer.html": page("outer", host("inner", "Footage.html", 0)),
+      "Sound.html": page(
+        "sound",
+        '  <audio id="bed" src="bed.wav" data-start="0" data-duration="10" data-track-index="0"></audio>',
+      ),
+      "Graphic.html": page("graphic", card),
+    };
+    for (const [name, content] of Object.entries(files))
+      await writeFile(join(project.path, name), content);
+    const base = `/projects/${project.id}`;
+    const pieces = ({ timeline }: { timeline: Timeline }, src: string) =>
+      timeline.clips
+        .filter((clip) => clip.src === src && clip.track < 5)
+        .map(({ start, duration, mediaStart }) => [
+          start,
+          duration,
+          mediaStart,
+        ]);
+    const cut = async (commands: CommandInput[]) => {
+      const before = TimelineViewSchema.parse(
+        await (await fixture.request(`${base}/timeline`)).json(),
+      );
+      const response = await fixture.request(`${base}/commands`, "POST", {
+        expectedRevision: before.revision,
+        commands,
+      });
+      expect(response.status).toBe(200);
+      const after = TimelineViewSchema.parse(await response.json());
+      // The editor applies the same commands to the timeline it was sent before the server answers.
+      const shown = applyAll(
+        before.timeline,
+        commands.map((command) => CommandSchema.parse(command)),
+        { composition: "index.html" },
+      );
+      const layout = ({ clips }: Timeline) =>
+        clips
+          .map(
+            ({ track, src, start, duration, mediaStart }) =>
+              `${track} ${start} ${duration} ${mediaStart} ${src}`,
+          )
+          .sort();
+      expect(layout(shown)).toEqual(layout(after.timeline));
+      expect(
+        (await fixture.request(`${base}/history/undo`, "POST")).status,
+      ).toBe(200);
+      for (const [name, content] of Object.entries(files))
+        expect(await readFile(join(project.path, name), "utf8")).toBe(content);
+      return after;
+    };
+
+    const one = await cut([
+      { type: "removeRange", from: 60, to: 90, ripple: true },
+    ]);
+    for (const src of ["Footage.html", "Outer.html", "Sound.html"])
+      expect(pieces(one, src)).toEqual([
+        [0, 60, 0],
+        [60, 210, 3],
+      ]);
+    for (const src of ["Graphic.html", "Missing.html"])
+      expect(pieces(one, src)).toEqual([[0, 270, 0]]);
+
+    const two = await cut([
+      {
+        type: "removeRanges",
+        ranges: [
+          { from: 30, to: 60 },
+          { from: 120, to: 150 },
+        ],
+        ripple: true,
+      },
+    ]);
+    expect(pieces(two, "Outer.html")).toEqual([
+      [0, 30, 0],
+      [30, 60, 2],
+      [90, 150, 5],
+    ]);
+    expect(pieces(two, "Graphic.html")).toEqual([[0, 240, 0]]);
+
+    // The version showing when the cut is made decides.
+    const switched = await cut([
+      { type: "setVersion", clipId: "versioned", version: 1 },
+      { type: "removeRange", from: 60, to: 90, ripple: true },
+    ]);
+    expect(
+      switched.timeline.clips
+        .filter(({ track }) => track === 5)
+        .map(({ start, duration, mediaStart }) => [
+          start,
+          duration,
+          mediaStart,
+        ]),
+    ).toEqual([
+      [0, 60, 0],
+      [60, 210, 3],
+    ]);
+  } finally {
+    await fixture.close();
   }
 });
 
