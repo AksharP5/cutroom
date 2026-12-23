@@ -82,7 +82,7 @@ Icons come from `@phosphor-icons/react` in Regular weight, switching to Fill for
 
 ## Timeline, viewer, and feedback
 
-Shared heights keep panel edges aligned: `--size-bar` for the header, `--size-transport` for the bar under the picture, `--size-tab-row`, `--size-panel-head`, `--size-section-head`, `--size-inspector-head`, `--size-inspector-row`, `--size-field`, `--size-row`, `--size-media-row`, `--size-ledger-row`, and `--size-ruler`.
+Shared heights keep panel edges aligned: `--size-bar` for the header, `--size-transport` for the bar under the picture, `--size-tab-row`, `--size-panel-head`, `--size-section-head`, `--size-inspector-head`, `--size-inspector-section`, `--size-inspector-row`, `--size-field`, `--size-row`, `--size-media-row`, `--size-ledger-row`, and `--size-ruler`.
 
 Radii scale at roughly a quarter of element height, from `--radius-clip` to `--radius-modal`. The picture frame is square.
 

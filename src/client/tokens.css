@@ -290,6 +290,7 @@
   --size-field: 24px;
   --size-section-head: 30px;
   --size-inspector-head: 44px;
+  --size-inspector-section: 36px; /* a section's title row */
   --size-inspector-label: 68px;
   --size-inspector-value: 52px; /* a short value beside its own control, such as a grade slider */
   --size-inspector-row: 28px;

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { MouseEvent } from "react";
 import { create } from "zustand";
 import {
   ArrowCounterClockwise,
@@ -295,6 +296,19 @@ function CombinedGain({
       <span aria-hidden="true">Net</span>
       <output aria-label="Combined static gain">{text}</output>
     </div>
+  );
+}
+
+/** A section opened near the panel's foot moves up to show what it holds. */
+function showOpenedSection({ target }: MouseEvent) {
+  if (!(target instanceof Element)) return;
+  const section = target.closest("summary")?.parentElement;
+  if (!(section instanceof HTMLDetailsElement) || section.open) return;
+  section.addEventListener(
+    "toggle",
+    () =>
+      requestAnimationFrame(() => section.scrollIntoView({ block: "nearest" })),
+    { once: true },
   );
 }
 
@@ -595,7 +609,11 @@ export function Inspector({
     />
   );
   const content = (
-    <div className="inspector-subject" inert={selectionPending}>
+    <div
+      className="inspector-subject"
+      inert={selectionPending}
+      onClick={showOpenedSection}
+    >
       {timeline && selection.ids.size > 1 && !subject ? (
         <div className="inspector-content">
           <p className="inspector-empty">{selection.ids.size} clips selected</p>
