@@ -66,18 +66,18 @@ test("the timeline takes its share of the window, fits seven tracks, and keeps a
     })
     .toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
-  // 32% of 900 px is 288 px, so the 296 px floor holds.
-  await expect(divider).toHaveAttribute("aria-valuenow", "296");
+  // 32% of 900 px is 288 px, so the 300 px floor holds.
+  await expect(divider).toHaveAttribute("aria-valuenow", "300");
   await expect.poll(() => allTracksShow(page)).toBe(true);
   await expect
     .poll(async () => {
       const box = await page.locator(".edit-picture").boundingBox();
-      return box && box.width >= 772 && box.height >= 434;
+      return box && box.width >= 764 && box.height >= 429;
     })
     .toBe(true);
-  // At the 296 px floor the seven tracks fill the timeline without a scroll.
+  // At the 300 px floor the seven tracks fill the timeline without a scroll.
   await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(divider).toHaveAttribute("aria-valuenow", "296");
+  await expect(divider).toHaveAttribute("aria-valuenow", "300");
   await expect
     .poll(() =>
       page
@@ -97,15 +97,15 @@ test("the timeline takes its share of the window, fits seven tracks, and keeps a
   await expect
     .poll(() => divider.boundingBox().then((box) => box!.y))
     .toBeLessThan(seam.y - 90);
-  expect((await timeline.boundingBox())!.height).toBe(296);
+  expect((await timeline.boundingBox())!.height).toBe(300);
   await page.mouse.up();
-  await expect(divider).toHaveAttribute("aria-valuenow", "396");
-  expect((await timeline.boundingBox())!.height).toBe(396);
+  await expect(divider).toHaveAttribute("aria-valuenow", "400");
+  expect((await timeline.boundingBox())!.height).toBe(400);
 
   await divider.press("ArrowDown");
-  await expect(divider).toHaveAttribute("aria-valuenow", "380");
+  await expect(divider).toHaveAttribute("aria-valuenow", "384");
   await page.reload();
-  await expect(divider).toHaveAttribute("aria-valuenow", "380");
+  await expect(divider).toHaveAttribute("aria-valuenow", "384");
   await divider.dblclick();
-  await expect(divider).toHaveAttribute("aria-valuenow", "296");
+  await expect(divider).toHaveAttribute("aria-valuenow", "300");
 });

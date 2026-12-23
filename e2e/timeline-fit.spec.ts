@@ -86,7 +86,7 @@ test("cuts between narrow and wide clips always break the rail", async ({
           ...[0, 1, 2].map((channel) =>
             Math.abs(
               pixels[(cut - 1) * 4 + channel]! -
-                pixels[(cut - 3) * 4 + channel]!,
+                pixels[(cut - 6) * 4 + channel]!,
             ),
           ),
         ),

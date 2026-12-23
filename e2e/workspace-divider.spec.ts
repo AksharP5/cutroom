@@ -50,7 +50,7 @@ test("the left divider keeps room for the viewer and remembers its width across 
   await newWindow.close();
 
   await page.setViewportSize({ width: 1440, height: 1050 });
-  await expect(divider).toHaveAttribute("aria-valuenow", "548");
+  await expect(divider).toHaveAttribute("aria-valuenow", "540");
   await page.setViewportSize({ width: 1720, height: 1050 });
   await expect(divider).toHaveAttribute("aria-valuenow", "560");
   await divider.dblclick();

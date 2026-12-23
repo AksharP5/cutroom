@@ -7,6 +7,7 @@ import type { AudioTrackRole, Clip, Fps } from "../../shared/timeline/schema";
 import { clipEnd } from "../../shared/timeline/apply";
 import {
   CLIP_GAP_MIN_WIDTH,
+  NAME_STRIP_MIN_HEIGHT,
   clipBox,
   clipNamed,
   changedFrames,
@@ -106,6 +107,8 @@ export interface Slide {
 
 /** Waveform columns for one row, by whether their clip is on, and by colour. */
 const paths = () => ({
+  /** The loudest moments of a column that holds many, under how loud it is throughout. */
+  reach: { audio: new Path2D(), video: new Path2D(), voiceover: new Path2D() },
   on: { audio: new Path2D(), video: new Path2D(), voiceover: new Path2D() },
   off: { audio: new Path2D(), video: new Path2D(), voiceover: new Path2D() },
 });
@@ -115,6 +118,9 @@ const SETTLE_MS = 150;
 /** Height of the sound strip along the bottom of a video clip's filmstrip. */
 const BAND = 12;
 const BAND_SCRIM = 0.82;
+/** From this much sound in one stored peak, a column is drawn from several of the next finer level. */
+const DENSE_SECONDS = 0.1;
+const WAVE_REACH = 0.4;
 const NO_FADES = { fadeIn: 0, fadeOut: 0 };
 /** A caption line narrower than this joins its neighbours, so a zoomed-out lane shows stretches of speech. */
 const LINE_MIN = 4;
@@ -166,7 +172,7 @@ export function createBodies(
     nameStrip: parseFloat(token("--size-clip-name")),
     line: token("--clip-comp-head"),
     lineText: token("--clip-comp-text"),
-    lineSize: parseFloat(token("--type-2xs")),
+    lineSize: parseFloat(token("--type-lane")),
     lineFamily: token("--font-sans"),
     radius: parseFloat(token("--radius-clip")),
     railColor: {
@@ -185,6 +191,7 @@ export function createBodies(
       composition: token("--clip-comp-body"),
       element: token("--clip-comp-body"),
     } satisfies Record<Clip["kind"], string>,
+    head: token("--clip-video-head"),
     wave: {
       audio: token("--wave-audio"),
       video: token("--wave-video"),
@@ -425,9 +432,12 @@ export function createBodies(
           all = media.peaks(src, level, at, fetch) !== undefined && all;
         return all;
       };
-      const target = peakLevel(
+      const fitted = peakLevel(
         ramp ? (sourceAt(xb) - sourceAt(xa)) / (xb - xa) : perPixel,
       );
+      // Zoomed out, a column's one peak hides its pauses, so it reads several and shows both.
+      const dense = bucketSeconds(fitted) >= DENSE_SECONDS;
+      const target = dense ? fitted - 1 : fitted;
       // Until the level for this zoom arrives, a neighbouring one already in memory is drawn.
       const level = loaded(target, true)
         ? target
@@ -466,6 +476,8 @@ export function createBodies(
         );
         let low = Infinity;
         let high = -Infinity;
+        let sum = 0;
+        let count = 0;
         for (let bucket = from; bucket < to; bucket++) {
           const chunk = Math.floor(bucket / PEAK_CHUNK);
           if (chunk !== held) {
@@ -477,6 +489,8 @@ export function createBodies(
           if (!pairs || at + 1 >= pairs.length) break;
           if (pairs[at]! < low) low = pairs[at]!;
           if (pairs[at + 1]! > high) high = pairs[at + 1]!;
+          sum += Math.max(-pairs[at]!, pairs[at + 1]!);
+          count++;
         }
         if (high < low) continue;
         const gain = waveformScale(
@@ -489,8 +503,15 @@ export function createBodies(
         // A boosted peak stops at the body's edge.
         const top = Math.min(1, high * gain);
         const bottom = Math.max(-1, low * gain);
+        const usual = dense ? Math.min(1, (sum / count) * gain) : 1;
         if (floor) {
           const tall = Math.round(Math.max(-bottom, top) * span);
+          if (dense && clip.enabled) {
+            const body = Math.min(tall, Math.round(usual * span));
+            waves.reach[tone].rect(x, y1 - tall, 1, tall - body);
+            bars.rect(x, y1 - Math.max(1, body), 1, Math.max(1, body));
+            continue;
+          }
           bars.rect(x, y1 - Math.max(1, tall), 1, Math.max(1, tall));
           continue;
         }
@@ -795,6 +816,26 @@ export function createBodies(
       ctx.globalAlpha = alpha;
       waves = paths();
       const corners: [number, number][] = [];
+      const rounded = new Path2D();
+      /** Cuts a clip's own corners out of the media over it, whose tiles are square. */
+      const round = (x0: number, x1: number, y0: number, y1: number) => {
+        const r = tokens.radius * dpr;
+        const turn = Math.PI / 2;
+        for (const [x, y, side, end, from] of [
+          [x0, y0, 1, 1, 2 * turn],
+          [x1, y0, -1, 1, 3 * turn],
+          [x1, y1, -1, -1, 0],
+          [x0, y1, 1, -1, turn],
+        ] as const) {
+          rounded.moveTo(x, y);
+          rounded.arc(x + side * r, y + end * r, r, from, from + turn);
+          rounded.closePath();
+        }
+      };
+      const strip =
+        row.height >= NAME_STRIP_MIN_HEIGHT
+          ? Math.round(tokens.nameStrip * dpr)
+          : 0;
       /** A clip that is off is grey and dimmed, as its box is. */
       const dim = (off: boolean) => {
         ctx.filter = off ? tokens.off.filter : "none";
@@ -839,6 +880,11 @@ export function createBodies(
             clip.duration * ppf < CLIP_GAP_MIN_WIDTH
               ? Math.min(hair, w - hair)
               : 0;
+          // Too narrow for its words, a title is a solid mark of its kind.
+          if (clip.duration * ppf < CLIP_GAP_MIN_WIDTH && clip.src === null) {
+            path.rail.roundRect(x, y, w - notch, h, radius / 2);
+            continue;
+          }
           path.rail.roundRect(x, y, w - notch, tokens.rail * dpr, [
             radius,
             notch ? 0 : radius,
@@ -954,9 +1000,15 @@ export function createBodies(
         const down = Math.round((shift?.y ?? 0) * dpr);
         const clipTop = bare + down;
         const clipBottom = y1 + down;
+        const wide = clip.duration * ppf >= CLIP_GAP_MIN_WIDTH;
         if (pictured) {
+          const head = wide ? strip : 0;
           dim(!clip.enabled);
-          film([clip], src, x1, clipTop, clipBottom, inView, !named);
+          if (head) {
+            ctx.fillStyle = tokens.head;
+            ctx.fillRect(x0, clipTop, x1 - x0, head);
+          }
+          film([clip], src, x1, clipTop + head, clipBottom, inView, !named);
           dim(false);
         }
         const floor =
@@ -971,8 +1023,15 @@ export function createBodies(
             pictured,
             rowRole,
           );
-        if (pictured || floor)
-          corners.push([x0, clipBottom], [x1 - hair, clipBottom]);
+        if (!pictured && !floor) continue;
+        if (wide)
+          round(x0, x1, clipTop - Math.round(tokens.rail * dpr), clipBottom);
+        else corners.push([x0, clipBottom], [x1 - hair, clipBottom]);
+      }
+      ctx.globalAlpha = alpha * WAVE_REACH;
+      for (const kind of ["audio", "video", "voiceover"] as const) {
+        ctx.fillStyle = tokens.wave[kind];
+        ctx.fill(waves.reach[kind]);
       }
       for (const state of ["on", "off"] as const)
         for (const kind of ["audio", "video", "voiceover"] as const) {
@@ -983,6 +1042,10 @@ export function createBodies(
       dim(false);
       // The clips' rounded bottom corners, which tiles and floor waves would cover.
       for (const [x, y] of corners) ctx.clearRect(x, y - hair, hair, hair);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.fill(rounded);
+      ctx.globalCompositeOperation = "source-over";
     }
     if (backs.size) {
       // The CSS clip backs sit below the media, including the pixels behind rounded corners.

@@ -6,6 +6,26 @@ import type { Track } from "../../shared/timeline/schema";
 import { FULL_HEADER_HEIGHT, trackRows } from "./math";
 import type { Row, RowLayout, RowSizes } from "./math";
 
+/**
+ * The heights kept once `row` is set by hand. Normal shares the timeline's height, so the rows
+ * above keep the height they show: the edge being moved stays where the hand puts it.
+ */
+export function setRowHeight(
+  { rows }: RowLayout,
+  { fill, heights }: RowSizes,
+  row: Row,
+  height: number,
+) {
+  const above = fill ? rows.filter(({ top }) => top < row.top) : [];
+  return {
+    ...Object.fromEntries(
+      above.map(({ track, height }) => [track.index, height]),
+    ),
+    ...heights,
+    [row.track.index]: height,
+  };
+}
+
 /** A height drag moves row containers, never the individual clips they hold. */
 export function useTrackResize(options: {
   root: RefObject<HTMLDivElement | null>;
@@ -52,11 +72,11 @@ export function useTrackResize(options: {
     queued.current = 0;
     const drag = active.current;
     if (!drag) return;
-    const { tracks, sizes, settings } = latest.current;
+    const { tracks, sizes, layout } = latest.current;
     show(
       trackRows(tracks, {
         ...sizes,
-        heights: { ...settings.heights, [drag.row.track.index]: drag.height },
+        heights: setRowHeight(layout, sizes, drag.row, drag.height),
       }),
     );
   }
@@ -72,10 +92,12 @@ export function useTrackResize(options: {
     if (commit && drag.height !== drag.row.height)
       latest.current.save({
         ...latest.current.settings,
-        heights: {
-          ...latest.current.settings.heights,
-          [drag.row.track.index]: drag.height,
-        },
+        heights: setRowHeight(
+          latest.current.layout,
+          latest.current.sizes,
+          drag.row,
+          drag.height,
+        ),
       });
   }
   useEffect(() => {

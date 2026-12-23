@@ -213,14 +213,16 @@ test("track height and density survive reload, gain follows the pointer at each,
       )
       .toBe(true);
   const height = page.getByRole("separator", { name: "Height V1" });
-  await expect(height).toHaveAttribute("aria-valuenow", "56");
+  const upperHeight = page.getByRole("separator", { name: "Height V2" });
+  await expect(height).toHaveAttribute("aria-valuenow", "115");
+  await expect(upperHeight).toHaveAttribute("aria-valuenow", "59");
   const titleTop = (await page.locator('[data-clip="title"]').boundingBox())!.y;
   const upperTop = (await page.locator('[data-clip="upper"]').boundingBox())!.y;
   const box = (await height.boundingBox())!;
   await page.mouse.move(box.x + 60, box.y + 2);
   await page.mouse.down();
   await page.mouse.move(box.x + 60, box.y + 66, { steps: 12 });
-  await expect(height).toHaveAttribute("aria-valuenow", "120");
+  await expect(height).toHaveAttribute("aria-valuenow", "179");
   expect((await page.locator('[data-clip="title"]').boundingBox())!.y).toBe(
     titleTop,
   );
@@ -233,9 +235,9 @@ test("track height and density survive reload, gain follows the pointer at each,
       async () =>
         (await (await request.get(`${api}/timeline-view`)).json()).heights,
     )
-    .toEqual({ "0": 120 });
+    .toEqual({ "0": 179, "2": 59 });
   await page.reload();
-  await expect(height).toHaveAttribute("aria-valuenow", "120");
+  await expect(height).toHaveAttribute("aria-valuenow", "179");
   await chooseDensity("Compact");
   await expect(height).toHaveAttribute("aria-valuenow", "32");
   await expect(
@@ -350,5 +352,5 @@ test("track height and density survive reload, gain follows the pointer at each,
   await writeFile(join(project.path, ".cutroom/view.json"), "{broken");
   await page.reload();
   await shownDensity("Normal");
-  await expect(height).toHaveAttribute("aria-valuenow", "56");
+  await expect(height).toHaveAttribute("aria-valuenow", "115");
 });

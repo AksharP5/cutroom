@@ -9,6 +9,8 @@ import {
   Pause,
   Play,
   Repeat,
+  SkipBack,
+  SkipForward,
   SpeakerHigh,
   SpeakerLow,
   SpeakerSlash,
@@ -426,7 +428,25 @@ export function TransportBar({
         {views}
       </div>
       <div className="shell-transport">
-        <PlayButton player={player} className="edit-icon" />
+        <button
+          className="edit-icon"
+          aria-label={keymap.controlClipPrev.label}
+          data-tip={keymap.controlClipPrev.label}
+          data-tip-keys={keymap.controlClipPrev.keys.join(", ")}
+          onClick={() => runAction("controlClipPrev")}
+        >
+          <SkipBack weight="fill" />
+        </button>
+        <PlayButton player={player} className="edit-icon shell-play" />
+        <button
+          className="edit-icon"
+          aria-label={keymap.controlClipNext.label}
+          data-tip={keymap.controlClipNext.label}
+          data-tip-keys={keymap.controlClipNext.keys.join(", ")}
+          onClick={() => runAction("controlClipNext")}
+        >
+          <SkipForward weight="fill" />
+        </button>
         <span className="edit-shuttle" aria-label="Playback speed">
           {speedLabel(state)}
         </span>

@@ -60,10 +60,11 @@
   /* Surfaces: zero chroma (R=G=B) so nothing tints the picture. The window is the ground.
      Panels sit on it, 6px apart, each with a 1px ring. Floats sit over everything. */
   --surface-ground: #050505; /* the window behind the panels, the viewer stage, the ruler and lanes, Home */
-  --surface-panel: #0e0e0e; /* a panel: media, agent, inspector, the timeline bar, track heads, meters. 1.06 on the ground; its ring draws the edge */
-  --surface-raised: #191919; /* wells: fields, the composer, your message, a secondary button, the header notice. 1.10 on a panel, so no outline */
-  --surface-float: #1c1c1c; /* menu, popover, tooltip */
-  --surface-active: #2a2a2a; /* a switch that is on, the active segment (static, not animated) */
+  --surface-panel: #101010; /* a panel: media, agent, inspector, the timeline bar, track heads, meters. 1.07 on the ground; its ring draws the edge */
+  --surface-raised: #1c1c1c; /* wells: fields, the composer, your message, a secondary button, the header notice. 1.12 on a panel, so no outline */
+  --surface-float: #1f1f1f; /* menu, popover, tooltip */
+  --surface-ask: #262626; /* what you asked, in the chat */
+  --surface-active: #303030; /* a switch that is on, the active segment (static, not animated) */
   --surface-hud: rgb(8 8 8 / 0.92); /* everything drawn over a picture: HUD, readouts, captions, a run's name. Never blurred. Over a white frame it is #1c1c1c, so every text tone still passes */
   --overlay-hover: rgb(255 255 255 / 0.07); /* drawn on a ::before, faded by opacity */
   --overlay-press: rgb(255 255 255 / 0.11);
@@ -80,24 +81,24 @@
   --edge-catch: rgb(255 255 255 / 0.06); /* 1px top edge inside a floating surface: a black shadow cannot lift it off a black page */
   --shadow-float: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 12px 32px rgb(0 0 0 / 0.6); /* menu, popover, tooltip */
   --shadow-modal: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 28px 72px rgb(0 0 0 / 0.7);
-  --panel-ring: rgb(255 255 255 / 0.06); /* the 1px edge of a panel, drawn inside it (#1c1c1c on a panel) */
+  --panel-ring: rgb(255 255 255 / 0.08); /* the 1px edge of a panel, drawn inside it (#232323 on a panel) */
   --panel-ring-focus: rgb(255 255 255 / 0.36); /* the panel that has the keys. 3.2 on the ground, so focus is never colour alone */
   --picture-ring: 0 0 0 1px rgb(255 255 255 / 0.07); /* so a black frame still has an edge */
 
   /* Lines: white at an alpha, so one token reads the same on every surface it sits on. */
-  --line-lane: rgb(255 255 255 / 0.035); /* seam between timeline lanes (#0e0e0e on the well) */
-  --line-subtle: rgb(255 255 255 / 0.05); /* hairlines between rows and sections (#1a1a1a on panel) */
+  --line-lane: rgb(255 255 255 / 0.05); /* seam between timeline lanes (#121212 on the well) */
+  --line-subtle: rgb(255 255 255 / 0.07); /* hairlines between rows and sections (#212121 on panel) */
   --line: rgb(255 255 255 / 0.1); /* separators inside a panel, the picture and sound track divider, the ring on a float (#262626 on panel) */
   --line-field: rgb(255 255 255 / 0); /* a well has no outline at rest: its fill is the edge. Kept so readers of the name keep working */
   --line-strong: rgb(255 255 255 / 0.2); /* a hovered well or divider (#3c3c3c on panel) */
 
   /* Text. Ratios: well / panel / raised / float */
-  --text-primary: #ededed; /* 17.4 ground / 16.5 panel / 15.0 raised / 14.6 float */
-  --text-secondary: #a8a8a8; /* 8.6 / 8.1 / 7.4 / 7.2 */
-  --text-tertiary: #8a8a8a; /* 5.9 / 5.6 / 5.1 / 5.0; becomes --text-secondary on a hovered, pressed or active backing */
-  --text-quiet: #6a6a6a; /* 3.8 / 3.6 / 3.3; leading zero groups of a timecode only, never a whole value */
-  --glyph: #707070; /* 4.1 / 3.9 / 3.6 / 3.5; idle icons, major ticks, unchecked boxes, idle keyframe diamonds */
-  --glyph-faint: #454545; /* decoration only: minor ticks, drag grips */
+  --text-primary: #ededed; /* 17.4 ground / 16.3 panel / 14.6 raised / 14.1 float */
+  --text-secondary: #b8b8b8; /* 10.3 / 9.6 / 8.6 / 8.3 */
+  --text-tertiary: #9c9c9c; /* 7.4 / 6.9 / 6.2 / 6.0; becomes --text-secondary on a hovered, pressed or active backing */
+  --text-quiet: #7a7a7a; /* 4.7 / 4.4 / 4.0; leading zero groups of a timecode only, never a whole value */
+  --glyph: #868686; /* 5.6 / 5.2 / 4.7 / 4.5; idle icons, major ticks, unchecked boxes, idle keyframe diamonds */
+  --glyph-faint: #525252; /* decoration only: minor ticks, drag grips */
   /* Curve lines, one per channel; marks only, never text. */
   --curve-master: #ededed;
   --curve-red: #e5605a;
@@ -244,14 +245,15 @@
   --weight-medium: 500;
   --weight-semibold: 600;
 
-  --type-2xs: 11px; /* ruler labels, marker names, clip names, track ids, meter scale. Weight 500. Nothing in the interface is smaller */
+  --type-2xs: 12px; /* ruler labels, marker names, clip names, track ids, meter scale. Weight 500 */
+  --type-lane: 11px; /* caption lines in a lane and the mixer's fader scale, where they have least room */
   --type-xs: 12px; /* meta, lengths, key names, a tab's count */
   --type-sm: 13px; /* rows, controls, tabs, section heads, every field: the size of the interface */
   --type-md: 13px; /* chat, dialog body, project names, the HUD; it differs from sm by line height */
   --type-lg: 15px; /* dialog titles. Weight 600 */
   --type-display: 20px; /* an empty project's heading only. Weight 600 */
   --type-title: 28px; /* Home's heading only. Weight 600 */
-  --type-clock: 18px; /* the current time, the one large value. Weight 600 */
+  --type-clock: 22px; /* the current time, the one large value. Weight 600 */
   --tracking-2xs: 0.005em; /* Inter opens up below 12px */
   --tracking-xs: 0em;
   --tracking-sm: -0.003em;
@@ -262,7 +264,7 @@
   --leading-tight: 14px;
   --leading-body: 18px;
   --leading-chat: 19px;
-  --leading-clock: 22px;
+  --leading-clock: 26px;
   --leading-code: 17px; /* fenced code in chat */
 
   /* Space: 4px base */
@@ -275,14 +277,16 @@
   --space-8: 32px;
 
   /* The shell: panels on the ground */
-  --gap-panel: 6px; /* between panels, and from the window edge */
+  --gap-panel: 8px; /* between panels, and from the window edge */
 
   /* Fixed sizes */
-  --size-bar: 44px; /* the header, and the bar between the viewer and the timeline */
-  --size-icon-button: 26px;
+  --size-transport: 56px; /* the bar between the picture and the timeline */
+  --size-bar: 44px; /* the header */
+  --size-icon-button: 28px;
   --size-icon-button-sm: 22px; /* picture tools in the header, panel close */
   --size-transport-button: 28px;
-  --size-tab-row: 38px;
+  --size-play: 40px; /* the one round control */
+  --size-tab-row: 44px;
   --size-field: 24px;
   --size-section-head: 30px;
   --size-inspector-head: 44px;
@@ -305,10 +309,10 @@
   --size-row: 28px;
   --size-media-row: 30px;
   --size-ledger-row: 24px; /* inspector change and marker rows */
-  --size-ruler: 32px; /* bands: agent span 0-3 with 8px end ticks, labels 9-19, flags, marker names and playhead head 21-31 */
+  --size-ruler: 36px; /* bands: agent span 0-3 with 8px end ticks, labels 9-19, flags, marker names and playhead head 21-31 */
   --ruler-pin-top: 2px;
   --ruler-label-top: 9px;
-  --ruler-flag-top: 21px;
+  --ruler-flag-top: 23px;
   --size-track-head: 176px; /* names are 13px, and a hovered compact head needs room for its switches beside its id */
   --size-track-video: 56px;
   --size-track-audio: 44px;
@@ -317,10 +321,10 @@
   --size-track-audio-tall: 80px;
   --size-track-button: 20px;
   --size-track-button-compact: 18px;
-  --size-clip-name: 16px; /* a run's name, a selected clip's paper label, at 11px */
+  --size-clip-name: 16px; /* a clip's name strip */
   --size-source-strip: 52px; /* a source's filmstrip and sound under its picture */
   --size-source-wave: 16px;
-  --size-meter: 39px;
+  --size-meter: 48px;
   --size-chat-mark: 7px; /* agent presence, live status and running steps: a square, static */
   --size-queue-thumb-w: 48px;
   --size-queue-thumb-h: 27px;
@@ -364,13 +368,13 @@
   --width-dialog: 480px;
   /* 32% of the window and never under 296px, sized for the compact default lanes so the viewer
      keeps its share of the window */
-  --timeline-height: max(296px, 32vh);
+  --timeline-height: max(300px, 32vh);
   --timeline-height-min: 120px; /* the ruler and a few compact tracks */
   --viewer-room-min: 200px; /* the bar and a picture, above a dragged timeline */
 
   /* Radii: 2, 6, 10, 14. About a quarter of the height. The picture is square: it is the frame that exports.
      A panel is 10; what sits inside it at the 6px gap is concentric at 4 to 6. */
-  --radius-clip: 2px; /* clips, thumbnails, the hover box */
+  --radius-clip: 4px; /* clips, thumbnails, the hover box */
   --radius-inner: 4px; /* a thing inside a control, so the corners stay concentric */
   --radius-control: 6px; /* controls, fields, track buttons, the header notice */
   --radius-chip: 8px; /* the HUD, readouts, the preview frame */
@@ -446,6 +450,14 @@
   --toast-offset: -8px; /* the notice enters downward from the header edge and leaves the way it came */
   --seam-opacity: 0.7;
   --snap-rest-opacity: 0.7;
+}
+
+/* A laptop screen gives the bar's spare height back to the picture. */
+@media (max-height: 920px) {
+  :root {
+    --size-transport: 48px;
+    --size-play: 36px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -149,6 +149,9 @@ function edits({ clips, tracks }: Timeline) {
   ].sort((a, b) => a - b);
 }
 
+/** The viewer keeps this much above a fitted picture and on either side of it. */
+const PICTURE_INSET = 12;
+
 /** Cutroom's own editor: the header over the picture, the viewer, the bar, and the timeline. */
 export function EditPage({
   projectId,
@@ -304,10 +307,12 @@ export function EditPage({
       const low =
         stage.clientHeight -
         parseFloat(style.paddingBottom) -
-        (risen ? row + gap : 0);
-      // Matches the viewer's fit: 12px above the picture and 12px either side.
+        (risen ? row + gap - PICTURE_INSET : 0);
+      // Matches the viewer's fit.
       const fit = (w: number, h: number) =>
-        Math.floor(Math.min(w - 24, (h - 12) * aspect));
+        Math.floor(
+          Math.min(w - 2 * PICTURE_INSET, (h - PICTURE_INSET) * aspect),
+        );
       // The project's cell covers the head row's start while the left column is closed.
       const covered = Math.max(
         0,
@@ -319,8 +324,10 @@ export function EditPage({
       // Export's width on both sides keeps the picture centred; past the cell it centres between.
       const end = Math.ceil(tools.offsetWidth + 2 * gap);
       const start = Math.max(end, covered + Math.ceil(gap));
+      // Level with the side panel unless rising makes the picture clearly larger.
       const rises =
-        fit(full - start - end, low + row + gap) > fit(full, low) + 1;
+        fit(full - start - end, low - PICTURE_INSET + row + gap) >
+        fit(full, low) * 1.06;
       setBeside((current) =>
         !rises
           ? null
@@ -1155,6 +1162,14 @@ export function EditPage({
       data-code={codeOpen}
       data-inspector={inspectorOpen}
       data-head={beside === null ? undefined : "beside"}
+      data-level={
+        (beside === null &&
+          !inspectorOpen &&
+          !sourceShown &&
+          !fullscreen &&
+          zoom === "fit") ||
+        undefined
+      }
       style={
         beside === null
           ? undefined

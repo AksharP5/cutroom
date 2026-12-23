@@ -278,7 +278,7 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
   await expect(file).toBeFocused();
   await expect(fileWell).toHaveCSS(
     "box-shadow",
-    "rgb(112, 112, 112) 0px 0px 0px 1px inset",
+    "rgb(134, 134, 134) 0px 0px 0px 1px inset",
   );
   await file.blur();
   await expect(fileWell).toHaveCSS(

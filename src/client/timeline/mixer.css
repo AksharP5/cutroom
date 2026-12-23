@@ -177,7 +177,7 @@ input.mixer-rename {
   width: 20px;
   color: var(--text-tertiary);
   /* The reading face: a tabular minus is a figure wide and would cross the strip's divider. */
-  font: var(--weight-medium) var(--type-2xs) / 1 var(--font-sans);
+  font: var(--weight-medium) var(--type-lane) / 1 var(--font-sans);
   text-align: right;
   pointer-events: none;
 }

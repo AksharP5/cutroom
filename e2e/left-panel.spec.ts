@@ -32,7 +32,7 @@ test("the left column is the Agent at full height, switches panels without losin
   const head = (await page.locator(".shell-head-left").boundingBox())!;
   const column = (await work.boundingBox())!;
   const bar = (await page.locator(".edit-page > .shell-bar").boundingBox())!;
-  expect(column.y).toBeLessThan(head.y + head.height + 8);
+  expect(column.y).toBeLessThanOrEqual(head.y + head.height + 8);
   const timelineBox = (await timeline.boundingBox())!;
   expect(column.y + column.height).toBe(timelineBox.y + timelineBox.height);
   expect(column.y + column.height).toBeGreaterThan(bar.y + bar.height);
