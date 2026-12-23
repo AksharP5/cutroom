@@ -332,7 +332,7 @@ test("a frame rate change keeps held layouts on the same moments", () => {
   ]);
 });
 
-test("a constant speed change shows each held layout on the source frames it was set on, and keyframes stay put", () => {
+test("a constant speed change shows each held layout and keyframe on the source frames it was set on", () => {
   const base = setup(true);
   const held = save(base.html, base.timeline, [
     { type: "setScene", from: 60, to: 120, scene: "inset" },
@@ -363,9 +363,9 @@ test("a constant speed change shows each held layout on the source frames it was
   expect([0, 30, 59, 60].map((f) => after[f])).toEqual(
     [0, 60, 118, 120].map((f) => before[f]),
   );
-  expect(cam(fast.timeline).keyframes?.opacity?.map((k) => k.frame)).toEqual(
-    cam(held.timeline).keyframes?.opacity?.map((k) => k.frame),
-  );
+  expect(cam(fast.timeline).keyframes?.opacity?.map((k) => k.frame)).toEqual([
+    20,
+  ]);
   // At 3x frame 20 shows source frame 60 and frame 21 shows 63, so 61 is never shown.
   for (const [from, shown] of [
     [60, "inset"],

@@ -3809,6 +3809,76 @@ test("setTiming preserves the in-point offset of a separately aligned linked sou
   expect(edited.clips.map(({ mediaStart }) => mediaStart)).toEqual([1.5, 2.5]);
 });
 
+test("a constant speed change keeps volume points and keyframes on the footage", () => {
+  const lanes = (target: string, times: number[]) => ({
+    target,
+    points: times.map((t, index) => ({ t, v: index % 2 })),
+  });
+  const automation = JSON.stringify({
+    version: 1,
+    lanes: [lanes("volume", [1, 2, 9]), lanes("fx.eq.gain", [0.5, 3])],
+  });
+  const opacity = [-10, 31, 60, 61, 62, 270].map((frame, index) => ({
+    frame,
+    value: index % 2,
+    ease: "linear" as const,
+  }));
+  const before = timeline(
+    [
+      clip("picture", 0, 31, 120, {
+        link: "pair",
+        mediaStart: 2,
+        fadeIn: 12,
+        keyframes: { opacity },
+      }),
+      clip("sound", 1, 20, 140, {
+        kind: "audio",
+        link: "pair",
+        mediaStart: 1.633333,
+        automation,
+        fadeIn: 12,
+      }),
+    ],
+    avTracks,
+  );
+  const at = (state: Timeline, id: string, frame: number) => {
+    const found = state.clips.find((item) => item.id === id)!;
+    return found.mediaStart! + (frame / 30) * found.playbackRate;
+  };
+  const times = (state: Timeline) =>
+    parseAutomation(
+      state.clips.find(({ id }) => id === "sound")!.automation!,
+    ).lanes.map(({ points }) => points.map(({ t }) => t));
+  const keyed = (state: Timeline) =>
+    state.clips
+      .find(({ id }) => id === "picture")!
+      .keyframes!.opacity!.map(({ frame }) => frame);
+  const speed = (state: Timeline, playbackRate: number) =>
+    run(state, { type: "setTiming", clipId: "picture", playbackRate });
+
+  for (const rate of [2, 0.5, 1.5]) {
+    const after = speed(before, rate);
+    times(before).forEach((lane, index) =>
+      lane.forEach((t, point) =>
+        expect(
+          at(after, "sound", times(after)[index]![point]! * 30),
+        ).toBeCloseTo(at(before, "sound", t * 30), 4),
+      ),
+    );
+    expect(after.clips.map(({ fadeIn }) => fadeIn)).toEqual([12, 12]);
+  }
+  expect(keyed(speed(before, 0.5))).toEqual([-20, 62, 120, 122, 124, 540]);
+  // The picture starts half a frame late, so 60, 61 and 62 fall on 29.5, 30 and 30.5.
+  expect(keyed(speed(before, 2))).toEqual([-5, 15, 30, 31, 32, 135]);
+  const back = speed(speed(before, 2), 1);
+  expect(keyed(back)).toEqual([-9, 31, 61, 63, 65, 271]);
+  times(before).forEach((lane, index) =>
+    lane.forEach((t, point) =>
+      expect(times(back)[index]![point]).toBeCloseTo(t, 4),
+    ),
+  );
+});
+
 test("constant speed resizes an exact half-frame tie and ripples the following cut", () => {
   const before = timeline([
     clip("shot", 0, 0, 1, { playbackRate: 2.4 }),
