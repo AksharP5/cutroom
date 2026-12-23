@@ -22,9 +22,9 @@ import {
 import type { AttributeChange } from "../timeline/composition";
 import {
   VERSION_INDEX_ATTRIBUTE,
-  VERSION_SILENT_ATTRIBUTE,
   VERSIONS_ATTRIBUTE,
 } from "../timeline/versions";
+import { VERSION_SILENT_ATTRIBUTE } from "./silentVersions";
 
 /** The preview query naming the clip whose versions a document carries, for instant switching. */
 export const AUDITION_PARAM = "cutroom-audition";

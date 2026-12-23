@@ -154,3 +154,66 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   120_000,
 );
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a clip showing a silent version exports without its sound, and the clip after it still plays",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-silent-version-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({ scratchDir });
+    try {
+      await Bun.$`ffmpeg -v error -f lavfi -i color=gray:size=160x120:rate=30:duration=2 -c:v libx264 -pix_fmt yuv420p ${join(root, "retake.mp4")}`;
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=1 -ac 2 ${join(root, "voice.wav")}`;
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}.stage{position:relative;width:100%;height:100%;overflow:hidden}</style></head><body><main id="main" class="stage" data-composition-id="main" data-width="160" data-height="120" data-fps="30" data-duration="2">
+<video id="take" src="retake.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+<audio id="take-audio" src="retake.mp4" data-cutroom-version-silent muted data-start="0" data-duration="1" data-track-index="1"></audio>
+<audio id="voice" src="voice.wav" data-start="1" data-duration="1" data-track-index="1"></audio>
+</main></body></html>`,
+      );
+      const wav = join(root, "mix.wav");
+      await mix(root, 60, wav);
+      const files = [wav];
+      // An MP4 draws from the sources and a MOV captures the page, each with its own mix.
+      for (const format of ["mp4", "mov"] as const) {
+        const outputPath = join(root, `out.${format}`);
+        const state = workers.start(
+          {
+            project: { id: "silent-version", dir: root },
+            outputPath,
+            format,
+            fps: { num: 30, den: 1 },
+            quality: "standard",
+            jobId: format,
+          },
+          { filename: `out.${format}`, directory: root, range: null },
+        );
+        const deadline = Date.now() + 90_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(20);
+        expect(state.error).toBeUndefined();
+        expect(state.captureNotes ?? []).toEqual([]);
+        files.push(outputPath);
+      }
+      for (const file of files) {
+        const samples = new Float32Array(
+          (
+            await Bun.$`ffmpeg -v error -i ${file} -ac 1 -ar 48000 -f f32le -`.quiet()
+          ).arrayBuffer(),
+        );
+        const peak = (from: number, to: number) =>
+          samples
+            .subarray(from * 48_000, to * 48_000)
+            .reduce((most, sample) => Math.max(most, Math.abs(sample)), 0);
+        expect(peak(0, 0.9)).toBeLessThan(0.001);
+        expect(peak(1.1, 1.9)).toBeGreaterThan(0.05);
+      }
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
