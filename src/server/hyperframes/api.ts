@@ -730,7 +730,7 @@ export function createHyperframesApi(
                     }
                   : undefined,
                 // Each layer is an ordinary MOV render job, so the editor shows its progress.
-                render: async (layer, output, index, total) => {
+                render: async (layer, output, index, total, scenesHeard) => {
                   const stage = `Rendering layer ${index + 1} of ${total}`;
                   const progress = (percent: number) =>
                     5 + (90 * (index + percent / 100)) / total;
@@ -740,6 +740,7 @@ export function createHyperframesApi(
                       [resolve(project.path, composition)]: layerHtml(
                         parsed,
                         layer,
+                        scenesHeard,
                       ),
                     },
                     () =>

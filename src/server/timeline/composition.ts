@@ -2894,8 +2894,11 @@ export function sourceVariables(html: string, scope: CompositionScope) {
 export function applyTrackMix(
   parsed: ParsedComposition,
   plain: ReadonlyMap<string, readonly ("in" | "out")[]> = new Map(),
-  /** Leaves the timeline's look out, for a render of part of the picture that is graded elsewhere. */
-  withoutLook = false,
+  /**
+   * For a render of part of the picture that is graded and mixed elsewhere: leaves out the
+   * timeline's look and Main, and plays only these scenes, before their tracks' mix.
+   */
+  scenesHeard?: ReadonlySet<string>,
 ): string {
   const { html, timeline } = parsed;
   const mix = trackMix(timeline);
@@ -2979,10 +2982,9 @@ export function applyTrackMix(
     const element = parsed.elements.get(clip.id)!;
     const changes = clipChanges(clip, clip, element, timeline.fps, false, mix);
     if (clip.kind === "composition") {
-      const gain = mixSilences(mix, clip)
-        ? 0
-        : (timeline.tracks.find(({ index }) => index === clip.track)?.volume ??
-          1);
+      const track = timeline.tracks.find(({ index }) => index === clip.track);
+      const heard = scenesHeard?.has(clip.id) ?? !mixSilences(mix, clip);
+      const gain = !heard ? 0 : scenesHeard ? 1 : (track?.volume ?? 1);
       if (gain !== 1 || element.attrs[SCENE_GAIN_ATTRIBUTE] !== undefined)
         changes.push([SCENE_GAIN_ATTRIBUTE, gain === 1 ? null : String(gain)]);
     }
@@ -3005,7 +3007,14 @@ export function applyTrackMix(
     if (changes.length)
       edits.push(...openingTagEdits(html, element, clip.id, changes));
   }
-  if (withoutLook) edits.push(...lookRemoval(parsed));
+  if (scenesHeard)
+    edits.push(
+      ...lookRemoval(parsed),
+      ...openingTagEdits(html, parsed.root, "root", [
+        ["data-fx-chain", null],
+        [MAIN_GAIN_ATTRIBUTE, null],
+      ]),
+    );
   return applyEdits(html, edits);
 }
 

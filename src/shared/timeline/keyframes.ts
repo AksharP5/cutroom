@@ -431,6 +431,33 @@ export function shiftKeyframes(
   );
 }
 
+/**
+ * Keyframes for the same media at another constant speed: each moves to the nearest whole frame.
+ * Keyframes that would share a frame stay one frame apart, in order.
+ */
+export function retimeKeyframes(
+  keyframes: Keyframes | null,
+  frameOf: (frame: number) => number,
+): Keyframes | null {
+  if (!keyframes) return keyframes;
+  const tracks: Tracks = keyframes;
+  const retime = <P extends KeyframeProperty>(property: P): Tracks => {
+    let last = -Infinity;
+    return tracks[property]
+      ? {
+          [property]: tracks[property].map((keyframe) => {
+            last = Math.max(last + 1, Math.round(frameOf(keyframe.frame)));
+            return { ...keyframe, frame: last };
+          }),
+        }
+      : {};
+  };
+  return KEYFRAME_PROPERTIES.reduce<Tracks>(
+    (retimed, property) => ({ ...retimed, ...retime(property) }),
+    {},
+  );
+}
+
 const CSS: {
   [P in KeyframeProperty]: (value: KeyframeValues[P]) => [string, string];
 } = {
