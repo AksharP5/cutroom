@@ -1,9 +1,12 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   chmod,
   cp,
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   readlink,
   rename,
@@ -13,17 +16,30 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { z } from "zod";
 
+const execFileAsync = promisify(execFile);
+
+export const INSTALL_MARKER = ".cutroom-install.json";
+export const TRIAL_MARKER = ".cutroom-trial-version";
+export const ROLLBACK_MARKER = ".cutroom-rollback-version";
+export const FAILED_MARKER = ".cutroom-failed-version";
+
+const versionPattern = /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/;
 const appSchema = z.object({
   name: z.literal("cutroom"),
-  version: z.string().regex(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/),
+  version: z.string().regex(versionPattern),
 });
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const managedScript = "#!/bin/sh\n# Managed by Cutroom.\n";
 
+function isMissing(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
 async function writeInstalledFile(path: string, content: string, mode = 0o644) {
-  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+  const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporary, content, { mode, flag: "wx" });
     await rename(temporary, path);
@@ -32,51 +48,28 @@ async function writeInstalledFile(path: string, content: string, mode = 0o644) {
   }
 }
 
-async function requireManagedFile(path: string, marker: string) {
-  const content = await readFile(path, "utf8").catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return undefined;
+async function readTextIfPresent(path: string): Promise<string | undefined> {
+  return readFile(path, "utf8").catch((error: unknown) => {
+    if (isMissing(error)) return undefined;
     throw error;
   });
+}
+
+async function requireManagedFile(path: string, marker: string) {
+  const content = await readTextIfPresent(path);
   if (content !== undefined && !content.includes(marker))
     throw new Error(`Refusing to replace an unmanaged file: ${path}`);
 }
 
-export async function installDesktop(options: {
-  source: string;
-  dataHome?: string;
-  binHome?: string;
-}) {
-  if (process.platform !== "linux")
-    throw new Error("Desktop launcher installation currently supports Linux.");
-  const source = resolve(options.source);
-  const manifest = appSchema.parse(
-    JSON.parse(
-      await readFile(join(source, "resources/app/package.json"), "utf8"),
-    ),
-  );
-  const executable = join(source, "cutroom");
-  if (!(await lstat(executable)).isFile())
-    throw new Error("The package needs a cutroom executable.");
-  const dataHome = resolve(
-    options.dataHome ??
-      process.env.XDG_DATA_HOME ??
-      join(homedir(), ".local/share"),
-  );
-  const binHome = resolve(options.binHome ?? join(homedir(), ".local/bin"));
-  const installRoot = join(dataHome, "cutroom/app");
-  const destination = join(installRoot, manifest.version);
+async function readInstallManifest(directory: string) {
+  const raw = await readFile(join(directory, INSTALL_MARKER), "utf8");
+  return appSchema.parse(JSON.parse(raw));
+}
+
+async function ensureManagedCurrentLink(installRoot: string) {
   const current = join(installRoot, "current");
-  const wrapper = join(binHome, "cutroom");
-  const desktop = join(
-    dataHome,
-    "applications/io.github.AksharP5.Cutroom.desktop",
-  );
-  await requireManagedFile(wrapper, managedScript);
-  await requireManagedFile(desktop, "X-Cutroom-Managed=true");
   const currentInfo = await lstat(current).catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return undefined;
+    if (isMissing(error)) return undefined;
     throw error;
   });
   if (
@@ -85,47 +78,166 @@ export async function installDesktop(options: {
       dirname(resolve(installRoot, await readlink(current))) !== installRoot)
   )
     throw new Error(`Refusing to replace an unmanaged install: ${current}`);
+}
+
+async function swapCurrentLink(installRoot: string, version: string) {
+  const current = join(installRoot, "current");
+  const link = join(installRoot, `.current-${randomUUID()}`);
+  try {
+    await symlink(version, link);
+    await rename(link, current);
+  } catch (error) {
+    await rm(link, { force: true });
+    throw error;
+  }
+}
+
+function launcherScript(installRoot: string) {
+  const quotedRoot = shellQuote(installRoot);
+  return [
+    managedScript.trimEnd(),
+    "unset ELECTRON_RUN_AS_NODE",
+    `app_dir=${quotedRoot}`,
+    `if [ ! -f "$app_dir/${TRIAL_MARKER}" ]; then`,
+    '  exec "$app_dir/current/cutroom" "$@"',
+    "fi",
+    'CUTROOM_MANAGED_LAUNCHER=1 "$app_dir/current/cutroom" "$@"',
+    "status=$?",
+    `if [ -f "$app_dir/${TRIAL_MARKER}" ] && [ -f "$app_dir/${ROLLBACK_MARKER}" ]; then`,
+    `  failed=$(cat "$app_dir/${TRIAL_MARKER}" 2>/dev/null || true)`,
+    `  prev=$(cat "$app_dir/${ROLLBACK_MARKER}" 2>/dev/null || true)`,
+    '  case "$prev" in',
+    '    ""|*/*|.*|*..*) prev="" ;;',
+    "  esac",
+    '  if [ -n "$prev" ] && [ -x "$app_dir/$prev/cutroom" ]; then',
+    '    tmp_link="$app_dir/.current-rollback-$$"',
+    '    if ln -s "$prev" "$tmp_link" && mv -Tf "$tmp_link" "$app_dir/current"; then',
+    `      [ -n "$failed" ] && printf '%s\\n' "$failed" > "$app_dir/${FAILED_MARKER}"`,
+    `      rm -f "$app_dir/${TRIAL_MARKER}" "$app_dir/${ROLLBACK_MARKER}"`,
+    '      exec "$app_dir/current/cutroom" "$@"',
+    "    fi",
+    '    rm -f "$tmp_link"',
+    "  fi",
+    "fi",
+    'exit "$status"',
+    "",
+  ].join("\n");
+}
+
+async function refreshDesktopDatabase(applicationsDir: string) {
+  try {
+    await execFileAsync("update-desktop-database", [applicationsDir]);
+  } catch (error: unknown) {
+    if (isMissing(error)) return;
+    const detail =
+      error instanceof Error &&
+      "stderr" in error &&
+      typeof error.stderr === "string" &&
+      error.stderr.trim()
+        ? error.stderr.trim()
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    throw new Error(
+      `Installed Cutroom, but the desktop cache could not refresh: ${detail}`,
+    );
+  }
+}
+
+export async function stageInstallVersion(options: {
+  source: string;
+  installRoot: string;
+}) {
+  if (process.platform !== "linux")
+    throw new Error("Desktop launcher installation currently supports Linux.");
+  const source = resolve(options.source);
+  const installRoot = resolve(options.installRoot);
+  const manifest = appSchema.parse(
+    JSON.parse(
+      await readFile(join(source, "resources/app/package.json"), "utf8"),
+    ),
+  );
+  const executable = join(source, "cutroom");
+  if (!(await lstat(executable)).isFile())
+    throw new Error("The package needs a cutroom executable.");
   await mkdir(installRoot, { recursive: true });
+  const destination = join(installRoot, manifest.version);
   const installed = await lstat(destination).catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return undefined;
+    if (isMissing(error)) return undefined;
     throw error;
   });
   if (installed) {
     if (!installed.isDirectory())
       throw new Error(`Refusing to reuse an unmanaged install: ${destination}`);
-    const marker = appSchema.parse(
-      JSON.parse(
-        await readFile(join(destination, ".cutroom-install.json"), "utf8"),
-      ),
-    );
+    const marker = await readInstallManifest(destination);
     if (marker.version !== manifest.version)
       throw new Error(`Installed version does not match ${manifest.version}.`);
+    return { version: manifest.version, installed: destination };
   }
-  if (!installed) {
-    const stage = await mkdtemp(join(installRoot, ".install-"));
-    try {
-      await cp(source, stage, { recursive: true, verbatimSymlinks: true });
-      await writeFile(
-        join(stage, ".cutroom-install.json"),
-        JSON.stringify(manifest),
-      );
-      await rename(stage, destination);
-    } catch (error) {
-      await rm(stage, { recursive: true, force: true });
-      throw error;
+  const stage = await mkdtemp(join(installRoot, ".install-"));
+  try {
+    await cp(source, stage, { recursive: true, verbatimSymlinks: true });
+    await writeFile(join(stage, INSTALL_MARKER), JSON.stringify(manifest));
+    await rename(stage, destination);
+  } catch (error) {
+    await rm(stage, { recursive: true, force: true });
+    throw error;
+  }
+  return { version: manifest.version, installed: destination };
+}
+
+export async function activateInstallVersion(options: {
+  installRoot: string;
+  version: string;
+  previousVersion?: string;
+  dataHome?: string;
+  binHome?: string;
+}) {
+  if (process.platform !== "linux")
+    throw new Error("Desktop launcher installation currently supports Linux.");
+  const installRoot = resolve(options.installRoot);
+  const version = z.string().regex(versionPattern).parse(options.version);
+  const destination = join(installRoot, version);
+  const marker = await readInstallManifest(destination);
+  if (marker.version !== version)
+    throw new Error(`Installed version does not match ${version}.`);
+  const executable = join(destination, "cutroom");
+  if (!(await lstat(executable)).isFile())
+    throw new Error("The installed package needs a cutroom executable.");
+
+  const dataHome = resolve(
+    options.dataHome ??
+      process.env.XDG_DATA_HOME ??
+      join(homedir(), ".local/share"),
+  );
+  const binHome = resolve(options.binHome ?? join(homedir(), ".local/bin"));
+  const current = join(installRoot, "current");
+  const wrapper = join(binHome, "cutroom");
+  const desktop = join(
+    dataHome,
+    "applications/io.github.AksharP5.Cutroom.desktop",
+  );
+  await requireManagedFile(wrapper, managedScript);
+  await requireManagedFile(desktop, "X-Cutroom-Managed=true");
+  await ensureManagedCurrentLink(installRoot);
+
+  const previous = options.previousVersion?.trim();
+  if (previous && previous !== version && versionPattern.test(previous)) {
+    const previousExecutable = join(installRoot, previous, "cutroom");
+    const previousOk = await lstat(previousExecutable).then(
+      (info) => info.isFile(),
+      () => false,
+    );
+    if (previousOk) {
+      await writeInstalledFile(join(installRoot, ROLLBACK_MARKER), previous);
+      await writeInstalledFile(join(installRoot, TRIAL_MARKER), version);
     }
   }
-  const link = join(installRoot, `.current-${crypto.randomUUID()}`);
-  await symlink(basename(destination), link);
-  await rename(link, current);
+
+  await swapCurrentLink(installRoot, basename(destination));
   await mkdir(binHome, { recursive: true });
   await mkdir(dirname(desktop), { recursive: true });
-  await writeInstalledFile(
-    wrapper,
-    `${managedScript}unset ELECTRON_RUN_AS_NODE\nexec ${shellQuote(join(current, "cutroom"))} "$@"\n`,
-    0o755,
-  );
+  await writeInstalledFile(wrapper, launcherScript(installRoot), 0o755);
   await chmod(wrapper, 0o755);
   const execPath = wrapper
     .replaceAll("%", "%%")
@@ -139,34 +251,121 @@ export async function installDesktop(options: {
     desktop,
     `[Desktop Entry]\nVersion=1.0\nType=Application\nName=Cutroom\nComment=Local video studio with native agents\nExec="${execPath}"\nIcon=${icon}\nTerminal=false\nCategories=AudioVideo;Video;AudioVideoEditing;\nKeywords=video;studio;editor;motion;agents;\nStartupWMClass=cutroom\nStartupNotify=true\nX-Cutroom-Managed=true\n`,
   );
-  const updater = Bun.which("update-desktop-database");
-  if (updater) {
-    const process = Bun.spawn([updater, dirname(desktop)], {
-      stdout: "ignore",
-      stderr: "pipe",
-    });
-    const message = await new Response(process.stderr).text();
-    if ((await process.exited) !== 0)
-      throw new Error(
-        `Installed Cutroom, but the desktop cache could not refresh: ${message}`,
-      );
-  }
+  await refreshDesktopDatabase(dirname(desktop));
   return {
-    version: manifest.version,
+    version,
     executable: wrapper,
     desktop,
     installed: destination,
   };
 }
 
-if (import.meta.main) {
+export async function confirmInstallTrial(options: {
+  installRoot: string;
+  currentVersion: string;
+}) {
+  const installRoot = resolve(options.installRoot);
+  const trial = (
+    await readTextIfPresent(join(installRoot, TRIAL_MARKER))
+  )?.trim();
+  const previous = (
+    await readTextIfPresent(join(installRoot, ROLLBACK_MARKER))
+  )?.trim();
+  const confirmed = trial === options.currentVersion;
+  if (confirmed) {
+    await rm(join(installRoot, TRIAL_MARKER), { force: true });
+    await rm(join(installRoot, ROLLBACK_MARKER), { force: true });
+  }
+  const keep = new Set<string>([options.currentVersion]);
+  if (previous && versionPattern.test(previous)) keep.add(previous);
+  if (trial && versionPattern.test(trial)) keep.add(trial);
+  // Keep the current version and the previous fallback; prune older managed installs.
+  if (confirmed && previous) {
+    const entries = await readdir(installRoot, { withFileTypes: true }).catch(
+      () => [],
+    );
+    for (const entry of entries) {
+      if (!entry.isDirectory() || keep.has(entry.name)) continue;
+      if (!versionPattern.test(entry.name)) continue;
+      const entryDir = join(installRoot, entry.name);
+      const isManaged = await lstat(join(entryDir, INSTALL_MARKER)).then(
+        (info) => info.isFile(),
+        () => false,
+      );
+      if (isManaged) await rm(entryDir, { recursive: true, force: true });
+    }
+  }
+  return { confirmed, previousVersion: previous ?? null };
+}
+
+export async function rollbackInstallVersion(options: {
+  installRoot: string;
+  expectedVersion?: string;
+}) {
+  const installRoot = resolve(options.installRoot);
+  const trial = (
+    await readTextIfPresent(join(installRoot, TRIAL_MARKER))
+  )?.trim();
+  const previous = (
+    await readTextIfPresent(join(installRoot, ROLLBACK_MARKER))
+  )?.trim();
+  if (!trial || !previous) return null;
+  if (options.expectedVersion && trial !== options.expectedVersion) return null;
+  if (!versionPattern.test(previous)) return null;
+  const previousDir = join(installRoot, previous);
+  const hasExecutable = await lstat(join(previousDir, "cutroom")).then(
+    (info) => info.isFile(),
+    () => false,
+  );
+  if (!hasExecutable) return null;
+  await ensureManagedCurrentLink(installRoot);
+  await swapCurrentLink(installRoot, previous);
+  await writeInstalledFile(join(installRoot, FAILED_MARKER), `${trial}\n`);
+  await rm(join(installRoot, TRIAL_MARKER), { force: true });
+  await rm(join(installRoot, ROLLBACK_MARKER), { force: true });
+  return { rolledBackFrom: trial, rolledBackTo: previous };
+}
+
+export async function installDesktop(options: {
+  source: string;
+  dataHome?: string;
+  binHome?: string;
+}) {
+  const dataHome = resolve(
+    options.dataHome ??
+      process.env.XDG_DATA_HOME ??
+      join(homedir(), ".local/share"),
+  );
+  const binHome = resolve(options.binHome ?? join(homedir(), ".local/bin"));
+  const installRoot = join(dataHome, "cutroom/app");
+  const wrapper = join(binHome, "cutroom");
+  const desktop = join(
+    dataHome,
+    "applications/io.github.AksharP5.Cutroom.desktop",
+  );
+  await requireManagedFile(wrapper, managedScript);
+  await requireManagedFile(desktop, "X-Cutroom-Managed=true");
+  await ensureManagedCurrentLink(installRoot);
+  const staged = await stageInstallVersion({
+    source: options.source,
+    installRoot,
+  });
+  return activateInstallVersion({
+    installRoot,
+    version: staged.version,
+    dataHome,
+    binHome,
+  });
+}
+
+async function main() {
   const argument = process.argv.indexOf("--from");
   const source = argument >= 0 ? process.argv[argument + 1] : undefined;
   if (argument >= 0 && !source)
     throw new Error("--from requires a portable package folder.");
   const root = resolve(import.meta.dir, "..");
   const manifest = appSchema.parse(
-    await Bun.file(join(root, "package.json")).json(),
+    JSON.parse(await readFile(join(root, "package.json"), "utf8")),
   );
   const installed = await installDesktop({
     source:
@@ -176,4 +375,11 @@ if (import.meta.main) {
   console.log(
     `Installed Cutroom ${installed.version}. Find Cutroom in your application launcher.\n${installed.executable}`,
   );
+}
+
+if (import.meta.main) {
+  void main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  });
 }

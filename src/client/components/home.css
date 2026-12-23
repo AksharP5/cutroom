@@ -193,3 +193,24 @@
 .home-unreadable {
   color: var(--danger);
 }
+.home-update-button {
+  height: 28px;
+  margin-right: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-medium);
+  line-height: 20px;
+  white-space: nowrap;
+  transition:
+    color var(--duration-hover) var(--ease-fade),
+    background-color var(--duration-hover) var(--ease-fade);
+}
+.home-update-button:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--surface-raised);
+}
+.home-update-button:disabled {
+  opacity: 0.5;
+}

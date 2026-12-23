@@ -198,6 +198,19 @@ export async function createApp(
       subscribeExports: editor.subscribeExports,
       subscribeVariables: variables.subscribe,
       subscribeMattes: mattes.mattes.subscribe,
+      activeWork: async () => {
+        const list = await projects.list();
+        const exporting = list.some((project) =>
+          Boolean(editor.runningExport(project.id)),
+        );
+        const agentRunning = agents
+          .list()
+          .some(
+            (session) =>
+              session.status === "running" || session.status === "waiting",
+          );
+        return { exporting, agentRunning };
+      },
     }),
   );
   app.route(
