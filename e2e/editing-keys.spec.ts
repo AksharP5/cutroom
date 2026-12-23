@@ -580,6 +580,28 @@ test("a server-refused W on the last clip puts the playhead back where it was", 
   expect(await clips()).toEqual(initial);
 });
 
+test("a move onto an occupied track names the track once", async ({
+  page,
+  request,
+}) => {
+  const clip = (id: string, label: string, track: number) =>
+    `<div id="${id}" class="clip" data-timeline-label="${label}" data-start="3" data-duration="3" data-track-index="${track}">${label}</div>`;
+  const { timeline, clips } = await open(page, request, "Occupied track", {
+    extra: [
+      clip("lower", "Talk", 1),
+      clip("overlay", "Overlay", 2),
+      clip("upper", "Talk", 3),
+    ],
+  });
+  const before = await clips();
+  await timeline.locator('[data-clip="overlay"]').click();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(
+    page.locator(".viewer-hud[data-visible][data-refusal]"),
+  ).toHaveText("Clip Overlay would overlap Talk on V2", { useInnerText: true });
+  expect(await clips()).toEqual(before);
+});
+
 test("a refused edit is taken back and the HUD shows the engine's reason", async ({
   page,
   request,

@@ -1668,15 +1668,14 @@ function humanReason(message: string, timeline: Timeline) {
     timeline.clips.map((clip) => {
       const name = clipName(clip);
       const row = rows.find((row) => row.track.index === clip.track);
-      return [
-        clip.id,
-        tracksByName.get(name)!.size > 1 && row ? `${name} on ${row.id}` : name,
-      ] as const;
+      const place =
+        tracksByName.get(name)!.size > 1 && row ? ` on ${row.id}` : "";
+      return [clip.id, { name, place }] as const;
     }),
   );
   const ids = [...names.keys()].sort((a, b) => b.length - a.length);
   const pattern = new RegExp(
-    `(?<![\\w.-])(?:${ids.map(escaped).join("|")})(?![\\w-]|\\.[\\w.-])`,
+    `(?<![\\w.-])(${ids.map(escaped).join("|")})(?![\\w-]|\\.[\\w.-])( on track \\d+)?`,
     "g",
   );
   // Quoted text is a file name as written: shown without its quotes, never searched for ids.
@@ -1686,7 +1685,10 @@ function humanReason(message: string, timeline: Timeline) {
       part.startsWith('"')
         ? part.slice(1, -1)
         : ids.length
-          ? part.replace(pattern, (id) => names.get(id) ?? id)
+          ? part.replace(pattern, (_, id: string, onTrack?: string) => {
+              const { name, place } = names.get(id)!;
+              return name + (onTrack ?? place);
+            })
           : part,
     )
     .join("");
