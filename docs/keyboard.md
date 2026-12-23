@@ -157,7 +157,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 
 ## Playback
 
-L and J double the speed on each press, up to 8x. The other direction drops back to 1x, and Shift starts at 4x. Hold L or J and let go to return to the speed and direction from before the press. Hold K and tap L or J to step one frame with its sound, or hold K with L or J to play at half speed. K alone stops. Every speed plays sound, and reverse plays it backwards.
+L and J double the speed on each press, up to 8x. The other direction drops back to 1x, and Shift starts at 4x. Hold L or J and let go to return to the speed and direction from before the press; to keep the new speed instead, turn off **Hold L or J for a momentary speed** in **Settings > Playback**. Hold K and tap L or J to step one frame with its sound, or hold K with L or J to play at half speed. K alone stops. Every speed plays sound, and reverse plays it backwards.
 
 Shift+S turns audio scrubbing on or off. It is on by default. While it is on, dragging the playhead plays the sound under it and the arrow keys play the frame they land on.
 
@@ -272,7 +272,7 @@ A line along the top edge marks the panel with the keyboard.
 
 ## Menus
 
-Right-click a clip, an empty lane, a track header, a file in Media, the picture or a project on home to open its menu. The menu key and Shift+F10 open it from the keyboard for the selected clips or the focused header, file or project. Up and Down move between rows, Home and End jump, letters search, Enter or Space chooses, and Esc closes the menu. A click outside closes it without acting on what is under it. A row with a shortcut shows its key and does the same as the key. Unavailable rows stay in the menu, dimmed, and are skipped. The clip menu keeps everyday edits, Reveal media and Inspector at the top and gathers the rest under Speed, Scene, Audio and Look. Point at one of these, or press Right, Enter or Space on it, to open its rows beside it; Left or Esc goes back to the group.
+Right-click a clip, an empty lane, a track header, a file in Media, the picture or a project on home to open its menu. The menu key and Shift+F10 open it from the keyboard for the selected clips or the focused header, file or project. Up and Down move between rows, Home and End jump, letters search, Enter or Space chooses, and Esc closes the menu. A click outside closes it without acting on what is under it. A row with a shortcut shows its key and does the same as the key. Unavailable rows stay in the menu, dimmed, and are skipped. The clip menu keeps everyday edits, Reveal media and Inspector at the top level and gathers the rest under Speed, Scene, Audio and Look. Point at one of these, or press Right, Enter or Space on it, to open its rows beside it; Left or Esc goes back to the group.
 
 A right-click on a clip selects it with its linked partners unless it is already selected, so the menu acts on the whole selection. A right-click on an empty lane clears the selection. On the picture, with Select, a right-click picks the clip under the pointer. With synced camera or screen pieces selected, the clip menu's Scene group lists the scenes and No scene, with the selected pieces' scene checked.
 
