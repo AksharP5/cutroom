@@ -1,6 +1,6 @@
 /*
  * The shell: panels on the window. Media, Agent, the code panel, the inspector and the timeline
- * are panels with a radius and a 1px ring, 6px apart and 6px from the window's sides. The header
+ * are panels with a radius and a 1px ring, 8px apart and 8px from the window's sides. The header
  * sits on the window with no fill, and the picture sits on the window with no panel around it.
  *
  * Nothing here clips over the playing picture or the lanes canvas: the timeline's lower corners
@@ -614,8 +614,7 @@
 
 /* A narrow stage keeps the clock and the view switch; the width the clock keeps over the track
    heads goes first, then the cut's length, then the clock's size and spacing, then its leading
-   zeros. Every
-   full time is as wide as any other, so typing one never moves the switch. */
+   zeros. Every full time is as wide as any other, so typing one never moves the switch. */
 @container shell-bar-start (width < 440px) {
   .shell-bar .edit-now {
     width: auto;

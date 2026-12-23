@@ -1064,6 +1064,7 @@ option {
 }
 /* The open tab is lit, as every choice of one is. */
 .workspace-tabs button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1081,26 +1082,27 @@ option {
   color: var(--text-primary);
 }
 /* Review's one number: the agent's work waiting on you on a chip, or your unsent notes in plain paper.
-   Its slot holds two digits on a chip from the start, so Script stays put as work arrives. */
-.note-count-slot:empty {
-  display: none;
-}
+   It sits on the tab's corner and takes no width, so the other tabs stay put as work arrives. */
 .note-count-slot {
-  display: inline-flex;
-  min-width: calc(2ch + 6px);
-  font-family: var(--font-num);
-  font-size: var(--type-xs);
-  font-weight: var(--weight-semibold);
+  position: absolute;
+  top: -4px;
+  right: -7px;
+  font: var(--weight-semibold) var(--type-lane) / 16px var(--font-num);
+  pointer-events: none;
+}
+.note-count {
+  display: block;
 }
 .note-count[data-tone="agent"] {
-  flex: 1;
-  padding: 0 5px;
+  min-width: 16px;
+  padding: 0 4px;
   text-align: center;
   border-radius: var(--radius-control);
   background: var(--agent);
   color: var(--on-agent);
 }
 .note-count[data-tone="human"] {
+  padding-right: 7px;
   color: var(--human);
 }
 .notebook,
@@ -2061,7 +2063,7 @@ button.chat-steps[data-finished]:hover {
   position: relative;
   padding: 0 var(--space-3) var(--space-3);
 }
-/* A well with no edge, on the turns' edges with their text column. Typing in it draws the paper ring; high contrast restores its hairline. */
+/* A well with a quiet edge, on the turns' edges with their text column. Typing in it draws the paper ring. */
 .composer {
   border-radius: 14px;
   background: var(--surface-raised);

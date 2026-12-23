@@ -701,8 +701,6 @@ input.edit-now {
  * A loaded source lies over the timeline's picture, which stays loaded and painting underneath,
  * so an edit made from here still reloads it and switching back shows it at once.
  */
-.edit-viewer {
-}
 .edit-source {
   position: absolute;
   inset: 0;
