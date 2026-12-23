@@ -611,6 +611,8 @@ export function Viewer({
    * in the same render as a later change, so its file is unknown.
    */
   const otherFileChanged = useRef(0);
+  /** Each root save's file version, by revision. */
+  const rootVersions = useRef(new Map<number, string>());
   const seenChange = useRef(revision);
   /** The variable overrides each document was requested with, as HyperFrames' query. */
   const documentVariables = useRef(new Map<number, string>());
@@ -1054,11 +1056,23 @@ export function Viewer({
       settled.current = null;
     };
   }, []);
+  /** The root file version a confirmed page shows: its latest root save, or the bytes it loaded. */
+  const shownRootVersion = (confirmed: { gen: number; revision: number }) => {
+    const shown = retained
+      ? retained.revision
+      : Math.max(confirmed.revision, mixedRevision ?? 0);
+    const last = [...rootVersions.current].findLast(([at]) => at <= shown);
+    return last
+      ? last[1]
+      : connections.current.get(confirmed.gen)?.saved?.source;
+  };
   useLayoutEffect(() => {
     if (!change.revision) return;
     if (change.path !== ROOT_COMPOSITION || revision > seenChange.current + 1)
       otherFileChanged.current = revision;
     seenChange.current = revision;
+    if (change.path === ROOT_COMPOSITION && change.version)
+      rootVersions.current.set(revision, change.version);
     if (loadingRevision.current?.revision !== revision) {
       const pending = starting.current;
       pending?.attempt.abort();
@@ -1067,6 +1081,28 @@ export function Viewer({
         transition({ type: "cancelled", gen: candidate.gen });
       else if (candidate && connections.current.has(candidate.gen))
         discardSuperseded(candidate.gen);
+      else if (
+        candidate &&
+        handoff.confirmed &&
+        handoff.confirmed.gen !== candidate.gen &&
+        otherFileChanged.current <= handoff.confirmed.revision &&
+        change.path === ROOT_COMPOSITION &&
+        !!change.version &&
+        change.version === shownRootVersion(handoff.confirmed) &&
+        latest.current === candidate.gen &&
+        rampSwap.current?.gen !== candidate.gen &&
+        !needsPage &&
+        useTransport.getState().state.kind === "playing" &&
+        previewQuery(candidate.gen) === previewQuery(handoff.confirmed.gen)
+      ) {
+        // A save back to the root bytes the playing page shows, as an Undo of the edit whose
+        // replacement has not connected yet, lets that replacement go: the save is checked
+        // against the playing page instead of loading two more pages. Any other save keeps it,
+        // and so does a change to another file, which the root's bytes cannot show.
+        latest.current = handoff.confirmed.gen;
+        loadingRevision.current = null;
+        transition({ type: "cancelled", gen: candidate.gen });
+      }
     }
     checking.current?.abort();
     refresh.current?.push(change);

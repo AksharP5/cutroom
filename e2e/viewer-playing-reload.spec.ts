@@ -2,7 +2,9 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import sharp from "sharp";
 import { ProjectSchema } from "../src/shared/project";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 
@@ -457,4 +459,94 @@ test("a reload during Play waits only for the sound it moves, and Pause ends tha
     "rgb(58, 79, 176)",
   );
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("an image replaced during Play still reaches the preview when a fader moves before its page loads", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Replaced still", width: 320, height: 240, duration: 8 },
+      })
+    ).json(),
+  );
+  const still = (fill: string) =>
+    writeFile(
+      join(project.path, "still.svg"),
+      `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="${fill}"/></svg>`,
+    );
+  await still("red");
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=8",
+    join(project.path, "tone.wav"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body style="margin:0"><main id="main" data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-duration="8" data-fps="30"><img id="still" class="clip" src="still.svg" data-start="0" data-duration="8" data-track-index="0" style="position:absolute;inset:0;width:320px;height:240px"><audio id="tone" src="tone.wav" data-start="0" data-duration="8" data-track-index="1"></audio></main></body></html>',
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  const fader = async (volume: number) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (await request.get(`${api}/timeline`)).json(),
+    );
+    const response = await request.post(`${api}/commands`, {
+      data: {
+        expectedRevision: revision,
+        commands: [{ type: "setTrack", index: 1, volume }],
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await fader(0.8);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const blue = async () => {
+    // The live page can be swapped mid-screenshot; the next poll reads the new one.
+    const shot = await page
+      .locator("iframe[data-live]")
+      .screenshot()
+      .catch(() => null);
+    if (!shot) return 0;
+    const [red, , blue] = await sharp(shot)
+      .resize(1, 1)
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    return blue! - red!;
+  };
+  await expect.poll(blue).toBeLessThan(-160);
+  await page.getByRole("region", { name: "Viewer", exact: true }).click();
+  await page.keyboard.press("Space");
+  await expect(page.locator(".edit-timecode button")).not.toHaveText(
+    "00:00:00:00",
+  );
+  // The replaced image's page downloads slowly, so the fader moves before it loads.
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await page.route(
+    (url) =>
+      (url.pathname.endsWith("/isolated-preview") ||
+        url.pathname.endsWith("/preview")) &&
+      url.searchParams.has("document"),
+    async (route) => {
+      await held;
+      await route.continue().catch(() => {});
+    },
+  );
+  await still("blue");
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-handoff",
+    "loading",
+  );
+  await fader(0.5);
+  // The fader reached the editor, so the viewer has seen it before the page arrives.
+  await expect(page.getByText("-6.0", { exact: true })).toBeVisible();
+  release();
+  await expect.poll(blue, { timeout: 15_000 }).toBeGreaterThan(160);
 });
