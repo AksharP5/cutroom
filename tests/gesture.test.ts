@@ -597,6 +597,13 @@ test("a press means move, resize, ripple, roll, slip, slide, or razor by tool an
     edge: "start",
     ripple: true,
   });
+  // The box ends 2 px short of its cut, so the roll reaches as far from the cut on both sides.
+  expect(intentAt("trim", timeline, hit(a, 197))).toEqual({
+    kind: "trim",
+    clipId: "a",
+    edge: "end",
+    ripple: true,
+  });
   // b's end and c's start face a gap: nothing to roll against.
   expect(intentAt("trim", timeline, hit(c, 1))).toMatchObject({
     kind: "trim",

@@ -1129,7 +1129,7 @@
 }
 .inspector-secondary-key .inspector-cell input[type="text"] {
   padding-right: var(--space-1);
-  font-size: var(--type-2xs);
+  font-size: var(--type-lane);
 }
 .inspector-secondary-correction h4 {
   grid-column: 1 / -1;

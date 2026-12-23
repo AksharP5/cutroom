@@ -3,7 +3,7 @@ import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { SPAN } from "../src/client/timeline/math";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { Clip } from "../src/shared/timeline/schema";
-import { CLIP_GAP_MIN_WIDTH } from "../src/client/timeline/math";
+import { CLIP_GAP, CLIP_GAP_MIN_WIDTH } from "../src/client/timeline/math";
 
 /** A box's first frame and length, from the left and width the timeline gives it in percent. */
 export function boxFrames({ left, width }: { left: string; width: string }) {
@@ -51,7 +51,7 @@ export function timelinePick(
   fraction = 0.5,
 ) {
   return page.locator(".tl-lanes").evaluate(
-    (lanes, { track, start, duration, fraction, gapMinWidth }) => {
+    (lanes, { track, start, duration, fraction, gap, gapMinWidth }) => {
       const lane = lanes.querySelector(`.tl-lane[data-row="${track}"]`);
       const scaled = lanes.querySelector(".tl-scaled");
       const grid = lanes.closest<HTMLElement>(".tl-grid");
@@ -65,7 +65,7 @@ export function timelinePick(
       const settled = Number(grid.style.getPropertyValue("--ppf"));
       const span = duration * settled;
       const width =
-        Math.max(1, span - (span >= gapMinWidth ? 1 : 0)) * (ppf / settled);
+        Math.max(1, span - (span >= gapMinWidth ? gap : 0)) * (ppf / settled);
       const left = layer.left + start * ppf;
       const top = laneBounds.top + 1;
       const bottom = laneBounds.bottom - 2;
@@ -85,6 +85,7 @@ export function timelinePick(
       start: clip.start,
       duration: clip.duration,
       fraction,
+      gap: CLIP_GAP,
       gapMinWidth: CLIP_GAP_MIN_WIDTH,
     },
   );

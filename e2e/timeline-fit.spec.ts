@@ -159,7 +159,8 @@ test(
         { x, y },
       );
 
-    // A cut's picture and waveform continue across the pixel between their hit boxes.
+    // A cut's picture and waveform continue across the pixel between their hit boxes. The
+    // waveform is solid in its lower part, under its quieter peaks.
     const image = await point("talk-5");
     const wave = await point("voice-5");
     await expect
@@ -168,7 +169,7 @@ test(
       )
       .toBeGreaterThan(70);
     await expect
-      .poll(async () => (await pixel(wave.left - 1, wave.y))[1]!)
+      .poll(async () => (await pixel(wave.left - 1, wave.bottom - 24))[1]!)
       .toBeGreaterThan(100);
 
     const pick = async (id: string) => {

@@ -27,6 +27,7 @@ import {
   MIN_PLAYBACK_RATE,
 } from "@hyperframes/parsers/media-duration";
 import type { MediaDrag } from "./mediaDrag";
+import { CLIP_GAP, CLIP_GAP_MIN_WIDTH } from "./math";
 import { sourceUrl } from "../../shared/media";
 import type {
   Clip,
@@ -276,7 +277,9 @@ export function intentAt(
       (edge === "start" ? clipEnd(other) : other.start) === cut &&
       other.id !== clip.id,
   );
-  if (neighbour && (edge === "start" ? x : width - x) <= ROLL_PX)
+  // The box ends short of its cut by the ground between two clips.
+  const gap = width >= CLIP_GAP_MIN_WIDTH - CLIP_GAP ? CLIP_GAP : 0;
+  if (neighbour && (edge === "start" ? x : width + gap - x) <= ROLL_PX)
     return {
       kind: "roll",
       ...(edge === "start"

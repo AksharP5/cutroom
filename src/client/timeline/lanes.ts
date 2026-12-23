@@ -71,6 +71,7 @@ import {
   LENGTH_MIN_WIDTH,
   RUN_MAX_WIDTH,
   clipBox,
+  CLIP_GAP,
   clipGap,
   clipName,
   clipsByTrack,
@@ -944,7 +945,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         const { piece, source, row } = item;
         box.className = `tl-clip tl-piece ${source.kind} on-${row.track.kind}${pictured.has(piece.id) ? " pictured" : ""}${source.enabled ? "" : " disabled"}`;
         box.style.height = `${row.height - 2}px`;
-        box.style.transform = `translate(${piece.start * ppf}px, ${row.top}px) scaleX(${Math.max(1, piece.duration * ppf - 1)})`;
+        box.style.transform = `translate(${piece.start * ppf}px, ${row.top}px) scaleX(${Math.max(1, piece.duration * ppf - CLIP_GAP)})`;
       }
     bodies.current?.scene({
       rows: shownRows,
@@ -1466,7 +1467,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     );
     if (direct) return direct;
     return pickCanvas(
-      clientX - 1,
+      clientX - CLIP_GAP,
       domClipHitAt(clientX, clientY, laneOrigin, ppf, true, offsets, sliding),
     );
   }
@@ -1613,7 +1614,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
           )
         : null);
     if (direct || !retrySeam) return direct;
-    // The box stops one pixel short of its slot. Pointer gestures also grab that seam.
+    // The box stops short of its slot. Pointer gestures also grab that seam.
     if (laneOrigin && ppf) {
       const seamClip = domClipHitAt(
         clientX,
@@ -1624,13 +1625,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
         activeOffsets,
         slidingCandidates(),
       );
-      return pick(clientX - 1, null, seamClip);
+      return pick(clientX - CLIP_GAP, null, seamClip);
     }
     const seam =
       document
-        .elementFromPoint(clientX - 1, clientY)
+        .elementFromPoint(clientX - CLIP_GAP, clientY)
         ?.closest<HTMLElement>(boxes) ?? null;
-    return pick(clientX - 1, seam, fromElement(seam));
+    return pick(clientX - CLIP_GAP, seam, fromElement(seam));
   }
 
   /**
@@ -2764,7 +2765,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     )
       ? "false"
       : "true";
-    box.style.width = `${Math.max(1, media.frames * ppf - 1)}px`;
+    box.style.width = `${Math.max(1, media.frames * ppf - CLIP_GAP)}px`;
     box.textContent = `${mode === "insert" ? "Insert" : "Overwrite"}: ${box.dataset.newTrack === "true" ? `${row.id}: ` : ""}${media.src.split("/").at(-1) ?? ""}`;
     const hint = readout.current;
     if (hint) {

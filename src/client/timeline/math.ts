@@ -207,7 +207,7 @@ export const CLIP_LABEL_MIN_WIDTH = 60;
 /** Below this width the cut is a notch in the rail, with the body drawn to the cut. */
 export const CLIP_GAP_MIN_WIDTH = 16;
 /** Ground between two clips at a cut. */
-const CLIP_GAP = 2;
+export const CLIP_GAP = 2;
 /** Ground kept under the last track, where a dropped file makes a new audio track. */
 const DROP_ROOM = 16;
 /** From this height a picture sits under its clip's name instead of behind it. */
@@ -327,7 +327,7 @@ export function rulerLabel(frame: number, fps: Fps, major: number) {
 }
 
 /** Below this a track header uses the compact layout. */
-export const FULL_HEADER_HEIGHT = 46;
+export const FULL_HEADER_HEIGHT = 40;
 
 export interface Row {
   track: Track;

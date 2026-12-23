@@ -1065,15 +1065,19 @@ input.tl-track-gain {
   type, stays inside the clip, which leaves 2px of its row.
 */
 .tl-text-line {
-  position: absolute;
-  top: min(
-    var(--size-clip-name),
-    var(--row-height) - 2px - var(--type-2xs) - 2px
+  /* A low lane gives the words the size a caption line has there. */
+  --size: clamp(
+    var(--type-lane),
+    var(--row-height) - 4px - var(--size-clip-name),
+    var(--type-2xs)
   );
+  position: absolute;
+  top: min(var(--size-clip-name), var(--row-height) - 4px - var(--size));
   left: 0;
   right: 0;
   display: flex;
   padding: 0 calc(var(--clip-label-inset) - 1px) 0 var(--clip-label-inset);
+  font-size: var(--size);
 }
 /*
   The duration shows on clips at least 200px wide. As a clip scrolls out on the left its stuck

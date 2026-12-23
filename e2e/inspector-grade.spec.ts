@@ -267,6 +267,7 @@ test("cancelling a HyperFrames grade restores the paused source colours", async 
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await inspector.locator("summary", { hasText: /^Colour/ }).click();
   const exposure = inspector.locator("label", { hasText: /^Exposure$/ });
+  await exposure.scrollIntoViewIfNeeded();
   const { x, y, width, height } = (await exposure.boundingBox())!;
   const picture = page.locator(".edit-picture");
   const frame = page.frameLocator("iframe[data-live]");
@@ -352,6 +353,7 @@ test("an authored grade can return to its previous value after cancelling a draf
   await inspector.locator("summary", { hasText: /^Colour/ }).click();
   const source = page.frameLocator("iframe[data-live]").locator("video#a");
   const exposure = inspector.locator("label", { hasText: /^Exposure$/ });
+  await exposure.scrollIntoViewIfNeeded();
   const { x, y, width, height } = (await exposure.boundingBox())!;
   await expect.poll(() => warmth(page)).toBeGreaterThan(20);
   const original = await centrePixel(page);

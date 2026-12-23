@@ -659,7 +659,18 @@
     display: none;
   }
 }
-@container shell-bar-start (width < 210px) {
+@container shell-bar-start (width < 230px) {
+  .shell-bar .edit-now {
+    font-size: var(--type-sm);
+  }
+  .shell-bar .shell-views {
+    gap: 2px;
+  }
+  .shell-bar .shell-view {
+    padding: 0 3px;
+  }
+}
+@container shell-bar-start (width < 200px) {
   .shell-bar .edit-now .timecode-quiet,
   .shell-bar .edit-now .clock-loading {
     display: none;

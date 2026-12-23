@@ -71,6 +71,7 @@ import {
   agentSpans,
   clusterMarks,
   marksLabel,
+  CLIP_GAP,
   CLIP_GAP_MIN_WIDTH,
   hasNameStrip,
   CLIP_LABEL_MIN_WIDTH,
@@ -385,7 +386,7 @@ const ClipLabel = memo(function ClipLabel({
   const end = clip.start + clip.duration;
   const name = clipName(clip);
   const className = `tl-label on-${row.track.kind}${timed ? " timed" : ""}${tag ? " tag" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${offline ? " offline" : ""}${synced ? " synced" : ""}`;
-  const { left, width } = spanBox(clip.start, clip.duration, 1);
+  const { left, width } = spanBox(clip.start, clip.duration, CLIP_GAP);
   // A tag is as wide as its words.
   const style = { left, ...(!tag && { width }), top: 0 };
   // A title has no name strip: its words are its body.
