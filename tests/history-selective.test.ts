@@ -401,7 +401,9 @@ test("an agent's blocked undo names who made the edit in its way", async () => {
       status: 409,
       body: {
         error: expect.stringContaining("The owner made a related edit"),
-        conflict: { blocking: [{ author: { kind: "person", name: "You" } }] },
+        conflict: {
+          blocking: [{ author: { kind: "person", name: "The owner" } }],
+        },
       },
     });
     expect(await read()).toEqual(saved);
@@ -410,6 +412,49 @@ test("an agent's blocked undo names who made the edit in its way", async () => {
     expect(await step("undo", { entryId: fade }, agent)).toMatchObject({
       status: 409,
       body: { error: expect.stringContaining("You made a related edit") },
+    });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("history names the owner for agents and says You only to the owner", async () => {
+  const { fixture, project, agent, edit, step } = await projectWithHistory();
+  const authors = async (credential?: string) => {
+    const response = await fixture.app.request(
+      `/api/cutroom/projects/${project.id}/history?limit=20`,
+      {
+        headers: credential
+          ? { [AGENT_HEADER]: credential, [AGENT_NAME_HEADER]: "Codex" }
+          : {},
+      },
+    );
+    const { entries } = await response.json();
+    return entries
+      .slice(-2)
+      .map(({ author, mine }: { author: unknown; mine: boolean }) => ({
+        author,
+        mine,
+      }));
+  };
+  try {
+    const fade = await edit(
+      [{ type: "setClip", clipId: "t0", opacity: 0.3 }],
+      agent,
+    );
+    await edit([{ type: "setClip", clipId: "t1", opacity: 0.6 }]);
+    const codex = { kind: "agent", name: "Codex" };
+    expect(await authors(agent)).toEqual([
+      { author: codex, mine: true },
+      { author: { kind: "person", name: "The owner" }, mine: false },
+    ]);
+    expect(await authors()).toEqual([
+      { author: codex, mine: false },
+      { author: { kind: "person", name: "You" }, mine: true },
+    ]);
+    expect(await step("undo", { entryId: fade }, agent)).toMatchObject({
+      status: 200,
+      body: { kept: { count: 1, authors: ["The owner"] } },
     });
   } finally {
     await fixture.close();
