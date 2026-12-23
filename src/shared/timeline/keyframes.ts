@@ -455,6 +455,13 @@ export const keyframeCss = <P extends KeyframeProperty>(
 ) => CSS[property](value);
 
 /**
+ * A clip's length in seconds. The runtime takes `data-duration` off a nested composition as it
+ * loads and keeps the value in its own attribute.
+ */
+const CLIP_LENGTH =
+  "attr(data-duration type(<number>),attr(data-hf-authored-duration type(<number>),0))";
+
+/**
  * The animation a keyframed clip runs, as one entry of an `animation-*` list. Titles and transitions
  * put it first in theirs, so their fades draw over the keyframed opacity as they do over a static
  * one. It runs from the first keyframe to the last and holds outside them; its iterations are cut
@@ -464,10 +471,8 @@ export const keyframeCss = <P extends KeyframeProperty>(
 export const KEYFRAME_ANIMATION = {
   name: "var(--cutroom-keyframes,none)",
   duration: "calc(var(--cutroom-keyframes-span,1)*1s)",
-  delay:
-    "calc(min(var(--cutroom-keyframes-at,0),attr(data-duration type(<number>),0))*1s)",
-  iterations:
-    "clamp(0,(attr(data-duration type(<number>),0) - var(--cutroom-keyframes-at,0))/var(--cutroom-keyframes-span,1),1)",
+  delay: `calc(min(var(--cutroom-keyframes-at,0),${CLIP_LENGTH})*1s)`,
+  iterations: `clamp(0,(${CLIP_LENGTH} - var(--cutroom-keyframes-at,0))/var(--cutroom-keyframes-span,1),1)`,
   fill: "both",
   timing: "linear",
 };
