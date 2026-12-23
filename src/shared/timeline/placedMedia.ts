@@ -17,6 +17,7 @@ import { HF_AUDIO_AUTOMATION_ATTR } from "@hyperframes/core/audio-automation";
 import {
   HF_AUDIO_FADE_IN_ATTR,
   HF_AUDIO_FADE_OUT_ATTR,
+  readElementFades,
   readFadeSeconds,
 } from "@hyperframes/core/audio-fade";
 import { parseHTML } from "linkedom";
@@ -142,13 +143,21 @@ export function placedMedia(
           id,
           ...authoredWindow(element, (refId) => byId.get(refId) ?? ""),
         };
-        if (host)
+        if (host) {
+          const mix = {
+            ...readElementFades(element),
+            automation: element.getAttribute(HF_AUDIO_AUTOMATION_ATTR),
+          };
           return {
             ...window,
             kind: "host",
             mediaStartUs: attrMicros(hostInPointSeconds(element)),
+            ...((mix.fadeIn > 0 || mix.fadeOut > 0 || mix.automation) && {
+              mix,
+            }),
             child: composition(element, childFps(element)),
           };
+        }
         if (id.startsWith("audio:") || id.startsWith("video:")) {
           if (window.durationUs !== undefined || window.endUs !== undefined)
             knownWindows.add(id);

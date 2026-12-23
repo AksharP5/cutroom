@@ -178,6 +178,7 @@ import type { PlacementCheck } from "./placement";
 import type { SceneLayouts } from "./sceneLayouts";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
+import { mixSceneSound } from "./sceneSound";
 import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
 import { frameTime, toFrames, toSeconds } from "../../shared/timeline/apply";
 import { sceneExport } from "./sceneExport";
@@ -1475,6 +1476,7 @@ export function createHyperframesApi(
         activeCompositionPath,
         lengths,
       );
+      html = mixSceneSound(html);
       return injectDeterministicFontFaces(
         withPreviewClipIdentities(
           rebaseCompiledImageVariables(
