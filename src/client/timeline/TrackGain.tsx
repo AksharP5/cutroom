@@ -3,7 +3,7 @@ import { audioGainToText, MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import type { Track } from "../../shared/timeline/schema";
 import { parseGain } from "../edit/inspector/fields";
 import { showToast } from "../workspace";
-import { Modal } from "../components/Modal";
+import { closeModal, Modal } from "../components/Modal";
 import { gainFromDrag } from "./mix";
 import type { GainDrag } from "./mix";
 
@@ -201,9 +201,20 @@ export function TrackGainDialog({
         <p className="field-help">
           Up to +12 dB per track stage. Type -inf for silence.
         </p>
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p className="inline-error" role="alert">
+            {error}
+          </p>
+        )}
         <footer className="modal-actions">
-          <button type="submit">Set gain</button>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={closeModal}
+          >
+            Cancel
+          </button>
+          <button className="primary-button">Set gain</button>
         </footer>
       </form>
     </Modal>

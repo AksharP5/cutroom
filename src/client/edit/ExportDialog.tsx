@@ -1008,27 +1008,40 @@ function ExportDialog({
                     <>
                       <label className="export-field">
                         <span className="export-label">Bitrate limit</span>
-                        <input
-                          type="number"
-                          min={0}
-                          step="any"
-                          placeholder="None"
-                          value={maxBitrate}
-                          aria-invalid={invalidBitrate || undefined}
-                          aria-describedby="export-bitrate-hint"
-                          onChange={(event) =>
-                            setMaxBitrate(event.target.value)
-                          }
-                        />
+                        <span className="export-unit-well">
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            placeholder="None"
+                            value={maxBitrate}
+                            aria-invalid={invalidBitrate || undefined}
+                            aria-describedby={
+                              invalidBitrate
+                                ? "export-bitrate-hint"
+                                : "export-bitrate-unit"
+                            }
+                            onChange={(event) =>
+                              setMaxBitrate(event.target.value)
+                            }
+                          />
+                          <span
+                            id="export-bitrate-unit"
+                            className="export-unit"
+                            aria-hidden="true"
+                          >
+                            Mbps
+                          </span>
+                        </span>
                       </label>
-                      <p
-                        className="export-hint export-hint-indent"
-                        id="export-bitrate-hint"
-                      >
-                        {invalidBitrate
-                          ? "Enter a number of Mbps above 0."
-                          : "Mbps"}
-                      </p>
+                      {invalidBitrate && (
+                        <p
+                          className="export-hint export-hint-indent"
+                          id="export-bitrate-hint"
+                        >
+                          Enter a number of Mbps above 0.
+                        </p>
+                      )}
                     </>
                   )}
                   {!forResolve && format !== "gif" && (

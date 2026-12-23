@@ -46,6 +46,7 @@ import { Logo } from "./components/Logo";
 import { MediaPanel } from "./components/MediaPanel";
 import { closeModal, Modal } from "./components/Modal";
 import { ProjectsHome } from "./components/ProjectsHome";
+import { CopyButton } from "./components/CopyButton";
 import { ContextMenuHost, revealAction } from "./components/ContextMenu";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { ReviewPanel } from "./components/ReviewPanel";
@@ -1194,15 +1195,13 @@ export function App() {
                     <span className="settings-field-label">{label}</span>
                     <div className="settings-well" title={path}>
                       <code id={id}>{path.replace(/^\/home\/[^/]+/, "~")}</code>
-                      <button
-                        type="button"
+                      <CopyButton
                         className="text-button settings-well-action"
                         aria-label={action}
                         aria-describedby={id}
-                        onClick={() => void navigator.clipboard.writeText(path)}
-                      >
-                        Copy
-                      </button>
+                        label="Copy"
+                        text={path}
+                      />
                     </div>
                   </div>
                 ))}
@@ -1228,30 +1227,22 @@ export function App() {
                 <span className="settings-field-label">MCP address</span>
                 <div className="settings-well" title={mcpAddress}>
                   <code id="settings-mcp-address">{mcpAddress}</code>
-                  <button
-                    type="button"
+                  <CopyButton
                     className="text-button settings-well-action"
                     aria-label="Copy MCP address"
                     aria-describedby="settings-mcp-address"
-                    onClick={() =>
-                      void navigator.clipboard.writeText(mcpAddress)
-                    }
-                  >
-                    Copy
-                  </button>
+                    label="Copy"
+                    text={mcpAddress}
+                  />
                 </div>
               </div>
               <div className="settings-row">
                 <span>Connect another agent over MCP</span>
-                <button
-                  type="button"
+                <CopyButton
                   className="secondary-button"
-                  onClick={() =>
-                    void navigator.clipboard.writeText(status?.mcpCommand ?? "")
-                  }
-                >
-                  Copy command
-                </button>
+                  label="Copy command"
+                  text={status?.mcpCommand ?? ""}
+                />
               </div>
             </section>
             <section className="settings-group">
