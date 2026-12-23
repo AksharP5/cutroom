@@ -322,7 +322,7 @@
   height: var(--size-marker-h);
   /* The flag carries the marker's colour; its name is plain secondary text. */
   color: var(--text-secondary);
-  font: var(--weight-medium) var(--type-2xs) / 10px var(--font-sans);
+  font: var(--weight-medium) var(--type-2xs) / 12px var(--font-sans);
   white-space: nowrap;
 }
 /* A name cut short by the next marker shows whole while its marker is hovered or focused. */
@@ -674,6 +674,14 @@ input.tl-track-gain {
   --clip-notch: 1px;
   border-radius: 0;
 }
+/* Too narrow for its words, a title is a solid mark of its kind. */
+.tl-clip.notched:is(.composition, .element):not(.offline) {
+  background: linear-gradient(
+    to left,
+    var(--surface-ground) clamp(0px, 100% - 2px, var(--clip-notch)),
+    var(--rail) 0
+  );
+}
 .tl-clip.video,
 .tl-label[data-kind="video"] {
   --rail: var(--clip-video);
@@ -784,7 +792,11 @@ input.tl-track-gain {
   background: var(--head);
 }
 .tl-label:is(.on-audio, .run):not(.tag) .tl-name {
-  padding-inline: 2px;
+  padding-inline: 4px;
+}
+/* A run's backing starts at the clip's edge; its words still line up with every other name. */
+.tl-label.run:not(.tag) .tl-name {
+  padding-left: 10px;
 }
 .tl-label.run {
   --clip-label-inset: 0px;
@@ -843,7 +855,8 @@ input.tl-track-gain {
     .tag,
     .titled,
     .selected,
-    [data-held]
+    [data-held],
+    [data-name-strip]
   )
   > .tl-length {
   --text-quiet: var(--text-tertiary);
@@ -854,6 +867,10 @@ input.tl-track-gain {
   padding: 0 clamp(0px, (100% - 189px) * 9999, 4px);
   background: var(--selection);
   line-height: var(--size-clip-name);
+}
+.tl-label[data-name-strip]:not(.selected, [data-held]) > .tl-length {
+  --text-quiet: var(--text-tertiary);
+  background: var(--head);
 }
 .tl-count {
   margin-left: 6px;
@@ -975,32 +992,26 @@ input.tl-track-gain {
   border-left: 0;
 }
 
-/* Selection: a 1px paper outline inside the clip, with 2px brackets at its ends, above the bodies and transitions. A dark
-   line inside the outline keeps it whole on white footage. Instant. */
+/* Selection: a paper outline inside the clip, above the bodies and transitions, with its name strip
+   in paper. A dark line inside the outline keeps it whole on white footage. Instant. */
 .tl-selected {
   z-index: var(--z-clip-selected);
   box-shadow:
-    inset 0 0 0 var(--stroke-selection) var(--selection),
-    inset 0 0 0 calc(var(--stroke-selection) + 1px) var(--scrim);
+    inset 0 0 0 2px var(--selection),
+    inset 0 0 0 3px var(--scrim);
   pointer-events: none;
 }
-/* The brackets overhang by 1px above and below so they stay whole on the top track, under the ruler. */
-.tl-selected::before,
-.tl-selected::after {
-  content: "";
-  position: absolute;
-  top: -1px;
-  bottom: -1px;
-  width: calc(var(--stroke-bracket) + 5px);
-  border: var(--stroke-bracket) solid var(--selection);
-}
-.tl-selected::before {
-  left: calc(var(--stroke-bracket) * -1);
-  border-right: 0;
-}
-.tl-selected::after {
-  right: calc(var(--stroke-bracket) * -1);
-  border-left: 0;
+/* A shadow draws over a background, so round the strip the dark line is a background too. */
+.tl-selected[data-name-strip] {
+  --strip: calc(var(--stroke-rail) + var(--size-clip-name));
+  box-shadow: inset 0 0 0 2px var(--selection);
+  background:
+    linear-gradient(var(--selection) 0 0) top / 100% var(--strip),
+    linear-gradient(var(--scrim) 0 0) top / 100% calc(var(--strip) + 1px),
+    linear-gradient(var(--scrim) 0 0) left / 3px 100%,
+    linear-gradient(var(--scrim) 0 0) right / 3px 100%,
+    linear-gradient(var(--scrim) 0 0) bottom / 100% 3px;
+  background-repeat: no-repeat;
 }
 
 /* Names sit above the stretching layer, so text keeps its shape during a zoom. */
@@ -1054,15 +1065,19 @@ input.tl-track-gain {
   type, stays inside the clip, which leaves 2px of its row.
 */
 .tl-text-line {
-  position: absolute;
-  top: min(
-    var(--size-clip-name),
-    var(--row-height) - 2px - var(--type-2xs) - 2px
+  /* A low lane gives the words the size a caption line has there. */
+  --size: clamp(
+    var(--type-lane),
+    var(--row-height) - 4px - var(--size-clip-name),
+    var(--type-2xs)
   );
+  position: absolute;
+  top: min(var(--size-clip-name), var(--row-height) - 4px - var(--size));
   left: 0;
   right: 0;
   display: flex;
   padding: 0 calc(var(--clip-label-inset) - 1px) 0 var(--clip-label-inset);
+  font-size: var(--size);
 }
 /*
   The duration shows on clips at least 200px wide. As a clip scrolls out on the left its stuck
@@ -1481,8 +1496,8 @@ input.tl-track-gain {
 }
 .tl-meter-channel {
   position: absolute;
-  top: 34px;
-  bottom: 12px;
+  top: 36px;
+  bottom: 18px;
   width: 5px;
   background: repeating-linear-gradient(
     to top,
@@ -1491,10 +1506,10 @@ input.tl-track-gain {
   );
 }
 .tl-meter-channel:nth-child(1 of .tl-meter-channel) {
-  right: 12px;
+  right: 17px;
 }
 .tl-meter-channel:nth-child(2 of .tl-meter-channel) {
-  right: 4px;
+  right: 9px;
 }
 .tl-meter-channel > span {
   position: absolute;
@@ -1539,10 +1554,10 @@ input.tl-track-gain {
 }
 .tl-meter-scale {
   position: absolute;
-  top: 34px;
-  bottom: 12px;
-  left: 1px;
-  width: 19px;
+  top: 36px;
+  bottom: 18px;
+  left: 2px;
+  width: 21px;
   /* The reading face: a tabular minus is a figure wide, so "-48" would cross into the lanes. */
   font: var(--type-2xs) / 1 var(--font-sans);
   color: var(--text-tertiary);
@@ -1556,7 +1571,7 @@ input.tl-track-gain {
   content: "";
   position: absolute;
   top: 0;
-  left: 20px;
+  left: 22px;
   width: 14px;
   height: 1px;
   background: var(--text-secondary);
@@ -1700,18 +1715,15 @@ input.tl-track-gain {
 }
 .tl-head.audio[data-compact] {
   grid-template-columns:
-    calc(var(--size-track-id) - var(--stroke-rail)) minmax(40px, 1fr)
+    var(--size-track-id) minmax(40px, 1fr)
     auto auto;
 }
 .tl-head.audio[data-compact] .tl-track-gain {
-  width: 4.5ch;
-  padding-inline: 0;
+  width: calc(4.5ch + var(--stroke-rail));
+  padding-inline: 0 var(--stroke-rail);
 }
 .tl-head.audio[data-compact] .tl-head-buttons {
   gap: 0;
-}
-.tl-head.audio[data-compact] .tl-head-name {
-  padding-left: var(--stroke-rail);
 }
 .tl-head.audio[data-compact] :focus-visible {
   outline-offset: calc(-1 * var(--focus-ring-offset));

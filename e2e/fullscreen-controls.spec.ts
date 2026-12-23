@@ -409,7 +409,7 @@ test("double-click toggles fullscreen on picture and Source media, but ignores d
   const letterbox =
     mediaBox.x - stageBox.x > 10
       ? [stageBox.x + 5, stageBox.y + stageBox.height / 2]
-      : [stageBox.x + stageBox.width / 2, stageBox.y + 5];
+      : [stageBox.x + stageBox.width / 2, stageBox.y + 2];
   await page.mouse.dblclick(letterbox[0]!, letterbox[1]!);
   await page.waitForTimeout(200);
   expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();

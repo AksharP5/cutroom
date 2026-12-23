@@ -437,7 +437,7 @@ for (const seconds of [4, 12_000])
         1,
       );
       expect(
-        Math.abs(geometry.width - (seconds * 30 * geometry.ppf - 1)),
+        Math.abs(geometry.width - (seconds * 30 * geometry.ppf - 2)),
       ).toBeLessThan(1);
       expect(Math.abs(geometry.overflow)).toBeLessThanOrEqual(1);
     };

@@ -622,6 +622,8 @@ test("parent Review updates live on child composition agent edits and clears on 
   });
   await expect(changes).toHaveCount(0);
   await expect(count).toHaveCount(0);
+  const script = page.getByRole("button", { name: "Script", exact: true });
+  const scriptTab = await script.boundingBox();
 
   // Agent edits the child composition while the parent stays open (no reload).
   const sceneSource = SourceSchema.parse(
@@ -640,6 +642,8 @@ test("parent Review updates live on child composition agent edits and clears on 
   expect(edited.ok(), await edited.text()).toBe(true);
 
   await expect(count).toHaveText("1");
+  // The count arrives without moving the tabs after it from under the pointer.
+  expect(await script.boundingBox()).toEqual(scriptTab);
   await expect(changes).toContainText("Edited compositions/scene.html");
   await expect(acceptAll).toBeVisible();
 

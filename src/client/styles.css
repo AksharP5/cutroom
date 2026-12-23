@@ -1057,50 +1057,52 @@ option {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   height: var(--size-tab-row);
-  padding: 0 6px;
+  padding: 0 var(--space-2);
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
 }
-/*
-  Tabs are words: no box and no underline. The active one is the bold, bright one.
-  Side padding keeps the focus ring off the label and count.
-*/
+/* The open tab is lit, as every choice of one is. */
 .workspace-tabs button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
-  padding: 0 6px;
+  height: var(--size-icon-button);
+  padding: 0 10px;
   border-radius: var(--radius-control);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-weight: var(--weight-medium);
 }
 .workspace-tabs button:hover {
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 .workspace-tabs button.active {
+  background: var(--surface-active);
   color: var(--text-primary);
-  font-weight: var(--weight-semibold);
 }
 /* Review's one number: the agent's work waiting on you on a chip, or your unsent notes in plain paper.
-   Its slot holds two digits on a chip from the start, so Script stays put as work arrives. */
+   It sits on the tab's corner and takes no width, so the other tabs stay put as work arrives. */
 .note-count-slot {
-  display: inline-flex;
-  min-width: calc(2ch + 10px);
-  font-family: var(--font-num);
-  font-size: var(--type-xs);
-  font-weight: var(--weight-semibold);
+  position: absolute;
+  top: -4px;
+  right: -7px;
+  font: var(--weight-semibold) var(--type-lane) / 16px var(--font-num);
+  pointer-events: none;
+}
+.note-count {
+  display: block;
 }
 .note-count[data-tone="agent"] {
-  flex: 1;
-  padding: 0 5px;
+  min-width: 16px;
+  padding: 0 4px;
   text-align: center;
   border-radius: var(--radius-control);
   background: var(--agent);
   color: var(--on-agent);
 }
 .note-count[data-tone="human"] {
+  padding-right: 7px;
   color: var(--human);
 }
 .notebook,
@@ -1143,7 +1145,7 @@ option {
   .chat-panel > * {
     --chat-inset: 20px;
     --chat-type: 14px;
-    --chat-leading: 22px;
+    --chat-leading: 23px;
   }
   .composer-area .composer textarea {
     min-height: calc(var(--chat-leading) * 2 + var(--space-3));
@@ -1458,10 +1460,10 @@ option {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-4) var(--chat-inset);
+  padding: var(--space-5) var(--chat-inset);
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 
 .chat-import-count {
@@ -1484,21 +1486,21 @@ option {
 .chat-empty .text-button {
   margin-inline-start: -8px;
 }
-/* Your words sit on a quiet well, set on the same column as the agent's flat replies; each ask opens a turn with a wider gap above it. */
+/* Your words are a bubble at the right, the agent's are plain text at the left; each ask opens a turn with a wider gap above it. */
 .message-user {
-  margin-inline: -8px;
-  padding: 7px 8px;
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 9px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--surface-ask);
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
 }
-/* Inline code would vanish into the well it shares a colour with. */
 .message-user .markdown :not(pre) > code {
-  background: var(--surface-active);
+  background: var(--surface-raised);
 }
 .message-user:not(:first-child) {
-  margin-top: var(--space-4);
+  margin-top: var(--space-5);
 }
 /* What the latest reply left for you: a tactile secondary button to Review. */
 .chat-to-review {
@@ -1508,10 +1510,9 @@ option {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: var(--space-8);
-  margin-inline: calc(-1 * var(--space-2));
-  padding: 0 10px 0 var(--space-2);
-  border-radius: var(--radius-control);
+  height: 40px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-panel);
   background: var(--surface-raised);
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
@@ -1581,7 +1582,7 @@ option {
 .markdown p,
 .markdown ul,
 .markdown ol {
-  margin: 0 0 var(--space-2);
+  margin: 0 0 var(--space-3);
 }
 .markdown ul,
 .markdown ol {
@@ -2060,13 +2061,13 @@ button.chat-steps[data-finished]:hover {
   anchor-name: --chat-composer;
   flex: none;
   position: relative;
-  padding: 0 calc(var(--chat-inset) - var(--space-2)) var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
 }
-/* A well with no edge, on the turns' edges with their text column. Typing in it draws the paper ring; high contrast restores its hairline. */
+/* A well with a quiet edge, on the turns' edges with their text column. Typing in it draws the paper ring. */
 .composer {
-  border-radius: var(--radius-control);
+  border-radius: 14px;
   background: var(--surface-raised);
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
 }
 .composer:has(textarea:focus) {
   box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color);
@@ -2134,7 +2135,7 @@ button.chat-steps[data-finished]:hover {
   field-sizing: content;
   min-height: calc(var(--chat-leading) + var(--space-3));
   max-height: calc(var(--chat-leading) * 8 + var(--space-3));
-  padding: 9px var(--space-2) 3px;
+  padding: 13px 14px var(--space-1);
   border: 0;
   background: none;
   box-shadow: none;
@@ -2153,7 +2154,7 @@ button.chat-steps[data-finished]:hover {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 1px 6px 6px 3px;
+  padding: var(--space-1) var(--space-2) var(--space-2) var(--space-2);
 }
 .composer-footer > div {
   flex: 1;
@@ -2630,7 +2631,7 @@ button.chat-steps[data-finished]:hover {
   min-width: 0;
   overflow: hidden;
   color: var(--text-secondary);
-  font-size: var(--type-2xs);
+  font-size: var(--type-lane);
   font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;

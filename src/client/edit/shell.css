@@ -1,6 +1,6 @@
 /*
  * The shell: panels on the window. Media, Agent, the code panel, the inspector and the timeline
- * are panels with a radius and a 1px ring, 6px apart and 6px from the window's sides. The header
+ * are panels with a radius and a 1px ring, 8px apart and 8px from the window's sides. The header
  * sits on the window with no fill, and the picture sits on the window with no panel around it.
  *
  * Nothing here clips over the playing picture or the lanes canvas: the timeline's lower corners
@@ -168,7 +168,7 @@
     var(--edit-inspector-gap) var(--edit-inspector);
   grid-template-rows:
     var(--size-bar, 44px) var(--gap-panel, 6px) minmax(0, 1fr)
-    var(--gap-panel, 6px) var(--size-bar, 44px) var(--edit-timeline-height);
+    var(--gap-panel, 6px) var(--size-transport) var(--edit-timeline-height);
   background: none;
 }
 .edit-page > .code-panel {
@@ -209,6 +209,10 @@
    inspector closed, Export keeps the head over the stage's corner, so the stage starts below it. */
 .cutroom-app .edit-page[data-inspector="true"] > .edit-viewer {
   grid-area: 1 / 3 / 4 / 4;
+}
+/* Level: the picture's top edge meets the side panel's, past the room the viewer keeps over it. */
+.cutroom-app .edit-page[data-level] > .edit-viewer {
+  margin-top: -12px;
 }
 /* Beside: the inspector is closed and the risen picture leaves room, so Export and its toggle sit
    in the stage's free corner, over no picture. */
@@ -304,26 +308,30 @@
   grid-column: 2;
 }
 
-/* Timeline or Source: two words, the shown one in primary. No box, no underline. */
-.shell-views {
+/* Timeline or Source, and the tools: a choice of one sits in a well with the chosen one lit. */
+.shell-views,
+.shell-tools .edit-tool-group {
   display: flex;
-  gap: var(--space-3);
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-chip);
+  background: var(--surface-raised);
 }
 .shell-view {
-  height: var(--size-icon-button);
-  padding: 0 2px;
+  height: var(--size-field);
+  padding: 0 10px;
   border-radius: var(--radius-control);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 .shell-view[aria-pressed="true"] {
+  background: var(--surface-active);
   color: var(--text-primary);
-  font-weight: var(--weight-semibold);
 }
 @media (hover: hover) and (pointer: fine) {
   .shell-view:not([aria-pressed="true"]):hover {
-    color: var(--text-secondary);
+    color: var(--text-primary);
   }
 }
 
@@ -387,7 +395,14 @@
   min-width: 0;
   display: grid;
   grid-template-columns:
-    calc(var(--edit-code) + var(--edit-code-gap)) minmax(0, 1fr) auto
+    calc(var(--edit-code) + var(--edit-code-gap)) minmax(0, 1fr)
+    /* Play and the edits beside it, or Play alone once the sides would have under 372px each. */
+    clamp(
+      36px,
+      100% - var(--edit-code) - var(--edit-code-gap) - var(--edit-inspector) -
+        var(--edit-inspector-gap) - 744px,
+      112px
+    )
     minmax(0, 1fr) calc(var(--edit-inspector) + var(--edit-inspector-gap));
   align-items: center;
   border-radius: var(--radius-panel, 10px) var(--radius-panel, 10px) 0 0;
@@ -463,10 +478,14 @@
   padding-left: calc(var(--size-shuttle-slot) + var(--space-2));
   padding-right: var(--space-2);
 }
-/* The tool you always hold is a bright glyph. A tool you switched to is paper, because it
+/* The tool you always hold is lit as any choice is. A tool you switched to is paper, because it
    changes what a click does. */
+.shell-tools .edit-tool-group .edit-tool {
+  width: 30px;
+  height: var(--size-field);
+}
 .shell-bar .edit-tool[data-mode="select"][aria-pressed="true"] {
-  background: none;
+  background: var(--surface-active);
   color: var(--text-primary);
 }
 /* Snapping and linking are on by default: a quiet glyph. Off is the exception: struck through,
@@ -495,19 +514,33 @@
 }
 /* Play is centred; the speed hangs off its right so it never moves Play. */
 .shell-transport {
+  container: shell-transport / inline-size;
   grid-column: 3;
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
 }
-.shell-transport .edit-icon {
-  width: 30px;
-  height: 30px;
+.shell-transport .edit-icon.shell-play {
+  width: var(--size-play);
+  height: var(--size-play);
+  border-radius: 50%;
+  background: var(--surface-active);
   color: var(--text-primary);
 }
-/* Play says what it does by its glyph, so playing has no backing. */
-.shell-transport .edit-icon[aria-pressed="true"] {
-  background: none;
+.shell-transport .shell-play svg {
+  width: 20px;
+  height: 20px;
+}
+@container shell-transport (width < 112px) {
+  .shell-transport .edit-icon.shell-play {
+    width: 36px;
+    height: 36px;
+  }
+  .shell-transport .edit-icon:not(.shell-play) {
+    display: none;
+  }
 }
 .shell-transport .edit-shuttle {
   position: absolute;
@@ -542,6 +575,7 @@
 }
 /* The timeline's zoom: a short line and a small round thumb, paper while held. */
 .shell-zoom {
+  --zoom-line: 88px;
   display: flex;
   align-items: center;
   margin: 0 var(--space-1) 0 var(--space-2);
@@ -550,42 +584,38 @@
   display: contents;
 }
 .shell-zoom .tl-zoom {
-  width: 64px;
+  width: var(--zoom-line);
   height: var(--size-icon-button);
   margin: 0;
   border-radius: var(--radius-control);
 }
 .shell-zoom .tl-zoom::before {
-  top: calc(50% - 0.5px);
-  height: 1px;
+  top: calc(50% - 1px);
+  height: 2px;
+  border-radius: 1px;
 }
-/* The thumb moves by transform, so a wheel zoom restyles it without laying it out; 56px is the
-   line's 64px less the thumb. */
+/* The thumb moves by transform, so a wheel zoom restyles it without laying it out; it
+   travels the line less its own width. */
 .shell-zoom .tl-zoom-thumb,
 .shell-zoom .tl-zoom:active .tl-zoom-thumb {
-  top: calc(50% - 4px);
+  top: calc(50% - 6px);
   left: 0;
-  width: 8px;
-  height: 8px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  background: var(--text-secondary);
+  background: var(--text-primary);
   opacity: 1;
-  transform: translateX(calc(var(--zoom, 0) * 56px));
+  transform: translateX(calc(var(--zoom, 0) * (var(--zoom-line) - 12px)));
   transition: none;
 }
 .shell-zoom .tl-zoom:active .tl-zoom-thumb {
   background: var(--selection);
 }
 
-/* A narrow stage keeps the clock and the view switch; the cut's length goes first, then the width
-   the clock keeps over the track heads, then its size and spacing, then its leading zeros. Every
-   full time is as wide as any other, so typing one never moves the switch. */
-@container shell-bar-start (width < 400px) {
-  .edit-duration {
-    display: none;
-  }
-}
-@container shell-bar-start (width < 300px) {
+/* A narrow stage keeps the clock and the view switch; the width the clock keeps over the track
+   heads goes first, then the cut's length, then the clock's size and spacing, then its leading
+   zeros. Every full time is as wide as any other, so typing one never moves the switch. */
+@container shell-bar-start (width < 440px) {
   .shell-bar .edit-now {
     width: auto;
     margin-right: var(--space-3);
@@ -593,8 +623,21 @@
   .shell-bar input.edit-now {
     field-sizing: content;
   }
+  .shell-bar .shell-view {
+    padding: 0 6px;
+  }
 }
-@container shell-bar-start (width < 244px) {
+@container shell-bar-start (width < 388px) {
+  .edit-duration {
+    display: none;
+  }
+}
+@container shell-bar-start (width < 300px) {
+  .shell-bar .edit-now {
+    font-size: 18px;
+  }
+}
+@container shell-bar-start (width < 264px) {
   .shell-bar .edit-now {
     margin-right: var(--space-1);
     font-size: var(--type-lg);
@@ -616,7 +659,18 @@
     display: none;
   }
 }
-@container shell-bar-start (width < 210px) {
+@container shell-bar-start (width < 230px) {
+  .shell-bar .edit-now {
+    font-size: var(--type-sm);
+  }
+  .shell-bar .shell-views {
+    gap: 2px;
+  }
+  .shell-bar .shell-view {
+    padding: 0 3px;
+  }
+}
+@container shell-bar-start (width < 200px) {
   .shell-bar .edit-now .timecode-quiet,
   .shell-bar .edit-now .clock-loading {
     display: none;
@@ -630,7 +684,18 @@
     display: none;
   }
 }
-@container shell-bar-end (width < 336px) {
+@container shell-bar-end (width < 480px) {
+  .shell-zoom {
+    --zoom-line: 48px;
+  }
+  .shell-tools {
+    margin-right: var(--space-1);
+  }
+  .shell-tools .edit-tool-group .edit-tool {
+    width: 26px;
+  }
+}
+@container shell-bar-end (width < 330px) {
   .shell-zoom {
     display: none;
   }

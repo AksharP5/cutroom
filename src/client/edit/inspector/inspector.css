@@ -495,7 +495,7 @@
 }
 .inspector-value[data-paired] input[data-timecode] {
   padding: 0 3px 0 0;
-  font-size: var(--type-2xs);
+  font-size: var(--type-lane);
 }
 .inspector-cell {
   display: flex;
@@ -516,7 +516,7 @@
 }
 .inspector-field .inspector-cell :is(label, span) {
   flex: none;
-  font-size: var(--type-2xs);
+  font-size: var(--type-lane);
 }
 /* The letter is the scrub handle; a full-height 16px strip makes it easy to grab. */
 .inspector-cell label {
@@ -562,7 +562,7 @@
 .inspector-net :is(output, .inspector-net-value) {
   flex: 1;
   text-align: right;
-  font: var(--weight-medium) var(--type-2xs) / var(--leading-tight)
+  font: var(--weight-medium) var(--type-lane) / var(--leading-tight)
     var(--font-num);
   color: var(--text-secondary);
 }
@@ -1129,7 +1129,7 @@
 }
 .inspector-secondary-key .inspector-cell input[type="text"] {
   padding-right: var(--space-1);
-  font-size: var(--type-2xs);
+  font-size: var(--type-lane);
 }
 .inspector-secondary-correction h4 {
   grid-column: 1 / -1;

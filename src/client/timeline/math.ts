@@ -206,6 +206,12 @@ export const NAME_MIN_WIDTH = 48;
 export const CLIP_LABEL_MIN_WIDTH = 60;
 /** Below this width the cut is a notch in the rail, with the body drawn to the cut. */
 export const CLIP_GAP_MIN_WIDTH = 16;
+/** Ground between two clips at a cut. */
+export const CLIP_GAP = 2;
+/** Ground kept under the last track, where a dropped file makes a new audio track. */
+const DROP_ROOM = 16;
+/** From this height a picture sits under its clip's name instead of behind it. */
+export const NAME_STRIP_MIN_HEIGHT = 52;
 /** A same-source run averaging below this width draws as one body. */
 export const RUN_MAX_WIDTH = 6;
 /** Room kept after the last frame when the whole timeline is fitted. */
@@ -337,9 +343,46 @@ export const trackName = ({ track, id }: Row) =>
     ? audioTrackRoleLabels[track.role]
     : `${track.kind === "video" ? "Video" : "Audio"} ${id.slice(1)}`);
 
-const MIN_PRIMARY_LANE_HEIGHT = 46;
-const MAX_DIALOGUE_LANE_HEIGHT = 88;
-const PREFERRED_DIALOGUE_LANE_HEIGHT = 56;
+/**
+ * How the default density shares the timeline's height: V1 and A1 come first, then the other
+ * picture tracks, then the other sound. Each lane grows from `min` towards `max` by its `weight`.
+ */
+const lanes = {
+  picture: { min: 46, max: 128, weight: 3 },
+  dialogue: { min: 46, max: 104, weight: 2.4 },
+  video: { min: 32, max: 64, weight: 1.2 },
+  audio: { min: 32, max: 56, weight: 0.8 },
+};
+
+function shareHeight(
+  shares: readonly { min: number; max: number; weight: number }[],
+  height: number,
+): number[] {
+  const heights = shares.map(({ min }) => min);
+  let spare = height - heights.reduce((total, min) => total + min, 0);
+  let growing = shares.map((_, index) => index);
+  while (spare > 0 && growing.length) {
+    const weight = growing.reduce(
+      (total, index) => total + shares[index]!.weight,
+      0,
+    );
+    const each = spare / weight;
+    const full = growing.filter(
+      (index) =>
+        shares[index]!.max - heights[index]! <= each * shares[index]!.weight,
+    );
+    // A lane that reaches its limit hands what it cannot use to the rest.
+    for (const index of full.length ? full : growing) {
+      const { max, weight } = shares[index]!;
+      const grown = full.length ? max : heights[index]! + each * weight;
+      spare -= grown - heights[index]!;
+      heights[index] = grown;
+    }
+    if (!full.length) break;
+    growing = growing.filter((index) => !full.includes(index));
+  }
+  return heights.map(Math.floor);
+}
 
 export interface RowSizes {
   video: number;
@@ -349,7 +392,7 @@ export interface RowSizes {
   divider: number;
   dropZones?: boolean;
   heights?: Readonly<Record<string, number>>;
-  /** Normal density uses compact secondary lanes and fits V1 and A1 into the remainder. */
+  /** Normal density shares this height between the lanes that have none of their own. */
   fill?: { height: number; compact: number };
 }
 export interface RowLayout {
@@ -377,46 +420,30 @@ export function trackRows(
   const audioHeight = heights?.[nextIndex] ?? fill?.compact ?? sizes.audio;
   const mainVideo = video[0]!;
   const mainAudio = audio[0]!;
-  let picture = sizes.video;
-  let dialogue = sizes.audio;
+  const shared = new Map<Track, number>();
   if (fill) {
-    const remaining =
-      fill.height -
-      all.length * sizes.seam -
-      sizes.divider -
-      all.reduce(
-        (total, track) =>
-          track === mainVideo || track === mainAudio
-            ? total
-            : total + (heights?.[track.index] ?? fill.compact),
-        0,
-      );
-    const savedPicture = heights?.[mainVideo.index];
-    const savedAudio = heights?.[mainAudio.index];
-    picture =
-      savedPicture ??
-      Math.max(
-        MIN_PRIMARY_LANE_HEIGHT,
-        Math.min(
-          sizes.video,
-          remaining - (savedAudio ?? PREFERRED_DIALOGUE_LANE_HEIGHT),
-        ),
-      );
-    dialogue =
-      savedAudio ??
-      Math.max(
-        MIN_PRIMARY_LANE_HEIGHT,
-        Math.min(MAX_DIALOGUE_LANE_HEIGHT, remaining - picture),
-      );
+    const free = all.filter((track) => !heights?.[track.index]);
+    const saved = all.reduce(
+      (total, track) => total + (heights?.[track.index] ?? 0),
+      0,
+    );
+    const shares = shareHeight(
+      free.map((track) =>
+        track === mainVideo
+          ? lanes.picture
+          : track === mainAudio
+            ? lanes.dialogue
+            : lanes[track.kind],
+      ),
+      fill.height - all.length * sizes.seam - sizes.divider - saved - DROP_ROOM,
+    );
+    for (const [index, track] of free.entries())
+      shared.set(track, shares[index]!);
   }
   const height = (track: Track) =>
     heights?.[track.index] ??
-    (track === mainVideo
-      ? picture
-      : track === mainAudio
-        ? dialogue
-        : (fill?.compact ??
-          (track.kind === "video" ? sizes.video : sizes.audio)));
+    shared.get(track) ??
+    (track.kind === "video" ? sizes.video : sizes.audio);
   const rows: Row[] = [];
   // The upper drop target overlays the ruler. Its preview occupies the future top row.
   let top = 0;
@@ -522,7 +549,7 @@ export const clipNamed = (duration: number, ppf: number) =>
 
 /** Position of a clip's CSS box before device-pixel snapping or the viewport's zoom animation. */
 export const clipGap = (duration: number, ppf: number) =>
-  ppf >= CLIP_GAP_MIN_WIDTH / duration ? 1 : 0;
+  ppf >= CLIP_GAP_MIN_WIDTH / duration ? CLIP_GAP : 0;
 
 export function clipBox(clip: Pick<Clip, "start" | "duration">, ppf: number) {
   const span = clip.duration * ppf;
@@ -895,3 +922,12 @@ export function majorTicks({ from, to }: FrameRange, major: number): number[] {
     (_, index) => first + index * major,
   );
 }
+
+/** Whether a clip's picture starts under a strip that holds its name. */
+export const hasNameStrip = (
+  clip: Pick<Clip, "src">,
+  row: Pick<Row, "track" | "height">,
+) =>
+  row.track.kind === "video" &&
+  clip.src !== null &&
+  row.height >= NAME_STRIP_MIN_HEIGHT;

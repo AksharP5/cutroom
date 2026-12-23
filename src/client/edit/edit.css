@@ -550,7 +550,7 @@ button.edit-note-pin {
 .edit-timecode {
   flex: none;
   display: flex;
-  align-items: baseline;
+  align-items: center;
 }
 /* The current time fills the width of the track heads under it, so the length starts over the lanes. */
 .edit-now {
@@ -605,8 +605,8 @@ input.edit-now {
 .edit-duration {
   min-width: 11ch;
   margin-right: var(--space-3);
-  font-size: var(--type-xs);
-  color: var(--text-tertiary);
+  font-size: var(--type-sm);
+  color: var(--text-secondary);
 }
 .shell-zoom .tl-zoom[aria-hidden="true"] {
   cursor: default;
@@ -701,9 +701,6 @@ input.edit-now {
  * A loaded source lies over the timeline's picture, which stays loaded and painting underneath,
  * so an edit made from here still reloads it and switching back shows it at once.
  */
-.edit-viewer {
-  position: relative;
-}
 .edit-source {
   position: absolute;
   inset: 0;

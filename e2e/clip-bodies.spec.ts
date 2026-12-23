@@ -121,7 +121,8 @@ for (const dpr of [1, 2])
       for (const id of ["location", "take"]) {
         await expect.poll(async () => (await drawn(id, 3)).alpha).toBe(255);
         expect((await drawn(id, await top(id))).alpha).toBe(0);
-        expect((await drawn(id, 1, 1)).alpha).toBe(255);
+        // The floor runs to the clip's edges, less its rounded corners.
+        expect((await drawn(id, 1, 5)).alpha).toBe(255);
         expect((await drawn(id, 1, 0)).alpha).toBe(0);
       }
       const middle = Math.round((await top("bed")) / 2);

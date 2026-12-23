@@ -225,7 +225,8 @@ function compare(page: Page, expected: string[], actual: string[]) {
         let value = 0;
         const y = Math.round(((band / 2) * image.height) / height);
         for (let bit = 0; bit < 16; bit++) {
-          const x = Math.round(((bit + 0.5) / 16) * image.width);
+          // Off a cell's middle, which an 80% zoom puts exactly on the line between two cells.
+          const x = Math.round(((bit + 0.4) / 16) * image.width);
           const at = (y * image.width + x) * 4;
           if (image.data[at]! + image.data[at + 1]! + image.data[at + 2]! > 384)
             value |= 1 << bit;

@@ -28,6 +28,9 @@ const HERO = JSON.stringify({
   ],
 });
 
+/** How far up a clip's body a speed line travels, 10% at its foot and 1000% at its top. */
+const rise = (from: number, to: number) => Math.log10(to / from) / 2;
+
 async function rampProject(
   page: Page,
   request: Page["request"],
@@ -363,10 +366,13 @@ test("speed points drag on the clip, with the playhead and viewer following, and
   await page.mouse.up();
   expect(await savedRamp(page, "broll")).toEqual(before);
 
-  // Up by 6 px snaps to 400%; the playhead rides the point and stays there.
+  // Up to 400%'s height snaps there; the playhead rides the point and stays there.
+  const body = (await page
+    .locator('[data-clip-speed="broll"] .tl-fade-curve')
+    .boundingBox())!;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x, y - 6, { steps: 3 });
+  await page.mouse.move(x, y - body.height * rise(1.6, 4), { steps: 3 });
   await expect(page.locator(".tl-readout")).toHaveText("400% at 00:00:07:15");
   await expect(clock).toHaveText("00:00:07:15");
   await page.mouse.up();
@@ -423,7 +429,8 @@ test("Ctrl+R shows a constant clip's speed line, which drags its speed", async (
   const y = band.y + band.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  for (let dy = 1; dy <= 6; dy++) await page.mouse.move(x, y - dy);
+  for (let dy = 1; dy <= band.height * rise(1, 2); dy++)
+    await page.mouse.move(x, y - dy);
   await expect(page.locator(".tl-readout")).toHaveText("200%");
   await page.mouse.up();
   await expect

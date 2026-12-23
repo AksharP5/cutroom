@@ -388,7 +388,7 @@ test("video tracks stack upward from the divider and audio downward", () => {
   ]);
 });
 
-test("normal density leaves 32px lanes around V1 and A1 and keeps a stored height", () => {
+test("normal density shares the timeline's height, V1 and A1 first, and keeps a stored height", () => {
   const tracks = [
     track(0),
     track(1, { kind: "audio" }),
@@ -398,21 +398,38 @@ test("normal density leaves 32px lanes around V1 and A1 and keeps a stored heigh
     track(5, { kind: "audio" }),
     track(6, { kind: "audio" }),
   ];
-  const heights = (remaining: number, saved = {}) =>
+  const seams = 7 + 2;
+  const heights = (height: number, saved = {}) =>
     trackRows(tracks, {
       video: 56,
       audio: 44,
       seam: 1,
       divider: 2,
       heights: saved,
-      fill: { height: remaining + 5 * 32 + 7 + 2, compact: 32 },
+      fill: { height, compact: 32 },
     }).rows.map((row) => row.height);
-  expect(heights(144)).toEqual([32, 32, 56, 88, 32, 32, 32]);
-  expect(heights(104)).toEqual([32, 32, 48, 56, 32, 32, 32]);
-  expect(heights(94)).toEqual([32, 32, 46, 48, 32, 32, 32]);
-  expect(heights(144, { 0: 72 })).toEqual([32, 32, 72, 72, 32, 32, 32]);
-  expect(heights(144, { 2: 51 })).toEqual([32, 51, 56, 69, 32, 32, 32]);
-  expect(heights(104, { 1: 72 })).toEqual([32, 32, 46, 72, 32, 32, 32]);
+  const total = (rows: number[]) =>
+    rows.reduce((sum, row) => sum + row, 0) + seams;
+  // Too short for every lane: each keeps its least height, and the lanes scroll.
+  const least = [32, 32, 46, 46, 32, 32, 32];
+  expect(heights(120)).toEqual(least);
+  expect(heights(total(least))).toEqual(least);
+  // Rounding leaves less than a pixel a lane of a height they can fill.
+  for (const height of [313, 400, 500]) {
+    const [v3, v2, v1, a1, a2] = heights(height);
+    // 16 px stay free under the last track, for a file dropped as new sound.
+    expect(total(heights(height))).toBeLessThanOrEqual(height - 16);
+    expect(total(heights(height))).toBeGreaterThan(height - 16 - tracks.length);
+    expect(v3).toBe(v2!);
+    expect(v1).toBeGreaterThan(a1!);
+    expect(a1).toBeGreaterThan(v2!);
+    expect(v2).toBeGreaterThan(a2!);
+  }
+  // Past every lane's most, the rest stays empty.
+  expect(heights(900)).toEqual([64, 64, 128, 104, 56, 56, 56]);
+  expect(heights(313, { 0: 72 })[2]).toBe(72);
+  expect(heights(313, { 2: 51 })[1]).toBe(51);
+  expect(total(heights(400, { 1: 72 }))).toBeGreaterThan(384 - tracks.length);
 });
 
 test("new-track bands use the same row geometry as the created tracks", () => {

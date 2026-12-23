@@ -1,7 +1,7 @@
 import { VersionsBadge } from "./VersionsBadge";
 import { SCENE_HEIGHT, SceneStrip, sceneRuns } from "./SceneStrip";
 import { syncOffsets } from "../../shared/timeline/sync";
-import { useTrackResize } from "./heights";
+import { setRowHeight, useTrackResize } from "./heights";
 import { MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import { useWorkspace } from "../workspace";
@@ -71,7 +71,9 @@ import {
   agentSpans,
   clusterMarks,
   marksLabel,
+  CLIP_GAP,
   CLIP_GAP_MIN_WIDTH,
+  hasNameStrip,
   CLIP_LABEL_MIN_WIDTH,
   clipGap,
   clipRuns,
@@ -344,6 +346,7 @@ const ClipOutline = memo(function ClipOutline({
   return (
     <i
       className={`tl-selected on-${row.track.kind}`}
+      data-name-strip={hasNameStrip(clip, row) || undefined}
       data-clip-outline={clip.id}
       style={{ ...spanBox(clip.start, clip.duration, gap), top: 0 }}
     />
@@ -383,7 +386,7 @@ const ClipLabel = memo(function ClipLabel({
   const end = clip.start + clip.duration;
   const name = clipName(clip);
   const className = `tl-label on-${row.track.kind}${timed ? " timed" : ""}${tag ? " tag" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${offline ? " offline" : ""}${synced ? " synced" : ""}`;
-  const { left, width } = spanBox(clip.start, clip.duration, 1);
+  const { left, width } = spanBox(clip.start, clip.duration, CLIP_GAP);
   // A tag is as wide as its words.
   const style = { left, ...(!tag && { width }), top: 0 };
   // A title has no name strip: its words are its body.
@@ -415,6 +418,7 @@ const ClipLabel = memo(function ClipLabel({
   return (
     <div
       className={className}
+      data-name-strip={(!tag && hasNameStrip(clip, row)) || undefined}
       data-clip-label={clip.id}
       data-kind={clip.kind}
       style={style}
@@ -2336,10 +2340,7 @@ export function Timeline({
               onHeight={(row, height) =>
                 onViewSettings({
                   ...viewSettings,
-                  heights: {
-                    ...viewSettings.heights,
-                    [row.track.index]: height,
-                  },
+                  heights: setRowHeight(layout, rowSizes, row, height),
                 })
               }
             />

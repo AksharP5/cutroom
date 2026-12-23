@@ -237,7 +237,7 @@ export const OFFLINE_SIGN = {
   body: "#141414",
   edge: "#ededed",
   words: "#ededed",
-  name: "#a8a8a8",
+  name: "#b8b8b8",
 };
 
 /** Runs inside the opaque preview. The only commands affect its own picture and playback. */

@@ -26,9 +26,9 @@ The picture takes the top of the window between the project menu and Export. Use
 The bar under the picture reads left to right:
 
 1. The clock and Timeline or Source.
-2. Play, with the viewer's Fit menu and Fullscreen beside it. The Fit menu holds Zoom and highlight, Safe zones and Grid.
+2. Play between Previous edit and Next edit, which move the playhead to the cuts on either side, then the viewer's Fit menu and Fullscreen. The Fit menu holds Zoom and highlight, Safe zones and Grid.
 3. Select, Trim and Blade, snapping, linked selection and timeline zoom.
-4. **More**, for Loop, Mute, Audio scrubbing, Fit timeline, track heights or Mixer. When the bar is too narrow for them, the tools, switches and Fullscreen move into More.
+4. **More**, for Loop, Mute, Audio scrubbing, Fit timeline, track heights or Mixer. When the bar is too narrow for them, the tools, switches and Fullscreen move into More, and Previous edit and Next edit stay on Up and Down.
 
 Notices show in the widest free space, in the bar or in the head row, never over the picture. Find Draw and Comment in the Agent composer.
 

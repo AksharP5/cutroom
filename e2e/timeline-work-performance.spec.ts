@@ -288,11 +288,12 @@ test(
     await expect.poll(hasClip).toBe(true);
 
     const ruler = (await page.locator(".tl-ruler").boundingBox())!;
+    // Ends inside a clip, so W has frames to trim.
     await measure("scrub", async () => {
-      await page.mouse.move(ruler.x + 20, ruler.y + 10);
+      await page.mouse.move(ruler.x + 22, ruler.y + 10);
       await page.mouse.down();
       for (let step = 1; step <= 40; step++) {
-        await page.mouse.move(ruler.x + 20 + step * 3, ruler.y + 10);
+        await page.mouse.move(ruler.x + 22 + step * 3, ruler.y + 10);
         await frames(page);
       }
       await page.mouse.up();

@@ -16,7 +16,7 @@ import {
 import type { HfAutomationLane } from "@hyperframes/core/audio-automation";
 import type { Clip, Fps } from "../../shared/timeline/schema";
 import { clipFades } from "../../shared/timeline/mix";
-import { spanBox } from "./math";
+import { CLIP_GAP, spanBox } from "./math";
 import type { Row } from "./math";
 
 const SILENCE_DB = -60;
@@ -328,7 +328,7 @@ export const ClipMix = memo(function ClipMix({
       className={`tl-mix on-${row.track.kind}${row.track.locked ? " locked" : ""}${selected ? " selected" : ""}`}
       data-clip-mix={clip.id}
       data-handles={handles || undefined}
-      style={{ ...spanBox(clip.start, clip.duration, 1), top: 0 }}
+      style={{ ...spanBox(clip.start, clip.duration, CLIP_GAP), top: 0 }}
     >
       <svg
         className="tl-fade-curve"

@@ -119,15 +119,15 @@ test("sound under its own picture goes unnamed, titles show their words, missing
   await expect(offline("sb")).toBeVisible();
   await expect(offline("a")).toHaveCount(0);
 
-  // The secondary lane is compact and the primary pair gets the remaining room.
+  // The lanes share the timeline's height: the main picture takes most, then its sound.
   const height = timeline.getByRole("separator", { name: "Height A1" });
-  await expect(height).toHaveAttribute("aria-valuenow", "88");
+  await expect(height).toHaveAttribute("aria-valuenow", "101");
   await expect(
     timeline.getByRole("separator", { name: "Height V1" }),
-  ).toHaveAttribute("aria-valuenow", "56");
+  ).toHaveAttribute("aria-valuenow", "115");
   await expect(
     timeline.getByRole("separator", { name: "Height V2" }),
-  ).toHaveAttribute("aria-valuenow", "32");
+  ).toHaveAttribute("aria-valuenow", "59");
   // Compact asks for small tracks, so it keeps them small.
   await (await menuRow(page, "More", "Compact tracks")).click();
   await expect(height).toHaveAttribute("aria-valuenow", "32");
@@ -285,7 +285,7 @@ test("video clip duration sits on a dark pill over white footage and turns paper
     return [...(await sharp(shot).greyscale().raw().toBuffer())];
   };
   await expect.poll(async () => (await column())[0]).toBeGreaterThan(240);
-  const [, , , , inner, edge] = await column();
+  const [, , , inner, , edge] = await column();
   expect(inner).toBeLessThan(120);
   expect(edge).toBeGreaterThan(220);
 
@@ -469,7 +469,7 @@ test("selecting a clip keeps wide labels inside bounds, uses a dark callout unde
   await expect(label40.locator(".tl-length")).toHaveText("00:00:01:10");
   await expect(label40.locator(".tl-length")).toHaveCSS(
     "color",
-    "rgb(168, 168, 168)",
+    "rgb(184, 184, 184)",
   );
 
   // Narrow selected audio clip shares the exact same dark callout with no paper child pills.
