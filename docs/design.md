@@ -58,7 +58,7 @@ Code syntax in the code editor and chat code blocks uses `--code-keyword`, `--co
 
 ## Typography and icons
 
-Inter (`--font-sans`) is the interface face, with `--font-features` (`calt`, `ss03`) on `:root` so colons centre between digits and quotes are round. The interface reads `--type-sm` and `--type-md`, weights 400, 500, and 600, and nothing smaller than `--type-2xs` except the caption lines drawn inside a lane (`--type-lane`).
+Inter (`--font-sans`) is the interface face, with `--font-features` (`calt`, `ss03`) on `:root` so colons centre between digits and quotes are round. The interface reads `--type-sm` and `--type-md`, weights 400, 500, and 600, and nothing smaller than `--type-2xs` except where there is least room (`--type-lane`).
 
 Tabular figures (`--font-num`, declared as `"Inter Tabular"` over the same variable font file) belong only on numbers: timecode, durations, gains, counts, and numeric fields. Never enable `tnum` on `:root`, because Inter's tabular figures also widen hyphens, colons, and periods in filenames. Fixed dB scales on meters and mixer strips stay in `--font-sans`. Words beside digits (such as `clips` or `Offline` in `.tl-count`) stay in Inter while the digits use `--font-num`.
 
@@ -67,7 +67,7 @@ Martian Mono (`--font-code` at `--stretch-code`) belongs only on code, file path
 | Token            | Use                                                                         |
 | ---------------- | --------------------------------------------------------------------------- |
 | `--type-2xs`     | Ruler labels, marker names, clip names, track IDs, meter scale, run counts. |
-| `--type-lane`    | Caption lines drawn inside a lane.                                          |
+| `--type-lane`    | Caption lines in a lane, the mixer's fader scale, paired timecodes.         |
 | `--type-xs`      | Metadata, durations, key names, inspector labels, code blocks.              |
 | `--type-sm`      | Rows, controls, tabs, section heads, fields.                                |
 | `--type-md`      | Chat body, dialog body, project names, HUD.                                 |

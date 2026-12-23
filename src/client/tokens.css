@@ -61,7 +61,7 @@
      Panels sit on it, 6px apart, each with a 1px ring. Floats sit over everything. */
   --surface-ground: #050505; /* the window behind the panels, the viewer stage, the ruler and lanes, Home */
   --surface-panel: #101010; /* a panel: media, agent, inspector, the timeline bar, track heads, meters. 1.07 on the ground; its ring draws the edge */
-  --surface-raised: #1c1c1c; /* wells: fields, the composer, your message, a secondary button, the header notice. 1.12 on a panel, so no outline */
+  --surface-raised: #1c1c1c; /* wells: fields, the composer, a secondary button, the header notice. 1.12 on a panel, so no outline */
   --surface-float: #1f1f1f; /* menu, popover, tooltip */
   --surface-ask: #262626; /* what you asked, in the chat */
   --surface-active: #303030; /* a switch that is on, the active segment (static, not animated) */
@@ -246,7 +246,7 @@
   --weight-semibold: 600;
 
   --type-2xs: 12px; /* ruler labels, marker names, clip names, track ids, meter scale. Weight 500 */
-  --type-lane: 11px; /* caption lines in a lane and the mixer's fader scale, where they have least room */
+  --type-lane: 11px; /* where there is least room: caption lines in a lane, the mixer's fader scale, paired timecodes */
   --type-xs: 12px; /* meta, lengths, key names, a tab's count */
   --type-sm: 13px; /* rows, controls, tabs, section heads, every field: the size of the interface */
   --type-md: 13px; /* chat, dialog body, project names, the HUD; it differs from sm by line height */
