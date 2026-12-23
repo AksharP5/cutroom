@@ -4,6 +4,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   mkdir,
   readFile,
+  rm,
   readdir,
   stat,
   symlink,
@@ -783,4 +784,106 @@ test.skipIf(!Bun.which("ffmpeg"))(
       await f.close();
     }
   },
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "Resolve places the sound inside a nested timeline once, on its picture's frames, and names any it can't render",
+  async () => {
+    const f = await projectFixture();
+    const editor = createHyperframesApi(f.store, f.review);
+    f.app.route("/api", editor);
+    try {
+      const project = await f.store.create({
+        name: "Nested",
+        width: 320,
+        height: 240,
+        duration: 3,
+      });
+      const tone = join(project.path, "tone.wav");
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=frequency=440:duration=1:sample_rate=48000 -af volume=4 -ac 2 ${tone}`.quiet();
+      const page = (id: string, duration: number, body: string, root = "") =>
+        `<!doctype html><html><head></head><body><main data-composition-id="${id}" data-root="true" data-width="320" data-height="240" data-fps="30" data-duration="${duration}"${root}>${body}</main></body></html>`;
+      const nested = (id: string, src: string, start: number, mix = "") =>
+        `<div id="${id}" class="clip" data-composition-id="${id}" data-composition-src="${src}" data-start="${start}" data-duration="1" data-track-index="1" data-width="320" data-height="240"${mix}></div>`;
+      await writeFile(
+        join(project.path, "Intro.html"),
+        page(
+          "intro",
+          1,
+          `<audio id="tone" src="tone.wav" data-start="0" data-duration="1" data-track-index="0"></audio>`,
+        ),
+      );
+      await writeFile(
+        join(project.path, "Quiet.html"),
+        page(
+          "quiet",
+          1,
+          `<div class="clip" data-start="0" data-duration="1" data-track-index="0">Hi</div>`,
+        ),
+      );
+      await writeFile(
+        join(project.path, "index.html"),
+        page(
+          "main",
+          3,
+          `${nested("quiet", "Quiet.html", 0)}${nested("intro", "Intro.html", 1.5, ' data-volume="0.5"')}`,
+          ` data-fx-chain='{"version":1,"nodes":[{"id":"main","type":"gain","params":{"gain":-6}}]}'`,
+        ),
+      );
+      const deliver = async () => {
+        const response = await f.app.request(
+          `/api/projects/${project.id}/export`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ format: "resolve" }),
+          },
+        );
+        const body: unknown = await response.json();
+        expect(response.ok, JSON.stringify(body)).toBe(true);
+        const result = ResolveExportSchema.parse(body);
+        return {
+          folder: result.outputPath,
+          fcpxml: await readFile(result.timeline, "utf8"),
+          summary: await readFile(result.summary, "utf8"),
+        };
+      };
+      const { folder, fcpxml, summary } = await deliver();
+      const sounds = [
+        ...fcpxml.matchAll(/<audio [^>]*>\s*(<adjust-volume[^>]*>)?/g),
+      ];
+      expect(sounds).toHaveLength(1);
+      expect(sounds[0]![0]).toContain(
+        'offset="3/2s" start="3/2s" duration="1s"',
+      );
+      expect(sounds[0]![1]).toBe('<adjust-volume amount="-6dB"/>');
+      expect(summary).toContain('The sound inside "Intro.html" at 00:00:01:15');
+      expect(summary).not.toContain('sound inside "Quiet.html"');
+      const samples = async (path: string) =>
+        new Float32Array(
+          (
+            await Bun.$`ffmpeg -v error -i ${path} -vn -ac 1 -ar 48000 -f f32le -`.quiet()
+          ).arrayBuffer(),
+        );
+      const peak = (sound: Float32Array, from: number, to: number) =>
+        Math.max(...sound.slice(from * 48000, to * 48000));
+      const layer = await samples(join(folder, "Layers", "V1.mov"));
+      expect(peak(layer, 0, 1.45)).toBeLessThan(0.001);
+      expect(
+        peak(layer, 1.7, 2.3) / peak(await samples(tone), 0.2, 0.8),
+      ).toBeCloseTo(0.5, 1);
+
+      await rm(tone);
+      const missing = await deliver();
+      expect(missing.summary).toContain(
+        '"Intro.html" at 00:00:01:15 is missing',
+      );
+      expect(missing.fcpxml).not.toContain("<audio ");
+      expect(missing.fcpxml).toContain('name="Intro.html"');
+    } finally {
+      await editor.dispose();
+      await f.close();
+    }
+  },
+  60_000,
 );
