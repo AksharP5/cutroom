@@ -136,7 +136,10 @@ interface PreviewWindow extends DiagnosticWindow {
   __player?: {
     play(): void;
     pause(): void;
-    seek(time: number): void | Promise<void>;
+    seek(
+      time: number,
+      options?: { keepPlaying: boolean },
+    ): void | Promise<void>;
     getTime(): number;
     isPlaying(): boolean;
   };
@@ -1754,6 +1757,7 @@ function installPreviewBridge(
   let retired = false;
   let pictureVersion = 0;
   let seeks = 0;
+  let plays = 0;
   const frameStatus = (error: string | null) =>
     parent.postMessage(
       { source: "cutroom-preview", type: "frame-status", error },
@@ -4718,6 +4722,7 @@ function installPreviewBridge(
           return;
         case "timing": {
           const seeksBefore = seeks;
+          const playsBefore = plays;
           // A seek still settling belongs to its record, including its late writes.
           if (recording) {
             await win.__hfWaitForSeekCompletion?.().catch(() => {});
@@ -5606,19 +5611,25 @@ function installPreviewBridge(
             // A seek that arrived during the update is newer than the time the update carries.
             if (seeks !== seeksBefore)
               throw new Error("The preview timing update was superseded.");
-            seekRuntime(data.time);
+            // Play waits only so long for an update. One that has started takes the edit where it is.
+            if (win.__player.isPlaying())
+              win.__player.seek(win.__player.getTime(), { keepPlaying: true });
+            else seekRuntime(data.time);
             document
               .querySelector('meta[name="cutroom-mix-signature"]')
               ?.setAttribute("content", data.mixSignature);
             const expectedStructure = liveStructure();
-            const restored = refreshPicture();
+            const restored = win.__player.isPlaying()
+              ? undefined
+              : refreshPicture();
             const version = pictureVersion;
             await restored;
             await paint();
             if (
               retired ||
-              version !== pictureVersion ||
-              win.__player.isPlaying()
+              // Playback draws its own picture of an edit the page already has.
+              (plays === playsBefore &&
+                (version !== pictureVersion || win.__player.isPlaying()))
             )
               throw new Error("The preview timing update was superseded.");
             clearEditPicture();
@@ -5761,6 +5772,7 @@ function installPreviewBridge(
           if (startup) mutePlayback(true);
           clearEditPicture();
           pictureVersion += 1;
+          plays += 1;
           for (const video of holds.keys()) releasePlaying(video);
           // Playback changes which clips show, as seeks do.
           recordRuntime();

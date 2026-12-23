@@ -799,7 +799,10 @@ export function Viewer({
               () => timing.abort(),
               PREVIEW_TIMING_TIMEOUT_MS,
             );
+            let started = false;
             const stop = useTransport.subscribe((state, previous) => {
+              // The page finishes an update it has started, even once Play stops waiting for it.
+              if (started && state.state.kind === "playing") return;
               if (
                 state.state.kind !== "stopped" ||
                 state.frame !== previous.frame
@@ -824,6 +827,7 @@ export function Viewer({
                   isLatest,
                   landed,
                   () => {
+                    started = true;
                     // A newer edit waits for an update the page has started. Abandoning
                     // it would let the page finish it while refusing the next one.
                     if (checking.current === attempt) checking.current = null;
