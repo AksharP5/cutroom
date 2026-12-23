@@ -158,8 +158,11 @@ export function adjustmentCapture(index: typeof spanIndex) {
       const value = element.getAttribute(attribute);
       if (!root || !Number.isFinite(track) || !value) return [];
       const window = win.__hf?.clipWindow?.(element);
-      const start = window?.start ?? Number(element.dataset.start);
-      const end = window?.end ?? start + Number(element.dataset.duration);
+      const from = window?.start ?? Number(element.dataset.start);
+      const to = window?.end ?? from + Number(element.dataset.duration);
+      // Stored edges are rounded to a microsecond, so one can fall just after its frame's time.
+      const start = from - 1e-5;
+      const end = to - 1e-5;
       if (!(start < end)) return [];
       try {
         const grading = JSON.parse(value) as Grade["grading"] | null;
