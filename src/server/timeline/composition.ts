@@ -93,6 +93,7 @@ import {
   VERSIONS_ATTRIBUTE,
   VERSION_INDEX_ATTRIBUTE,
 } from "./versions";
+import { SCENE_GAIN_ATTRIBUTE } from "../hyperframes/sceneSound";
 import { VERSION_SILENT_ATTRIBUTE } from "../hyperframes/silentVersions";
 import {
   GRADE_ATTRIBUTE,
@@ -2949,6 +2950,14 @@ export function applyTrackMix(
   for (const clip of timeline.clips) {
     const element = parsed.elements.get(clip.id)!;
     const changes = clipChanges(clip, clip, element, timeline.fps, false, mix);
+    if (clip.kind === "composition") {
+      const gain = mixSilences(mix, clip)
+        ? 0
+        : (timeline.tracks.find(({ index }) => index === clip.track)?.volume ??
+          1);
+      if (gain !== 1 || element.attrs[SCENE_GAIN_ATTRIBUTE] !== undefined)
+        changes.push([SCENE_GAIN_ATTRIBUTE, gain === 1 ? null : String(gain)]);
+    }
     for (const edge of plain.get(clip.id) ?? [])
       changes.push(...transitionAttributes(edge, null, false, timeline.fps));
     if ((clip.hasAudio || clip.versionSilent) && !clip.authoredAudioGroupId) {

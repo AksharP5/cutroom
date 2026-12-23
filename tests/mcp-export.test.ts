@@ -1238,3 +1238,105 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
   180_000,
 );
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a nested timeline's sound follows its clip and track in the preview and the export",
+  async () => {
+    const f = await fixture();
+    try {
+      f.app.route("/api/cutroom", createTimelineRoutes(f.store, f.review));
+      const project = await f.store.create({
+        name: "Nested",
+        width: 320,
+        height: 240,
+        duration: 2,
+      });
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=frequency=440:duration=2 ${join(project.path, "tone.wav")}`.quiet();
+      const timeline = (id: string, body: string) =>
+        `<!doctype html><html><head></head><body><main data-composition-id="${id}" data-root="true" data-width="320" data-height="240" data-duration="2">${body}</main></body></html>`;
+      await writeFile(
+        join(project.path, "Intro.html"),
+        timeline(
+          "intro",
+          `<audio id="tone" src="tone.wav" data-start="0" data-duration="2" data-track-index="0"></audio>`,
+        ),
+      );
+      const index = join(project.path, "index.html");
+      await writeFile(
+        index,
+        timeline(
+          "main",
+          `<div id="nested" class="clip" data-composition-id="intro" data-composition-src="Intro.html" data-start="0" data-duration="2" data-track-index="1" data-width="320" data-height="240"></div>`,
+        ),
+      );
+      const call = (name: string, args: Record<string, unknown>) =>
+        f.client.callTool({
+          name,
+          arguments: { projectId: project.id, ...args },
+        });
+      const edit = async (...commands: Record<string, unknown>[]) => {
+        const { revision } = result(
+          z.object({ revision: z.string() }),
+          await call("timeline_read", {}),
+        );
+        result(
+          z.unknown(),
+          await call("timeline_edit", { expectedRevision: revision, commands }),
+        );
+      };
+      /** Peaks around a quarter, one, one and a half and one and three quarter seconds. */
+      const peaks = async () => {
+        const started = result(
+          Started,
+          await call("export_start", { format: "wav" }),
+        );
+        const status = async () =>
+          result(
+            ExportJobSchema,
+            await call("export_status", { jobId: started.jobId }),
+          );
+        let job = await status();
+        while (job.status === "rendering") {
+          await Bun.sleep(100);
+          job = await status();
+        }
+        expect(job.status, job.error ?? "").toBe("complete");
+        const samples = new Float32Array(
+          (
+            await Bun.$`ffmpeg -v error -i ${started.outputPath} -ac 1 -f f32le -`.quiet()
+          ).arrayBuffer(),
+        );
+        return [0.25, 1, 1.5, 1.75].map((at) =>
+          Math.max(...samples.slice(at * 48000 - 240, at * 48000 + 240)),
+        );
+      };
+      const previewTone = async () => {
+        const page = await f.app.request(`/api/projects/${project.id}/preview`);
+        return (await page.text()).match(/<audio[^>]*tone\.wav[^>]*>/)![0];
+      };
+      const [plain] = await peaks();
+      expect(plain).toBeGreaterThan(0.05);
+
+      await edit(
+        { type: "setTrack", index: 1, volume: 0.5 },
+        { type: "setClip", clipId: "nested", volume: 0.5, fadeOut: 30 },
+      );
+      await edit({ type: "split", at: 45, clipIds: ["nested"] });
+      const shaped = await peaks();
+      for (const [i, gain] of [0.25, 0.25, 0.125, 0.0625].entries())
+        expect(shaped[i]! / plain!).toBeCloseTo(gain, 2);
+      const tone = await previewTone();
+      expect(tone).toContain('data-volume="0.25"');
+      expect(tone).toContain("data-automation=");
+      expect(tone).not.toContain("data-hidden");
+
+      await edit({ type: "setTrack", index: 2, kind: "audio", solo: true });
+      expect(await peaks()).toEqual([0, 0, 0, 0]);
+      expect(await previewTone()).toContain("data-hidden");
+      expect(await readFile(index, "utf8")).not.toContain("data-hidden");
+    } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);

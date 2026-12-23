@@ -204,6 +204,7 @@ A linked picture and sound that play different moments of their file carry `sync
 
 - `role` on an audio track (`dialogue`, `voiceover`, `music` or `effects`, or `null` to infer it from the clips) sets how its waveform draws and its role in a DaVinci Resolve export. A video track refuses it with `track_kind`.
 - `volume` is linear gain (1 = 0 dB) on top of every clip on the track, up to +12 dB: `{ "type": "setTrack", "index": 2, "volume": 0.125 }` turns a music track down 18 dB however many pieces its bed is cut into. A clip already in an authored audio group skips track gain and reads a `trackGainWarning`; tell the user, especially when you turn the track down to zero. Mute and solo still apply to it.
+- A nested timeline or scene has no sound clip of its own, but its clip's `volume`, fades and volume points and its track's `volume` and `muted` apply to everything that sounds inside it, on top of the settings in there. Another track's solo silences it. The preview, WAV and video exports and the loudness reading all follow them.
 - `fx` sets the track's effect chain, as [Audio effects](#audio-effects) describes.
 
 `{ "type": "removeTrack", "index": 0 }` removes an unlocked empty track. An occupied track refuses with `unsupported`, a locked one with `locked`. Other tracks keep their indexes.
