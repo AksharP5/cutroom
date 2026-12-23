@@ -34,7 +34,7 @@ type Stretch = {
 
 const require = createRequire(import.meta.url);
 
-/** The pinned mixer hands us stereo 48 kHz PCM. FFmpeg may include metadata before the data chunk. */
+/** Runs and decoded sources are stereo 48 kHz PCM. FFmpeg may include metadata before the data chunk. */
 async function pcmData(file: FileHandle) {
   const header = Buffer.alloc(12);
   await file.read(header, 0, header.length, 0);
@@ -44,12 +44,19 @@ async function pcmData(file: FileHandle) {
   )
     throw new Error("Decoded ramp audio is not PCM WAV.");
   const chunk = Buffer.alloc(8);
+  const block = Buffer.alloc(2);
   for (let offset = 12; offset < header.readUInt32LE(4) + 8;) {
     const { bytesRead } = await file.read(chunk, 0, chunk.length, offset);
     if (bytesRead !== chunk.length) break;
     const size = chunk.readUInt32LE(4);
+    if (chunk.toString("ascii", 0, 4) === "fmt ")
+      await file.read(block, 0, block.length, offset + 20);
     if (chunk.toString("ascii", 0, 4) === "data")
-      return { offset: offset + 8, bytes: size };
+      return {
+        offset: offset + 8,
+        bytes: size,
+        frameBytes: block.readUInt16LE(),
+      };
     offset += 8 + size + (size % 2);
   }
   throw new Error("Decoded ramp audio has no PCM data.");
@@ -279,7 +286,7 @@ export const prepareRampRun = <
     signal,
   );
 
-/** Copy run samples `[from, to)` into a WAV of their own, a block at a time. */
+/** Copy run samples `[from, to)` into a WAV of the same format, a block at a time. */
 export async function sliceRun(
   run: string,
   destination: string,
@@ -289,14 +296,20 @@ export async function sliceRun(
   const reader = await open(run, "r");
   try {
     const pcm = await pcmData(reader);
-    if (from < 0 || to <= from || to * FRAME_BYTES > pcm.bytes)
+    const { frameBytes } = pcm;
+    const bytes = (to - from) * frameBytes;
+    if (from < 0 || to <= from || to * frameBytes > pcm.bytes)
       throw new Error("The ramp audio run does not cover this clip.");
     const writer = await open(destination, "w");
     try {
-      await writer.writeFile(wavHeader(to - from));
-      const buffer = Buffer.alloc(INTERVAL * 64 * FRAME_BYTES);
-      for (let at = from * FRAME_BYTES; at < to * FRAME_BYTES;) {
-        const length = Math.min(buffer.length, to * FRAME_BYTES - at);
+      const header = Buffer.alloc(pcm.offset);
+      await reader.read(header, 0, header.length, 0);
+      header.writeUInt32LE(pcm.offset - 8 + bytes, 4);
+      header.writeUInt32LE(bytes, pcm.offset - 4);
+      await writer.writeFile(header);
+      const buffer = Buffer.alloc(INTERVAL * 64 * frameBytes);
+      for (let at = from * frameBytes; at < to * frameBytes;) {
+        const length = Math.min(buffer.length, to * frameBytes - at);
         const { bytesRead } = await reader.read(
           buffer,
           0,

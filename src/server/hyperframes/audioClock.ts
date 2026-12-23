@@ -12,7 +12,11 @@ import {
 import { mixFromHead } from "../../shared/timeline/mix.ts";
 import type { AudioElement } from "@hyperframes/engine";
 import { placedMedia } from "../../shared/timeline/placedMedia.ts";
-import { documentRampRuns, runId } from "../../shared/timeline/rampRuns.ts";
+import {
+  documentRampRuns,
+  MAX_WAV_FRAMES,
+  runId,
+} from "../../shared/timeline/rampRuns.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 
 export { AUDIO_SAMPLE_RATE };
@@ -23,6 +27,71 @@ const audioKey = (audio: AudioElement) =>
   audio.type === "video"
     ? `video:${audio.id.replace(/-audio$/, "")}`
     : `audio:${audio.id}`;
+
+/** How far a cut may move the source, in seconds: stored times are whole microseconds. */
+const CUT_ROUNDING = 1e-4;
+
+/**
+ * Pieces of one recording that a razor cut at a constant speed share one stretch. Stretched
+ * apart, they click or drop out where they meet. A piece joins the one before it when it starts
+ * on the sample that one ended on and its source carries straight on.
+ */
+function shareStretches(audios: AudioElement[]): AudioElement[] {
+  type Sped = AudioElement & {
+    playbackRate: number;
+    samples: { start: number; end: number };
+  };
+  const pieces = audios
+    .filter(
+      (audio): audio is Sped =>
+        typeof audio.playbackRate === "number" &&
+        audio.playbackRate !== 1 &&
+        !audio.loop &&
+        !audio.rampRun &&
+        audio.samples !== undefined,
+    )
+    .sort((a, b) => a.samples.start - b.samples.start);
+  const groups: { first: Sped; end: number; members: Sped[] }[] = [];
+  for (const piece of pieces) {
+    const { start, end } = piece.samples;
+    const group = groups.find(
+      ({ first, end: joint }) =>
+        joint === start &&
+        first.src === piece.src &&
+        first.playbackRate === piece.playbackRate &&
+        end - first.samples.start <= MAX_WAV_FRAMES &&
+        Math.abs(
+          first.mediaStart +
+            ((start - first.samples.start) / AUDIO_SAMPLE_RATE) *
+              first.playbackRate -
+            piece.mediaStart,
+        ) <= CUT_ROUNDING,
+    );
+    if (group) {
+      group.members.push(piece);
+      group.end = end;
+    } else groups.push({ first: piece, end, members: [piece] });
+  }
+  const shared = new Map<AudioElement, AudioElement["rampRun"]>();
+  for (const { first, end, members } of groups)
+    if (members.length > 1)
+      for (const member of members)
+        shared.set(member, {
+          run: {
+            points: [],
+            zero: Math.round(first.mediaStart * 1e6),
+            phase: ["0", "1"],
+            first: 0,
+          },
+          from: member.samples.start - first.samples.start,
+          to: member.samples.end - first.samples.start,
+          frames: end - first.samples.start,
+        });
+  return audios.map((audio) => {
+    const rampRun = shared.get(audio);
+    return rampRun ? { ...audio, rampRun } : audio;
+  });
+}
 
 /** Put existing producer audio tracks on their authored sample clocks. */
 export function sampleGridAudio(
@@ -43,7 +112,7 @@ export function sampleGridAudio(
   const staticAudio =
     beforeProbe &&
     new Map(beforeProbe.map((audio) => [audioKey(audio), audio]));
-  return audios.flatMap((audio) => {
+  const placedAudios = audios.flatMap((audio) => {
     const key = audioKey(audio);
     const original = staticAudio?.get(key);
     // Script-created tracks and unknown lengths still use the producer's measurements.
@@ -101,4 +170,5 @@ export function sampleGridAudio(
       },
     ];
   });
+  return shareStretches(placedAudios);
 }
