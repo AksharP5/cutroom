@@ -523,6 +523,72 @@ test("preview measures timing controls and keeps a one-frame fade", async () => 
   }
 });
 
+test("a frame rate change keeps the look over the whole timeline, and one Undo restores it", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  try {
+    const project = await fixture.store.create({ name: "Graded cut" });
+    const index = join(project.path, "index.html");
+    const path = `/projects/${project.id}`;
+    const read = async () =>
+      TimelineViewSchema.parse(
+        await (await fixture.request(`${path}/timeline`)).json(),
+      );
+    const look = { adjust: { temperature: 0.2 } };
+    // 151 frames at 30 fps end between frames at 24 fps.
+    const source = (extra = "") =>
+      `<main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="5.033333"><div id="card" data-start="0" data-duration="5.033333" data-track-index="0">Card</div>${extra}<div id="cutroom-look" class="clip" data-cutroom-adjustment data-cutroom-look data-start="0" data-duration="5.033333" data-track-index="2" data-color-grading='${JSON.stringify(look)}'></div></main>`;
+    await writeFile(index, source());
+    for (const [fps, duration, seconds] of [
+      [24, 121, "5.041667"],
+      [60, 302, "5.033333"],
+    ] as const) {
+      const format = { ...size, fps: rate(fps) };
+      const { revision } = await read();
+      const preview = await fixture.request(`${path}/format-preview`, "POST", {
+        expectedRevision: revision,
+        format,
+      });
+      expect(preview.status, await preview.text()).toBe(200);
+      const applied = await fixture.request(`${path}/commands`, "POST", {
+        expectedRevision: revision,
+        commands: [{ type: "setFormat", ...format }],
+      });
+      expect(applied.status, await applied.text()).toBe(200);
+      expect((await read()).timeline).toMatchObject({
+        fps: rate(fps),
+        duration,
+        look,
+      });
+      expect(await readFile(index, "utf8")).toMatch(
+        new RegExp(
+          `id="cutroom-look"[^>]* data-start="0" data-duration="${seconds}"`,
+        ),
+      );
+      const undone = await fixture.request(`${path}/history/undo`, "POST");
+      expect(undone.status).toBe(200);
+      expect(await readFile(index, "utf8")).toBe(source());
+    }
+
+    // A clip with no end of its own still has no edge to move to the new grid.
+    await writeFile(
+      index,
+      source('<div id="open" data-start="1" data-track-index="1">Open</div>'),
+    );
+    const refused = await fixture.request(`${path}/format-preview`, "POST", {
+      expectedRevision: (await read()).revision,
+      format: { ...size, fps: rate(24) },
+    });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("Cannot represent open");
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("project formats require exportable dimensions and supported exact rates", () => {
   const valid = (width: number, height: number, fps: Fps) =>
     ProjectFormatSchema.safeParse({ width, height, fps }).success;

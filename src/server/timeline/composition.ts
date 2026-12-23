@@ -949,8 +949,13 @@ export function formatWindows(
     compositionMarkup(parsed.html, parsed.scope),
     { mediaLengths },
   );
+  // The look is no clip: the writer fits it to the new length.
   return topLevelElements(root)
-    .filter((element) => element.attrs["data-start"] !== undefined)
+    .filter(
+      ({ attrs }) =>
+        attrs["data-start"] !== undefined &&
+        attrs[LOOK_ATTRIBUTE] === undefined,
+    )
     .map((element) => {
       const { startExpression, begin, finish } = timing(element);
       const clipId = clipIds.get(element);
