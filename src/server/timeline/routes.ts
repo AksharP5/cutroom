@@ -77,6 +77,7 @@ import { cutMarks } from "../transcript/cuts";
 import { playedTranscript } from "../transcript/played";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { historyWho, parseInput } from "../projects/routes";
+import { scenesWithFootage } from "../projects/sceneSources";
 import { isMissing, readSource } from "../projects/store";
 import {
   STILL_SECONDS,
@@ -329,7 +330,7 @@ export function createTimelineRoutes(
       store.document(project),
     ]);
     const settings = document.timelines[composition] ?? emptyTimelineSettings();
-    const { scope, facts, parsed } = await readTimeline(
+    const { scope, facts, footageScenes, parsed } = await readTimeline(
       project,
       composition,
       source.content,
@@ -341,6 +342,7 @@ export function createTimelineRoutes(
       scope,
       ...facts,
       facts,
+      footageScenes,
       parsed,
       revision: revisionOf(source.version, settings),
     };
@@ -608,6 +610,19 @@ export function createTimelineRoutes(
         ),
       ),
     ]);
+    const footageScenes = new Set([
+      ...current.footageScenes,
+      ...(await scenesWithFootage(project.path, composition, [
+        ...hosted.keys(),
+        ...[...snapshots.values()].flatMap(({ timeline }) =>
+          timeline.clips.flatMap(({ kind, src, versions }) =>
+            kind === "composition" && src !== null
+              ? [src, ...(versions?.map((version) => version.src) ?? [])]
+              : [],
+          ),
+        ),
+      ])),
+    ]);
     const lengths = new Map([...current.lengths, ...addedMedia.lengths]);
     const rates = new Map([...current.rates, ...addedMedia.rates]);
     const silent = new Set([...current.silent, ...addedMedia.silent]);
@@ -656,10 +671,14 @@ export function createTimelineRoutes(
       batch.commands.some(
         ({ type }) => type === "setTiming" || type === "setSpeed",
       );
+    const timelineBefore = {
+      ...current.parsed.timeline,
+      footageScenes: [...footageScenes],
+    };
     // Each command reads and writes the source map at the clip’s current frame.
     const edited = canonicalTimeline(
       (plan && format && placeScenes(plan.timeline, format, sizes)) ??
-        applyAll(current.parsed.timeline, batch.commands, {
+        applyAll(timelineBefore, batch.commands, {
           composition,
           joinSourceRefusal,
           rippleTakes,
@@ -854,6 +873,7 @@ export function createTimelineRoutes(
       mediaLengths: lengths,
       silentMedia: silent,
       mediaFiles: files,
+      footageScenes,
     };
     const html = resizeHosts(
       patchComposition(
