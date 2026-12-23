@@ -13,7 +13,7 @@ Media above and Left panel stay as you set them in this browser, and the editor 
 
 ## Project format
 
-**New project** remembers your last size and frame rate. Choose 1080p or 4K landscape, 1080 × 1920 vertical, 1080 × 1080 square, or a custom size. Custom dimensions are even, from 240 to 7680 pixels per side, up to 7680 × 4320 pixels total. The rate menu offers 16 to 120 fps and saves fractional rates exactly. A new project opens on an empty timeline, V1 over A1, and its first clips set its length. Until then the timeline reads "Drop media here".
+**New project** remembers your last size and frame rate. Choose 1080p or 4K landscape, 1080 × 1920 vertical, 1080 × 1080 square, or a custom size. Custom dimensions are even, from 240 to 7680 pixels per side, up to 7680 × 4320 pixels total. The rate menu offers 16 to 120 fps and saves fractional rates exactly. A new project opens on an empty timeline, V1 over A1, and its first clips set its length. Until then the picture area says how to start: drop files on it or click **Import media** to add them to Media, then drag them to the timeline, or open the agent.
 
 With nothing selected in the main timeline, choose **Inspector > Format > Edit**. Changing size changes the canvas, and [captions](#captions) are laid out again for it. A new rate snaps each clip's original start and end to its nearest frame, with ties going to the later frame. It trims inward if the nearest edge would extend past the source. The source stays timed to the same point in the project, so linked picture and sound stay in sync. The dialog shows how many clip edges move and the largest timing shift. If a clip, transition or pair of keyframes cannot fit, the dialog shows the reason before writing anything.
 

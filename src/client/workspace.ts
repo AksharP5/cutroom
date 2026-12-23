@@ -77,6 +77,8 @@ export const useWorkspace = create(() => ({
   agent: null as { name: string; available: boolean } | null,
   /** A press is under way in the timeline. Esc cancels it and does nothing else. */
   gesture: false,
+  /** Media's own import, while it is there: the files given, or the ones picked from its dialog. */
+  importMedia: null as ((files?: FileList) => void) | null,
   /** The open editor can refuse navigation while it holds an unsaved take. */
   beforeProjectChange: null as (() => boolean) | null,
   /**

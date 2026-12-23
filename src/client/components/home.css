@@ -1,38 +1,35 @@
-/* Home: one column of projects on the ground, a row each. No cards, no column heads, no dividers. */
+/* Home: a grid of projects on the ground, each its picture over its name. No cards and no dividers. */
 .home {
-  --home-column: min(760px, 100vw - 96px);
-  --home-poster-width: 112px;
-  --home-row-columns: var(--home-poster-width) minmax(0, 1fr) auto 112px;
+  --home-width: min(1360px, 100vw - 96px);
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 64px;
   overflow-y: auto;
   background: var(--surface-ground);
 }
 .home > * {
   flex: none;
-  width: var(--home-column);
+  width: var(--home-width);
 }
 .home-head {
+  /* Scrolled, it keeps its buttons in reach and gives up the room over them. */
   position: sticky;
-  top: 0;
-  z-index: 1;
+  top: -40px;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  margin-bottom: var(--space-4);
-  padding: 0 var(--space-4) 0 var(--space-2);
+  padding: 56px 0 var(--space-5);
   background: var(--surface-ground);
 }
 .home-head h1 {
   margin: 0;
-  font-size: var(--type-display);
+  font-size: var(--type-title);
   font-weight: var(--weight-semibold);
-  line-height: 26px;
+  line-height: 36px;
   letter-spacing: var(--tracking-display);
 }
 .home-actions {
@@ -40,75 +37,88 @@
   gap: var(--space-2);
 }
 .home-actions button {
-  height: 32px;
+  height: 36px;
+  padding: 0 14px;
+}
+.home-actions svg {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
 }
 .home-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
+  gap: var(--space-8) var(--space-6);
   margin: 0;
-  padding: 0 0 48px;
+  padding: 0 0 64px;
   list-style: none;
+}
+.home-list > li {
+  min-width: 0;
 }
 .home-project,
 .home-duplicate {
   position: relative;
   display: grid;
-  grid-template-columns: var(--home-row-columns);
-  align-items: center;
-  column-gap: var(--space-4);
+  gap: var(--space-3);
   width: 100%;
-  height: 80px;
-  padding: 0 var(--space-4) 0 var(--space-2);
   border-radius: var(--radius-panel);
   text-align: left;
 }
-.home-project {
-  transition: background-color var(--duration-hover) var(--ease-fade);
-}
-@media (hover: hover) and (pointer: fine) {
-  .home-project:hover {
-    background: var(--surface-panel);
-  }
-}
-/* The active row takes the hover fill only while the keyboard is in the list, so nothing is lit on arrival. */
-.home-list:has(:focus-visible) .home-project[data-selected] {
-  background: var(--surface-panel);
+.home-project:focus-visible {
+  outline-offset: var(--space-1);
 }
 
-/* Every poster is a 16:9 well; a frame of another shape sits inside it at its own. Black until its picture arrives. */
+/* Every poster is a 16:9 well; a frame of another shape sits inside it at its own. */
 .home-well {
   position: relative;
   display: grid;
   place-items: center;
-  width: var(--home-poster-width);
+  width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: var(--radius-clip);
-  background: #000;
+  border-radius: var(--radius-panel);
+  background: var(--surface-panel);
+}
+/* The picture's edge, drawn inside the well so overflow never clips it. */
+.home-well::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--panel-ring);
+  pointer-events: none;
+  transition: box-shadow var(--duration-hover) var(--ease-fade);
+}
+@media (hover: hover) and (pointer: fine) {
+  .home-project:hover .home-well::after {
+    box-shadow: inset 0 0 0 1px var(--panel-ring-focus);
+  }
+}
+.home-list:has(:focus-visible) .home-project[data-selected] .home-well::after {
+  box-shadow: inset 0 0 0 1px var(--panel-ring-focus);
 }
 .home-frame {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: var(--radius-clip);
-  background: #000;
 }
 .home-frame img {
   display: block;
   width: 100%;
   height: 100%;
   opacity: 0;
+  transition: opacity var(--duration-fade) var(--ease-fade);
 }
 .home-project[data-poster="ready"] .home-frame img {
   opacity: 1;
 }
-/* The picture's edge, drawn inside the frame so overflow never clips it. */
-.home-frame::after {
-  content: "";
+/* Nothing on the timeline yet: the well says so by its glyph. */
+.home-blank {
   position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: inset var(--picture-ring);
-  pointer-events: none;
+  width: 28px;
+  height: 28px;
+  color: var(--glyph);
 }
 
 .home-title {
@@ -118,10 +128,10 @@
 }
 .home-name {
   overflow: hidden;
-  font-size: var(--type-md);
+  font-size: 14px;
   font-weight: var(--weight-medium);
   letter-spacing: var(--tracking-md);
-  line-height: 18px;
+  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -132,22 +142,27 @@
   padding: 2px 6px;
   text-overflow: clip;
 }
-.home-length {
-  color: var(--text-tertiary);
-  font-size: var(--type-xs);
-  line-height: 16px;
+.home-meta {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--type-sm);
+  line-height: 18px;
 }
 .home-length:empty {
   display: none;
 }
-/* Agent work waiting: the agent's hatched square and its count. */
+.home-edited {
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+/* Agent work waiting: the agent's hatched square and its count, at the row's end. */
 .home-review {
-  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-left: auto;
   color: var(--agent);
-  font-size: var(--type-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
@@ -162,41 +177,19 @@
 .home-unreadable {
   min-width: 0;
   overflow: hidden;
-  font-size: var(--type-2xs);
-  line-height: 14px;
+  font-size: var(--type-xs);
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .home-path {
   color: var(--text-tertiary);
-  font-family: var(--font-code);
-  font-stretch: var(--stretch-code);
 }
 .home-duplicate .home-path {
   display: flex;
   align-items: baseline;
   gap: var(--space-3);
-  font-family: inherit;
-  font-size: var(--type-xs);
 }
 .home-unreadable {
   color: var(--danger);
-}
-.home-edited {
-  color: var(--text-tertiary);
-  font-size: var(--type-sm);
-  text-align: right;
-  white-space: nowrap;
-}
-
-/* Narrow windows drop the secondary columns and keep the poster, name and length. */
-@media (max-width: 720px) {
-  .home {
-    --home-row-columns: var(--home-poster-width) minmax(0, 1fr);
-  }
-  .home-review,
-  .home-review-empty,
-  .home-edited {
-    display: none;
-  }
 }

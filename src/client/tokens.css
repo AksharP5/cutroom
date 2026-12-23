@@ -248,8 +248,9 @@
   --type-xs: 12px; /* meta, lengths, key names, a tab's count */
   --type-sm: 13px; /* rows, controls, tabs, section heads, every field: the size of the interface */
   --type-md: 13px; /* chat, dialog body, project names, the HUD; it differs from sm by line height */
-  --type-lg: 15px; /* dialog titles, "Projects" on Home. Weight 600 */
-  --type-display: 20px; /* Home's heading only. Weight 600 */
+  --type-lg: 15px; /* dialog titles. Weight 600 */
+  --type-display: 20px; /* an empty project's heading only. Weight 600 */
+  --type-title: 28px; /* Home's heading only. Weight 600 */
   --type-clock: 18px; /* the current time, the one large value. Weight 600 */
   --tracking-2xs: 0.005em; /* Inter opens up below 12px */
   --tracking-xs: 0em;

@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { FilmStrip, FolderOpen, Plus } from "@phosphor-icons/react";
 import { z } from "zod";
 import { DuplicateJobSchema, ProjectSummarySchema } from "../../shared/project";
 import type {
@@ -17,7 +18,7 @@ import { api, json } from "../api";
 import {
   durationLabel,
   editedLabel,
-  listStep,
+  gridStep,
   homePath,
   posterUrl,
 } from "../home";
@@ -134,7 +135,7 @@ function DuplicateTile({
   );
 }
 
-/** One project's row: its poster frame, name and length, waiting review count, and last edit. */
+/** One project: its poster frame over its name, length, last edit and waiting review count. */
 function ProjectTile({
   project,
   now,
@@ -240,6 +241,7 @@ function ProjectTile({
             />
           )}
         </span>
+        {empty && <FilmStrip className="home-blank" aria-hidden />}
       </span>
       <span className="home-title">
         {renaming ? (
@@ -262,8 +264,22 @@ function ProjectTile({
           </span>
         ) : (
           <>
-            <span className="home-length mono">
-              {!!summary?.duration && durationLabel(summary.duration)}
+            <span className="home-meta">
+              <span className="home-length mono">
+                {!!summary?.duration && durationLabel(summary.duration)}
+              </span>
+              <time
+                className="home-edited"
+                id={meta}
+                dateTime={project.updatedAt}
+              >
+                {editedLabel(project.updatedAt, now)}
+              </time>
+              {!!summary?.toReview && (
+                <span className="home-review">
+                  {summary.toReview} to review
+                </span>
+              )}
             </span>
             {showPath && (
               <span className="home-path">{homePath(project.path)}</span>
@@ -271,14 +287,6 @@ function ProjectTile({
           </>
         )}
       </span>
-      {summary?.toReview ? (
-        <span className="home-review">{summary.toReview} to review</span>
-      ) : (
-        <span className="home-review-empty" aria-hidden="true" />
-      )}
-      <time className="home-edited" id={meta} dateTime={project.updatedAt}>
-        {editedLabel(project.updatedAt, now)}
-      </time>
     </>
   );
   // A field cannot sit inside a button, so the tile stops being one while its name is typed.
@@ -451,9 +459,11 @@ export function ProjectsHome({
         <h1>Projects</h1>
         <div className="home-actions">
           <button className="secondary-button" onClick={onImport}>
+            <FolderOpen />
             Open folder
           </button>
           <button className="primary-button" onClick={onCreate}>
+            <Plus />
             New project
           </button>
         </div>
@@ -471,7 +481,10 @@ export function ProjectsHome({
           ];
           const index = tiles.findIndex((tile) => tile === event.target);
           if (index < 0) return;
-          const next = listStep(event.key, index, tiles.length);
+          const columns = getComputedStyle(
+            event.currentTarget,
+          ).gridTemplateColumns.split(" ").length;
+          const next = gridStep(event.key, index, tiles.length, columns);
           if (next === null) return;
           event.preventDefault();
           tiles[next]?.focus();

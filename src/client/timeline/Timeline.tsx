@@ -2749,7 +2749,9 @@ export function Timeline({
               </div>
             </div>
             {timeline.clips.length === 0 && (
-              <p className="tl-empty">Drop media here</p>
+              <p className="tl-empty">
+                <span>Drop media here</span>
+              </p>
             )}
             {[timeline.range.in, timeline.range.out].map(
               (frame, index) =>

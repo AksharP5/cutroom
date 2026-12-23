@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   durationLabel,
   editedLabel,
+  gridStep,
   listStep,
   homePath,
   posterUrl,
@@ -79,4 +80,20 @@ test("arrow keys walk a list and stop at its ends", () => {
   expect(step("Home", 2)).toBe(0);
   expect(step("End", 0)).toBe(2);
   expect(step("Enter", 1)).toBeNull();
+});
+
+test("arrow keys keep their column in a grid", () => {
+  // Three columns over a last row of two.
+  const step = (key: string, index: number) => gridStep(key, index, 8, 3);
+  expect(step("ArrowRight", 2)).toBe(3);
+  expect(step("ArrowLeft", 0)).toBeNull();
+  expect(step("ArrowRight", 7)).toBeNull();
+  expect(step("ArrowDown", 1)).toBe(4);
+  expect(step("ArrowUp", 4)).toBe(1);
+  expect(step("ArrowUp", 1)).toBeNull();
+  // Nothing is under the third column of the last row, so Down takes its last project.
+  expect(step("ArrowDown", 5)).toBe(7);
+  expect(step("ArrowDown", 7)).toBeNull();
+  expect(step("Home", 7)).toBe(0);
+  expect(step("End", 0)).toBe(7);
 });

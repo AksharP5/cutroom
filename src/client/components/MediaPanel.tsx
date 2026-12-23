@@ -988,6 +988,20 @@ export function MediaPanel({
     }
   }
 
+  const takeFiles = useRef(importFiles);
+  takeFiles.current = importFiles;
+  useEffect(() => {
+    const importMedia = (files?: FileList) => {
+      if (files) void takeFiles.current(files);
+      else picker.current?.click();
+    };
+    useWorkspace.setState({ importMedia });
+    return () =>
+      useWorkspace.setState((state) =>
+        state.importMedia === importMedia ? { importMedia: null } : {},
+      );
+  }, []);
+
   useEffect(() => {
     if (searchOpen && showing === "media") search.current?.focus();
   }, [searchOpen, showing]);
