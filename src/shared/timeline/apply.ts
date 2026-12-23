@@ -72,6 +72,7 @@ import {
   joinAutomation,
   openAutomation,
   trackGainWarning,
+  retimeAutomation,
   windowMix,
   withVolumePoints,
   withoutFxLanes,
@@ -123,6 +124,7 @@ import {
   removeKeyframe,
   replaceKeyframes,
   setKeyframe,
+  retimeKeyframes,
   shiftKeyframes,
   tracksOf,
   valueAt,
@@ -2341,6 +2343,16 @@ function run(
             framesAfterOut(resized, fps) === -1
           )
             resized.duration -= 1;
+          if (speedChanged && takesSpeed(clip)) {
+            const scale = clip.playbackRate / playbackRate;
+            // A partner's start rounds to a frame, which moves its in-point under the points.
+            const by = (mediaStart - resized.mediaStart!) / playbackRate;
+            resized.automation = retimeAutomation(clip.automation, scale, by);
+            resized.keyframes = retimeKeyframes(
+              clip.keyframes,
+              (frame) => frame * scale + (by * fps.num) / fps.den,
+            );
+          }
           if (!speedChanged || !clip.sceneSteps)
             return [clip.id, resized] as const;
           const before = resolveClip(clip, fps);

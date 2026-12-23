@@ -102,6 +102,36 @@ export function offsetAutomation(automation: string, seconds: number) {
 }
 
 /**
+ * Automation for the same media at another constant speed: each point's time is scaled by `scale`,
+ * then moved `by` seconds later.
+ */
+export function retimeAutomation(
+  automation: string | null,
+  scale: number,
+  by: number,
+) {
+  if (!automation) return automation;
+  const parsed = parseAutomation(automation);
+  return serializeAutomation({
+    ...parsed,
+    lanes: parsed.lanes.map((lane) =>
+      lane.target === RATE_TARGET
+        ? lane
+        : startLaneAt(
+            {
+              ...lane,
+              points: lane.points.map((point) => ({
+                ...point,
+                t: microseconds(point.t * scale),
+              })),
+            },
+            -by,
+          ),
+    ),
+  });
+}
+
+/**
  * Automation with `by` seconds opened at clip-local `at`: points from there move later, and where
  * points lie on both sides, the level at `at` holds through the opened time. Speed stays.
  */

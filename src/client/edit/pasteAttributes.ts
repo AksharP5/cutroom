@@ -62,6 +62,32 @@ export function pasteAttributes(
     const effects =
       audio && !audio.sourceRestrictions?.fx && !clip.sourceRestrictions?.fx;
     const clipId = clip.id;
+    const speedSource = video && takesSpeed(video) ? video : audio;
+    const key = clip.link ? `link:${clip.link}` : `clip:${clip.id}`;
+    // Speed goes first: it moves the keyframes a clip has, and the copied ones fit the copied speed.
+    if (
+      speedSource &&
+      takesSpeed(speedSource) &&
+      takesSpeed(clip) &&
+      !timing.has(key)
+    ) {
+      timing.add(key);
+      const linked = clip.link
+        ? timeline.clips.filter((item) => item.link === clip.link)
+        : [clip];
+      const speed = speedSource.playbackRate;
+      if (
+        group.some(({ automation }) => parseRateLane(automation)) ||
+        linked.some(({ automation }) => parseRateLane(automation))
+      )
+        skippedSpeed++;
+      else if (linked.some(({ playbackRate }) => playbackRate !== speed)) {
+        // A composition linked to the clip would take the speed too, and refuses it.
+        if (linked.every(takesSpeed))
+          commands.push({ type: "setTiming", clipId, playbackRate: speed });
+        else skippedSpeed++;
+      }
+    }
     // setClip merges grade and existing effect parameters, so clear the parts copied in full.
     if (grade || effects)
       commands.push({
@@ -97,34 +123,6 @@ export function pasteAttributes(
           })),
         }),
       });
-    const speedSource = video && takesSpeed(video) ? video : audio;
-    const key = clip.link ? `link:${clip.link}` : `clip:${clip.id}`;
-    if (
-      speedSource &&
-      takesSpeed(speedSource) &&
-      takesSpeed(clip) &&
-      !timing.has(key)
-    ) {
-      timing.add(key);
-      const linked = clip.link
-        ? timeline.clips.filter((item) => item.link === clip.link)
-        : [clip];
-      if (
-        group.some(({ automation }) => parseRateLane(automation)) ||
-        linked.some(({ automation }) => parseRateLane(automation))
-      ) {
-        skippedSpeed++;
-        continue;
-      }
-      const speed = speedSource.playbackRate;
-      if (!linked.some(({ playbackRate }) => playbackRate !== speed)) continue;
-      // A composition linked to the clip would take the speed too, and refuses it.
-      if (!linked.every(takesSpeed)) {
-        skippedSpeed++;
-        continue;
-      }
-      commands.push({ type: "setTiming", clipId, playbackRate: speed });
-    }
   }
   if (!commands.length && !skippedSpeed)
     throw new TimelineError(
