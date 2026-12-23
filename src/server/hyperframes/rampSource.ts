@@ -17,11 +17,26 @@ const clockProbe = z.object({
       codec_name: z.string().optional(),
       start_time: z.string().optional(),
       channels: z.number().optional(),
+      bits_per_sample: z.number().optional(),
+      bits_per_raw_sample: z.string().optional(),
       disposition: z.object({ attached_pic: z.number().optional() }).optional(),
     }),
   ),
   format: z.object({ format_name: z.string().optional() }),
 });
+
+/** The mixer reads a 24-bit clip at 24 bits while the stereo WAV stays under 2 GB. */
+const MAX_DEEP_SECONDS = (2 ** 31 - 4097) / (48_000 * 6);
+
+/** FFmpeg's pitch-preserving tempo, in the same 0.5x to 2x stages as the HyperFrames mixer. */
+function tempoFilters(playbackRate: number) {
+  const stages: number[] = [];
+  let rest = playbackRate;
+  for (; rest < 0.5; rest /= 0.5) stages.push(0.5);
+  for (; rest > 2; rest /= 2) stages.push(2);
+  if (rest !== 1) stages.push(rest);
+  return stages.map((stage) => `atempo=${Number(stage.toFixed(6))}`);
+}
 
 /** Reads a local source's audio as stereo 48 kHz PCM on the clock the preview and export mixers use. */
 async function localDecoder(
@@ -36,7 +51,7 @@ async function localDecoder(
         [
           ...localMediaInputOptions,
           "-show_entries",
-          "stream=codec_type,codec_name,start_time,channels:stream_disposition=attached_pic:format=format_name",
+          "stream=codec_type,codec_name,start_time,channels,bits_per_sample,bits_per_raw_sample:stream_disposition=attached_pic:format=format_name",
           "-of",
           "json",
         ],
@@ -47,9 +62,11 @@ async function localDecoder(
   const stream = decodableAudioStream(probe.streams);
   if (stream === null)
     throw new Error("The ramp source has no decodable audio.");
-  const channels = probe.streams.filter(
-    (entry) => entry.codec_type === "audio",
-  )[stream]?.channels;
+  const sound = probe.streams.filter((entry) => entry.codec_type === "audio")[
+    stream
+  ];
+  const deep =
+    (Number(sound?.bits_per_raw_sample) || sound?.bits_per_sample) === 24;
   // Chrome presents these containers from timestamp zero. Other inputs start at
   // their first stream.
   const times = probe.streams
@@ -65,16 +82,23 @@ async function localDecoder(
   const offset = /\b(mp4|webm)\b/.test(probe.format.format_name ?? "")
     ? Math.max(0, first)
     : 0;
-  return async (outputPath: string, start: number, seconds: number) => {
-    const read = exactAudioRead(start - offset, seconds, {
+  return async (
+    outputPath: string,
+    start: number,
+    seconds: number,
+    playbackRate = 1,
+    keepDepth = false,
+  ) => {
+    const read = exactAudioRead(start - offset, seconds * playbackRate, {
       startSeconds: Math.max(0, first),
       latestStreamLeadSeconds: latest,
     });
     const time = (value: number) => String(Number(value.toFixed(6)));
     const filters = [
       read.filter,
+      ...(sound?.channels === 1 ? ["pan=stereo|FL=FL+FC|FR=FR+FC"] : []),
+      ...tempoFilters(playbackRate),
       "apad",
-      ...(channels === 1 ? ["pan=stereo|FL=FL+FC|FR=FR+FC"] : []),
     ];
     const result = await runFfmpeg(
       [
@@ -92,7 +116,9 @@ async function localDecoder(
         "-ar",
         "48000",
         "-c:a",
-        "pcm_s16le",
+        keepDepth && deep && seconds <= MAX_DEEP_SECONDS
+          ? "pcm_s24le"
+          : "pcm_s16le",
         "-t",
         time(seconds),
         "-y",
@@ -152,29 +178,44 @@ export async function prepareLocalRamp(
 const madeRuns = new Map<string, Promise<string | null>>();
 
 /**
- * The export mixer's input for a piece: its samples of the run. The server prepares runs before
- * the render and passes their files. A run it did not prepare is made once here, the same way.
+ * The export mixer's input for a piece: its samples of the run. A run without points is the
+ * constant `playbackRate`, stretched as HyperFrames stretches an uncut clip. The server prepares
+ * ramp runs before the render and passes their files. Any other run is made once here.
  */
 export async function sliceLocalRun(
   source: string,
   output: string,
   { run, from, to, frames, file }: RunSlice & { file?: string },
+  playbackRate?: RateSpec,
   signal?: AbortSignal,
   timeout?: number,
 ) {
   let path = file;
   if (!path) {
-    const key = `${source}\0${JSON.stringify(run)}\0${frames}`;
+    const constant =
+      !run.points.length && typeof playbackRate === "number"
+        ? playbackRate
+        : null;
+    const directory = join(dirname(output), ".ramp-runs");
+    const key = `${directory}\0${source}\0${JSON.stringify(run)}\0${constant}\0${frames}`;
     let made = madeRuns.get(key);
     if (!made) {
-      console.warn(
-        `Preparing ramp audio for ${basename(source)} during the export.`,
-      );
-      const directory = join(dirname(output), ".ramp-runs");
+      if (constant === null)
+        console.warn(
+          `Preparing ramp audio for ${basename(source)} during the export.`,
+        );
       const target = join(directory, `${madeRuns.size}.wav`);
       made = mkdir(directory, { recursive: true })
-        .then(() =>
-          prepareLocalRun(source, target, run, frames, signal, timeout),
+        .then(async () =>
+          constant === null
+            ? prepareLocalRun(source, target, run, frames, signal, timeout)
+            : (await localDecoder(source, signal, timeout))(
+                target,
+                run.zero / 1e6,
+                frames / 48_000,
+                constant,
+                true,
+              ),
         )
         .then((result) => (result?.success ? target : null));
       madeRuns.set(key, made);
@@ -205,6 +246,7 @@ export const readRampAudio: NonNullable<RenderHost["readRampAudio"]> = async ({
       srcPath,
       outputPath,
       rampRun,
+      playbackRate,
       signal,
       timeout,
     ).catch((error: unknown) => {

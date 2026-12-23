@@ -323,3 +323,62 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
   },
   60_000,
 );
+
+test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
+  "a clip razored at a constant speed mixes to the uncut clip's samples, and a slipped piece does not join in",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "razored-speed-mix-"));
+    try {
+      await writeFile(join(dir, "scene.html"), "<template></template>");
+      for (const [codec, scale] of [
+        ["pcm_s16le", 1],
+        ["pcm_s24le", 1 / 1000],
+      ] as const) {
+        await command([
+          "ffmpeg",
+          "-v",
+          "error",
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+          `aevalsrc=${scale}*0.4*sin(2*PI*(200*t+60*t*t)):s=48000:d=8`,
+          "-c:a",
+          codec,
+          join(dir, "source.wav"),
+        ]);
+        for (const speed of [0.3, 0.75, 2]) {
+          const pieces = (edges: number[], slip = 0) =>
+            edges
+              .slice(0, -1)
+              .map((frame, i) =>
+                audio(
+                  `part-${i}`,
+                  (frame / 30).toFixed(6),
+                  `data-playback-rate="${speed}" data-duration="${((edges[i + 1]! - frame) / 30).toFixed(6)}"`,
+                  (1 + (frame / 30) * speed + (i ? slip : 0)).toFixed(6),
+                ),
+              )
+              .join("");
+          const mix = (name: string, html: string) =>
+            mixed(dir, name, [30, 1], 60, html);
+          const uncut = await mix("uncut", pieces([0, 60]));
+          expect(uncut.some((sample) => sample !== 0)).toBe(true);
+          expect(await mix("razored", pieces([0, 19, 20, 41, 60]))).toEqual(
+            uncut,
+          );
+          const second = pieces([0, 30, 60], 0.1);
+          const slipped = await mix("slipped", second);
+          const alone = await mix(
+            "alone",
+            second.slice(second.indexOf("<audio", 1)),
+          );
+          expect(slipped.subarray(48_000)).toEqual(alone.subarray(48_000));
+        }
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
