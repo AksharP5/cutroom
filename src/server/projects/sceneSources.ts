@@ -155,24 +155,35 @@ export function rebaseSceneMediaSources(
   return end ? parts.join("") + html.slice(end) : html;
 }
 
-// Each file's own mounts, kept while its size and modification time stay the same.
-const mountsByFile = new Map<
+interface SceneContents {
+  /** The project files it mounts directly, through `data-composition-src`. */
+  mounts: string[];
+  /** Whether its own markup plays a video or audio file. */
+  footage: boolean;
+}
+
+// What each file holds, kept while its size and modification time stay the same.
+const contentsByFile = new Map<
   string,
-  { mtimeMs: number; size: number; mounts: string[] }
+  SceneContents & { mtimeMs: number; size: number }
 >();
 
-/** The project files `path` mounts directly, through `data-composition-src`. */
-async function directMounts(projectDir: string, path: string) {
+/** What `path` holds itself; nothing when the file is missing or unreadable. */
+async function sceneContents(
+  projectDir: string,
+  path: string,
+): Promise<SceneContents> {
   const absolute = join(projectDir, path);
   const info = await stat(absolute).catch(() => null);
-  if (!info?.isFile()) return [];
-  const known = mountsByFile.get(absolute);
-  if (known?.mtimeMs === info.mtimeMs && known.size === info.size)
-    return known.mounts;
+  if (!info?.isFile()) return { mounts: [], footage: false };
+  const known = contentsByFile.get(absolute);
+  if (known?.mtimeMs === info.mtimeMs && known.size === info.size) return known;
   const html = await readFile(absolute, "utf8").catch(() => "");
   const mounts: string[] = [];
-  if (html.includes("data-composition-src"))
-    for (const { attributes } of scanHtmlOpeningTags(html)) {
+  let footage = false;
+  if (/data-composition-src|<(?:video|audio)\b/i.test(html))
+    for (const { name, attributes } of scanHtmlOpeningTags(html)) {
+      if (name === "video" || name === "audio") footage = true;
       const attr = attributes.find(
         ({ name }) => name === "data-composition-src",
       );
@@ -185,12 +196,14 @@ async function directMounts(projectDir: string, path: string) {
       if (selected)
         mounts.push(relative(projectDir, selected.file).split(sep).join("/"));
     }
-  mountsByFile.set(absolute, {
+  const contents = {
     mtimeMs: info.mtimeMs,
     size: info.size,
     mounts,
-  });
-  return mounts;
+    footage,
+  };
+  contentsByFile.set(absolute, contents);
+  return contents;
 }
 
 /** The compositions `composition` plays, itself included, through its scenes and theirs. */
@@ -202,11 +215,30 @@ export async function playedCompositions(
   const visit = async (path: string): Promise<void> => {
     if (played.has(path)) return;
     played.add(path);
-    for (const mounted of await directMounts(projectDir, path))
+    for (const mounted of (await sceneContents(projectDir, path)).mounts)
       await visit(mounted);
   };
   await visit(composition);
   return played;
+}
+
+/** Which of the scenes `owner` names by `src` play video or audio, through their own scenes too. */
+export async function scenesWithFootage(
+  projectDir: string,
+  owner: string,
+  sources: readonly string[],
+) {
+  const found = await Promise.all(
+    sources.map(async (src) => {
+      const selected = resolvePreviewCompositionSrc(projectDir, owner, src);
+      if (!selected) return [];
+      const path = relative(projectDir, selected.file).split(sep).join("/");
+      for (const played of await playedCompositions(projectDir, path))
+        if ((await sceneContents(projectDir, played)).footage) return [src];
+      return [];
+    }),
+  );
+  return new Set(found.flat());
 }
 
 /**
