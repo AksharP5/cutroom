@@ -1,0 +1,209 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Commit SHA on main with green CI"
+        required: true
+        type: string
+      publish:
+        description: "Create a draft GitHub Release (off = dry run)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.commit }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    name: Build and verify portable Linux release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      sha: ${{ steps.validate.outputs.sha }}
+      version: ${{ steps.validate.outputs.version }}
+      archive: ${{ steps.package.outputs.archive }}
+      checksum: ${{ steps.package.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Validate commit on main and green CI
+        id: validate
+        env:
+          INPUT_COMMIT: ${{ inputs.commit }}
+          PUBLISH_DRAFT: ${{ inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cleaned=$(bun scripts/releaseCheck.ts sha "$INPUT_COMMIT")
+          sha=$(git rev-parse --verify "${cleaned}^{commit}")
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "Commit $sha is not on origin/main." >&2
+            exit 1
+          fi
+          bun scripts/releaseCheck.ts ci "$GITHUB_REPOSITORY" "$sha"
+          version=$(git show "$sha:package.json" | bun scripts/releaseCheck.ts version)
+          tag="v${version}"
+          if [ "$PUBLISH_DRAFT" = "true" ]; then
+            if [ -n "$(git ls-remote --tags origin "refs/tags/${tag}")" ]; then
+              echo "Tag ${tag} already exists on origin." >&2
+              exit 1
+            fi
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "GitHub Release ${tag} already exists." >&2
+              exit 1
+            fi
+          fi
+          git checkout --detach "$sha"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          key: hyperframes-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-node24-${{ hashFiles('vendor/hyperframes/**', 'vendor/@hyperframes/*/package.json', 'scripts/build-hyperframes.ts') }}
+          path: |
+            vendor/@hyperframes/.build-id
+            vendor/@hyperframes/*/dist
+            vendor/@hyperframes/*/LICENSE
+            vendor/@hyperframes/*/README.md
+            vendor/@hyperframes/core/docs
+            vendor/@hyperframes/core/schemas
+            vendor/@hyperframes/share/src
+            vendor/@hyperframes/share/scripts
+      - run: bun install --frozen-lockfile
+      # Static FFmpeg from GitHub instead of apt: Ubuntu mirrors can stall apt-get until the job times out.
+      - name: Install FFmpeg
+        timeout-minutes: 3
+        run: |
+          mkdir -p ~/ffmpeg && cd ~/ffmpeg
+          release=https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
+          curl -fsSL --retry 3 --max-time 60 -o ffmpeg.gz "$release/ffmpeg-linux-x64.gz" -o ffprobe.gz "$release/ffprobe-linux-x64.gz"
+          sha256sum -c <<'EOF'
+          bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa  ffmpeg.gz
+          25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067  ffprobe.gz
+          EOF
+          gunzip ffmpeg.gz ffprobe.gz
+          chmod +x ffmpeg ffprobe
+          ./ffmpeg -version | head -1
+          echo "$PWD" >> "$GITHUB_PATH"
+      - run: bunx playwright install chromium
+        timeout-minutes: 5
+      - name: Set browser paths
+        run: |
+          browser=$(bun -e 'import { chromium } from "@playwright/test"; process.stdout.write(chromium.executablePath())')
+          echo "CUTROOM_BROWSER_PATH=$browser" >> "$GITHUB_ENV"
+          echo "HYPERFRAMES_BROWSER_PATH=$browser" >> "$GITHUB_ENV"
+      - name: Run checks
+        run: |
+          bun run format:check
+          bun run check
+      - name: Build portable package
+        id: package
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          bun run package
+          archive="cutroom-${VERSION}-linux-x64.tar.gz"
+          checksum="${archive}.sha256"
+          (cd release && sha256sum -c "$checksum")
+          echo "archive=${archive}" >> "$GITHUB_OUTPUT"
+          echo "checksum=${checksum}" >> "$GITHUB_OUTPUT"
+      - name: Install, open package, and export a short MP4
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: |
+          set -euo pipefail
+          tmp_root=$(mktemp -d)
+          trap 'rm -rf "$tmp_root"' EXIT
+          extract_dir="$tmp_root/extract"
+          fake_home="$tmp_root/home"
+          mkdir -p "$extract_dir" "$fake_home"
+          tar -xzf "release/${ARCHIVE}" -C "$extract_dir"
+          package_dir="$extract_dir/cutroom-${VERSION}-linux-x64"
+          HOME="$fake_home" XDG_DATA_HOME="$fake_home/.local/share" "$package_dir/install.sh"
+          installed_link="$fake_home/.local/share/cutroom/app/current"
+          test -x "$fake_home/.local/bin/cutroom"
+          test -L "$installed_link"
+          installed_dir=$(realpath "$installed_link")
+          test -f "$fake_home/.local/share/applications/io.github.AksharP5.Cutroom.desktop"
+          if command -v desktop-file-validate >/dev/null 2>&1; then
+            desktop-file-validate "$fake_home/.local/share/applications/io.github.AksharP5.Cutroom.desktop"
+          fi
+          CUTROOM_TEST_DESKTOP=1 \
+            CUTROOM_TEST_PACKAGE="$installed_dir" \
+            CUTROOM_TEST_NO_SANDBOX=1 \
+            bun test tests/desktop-runtime.test.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cutroom-${{ steps.validate.outputs.version }}-linux-x64
+          path: |
+            release/${{ steps.package.outputs.archive }}
+            release/${{ steps.package.outputs.checksum }}
+          retention-days: 7
+      - name: Write summary
+        env:
+          SHA: ${{ steps.validate.outputs.sha }}
+          VERSION: ${{ steps.validate.outputs.version }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          CHECKSUM: ${{ steps.package.outputs.checksum }}
+          PUBLISH_DRAFT: ${{ inputs.publish }}
+        run: |
+          {
+            echo "### Cutroom release build (${VERSION})"
+            echo "- Commit: \`${SHA}\`"
+            echo "- Mode: $([ "$PUBLISH_DRAFT" = "true" ] && echo "draft release" || echo "dry run")"
+            echo "- Archive: \`${ARCHIVE}\`"
+            echo "- Checksum: \`$(cat "release/${CHECKSUM}")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  draft-release:
+    name: Create draft GitHub Release
+    if: inputs.publish == true
+    needs: build-and-verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cutroom-${{ needs.build-and-verify.outputs.version }}-linux-x64
+          path: release
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.build-and-verify.outputs.sha }}
+          VERSION: ${{ needs.build-and-verify.outputs.version }}
+          ARCHIVE: ${{ needs.build-and-verify.outputs.archive }}
+          CHECKSUM: ${{ needs.build-and-verify.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c "$CHECKSUM")
+          tag="v${VERSION}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "GitHub Release ${tag} already exists." >&2
+            exit 1
+          fi
+          url=$(gh release create "$tag" \
+            --draft \
+            --target "$SHA" \
+            --title "Cutroom ${VERSION}" \
+            --generate-notes \
+            "release/${ARCHIVE}" \
+            "release/${CHECKSUM}")
+          echo "Created draft release: ${url}" >> "$GITHUB_STEP_SUMMARY"
