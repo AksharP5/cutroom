@@ -448,3 +448,22 @@ test("a frame showing one of HyperFrames' videos still draws the pipeline's bene
   };
   expect(shownAt(cut, plan, 20)!.map(({ clip }) => clip.id)).toEqual(["a"]);
 });
+
+test("a blended clip gives HyperFrames only the frames it shows in", () => {
+  const html = edit(page(), [
+    { type: "setClip", clipId: "broll", style: { blend: "screen" } },
+    { type: "setClip", clipId: "title", style: { blend: "overlay" } },
+  ]);
+  const plan = drawable(html);
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  expect(shownAt(timeline, plan, 45)).toBeNull();
+  // The title alone, after the b-roll it overlapped.
+  const alone = edit(html, [
+    { type: "setClip", clipId: "broll", style: { blend: null } },
+  ]);
+  const titled = parseComposition(alone, emptyTimelineSettings()).timeline;
+  expect(shownAt(titled, drawable(alone), 10)).toBeNull();
+  expect(shownAt(timeline, plan, 60)!.map(({ clip }) => clip.id)).toEqual([
+    "a",
+  ]);
+});

@@ -244,18 +244,29 @@ export function clipMenuItems({
     },
     { label: "Look", items: look },
   ].filter((group) => group.items.length > 0);
+  // On empty space, only what needs no clip.
+  if (none)
+    return [
+      ...(gap
+        ? [
+            { label: "Close gap", run: gap.close },
+            { label: "Close all gaps", run: gap.closeAll },
+            "separator" as const,
+          ]
+        : []),
+      { action: "editPaste", disabled: !clipboard },
+      { action: "editPasteInsert", disabled: !clipboard },
+      "separator",
+      { action: "editSelectClipsSelectTrackAfter" },
+      { action: "cutroomAddTitle" },
+      "separator",
+      { label: "Inspector", run: onInspector, checked: inspector },
+    ];
   return [
-    ...(gap
-      ? [
-          { label: "Close gap", run: gap.close },
-          { label: "Close all gaps", run: gap.closeAll },
-          "separator" as const,
-        ]
-      : []),
-    { action: "editCut", disabled: none },
-    { action: "editCopy", disabled: none },
+    { action: "editCut" },
+    { action: "editCopy" },
     { action: "editPaste", disabled: !clipboard },
-    { action: "editPasteAttributes", disabled: !clipboard || none },
+    { action: "editPasteAttributes", disabled: !clipboard },
     { action: "editPasteInsert", disabled: !clipboard },
     "separator",
     {
@@ -265,9 +276,9 @@ export function clipMenuItems({
         (clip) => clip.start < frame && frame < clipEnd(clip),
       ),
     },
-    { action: "editBackspace", disabled: none },
-    { action: "editDelete", disabled: none },
-    { action: "editClipEnabled", disabled: none },
+    { action: "editBackspace" },
+    { action: "editDelete" },
+    { action: "editClipEnabled" },
     "separator",
     {
       action: "editLink",

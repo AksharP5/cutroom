@@ -9,6 +9,9 @@ import type {
 
 /** Marks a drag as project media, so the timeline takes it and the Media panel's importer does not. */
 export const MEDIA_DRAG_TYPE = "application/x-cutroom-media";
+/** Whether a drag carries files from outside the window, not a row or picture from inside it. */
+export const hasFiles = (transfer: DataTransfer) =>
+  transfer.types.includes("Files") && !transfer.types.includes(MEDIA_DRAG_TYPE);
 export { STILL_SECONDS } from "../../shared/media";
 
 export type MediaFormat = ProjectFormat & { matchSourceVersion: string };

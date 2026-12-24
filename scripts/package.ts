@@ -159,7 +159,7 @@ try {
   );
   await writeFile(
     join(stage, "START.txt"),
-    "Run ./install.sh to add Cutroom to your application launcher, or open ./cutroom to run it directly. Bun and Node are included. FFmpeg and Chromium must be installed for local video exports. Codex and Claude Code use your own installed runtimes and sign-in. Projects and credentials are not included in this package.\n",
+    "Run ./install.sh to add Cutroom to your application launcher, or open ./cutroom to run it directly. On Ubuntu 23.10 or later, use ./install.sh and run the command it prints, or Cutroom cannot open. Bun and Node are included. FFmpeg and Chromium must be installed for local video exports. Codex and Claude Code use your own installed runtimes and sign-in. Projects and credentials are not included in this package.\n",
   );
   const output = join(release, name);
   await rm(output, { recursive: true, force: true });

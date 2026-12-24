@@ -724,6 +724,26 @@ export function MediaPanel({
   );
   const cutroomUrl = `/projects/${encodeURIComponent(projectId)}`;
 
+  const [ffmpeg, setFfmpeg] = useState<"ready" | "missing" | "checking">(
+    "ready",
+  );
+  const readFfmpeg = () =>
+    api("/status", z.object({ ffmpeg: z.boolean() })).then(
+      (status) => status.ffmpeg,
+    );
+  useEffect(() => {
+    void readFfmpeg()
+      .then((found) => setFfmpeg(found ? "ready" : "missing"))
+      .catch((error: unknown) => console.warn("Status failed", error));
+  }, []);
+  const checkFfmpeg = async () => {
+    setFfmpeg("checking");
+    const found = await readFfmpeg().catch(() => false);
+    // Lengths, pictures and waveforms that failed without FFmpeg are all read again.
+    if (found) window.location.reload();
+    else setFfmpeg("missing");
+  };
+
   const latestLoad = useRef(0);
   const active = useRef(false);
   useEffect(() => {
@@ -939,17 +959,25 @@ export function MediaPanel({
     }).catch(failed);
   }
 
-  async function importFiles(list: FileList | null) {
+  /** With `place`, Media comes forward only to show a problem or a copy that takes a while. */
+  async function importFiles(
+    list: FileList | null,
+    place?: (paths: string[]) => void,
+  ) {
+    const tell = (text: string) => {
+      setMessage(text);
+      if (text && place) reveal();
+    };
     const files = [...(list ?? [])];
     const unsupported = files.filter((file) => !mediaKind(file.name));
     const media = files.filter((file) => mediaKind(file.name));
     if (!media.length) {
       if (unsupported.length)
-        setMessage(`Not imported. ${unsupportedNote(unsupported)}.`);
+        tell(`Not imported. ${unsupportedNote(unsupported)}.`);
       return;
     }
     if (importing || nativeImport.current) {
-      setMessage(STILL_IMPORTING);
+      tell(STILL_IMPORTING);
       return;
     }
     // A browser upload rejected by the server can surface as a reset, not a 413.
@@ -957,7 +985,7 @@ export function MediaPanel({
       !desktop &&
       media.reduce((total, file) => total + file.size, 0) > UPLOAD_BYTES
     ) {
-      setMessage(UPLOAD_LIMIT);
+      tell(UPLOAD_LIMIT);
       return;
     }
     setImporting(true);
@@ -972,11 +1000,13 @@ export function MediaPanel({
           id,
           projectId,
           media,
-          ({ copied, total }) =>
-            setCopyProgress(Math.floor((100 * copied) / total)),
+          ({ copied, total }) => {
+            if (place && copied === 0) reveal();
+            setCopyProgress(Math.floor((100 * copied) / total));
+          },
         );
         if (!result) {
-          setMessage("Import cancelled.");
+          tell("Import cancelled.");
           return;
         }
       } else {
@@ -996,10 +1026,11 @@ export function MediaPanel({
       refused.push(
         ...(result.invalid ?? []).map((item) => `${item.name}: ${item.reason}`),
       );
-      if (refused.length) setMessage(`Not imported. ${refused.join(". ")}.`);
+      if (refused.length) tell(`Not imported. ${refused.join(". ")}.`);
       await load();
+      if (result.files.length) place?.(result.files);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      tell(error instanceof Error ? error.message : String(error));
     } finally {
       nativeImport.current = undefined;
       setCopyProgress(undefined);
@@ -1053,8 +1084,11 @@ export function MediaPanel({
   const takeFiles = useRef(importFiles);
   takeFiles.current = importFiles;
   useEffect(() => {
-    const importMedia = (files?: FileList) => {
-      if (files) void takeFiles.current(files);
+    const importMedia = (
+      files?: FileList,
+      place?: (paths: string[]) => void,
+    ) => {
+      if (files) void takeFiles.current(files, place);
       else picker.current?.click();
     };
     useWorkspace.setState({ importMedia });
@@ -1214,6 +1248,21 @@ export function MediaPanel({
               Cancel import
             </button>
           )}
+        </div>
+      )}
+      {ffmpeg !== "ready" && (
+        <div className="media-import-status" role="status">
+          <span>
+            Cutroom needs FFmpeg to read video and export. Install it with your
+            package manager.
+          </span>
+          <button
+            className="text-button"
+            disabled={ffmpeg === "checking"}
+            onClick={() => void checkFfmpeg()}
+          >
+            Check again
+          </button>
         </div>
       )}
       {message && (

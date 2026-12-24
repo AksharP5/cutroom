@@ -542,6 +542,11 @@ test("an agent closes every gap in one Undo, with chapters, notes and a mark at 
     expect(after.agentMarks?.map(({ frame, label }) => [frame, label])).toEqual(
       [60, 120, 270].map((frame) => [frame, "Closed 3 gaps"]),
     );
+    const joined = await mcp.read({ from: 60, to: 120 });
+    expect(joined.agentMarks?.map(({ frame }) => frame)).toEqual([60]);
+    expect((await mcp.read({ tracks: [0] })).agentMarks).toEqual(
+      after.agentMarks,
+    );
     await mcp.result("history_undo", {});
     expect((await mcp.read()).timeline).toEqual(before.timeline);
   } finally {
@@ -661,6 +666,14 @@ test("timeline_read narrows to a frame range and tracks, and holds the edit ledg
     expect(narrowed.timeline.markers.map((marker) => marker.frame)).toEqual([
       10,
     ]);
+    expect(whole.agentChanges).toEqual(["caption"]);
+    const captionTrack = whole.timeline.clips.find(
+      ({ id }) => id === "caption",
+    )?.track;
+    for (const track of tracks)
+      expect((await mcp.read({ tracks: [track] })).agentChanges).toEqual(
+        track === captionTrack ? ["caption"] : [],
+      );
   } finally {
     await mcp.close();
   }
@@ -703,6 +716,8 @@ test("a 1,000-clip MCP read gives track spans and its ripple returns every affec
           { index: 2, clipCount: 0, from: null, to: null },
         ],
         guidance: expect.stringContaining("from, to"),
+        agentChangeCount: 0,
+        agentMarkCount: 0,
       },
       tracks: expect.arrayContaining([
         expect.objectContaining({ index: 2, name: "Empty" }),
@@ -766,6 +781,11 @@ test("a 1,000-clip MCP read gives track spans and its ripple returns every affec
     for (const clip of clips.slice(4))
       expect(saved.get(clip.id)?.start).toBe(clip.start - 30);
     expect(saved.get("shot-1")).toMatchObject({ start: 0, opacity: null });
+    const pending = view.parse(await mcp.result("timeline_read", {}));
+    expect(pending).not.toHaveProperty("agentChanges");
+    expect(pending.timeline).toMatchObject({
+      clipSummary: { agentChangeCount: 4, agentMarkCount: 2 },
+    });
     expect(saved.get("shot-3")).toMatchObject({ start: 61, duration: 29 });
     const full = TimelineViewSchema.parse(
       await mcp.result("timeline_edit", {
@@ -1002,6 +1022,76 @@ test("setClip scale, rotation and crop answer as changed fields and read back as
     await mcp.close();
   }
 });
+
+test("mixing a long dialogue track answers with counts and ranges, not every clip", async () => {
+  const mcp = await connect();
+  try {
+    expect(
+      Bun.spawnSync([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc='sin(2*PI*1000*t)*if(lt(mod(t,2),1),0.5,0.1)':d=100:s=8000",
+        join(mcp.project.path, "voice.wav"),
+      ]).exitCode,
+    ).toBe(0);
+    const clipIds = Array.from(
+      { length: 200 },
+      (_, i) => `voice-take-${i}-k7q2xa`,
+    );
+    await writeFile(
+      join(mcp.project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="100" data-fps="30">${clipIds
+        .map(
+          (id, i) =>
+            `<audio id="${id}" src="voice.wav" data-start="${i / 2}" data-media-start="${(199 - i) / 2}" data-duration="0.5" data-track-index="0"></audio>`,
+        )
+        .join(
+          "",
+        )}<audio id="bed" src="voice.wav" data-start="0" data-duration="100" data-track-index="1"></audio></main>`,
+    );
+    const even = await mcp.result("audio_loudness", { mode: "even", clipIds });
+    expect(JSON.stringify(even).length).toBeLessThan(2_000);
+    expect(even).toMatchObject({
+      changeCounts: { clips: { changed: 200 } },
+      measured: {
+        clipCount: 200,
+        measured: {
+          min: expect.closeTo(-20, 0),
+          max: expect.closeTo(-6, 0),
+        },
+        spread: { before: expect.closeTo(7, 0) },
+      },
+    });
+    expect(even).not.toHaveProperty("measured.revision");
+    const legacy = { replyFormat: "legacy" };
+    const saved = (await mcp.read(legacy)).timeline.clips.map(
+      ({ volume }) => volume,
+    );
+    expect(even).toMatchObject({
+      measured: {
+        volume: { min: Math.min(...saved.slice(0, 200).map(Number)) },
+      },
+    });
+    const ducked = await mcp.result("audio_duck", { bed: "bed" });
+    expect(ducked).toMatchObject({ measured: { voiceCount: 200 } });
+    const { revision } = z.object({ revision: z.string() }).parse(ducked);
+    const faded = await mcp.result("timeline_add_transitions", {
+      clipIds,
+      expectedRevision: revision,
+    });
+    expect(JSON.stringify(faded).length).toBeLessThan(2_000);
+    expect(faded).toMatchObject({
+      measured: { added: 198 },
+      changeCounts: { clips: { changed: 200 } },
+    });
+  } finally {
+    await mcp.close();
+  }
+}, 20_000);
 
 test("timeline_add_transitions uses linked sound, keeps existing transitions and writes one undo step", async () => {
   const mcp = await connect();

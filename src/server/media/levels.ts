@@ -37,6 +37,7 @@ async function parse(file: string) {
   const bucket = (seconds: number) =>
     (seconds * peakSampleRate) / peakBucketSamples;
   return {
+    duration: (pairs * peakBucketSamples) / peakSampleRate,
     /** The loudest sample between two source times, in dBFS; -90.3, one 16-bit step, for digital silence. */
     peak(from: number, to: number) {
       const first = Math.max(0, Math.floor(bucket(Math.min(from, to))));

@@ -122,6 +122,7 @@ export async function importMedia(
     progress?: (event: MediaImportProgress) => Promise<unknown> | void;
     agentToken?: string;
     who?: HistoryWho;
+    accepts?: Parameters<typeof openImportSource>[2];
   },
 ): Promise<MediaImportResult> {
   const { signal } = options;
@@ -156,7 +157,11 @@ export async function importMedia(
     const { dev } = await directory.stat({ bigint: true });
     for (const { source } of readable) {
       signal.throwIfAborted();
-      const original = await openImportSource(source.path, source.identity);
+      const original = await openImportSource(
+        source.path,
+        source.identity,
+        options.accepts,
+      );
       const temp = atomicTempPath(
         join(pinned, `.import-${process.pid}-${randomUUID()}`),
       );
@@ -195,7 +200,7 @@ export async function importMedia(
       await onCopyQueue(async () => {
         signal.throwIfAborted();
         try {
-          await copyMedia(pinned, copies, signal, options.progress);
+          await copyMedia(pinned, copies, options);
         } catch (error) {
           await Promise.all(copies.map(({ temp }) => discard(temp)));
           throw error;
@@ -260,8 +265,7 @@ export async function importMedia(
 async function copyMedia(
   pinned: string,
   copies: StagedMedia[],
-  signal: AbortSignal,
-  progress?: (event: MediaImportProgress) => Promise<unknown> | void,
+  { signal, progress, accepts }: Parameters<typeof importMedia>[4],
 ) {
   const totalBytes = copies.reduce((sum, entry) => sum + entry.copyBytes, 0n);
   if (totalBytes) {
@@ -281,6 +285,7 @@ async function copyMedia(
     const { file, info } = await openImportSource(
       entry.source.path,
       entry.source.identity,
+      accepts,
     );
     const start = copied;
     try {

@@ -10,6 +10,7 @@ import {
   readdir,
   readFile,
   readlink,
+  realpath,
   rename,
   rm,
   symlink,
@@ -151,7 +152,7 @@ function launcherScript(installRoot: string) {
     "unset ELECTRON_RUN_AS_NODE",
     `app_dir=${quotedRoot}`,
     'case "${1-}" in',
-    "  mcp|server)",
+    "  mcp|server|tools|call|status|stop|help)",
     '    exec "$app_dir/current/resources/runtime/bin/bun" --no-env-file "$app_dir/current/resources/app/src/server/cli.ts" "$@" ;;',
     "esac",
     `if [ ! -f "$app_dir/${TRIAL_MARKER}" ]; then`,
@@ -159,6 +160,10 @@ function launcherScript(installRoot: string) {
     "fi",
     'CUTROOM_MANAGED_LAUNCHER=1 "$app_dir/current/cutroom" "$@"',
     "status=$?",
+    "display=${DISPLAY-}${WAYLAND_DISPLAY-}",
+    'case "$*" in *--ozone-platform=headless*) display=headless ;; esac',
+    "# Without a display no version can open, so this says nothing about the new one.",
+    '[ "$status" -eq 1 ] && [ -z "$display" ] && exit 1',
     `if [ "$status" -ne 0 ] && [ -f "$app_dir/${TRIAL_MARKER}" ] && [ -f "$app_dir/${ROLLBACK_MARKER}" ]; then`,
     `  failed=$(cat "$app_dir/${TRIAL_MARKER}" 2>/dev/null || true)`,
     `  prev=$(cat "$app_dir/${ROLLBACK_MARKER}" 2>/dev/null || true)`,
@@ -416,6 +421,38 @@ export async function installDesktop(options: {
   });
 }
 
+/**
+ * Ubuntu closes an app at launch when it sandboxes its pages and has no AppArmor profile. Saves one
+ * for every version installed here and returns the command that turns it on, when it is needed.
+ */
+export async function sandboxCommand(
+  installRoot: string,
+  system = {
+    restriction: "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+    profile: "/etc/apparmor.d/cutroom",
+  },
+) {
+  const restriction = await readTextIfPresent(system.restriction);
+  if (restriction?.trim() !== "1") return undefined;
+  const executables = join(await realpath(installRoot), "*/cutroom");
+  const profile = `abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile cutroom "${executables}" flags=(unconfined) {\n  userns,\n}\n`;
+  if ((await readTextIfPresent(system.profile)) === profile) return undefined;
+  const saved = join(installRoot, "apparmor-profile");
+  await writeInstalledFile(saved, profile);
+  return `sudo install -m 644 ${shellQuote(saved)} ${system.profile} && sudo apparmor_parser -r ${system.profile}`;
+}
+
+/** An open window keeps its version, and opening Cutroom again only brings that window forward. */
+export async function windowIsOpen(dataDir: string) {
+  const owner = await readlink(join(dataDir, "desktop", "SingletonLock")).catch(
+    () => undefined,
+  );
+  const pid = Number(owner?.split("-").at(-1));
+  if (!pid) return false;
+  const command = await readTextIfPresent(`/proc/${pid}/cmdline`);
+  return Boolean(command?.split("\0")[0]?.endsWith("/cutroom"));
+}
+
 async function main() {
   const argument = process.argv.indexOf("--from");
   const source = argument >= 0 ? process.argv[argument + 1] : undefined;
@@ -430,9 +467,19 @@ async function main() {
       source ??
       join(root, `release/cutroom-${manifest.version}-linux-${process.arch}`),
   });
+  const dataDir =
+    process.env.CUTROOM_DATA_DIR || join(homedir(), ".local/share/cutroom");
+  const next = (await windowIsOpen(dataDir))
+    ? "Close the open Cutroom window, then open Cutroom again to use it."
+    : "Find Cutroom in your application launcher.";
   console.log(
-    `Installed Cutroom ${installed.version}. Find Cutroom in your application launcher.\n${installed.executable}`,
+    `Installed Cutroom ${installed.version}. ${next}\n${installed.executable}`,
   );
+  const command = await sandboxCommand(dirname(installed.installed));
+  if (command)
+    console.log(
+      `\nThis system blocks Cutroom's sandbox, so Cutroom cannot open yet. Run this once to allow it:\n\n${command}\n`,
+    );
 }
 
 if (import.meta.main) {

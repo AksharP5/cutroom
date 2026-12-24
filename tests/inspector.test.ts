@@ -21,6 +21,7 @@ import {
 } from "../src/client/edit/inspector/fields";
 import {
   ledgerChanges,
+  passStops,
   pendingPasses,
   shownChanges,
 } from "../src/shared/timeline/reviewChanges";
@@ -818,6 +819,25 @@ test("pending passes are agent work the owner has not settled, one per history e
     ["h5", 1],
   ]);
   expect(passes.at(-1)?.noteIds).toEqual(["note-1"]);
+});
+
+test("a pass stops once where linked clips start together, and at its cuts when it closed any", () => {
+  const clips = [
+    { id: "later", start: 90 },
+    { id: "picture", start: 30 },
+    { id: "sound", start: 30 },
+    { id: "untouched", start: 60 },
+  ];
+  const clipIds = ["later", "picture", "sound", "deleted"];
+  expect(passStops({ clipIds, frames: [] }, clips)).toEqual([
+    { frame: 30, clipId: "picture" },
+    { frame: 90, clipId: "later" },
+  ]);
+  expect(passStops({ clipIds, frames: [120, 45] }, clips)).toEqual([
+    { frame: 45 },
+    { frame: 120 },
+  ]);
+  expect(passStops({ clipIds: ["deleted"], frames: [] }, clips)).toEqual([]);
 });
 
 test("a bounded field fills to where its value sits: gain on its dB scale, opacity as itself", () => {

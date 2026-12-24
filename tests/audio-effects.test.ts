@@ -19,8 +19,13 @@ import {
 import { compactFxNode } from "../src/shared/timeline/fx";
 import {
   DuckRequestSchema,
+  LoudnessRequestSchema,
+} from "../src/shared/timeline/audioRequests";
+import {
   duckPlan,
   duckPoints,
+  duckWithin,
+  loudnessPlan,
   normalizedGain,
 } from "../src/server/timeline/audio";
 import { withVolumePoints } from "../src/shared/timeline/mix";
@@ -350,6 +355,33 @@ test("a duck comes down over its attack before speech, holds through short pause
   expect(lowered[0]).toEqual({ frame: 0, gain: 0.5 });
 });
 
+test("a duck with more pauses than a clip has points holds through the shortest ones", () => {
+  const fps = { num: 30, den: 1 };
+  const bed = parseComposition(voice(), emptyTimelineSettings(), {
+    mediaLengths,
+  }).timeline.clips[0]!;
+  const talk = [
+    { start: 1, end: 2 },
+    { start: 3.2, end: 4 },
+    { start: 6, end: 7 },
+    { start: 8.5, end: 9 },
+  ];
+  const request = { depth: -6, attack: 0.2, release: 0.4 };
+  const quiet = { ...bed, automation: null };
+  const all = duckWithin(quiet, fps, talk, request, 512);
+  expect(all).toEqual({
+    volume: duckPoints(quiet, fps, talk, request),
+    held: 0,
+  });
+  const { volume, held } = duckWithin(quiet, fps, talk, request, 10);
+  expect(volume.length).toBeLessThanOrEqual(10);
+  expect(held).toBeCloseTo(1.5, 6);
+  const up = volume.filter(({ gain }) => gain === 1).map(({ frame }) => frame);
+  expect(up.some((frame) => frame > 120 && frame < 180)).toBe(true);
+  expect(up.some((frame) => frame > 60 && frame < 96)).toBe(false);
+  expect(up.some((frame) => frame > 210 && frame < 255)).toBe(false);
+});
+
 test("a bed at +12 dB keeps its points within the limit with or without speech to duck under", () => {
   const fps = { num: 30, den: 1 };
   const bed = parseComposition(voice(), emptyTimelineSettings(), {
@@ -463,6 +495,53 @@ test.skipIf(!Bun.which("ffmpeg"))(
         expect(Math.abs(frame - points(before)[index]!.frame)).toBeLessThan(
           0.5,
         );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "normalizing leaves silent clips at their own gain and says so, and still levels a clip shorter than the meter's window",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cutroom-normalize-"));
+    try {
+      expect(
+        Bun.spawnSync([
+          "ffmpeg",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc='0.1*sin(2*PI*440*t)*lt(t,3)':d=6:s=48000",
+          join(directory, "voice.wav"),
+        ]).exitCode,
+      ).toBe(0);
+      const { timeline } = parseComposition(
+        `<!doctype html>\n<html><head></head>\n<body><main id="main" data-composition-id="main" data-duration="5" data-fps="30">
+<audio id="line" src="voice.wav" data-start="0" data-duration="2" data-track-index="0"></audio>
+<audio id="word" src="voice.wav" data-start="2" data-duration="0.2" data-track-index="0"></audio>
+<audio id="gap" src="voice.wav" data-start="3" data-duration="2" data-media-start="3.5" data-volume="0.5" data-track-index="0"></audio>
+</main></body></html>\n`,
+        emptyTimelineSettings(),
+        { mediaLengths: new Map([["voice.wav", 6]]) },
+      );
+      const normalize = (clipIds: string[]) =>
+        loudnessPlan(
+          { path: directory },
+          "index.html",
+          timeline,
+          LoudnessRequestSchema.parse({ clipIds }),
+        );
+      const plan = await normalize(["line", "word", "gap"]);
+      expect(plan.commands).toHaveLength(2);
+      expect(plan.clips.map(({ clipId }) => clipId)).toEqual(["line", "word"]);
+      expect(plan).toMatchObject({
+        notice: "Left 1 silent clip at its own gain.",
+      });
+      expect(plan.clips.map(({ reaches }) => reaches)).toEqual([-16, -16]);
+      await expect(normalize(["gap"])).rejects.toThrow("is silent");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
