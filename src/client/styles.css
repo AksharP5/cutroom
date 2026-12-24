@@ -2927,6 +2927,100 @@ button.chat-steps[data-finished]:hover {
 .script-captions-export {
   margin-left: auto;
 }
+.script-captions .caption-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  gap: 6px;
+}
+.caption-layout .text-button,
+.script-captions .caption-layout-toggle,
+.caption-lines .text-button {
+  padding: 0 6px;
+  height: 24px;
+  font-size: var(--type-xs);
+  color: var(--text-secondary);
+}
+.caption-layout .text-button[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: var(--surface-raised);
+}
+.caption-layout-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.caption-lines,
+.caption-line {
+  display: flex;
+  align-items: center;
+}
+.caption-lines {
+  width: 100%;
+  margin-top: 4px;
+  gap: 6px;
+}
+.caption-line {
+  flex: 1;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.caption-line button {
+  padding: 0;
+  min-height: 24px;
+  overflow-wrap: anywhere;
+  font-size: var(--type-sm);
+  color: var(--text-primary);
+  background: none;
+  border: 0;
+}
+.caption-line .caption-break {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.caption-break::before {
+  content: "";
+  width: 1px;
+  height: 12px;
+  background: var(--line-strong);
+}
+.caption-break:enabled:is(:hover, :focus-visible)::before {
+  width: 2px;
+  height: 17px;
+  background: var(--surface-panel);
+}
+.caption-line .caption-break:enabled:is(:hover, :focus-visible) {
+  background: var(--text-primary);
+}
+.caption-seek:hover {
+  text-decoration: underline;
+}
+.caption-move {
+  position: absolute;
+  z-index: 1;
+  cursor: ns-resize;
+  border: none;
+  background: none;
+  padding: 0;
+  touch-action: none;
+}
+.edit-select:not([data-active]) .caption-move {
+  display: none;
+}
+.caption-move:is(:hover, :focus-visible, [data-dragging]) {
+  outline: 1px solid var(--guide);
+  box-shadow: 0 0 0 2px var(--guide-casing);
+}
+.caption-baseline {
+  position: absolute;
+  z-index: 1;
+  height: 1px;
+  background: var(--guide);
+  box-shadow: 0 1px 0 var(--guide-casing);
+  pointer-events: none;
+}
 .script-captions-stale {
   display: flex;
   align-items: center;

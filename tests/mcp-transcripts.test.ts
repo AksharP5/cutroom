@@ -9,6 +9,7 @@ import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createCaptionRoutes } from "../src/server/captions/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { CaptionsViewSchema } from "../src/shared/captions";
 import { projectFixture } from "./project-fixture";
 
 /** Ten minutes of talk: 300 two-second cues of eight words, 2,400 words in all. */
@@ -330,12 +331,28 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
       { frame: at, label: "Cut a filler", length: 27, words: "word20" },
     ]);
 
-    // Captions someone styled by hand stay, and the agent hears that its cut left them behind.
-    const { file } = z.object({ file: z.string() }).parse(
+    const { file, layout } = CaptionsViewSchema.parse(
       await call("captions_edit", {
         edit: { action: "generate", transcriptId: transcript.id },
       }),
     );
+    const ids = layout.lines.flat();
+    const chosen = {
+      lines: [ids.slice(0, 2), ids.slice(2)],
+      bottom: 45,
+      fontSize: 54,
+      hold: true,
+    };
+    const revised = CaptionsViewSchema.parse(
+      await call("captions_edit", {
+        edit: { action: "layout", transcriptId: transcript.id, ...chosen },
+      }),
+    );
+    expect(revised.cues[0]?.text).toBe("word0 word1");
+    expect(await call("captions_list", {})).toMatchObject({
+      captions: [{ layout: chosen, stale: false }],
+    });
+    // Captions someone styled by hand stay, and the agent hears that its cut left them behind.
     const path = join(project.path, file);
     const styled = (await readFile(path, "utf8")).replace("#fff", "#0ff");
     await writeFile(path, styled);

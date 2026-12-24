@@ -257,6 +257,35 @@
 .export-check-slot {
   min-height: 36px;
 }
+.export-angles {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  padding-left: calc(96px + var(--space-3));
+}
+.export-angles .export-check {
+  padding-left: 0;
+}
+.export-angle-result {
+  margin-top: var(--space-3);
+}
+.export-angle-result .export-error {
+  color: var(--text-primary);
+}
+.export-angle-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.export-angle-title a {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+.export-angle-result .export-path {
+  margin: var(--space-1) 0 0;
+}
 .export-check:has(:disabled) {
   color: var(--text-secondary);
   cursor: default;

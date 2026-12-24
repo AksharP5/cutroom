@@ -74,6 +74,7 @@ import {
   CLIP_GAP,
   CLIP_GAP_MIN_WIDTH,
   hasNameStrip,
+  CAPTION_NAME_MIN_HEIGHT,
   CLIP_LABEL_MIN_WIDTH,
   clipGap,
   clipRuns,
@@ -2676,6 +2677,12 @@ export function Timeline({
                             zoom >= CLIP_LABEL_MIN_WIDTH / clip.duration;
                           const named = (sole || (!inRun && !picture)) && wide;
                           const tag = sole && !wide;
+                          if (
+                            clip.captions &&
+                            row.height < CAPTION_NAME_MIN_HEIGHT &&
+                            !tag
+                          )
+                            return null;
                           const offset = offsets.get(clip.id);
                           const offlineClip = offline.has(clip.id);
                           // The name strip does not control title text, sync, or version badges.
