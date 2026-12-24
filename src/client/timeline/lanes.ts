@@ -2704,8 +2704,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
       latest.current.composition,
     );
     let { row, create } = target;
-    let frame = frameAt(event.clientX);
     let snapping = reach(event.ctrlKey || event.metaKey);
+    // The first clip snaps to the start from anywhere, so the video does not open on black.
+    let frame = snapping && !timeline.clips.length ? 0 : frameAt(event.clientX);
     // A library transition dropped within 8px of a cut plays over both clips: centred on the
     // cut, on the track above.
     const ppf = view()?.ppf;

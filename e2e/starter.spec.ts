@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./fixtures";
 import { createEmptyProject } from "./empty-project";
+import { startMediaDrag } from "./media-drag";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 
@@ -47,6 +48,53 @@ test("a new project opens on an empty V1 and A1, and its first clip sets the len
       await (await request.get(`${route}/timeline`)).json(),
     ).timeline.duration,
   ).toBe(60);
+});
+
+test("the first clip starts the video wherever it is dropped, unless snapping is off", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const project = await createEmptyProject(page, baseURL, {
+    name: "First drop",
+  });
+  await writeFile(
+    join(project.path, "opening.png"),
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const lanes = timeline.locator(".tl-lanes");
+  const clips = lanes.locator("[data-clip]");
+  await expect(lanes).toBeVisible();
+  const row = page.locator(".media-row", { hasText: "opening.png" });
+  const drop = async () => {
+    await startMediaDrag(page, row);
+    const box = (await lanes.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.4, box.y + 30, { steps: 4 });
+    await expect(page.locator(".tl-ghost")).toBeVisible();
+    await page.mouse.up();
+    await expect(clips).toHaveCount(1);
+  };
+  const start = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips[0]?.start;
+
+  await drop();
+  await expect.poll(start).toBe(0);
+  await page.keyboard.press("Control+z");
+  await expect(clips).toHaveCount(0);
+  await expect.poll(start).toBeUndefined();
+
+  await page.keyboard.press("Alt+c");
+  await drop();
+  await expect.poll(start).toBeGreaterThan(30);
 });
 
 for (const [name, width, height] of [
