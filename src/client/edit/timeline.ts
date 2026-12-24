@@ -2492,7 +2492,9 @@ export function stepHistory(
             showToast(
               inMediaTrash(removed.path)
                 ? `Restored ${name} to Media.`
-                : `Renamed ${from} back to ${name}.`,
+                : entry.label.startsWith("Undid: Relink ")
+                  ? `${entry.label.slice("Undid: Relink ".length)} is missing again. ${name} is still in Media.`
+                  : `Renamed ${from} back to ${name}.`,
               redo,
               { tone: "info" },
             );

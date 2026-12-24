@@ -200,6 +200,10 @@ export async function toolSubject(
       const media = text("path");
       return media && fileName(media);
     }
+    case "media_relink": {
+      const missing = text("missing");
+      return missing && fileName(missing);
+    }
     case "project_create":
     case "project_rename": {
       const title = text("name");

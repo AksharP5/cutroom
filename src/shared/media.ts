@@ -170,6 +170,15 @@ export const MediaRemoveSchema = z.object({
     ),
 });
 
+export const MediaRelinkSchema = z.object({
+  missing: mediaPath.describe(
+    "Project-relative path of the missing file, as the clips name it",
+  ),
+  path: mediaPath.describe(
+    "Project-relative path of the file in Media to put in its place",
+  ),
+});
+
 export const MediaImportSchema = z.object({
   paths: z
     .array(z.string().min(1).max(4096))
