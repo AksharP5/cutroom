@@ -42,6 +42,8 @@ Right-click a project on Home to rename, duplicate, or remove it from the list. 
 
 Install and authenticate Codex or Claude Code to use the Agent panel. Type `$` in the composer to choose a native skill. Cutroom uses the provider's own configuration and shows its approvals in chat. [Agent setup and review workflow](docs/agents.md).
 
+Export saves to the project’s **renders** folder. Choose **Camera** or **Screen** for one angle, with or without B-roll, titles and captions.
+
 [Editing and export](docs/editing.md) · [Keyboard shortcuts](docs/keyboard.md) · [Local transcription](docs/transcription.md)
 
 ## MCP

@@ -8,7 +8,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
 import type { Stats } from "node:fs";
 import { z } from "zod";
 import { isMissing, projectStatePath } from "../projects/path";
@@ -18,7 +18,7 @@ import { ExportFormatSchema } from "../../shared/export";
 import type { RenderFile } from "../../shared/export";
 
 const INDEX = ".cutroom/renders.json";
-const DEFAULT_DIRECTORY = ".cutroom/renders";
+const LEGACY_DIRECTORY = ".cutroom/renders";
 const RENDER = /\.(mp4|mov|webm|gif|wav)$/i;
 const LAYER = /^V\d+(?:-\d+)?\.mov$/;
 
@@ -29,6 +29,7 @@ const IdentitySchema = z.object({
   ino: z.number(),
   size: z.number(),
   mtimeMs: z.number(),
+  companion: z.literal(true).optional(),
 });
 const IndexSchema = z.object({ renders: z.array(IdentitySchema) });
 type Identity = z.infer<typeof IdentitySchema>;
@@ -54,6 +55,38 @@ const fileAt = (path: string) =>
       throw error;
     },
   );
+
+const readIndex = async (project: Pick<Project, "path">) => {
+  const path = await projectStatePath(project, INDEX, true);
+  const raw = await readFile(path, "utf8").catch((error: unknown) => {
+    if (isMissing(error)) return undefined;
+    throw error;
+  });
+  return {
+    path,
+    renders: raw ? IndexSchema.parse(JSON.parse(raw)).renders : [],
+  };
+};
+
+export async function projectOutputs(
+  project: Pick<Project, "path">,
+  only?: string,
+) {
+  const { renders } = await readIndex(project).catch((error: unknown) => {
+    console.warn("Could not identify the project's exports:", error);
+    return { renders: [] };
+  });
+  const outputs = new Set<string>();
+  await Promise.all(
+    renders.map(async (render) => {
+      const path = relative(project.path, render.path).split(sep).join("/");
+      if (!path.startsWith("renders/") || (only && path !== only)) return;
+      const info = await fileAt(render.path);
+      if (info && sameRender(info, render)) outputs.add(path);
+    }),
+  );
+  return outputs;
+}
 
 async function packageBytes(folder: string): Promise<number> {
   const entries = await readdir(folder, { withFileTypes: true }).catch(
@@ -92,17 +125,6 @@ export function createRenderIndex() {
     );
     return next;
   };
-  const readIndex = async (project: Pick<Project, "path">) => {
-    const path = await projectStatePath(project, INDEX, true);
-    const raw = await readFile(path, "utf8").catch((error: unknown) => {
-      if (isMissing(error)) return undefined;
-      throw error;
-    });
-    return {
-      path,
-      renders: raw ? IndexSchema.parse(JSON.parse(raw)).renders : [],
-    };
-  };
   const writeIndex = async (path: string, renders: Identity[]) => {
     await mkdir(dirname(path), { recursive: true });
     const temporary = `${path}.${randomUUID()}.tmp`;
@@ -113,7 +135,7 @@ export function createRenderIndex() {
   };
 
   async function list(project: Pick<Project, "path">): Promise<RenderFile[]> {
-    const directory = await projectStatePath(project, DEFAULT_DIRECTORY, true);
+    const directory = await projectStatePath(project, LEGACY_DIRECTORY, true);
     const names = await readdir(directory).catch((error: unknown) => {
       if (isMissing(error)) return [];
       throw error;
@@ -130,7 +152,9 @@ export function createRenderIndex() {
     const { renders } = await readIndex(project);
     const elsewhere = await Promise.all(
       renders
-        .filter((render) => dirname(render.path) !== directory)
+        .filter(
+          (render) => !render.companion && dirname(render.path) !== directory,
+        )
         .map(async (render) => {
           const info = await fileAt(render.path);
           return info && sameRender(info, render)
@@ -180,9 +204,28 @@ export function createRenderIndex() {
         const info = await fileAt(path);
         if (!info) return;
         const index = await readIndex(project);
+        const main = identity(path, info);
+        const additions: Identity[] = [main];
+        if (extname(path) === ".fcpxml") {
+          const folder = dirname(path);
+          for (const file of await readdir(folder, {
+            recursive: true,
+            withFileTypes: true,
+          })) {
+            if (!file.isFile()) continue;
+            const name = join(file.parentPath, file.name);
+            if (name === path) continue;
+            const stats = await fileAt(name);
+            if (stats)
+              additions.push({ ...identity(name, stats), companion: true });
+          }
+        } else if (!RENDER.test(path)) {
+          main.companion = true;
+        }
+        const replaced = new Set(additions.map(({ path }) => path));
         await writeIndex(index.path, [
-          ...index.renders.filter((render) => render.path !== path),
-          identity(path, info),
+          ...index.renders.filter((render) => !replaced.has(render.path)),
+          ...additions,
         ]);
       }),
     /** Deletes a listed render. Anything else, including a file changed since, is refused. */

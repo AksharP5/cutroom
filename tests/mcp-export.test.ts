@@ -56,10 +56,10 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     try {
       const size = { width: 320, height: 240 };
       const p = await f.store.create({ name: "Demo", duration: 1, ...size });
-      const start = (scene?: string) =>
+      const start = (scene?: string, includeOverlays?: boolean) =>
         f.client.callTool({
           name: "export_start",
-          arguments: { projectId: p.id, scene },
+          arguments: { projectId: p.id, scene, includeOverlays },
         });
       expect((await start("screen")).isError).toBe(true);
       for (const color of ["red", "blue"]) {
@@ -83,8 +83,11 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       };
       await f.store.writeDocument(p, document);
       const saved = await readFile(join(p.path, "cutroom.json"), "utf8");
-      const render = async (scene?: string) => {
-        const { jobId, outputPath } = result(Started, await start(scene));
+      const render = async (scene?: string, includeOverlays?: boolean) => {
+        const { jobId, outputPath } = result(
+          Started,
+          await start(scene, includeOverlays),
+        );
         let job;
         do {
           await Bun.sleep(200);
@@ -103,6 +106,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       };
       const cut = await render();
       const screen = await render("screen");
+      expect(screen.outputPath).toBe(
+        join(p.path, "renders", "Demo screen.mp4"),
+      );
       expect(screen.audio).toBe(cut.audio);
       const pixels = (
         await Bun.$`ffmpeg -v error -i ${screen.outputPath} -vf scale=1:1 -pix_fmt rgb24 -f rawvideo -`.quiet()
@@ -114,6 +120,23 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       }
       expect(await readFile(page, "utf8")).toBe(html);
       expect(await readFile(join(p.path, "cutroom.json"), "utf8")).toBe(saved);
+      await writeFile(
+        page,
+        html.replace(
+          "</main>",
+          `<div id="overlay" class="clip" data-track-index="2" data-start="0" data-duration="1" style="position:absolute;inset:0;background:white"></div></main>`,
+        ),
+      );
+      const camera = await render("camera", false);
+      expect(camera.outputPath).toBe(
+        join(p.path, "renders", "Demo camera.mp4"),
+      );
+      expect(camera.audio).toBe(cut.audio);
+      const first = (
+        await Bun.$`ffmpeg -v error -i ${camera.outputPath} -frames:v 1 -vf scale=1:1 -pix_fmt rgb24 -f rawvideo -`.quiet()
+      ).stdout;
+      expect(first[0]).toBeGreaterThan(220);
+      expect(first[1]).toBeLessThan(25);
     } finally {
       await f.close();
     }
@@ -626,7 +649,7 @@ test("MCP exports share dialog defaults, frame ranges, naming and cancel cleanup
       height: 240,
     });
     await addStarterClips(p);
-    const directory = join(p.path, ".cutroom/renders");
+    const directory = join(p.path, "renders");
     await mkdir(directory, { recursive: true });
     await writeFile(join(directory, "MCP cut.mp4"), "existing export");
     const cases = [
@@ -751,7 +774,7 @@ test("MCP exports choose a format, a supersampled size and a frame rate", async 
         },
       }),
     );
-    const directory = join(p.path, ".cutroom/renders");
+    const directory = join(p.path, "renders");
     for (const c of [
       {
         input: { format: "mov", size: "4k", fps: 24 },
@@ -949,7 +972,7 @@ test("exports accept chosen presets and folders, refuse invalid destinations/ran
     const linked = await f.store.create({ name: "Linked" });
     await addStarterClips(linked);
     await mkdir(join(linked.path, ".cutroom"), { recursive: true });
-    await symlink(directory, join(linked.path, ".cutroom/renders"));
+    await symlink(directory, join(linked.path, "renders"));
     expect(
       (
         await f.client.callTool({
@@ -1185,9 +1208,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       });
 
       const whole = result(Started, await start({ range: "timeline" }));
-      expect(whole.outputPath).toBe(
-        join(p.path, ".cutroom/renders", "Scenes red.mp4"),
-      );
+      expect(whole.outputPath).toBe(join(p.path, "renders", "Scenes red.mp4"));
       let job = await status(whole.jobId);
       expect(job.name).toBe("Scenes red");
       for (const deadline = Date.now() + 120_000; job.status === "rendering";) {

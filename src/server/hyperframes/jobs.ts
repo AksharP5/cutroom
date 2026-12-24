@@ -655,7 +655,7 @@ export function createRenderWorkers(configuration: {
         state.sizeBytes = published.size;
         if (!packageLayer) {
           // The file is already the person's; a failed record only drops it from the renders list.
-          for (const path of [...stems.map(({ path }) => path), outputPath])
+          for (const path of [outputPath, ...files.map(({ path }) => path)])
             await configuration
               .published?.(options.project.id, path)
               .catch((error: unknown) =>

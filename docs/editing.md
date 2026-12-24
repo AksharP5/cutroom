@@ -36,9 +36,9 @@ Press `P` or `Ctrl+F`, double-click the picture, or use the Fullscreen button be
 
 ### Export
 
-Select **Export** to render the open timeline or scene, either in full or from In to Out. Pick a format, size, frame rate, file name and destination. The default folder is `.cutroom/renders`. Cutroom suggests a free name instead of replacing an existing file.
+Select **Export** to render the open timeline or scene, either in full or from In to Out. Pick a format, size, frame rate, file name and destination. New exports go to `renders` in the project. Older exports stay in `.cutroom/renders` and still appear in the list. Cutroom leaves its exports out of Media and project copies. Cutroom suggests a free name instead of replacing an existing file.
 
-On a timeline with scenes, **Scene** defaults to **As cut**. Choose **Camera**, **Screen**, **Side by side** or **Inset** to use one layout throughout the exported video. The choice applies to every camera and screen piece, including locked tracks. Pieces you placed by hand follow it too: the export leaves out their position, scale and crop keyframes and any box or fit of their own, and refuses a piece that rotates with keyframes. Choose **As cut** to keep any of these. Where only one angle is available, it fills the frame. Other footage, captions and the sound mix stay as cut. The timeline and its history don't change.
+On a timeline with scenes, **Scene** defaults to **As cut**. Choose **Camera**, **Screen**, **Side by side** or **Inset** to use one layout throughout the exported video. The choice applies to every camera and screen piece, including locked tracks. Pieces you placed by hand follow it too: the export leaves out their position, scale and crop keyframes and any box or fit of their own, and refuses a piece that rotates with keyframes. Choose **As cut** to keep any of these. Where only one angle is available, it fills the frame. For Camera and Screen the suggested name ends in `camera` or `screen`. Clear **Include B-roll, titles and captions** to show only that angle, with black where it is absent. Sound stays as cut. Each new export starts at **As cut**. The timeline and its history don't change.
 
 - **MP4:** H.264 video with AAC audio. If Cutroom detects a compatible NVIDIA encoder, **Encode on the GPU** is on by default for eligible exports. Turn it off to use the CPU. **Bitrate limit** caps the picture at that many Mbps on top of the quality, for uploads with a ceiling; leave it blank for none. Audio is 384 kbps, or 192 kbps at Draft.
 - **MOV:** ProRes 4444 with alpha and AAC audio.
@@ -209,7 +209,7 @@ Safe zones (Alt+Shift+S) and Grid (Shift+G), in the Fit menu over the picture, d
 
 When anything the preview uses changes on disk (HTML, CSS, scripts, or media), the viewer keeps showing its last frame while the new version loads, then shows the new version at the same frame. If the new version does not load, the last frame stays and the notice says why until it loads or you dismiss it. If GPU playback stops after showing a cut, the viewer keeps the cut in view while HyperFrames takes over. If neither can show the edit, the viewer says **Preview unavailable** rather than showing deleted footage. When the open file lacks a composition root, the timeline explains how to add it and offers Open source. Undo appears there if the project has an undo step.
 
-Ctrl+Alt+G, or Save frame as PNG in the Export dialog, saves the frame at the playhead as a PNG at the composition's size. It goes beside the exports in `.cutroom/renders`, named after the project and the timecode, such as `Launch 00-00-03-12.png`, with a number added when that name is taken. A toast names the file, and the desktop app can reveal it.
+Ctrl+Alt+G, or Save frame as PNG in the Export dialog, saves the frame at the playhead as a PNG at the composition's size. It goes in `.cutroom/renders`, named after the project and the timecode, such as `Launch 00-00-03-12.png`, with a number added when that name is taken. A toast names the file, and the desktop app can reveal it.
 
 ### Playback and marks
 

@@ -295,7 +295,7 @@ export async function exportResolve(
   };
   if (options.directory !== undefined && !isAbsolute(options.directory))
     throw new HttpError(400, "Enter an absolute output folder.");
-  const renders = ".cutroom/renders";
+  const renders = "renders";
   const own = await projectStatePath(source.project, renders, true);
   const requested = options.directory ?? own;
   let directory = own;
