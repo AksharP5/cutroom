@@ -7,6 +7,7 @@ import type { AudioTrackRole, Clip, Fps } from "../../shared/timeline/schema";
 import { clipEnd } from "../../shared/timeline/apply";
 import {
   CLIP_GAP_MIN_WIDTH,
+  CAPTION_NAME_MIN_HEIGHT,
   NAME_STRIP_MIN_HEIGHT,
   clipBox,
   clipNamed,
@@ -126,8 +127,6 @@ const NO_FADES = { fadeIn: 0, fadeOut: 0 };
 const LINE_MIN = 4;
 /** Lines this close at that scale draw as one stretch. */
 const LINE_JOIN = 2;
-/** A line shows its words from this much room. */
-const LINE_WORDS = 33;
 const LINE_INSET = 4;
 const bucketSeconds = (level: number) =>
   peakLevels[level]! / mediaSettings.peakSampleRate;
@@ -760,7 +759,7 @@ export function createBodies(
       // A line shows as many whole words as fit, and none when its first word does not.
       for (const { line, a, b } of worded) {
         const room = b - a - inset * 2;
-        if (room < LINE_WORDS * dpr) continue;
+        if (room < ellipsis) continue;
         let fit = measured.lines.get(line);
         if (!fit) {
           const words = line.text.split(" ");
@@ -975,7 +974,9 @@ export function createBodies(
             shown,
             x0,
             x1,
-            under(tokens.rail + tokens.nameStrip) + down,
+            (row.height < CAPTION_NAME_MIN_HEIGHT
+              ? bare
+              : under(tokens.rail + tokens.nameStrip)) + down,
             y1 + down,
           );
           dim(false);
