@@ -3458,6 +3458,17 @@ button.chat-steps[data-finished]:hover {
 .project-form .modal-actions {
   margin: 0 calc(-1 * var(--modal-inset));
 }
+.lost-project {
+  margin: 0;
+  padding: var(--space-4) var(--modal-inset) 0;
+  color: var(--text-secondary);
+  line-height: var(--leading-body);
+
+  > span {
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+}
 .field-help {
   margin: 8px 0 0;
   color: var(--text-tertiary);

@@ -1,4 +1,5 @@
 import { historyCache } from "../history/historyCache";
+import { followFolder, movedFrom } from "../history/historyId";
 import { guardedPublication, pinProjectFolder } from "../history/projectFolder";
 import {
   openProjectHistory,
@@ -232,6 +233,7 @@ export async function createProjectStore(options: {
   await mkdir(dataDir, { recursive: true });
   await mkdir(projectsDir, { recursive: true });
   const registryPath = join(dataDir, "projects.json");
+  const historyRoot = join(dataDir, "history");
   let projects: Project[] = await readFile(registryPath, "utf8")
     .then((raw) => RegistrySchema.parse(JSON.parse(raw)).projects)
     .catch((error: unknown) => {
@@ -241,7 +243,7 @@ export async function createProjectStore(options: {
   const histories = historyCache((projectDir) =>
     openProjectHistory({
       projectDir,
-      historyRoot: join(dataDir, "history"),
+      historyRoot,
       undoScope: "everyone",
       onError: (error) =>
         console.warn(
@@ -304,6 +306,41 @@ export async function createProjectStore(options: {
         500,
         `The project folder could not be opened. ${error instanceof Error ? error.message : String(error)}`,
       );
+    });
+    return project;
+  };
+  /** An existing folder that can be a project, by its real path. */
+  const compositionFolder = async (input: string) => {
+    if (!isAbsolute(input))
+      throw new HttpError(400, "Choose an absolute project folder path.");
+    const path = await realpath(input).catch(() => {
+      throw new HttpError(404, "The project folder does not exist.");
+    });
+    const info = await stat(join(path, "index.html")).catch(() => null);
+    if (!info?.isFile())
+      throw new HttpError(
+        422,
+        "This folder needs an index.html HyperFrames composition.",
+      );
+    return path;
+  };
+  const folderGone = (path: string) =>
+    stat(path).then(() => false, unavailableProjectFile);
+  /** Points a project whose folder is gone at the folder's new place, keeping its id and so its chats. */
+  const relocate = async (project: Project, path: string) => {
+    const from = project.path;
+    const opened = histories.peek(from);
+    histories.forget(from);
+    await opened?.then((history) => history?.close()).catch(() => {});
+    if (!followFolder(from, path, historyRoot))
+      throw new HttpError(
+        409,
+        `That folder is another project, not "${project.name}". Use Open folder to open it.`,
+      );
+    project.path = path;
+    await saveRegistry().catch((error: unknown) => {
+      project.path = from;
+      throw error;
     });
     return project;
   };
@@ -690,7 +727,7 @@ export async function createProjectStore(options: {
       try {
         return readProjectHistory({
           projectDir: project.path,
-          historyRoot: join(dataDir, "history"),
+          historyRoot,
         });
       } catch (error) {
         if (!(error instanceof HistoryLogReadError)) throw error;
@@ -757,19 +794,13 @@ export async function createProjectStore(options: {
     },
     async importProject(input: { path: string; name?: string }) {
       return track(async () => {
-        if (!isAbsolute(input.path))
-          throw new HttpError(400, "Choose an absolute project folder path.");
-        const path = await realpath(input.path).catch(() => {
-          throw new HttpError(404, "The project folder does not exist.");
-        });
-        const info = await stat(join(path, "index.html")).catch(() => null);
-        if (!info?.isFile())
-          throw new HttpError(
-            422,
-            "This folder needs an index.html HyperFrames composition.",
-          );
+        const path = await compositionFolder(input.path);
         const existing = projects.find((project) => project.path === path);
         if (existing) return existing;
+        const from = movedFrom(path, historyRoot);
+        const moved = projects.find((project) => project.path === from);
+        if (moved && (await folderGone(moved.path)))
+          return relocate(moved, path);
         const now = new Date().toISOString();
         const project: Project = {
           id: randomUUID(),
@@ -781,6 +812,26 @@ export async function createProjectStore(options: {
         projects.push(project);
         await saveRegistry();
         return project;
+      });
+    },
+    /** Follows a project whose folder is gone to the folder its owner names. */
+    async relocate(id: string, folder: string) {
+      return track(async () => {
+        const project = find(id);
+        const path = await compositionFolder(folder);
+        if (project.path === path) return project;
+        if (!(await folderGone(project.path)))
+          throw new HttpError(
+            409,
+            `"${project.name}" is still at ${project.path}.`,
+          );
+        const taken = projects.find((item) => item.path === path);
+        if (taken)
+          throw new HttpError(
+            409,
+            `That folder is already on the list as "${taken.name}". Remove that one from the list first to use it for "${project.name}".`,
+          );
+        return relocate(project, path);
       });
     },
     /** Changes only the display name. The folder, its history and every agent keep their keys. */

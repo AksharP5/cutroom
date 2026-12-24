@@ -29,6 +29,7 @@ import {
   ImportProjectSchema,
   MediaSourcesPageSchema,
   NewTimelineSchema,
+  RelocateProjectSchema,
   RenameProjectSchema,
   RenameTimelineSchema,
   SourceWriteSchema,
@@ -150,6 +151,12 @@ export function createProjectRoutes(
   api.patch("/projects/:id", async (c) => {
     const { name } = parseInput(RenameProjectSchema, await c.req.json());
     return c.json(await store.rename(c.req.param("id"), name));
+  });
+  api.post("/projects/:id/relocate", async (c) => {
+    if (c.req.header(AGENT_HEADER) !== undefined)
+      throw new HttpError(403, "Only the owner can say where a project moved.");
+    const { path } = parseInput(RelocateProjectSchema, await c.req.json());
+    return c.json(await store.relocate(c.req.param("id"), path));
   });
   // Removing only forgets the registry entry and requires direct access.
   api.delete("/projects/:id", async (c) => {

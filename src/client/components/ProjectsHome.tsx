@@ -143,6 +143,7 @@ function ProjectTile({
   showPath,
   onFocus,
   onOpen,
+  onReopen,
   onRename,
   onDuplicate,
   onRemove,
@@ -154,6 +155,7 @@ function ProjectTile({
   showPath: boolean;
   onFocus: () => void;
   onOpen: () => void;
+  onReopen: () => void;
   onRename: (name: string) => Promise<void>;
   onDuplicate: () => void;
   onRemove: () => void;
@@ -211,6 +213,7 @@ function ProjectTile({
   }, [seen, project]);
 
   const empty = summary?.duration === 0;
+  const open = unreadable ? onReopen : onOpen;
   const poster = unreadable
     ? "missing"
     : empty
@@ -321,7 +324,7 @@ function ProjectTile({
       data-selected={tabbable || undefined}
       data-poster={poster}
       onFocus={onFocus}
-      onClick={onOpen}
+      onClick={open}
       onKeyDown={(event) => {
         if (event.key !== "F2" || event.altKey || event.ctrlKey) return;
         event.preventDefault();
@@ -332,7 +335,7 @@ function ProjectTile({
           event,
           project.name,
           [
-            { label: "Open", run: onOpen },
+            { label: "Open", run: open },
             "separator",
             { label: "Rename", keys: "F2", run: () => setRenaming(true) },
             { label: "Duplicate", run: onDuplicate },
@@ -354,6 +357,7 @@ export function ProjectsHome({
   projects,
   initialProjectId,
   onOpen,
+  onReopen,
   onCreate,
   onImport,
   onRename,
@@ -364,6 +368,8 @@ export function ProjectsHome({
   /** The project just left, selected again so Enter returns to it. */
   initialProjectId: string | null;
   onOpen: (project: Project) => void;
+  /** Opens a project this page could not read, whose folder may be gone. */
+  onReopen: (project: Project) => void;
   onCreate: () => void;
   onImport: () => void;
   onRename: (project: Project, name: string) => Promise<void>;
@@ -513,6 +519,7 @@ export function ProjectsHome({
               showPath={(nameCounts.get(project.name) ?? 0) > 1}
               onFocus={() => setActive(project.id)}
               onOpen={() => onOpen(project)}
+              onReopen={() => onReopen(project)}
               onRename={(name) => onRename(project, name)}
               onDuplicate={() => duplicate(project)}
               onRemove={() => {
