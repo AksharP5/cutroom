@@ -22,6 +22,8 @@ export type MenuCommand = (
 /** A row that opens its own rows beside it. Menus nest one level deep. */
 export interface MenuGroup {
   label: string;
+  /** What is chosen among its rows, shown before they open. */
+  value?: string;
   items: readonly (MenuCommand | "separator")[];
 }
 export type MenuEntry = MenuCommand | MenuGroup;

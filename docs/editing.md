@@ -19,6 +19,8 @@ With nothing selected in the main timeline, choose **Inspector > Format > Edit**
 
 When you drop the first video onto an empty main timeline, **Match** offers its size and nearest supported rate if they differ from the project. The source's average rate must be within 0.5% of that rate. You can mark In and Out before clicking **Match**. Undo restores the previous format and keeps the clip and its timeline marks.
 
+**Inspector > Format > Motion blur** blurs titles, graphics and clips along their path when they move fast. Choose **Subtle** or **Strong**, or **Off**, which is the default. Each choice is one undo step and covers the whole timeline you have open. You see the blur while playing and in the export. A paused frame stays sharp, and so does a frame saved as a PNG. Turns and zooms are softened rather than streaked. Exports take longer while it is on, even when nothing moves fast enough to blur, and footage plays through HyperFrames instead of the GPU. Settings written by hand in the source show as **Custom** and stay as they are until you choose another option.
+
 ## Editor
 
 Click the Cutroom logo to go to Home, with all your projects. Use the project menu to open Code or Settings, or to see the edit Undo or Redo will act on.
@@ -191,7 +193,7 @@ Dragging a slider, scrubbing a label or holding an arrow key draws the grade in 
 
 **Copy grade** and **Paste grade** in the clip menu apply the editable grade to the selection in one undo step. Effects such as scanlines and grain stay on their original clips. When Colour notes additional source settings, pasting or resetting the grade keeps those settings and the clip's existing LUT. To remove an editable LUT, choose **LUT → None**. A LUT that Cutroom cannot edit stays in the source. You can still change exposure and the other colour controls.
 
-If a video or image appears more than once on the timeline, Colour starts on **Whole file** unless this clip already has its own grade. Choose **This clip** for just this shot. The target stays visible as you scroll. Hover over the source or focus it with the keyboard to read the full path.
+If a video or image appears more than once on the timeline, Colour starts on **Whole file** unless this clip already has its own grade or colour effects. Choose **This clip** for just this shot. The target stays visible as you scroll. Hover over the source or focus it with the keyboard to read the full path.
 
 **Whole file** edits the shared grade for that file, including pieces you split, paste or add later. Clips with their own grades keep them. If the selected shot says **Clip grade kept**, source edits won't change that shot. Choose **This clip → Reset to source** to make it follow the source grade again. Editing **This clip** starts from the clip's current grade and affects only that clip. Each change is one undo step. A clip in a hand-written colour group says so and is edited in the source code.
 

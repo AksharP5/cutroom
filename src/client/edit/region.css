@@ -108,16 +108,20 @@
   border-radius: var(--radius-control);
   background: var(--surface-raised);
 }
-.inspector-region .inspector-region-segments button {
+.clip-inspector .inspector-region-segments button {
   height: var(--size-field);
   min-height: 0;
   padding: 0 var(--space-2);
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
-.inspector-region .inspector-region-segments button[aria-checked="true"] {
+.clip-inspector .inspector-region-segments button[aria-checked="true"] {
   background: var(--surface-active);
   color: var(--text-primary);
+}
+/* The Format row holds four choices when the settings are custom. */
+.clip-inspector .inspector-facts .inspector-region-segments button {
+  padding: 0 6px;
 }
 /* Each ease is its curve: time across, progress up, in the armed tool's colours when chosen. */
 .inspector-eases {
