@@ -1856,7 +1856,7 @@ function run(
               kind: "element",
               textPreview: firstTextLine(input.text),
               text: input.text,
-              title: editTitle(defaultTitle(fps), input.title),
+              title: editTitle(defaultTitle(fps, batch.frameSize), input.title),
             }),
           ],
         };
