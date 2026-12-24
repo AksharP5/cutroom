@@ -27,17 +27,17 @@ import {
   subtract,
 } from "./piece";
 import { shownRegion } from "./region";
-import type { Clip, Fps, KeyframeEase, SpeedPresetId } from "./schema";
+import type { Clip, Fps, NamedEase, SpeedPresetId } from "./schema";
 
 /**
  * How the speed changes from a point to the next: the keyframe eases, or custom for a shape
  * authored elsewhere with `curve` or `via`, which is kept until its ease is changed.
  */
-export type SpeedEase = KeyframeEase | "custom";
+export type SpeedEase = NamedEase | "custom";
 /** A ramp point at a clip-local frame, fractional when the lane was authored in seconds. */
 export type SpeedPoint = { frame: number; speed: number; ease: SpeedEase };
 /** A point as an edit gives it. No ease keeps a custom shape already on that frame, else linear. */
-export type SpeedInput = { frame: number; speed: number; ease?: KeyframeEase };
+export type SpeedInput = { frame: number; speed: number; ease?: NamedEase };
 
 /** The lane's spelling of each keyframe ease. Linear is a plain point. */
 const LANE_EASES = {
@@ -45,7 +45,7 @@ const LANE_EASES = {
   "ease-out": "out",
   "ease-in-out": "in-out",
   hold: "hold",
-} as const satisfies Record<Exclude<KeyframeEase, "linear">, HfAutomationEase>;
+} as const satisfies Record<Exclude<NamedEase, "linear">, HfAutomationEase>;
 
 const easeOf = (point: HfAutomationPoint): SpeedEase =>
   point.ease

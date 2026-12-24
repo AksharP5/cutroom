@@ -129,6 +129,14 @@ export const KEYFRAME_EASES = [
   "ease-in-out",
   "hold",
 ] as const;
+const curveTime = z.number().min(0).max(1).overwrite(canonical(3));
+/** Past 0 or 1 the value overshoots and comes back. */
+const curveValue = z.number().min(-1).max(2).overwrite(canonical(3));
+/** A keyframe's ease: a named one, or the control points of a CSS `cubic-bezier`. */
+const KeyframeEaseSchema = z.union([
+  z.enum(KEYFRAME_EASES),
+  z.tuple([curveTime, curveValue, curveTime, curveValue]),
+]);
 /** A clip-local frame: 0 is the clip's first frame. Trims can leave keyframes outside the clip. */
 const keyframeFrame = z.number().int().min(-1_000_000).max(1_000_000);
 /** Keyframed position offsets are bounded so every generated CSS length stays exact. */
@@ -151,7 +159,7 @@ const track = <T extends z.ZodType>(value: T) =>
       z.object({
         frame: keyframeFrame,
         value,
-        ease: z.enum(KEYFRAME_EASES),
+        ease: KeyframeEaseSchema,
       }),
     )
     .min(1)
@@ -1369,12 +1377,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe(
           "position and scale take {x, y}; crop takes {top, right, bottom, left}; rotation and opacity take a number. Omitted fields, or an omitted value, keep what the clip shows at that frame",
         ),
-      ease: z
-        .enum(KEYFRAME_EASES)
-        .optional()
-        .describe(
-          "The motion from this keyframe to the next; omitted keeps the keyframe's ease, linear for a new one",
-        ),
+      ease: KeyframeEaseSchema.optional().describe(
+        "The motion from this keyframe to the next: a named ease, or a custom curve as the four numbers of a CSS cubic-bezier, [x1, y1, x2, y2], where a y below 0 or above 1 overshoots; omitted keeps the keyframe's ease, linear for a new one",
+      ),
     })
     .describe(
       "Add a keyframe on a clip's position, scale, rotation, crop or opacity, or change the one at that frame. The first keyframe turns the property's static value into keyframes. Keyframing scale or rotation on a clip with a static position keyframes the position too, at the same frame, so the two cannot drift.",
@@ -1934,7 +1939,8 @@ export type Clip = z.infer<typeof ClipSchema>;
 export type Version = z.infer<typeof TimelineVersionSchema>;
 export type Keyframes = z.infer<typeof KeyframesSchema>;
 export type KeyframeProperty = (typeof KEYFRAME_PROPERTIES)[number];
-export type KeyframeEase = (typeof KEYFRAME_EASES)[number];
+export type NamedEase = (typeof KEYFRAME_EASES)[number];
+export type KeyframeEase = z.infer<typeof KeyframeEaseSchema>;
 export type ClipKind = z.infer<typeof ClipKindSchema>;
 export type AudioTrackRole = z.infer<typeof AudioTrackRoleSchema>;
 export type Track = z.infer<typeof TrackSchema>;
