@@ -16,6 +16,7 @@ import { fileContentVersion } from "@hyperframes/studio-server";
 import { historyActor } from "./historyActor";
 import { readId, sameFolder } from "../history/historyId";
 import { createTimelineRoutes } from "../timeline/routes";
+import { sourceWithCurrentStyles } from "../timeline/read";
 import { captureTimelineWrite } from "../timeline/watch";
 import { HistoryRequestSchema, historySummary, replayHistory } from "./history";
 import {
@@ -441,6 +442,7 @@ export function createProjectRoutes(
         throw new ProjectFolderChangedError();
     };
     const body = parseInput(SourceWriteSchema, await c.req.json());
+    let content = body.content;
     const token = c.req.header(AGENT_HEADER);
     const result = await reviews.editComposition(
       project,
@@ -455,7 +457,42 @@ export function createProjectRoutes(
             const absolute = await projectWritePath(project, body.path, {
               allowMissing: body.expectedVersion === null,
             });
-            if (body.expectedVersion === null) {
+            const source =
+              body.expectedVersion === null
+                ? null
+                : await readSource(project, body.path);
+            if (source && source.version !== body.expectedVersion)
+              throw new HttpError(
+                409,
+                "The file changed outside this editor. Refresh before saving.",
+              );
+            const maxBytes = 10 * 1024 * 1024;
+            if (Buffer.byteLength(body.content) > maxBytes)
+              throw new HttpError(
+                422,
+                "Choose a text file smaller than 10 MB.",
+              );
+            try {
+              const updated = await sourceWithCurrentStyles(
+                store,
+                project,
+                body.path,
+                body.content,
+                source?.content,
+              );
+              if (
+                updated !== body.content &&
+                Buffer.byteLength(updated) > maxBytes
+              )
+                throw new Error("The updated file would exceed 10 MB.");
+              content = updated;
+            } catch (error) {
+              console.warn(
+                `Cutroom could not update the generated styles in ${body.path}:`,
+                error instanceof Error ? error.message : String(error),
+              );
+            }
+            if (!source) {
               checkFolder();
               await mkdir(dirname(absolute), { recursive: true });
               const destination = await projectWritePath(project, body.path, {
@@ -463,7 +500,7 @@ export function createProjectRoutes(
               });
               checkFolder();
               try {
-                writeFileSync(destination, body.content, { flag: "wx" });
+                writeFileSync(destination, content, { flag: "wx" });
               } catch (error) {
                 if (
                   error instanceof Error &&
@@ -476,22 +513,16 @@ export function createProjectRoutes(
                   );
                 throw error;
               }
-              store.captureHistoryCreation(destination, body.content);
+              store.captureHistoryCreation(destination, content);
             } else {
-              const source = await readSource(project, body.path);
-              if (source.version !== body.expectedVersion)
-                throw new HttpError(
-                  409,
-                  "The file changed outside this editor. Refresh before saving.",
-                );
               checkFolder();
               store.writeFiles(project, [
                 {
                   sourceFile: body.path,
                   absPath: absolute,
                   before: source.content,
-                  after: body.content,
-                  expectedVersion: body.expectedVersion,
+                  after: content,
+                  expectedVersion: source.version,
                 },
               ]);
             }
@@ -504,7 +535,7 @@ export function createProjectRoutes(
       { create: body.expectedVersion === null },
     );
     checkFolder();
-    if (result.content !== body.content)
+    if (result.content !== content)
       throw new HttpError(
         409,
         "The file changed outside this editor. Refresh before saving.",

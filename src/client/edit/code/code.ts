@@ -162,8 +162,13 @@ export function saveFile(over?: string | null) {
         }),
       );
       if (get().file?.path !== file.path) return;
+      const reload = saved.content !== content && buffer() === content;
       set((state) => ({
-        file: state.file && { ...state.file, ...saved },
+        file: state.file && {
+          ...state.file,
+          ...saved,
+          ...(reload && { load: ++loads }),
+        },
         outside: null,
       }));
     } catch (error) {
