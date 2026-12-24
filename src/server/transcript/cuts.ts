@@ -1055,8 +1055,8 @@ export function cutCommands(
  * left within a frame, from its middle, so the silence it keeps sits evenly either side. With
  * `wordIds`, only the pauses between two of those words. Two words whose stretch holds the
  * midpoint of another word that plays, such as a sentence moved between them, have no pause.
- * Where an edge lands on sound, the stretch slides whole to the quietest place in the pause.
- * Tightening again changes nothing.
+ * Where the pause already has a cut in it, the stretch takes in that cut. Where an edge lands on
+ * sound, the stretch slides whole to the quietest place in the pause. Tightening again changes nothing.
  */
 export function tightenCommands(
   transcript: PlayedTranscript,
@@ -1068,10 +1068,14 @@ export function tightenCommands(
 ) {
   const { fps } = timeline;
   const rate = fps.num / fps.den;
-  const { pieces, places, playing, shown, at } = wordPlaces(
-    transcript,
-    timeline,
-  );
+  const {
+    pieces,
+    places,
+    playing,
+    shown,
+    at,
+    reach: playsThrough,
+  } = wordPlaces(transcript, timeline);
   const placed = transcript.words.flatMap((word, index) => {
     const piece = shown[index];
     return piece
@@ -1144,9 +1148,18 @@ export function tightenCommands(
     if (wordIds && !(wordIds.has(before.word.id) && wordIds.has(after.word.id)))
       continue;
     const pause = after.start - before.end;
-    const count = tightenFrames(pause, leave, rate);
-    if (count <= 0 || holdsMidpoint(before.end, after.start)) continue;
-    const from = Math.round((before.end + (pause - count / rate) / 2) * rate);
+    const over = tightenFrames(pause, leave, rate);
+    if (over <= 0 || holdsMidpoint(before.end, after.start)) continue;
+    // Where the pause already has cuts in it, the stretch covers them, so none of the silence it
+    // keeps flashes past as a clip of its own. One more frame still leaves `leave` within a frame.
+    const firstCut = playsThrough(before.piece).end;
+    const lastCut = playsThrough(after.piece).start;
+    const covers = firstCut <= lastCut && lastCut - firstCut <= over + 1;
+    const count = covers ? Math.max(over, lastCut - firstCut) : over;
+    const evenly = Math.round((before.end + (pause - count / rate) / 2) * rate);
+    const earliest = covers ? lastCut - count : -Infinity;
+    const latest = covers ? firstCut : Infinity;
+    const from = Math.min(latest, Math.max(earliest, evenly));
     // Sliding whole, not edge by edge, keeps `leave` exact, so tightening again changes nothing.
     let slide = 0;
     if (levels) {
@@ -1166,10 +1179,12 @@ export function tightenCommands(
       const lowest = Math.max(
         -reach,
         Math.ceil(before.end * rate - NEAR) - from,
+        earliest - from,
       );
       const highest = Math.min(
         reach,
         Math.floor(after.start * rate + NEAR) - from - count,
+        latest - from,
       );
       const offsets = Array.from(
         { length: Math.max(0, highest - lowest + 1) },
