@@ -33,8 +33,8 @@ export function playheadPlacementFrame() {
 /**
  * Places media at the playhead on the destination tracks the headers show: picture on the video
  * destination, sound on the audio one, a video's own sound included. A locked destination
- * refuses the edit. The playhead then moves to the end of the new clip, so the next placement
- * follows it.
+ * refuses the edit. Insert and Overwrite then move the playhead to the end of the new clip, so the
+ * next placement follows it. Placing on top leaves it, since the clip joins what plays there.
  */
 export function placeAtPlayhead(
   projectId: string,
@@ -205,7 +205,7 @@ export function placeAtPlayhead(
     },
     undefined,
     () => {
-      saved = transport.follow(end);
+      if (mode !== "top") saved = transport.follow(end);
       onPlace?.();
     },
   ).finally(() => saved());
