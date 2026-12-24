@@ -100,6 +100,50 @@ async function selectedWords(page: Page) {
     .allTextContents();
 }
 
+test("Script looks for missing words in the background and lets me stop", async ({
+  page,
+  request,
+}) => {
+  const job = {
+    id: "local",
+    projectId: "",
+    status: "running",
+    message: "Finding missing words",
+    progress: 0.4,
+    filling: "partial",
+  };
+  await page.route("**/transcripts/*/fill", (route) => {
+    job.projectId = route
+      .request()
+      .url()
+      .split("/projects/")[1]!
+      .split("/")[0]!;
+    return route.fulfill({
+      json:
+        job.status === "running"
+          ? { status: "started", job }
+          : { status: "done" },
+    });
+  });
+  await page.route("**/transcription-jobs/local", (route) => {
+    if (route.request().method() === "DELETE") job.status = "cancelled";
+    return route.fulfill({ json: job });
+  });
+  const panel = await openScript(
+    page,
+    request,
+    (index) => NAMES[index]!,
+    12,
+    0.5,
+  );
+  await expect(panel.getByRole("progressbar")).toHaveAttribute("value", "0.4");
+  await panel.getByRole("button", { name: "alpha", exact: true }).click();
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(panel.getByRole("progressbar")).toHaveCount(0);
+  expect(job.status).toBe("cancelled");
+  expect(await selectedWords(page)).toEqual(["alpha"]);
+});
+
 test("dragging across words selects them live", async ({ page, request }) => {
   await openScript(page, request, (index) => NAMES[index]!, 12, 0.5);
   await waitForPreview(page);

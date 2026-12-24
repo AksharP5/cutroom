@@ -705,6 +705,16 @@ export function createProjectRoutes(
       202,
     );
   });
+  api.post("/projects/:id/transcripts/:transcriptId/fill", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    return c.json(
+      await transcripts.fill(
+        project,
+        c.req.param("transcriptId"),
+        agentWho(c, project),
+      ),
+    );
+  });
   api.get("/transcription-jobs/:jobId", (c) =>
     c.json(transcripts.getJob(c.req.param("jobId"))),
   );

@@ -21,6 +21,7 @@ import {
   MediaListSchema,
   SourceSchema,
   TranscriptEditSchema,
+  TranscriptFillSchema,
   TranscriptImportedSchema,
   TranscriptJobSchema,
   TranscriptListSchema,
@@ -30,6 +31,7 @@ import {
   type MediaClip,
   type TightenEdges,
   type TranscriptJob,
+  type TranscriptFill,
   type TranscriptList,
   type TranscriptView,
 } from "../../shared/project";
@@ -305,13 +307,15 @@ function TightenPauses({
 export const ScriptPanel = memo(function ScriptPanel({
   projectId,
   revision,
+  transcriptVersion,
   visible,
   onChange,
   onSeek,
   onAsk,
 }: {
   projectId: string;
-  revision: string;
+  revision: number;
+  transcriptVersion: string;
   visible: boolean;
   onChange: () => Promise<void>;
   onSeek: (time: number, compositionPath?: string) => void;
@@ -338,6 +342,10 @@ export const ScriptPanel = memo(function ScriptPanel({
   const [job, setJob] = useState<TranscriptJob | null>(() =>
     readJob(projectId),
   );
+  const [missing, setMissing] = useState<Extract<
+    TranscriptFill,
+    { status: "unavailable" }
+  > | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
@@ -357,7 +365,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   const recordJob = useCallback(
     (value: TranscriptJob | null) => {
       if (value?.status === "running") pendingTranscript.current = null;
-      if (value?.status === "complete" && value.transcriptId)
+      if (value?.status === "complete" && value.transcriptId && !value.filling)
         pendingTranscript.current = value.transcriptId;
       try {
         const key = `cutroom:transcription:${projectId}`;
@@ -446,7 +454,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     void refresh().catch((error: unknown) =>
       setError(error instanceof Error ? error.message : String(error)),
     );
-  }, [visible, refresh, revision]);
+  }, [visible, refresh, revision, transcriptVersion]);
 
   const clips = useMemo(() => {
     const all = new Map<string, Footage>(
@@ -836,6 +844,34 @@ export const ScriptPanel = memo(function ScriptPanel({
     };
   }, [job?.id, job?.status, onChange, recordJob]);
 
+  const activeId = active?.id;
+  useEffect(() => {
+    setMissing(null);
+    if (!visible || !activeId || job?.status === "running") return;
+    let stale = false;
+    const check = async () => {
+      try {
+        const result = await api(
+          `/projects/${projectId}/transcripts/${activeId}/fill`,
+          TranscriptFillSchema,
+          json("POST"),
+        );
+        if (stale) return;
+        if (result.status === "checking") timer = setTimeout(check, 1500);
+        if (result.status === "started") recordJob(result.job);
+        if (result.status === "unavailable") setMissing(result);
+      } catch (error) {
+        if (!stale)
+          setError(error instanceof Error ? error.message : String(error));
+      }
+    };
+    let timer = setTimeout(check, 750);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [visible, activeId, projectId, transcriptVersion, job?.status, recordJob]);
+
   async function transcribe() {
     if (!selectedClip || busy || job?.status === "running") return;
     setBusy(true);
@@ -1151,7 +1187,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       {job?.status === "running" && (
         <div className="transcription-status">
           <span>{job.message}</span>
-          <progress max={1} value={job.progress} />
+          <progress aria-label={job.message} max={1} value={job.progress} />
           <button
             className="text-button"
             disabled={busy}
@@ -1185,6 +1221,27 @@ export const ScriptPanel = memo(function ScriptPanel({
         </div>
       )}
       {offline && <p className="script-empty">{offline.reason}</p>}
+      {missing && (
+        <details className="script-notice script-gaps">
+          <summary>
+            Audio without words at{" "}
+            {durationLabel(Math.floor(missing.gaps[0]!.start))}
+            {missing.gaps.length > 1
+              ? ` and ${missing.gaps.length - 1} more ${missing.gaps.length === 2 ? "spot" : "spots"}`
+              : ""}
+          </summary>
+          <p>{missing.reason}</p>
+          <p>
+            In the recording:{" "}
+            {missing.gaps
+              .map(
+                ({ start, end }) =>
+                  `${timecode(start)}\u2060–\u2060${timecode(end)}`,
+              )
+              .join(", ")}
+          </p>
+        </details>
+      )}
       {shownNotice && (
         <p className="script-notice" role="status">
           {shownNotice}
