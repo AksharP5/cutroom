@@ -569,6 +569,78 @@ test("tightening the ends is opt-in and keeps a title and every play of a word",
   ).toBe(false);
 });
 
+test("tightening keeps a title or another recording placed between two words", () => {
+  const transcript: PlayedTranscript = {
+    id: "guest",
+    mediaPath: "guest.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words: [
+      { id: "w0", text: "Before", start: 0.2, end: 0.5 },
+      { id: "w1", text: "it.", start: 1.5, end: 1.9 },
+      { id: "w2", text: "After", start: 2.1, end: 2.5 },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([
+      ["guest.mp4", "guest.mp4"],
+      ["host.mp4", "host.mp4"],
+    ]),
+  };
+  const guest = (id: string, start: number, mediaStart: number, length = 60) =>
+    makeClip({
+      id,
+      kind: "video",
+      track: 0,
+      start,
+      duration: length,
+      src: "guest.mp4",
+      mediaStart,
+      sourceDuration: 4,
+    });
+  const between = { id: "between", track: 0, start: 60, duration: 90 };
+  const watermark = makeClip({
+    id: "watermark",
+    kind: "element",
+    track: 1,
+    start: 0,
+    duration: 210,
+  });
+  for (const insert of [
+    makeClip({ ...between, kind: "element" }),
+    makeClip({
+      ...between,
+      kind: "video",
+      src: "host.mp4",
+      mediaStart: 0,
+      sourceDuration: 10,
+    }),
+  ]) {
+    const timeline = makeTimeline(210, [
+      guest("first", 0, 0),
+      insert,
+      guest("second", 150, 2),
+      watermark,
+    ]);
+    const { commands, removed } = tightenCommands(transcript, timeline, 0.2);
+    expect(removed).toEqual([{ from: 18, to: 42, also: false }]);
+    const kept = applyAll(timeline, commands).clips.find(
+      ({ id }) => id === "between",
+    );
+    expect(kept).toMatchObject({ start: 36, duration: 90 });
+    expect(
+      transcriptView(transcript, timeline).words.map(
+        (word) => "afterInsert" in word,
+      ),
+    ).toEqual([false, false, true]);
+  }
+  const gap = makeTimeline(210, [
+    guest("first", 0, 0),
+    guest("second", 150, 2),
+    watermark,
+  ]);
+  expect(tightenCommands(transcript, gap, 0.2).removed).toHaveLength(2);
+});
+
 test("cutCommands and tightenCommands enforce locked linked tracks and sourceRestrictions", () => {
   const words = [
     { id: "w0", text: "hello", start: 0.2, end: 0.6 },

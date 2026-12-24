@@ -246,7 +246,13 @@ function TightenPauses({
     const placed = words.filter((word) => !word.cut);
     return placed.flatMap((word, index) => {
       const next = placed[index + 1];
-      if (!next || word.replay || next.replay || next.start < word.start)
+      if (
+        !next ||
+        next.afterInsert ||
+        word.replay ||
+        next.replay ||
+        next.start < word.start
+      )
         return [];
       const gap = next.timelineStart! - word.timelineEnd!;
       return tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0
