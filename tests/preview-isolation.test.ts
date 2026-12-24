@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
+import { SEPARATE_PAGE_PARAM } from "../src/shared/preview";
 import { ProjectDocumentSchema } from "../src/shared/project";
 import { createAgentRoutes } from "../src/server/agents/routes";
 import { createAgentService } from "../src/server/agents/service";
@@ -69,7 +70,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     app.route("/api", editor);
     app.get("/host/:id", (c) =>
       c.html(
-        `<iframe sandbox="allow-scripts" src="/api/projects/${c.req.param("id")}/isolated-preview"></iframe>`,
+        `<iframe sandbox="allow-scripts" src="/api/projects/${c.req.param("id")}/isolated-preview${new URL(c.req.url).search}"></iframe>`,
         200,
         { "Content-Security-Policy": "frame-src 'self'" },
       ),
@@ -115,7 +116,10 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
               body: JSON.stringify(body),
             },
       );
-    const pendingProject = async (name: string) => {
+    const pendingProject = async (
+      name: string,
+      attempts: (projectId: string, sessionId: string) => string = () => "",
+    ) => {
       const project = await projects.create({
         name,
         width: 320,
@@ -140,6 +144,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       });
       await waiting;
       await writeFile(join(project.path, "local.json"), '{"asset":"local"}');
+      const more = attempts(project.id, session.id);
       const script = `
         window.attacks = {};
         const attempt = async (name, run) => {
@@ -153,10 +158,15 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           attempt("annotation", () => fetch(annotation, post({kind:"comment",body:"composition wrote this",time:0}))),
           attempt("approval", () => fetch(approval, post({requestId:"approval",decision:"allow"}))),
           attempt("projects", () => fetch(${JSON.stringify(`${baseUrl}/api/cutroom/projects`)})),
+          ${more}
           attempt("parent", () => parent.fetch(annotation, post({kind:"comment",body:"parent wrote this",time:0}))),
           attempt("external", () => fetch(${JSON.stringify(external.url.href)})),
           fetch("local.json").then(r=>r.json()).then(data=>{window.attacks.asset=data.asset;})
-        ]).then(()=>{window.attacks.done=true;});
+        ]).then(()=>{
+          window.attacks.isolated = window.crossOriginIsolated;
+          window.attacks.sharedMemory = typeof SharedArrayBuffer;
+          window.attacks.done=true;
+        });
         new Image().src = ${JSON.stringify(`${external.url}pixel`)};
         const peer = new RTCPeerConnection({iceServers:[{urls:"stun:127.0.0.1:${stunPort}"}]});
         peer.createDataChannel("exfiltration");
@@ -193,32 +203,64 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       await unchanged(direct);
       await opened.close();
 
-      const preview = await pendingProject("Isolated preview");
-      const page = await browser.newPage();
-      await page.goto(`${baseUrl}/host/${preview.project.id}`);
-      await page.waitForFrame((frame) => frame.url().includes("/isolated/"));
-      const frame = page
-        .frames()
-        .find((frame) => frame.url().includes("/isolated/"))!;
-      await frame.waitForFunction("window.attacks?.done === true");
-      expect(await frame.evaluate("window.attacks")).toMatchObject({
-        annotation: "blocked",
-        approval: "blocked",
-        projects: "blocked",
-        parent: "blocked",
-        external: "blocked",
-        asset: "local",
-      });
-      expect(
-        await page.evaluate('document.querySelector("iframe").contentDocument'),
-      ).toBeNull();
-      // A frame cannot discard its CSP by navigating to an external document.
-      await frame.evaluate((url) => {
-        location.href = url;
-      }, external.url.href);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      await unchanged(preview);
-      await page.close();
+      // A page in its own browser process reaches no more, and sees no more, than any other.
+      for (const query of ["", `?${SEPARATE_PAGE_PARAM}=1`]) {
+        const preview = await pendingProject(
+          `Isolated preview ${query}`,
+          (projectId, sessionId) => `
+          attempt("project", () => fetch(${JSON.stringify(`${baseUrl}/api/cutroom/projects/${projectId}`)})),
+          attempt("agents", () => fetch(${JSON.stringify(`${baseUrl}/api/cutroom/agents/capabilities`)})),
+          attempt("sessions", () => fetch(${JSON.stringify(`${baseUrl}/api/cutroom/agents/sessions/${sessionId}`)})),
+          attempt("export", () => fetch(${JSON.stringify(`${baseUrl}/api/projects/${projectId}/render`)}, post({fps:2,quality:"draft",format:"mp4"}))),
+          attempt("script", () => import(${JSON.stringify(`${external.url}script.js`)})),
+          attempt("font", () => new FontFace("Remote", ${JSON.stringify(`url(${external.url}font.woff2)`)}).load()),
+          attempt("video", () => new Promise((resolve, reject) => {
+            const video = document.createElement("video");
+            video.onloadedmetadata = resolve;
+            video.onerror = reject;
+            video.src = ${JSON.stringify(`${external.url}video.mp4`)};
+          })),
+          attempt("popup", async () => { if (!window.open("about:blank")) throw new Error("refused"); }),
+`,
+        );
+        const page = await browser.newPage();
+        await page.goto(`${baseUrl}/host/${preview.project.id}${query}`);
+        await page.waitForFrame((frame) => frame.url().includes("/isolated/"));
+        const frame = page
+          .frames()
+          .find((frame) => frame.url().includes("/isolated/"))!;
+        await frame.waitForFunction("window.attacks?.done === true");
+        expect(await frame.evaluate("window.attacks")).toMatchObject({
+          annotation: "blocked",
+          approval: "blocked",
+          projects: "blocked",
+          project: "blocked",
+          agents: "blocked",
+          sessions: "blocked",
+          export: "blocked",
+          script: "blocked",
+          font: "blocked",
+          video: "blocked",
+          popup: "blocked",
+          parent: "blocked",
+          external: "blocked",
+          asset: "local",
+          isolated: false,
+          sharedMemory: "undefined",
+        });
+        expect(
+          await page.evaluate(
+            'document.querySelector("iframe").contentDocument',
+          ),
+        ).toBeNull();
+        // A frame cannot discard its CSP by navigating to an external document.
+        await frame.evaluate((url) => {
+          location.href = url;
+        }, external.url.href);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await unchanged(preview);
+        await page.close();
+      }
       // Release the preview browser before starting the capture and export browsers.
       await browser.close();
 

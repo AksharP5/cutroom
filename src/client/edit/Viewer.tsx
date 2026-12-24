@@ -11,12 +11,15 @@ import { flushSync } from "react-dom";
 import {
   PREVIEW_FRAME_TIMEOUT,
   PREVIEW_TIMING_TIMEOUT_MS,
+  SEPARATE_PAGE_PARAM,
   TrackGainPreviewSchema,
 } from "../../shared/preview";
-import type { TrackGainPreview } from "../../shared/preview";
+import { sameValue } from "./anchors";
+import type { PreviewSounds, TrackGainPreview } from "../../shared/preview";
 import type { EditorMode } from "../../shared/editor";
 import type { ReviewItem } from "../../shared/review";
 import { frameTime } from "../../shared/timeline/apply";
+import type { Timeline } from "../../shared/timeline/schema";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import {
   compositionFps,
@@ -61,6 +64,7 @@ import {
   useVersions,
 } from "./versions";
 import {
+  createPageSeparation,
   createViewerWait,
   LOADING_FRAME,
   paintViewerWait,
@@ -217,6 +221,7 @@ export function Viewer({
   const [rampReady, setRampReady] = useState<number | null>(null);
   const rampSwap = useRef<{ gen: number; previous: number } | null>(null);
   const nativeRampDocuments = useRef(new Set<number>());
+  const [separateFrom] = useState(createPageSeparation);
   const [mixedRevision, setMixedRevision] = useState<number | null>(null);
   const [footage, setFootage] = useState<{
     gen: number;
@@ -860,6 +865,16 @@ export function Viewer({
           }
           if (
             preview &&
+            (preview.beneath ||
+              useTransport.getState().state.kind === "playing")
+          ) {
+            const joined = joinSavedSounds(change.path);
+            // An Undo first takes back the sounds it undoes, so the check can keep this page.
+            if (preview.beneath) await joined;
+            if (signal.aborted || !isLatest()) return;
+          }
+          if (
+            preview &&
             unconfirmedClipPage.current !== picture.gen &&
             (/\.html?$/i.test(change.path) ||
               change.path === PROJECT_DOCUMENT_PATH)
@@ -992,6 +1007,11 @@ export function Viewer({
                 await response.json(),
               );
               if (signal.aborted || !isLatest()) return;
+              if (snapshot.signature === preview.beneath?.signature) {
+                await editsLanding(projectId, ROOT_COMPOSITION);
+                await joinSavedSounds();
+                if (signal.aborted || !isLatest()) return;
+              }
               if (
                 snapshot.binding &&
                 (owner.current.retained || snapshot.signature !== shownMix) &&
@@ -1070,6 +1090,157 @@ export function Viewer({
       ? last[1]
       : connections.current.get(confirmed.gen)?.saved?.source;
   };
+  const mayTakeSounds = (gen: number) =>
+    shownHandoff.current.confirmed?.gen === gen &&
+    documentCompositions.current.get(gen) === ROOT_COMPOSITION &&
+    unconfirmedClipPage.current !== gen &&
+    !owner.current.retained;
+  /** Whether a page may take saved sounds: the canvas must draw that same saved edit already. */
+  const mayHear = <Sounds extends Pick<PreviewSounds, "version">>(
+    gen: number,
+    preview: ReturnType<typeof connectPreview>,
+    sounds: Sounds | null | undefined,
+  ): sounds is Sounds =>
+    !!sounds &&
+    sounds.version !== preview.heard &&
+    sounds.version === pipeline.current?.drawnSource &&
+    mayTakeSounds(gen);
+  const joining = useRef<{
+    preview: ReturnType<typeof connectPreview>;
+    revision: string;
+    done: Promise<void>;
+  } | null>(null);
+  const soundRead = useRef<{
+    preview: ReturnType<typeof connectPreview>;
+    revision: string;
+    sounds: ReturnType<ReturnType<typeof connectPreview>["readSounds"]>;
+  } | null>(null);
+  /** Reads the shown edit's sounds for a page, once per saved edit. */
+  const readSavedSounds = (preview: ReturnType<typeof connectPreview>) => {
+    const revision = savedView()?.revision;
+    const last = soundRead.current;
+    if (last && last.preview === preview && last.revision === revision)
+      return last.sounds;
+    const sounds = preview.readSounds();
+    soundRead.current = revision ? { preview, revision, sounds } : null;
+    return sounds;
+  };
+  /**
+   * Gives the page that has the transport the shown edit's sounds, once it is saved and the canvas
+   * draws it. Its replacement takes longer than playback can take to reach the edit.
+   */
+  const joinSavedSounds = (path = ROOT_COMPOSITION) => {
+    const shown = shownPreview();
+    const revision = useTimeline.getState().view?.revision;
+    if (!shown || !revision || !usePipeline.getState().active) return;
+    const { gen, preview } = shown;
+    if (
+      joining.current?.preview === preview &&
+      joining.current.revision === revision
+    )
+      return joining.current.done;
+    const join = async () => {
+      const read =
+        path === PROJECT_DOCUMENT_PATH ? null : readSavedSounds(preview);
+      await pipeline.current?.planning;
+      // Changes that arrive together keep only the last one's path, which can hide the root's.
+      if (!read && pipeline.current?.drawnSource === preview.heard) return;
+      // An Undo needs no read: the page still holds what it played before.
+      const { beneath } = preview;
+      if (
+        mayHear(gen, preview, beneath) &&
+        (await preview.joinSounds(beneath).catch(() => false))
+      )
+        return;
+      let sounds = await (read ?? readSavedSounds(preview));
+      await pipeline.current?.planning;
+      if (sounds && sounds.version !== pipeline.current?.drawnSource) {
+        // An outside edit, such as an agent's, that the timeline has yet to show.
+        await readOutsideEdit(projectId);
+        await pipeline.current?.planning;
+        sounds = await readSavedSounds(preview);
+      }
+      if (mayHear(gen, preview, sounds))
+        await preview.joinSounds(sounds).catch((reason) => {
+          console.debug("The preview kept its sounds:", reason);
+        });
+    };
+    const done = join();
+    joining.current = { preview, revision, done };
+    return done;
+  };
+  const shownPreview = () => {
+    const gen = shownHandoff.current.confirmed?.gen;
+    const preview = gen !== undefined && connections.current.get(gen);
+    return preview ? { gen, preview } : null;
+  };
+  // A paused update can outlast the time Play waits for it. Its sounds alone are ready sooner.
+  useLayoutEffect(() => {
+    transport.beforeWaitedStart(() => {
+      const shown = shownPreview();
+      const sounds = shown && shown.preview.savedSounds;
+      if (shown && mayHear(shown.gen, shown.preview, sounds))
+        void shown.preview.joinSounds(sounds).catch(() => {});
+    });
+    return () => transport.beforeWaitedStart(null);
+  }, [projectId]);
+  // Playback may be about to reach a saved cut, so its sounds do not wait for the file's event.
+  useLayoutEffect(() => {
+    let last = savedView();
+    let clips = last?.timeline.clips;
+    /** The timeline a page played before it took newer sounds. */
+    let own: {
+      preview: ReturnType<typeof connectPreview>;
+      timeline: Timeline;
+    } | null = null;
+    /** An Undo's sounds went ahead of its answer, which may still refuse it. */
+    let ahead = false;
+    const goBack = () => {
+      const shown = shownPreview();
+      if (!shown) return;
+      const { gen, preview } = shown;
+      const { beneath } = preview;
+      if (!beneath) {
+        if (
+          last &&
+          pipeline.current?.plannedSource(last.revision) === preview.heard
+        )
+          own = { preview, timeline: last.timeline };
+        return;
+      }
+      const view = useTimeline.getState().view;
+      if (
+        ahead ||
+        own?.preview !== preview ||
+        !view ||
+        useTransport.getState().state.kind !== "playing" ||
+        !mayTakeSounds(gen) ||
+        !sameValue(view.timeline, own.timeline)
+      )
+        return;
+      ahead = true;
+      joining.current = null;
+      void preview.joinSounds(beneath).catch(() => {});
+    };
+    return useTimeline.subscribe(() => {
+      const view = savedView();
+      if (!view) return goBack();
+      last = view;
+      const saved = view.timeline.clips;
+      if (saved === clips && !ahead) return;
+      const edited = ahead || (!!clips && !sameValue(saved, clips));
+      ahead = false;
+      clips = saved;
+      if (!edited || !usePipeline.getState().active) return;
+      // Paused, the whole update shows the edit. Play may not wait for it to end.
+      if (useTransport.getState().state.kind !== "playing") {
+        const shown = shownPreview();
+        if (shown) void readSavedSounds(shown.preview);
+      }
+      // The canvas starts planning the same view as this store settles.
+      else queueMicrotask(() => void joinSavedSounds());
+    });
+  }, [projectId]);
   useLayoutEffect(() => {
     if (!change.revision) return;
     if (change.path !== ROOT_COMPOSITION || revision > seenChange.current + 1)
@@ -1156,10 +1327,14 @@ export function Viewer({
       }
       if (!timingEligible.current) return null;
       const saving = editsLanding(projectId, shownComposition.current);
-      if (!saving) return refresh.current?.idle() ?? null;
-      return saving.then(async () => {
+      if (!saving && !refresh.current?.busy()) return null;
+      return (async () => {
+        await saving;
+        const shown = shownPreview();
+        if (shown && usePipeline.getState().active)
+          void readSavedSounds(shown.preview);
         await refresh.current?.idle();
-      });
+      })();
     });
     return () => {
       closing.abort();
@@ -2120,7 +2295,7 @@ export function Viewer({
               tabIndex={-1}
               sandbox="allow-scripts"
               allow="autoplay"
-              src={`/api/projects/${encodeURIComponent(projectId)}/isolated-preview?v=${gen}&document=${documentId.current}-${gen}${previewQuery(gen)}`}
+              src={`/api/projects/${encodeURIComponent(projectId)}/isolated-preview?v=${gen}&document=${documentId.current}-${gen}${previewQuery(gen)}${separateFrom(gen, handoff.confirmed?.gen) ? `&${SEPARATE_PAGE_PARAM}=1` : ""}`}
               data-live={gen === live?.gen || undefined}
               data-held={Boolean(retained) || undefined}
               data-retiring={gen === handoff.retiring || undefined}

@@ -1,0 +1,268 @@
+import { createHash } from "node:crypto";
+import { parse, parseFragment, serialize, serializeOuter } from "parse5";
+import type { DefaultTreeAdapterTypes } from "parse5";
+import { parseFpsWithDefault } from "@hyperframes/core";
+import { SOUND_ATTRIBUTES } from "../../shared/preview";
+import type { PreviewSound, PreviewTiming } from "../../shared/preview";
+import type { Project } from "../../shared/project";
+import type { TimelineSettings } from "../../shared/timeline/schema";
+import { renderCaptions } from "../captions/captions";
+import { placedCaptions } from "../captions/project";
+import { mixCompositionInstances } from "../timeline/composition";
+import { compiledWindow, fingerprint } from "./previewTiming";
+import { soundSrc } from "./soundPreview";
+
+type Node = DefaultTreeAdapterTypes.Element;
+type Sound = { id: string; shape: string; node: Node };
+export type SoundRead = { rest: string; sounds: Sound[] };
+
+const ROOT = "index.html";
+/** What names a clip or groups it with others, which nothing plays differently for. */
+const NAMES = [
+  "id",
+  "data-link",
+  "data-sync-origin",
+  "data-hf-id",
+  "data-hf-cutroom-clip-id",
+  "data-hf-render-id",
+];
+/** What a compile adds to a sound without changing what it plays. */
+const COMPILED = [
+  ...NAMES,
+  "crossorigin",
+  "preload",
+  "data-has-audio",
+  "data-hf-group-render-id",
+];
+const isSoundAttribute = (name: string) =>
+  SOUND_ATTRIBUTES.some((attribute) => attribute === name);
+const attribute = (node: Node, name: string) =>
+  node.attrs.find((entry) => entry.name === name)?.value;
+const children = (node: DefaultTreeAdapterTypes.ParentNode) =>
+  node.childNodes.filter((child): child is Node => "tagName" in child);
+
+/** Whether nothing in this element can play, run, load or hold a sound. */
+const soundless = (node: Node): boolean =>
+  (node.tagName === "video"
+    ? attribute(node, "muted") !== undefined && !children(node).length
+    : ![
+        "audio",
+        "script",
+        "iframe",
+        "object",
+        "embed",
+        "template",
+        "link",
+        "hf-audio-group",
+      ].includes(node.tagName)) &&
+  !node.attrs.some(({ name }) => name.startsWith("on")) &&
+  attribute(node, "data-composition-id") === undefined &&
+  attribute(node, "data-composition-src") === undefined &&
+  children(node).every(soundless);
+
+/** What a clip plays apart from its place, automation and fades: equal for pieces of one clip. */
+const shapeOf = (node: Node) =>
+  JSON.stringify(
+    node.attrs
+      .filter(({ name }) => !NAMES.includes(name) && !isSoundAttribute(name))
+      .map(({ name, value }) => [name, value])
+      .sort(([a], [b]) => a!.localeCompare(b!)),
+  );
+
+/**
+ * Every sound at the top of a saved timeline as its preview would play it, without compiling, and
+ * a hash of all else that could be heard. Null when only a compile can say.
+ * `silentScenes` are the scene files known to hold no sound, whose hosts may move.
+ */
+export function readSounds(
+  source: string,
+  settings: TimelineSettings,
+  lengths: ReadonlyMap<string, number>,
+  silentScenes: ReadonlySet<string>,
+): SoundRead | null {
+  const document = parse(
+    mixCompositionInstances(source, settings, ROOT, ROOT, lengths),
+  );
+  const page = children(document).find((node) => node.tagName === "html");
+  const body = page && children(page).find((node) => node.tagName === "body");
+  const roots = body && children(body);
+  const root = roots?.[0];
+  if (
+    !root ||
+    roots.length !== 1 ||
+    attribute(root, "data-composition-id") === undefined
+  )
+    return null;
+  const rate = parseFpsWithDefault(attribute(root, "data-fps"));
+  if (!rate.ok) return null;
+  const sounds: Sound[] = [];
+  const kept: DefaultTreeAdapterTypes.ChildNode[] = [];
+  for (const node of root.childNodes) {
+    if (!("tagName" in node)) {
+      if ("value" in node && node.value.trim()) kept.push(node);
+      continue;
+    }
+    if (node.tagName === "audio") {
+      const id = attribute(node, "id");
+      if (
+        !id ||
+        children(node).length ||
+        sounds.some((sound) => sound.id === id) ||
+        node.attrs.some(({ name }) => name.startsWith("data-var-")) ||
+        !compiledWindow(node, rate.value)
+      )
+        return null;
+      sounds.push({ id, shape: shapeOf(node), node });
+      continue;
+    }
+    const scene = attribute(node, "data-composition-src");
+    if (scene !== undefined && silentScenes.has(scene)) continue;
+    if (!soundless(node)) kept.push(node);
+  }
+  root.childNodes = kept;
+  root.attrs = root.attrs.filter(({ name }) => name !== "data-duration");
+  // No stylesheet changes what a sound plays, and generated ones follow the clips.
+  const drop = (parent: DefaultTreeAdapterTypes.ParentNode) => {
+    parent.childNodes = parent.childNodes.filter(
+      (node) =>
+        !("tagName" in node && node.tagName === "style") &&
+        !("value" in node && !node.value.trim()),
+    );
+    for (const node of children(parent)) drop(node);
+  };
+  drop(document);
+  return {
+    rest: createHash("sha256").update(serialize(document)).digest("hex"),
+    sounds,
+  };
+}
+
+/** The scenes a page mounts whose files hold nothing that plays or runs. */
+export async function silentSceneFiles(
+  source: string,
+  read: (path: string) => Promise<string>,
+) {
+  const scenes = new Set(
+    [...source.matchAll(/\sdata-composition-src="([^"]*)"/g)].map(
+      ([, path]) => path!,
+    ),
+  );
+  const silent = await Promise.all(
+    [...scenes].map(async (path) => {
+      const text = await read(path).catch(() => null);
+      return text !== null &&
+        !/<(?:audio|video|script|iframe|object|embed|source|link)\b|\son\w+\s*=|data-composition-src/i.test(
+          text,
+        )
+        ? [path]
+        : [];
+    }),
+  );
+  return new Set(silent.flat());
+}
+
+/**
+ * Whether the only project files that changed are captions exactly as Cutroom generates them, which
+ * hold words. A replaced recording or any other file may be heard.
+ */
+export async function onlyCaptionsChanged(
+  project: Project,
+  source: string,
+  before: string,
+  after: string,
+) {
+  if (before === after) return true;
+  const old = new Set(before.split("\n"));
+  const now = new Set(after.split("\n"));
+  const changed = new Set(
+    [
+      ...[...old].filter((line) => !now.has(line)),
+      ...[...now].filter((line) => !old.has(line)),
+    ].map((line) => line.slice(0, line.indexOf("\0"))),
+  );
+  for (const placed of await placedCaptions(project, ROOT, source)) {
+    const { file, content, captions, frame, fileDuration } = placed;
+    if (
+      changed.has(file) &&
+      content === renderCaptions(captions, frame, fileDuration, source) &&
+      now.has(fingerprint(file, `${Buffer.byteLength(content)}\0`, content))
+    )
+      changed.delete(file);
+  }
+  return !changed.size;
+}
+
+/** The served markup of a sound without its values, from what it or its twin was served with. */
+function servedPiece(html: string, sound: Sound) {
+  const [node, ...rest] = parseFragment(html).childNodes;
+  if (!node || !("tagName" in node) || rest.length) return null;
+  node.attrs = [
+    ...node.attrs.flatMap(({ name, value }) =>
+      isSoundAttribute(name) ||
+      ["data-link", "data-sync-origin", "data-hf-id"].includes(name)
+        ? []
+        : [{ name, value: NAMES.includes(name) ? sound.id : value }],
+    ),
+    ...sound.node.attrs.filter(
+      ({ name }) => name === "data-link" || name === "data-sync-origin",
+    ),
+  ];
+  return serializeOuter(node);
+}
+
+const soundValues = (node: Node): PreviewSound["values"] =>
+  Object.fromEntries(
+    SOUND_ATTRIBUTES.map((name) => [name, attribute(node, name) ?? null]),
+  ) as PreviewSound["values"];
+
+/**
+ * The saved timeline's sounds for a page that loaded `before`, or null when anything heard changed
+ * other than where its sounds start and end, their automation and fades. `compiled` is the page's
+ * own timing: a quick read that disagrees with its compile about any sound is not trusted.
+ */
+export function savedSounds(
+  before: SoundRead,
+  after: SoundRead,
+  compiled: PreviewTiming["clips"],
+): PreviewSound[] | null {
+  if (before.rest !== after.rest) return null;
+  const served = new Map(
+    compiled.flatMap(({ id, html }) =>
+      html?.startsWith("<audio") ? [[id, html] as const] : [],
+    ),
+  );
+  if (served.size !== before.sounds.length) return null;
+  const known = new Map(before.sounds.map((sound) => [sound.id, sound]));
+  const twins = new Map<string, string>();
+  for (const sound of before.sounds) {
+    const html = served.get(sound.id);
+    const [node] = html ? parseFragment(html).childNodes : [];
+    if (!html || !node || !("tagName" in node)) return null;
+    const heard = (name: string) => {
+      const value = attribute(sound.node, name);
+      const played = attribute(node, name);
+      return (
+        value === played ||
+        // The page plays the file's sound copy.
+        (name === "src" && !!value && played === soundSrc(value))
+      );
+    };
+    if (
+      [...sound.node.attrs, ...node.attrs].some(
+        ({ name }) => !COMPILED.includes(name) && !heard(name),
+      )
+    )
+      return null;
+    if (!twins.has(sound.shape)) twins.set(sound.shape, html);
+  }
+  const sounds: PreviewSound[] = [];
+  for (const sound of after.sounds) {
+    const old = known.get(sound.id);
+    if (old && old.shape !== sound.shape) return null;
+    const twin = served.get(sound.id) ?? twins.get(sound.shape);
+    const html = twin && servedPiece(twin, sound);
+    if (!html) return null;
+    sounds.push({ id: sound.id, values: soundValues(sound.node), html });
+  }
+  return sounds;
+}

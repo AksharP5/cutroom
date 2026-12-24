@@ -135,7 +135,20 @@ import {
 } from "./previewTiming";
 import type { SourceTimingRead } from "./previewTiming";
 import { captionDataUpdate } from "./captionScenes";
-import type { PreviewTiming, TrackGainPreview } from "../../shared/preview";
+import {
+  onlyCaptionsChanged,
+  readSounds,
+  savedSounds,
+  silentSceneFiles,
+} from "./previewSound";
+import type { SoundRead } from "./previewSound";
+import { SEPARATE_PAGE_PARAM } from "../../shared/preview";
+import type {
+  PreviewSounds,
+  PreviewTiming,
+  TrackGainPreview,
+} from "../../shared/preview";
+import type { Project } from "../../shared/project";
 import {
   livePictureTable,
   prepareLivePictures,
@@ -329,6 +342,7 @@ export function createHyperframesApi(
   const rampPreviews = new Map<string, TimingDocument>();
   type SourceTiming = {
     version: string;
+    source: string;
     ids: ReadonlySet<string>;
     dependencies: string;
     mixStamp: string;
@@ -344,16 +358,95 @@ export function createHyperframesApi(
      * during Play, which the page shows only once it asks from that signature.
      */
     layouts?: { shown: PageLayouts; sent?: PageLayouts };
+    /** What the page held before the last paused update sent to it, which it may not have taken. */
+    prior?: SourceTiming;
+    /** The sounds in `source`, read ahead of the first edit during Play. */
+    sounds?: Promise<SoundRead | null>;
   };
   type PageLayouts = { signature: string; layouts: SceneLayouts };
   const sourceTimings = new Map<string, SourceTiming>();
-  const rememberSourceTiming = (id: string, timing: SourceTiming) => {
+  const rememberSourceTiming = (
+    id: string,
+    timing: SourceTiming,
+    projectId: string,
+  ) => {
+    const prior = sourceTimings.get(id);
+    if (prior) timing.prior = { ...prior, prior: undefined };
     sourceTimings.delete(id);
     sourceTimings.set(id, timing);
     if (sourceTimings.size > 8)
       sourceTimings.delete(sourceTimings.keys().next().value!);
     // After the response, off the path of the first live edit.
-    setTimeout(() => prepareLivePictures(timing.served));
+    setTimeout(async () => {
+      prepareLivePictures(timing.served);
+      const project = await store.get(projectId).catch(() => null);
+      if (project) await playedSounds(project, timing).catch(() => null);
+    });
+  };
+  /** The saved sounds a loaded page may take while it plays, or null when only a compile can say. */
+  const playedSounds = async (
+    project: Project,
+    page: SourceTiming,
+    /** Whether to read once more when a save lands during the read. */
+    again = true,
+  ): Promise<PreviewSounds | null> => {
+    const read = () =>
+      Promise.all([
+        readSource(project, "index.html"),
+        previewDependencies(project.path, "index.html"),
+        store.document(project),
+      ]).catch(() => null);
+    const saved = await read();
+    if (!saved) return null;
+    const [source, dependencies, document] = saved;
+    if (
+      dependencies === null ||
+      trackMixStamp(document) !== page.mixStamp ||
+      !(await onlyCaptionsChanged(
+        project,
+        source.content,
+        page.dependencies,
+        dependencies,
+      ))
+    )
+      return null;
+    const sounding = async (content: string) =>
+      readSounds(
+        content,
+        document.timelines["index.html"] ?? emptyTimelineSettings(),
+        (
+          await mediaFacts(
+            project,
+            "index.html",
+            mediaSources(content, compositionScope("index.html")),
+          )
+        ).lengths,
+        await silentSceneFiles(content, async (path) =>
+          readSource(project, path).then(({ content }) => content),
+        ),
+      );
+    // Nothing it was read from has changed since, so one read of the loaded page serves every edit.
+    page.sounds ??= sounding(page.source).catch(() => null);
+    const before = await page.sounds;
+    const after = before && (await sounding(source.content));
+    const sounds = after && savedSounds(before, after, page.compiled.clips);
+    if (!sounds) return null;
+    const now = await read();
+    if (
+      !now ||
+      now[0].version !== source.version ||
+      now[1] !== dependencies ||
+      trackMixStamp(now[2]) !== page.mixStamp
+    )
+      return again ? playedSounds(project, page, false) : null;
+    return {
+      version: source.version,
+      signature:
+        source.version === page.version
+          ? page.mix.signature
+          : `sound:${source.version}`,
+      sounds,
+    };
   };
   // Keep the compiler's decision outside authored HTML. The upstream cache's write
   // hook supplies the final, stable response bytes, including all augmentations.
@@ -1686,7 +1779,11 @@ export function createHyperframesApi(
     const prefix = `/api/isolated/${key}/`;
     const url = new URL(c.req.url);
     const path = url.pathname.slice(prefix.length);
+    const separate = url.searchParams.has(SEPARATE_PAGE_PARAM);
+    url.searchParams.delete(SEPARATE_PAGE_PARAM);
     const isolate = (headers: Headers) => {
+      if (separate)
+        headers.set("Document-Isolation-Policy", "isolate-and-credentialless");
       headers.set(
         "Content-Security-Policy",
         previewPolicy(`${url.origin}${prefix}`),
@@ -1874,6 +1971,31 @@ export function createHyperframesApi(
             placement: placement?.record === record,
           }),
       });
+    }
+    // A playing page asks for the saved sounds alone, sooner than a compile could answer.
+    if (url.searchParams.has("cutroom-sound-timing")) {
+      c.header("Cache-Control", "no-store");
+      const pageId = url.searchParams.get("cutroom-layout") ?? "";
+      const held = sourceTimings.get(pageId);
+      const page = [held, held?.prior].find(
+        (timing) =>
+          timing?.mix.signature ===
+          url.searchParams.get("cutroom-sound-timing"),
+      );
+      const record = timingDocuments.get(pageId);
+      const answer =
+        path === "preview" &&
+        page &&
+        record?.projectId === projectId &&
+        record.allowed &&
+        !record.ramp &&
+        !url.searchParams.has("variables") &&
+        !url.searchParams.has(AUDITION_PARAM)
+          ? await playedSounds(await store.get(projectId), page)
+          : null;
+      return answer
+        ? c.json(answer)
+        : c.json({ error: "These sounds need a fresh document." }, 409);
     }
     const timingOnly = url.searchParams.has("cutroom-timing");
     url.searchParams.delete("cutroom-timing");
@@ -2514,6 +2636,7 @@ export function createHyperframesApi(
       if (authored?.timing.clips.length !== ids.size) return;
       const timing: SourceTiming = {
         version: sourceVersion,
+        source: sourceBefore.content,
         ids,
         dependencies,
         mixStamp: mixStampBefore,
@@ -2569,7 +2692,7 @@ export function createHyperframesApi(
         sourceAfter.version,
       );
       if (checked && documentId && timingDocuments.get(documentId) === loaded)
-        rememberSourceTiming(documentId, checked);
+        rememberSourceTiming(documentId, checked, projectId);
       if (loaded) loaded.pcm.offered = pcmTrack(document.timing, dependencies);
       return c.json({
         version: sourceBefore.version,
@@ -2712,7 +2835,7 @@ export function createHyperframesApi(
           sourceTimings.delete(oldest);
         }
         recorded = true;
-        if (checked) rememberSourceTiming(documentId, checked);
+        if (checked) rememberSourceTiming(documentId, checked, projectId);
       }
     }
     // A document no record owns is not the open preview; what it names is only recently used.
