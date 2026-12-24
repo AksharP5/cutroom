@@ -3,11 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import {
-  connectLocalServer,
-  isApplicationUrl,
-  localServerUrl,
-} from "../src/desktop/runtime";
+import { isApplicationUrl } from "../src/desktop/runtime";
+import { connectLocalServer, localServerUrl } from "../src/local/server";
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 afterEach(async () => {
