@@ -4,7 +4,7 @@ The left column holds one panel at full height: the Agent, with its conversation
 
 - **Media above**, beside the project menu, puts Media back over the Agent, Review and Script panel.
 - **Left panel**, beside it, hides the column so the picture and timeline take the window. Ctrl+2 and Ctrl+6 open it again on Media or the Library.
-- **Inspector**, beside Export, opens the inspector. While the inspector is closed, Export and Inspector sit in the free space beside the picture when there is room, so the picture keeps its size.
+- **Inspector**, beside Export, opens the inspector.
 - Drag the gap above the toolbar to resize the timeline, or the gap beside the left column to widen it.
 
 Media above and Left panel stay as you set them in this browser, and the editor remembers whether the inspector is open. Timeline edits, Script edits and annotations share the project's history.
@@ -30,7 +30,7 @@ The bar under the picture reads left to right:
 3. Select, Trim and Blade, snapping, linked selection and timeline zoom.
 4. **More**, for Loop, Mute, Audio scrubbing, Fit timeline, track heights or Mixer. When the bar is too narrow for them, the tools, switches and Fullscreen move into More, and Previous edit and Next edit stay on Up and Down.
 
-Notices show in the widest free space, in the bar or in the head row, never over the picture. Find Draw and Comment in the Agent composer.
+Notices show in the header, never over the picture. Find Draw and Comment in the Agent composer.
 
 Press `P` or `Ctrl+F`, double-click the picture, or use the Fullscreen button beside Play to enter fullscreen. Move the pointer to reveal playback controls.
 

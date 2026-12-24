@@ -62,7 +62,7 @@ test("the timeline takes its share of the window, fits seven tracks, and keeps a
   await expect
     .poll(async () => {
       const box = await page.locator(".edit-picture").boundingBox();
-      return box && box.width >= 1010 && box.height >= 568;
+      return box && box.width >= 1006 && box.height >= 566;
     })
     .toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });

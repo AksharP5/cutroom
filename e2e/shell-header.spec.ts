@@ -232,3 +232,90 @@ test("a code panel dragged as wide as it goes leaves every bar control whole, an
     });
   }
 });
+
+for (const [format, width, height] of [
+  ["portrait", 1080, 1920],
+  ["landscape", 1920, 1080],
+] as const)
+  test(`a ${format} picture stays below the header in every layout, fitted and zoomed`, async ({
+    page,
+    request,
+  }) => {
+    const project = ProjectSchema.parse(
+      await (
+        await request.post("/api/cutroom/projects", {
+          data: { name: "Below the header", width, height },
+        })
+      ).json(),
+    );
+    const press = (name: string) =>
+      page.getByRole("button", { name, exact: true }).click();
+    /** The gap between the header and the first row the picture is drawn on. */
+    const gap = async () => {
+      const header = (await page.locator(".shell-head").boundingBox())!;
+      const stage = (await page.locator(".edit-stage").boundingBox())!;
+      const column = await page.screenshot({
+        clip: {
+          x: Math.round(stage.x + stage.width / 2),
+          y: 0,
+          width: 1,
+          height: stage.y + stage.height,
+        },
+      });
+      const first = await page.evaluate(async (png) => {
+        const image = await createImageBitmap(
+          await (await fetch(`data:image/png;base64,${png}`)).blob(),
+        );
+        const canvas = new OffscreenCanvas(1, image.height);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(image, 0, 0);
+        const { data } = context.getImageData(0, 0, 1, image.height);
+        for (let row = 0; row < image.height; row++)
+          if (data[row * 4]! > 200 && data[row * 4 + 1]! < 50) return row;
+        return -1;
+      }, column.toString("base64"));
+      return first - (header.y + header.height);
+    };
+    for (const size of [
+      { width: 1720, height: 1050 },
+      { width: 1366, height: 768 },
+      { width: 1100, height: 620 },
+    ]) {
+      await page.setViewportSize(size);
+      await page.goto(`/#project/${project.id}`);
+      const picture = page.locator(".edit-picture");
+      await expect(picture).toBeVisible();
+      // A red picture, so its rows are told apart from the window's.
+      await page.addStyleTag({
+        content:
+          ".edit-picture::after { content: ''; position: absolute; inset: 0; z-index: 9; background: #f00; }",
+      });
+      const below = (when: string) =>
+        expect
+          .poll(gap, `${size.width} px wide, ${when}`)
+          .toBeGreaterThanOrEqual(7);
+      await below("side panel open");
+      await press("Inspector");
+      await below("inspector open");
+      await press("Inspector");
+      await press("Media above");
+      await below("Media above");
+      await press("Media above");
+      await press("Left panel");
+      await below("side panel closed");
+      await press("Left panel");
+      const stage = (await page.locator(".edit-stage").boundingBox())!;
+      await page.mouse.move(
+        stage.x + stage.width / 2,
+        stage.y + stage.height / 2,
+      );
+      const fitted = (await picture.boundingBox())!.height;
+      await page.keyboard.down("Control");
+      await page.mouse.wheel(0, -80);
+      await page.keyboard.up("Control");
+      await expect
+        .poll(async () => (await picture.boundingBox())!.height)
+        .toBeGreaterThan(fitted * 1.2);
+      await below("zoomed");
+    }
+  });
