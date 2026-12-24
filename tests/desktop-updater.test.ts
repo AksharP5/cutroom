@@ -484,6 +484,54 @@ test("updater downloads, verifies SHA-256, stages without switching yet, activat
   }
 });
 
+test("opening an update without a display keeps it, while the same exit with one rolls back", async () => {
+  const root = await makeTempDir("cutroom-updater-display-");
+  const dataHome = join(root, "share");
+  const binHome = join(root, "bin");
+  const installRoot = join(dataHome, "cutroom/app");
+  await installDesktop({
+    source: await createFakePackage(
+      join(root, "src-0.1.2"),
+      "0.1.2",
+      "#!/bin/sh\nexit 0\n",
+    ),
+    dataHome,
+    binHome,
+  });
+  await stageInstallVersion({
+    source: await createFakePackage(
+      join(root, "src-0.1.3"),
+      "0.1.3",
+      "#!/bin/sh\nexit 1\n",
+    ),
+    installRoot,
+  });
+  const { executable } = await activateInstallVersion({
+    installRoot,
+    version: "0.1.3",
+    previousVersion: "0.1.2",
+    dataHome,
+    binHome,
+  });
+  const open = (env: Record<string, string>, ...args: string[]) =>
+    Bun.spawn([executable, ...args], {
+      env: { ...process.env, DISPLAY: "", WAYLAND_DISPLAY: "", ...env },
+    }).exited;
+
+  expect(await open({})).toBe(1);
+  expect(await realpath(join(installRoot, "current"))).toBe(
+    join(installRoot, "0.1.3"),
+  );
+  expect((await readFile(join(installRoot, TRIAL_MARKER), "utf8")).trim()).toBe(
+    "0.1.3",
+  );
+
+  expect(await open({ DISPLAY: ":0" })).toBe(0);
+  expect(await realpath(join(installRoot, "current"))).toBe(
+    join(installRoot, "0.1.2"),
+  );
+});
+
 test("managed launcher rolls back only on non-zero exit, leaving trial intact on exit 0", async () => {
   const root = await makeTempDir("cutroom-updater-rollback-");
   const dataHome = join(root, "share");
