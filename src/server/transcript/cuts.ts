@@ -1,6 +1,7 @@
 import {
   tightenFrames,
   type Transcript,
+  type TranscriptView,
   type TranscriptWord,
 } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
@@ -463,11 +464,30 @@ export function transcriptView(
   transcript: PlayedTranscript,
   timeline: Timeline,
 ) {
-  const { pieces, shown, at } = wordPlaces(transcript, timeline);
+  const { pieces, places, shown, at } = wordPlaces(transcript, timeline);
+  const ordered = pieces.toSorted((a, b) => a.start - b.start);
+  const clips = ordered.map<TranscriptView["clips"][number]>((piece) => ({
+    id: piece.clip.id,
+    start: piece.start,
+    timecode: formatTimecode(piece.clip.start, timeline.fps),
+    words: [],
+  }));
+  const byId = new Map(clips.map((clip) => [clip.id, clip]));
   const words = transcript.words.map((word, index) => {
     const piece = shown[index];
     if (!piece)
       return { ...word, cut: true, timelineStart: null, timelineEnd: null };
+    for (const play of places[index]!) {
+      byId.get(play.clip.id)!.words.push(
+        play === piece
+          ? index
+          : {
+              index,
+              timelineStart: at(play, word.start),
+              timelineEnd: at(play, word.end),
+            },
+      );
+    }
     return {
       ...word,
       cut: false,
@@ -478,16 +498,15 @@ export function transcriptView(
   // Pieces stacked at one place, such as a picture and its sound, play that stretch once.
   let duration = 0;
   let reached = -Infinity;
-  for (const piece of pieces.toSorted((a, b) => a.start - b.start)) {
+  for (const piece of ordered) {
     duration += Math.max(0, piece.end - Math.max(piece.start, reached));
     reached = Math.max(reached, piece.end);
   }
   const { files: _files, ...stored } = transcript;
   return {
     ...stored,
-    start: pieces.length
-      ? Math.min(...pieces.map((piece) => piece.start))
-      : null,
+    clips,
+    start: clips[0]?.start ?? null,
     words,
     duration: round(duration),
   };

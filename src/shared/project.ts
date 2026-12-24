@@ -68,6 +68,23 @@ export const TranscriptSchema = z.object({
 export const TranscriptViewSchema = TranscriptSchema.extend({
   /** Where the file first plays on the timeline; null when it plays nowhere. */
   start: z.number().nullable(),
+  clips: z.array(
+    z.object({
+      id: z.string(),
+      start: z.number(),
+      timecode: z.string(),
+      words: z.array(
+        z.union([
+          z.number().int(),
+          z.object({
+            index: z.number().int(),
+            timelineStart: z.number(),
+            timelineEnd: z.number(),
+          }),
+        ]),
+      ),
+    }),
+  ),
   words: z.array(
     WordSchema.extend({
       cut: z.boolean(),

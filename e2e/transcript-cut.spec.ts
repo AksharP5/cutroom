@@ -512,7 +512,7 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
   await length.press("Shift+ArrowUp");
   await expect(length).toBeFocused();
   await expect(length).toHaveValue("1 s");
-  await expect(tighten(0)).toBeDisabled();
+  await expect(tighten(0)).toHaveCount(0);
   await length.press("Shift+ArrowDown");
   await expect(tighten(1)).toBeEnabled();
   await length.press("Enter");
@@ -531,7 +531,8 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
   await length.press("Enter");
 
   await tighten(2).click();
-  await expect(tighten(0)).toBeDisabled();
+  await expect(tighten(2)).toHaveCount(0);
+  await expect(tighten(0)).toHaveCount(0);
   const timeline = TimelineViewSchema.parse(
     await (await request.get(`${url}/timeline`)).json(),
   ).timeline;

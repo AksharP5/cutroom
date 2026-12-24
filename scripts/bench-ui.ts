@@ -297,7 +297,7 @@ try {
     phase = "script-open";
     const scriptStart = performance.now();
     await page.getByRole("button", { name: "Script", exact: true }).click();
-    const words = page.locator(".transcript-words button");
+    const words = page.locator(".transcript-words [data-word-id]");
     await expect(words.first()).toHaveText("word0");
     const scriptOpenMs = performance.now() - scriptStart;
     phase = "selection";

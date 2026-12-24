@@ -299,7 +299,7 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     .locator(".edit-picture")
     .screenshot({ path: info.outputPath("after-restore.png") });
 
-  const spoken = page.locator(".transcript-words button");
+  const spoken = page.locator(".transcript-words [data-word-id]");
   await spoken.first().click();
   await spoken.last().click({ modifiers: ["Shift"] });
   await actions.getByRole("button", { name: "Cut", exact: true }).click();
