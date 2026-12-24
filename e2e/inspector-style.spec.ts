@@ -202,3 +202,31 @@ test("Copy style and Paste style carry one shape's look to other clips in one un
     `data-label="Getting started" style="border-radius: 24px">Drop media in`,
   );
 });
+
+test("Blend mixes a shape with the picture beneath it, and Reset puts it back", async ({
+  page,
+  request,
+}) => {
+  const { project, index, steps } = await styleProject(request, "Blends");
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const { inspector, choose } = controls(page);
+  await page.locator('.tl-lanes [data-clip="badge"]').click();
+  await expect(inspector).toContainText("Badge");
+  const blend = inspector.getByRole("combobox", { name: "Blend", exact: true });
+  await expect(blend).toHaveText("Normal");
+  const before = await steps();
+  await choose("Blend", "Add");
+  await expect(blend).toHaveText("Add");
+  await expect(shown(page, "badge")).toHaveCSS(
+    "mix-blend-mode",
+    "plus-lighter",
+  );
+  await expect.poll(steps).toBe(before + 1);
+  await inspector.getByRole("button", { name: "Reset composite" }).click();
+  await expect(blend).toHaveText("Normal");
+  await expect(shown(page, "badge")).toHaveCSS("mix-blend-mode", "normal");
+  await expect
+    .poll(async () => (await readFile(index, "utf8")).includes("mix-blend"))
+    .toBe(false);
+});
