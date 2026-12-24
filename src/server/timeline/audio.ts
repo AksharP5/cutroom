@@ -241,14 +241,14 @@ export function normalizedGain(lufs: number, gain: number, target: number) {
 
 /**
  * Share FFmpeg startup across cuts, with a separate meter and gate per clip. A clip shorter than
- * the meter's window has no loudness of its own unless `loopShort` repeats it to fill one.
+ * the meter's window repeats to fill one. A silent clip measures null.
  */
 async function measureLevels(
   project: Pick<Project, "path">,
   composition: string,
   fps: Timeline["fps"],
   clips: Clip[],
-  { loopShort = false, truePeak = false } = {},
+  { truePeak = false } = {},
 ) {
   const batchSize = 12;
   const batches: Clip[][] = [];
@@ -266,7 +266,7 @@ async function measureLevels(
       inputs.push(...localMediaInputOptions, ...read.input, "-i", path);
       const filters = [
         read.filter,
-        ...(loopShort && seconds < METER_WINDOW
+        ...(seconds < METER_WINDOW
           ? [`aloop=loop=${Math.ceil(METER_WINDOW / seconds)}:size=192000`]
           : []),
         `ebur128@${i}=dualmono=true:framelog=verbose${truePeak ? ":peak=true" : ""}`,
@@ -311,14 +311,9 @@ async function measureLevels(
       ).exec(stderr)?.[1];
       if (Number.isNaN(lufs) || Number.isNaN(samplePeak))
         throw new HttpError(422, `Could not measure ${clipName(clip)}.`);
-      const measured =
-        (loopShort || frameTime(clip.duration, fps) >= METER_WINDOW) &&
-        lufs > -70
-          ? lufs
-          : null;
       return {
         clip,
-        measured,
+        measured: lufs > -70 ? lufs : null,
         samplePeak,
         truePeak: peak === undefined || peak === "-inf" ? null : Number(peak),
       };
@@ -334,7 +329,17 @@ function spread(levels: number[]) {
   );
 }
 
-function evenLevels(levels: Awaited<ReturnType<typeof measureLevels>>) {
+function evenLevels(
+  heard: { clip: Clip; measured: number; samplePeak: number }[],
+  fps: Timeline["fps"],
+) {
+  const levels = heard.map((level) => ({
+    ...level,
+    measured:
+      frameTime(level.clip.duration, fps) >= METER_WINDOW
+        ? level.measured
+        : null,
+  }));
   const audible = levels
     .flatMap(({ clip, measured }) =>
       measured === null ? [] : [{ clip, lufs: measured }],
@@ -388,7 +393,7 @@ function evenLevels(levels: Awaited<ReturnType<typeof measureLevels>>) {
     return {
       clipId: clip.id,
       measured,
-      samplePeak: Number.isFinite(samplePeak) ? samplePeak : null,
+      samplePeak,
       volume: audioDbToGain(gainDb),
       gainDb,
       reaches: measured === null ? null : measured + gainDb,
@@ -429,51 +434,49 @@ export async function loudnessPlan(
       throw new HttpError(422, `${clipName(clip)} has no sound to measure.`);
     return clip;
   });
-  if (request.mode === "even") {
-    if (clips.length > MAX_BATCH_COMMANDS)
-      throw new HttpError(
-        422,
-        `Select at most ${MAX_BATCH_COMMANDS} clips to even out levels in one edit.`,
-      );
-    return evenLevels(
-      await measureLevels(project, composition, timeline.fps, clips),
+  const even = request.mode === "even";
+  if (even && clips.length > MAX_BATCH_COMMANDS)
+    throw new HttpError(
+      422,
+      `Select at most ${MAX_BATCH_COMMANDS} clips to even out levels in one edit.`,
     );
-  }
   const levels = await measureLevels(
     project,
     composition,
     timeline.fps,
     clips,
-    { loopShort: true, truePeak: true },
+    { truePeak: !even },
   );
-  const measured = levels.flatMap(({ clip, measured, truePeak }) => {
-    if (measured === null) return [];
-    const volume = normalizedGain(measured, 1, request.target);
-    return [
-      {
-        clipId: clip.id,
-        measured,
-        truePeak,
-        volume,
-        reaches: Math.round((measured + audioGainToDb(volume)) * 10) / 10,
-      },
-    ];
-  });
-  if (!measured.length)
+  const heard = levels.flatMap(({ measured, ...level }) =>
+    measured === null ? [] : [{ ...level, measured }],
+  );
+  if (!heard.length)
     throw new HttpError(
       422,
       clips.length > 1
         ? "The selected clips are silent."
         : `${clipName(clips[0]!)} is silent.`,
     );
-  const silent = clips.length - measured.length;
+  const silent = clips.length - heard.length;
+  const left = silent > 0 && {
+    notice: `Left ${silent} silent ${silent === 1 ? "clip" : "clips"} at ${silent === 1 ? "its" : "their"} own gain.`,
+  };
+  if (even) return { ...evenLevels(heard, timeline.fps), ...left };
+  const measured = heard.map(({ clip, measured, truePeak }) => {
+    const volume = normalizedGain(measured, 1, request.target);
+    return {
+      clipId: clip.id,
+      measured,
+      truePeak,
+      volume,
+      reaches: Math.round((measured + audioGainToDb(volume)) * 10) / 10,
+    };
+  });
   return {
     label: `Normalize loudness to ${request.target} LUFS`,
     commands: gainCommands(measured),
     clips: measured,
-    ...(silent > 0 && {
-      notice: `Left ${silent} silent ${silent === 1 ? "clip" : "clips"} at ${silent === 1 ? "its" : "their"} own gain.`,
-    }),
+    ...left,
   };
 }
 
