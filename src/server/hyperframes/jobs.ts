@@ -79,7 +79,7 @@ export type ExportRequest = Omit<
   ExportOptions,
   "gpu" | "chapters" | "captions" | "stems" | "angles"
 > & {
-  sidecars?: { filename: string; text: string }[];
+  sidecars?: { filename: string; text: string; notes?: string[] }[];
   sourceSnapshot?: Record<string, string>;
   frozen?: Pick<CaptureWorkload, "durationFrames" | "fps">;
   passes?: {
@@ -425,6 +425,7 @@ function renderAngles(
   const saved = () => states.filter((state) => state.status === "complete");
   const job: RenderState = {
     ...current.state,
+    notes: request.sidecars?.flatMap(({ notes }) => notes ?? []),
     get status() {
       if (!job.finishedAt) return "rendering";
       if (states.length < passes.length || current.state.status === "cancelled")
@@ -750,6 +751,7 @@ export function createRenderWorkers(configuration: {
           return job.state.status === "failed" ? job.state.error : undefined;
         },
         outputPath,
+        notes: output?.sidecars?.flatMap(({ notes }) => notes ?? []),
         files:
           sidecars.length || options.format === "wav"
             ? [

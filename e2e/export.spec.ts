@@ -355,11 +355,8 @@ test("an export finished while hidden does not stay on the next project's Export
     page.getByRole("button", { name: "Export complete", exact: true }),
   ).toBeVisible({ timeout: 45_000 });
 
-  await page.getByRole("button", { name: "Cutroom projects" }).click();
-  await page
-    .getByRole("dialog", { name: "Projects" })
-    .getByRole("button", { name: new RegExp(other.id.slice(0, 8)) })
-    .click();
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.locator(`.home-project[data-project="${other.id}"]`).click();
   await expect(page).toHaveURL(new RegExp(other.id));
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await expect(

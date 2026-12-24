@@ -1198,11 +1198,14 @@ export function createHyperframesApi(
     if (!frozen && (scene || names.captions))
       sourceSnapshot[resolve(project.path, source)] =
         scene?.html ?? parsed.html;
-    if (names.chapters)
+    if (names.chapters) {
+      const notes: string[] = [];
       sidecars.push({
         filename: names.chapters,
-        text: chaptersText(timeline, frames),
+        text: chaptersText(timeline, frames, notes),
+        notes,
       });
+    }
     if (names.captions) {
       const placed =
         frozen?.captions ||
@@ -1330,7 +1333,7 @@ export function createHyperframesApi(
           heldLayouts: layouts(clips),
           error,
           sidecars: sidecars.map((file) => ({
-            ...file,
+            text: file.text,
             filename:
               file.filename === names.chapters
                 ? companion.chapters!

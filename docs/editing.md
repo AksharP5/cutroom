@@ -21,14 +21,16 @@ When you drop the first video onto an empty main timeline, **Match** offers its 
 
 ## Editor
 
-The picture takes the top of the window between the project menu and Export. Use the project menu to open Code or Settings, or to see the edit Undo or Redo will act on.
+Click the Cutroom logo to go to Home, with all your projects. Use the project menu to open Code or Settings, or to see the edit Undo or Redo will act on.
 
 The bar under the picture reads left to right:
 
-1. The clock and Timeline or Source.
-2. Play between Previous edit and Next edit, which move the playhead to the cuts on either side, then the viewer's Fit menu and Fullscreen. The Fit menu holds Zoom and highlight, Safe zones and Grid.
-3. Select, Trim and Blade, snapping, linked selection and timeline zoom.
-4. **More**, for Loop, Mute, Audio scrubbing, Fit timeline, track heights or Mixer. When the bar is too narrow for them, the tools, switches and Fullscreen move into More, and Previous edit and Next edit stay on Up and Down.
+1. The clock, the video's length, and Timeline or Source, which narrow windows show as icons.
+2. Play between Previous edit and Next edit, which move the playhead to the cuts on either side, then the volume, the viewer's Fit menu and Fullscreen. The Fit menu holds Zoom and highlight, Safe zones and Grid.
+3. Select, Trim and Blade, **Add title**, snapping, linked selection and timeline zoom.
+4. **More**, for Loop, Mute, Audio scrubbing, Fit timeline, track heights or Mixer. A narrow bar drops the zoom slider first; Ctrl+= and Ctrl+- still zoom. Then the volume slider opens from its speaker, and Add title, the switches, the tools and Fullscreen move into More, in that order.
+
+The volume is how loud you listen: playback, scrubbing, sources and full screen all follow it. It never changes the project, the meters or an export. Drag the slider, turn the wheel over it, or focus it and use the arrow keys. The speaker, or Ctrl+Shift+M, mutes. Cutroom remembers both in this browser, and a muted speaker stays boxed and struck through.
 
 Notices show in the header, never over the picture. Find Draw and Comment in the Agent composer.
 
@@ -56,7 +58,7 @@ The files render one at a time from the edit you started with. You can keep edit
 
 For a video named `Walk.mp4`, you can save two more files in the same folder. Both start their clocks at the beginning of the export.
 
-- **Chapters file** writes `Walk.chapters.txt`. Paste the lines into the video description. You need at least three named markers in the range. If none sits at the start, Cutroom adds `0:00 Intro`. Leave at least 10 seconds between chapter starts, including Intro.
+- **Chapters file** writes `Walk.chapters.txt`. Paste the lines into the video description. You need named markers at three or more distinct times in the range. If none sits at the start, Cutroom adds `0:00 Intro`. Leave at least 10 seconds between chapter starts, including Intro. When a cut brings two markers to the same frame, both stay on the ruler. The file uses the later name and Export tells you which name it left out.
 - **Captions file** writes `Walk.srt` from the captions track. Lines that cross In or Out stop at the range boundaries. The file doesn't change what the video shows.
 
 An MP4 draws footage straight from its sources and lays titles, captions and Library blocks over it, each on its own transparent layer. [Remove background](#background-removal) can put a cutout above a title without capturing the whole frame. Up to four pictures placed with Position, Scale and Crop also draw directly, such as the screen beside the camera or the camera in a corner. Inset can use the camera directly even when the head box calls for a fractional crop, provided the camera scales down to whole pixel edges. The dialog lists any stretch that still captures the whole frame in the browser, and why: a block that blends with the picture beneath it, a dip, a blur or highlight, or a picture rotated, faded or zoomed over another.
@@ -344,6 +346,10 @@ The list shows each version's file and, when it starts later in the file, its In
 
 Undo and Redo follow your own edits across the project, including other compositions. Undo right after an edit takes back that edit, even while it is still saving. An MCP client's work stays applied when you undo a separate edit. Imports and files changed outside Cutroom stay on disk. Rename and Remove in Media remain undoable with the ordinary shortcuts. Undo preserves later changes to unrelated clips and fields. If a later edit depends on yours, Cutroom names it. **Undo both** reverses your edit and the dependent edits named in the toast. Each change can be redone separately. When the edits cannot safely be reversed together, **Skip** leaves your edit applied and moves Undo to your next older edit. Cutroom remembers that choice after you reopen the project. Use Undo on a named agent edit in Changes to reverse it yourself.
 
+Ripple deletes and inserts move markers, chapters and review notes with the picture, or with sound on an audio-only timeline. This includes edits made in Script or by an agent. Lifting or overwriting without shifting later footage leaves the times alone.
+
+A marker or note inside a cut stays at the join. Review shows **Footage removed** so you can still act on the request. Restore in Script moves the marker past the restored words. When Cutroom can match the original recording and track, the note returns to its spot in the recording. Undo restores both original positions.
+
 M adds a named marker at the playhead. Double-click a marker, or focus it and press Enter, to change its name and choose grey, green, violet, rose, or teal. Save commits one undo step; Escape cancels. The same popover can delete the marker. Agents can name and colour markers through MCP `timeline_edit` with `setMarker`, and delete them with `removeMarker`. The project and MCP keep each colour's original name: grey is `blue`, green is `green`, violet is `purple`, rose is `pink` and teal is `yellow`. A teal marker therefore reads `yellow` in `timeline_read`, and an agent sets teal as `yellow`. An agent can also set `cyan`, which shows grey, and `red`, which shows rose.
 
 Adjacent clips from the same source share one name at the visible left edge of the run. Names show when a clip or run spans at least 60 px. Point at a clip or select it alone to read its own name and duration. While a trim, ripple trim or roll is held, each resized clip's duration reads the length it would have and stays at its held edge.
@@ -567,7 +573,7 @@ The timeline is a projection of composition HTML in integer frames: a clip start
 
 ### Titles
 
-A title is a text clip with a preset entrance and exit: Fade, Slide, Scale, Wipe, or None for each. Its words, font, size, weight, colour, alignment, place on the picture, optional plate behind the words, optional shadow and stroke, and the two motions are settings on the clip, so they are edited as data and never by rewriting a script. Agents add and change titles through [`timeline_edit`](mcp.md#titles). Alt+Shift+T, or Add title in a clip's, lane's or track header's menu, adds a five-second lower-left title at the playhead on a free video track above the video destination and opens the inspector's Text field on its words; [Keys](keyboard.md) has the track rule. Its In is None, so it is visible from its first frame instead of fading in; its Out fades over 0.3 s. A title an agent adds fades in over 0.4 s; ask for no entrance to match this one's. To give yours the agent's entrance, set In to Fade at 0.4 s. The words are editable in the inspector's Text section and by double-clicking the title on the picture, and the title can be dragged on the picture like any clip. A title goes by its first line of words on the timeline, in the inspector and in history, and the name follows when the words change; its element id stays the same.
+A title is a text clip with a preset entrance and exit: Fade, Slide, Scale, Wipe, or None for each. Its words, font, size, weight, colour, alignment, place on the picture, optional plate behind the words, optional shadow and stroke, and the two motions are settings on the clip, so they are edited as data and never by rewriting a script. Agents add and change titles through [`timeline_edit`](mcp.md#titles). **Add title** in the bar, Alt+Shift+T, or Add title in a clip's, lane's or track header's menu, adds a five-second lower-left title at the playhead on a free video track above the video destination and opens the inspector's Text field on its words; [Keys](keyboard.md) has the track rule. Its In is None, so it is visible from its first frame instead of fading in; its Out fades over 0.3 s. A title an agent adds fades in over 0.4 s; ask for no entrance to match this one's. To give yours the agent's entrance, set In to Fade at 0.4 s. The words are editable in the inspector's Text section and by double-clicking the title on the picture, and the title can be dragged on the picture like any clip. A title goes by its first line of words on the timeline, in the inspector and in history, and the name follows when the words change; its element id stays the same.
 
 Select one title and the inspector shows a Title section between Text and Transform: Font, Weight, Size, Colour, Align, Position, Plate, Shadow, Stroke, In and Out. Every change is one undo step and shows on the picture as soon as it saves.
 

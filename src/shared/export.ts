@@ -562,15 +562,16 @@ export function exportChapters(
   timeline: Pick<Timeline, "markers" | "fps">,
   range: z.infer<typeof ExportRangeSchema>,
 ) {
-  const chapters = timeline.markers
-    .filter(
-      ({ frame, name }) =>
-        frame >= range.start && frame < range.end && name.trim(),
-    )
-    .map(({ frame, name }) => ({
-      frame: frame - range.start,
-      name: name.trim(),
-    }))
+  const starts = new Map<number, string>();
+  const omitted: string[] = [];
+  for (const { frame, name } of timeline.markers) {
+    if (frame < range.start || frame >= range.end || !name.trim()) continue;
+    const previous = starts.get(frame);
+    if (previous) omitted.push(previous);
+    starts.set(frame, name.trim());
+  }
+  const chapters = [...starts]
+    .map(([frame, name]) => ({ frame: frame - range.start, name }))
     .sort((a, b) => a.frame - b.frame);
   if (chapters.length < 3)
     return { problem: "Needs 3 named markers in range." };
@@ -581,7 +582,7 @@ export function exportChapters(
     )
       return { problem: "Leave 10 seconds between chapters." };
   }
-  return { chapters };
+  return { chapters, omitted };
 }
 
 export const noCaptions = "Add a captions track first.";
