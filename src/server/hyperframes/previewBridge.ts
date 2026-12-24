@@ -1551,6 +1551,7 @@ function installPreviewBridge(
     }
     return false;
   };
+  // After setting an inline property, Chromium's removeAttribute can leave style="" behind; toggleAttribute doesn't.
   const restoreStyle = (element: Element, style: string | null) => {
     if (style === null) element.toggleAttribute("style", false);
     else element.setAttribute("style", style);
