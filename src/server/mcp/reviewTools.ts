@@ -42,7 +42,7 @@ export function registerReviewTools(
     "review_list",
     {
       description:
-        "Read every review note in the owner's order with its status, the owner's added instructions, geometry, and frame.",
+        "Read every review note in the owner's order with its status, the owner's added instructions, geometry, and current timeline time. If footageRemoved is true, time points to the join where the footage was cut.",
       inputSchema: project,
       annotations: { ...annotations, readOnlyHint: true },
     },

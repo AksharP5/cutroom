@@ -390,9 +390,9 @@ export function createReviewService(store: ProjectStore) {
     const document = await store.document(project);
     const live = [external.id, turns.get(project.id)?.id];
     const annotations = new Map(
-      document.annotations.map(({ status, ...content }) => [
+      document.annotations.map(({ status, position, ...content }) => [
         content.id,
-        { content, status },
+        { content, status, position },
       ]),
     );
     const frames = new Map(
@@ -502,7 +502,8 @@ export function createReviewService(store: ProjectStore) {
       state: written,
       items: next.map((item) => {
         const framePath = frames.get(item.id);
-        return framePath ? { ...item, framePath } : item;
+        const position = annotations.get(item.id)?.position;
+        return { ...item, ...position, ...(framePath && { framePath }) };
       }),
     };
   };
@@ -540,9 +541,12 @@ export function createReviewService(store: ProjectStore) {
           if (index < 0) throw new HttpError(404, "Annotation not found.");
           document.annotations = change(document.annotations, index);
           await store.writeDocument(project, document);
-          return document.annotations.find(
+          const saved = document.annotations.find(
             (annotation) => annotation.id === id,
           );
+          if (!saved) return;
+          const { position, ...note } = saved;
+          return { ...note, ...position };
         },
         who,
       );
@@ -1289,7 +1293,11 @@ export function createReviewService(store: ProjectStore) {
         );
         // Restoring re-queues what was sent, so the live note must match it again.
         if (stamped.type === "restore") {
-          const { status: _status, ...content } = found ?? {};
+          const {
+            status: _status,
+            position: _position,
+            ...content
+          } = found ?? {};
           if (!found || !sameContent(content, request))
             throw new HttpError(
               409,
@@ -1370,11 +1378,25 @@ export function createReviewService(store: ProjectStore) {
         id,
         "Update comment",
         (annotations, index) =>
-          annotations.map((annotation, at) =>
-            at === index
-              ? { ...annotation, ...patch, updatedAt: new Date().toISOString() }
-              : annotation,
-          ),
+          annotations.map((annotation, at) => {
+            if (at !== index) return annotation;
+            const next = {
+              ...annotation,
+              ...patch,
+              updatedAt: new Date().toISOString(),
+            };
+            if (
+              annotation.position &&
+              (patch.time !== undefined ||
+                patch.endTime !== undefined ||
+                patch.compositionPath !== undefined)
+            ) {
+              next.time = patch.time ?? annotation.position.time;
+              next.endTime = patch.endTime ?? annotation.position.endTime;
+              delete next.position;
+            }
+            return next;
+          }),
         who,
       ),
     remove: (project: Project, id: string, who?: HistoryWho) =>
@@ -1522,6 +1544,7 @@ export function reviewDigest(project: Project, items: ReviewItem[]) {
     const where = [
       `${item.time.toFixed(2)}s`,
       item.endTime !== undefined && `to ${item.endTime.toFixed(2)}s`,
+      item.footageRemoved && "(footage removed, at the join)",
       item.compositionPath,
       item.elementId && `#${item.elementId}`,
       item.framePath && `frame ${item.framePath}`,

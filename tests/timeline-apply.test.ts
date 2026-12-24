@@ -2647,6 +2647,56 @@ test("overwrite keeps the existing audio fallback without a partner and refuses 
   expect(failure(() => run(state, { ...command, at: 0 }))).toBe("unsupported");
 });
 
+test("ripple edits move chapters once, keep cut markers at the join and respect both edges of a range", () => {
+  const marked = run(
+    timeline([clip("shot", 0, 0, 300)]),
+    { type: "setMarker", id: "open", frame: 15, duration: 45 },
+    { type: "setMarker", id: "join", frame: 40, name: "Join" },
+    { type: "setMarker", id: "late", frame: 180, name: "Later" },
+  );
+  const ranges = [
+    { from: 90, to: 120 },
+    { from: 30, to: 45 },
+    { from: 40, to: 60 },
+  ];
+  const cut = run(marked, { type: "removeRanges", ranges, ripple: true });
+  expect(cut.markers.map(({ frame, duration }) => [frame, duration])).toEqual([
+    [15, 15],
+    [30, 0],
+    [120, 0],
+  ]);
+  const insert = {
+    type: "insert",
+    track: 0,
+    at: 30,
+    clip: { kind: "title", id: "card", text: "Card", duration: 15 },
+  } as const;
+  expect(
+    run(cut, { ...insert, mode: "insert" }).markers.map(
+      ({ frame, duration }) => [frame, duration],
+    ),
+  ).toEqual([
+    [15, 15],
+    [45, 0],
+    [135, 0],
+  ]);
+  expect(run(cut, { ...insert, mode: "overwrite" }).markers).toEqual(
+    cut.markers,
+  );
+  expect(
+    run(marked, { type: "removeRanges", ranges, ripple: false }).markers,
+  ).toEqual(marked.markers);
+  expect(
+    run(marked, {
+      type: "trim",
+      clipId: "shot",
+      edge: "start",
+      to: 60,
+      ripple: true,
+    }).markers.map(({ frame }) => frame),
+  ).toEqual([0, 0, 120]);
+});
+
 test("setMarker on an existing marker changes only the fields it names", () => {
   const added = run(timeline([]), {
     type: "setMarker",

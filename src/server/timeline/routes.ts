@@ -43,7 +43,7 @@ import { fileContentVersion } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import type { OfflinePictures } from "../../shared/preview";
-import type { Project, ProjectSummary } from "../../shared/project";
+import type { Annotation, Project, ProjectSummary } from "../../shared/project";
 import {
   TimelineError,
   applyAll,
@@ -51,11 +51,12 @@ import {
   canonicalSeconds,
   canonicalTimeline,
   clipEnd,
+  ripplePosition,
   toSeconds,
   copyClips,
   trackLabel,
 } from "../../shared/timeline/apply";
-import type { ClipOrigin } from "../../shared/timeline/apply";
+import type { ClipOrigin, Ripple } from "../../shared/timeline/apply";
 import { durationLabel } from "../../shared/timeline/timecode";
 import { placeScenes } from "../../shared/timeline/scene";
 import {
@@ -177,6 +178,49 @@ const refused = (c: Context, error: unknown) => {
     422,
   );
 };
+
+function moveNotes(
+  notes: Annotation[],
+  composition: string,
+  fps: Timeline["fps"],
+  ripples: Ripple[],
+) {
+  if (!ripples.length) return false;
+  let notesMoved = false;
+  const move = (seconds: number, end = false) => {
+    const frame = (seconds * fps.num) / fps.den;
+    const rounded = Math.round(frame);
+    const position = ripplePosition(
+      Math.abs(frame - rounded) < 0.001 ? rounded : frame,
+      ripples,
+      end,
+    );
+    return {
+      time:
+        position.frame === rounded && !position.removed
+          ? seconds
+          : toSeconds(position.frame, fps),
+      removed: position.removed,
+    };
+  };
+  for (const note of notes) {
+    if (note.compositionPath !== composition) continue;
+    const { time, endTime } = note.position ?? note;
+    const start = move(time);
+    const end =
+      endTime === undefined
+        ? undefined
+        : Math.max(start.time, move(endTime, true).time);
+    if (start.time === time && end === endTime && !start.removed) continue;
+    note.position = {
+      time: start.time,
+      endTime: end,
+      footageRemoved: start.removed ? true : note.position?.footageRemoved,
+    };
+    notesMoved = true;
+  }
+  return notesMoved;
+}
 
 /** The fields a split or trim rewrites on the piece it leaves; the rest stay the clip's own. */
 const CUT_FIELDS = [
@@ -645,6 +689,7 @@ export function createTimelineRoutes(
         )
           lengths.set(clip.src, clip.sourceDuration);
     const origins = new Map<string, ClipOrigin>();
+    const ripples: Ripple[] = [];
     const shifts = new Map<string, number>();
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
@@ -674,7 +719,7 @@ export function createTimelineRoutes(
       );
     }
     // A speed change can cut other tracks without naming them, so its row says where, as an agent's does.
-    const ripples =
+    const observeRipples =
       agent ||
       batch.commands.some(
         ({ type }) => type === "setTiming" || type === "setSpeed",
@@ -687,19 +732,20 @@ export function createTimelineRoutes(
     const edited = canonicalTimeline(
       (plan && format && placeScenes(plan.timeline, format, sizes)) ??
         applyAll(timelineBefore, batch.commands, {
+          ripples,
           composition,
           joinSourceRefusal,
           rippleTakes,
           canRejoin: rejoinSourceCheck(current.parsed, origins, snapshots),
           onCreate: (id, origin) => origins.set(id, origin),
-          onRippleShorten: ripples
+          onRippleShorten: observeRipples
             ? ({ track, id }) =>
                 shortened.set(
                   track,
                   (shortened.get(track) ?? new Set()).add(id),
                 )
             : undefined,
-          onRippleCut: ripples
+          onRippleCut: observeRipples
             ? (track, name, framesRemoved) => {
                 const previous = cuts.get(track);
                 cuts.set(track, {
@@ -710,7 +756,7 @@ export function createTimelineRoutes(
                 });
               }
             : undefined,
-          onRippleGap: ripples
+          onRippleGap: observeRipples
             ? (track, name) =>
                 gaps.set(track, {
                   name,
@@ -1197,6 +1243,12 @@ export function createTimelineRoutes(
           frozen,
           async () => {
             if (
+              moveNotes(
+                document.annotations,
+                composition,
+                timeline.fps,
+                ripples,
+              ) ||
               !Bun.deepEquals(
                 settings,
                 timelines[composition] ?? emptyTimelineSettings(),

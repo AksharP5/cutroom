@@ -201,6 +201,7 @@ interface BatchState {
 
 /** Ids are never reused within a batch, so every created clip has one unambiguous origin. */
 interface Batch {
+  ripples: Ripple[];
   composition: string;
   clipboards: ReadonlyMap<string, readonly Clip[]>;
   /** Ids in the timeline and ids the project used before; a new clip takes none of them. */
@@ -233,6 +234,7 @@ interface Batch {
  * `silentMedia` every `src` known to hold no audio stream.
  */
 interface ApplyOptions {
+  ripples?: Ripple[];
   composition?: string;
   clipboards?: Batch["clipboards"];
   /** Observe each admitted command before the batch is written. */
@@ -600,10 +602,44 @@ function syncBatchState(timeline: Timeline, batch: Batch): BatchState {
   return state;
 }
 
+export type Ripple = { at: number; change: number };
+
+export function ripplePosition(
+  frame: number,
+  ripples: readonly Ripple[],
+  end = false,
+) {
+  let removed = false;
+  for (const { at, change } of ripples) {
+    if (frame < at || (end && frame === at)) continue;
+    if (frame + change < at) {
+      removed = true;
+      frame = at;
+    } else frame += change;
+  }
+  return { frame, removed };
+}
+
 function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   const state = syncBatchState(timeline, batch);
-  const next = run(timeline, command, batch, state);
+  const offset = batch.ripples.length;
+  let next = run(timeline, command, batch, state);
   if (next === timeline) return timeline;
+  if (next.markers.length && offset !== batch.ripples.length) {
+    const ripples = batch.ripples.slice(offset);
+    const markers = next.markers.map((marker) => {
+      const { frame } = ripplePosition(marker.frame, ripples);
+      const duration = marker.duration
+        ? Math.max(
+            0,
+            ripplePosition(marker.frame + marker.duration, ripples, true)
+              .frame - frame,
+          )
+        : 0;
+      return { ...marker, frame, duration };
+    });
+    next = { ...next, markers };
+  }
   const settled = settle(timeline, next, state);
   if (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
     return settled;
@@ -629,6 +665,7 @@ export function apply(
   timeline: Timeline,
   command: Command,
   {
+    ripples = [],
     composition = "index.html",
     clipboards = new Map(),
     onSkip = () => {},
@@ -651,6 +688,7 @@ export function apply(
   }: ApplyOptions = {},
 ): Timeline {
   const next = applyIn(timeline, command, {
+    ripples,
     composition,
     clipboards,
     reserved: usedNames(timeline, retired),
@@ -680,6 +718,7 @@ export function applyAll(
   timeline: Timeline,
   commands: readonly Command[],
   {
+    ripples = [],
     composition = "index.html",
     clipboards = new Map(),
     onApply,
@@ -704,6 +743,7 @@ export function applyAll(
 ): Timeline {
   const origins = new Map<string, ClipOrigin>();
   const batch: Batch = {
+    ripples,
     composition,
     clipboards,
     reserved: usedNames(timeline, retired),
@@ -940,6 +980,10 @@ function run(
       });
       if (!command.ripple) return { ...timeline, clips: trimmed };
       const change = command.edge === "start" ? -delta : delta;
+      batch.ripples.push({
+        at: command.edge === "end" && change < 0 ? command.to : at,
+        change,
+      });
       const edits = new Map(
         members.map((clip) => [clip.track, { at: edge(clip), change }]),
       );
@@ -1016,6 +1060,14 @@ function run(
       const next = clips.map((clip) => trimmed.get(clip.id) ?? clip);
       const first = named[0]!;
       const primaryAt = edge === "start" ? first.start : clipEnd(first);
+      if (ripple) {
+        const { change } = edits.get(first.track)!;
+        if (change)
+          batch.ripples.push({
+            at: edge === "start" ? first.start : at,
+            change,
+          });
+      }
       return {
         ...timeline,
         clips: ripple
@@ -1251,6 +1303,7 @@ function run(
           report(track, 0);
       const cut = splitClips(clips, cutting, at, fps, mint);
       const next = shiftAfter(cut, tracks, () => at, duration);
+      batch.ripples.push({ at, change: duration });
       assertRippleSync(timeline, next, tracks, copies);
       return {
         ...timeline,
@@ -1299,6 +1352,8 @@ function run(
         );
       }
       const next = removeTimes(remaining, tracks, ranges, timeline, mint);
+      for (const [from, to] of ranges.toReversed())
+        batch.ripples.push({ at: from, change: from - to });
       assertRippleSync(timeline, next, tracks, copies);
       refuseWholeRemovals(
         timeline,
@@ -1444,6 +1499,8 @@ function run(
           ...timeline,
           clips: clearRanges(clips, tracks, ranges, fps, mint),
         };
+      for (const [from, to] of ranges.toReversed())
+        batch.ripples.push({ at: from, change: from - to });
       assertRippleSync(timeline, next, tracks, copies);
       // The range is what In and Out mark on auto-select tracks; a track that only follows
       // through sync lock keeps its whole clips. Lifting is offered only when the lift would run.
@@ -1558,6 +1615,7 @@ function run(
         mint,
       );
       // Nothing is cut, so every clip keeps its id; linked clips must move by the same amount.
+      batch.ripples.push({ at: gap.from, change: gap.from - gap.to });
       const shift = (clip: Clip) => clip.start - byId.get(clip.id)!.start;
       for (const clip of next) {
         const stranded =
@@ -1710,6 +1768,7 @@ function run(
             report(track, 0);
         next = splitClips(next, targets, at, fps, mint);
         next = shiftAfter(next, tracks, () => at, input.duration);
+        batch.ripples.push({ at, change: input.duration });
       }
       /** The new clip with nothing set beyond what the input says. */
       const placed = (fields: Pick<Clip, "kind"> & Partial<Clip>): Clip => ({
@@ -1976,6 +2035,7 @@ function run(
           report(track, 0);
       next = splitClips(next, targets, command.at, fps, mint);
       next = shiftAfter(next, tracks, () => command.at, duration);
+      batch.ripples.push({ at: command.at, change: duration });
       assertRippleSync(timeline, next, tracks, copies);
       return { ...timeline, clips: [...next, ...added] };
     }
@@ -2381,6 +2441,7 @@ function run(
         ),
       );
       if (!change) return { ...timeline, clips: retimed };
+      batch.ripples.push({ at: clipEnd(target) + Math.min(0, change), change });
 
       const edges = new Map(targets.map((clip) => [clip.track, clipEnd(clip)]));
       const editPoint = (track: number) => edges.get(track) ?? clipEnd(target);

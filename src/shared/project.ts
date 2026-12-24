@@ -42,6 +42,13 @@ export const AnnotationInputSchema = z.object({
 });
 export const AnnotationSchema = AnnotationInputSchema.extend({
   id: z.string(),
+  position: z
+    .object({
+      time: annotationFields.time,
+      endTime: annotationFields.endTime,
+      footageRemoved: z.literal(true).optional(),
+    })
+    .optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** Status saved before review state moved to `.cutroom/review.json`. Read only to migrate it. */

@@ -209,6 +209,8 @@ A linked picture and sound that play different moments of their file carry `sync
 
 `{ "type": "removeTrack", "index": 0 }` removes an unlocked empty track. An occupied track refuses with `unsupported`, a locked one with `locked`. Other tracks keep their indexes.
 
+`timeline_read` and `review_list` report current times after a ripple edit. Markers and review notes inside a deleted range move to the join. A note there has `footageRemoved: true` and keeps its review status. The saved annotation retains its original time.
+
 `setMarker` adds a marker or changes one, and `removeMarker` deletes it. `color` takes the stored names, which the editor shows as other colours: `blue` and `cyan` show grey, `purple` violet, `pink` and `red` rose, and `yellow` teal; `green` is green. For a teal marker send `{ "type": "setMarker", "frame": 300, "name": "Intro", "color": "yellow" }`. `"teal"` is refused. [Markers](editing.md#timeline).
 
 ### Placing media

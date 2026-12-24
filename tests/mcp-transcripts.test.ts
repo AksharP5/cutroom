@@ -249,12 +249,27 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
       return listed.transcripts[0]!.words;
     };
 
+    await call("timeline_edit", {
+      expectedRevision: (await read()).revision,
+      commands: [{ type: "setMarker", frame: 870, name: "Closing" }],
+    });
+    await call("review_add", { time: 29, body: "Check the closing shot" });
     await call("transcript_edit", {
       transcriptId: transcript.id,
       action: "cut",
       wordIds: ["w3", "w4", "w10"],
     });
     const cut = await read();
+    const closing = cut.timeline.duration - 30;
+    expect(cut.timeline.markers[0]?.frame).toBe(closing);
+    expect(await call("review_list", {})).toMatchObject({
+      items: [
+        {
+          time: Number((closing / 30).toFixed(6)),
+          review: { status: "queued" },
+        },
+      ],
+    });
     const reported = (await listWords()).filter(({ cut }) => cut);
     expect(reported.map(({ id }) => id)).toEqual(["w3", "w4", "w10"]);
     // One mark per stretch the cut closed, quoting the words transcript_edit reports as cut.

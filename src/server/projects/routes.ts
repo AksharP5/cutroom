@@ -200,7 +200,10 @@ export function createProjectRoutes(
     return c.json({
       ...document,
       annotations: document.annotations.map(
-        ({ status: _status, ...annotation }) => annotation,
+        ({ status: _status, position, ...annotation }) => ({
+          ...annotation,
+          ...position,
+        }),
       ),
     });
   });
