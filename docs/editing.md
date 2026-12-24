@@ -170,11 +170,22 @@ A video clip's Composite section has a Background row: Keep or Remove. Remove cu
 
 To put text behind a subject, place the clip on V1, the title on V2, and a copy of the clip on V3 with Remove. The copy reuses V1's matte, so its cutout is ready at once.
 
-- The Composite section's Reset button goes back to Auto opacity and Keep. Stop goes back to Keep and keeps the frames already made, so turning Remove on again only makes the rest.
+- The Composite section's Reset button goes back to Auto opacity, Normal blending and Keep. Stop goes back to Keep and keeps the frames already made, so turning Remove on again only makes the rest.
 - Remove background also needs the ONNX runtime HyperFrames uses. If it is missing, the row says so. Run `npx hyperframes remove-background` on any picture once to install it.
 - A clip with no person in it says so and goes back to Keep, and a clip whose removal failed exports as shot. If the viewer can't draw the cutout, the row says so. A clip with a speed ramp cannot remove its background.
 - Mattes cover what the clip plays plus a second on each side, so small trims and slips need no new work; a longer trim or another version queues the frames it lacks. They are saved in the project's `mattes` folder, and stock HyperFrames shows the original picture.
 - Export waits for the mattes it needs. DaVinci Resolve export renders the cutout into `Layers` with transparency.
+
+### Blend modes
+
+The Composite section's Blend menu sets how a clip mixes with the picture on the tracks below it. Put the light leak, texture or graphic on a track above the footage, select it and pick a mode.
+
+- **Screen, Add, Lighten and Colour dodge** brighten. Black disappears, so they suit light leaks, flares, sparks and smoke shot on black.
+- **Multiply, Darken and Colour burn** darken. White disappears, so they suit paper, ink and drawings on white.
+- **Overlay, Soft light and Hard light** add contrast. Middle grey disappears, so they suit textures and grain.
+- **Difference** shows where two pictures differ, which helps line up two copies of a shot.
+
+Lower Opacity to weaken the effect. Normal, or the section's Reset button, turns blending off. The viewer and the export draw the same blend. DaVinci Resolve export lists the Composite Mode to set on each blended clip.
 
 ### Style
 
@@ -579,7 +590,7 @@ The timeline is a projection of composition HTML in integer frames: a clip start
 - `insert` places a clip, overwrites the range on its own track and its newly linked audio destination when the inserted video has sound, or splits and pushes the targets and tracks with sync lock on. To keep a music bed whole through inserts and ripple deletes, turn sync lock off on its track. `linkedAudio.track` names the audio track for that sound, which is then edited as the picture's track is; without it the engine routes the sound as a drop does. Inserted video and images fill the composition with their aspect ratio preserved and unused space letterboxed. They are positioned so higher video tracks layer above lower ones. An inserted video is written with `data-has-audio` from its file: `true` when ffprobe finds an audio stream, `false` when it finds none. Each clip in the projection carries `hasAudio`: audio clips, and video that is not `muted` and not marked `data-has-audio="false"`.
 - `setClip` with `enabled: false` writes `data-hidden`, which HyperFrames leaves out of preview and render. The clip keeps its place on the timeline.
 - `setClip.opacity` sets static inline opacity from 0 to 1, at six-decimal precision. `null` removes the override. Source styles and animations otherwise remain in control.
-- `setClip.style` restyles any visual clip that is not a title: text style on text elements, fill, radius, shadow, blur, layout size, and fit on video and images. Each field is one inline declaration in the clip's `style`; the others stay as written, and `null` removes one. [Style semantics](mcp.md#style).
+- `setClip.style` restyles any visual clip that is not a title: text style on text elements, fill, radius, shadow, blur, layout size, [blend mode](#blend-modes), and fit on video and images. A title takes only the blend mode. Each field is one inline declaration in the clip's `style`; the others stay as written, and `null` removes one. [Style semantics](mcp.md#style).
 - `setClip.x` and `setClip.y` set additive offsets in composition pixels, with positive X moving right and positive Y moving down. Null or zero clears an axis. These edit only the named visual clip, leaving linked audio in place. Preview and export use the same captured native baselines. [Position semantics and runtime limits](mcp.md#timeline).
 - `setClip.scale`, `scaleX`, `scaleY`, `rotation` and `crop` set a visual clip's inline `scale`, `rotate` and `clip-path: inset()`, leaving every other declaration in its `style` as written. 100%, 0° and an empty crop remove the declaration. [Transform semantics](mcp.md#timeline).
 - `setKeyframe`, `removeKeyframe` and `moveKeyframe` animate a visual clip's Position, Scale, Rotation, Crop or Opacity with keyframes at clip-local frames. A keyframed property has no static value, and `setClip` refuses it. Trims, ripples and razors keep each keyframe on its frame of content. [Keyframe semantics](mcp.md#keyframes).
