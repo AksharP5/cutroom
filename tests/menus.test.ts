@@ -264,3 +264,32 @@ test("menu keys wrap at the ends and search labels by what was typed", () => {
   ).toBeNull();
   expect(menuStep(key("Enter"), labels, 0, search)).toBeNull();
 });
+
+test("ducking several selected music clips leaves the music out of the voices", () => {
+  const on = (id: string, track: number) => ({
+    ...timeline.clips[0]!,
+    id,
+    track,
+    kind: "audio" as const,
+    hasAudio: true,
+  });
+  const clips = [on("line", 0), on("intro", 1), on("outro", 1)];
+  const ducked: string[][][] = [];
+  const duck = (selected: string[], clicked: number) =>
+    rows({
+      timeline: { ...timeline, clips },
+      selected,
+      clicked: clips[clicked]!,
+      onDuck: (beds, voices) =>
+        ducked.push([beds, voices].map((side) => side.map(({ id }) => id))),
+    }).find((item) => itemText(item).label.startsWith("Duck"))!;
+  for (const row of [
+    duck(["intro", "outro"], 1),
+    duck(["line", "intro", "outro"], 2),
+  ])
+    if ("run" in row) row.run?.();
+  expect(ducked).toEqual([
+    [["intro", "outro"], []],
+    [["intro", "outro"], ["line"]],
+  ]);
+});

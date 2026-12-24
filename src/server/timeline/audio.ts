@@ -630,15 +630,15 @@ export function duckPoints(
   );
 }
 
+const overlaps = (a: Clip, b: Clip) =>
+  a.start < clipEnd(b) && b.start < clipEnd(a);
+
 /** The voices a bed is ducked under: those named, or every other clip with sound over it that is not a bed. */
 function voicesFor(
   timeline: Timeline,
   bed: Clip,
   request: Pick<DuckRequest, "voices">,
 ) {
-  const overlaps = (clip: Clip) =>
-    clip.start < bed.start + bed.duration &&
-    bed.start < clip.start + clip.duration;
   if (request.voices)
     return request.voices.map((id) => {
       const clip = timeline.clips.find((each) => each.id === id);
@@ -655,7 +655,7 @@ function voicesFor(
       clip.hasAudio &&
       clip.enabled &&
       clip.track !== bed.track &&
-      overlaps(clip) &&
+      overlaps(clip, bed) &&
       !/music|bgm|bed|score|song|sfx|whoosh|ambien/i.test(
         `${clip.id} ${clip.label ?? ""} ${clip.src ?? ""}`,
       ),
@@ -673,7 +673,9 @@ export async function duckPlan(
   if (!bed) throw new HttpError(404, `No clip ${request.bed}.`);
   if (!bed.hasAudio)
     throw new HttpError(422, `${clipName(bed)} has no sound to duck.`);
-  const voices = voicesFor(timeline, bed, request);
+  const voices = voicesFor(timeline, bed, request).filter((voice) =>
+    overlaps(voice, bed),
+  );
   if (!voices.length)
     throw new HttpError(422, `No voice plays over ${clipName(bed)}.`);
   const { fps } = timeline;

@@ -78,10 +78,10 @@ export function clipMenuItems({
   onPasteGrade(clips: Clip[]): void;
   /** Turns an adjustment layer's grade into the timeline's look. */
   onMakeLook(clip: Clip): void;
-  /** Ducks the clip under the voice: the other selected clips, or every voice over it. */
-  onDuck(bed: Clip, voices: Clip[]): void;
-  /** Cuts the clip in the bands the same voices speak in. */
-  onCarve(bed: Clip, voices: Clip[]): void;
+  /** Ducks the clips under the voice: the clips selected on other tracks, or every voice over them. */
+  onDuck(beds: Clip[], voices: Clip[]): void;
+  /** Cuts the clips in the bands the same voices speak in. */
+  onCarve(beds: Clip[], voices: Clip[]): void;
   /** Sets clip gains to even out levels or reach -16 LUFS. */
   onNormalize(clips: Clip[], mode?: "even"): void;
   /** Lines up the clips' files by their sound and links them. */
@@ -90,7 +90,7 @@ export function clipMenuItems({
   onAddVersion(clip: Clip): void;
   /** Removes or keeps the background of every video clip among the selection. */
   onBackground(clips: Clip[], remove: boolean): void;
-  /** The clip a right-click landed on, which Duck under voice lowers. */
+  /** The clip a right-click landed on. Duck under voice lowers the selected clips on its track. */
   clicked?: Clip;
 }): MenuItem[] {
   const clips = timeline.clips.filter((clip) => selection.has(clip.id));
@@ -120,7 +120,8 @@ export function clipMenuItems({
   const { scenes } = selectedScenes(timeline, clips);
   const versionClip = versioned && versionOwner(timeline.clips, versioned);
   const bed = sound.find((clip) => clip.id === clicked?.id) ?? sound[0];
-  const voices = sound.filter((clip) => clip !== bed);
+  const beds = sound.filter((clip) => clip.track === bed?.track);
+  const voices = sound.filter((clip) => clip.track !== bed?.track);
   const speed: MenuCommand[] = [
     ...(pictures.length || sound.length
       ? [
@@ -223,13 +224,13 @@ export function clipMenuItems({
               label: voices.length
                 ? "Duck under the selected voice"
                 : "Duck under voice",
-              run: () => onDuck(bed, voices),
+              run: () => onDuck(beds, voices),
             },
             {
               label: voices.length
                 ? "Carve under the selected voice"
                 : "Carve under voice",
-              run: () => onCarve(bed, voices),
+              run: () => onCarve(beds, voices),
             },
             {
               label: "Even out levels",
