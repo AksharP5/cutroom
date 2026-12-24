@@ -221,9 +221,13 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 
       // Frame 40 shows only the red shot and frame 100 only the blue one, as the files decode.
       const frames = [15, 40, 52, 60, 75, 90, 100, 135, 153];
-      const viewed = await call("timeline_view", { frames });
+      const viewed = [
+        await call("timeline_view", { frames: frames.slice(0, 8) }),
+        await call("timeline_view", { frames: frames.slice(8) }),
+      ];
       const preview = await Promise.all(
-        viewed.content
+        viewed
+          .flatMap(({ content }) => content)
           .flatMap((item) => (item.type === "image" ? [item.data] : []))
           .map(async (data) =>
             read(await middleRow(Buffer.from(data, "base64"))),
