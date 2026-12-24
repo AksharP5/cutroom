@@ -375,10 +375,14 @@ export async function exportResolve(
       ramped,
     );
     options.signal?.throwIfAborted();
-    await options.indexOutput?.(
-      result.timeline,
-      join(staged, basename(result.timeline)),
-    );
+    await options
+      .indexOutput?.(result.timeline, join(staged, basename(result.timeline)))
+      .catch((error: unknown) =>
+        console.warn(
+          `Could not add ${basename(folder)} to the project's renders:`,
+          error,
+        ),
+      );
     options.signal?.throwIfAborted();
     for (const name of await readdir(staged))
       await rename(join(staged, name), join(folder, name));

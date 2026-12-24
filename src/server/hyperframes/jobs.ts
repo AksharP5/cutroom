@@ -418,8 +418,6 @@ export function createRenderWorkers(configuration: {
     path: string,
     staged: string,
   ) => Promise<void>;
-  /** Told about each export once its file is in place. */
-  published?: (projectId: string, path: string) => Promise<void>;
   /**
    * Sizes the export's capture browsers to the memory free when it starts, from the document they
    * render. Without `sound` they are refused sound, which the export mixes itself.
@@ -659,20 +657,24 @@ export function createRenderWorkers(configuration: {
         const outputs = [...files, { staged: delivery, path: outputPath }];
         if (!packageLayer && configuration.indexOutput)
           for (const { path, staged } of outputs)
-            await configuration.indexOutput(options.project.id, path, staged);
+            await configuration
+              .indexOutput(options.project.id, path, staged)
+              .catch((error: unknown) =>
+                console.warn(
+                  `Could not add ${basename(path)} to the project's renders:`,
+                  error,
+                ),
+              );
         await publishFiles(outputs);
         state.sizeBytes = published.size;
-        if (!packageLayer) {
-          await configuration.published?.(options.project.id, outputPath);
-          if (metadataPath)
-            await writeFile(
-              metadataPath,
-              JSON.stringify({
-                status: "complete",
-                durationMs: Math.round(performance.now() - started),
-              }),
-            );
-        }
+        if (metadataPath)
+          await writeFile(
+            metadataPath,
+            JSON.stringify({
+              status: "complete",
+              durationMs: Math.round(performance.now() - started),
+            }),
+          );
         state.stage = "Finished";
       };
       task = (async () => {

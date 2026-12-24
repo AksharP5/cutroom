@@ -16,7 +16,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { ExportJobSchema, RendersSchema } from "../src/shared/export";
+import {
+  ExportJobSchema,
+  RendersSchema,
+  ResolveExportSchema,
+} from "../src/shared/export";
 import { AGENT_HEADER } from "../src/shared/review";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import {
@@ -157,6 +161,63 @@ test("legacy package layers are protected without hiding ordinary MOV exports in
     await f.close();
   }
 });
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a damaged render index cannot cost the editor a finished movie or package",
+  async () => {
+    const f = await projectFixture();
+    const editor = createHyperframesApi(f.store, f.review);
+    f.app.route("/api", editor);
+    try {
+      const project = await f.store.create({
+        name: "Interview",
+        duration: 1,
+        width: 320,
+        height: 240,
+      });
+      const index = join(project.path, ".cutroom", "renders.json");
+      await mkdir(join(project.path, ".cutroom"), { recursive: true });
+      await writeFile(index, "{");
+      await Bun.$`ffmpeg -v error -f lavfi -i color=blue:s=320x240:r=30:d=1 -c:v libx264 ${join(project.path, "shot.mp4")}`;
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="1"><video id="shot" src="shot.mp4" muted data-start="0" data-duration="1" data-track-index="0"></video></main>`,
+      );
+      const deliver = async (format: string) => {
+        const response = await f.app.request(
+          `/api/projects/${project.id}/export`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ format }),
+          },
+        );
+        expect(response.ok, await response.clone().text()).toBe(true);
+        return response.json();
+      };
+      const { jobId, outputPath } = z
+        .object({ jobId: z.string(), outputPath: z.string() })
+        .parse(await deliver("mp4"));
+      let job;
+      do {
+        await Bun.sleep(100);
+        job = ExportJobSchema.parse(
+          await (await f.app.request(`/api/render/${jobId}`)).json(),
+        );
+      } while (job.status === "rendering");
+      expect(job.status, job.error ?? "").toBe("complete");
+      await Bun.$`ffmpeg -v error -i ${outputPath} -f null -`;
+      const result = ResolveExportSchema.parse(await deliver("resolve"));
+      expect(await Bun.file(result.timeline).text()).toContain("shot.mp4");
+      expect(await Bun.file(result.summary).exists()).toBe(true);
+      expect(await Bun.file(index).text()).toBe("{");
+    } finally {
+      await editor.dispose();
+      await f.close();
+    }
+  },
+  60_000,
+);
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "an export saved to another folder is listed for agents, and only the owner can delete it",
