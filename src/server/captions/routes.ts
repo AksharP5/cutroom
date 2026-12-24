@@ -8,6 +8,8 @@ import {
   SubtitleFormatSchema,
   SubtitleImportSchema,
   handEditsText,
+  captionText,
+  replaceBareWord,
 } from "../../shared/captions";
 import type {
   CaptionStyle,
@@ -57,6 +59,7 @@ const LABELS: Record<CaptionsEdit["action"], string> = {
   style: "Restyle captions",
   font: "Change caption font",
   word: "Edit a caption word",
+  words: "Edit caption words",
   transform: "Transform caption words",
 };
 
@@ -269,11 +272,49 @@ export function createCaptionRoutes(
       }
       return (captions) => ({ ...captions, font: input.font });
     }
-    if (input.action === "transform") {
+    if (input.action === "words" || input.action === "transform") {
       const known = new Set(transcript.words.map(({ id }) => id));
       const unknown = input.wordIds.find((id) => !known.has(id));
       if (unknown !== undefined)
         throw new HttpError(404, `No transcript word has ID ${unknown}.`);
+    }
+    if (input.action === "words") {
+      const wordIds = new Set(input.wordIds);
+      return (captions) => {
+        const shown = captionEdits(captions, transcript);
+        const texts = new Map(
+          transcript.words.flatMap(({ id, text }) =>
+            wordIds.has(id)
+              ? [
+                  [
+                    id,
+                    replaceBareWord(
+                      shown.get(id) ?? captionText(text),
+                      input.text,
+                    ),
+                  ] as const,
+                ]
+              : [],
+          ),
+        );
+        const changed = {
+          ...captions,
+          edits: { ...captions.edits, ...Object.fromEntries(texts) },
+          groups: captions.groups.map((group) => ({
+            ...group,
+            words: group.words.map((word) => ({
+              ...word,
+              text: texts.get(word.id) ?? word.text,
+            })),
+          })),
+        };
+        return {
+          ...changed,
+          edits: Object.fromEntries(captionEdits(changed, transcript)),
+        };
+      };
+    }
+    if (input.action === "transform") {
       return (captions) => {
         const transforms = new Map(Object.entries(captions.wordTransforms));
         for (const id of input.wordIds) {

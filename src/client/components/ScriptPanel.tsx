@@ -36,7 +36,7 @@ import {
   type TranscriptList,
   type TranscriptView,
 } from "../../shared/project";
-import { captionPaint, handEditsText } from "../../shared/captions";
+import { captionPaint, bareWord, handEditsText } from "../../shared/captions";
 import type { CaptionLayout, CaptionsView } from "../../shared/captions";
 import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
 import { SelectMenu } from "./SelectMenu";
@@ -335,7 +335,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   );
   const [captions, setCaptions] = useState<CaptionsView[]>([]);
   const [captionEdit, setCaptionEdit] = useState<
-    | { kind: "text"; wordId: string; text: string }
+    | { kind: "text"; wordIds: string[]; text: string }
     | { kind: "transform" }
     | null
   >(null);
@@ -588,6 +588,22 @@ export const ScriptPanel = memo(function ScriptPanel({
     [locate, selected],
   );
   if (selectedWords.length !== selected.length) setSelected(selectedWords);
+  const captionToEdit = useMemo(() => {
+    const [first] = selectedWords;
+    if (!activeCaptions || !first) return null;
+    const shown = (word: ScriptWord) =>
+      activeCaptions.edits[word.id] ?? word.text;
+    const wordIds = selectedWords.map((word) => word.id);
+    if (wordIds.length === 1)
+      return first.cut
+        ? null
+        : { kind: "text" as const, wordIds, text: shown(first) };
+    const text = bareWord(shown(first));
+    const same = selectedWords.every(
+      (word) => bareWord(shown(word)).toLowerCase() === text.toLowerCase(),
+    );
+    return text && same ? { kind: "text" as const, wordIds, text } : null;
+  }, [activeCaptions, selectedWords]);
   const kept = selectedWords.filter((word) => !word.cut).length;
   const removed = selectedWords.length - kept;
   const count = selectedWords.length || playing;
@@ -1523,19 +1539,15 @@ export const ScriptPanel = memo(function ScriptPanel({
                   tip="Caption"
                   end
                   items={() => [
-                    ...(selectedWords.length === 1 && !selectedWords[0]!.cut
+                    ...(captionToEdit
                       ? [
                           {
-                            label: "Edit caption",
+                            label:
+                              captionToEdit.wordIds.length > 1
+                                ? `Edit ${captionToEdit.wordIds.length} captions`
+                                : "Edit caption",
                             disabled: busy,
-                            run: () =>
-                              setCaptionEdit({
-                                kind: "text",
-                                wordId: selectedWords[0]!.id,
-                                text:
-                                  activeCaptions.edits[selectedWords[0]!.id] ??
-                                  selectedWords[0]!.text,
-                              }),
+                            run: () => setCaptionEdit(captionToEdit),
                           },
                         ]
                       : []),
@@ -1567,12 +1579,14 @@ export const ScriptPanel = memo(function ScriptPanel({
               onSubmit={(event) => {
                 event.preventDefault();
                 const edit = captionEdit;
+                const [wordId, ...others] = edit.wordIds;
                 run(() =>
                   editCaptions(projectId, {
-                    action: "word",
                     transcriptId: active.id,
-                    wordId: edit.wordId,
                     text: edit.text,
+                    ...(others.length
+                      ? { action: "words", wordIds: edit.wordIds }
+                      : { action: "word", wordId: wordId! }),
                   }).then(() => setCaptionEdit(null)),
                 );
               }}
