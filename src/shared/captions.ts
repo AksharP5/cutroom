@@ -90,6 +90,17 @@ export const CaptionsFilesSchema = z.object({
 });
 export type CaptionsFiles = z.infer<typeof CaptionsFilesSchema>;
 
+/**
+ * What laying a captions file out again would replace, when someone changed it by hand: where its
+ * lines break and when they show, or its stylesheet and markup.
+ */
+export const CaptionHandEditSchema = z.enum(["lines", "styling"]);
+export type CaptionHandEdit = z.infer<typeof CaptionHandEditSchema>;
+export const handEditsText = (edits: readonly CaptionHandEdit[]) =>
+  edits
+    .map((edit) => (edit === "lines" ? "line breaks and timing" : "styling"))
+    .join(", and ");
+
 /** What the editor and agents read about one transcript's captions. */
 export const CaptionsViewSchema = z.object({
   transcriptId: z.string(),
@@ -103,8 +114,10 @@ export const CaptionsViewSchema = z.object({
   font: captionFont,
   /** Families the captions' timeline declares, which `font` can name. */
   fonts: z.array(z.string()),
-  /** True when the words' timing or cuts, or the picture's size, changed since the captions were written. */
+  /** True when the captions no longer show the words where they play, or fit another picture size. */
   stale: z.boolean(),
+  /** What laying the captions out again would replace in a file changed by hand. */
+  handEdits: z.array(CaptionHandEditSchema).default([]),
   /** Lines in the composition's time, in seconds, as an SRT export writes them. */
   cues: z.array(
     z.object({ start: z.number(), end: z.number(), text: z.string() }),
@@ -134,6 +147,12 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       style: CaptionStyleSchema.optional().describe(
         "Defaults to the captions' current style, or karaoke for new captions",
       ),
+      replaceHandEdits: z
+        .boolean()
+        .optional()
+        .describe(
+          "Required to rewrite captions whose captions_list handEdits is not empty: it replaces those edits",
+        ),
       noteId,
     })
     .describe(

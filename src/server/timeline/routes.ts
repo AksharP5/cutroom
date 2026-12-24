@@ -802,6 +802,7 @@ export function createTimelineRoutes(
       files: captionFiles,
       resized,
       kept,
+      behind,
     } = await followEdit(
       project,
       current.document.transcripts,
@@ -819,6 +820,10 @@ export function createTimelineRoutes(
     if (kept.length)
       notices.add(
         `Captions edited by hand keep their old layout: ${kept.join(", ")}. To lay them out for the new format, choose Update captions in Script. This replaces those edits.`,
+      );
+    if (behind.length)
+      notices.add(
+        `Captions edited by hand stay as they are and no longer match the words: ${behind.join(", ")}. Update captions in Script lays them out again, replacing those edits.`,
       );
     const freezes = new Map(
       timeline.clips.flatMap(({ id }) => {

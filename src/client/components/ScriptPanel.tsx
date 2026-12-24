@@ -32,6 +32,7 @@ import {
   type TranscriptList,
   type TranscriptView,
 } from "../../shared/project";
+import { handEditsText } from "../../shared/captions";
 import type { CaptionsView } from "../../shared/captions";
 import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
 import { SelectMenu } from "./SelectMenu";
@@ -711,7 +712,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           SourceSchema,
         );
         let entry: string | null = null;
-        const { removed, revision, ...view } = await api(
+        const { removed, revision, notices, ...view } = await api(
           `/projects/${projectId}/transcripts/${active.id}/cuts`,
           TranscriptEditSchema,
           json("POST", {
@@ -747,7 +748,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           splice !== undefined && entry
             ? { splice, entry, revision }
             : input.action === "restore" || removed.length > 0;
-        return { view, also, saved };
+        return { view, also, saved, notices };
       });
       scriptEdits.setState({
         projectId,
@@ -763,7 +764,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               : null,
         ),
       });
-      const { view, also, saved } = await edit;
+      const { view, also, saved, notices } = await edit;
       // The reply is the script after the cut, so it shows now rather than after the refresh
       // the edit starts, which waits behind the timeline and preview reloads.
       cutReplies.current++;
@@ -774,6 +775,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       setSelected((current) => (current === selected ? [] : current));
       if (input.action === "tighten" && !saved)
         setNotice(`No pause is longer than ${input.leave} s.`);
+      else if (notices) setNotice(notices.join(" "));
       if (also.length) setAlsoCut({ at: also, wordIds });
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
@@ -820,11 +822,18 @@ export const ScriptPanel = memo(function ScriptPanel({
           );
           setSelectedClipKey(clipKey(imported));
           const cleared = imported.captionCorrectionsCleared;
+          const edited = imported.captionHandEditsReplaced;
           if (imported.replaced)
             setNotice(
-              cleared
-                ? `Replaced the script. ${cleared} caption ${cleared === 1 ? "correction was" : "corrections were"} cleared.`
-                : "Replaced the script.",
+              [
+                "Replaced the script.",
+                cleared &&
+                  `${cleared} caption ${cleared === 1 ? "correction was" : "corrections were"} cleared.`,
+                edited.length &&
+                  `The captions edited by hand were laid out again, replacing their ${handEditsText(edited)}. Undo brings both back.`,
+              ]
+                .filter(Boolean)
+                .join(" "),
             );
           await onChange();
         })
