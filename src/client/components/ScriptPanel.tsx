@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import {
   MediaListSchema,
+  RunningWorkSchema,
   SourceSchema,
   TranscriptEditSchema,
   TranscriptImportedSchema,
@@ -33,7 +34,7 @@ import {
   type TranscriptList,
   type TranscriptView,
 } from "../../shared/project";
-import { handEditsText } from "../../shared/captions";
+import { captionPaint, handEditsText } from "../../shared/captions";
 import type { CaptionLayout, CaptionsView } from "../../shared/captions";
 import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
 import { SelectMenu } from "./SelectMenu";
@@ -375,6 +376,23 @@ export const ScriptPanel = memo(function ScriptPanel({
     },
     [projectId],
   );
+
+  // A transcription goes on when its window closes, and only the server remembers it then.
+  useEffect(() => {
+    if (readJob(projectId)) return;
+    const request = new AbortController();
+    void api(`/projects/${projectId}/running`, RunningWorkSchema, {
+      signal: request.signal,
+    })
+      .then(({ transcription }) => {
+        if (transcription && !request.signal.aborted) recordJob(transcription);
+      })
+      .catch((error: unknown) => {
+        if (!request.signal.aborted)
+          setPollError(error instanceof Error ? error.message : String(error));
+      });
+    return () => request.abort();
+  }, [projectId, recordJob]);
 
   // Each part reads again once its own read in flight lands, instead of cancelling it, so a change
   // that arrives mid-read still shows that read first and a slow media list holds back only itself.
@@ -789,15 +807,16 @@ export const ScriptPanel = memo(function ScriptPanel({
 
   function saveLayout(change: CaptionLayout) {
     if (!activeCaptions) return;
-    const { transcriptId, layout } = activeCaptions;
+    const { transcriptId, layout, style } = activeCaptions;
     const draft = { transcriptId, change: { ...pendingChange, ...change } };
+    const next = { ...layout, ...draft.change };
+    const paint =
+      change.textColor || change.highlightColor
+        ? captionPaint(style, next)
+        : undefined;
     const settle =
-      change.bottom !== undefined || change.fontSize !== undefined
-        ? previewCaption(
-            transcriptId,
-            draft.change.bottom ?? layout.bottom,
-            draft.change.fontSize ?? layout.fontSize,
-          )
+      change.bottom !== undefined || change.fontSize !== undefined || paint
+        ? previewCaption(transcriptId, next.bottom, next.fontSize, paint)
         : undefined;
     setPendingLayout(draft);
     setError("");

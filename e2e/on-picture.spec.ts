@@ -727,6 +727,75 @@ test("a resting pointer outlines the clip a press would take and shows the move 
   await expect(hover).toBeHidden();
 });
 
+for (const kind of ["image", "video", "pipeline video"] as const)
+  test(`a fitted ${kind} is outlined where it shows, and the bars beside it belong to what lies under them`, async ({
+    page,
+    request,
+  }) => {
+    const box = "position:absolute;inset:0;width:100%;height:100%";
+    const clip = (id: string, track: number) =>
+      `id="${id}" class="clip" data-start="0" data-duration="4" data-track-index="${track}" data-label="${id}"`;
+    // The pipeline draws only footage with no page elements beneath it.
+    const under =
+      kind === "pipeline video"
+        ? `<video ${clip("under", 0)} style="${box}" src="tall.mp4" muted></video>`
+        : `<div ${clip("under", 0)} style="${box};background:#24406b"></div>`;
+    const over =
+      kind === "image"
+        ? `<img ${clip("over", 1)} style="${box};object-fit:contain" src="wide.png">`
+        : `<video ${clip("over", 1)} style="${box};object-fit:contain" src="wide.mp4" muted></video>`;
+    const project = await createPositionProject(
+      request,
+      { name: "Fitted", width: 360, height: 640, duration: 4 },
+      `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main id="main" data-composition-id="main" data-width="360" data-height="640" data-fps="30" data-duration="4">${under}${over}</main></body></html>`,
+    );
+    const source = (size: string, name: string) =>
+      promisify(execFile)("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        `testsrc2=size=${size}:rate=30:duration=4`,
+        ...(name.endsWith(".png")
+          ? ["-frames:v", "1"]
+          : ["-pix_fmt", "yuv420p"]),
+        join(project.path, name),
+      ]);
+    await Promise.all([
+      source("320x160", kind === "image" ? "wide.png" : "wide.mp4"),
+      source("360x640", "tall.mp4"),
+    ]);
+    await page.goto(`/#project/${project.id}`);
+    await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+    if (kind === "pipeline video")
+      await expect(page.locator(".edit-pipeline")).toHaveAttribute(
+        "data-frame",
+        "0",
+      );
+    const picture = (await page.locator(".edit-picture").boundingBox())!;
+    const scale = picture.width / 360;
+    const press = (x: number, y: number) =>
+      page.mouse.click(picture.x + x * scale, picture.y + y * scale);
+    const outline = page.locator(".edit-select-outline");
+
+    // Twice as wide as tall, it fills 180 of the frame's 640 pixels, in the middle.
+    await press(180, 320);
+    await expect(outline).toHaveAttribute("data-outlined", "over");
+    const edge = async (index: number) =>
+      (await outline.locator("i").nth(index).boundingBox())!.y;
+    const pixel = 2 / scale;
+    expect(
+      Math.abs((await edge(4)) - picture.y - 230 * scale),
+    ).toBeLessThanOrEqual(pixel);
+    expect(
+      Math.abs((await edge(5)) - picture.y - 410 * scale),
+    ).toBeLessThanOrEqual(pixel);
+
+    await press(180, 100);
+    await expect(outline).toHaveAttribute("data-outlined", "under");
+  });
+
 test("a seek under a resting pointer drops the move cursor with the outline", async ({
   page,
   request,

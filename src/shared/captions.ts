@@ -49,11 +49,58 @@ const wordId = z.string().min(1).max(200);
 const wordText = z.string().min(1).max(2_000);
 const wordTransforms = z.record(wordId, CaptionWordTransformSchema);
 const captionLines = z.array(z.array(wordId).min(1).max(100)).max(50_000);
+const captionColor = z
+  .string()
+  .regex(/^#[\da-f]{6}$/i, "Use a colour as #rrggbb.");
+export const MAX_CAPTION_WORDS = 12;
+export const CAPTION_COLORS = {
+  textColor: "#ffffff",
+  highlightColor: "#ffd54a",
+};
+export function captionPaint(
+  style: CaptionStyle,
+  {
+    textColor = CAPTION_COLORS.textColor,
+    highlightColor = CAPTION_COLORS.highlightColor,
+  }: CaptionLayout,
+) {
+  if (style === "plain") return { color: textColor, backgroundColor: "" };
+  const channels = (hex: string) =>
+    [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+  const text = channels(textColor);
+  const accent = channels(highlightColor);
+  const blend = (to: number[], alpha = "1") =>
+    `rgb(${text.map((channel, index) => `calc(${channel} + ${to[index]! - channel} * var(--now))`).join(" ")} / ${alpha})`;
+  if (style === "karaoke")
+    return {
+      color: blend(accent, "calc(.5 + .5 * var(--started))"),
+      backgroundColor: "",
+    };
+  const luminance = accent.reduce((sum, channel, index) => {
+    const value = channel / 255;
+    const linear =
+      value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    return sum + linear * [0.2126, 0.7152, 0.0722][index]!;
+  }, 0);
+  return {
+    color: blend(luminance < 0.19 ? [255, 255, 255] : [17, 17, 17]),
+    backgroundColor: `rgb(${accent.join(" ")} / var(--now))`,
+  };
+}
 export const CaptionLayoutSchema = z.strictObject({
   bottom: z.number().min(0).max(95).optional(),
   fontSize: z.number().positive().optional(),
   hold: z.boolean().optional(),
   lines: captionLines.optional(),
+  textColor: captionColor.optional(),
+  highlightColor: captionColor.optional(),
+  wordsPerLine: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_CAPTION_WORDS)
+    .nullable()
+    .optional(),
 });
 export type CaptionLayout = z.infer<typeof CaptionLayoutSchema>;
 /** A caption word: the transcript word it came from, its shown text, and when it is spoken. */
@@ -163,6 +210,19 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       .describe(
         "Font size in picture pixels. Scales with the shorter side. Null restores automatic size.",
       ),
+    textColor: captionColor
+      .nullable()
+      .optional()
+      .describe("Caption text as #rrggbb. Null restores white."),
+    highlightColor: captionColor
+      .nullable()
+      .optional()
+      .describe(
+        "Spoken word or highlight block as #rrggbb. Null restores the default.",
+      ),
+    wordsPerLine: CaptionLayoutSchema.shape.wordsPerLine.describe(
+      "Maximum words per automatic line. Null restores automatic length. Chosen splits and joins stay.",
+    ),
     hold: z
       .boolean()
       .optional()

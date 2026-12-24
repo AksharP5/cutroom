@@ -222,7 +222,10 @@ function meetingEdges(
   return meets;
 }
 
-/** The linked layer has no rotation or effects. Its handles surround the box, not its inset. */
+/**
+ * The linked layer has no rotation or effects. Its handles surround the picture inside its box,
+ * without the bars of another shape, and ignore its inset.
+ */
 export function pictureLayer(
   clipId: string,
   layer: Geometry,
@@ -233,7 +236,16 @@ export function pictureLayer(
   const [sx, , , , sy, , x, y] = placed.matrix;
   const [left, top, right, bottom] = placed.inset;
   const [cx, cy, w, h] = placed.fit;
-  const box = { x, y, width: placed.width * sx, height: placed.height * sy };
+  const l = Math.max(0, cx),
+    t = Math.max(0, cy),
+    r = Math.min(placed.width, cx + w),
+    b = Math.min(placed.height, cy + h);
+  const box = {
+    x: x + l * sx,
+    y: y + t * sy,
+    width: (r - l) * sx,
+    height: (b - t) * sy,
+  };
   return {
     clipId,
     box,
@@ -241,12 +253,14 @@ export function pictureLayer(
     hit(px: number, py: number) {
       const u = (px - x) / sx,
         v = (py - y) / sy;
-      if (u < left || v < top || u >= right || v >= bottom) return null;
-      return {
-        clipId,
-        box,
-        painted: u >= cx && u < cx + w && v >= cy && v < cy + h,
-      };
+      if (
+        u < Math.max(left, l) ||
+        v < Math.max(top, t) ||
+        u >= Math.min(right, r) ||
+        v >= Math.min(bottom, b)
+      )
+        return null;
+      return { clipId, box, painted: true };
     },
   };
 }

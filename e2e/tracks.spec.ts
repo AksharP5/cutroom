@@ -9,6 +9,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { openMenuGroup } from "./menus";
 
 const exec = promisify(execFile);
 
@@ -580,10 +581,10 @@ test("audio track roles switch waveform shape from the track header menu, surviv
   // Video track header never shows audio role options.
   const v1 = page.locator(".tl-head.video").first();
   await v1.click({ button: "right" });
-  const menu = page.getByRole("menu");
+  const menu = page.getByRole("menu").first();
   await expect(menu).toBeVisible();
   await expect(
-    menu.getByRole("menuitemradio", { name: "Dialogue", exact: true }),
+    menu.getByRole("menuitem", { name: "Role", exact: true }),
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
 
@@ -598,10 +599,17 @@ test("audio track roles switch waveform shape from the track header menu, surviv
   await expect.poll(async () => (await drawn("bed", middle)).alpha).toBe(255);
   expect((await drawn("bed", 3)).alpha).toBe(0);
 
-  // Open audio track menu: Auto is checked, and keyboard arrows + Enter choose Dialogue.
+  // Its Role row names the role; Auto is checked, and the keyboard opens it to choose Dialogue.
   const a1 = page.locator(".tl-head.audio").first();
   await a1.click({ button: "right" });
   await expect(menu).toBeVisible();
+  const role = menu.getByRole("menuitem", { name: "Role", exact: true });
+  await expect(role).toHaveAccessibleDescription("Auto");
+  for (let step = 0; step < 20; step++) {
+    await page.keyboard.press("ArrowDown");
+    if (await role.evaluate((el) => el === document.activeElement)) break;
+  }
+  await page.keyboard.press("ArrowRight");
   await expect(
     menu.getByRole("menuitemradio", { name: "Auto", exact: true }),
   ).toHaveAttribute("aria-checked", "true");
@@ -610,17 +618,9 @@ test("audio track roles switch waveform shape from the track header menu, surviv
       menu.getByRole("menuitemradio", { name: label, exact: true }),
     ).toBeVisible();
 
-  // Navigate with keyboard to Dialogue and press Enter.
-  const dialogueItem = menu.getByRole("menuitemradio", {
-    name: "Dialogue",
-    exact: true,
-  });
-  for (let step = 0; step < 20; step++) {
-    await page.keyboard.press("ArrowDown");
-    if (await dialogueItem.evaluate((el) => el === document.activeElement))
-      break;
-  }
-  await expect(dialogueItem).toBeFocused();
+  await expect(
+    menu.getByRole("menuitemradio", { name: "Dialogue", exact: true }),
+  ).toBeFocused();
   await page.keyboard.press("Enter");
 
   // Dialogue stands on the floor of its lane, and the unnamed header shows its role.
@@ -640,15 +640,14 @@ test("audio track roles switch waveform shape from the track header menu, surviv
     page.getByRole("group", { name: "A1: Dialogue", exact: true }),
   ).toBeVisible();
   await page.locator(".tl-head.audio").first().click({ button: "right" });
+  await expect(role).toHaveAccessibleDescription("Dialogue");
+  const roles = await openMenuGroup(page, "Role");
   await expect(
-    page
-      .getByRole("menu")
-      .getByRole("menuitemradio", { name: "Dialogue", exact: true }),
+    roles.getByRole("menuitemradio", { name: "Dialogue", exact: true }),
   ).toHaveAttribute("aria-checked", "true");
 
   // Switch to Music: waveform returns to centred and header label updates to Music.
-  await page
-    .getByRole("menu")
+  await roles
     .getByRole("menuitemradio", { name: "Music", exact: true })
     .click();
   await expect.poll(async () => (await drawn("bed", 3)).alpha).toBe(0);

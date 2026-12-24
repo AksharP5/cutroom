@@ -715,6 +715,10 @@ export function editLabel(
             ? `${parts.join("; ")} for the look`
             : `${pending ? "Change" : "Changed"} the look`;
         }
+        case "setMotionBlur":
+          return command.motionBlur === "off"
+            ? `${pending ? "Turn" : "Turned"} off motion blur`
+            : `Set motion blur to ${command.motionBlur}`;
         case "setSourceGrade": {
           const file = command.src.split("/").at(-1);
           if (command.grade === null)

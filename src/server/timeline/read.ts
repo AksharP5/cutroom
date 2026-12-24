@@ -1,16 +1,50 @@
 import { fileContentVersion } from "@hyperframes/studio-server";
 import type { Project } from "../../shared/project";
-import { TimelineSettingsSchema } from "../../shared/timeline/schema";
+import {
+  emptyTimelineSettings,
+  TimelineSettingsSchema,
+} from "../../shared/timeline/schema";
 import type { TimelineSettings } from "../../shared/timeline/schema";
 import { scenesWithFootage } from "../projects/sceneSources";
 import { readSource } from "../projects/store";
+import type { ProjectStore } from "../projects/store";
 import {
   compositionMarkup,
   compositionScope,
+  existingStyleEdits,
   projectTimeline,
+  refreshSourceStyles,
 } from "./composition";
+import { generatedTimelineStyles } from "./joinSource";
 import { mediaFacts } from "./media";
 import { declaredFonts } from "./titles";
+
+export async function sourceWithCurrentStyles(
+  store: ProjectStore,
+  project: Project,
+  path: string,
+  html: string,
+  before?: string,
+) {
+  if (!/\.html?$/i.test(path)) return html;
+  const scope = compositionScope(path);
+  if (
+    !before ||
+    !/<style data-cutroom-(titles|keyframe-style|region-style)=/.test(html)
+  )
+    return refreshSourceStyles(html, scope) ?? html;
+  const { timelines } = await store.document(project);
+  const settings = timelines[path] ?? emptyTimelineSettings();
+  const edited = await readTimeline(project, path, html, settings);
+  const edits = existingStyleEdits(edited.parsed);
+  if (!edits.length) return refreshSourceStyles(html, scope) ?? html;
+  const original = await readTimeline(project, path, before, settings);
+  const known = generatedTimelineStyles(original.parsed);
+  const generated = edits.filter(({ start, end }) =>
+    known.has(html.slice(start, end).trimEnd().replaceAll("\r\n", "\n")),
+  );
+  return refreshSourceStyles(html, scope, generated) ?? html;
+}
 
 /** One revision covers both halves of the timeline: composition HTML and its sidecar settings. */
 export const revisionOf = (sourceVersion: string, settings: TimelineSettings) =>

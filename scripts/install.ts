@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import {
   chmod,
   cp,
@@ -92,12 +93,67 @@ async function swapCurrentLink(installRoot: string, version: string) {
   }
 }
 
+/**
+ * The managed install that runs `root` (`<installRoot>/<version>/resources/app`), addressed through
+ * `current` so what it starts keeps working after an update removes that version.
+ */
+export function managedInstall(root: string) {
+  const versionDir = resolve(root, "../..");
+  if (
+    resolve(root) !== join(versionDir, "resources/app") ||
+    !existsSync(join(versionDir, INSTALL_MARKER))
+  )
+    return undefined;
+  const installRoot = dirname(versionDir);
+  const current = join(installRoot, "current");
+  if (!lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink())
+    return undefined;
+  return {
+    installRoot,
+    current,
+    root: join(current, "resources/app"),
+    runtimeBin: join(current, "resources/runtime/bin"),
+  };
+}
+
+const defaultBinHome = () =>
+  process.env.CUTROOM_BIN_HOME || join(homedir(), ".local/bin");
+
+/** This install's launcher, when it has the commands this version adds. */
+export function installedLauncher(installRoot: string) {
+  const wrapper = resolve(defaultBinHome(), "cutroom");
+  try {
+    return readFileSync(wrapper, "utf8") === launcherScript(installRoot)
+      ? wrapper
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** An update is switched on by the version before it, which writes the launcher it knows. */
+async function refreshLauncher(installRoot: string, binHome: string) {
+  const wrapper = join(resolve(binHome), "cutroom");
+  const launcher = launcherScript(installRoot);
+  const installed = await readTextIfPresent(wrapper);
+  if (
+    installed?.startsWith(managedScript) &&
+    installed.includes(`app_dir=${shellQuote(installRoot)}\n`) &&
+    installed !== launcher
+  )
+    await writeInstalledFile(wrapper, launcher, 0o755);
+}
+
 function launcherScript(installRoot: string) {
   const quotedRoot = shellQuote(installRoot);
   return [
     managedScript.trimEnd(),
     "unset ELECTRON_RUN_AS_NODE",
     `app_dir=${quotedRoot}`,
+    'case "${1-}" in',
+    "  mcp|server)",
+    '    exec "$app_dir/current/resources/runtime/bin/bun" --no-env-file "$app_dir/current/resources/app/src/server/cli.ts" "$@" ;;',
+    "esac",
     `if [ ! -f "$app_dir/${TRIAL_MARKER}" ]; then`,
     '  exec "$app_dir/current/cutroom" "$@"',
     "fi",
@@ -210,7 +266,7 @@ export async function activateInstallVersion(options: {
       process.env.XDG_DATA_HOME ??
       join(homedir(), ".local/share"),
   );
-  const binHome = resolve(options.binHome ?? join(homedir(), ".local/bin"));
+  const binHome = resolve(options.binHome ?? defaultBinHome());
   const current = join(installRoot, "current");
   const wrapper = join(binHome, "cutroom");
   const desktop = join(
@@ -263,8 +319,10 @@ export async function activateInstallVersion(options: {
 export async function confirmInstallTrial(options: {
   installRoot: string;
   currentVersion: string;
+  binHome?: string;
 }) {
   const installRoot = resolve(options.installRoot);
+  if (options.binHome) await refreshLauncher(installRoot, options.binHome);
   const trial = (
     await readTextIfPresent(join(installRoot, TRIAL_MARKER))
   )?.trim();
@@ -336,7 +394,7 @@ export async function installDesktop(options: {
       process.env.XDG_DATA_HOME ??
       join(homedir(), ".local/share"),
   );
-  const binHome = resolve(options.binHome ?? join(homedir(), ".local/bin"));
+  const binHome = resolve(options.binHome ?? defaultBinHome());
   const installRoot = join(dataHome, "cutroom/app");
   const wrapper = join(binHome, "cutroom");
   const desktop = join(
