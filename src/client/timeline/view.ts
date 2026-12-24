@@ -17,6 +17,8 @@ const WHEEL_STEP = 24;
 interface Extent {
   frames: number;
   fps: Fps;
+  /** Something other than a title or an adjustment layer is on the timeline. */
+  footage: boolean;
 }
 export interface ViewState {
   ppf: number;
@@ -64,7 +66,11 @@ export function createViewport(
   /** The next change of width keeps the zoom: the mixer opening or closing beside the lanes. */
   let holding = false;
   let gesturing = false;
-  let extent: Extent = { frames: 0, fps: { num: 30, den: 1 } };
+  let extent: Extent = {
+    frames: 0,
+    fps: { num: 30, den: 1 },
+    footage: false,
+  };
   /** The scroller's offset, in the whole pixels it keeps. */
   let scroll = 0;
   /** The offset zooming works from, with its fraction. See `settledScroll`. */
@@ -111,6 +117,8 @@ export function createViewport(
    * the longer timeline is measured.
    */
   let owed: number | null = null;
+  /** Frames asked for past the end of the timeline as measured, brought into view once it grows. */
+  let due: FrameRange | null = null;
   /**
    * A placed view keeps its place while the transport catches up: stopped follows still at the
    * playhead it was placed under, or at the frame it was left at, which the transport seeks to
@@ -353,13 +361,14 @@ export function createViewport(
 
   /**
    * Takes the timeline's length and the room it has. The first measure fits the whole timeline,
-   * and a fitted view stays fitted when only its width changes. A change of length never
-   * rescales: an edit, undo or agent change leaves the ruler where the user put it, and Fit is
-   * theirs to ask for.
+   * and a fitted view stays fitted when only its width changes. The first footage on an empty
+   * timeline zooms out to show all of it. No other change of length rescales: an edit, undo or
+   * agent change leaves the ruler where the user put it, and Fit is theirs to ask for.
    */
   function measure(next: Extent, resized = false) {
     const opened = ppf === 0;
     const sameLength = next.frames === extent.frames;
+    const first = !opened && next.footage && !extent.footage;
     extent = next;
     // At the origin, a changed length cannot clamp the scroll. The size observer
     // supplies the viewport geometry without laying out every clip during an edit.
@@ -380,16 +389,39 @@ export function createViewport(
     }
     fit = fitPpf(extent.frames, width, extent.fps);
     if (opened || (fitted && sameLength && !gesturing && !holding)) write(fit);
+    else if (first && fit < ppf) {
+      write(fit);
+      scrollTo(0);
+    }
     // A held view keeps whether it was fitted, so a later resize of the window still refits it.
     if (!holding) fitted = ppf === fit;
     holding = false;
     if (!sameLength) release();
     if (owed !== null && !sameLength) centre(owed);
+    if (due && !sameLength) reveal(due);
     notify(false);
+  }
+
+  /**
+   * Brings frames into view at the current zoom without moving the playhead: centred when they
+   * fit, otherwise from their start. Frames already in view stay where they are.
+   */
+  function reveal(range: FrameRange) {
+    const { from, to } = range;
+    due = to > extent.frames ? range : null;
+    const left = from * ppf - scroll;
+    if (due || (left >= 0 && to * ppf - scroll <= width)) return;
+    owed = null;
+    scrollTo(
+      (to - from) * ppf <= width
+        ? ((from + to) * ppf - width) / 2
+        : from * ppf - width / 10,
+    );
   }
 
   return {
     measure,
+    reveal,
     /** Multiplies the zoom around a pixel offset in the lanes, tracking the input directly. */
     zoomBy: (factor: number, anchor: number) =>
       zoom(ppf * factor, anchor, "direct"),
@@ -417,6 +449,7 @@ export function createViewport(
     place(placement: TimelinePlace | null, playhead: number) {
       release();
       owed = null;
+      due = null;
       beforeFit = null;
       placed = placement && { playhead, frame: placement.frame };
       if (!placement || placement.fitted) {
@@ -455,6 +488,7 @@ export function createViewport(
      */
     follow(frame: number, direction: 1 | 0 | -1) {
       owed = null;
+      due = null;
       const held =
         !direction &&
         placed !== null &&
@@ -469,20 +503,6 @@ export function createViewport(
       const target = pageTarget(x, width, direction);
       if (target === null) return;
       scrollTo(frame * ppf - target);
-    },
-    /**
-     * Brings frames into view at the current zoom without moving the playhead: centred when they
-     * fit, otherwise from their start. Frames already in view stay where they are.
-     */
-    reveal({ from, to }: FrameRange) {
-      const left = from * ppf - scroll;
-      if (left >= 0 && to * ppf - scroll <= width) return;
-      owed = null;
-      scrollTo(
-        (to - from) * ppf <= width
-          ? ((from + to) * ppf - width) / 2
-          : from * ppf - width / 10,
-      );
     },
     destroy() {
       wheel = null;

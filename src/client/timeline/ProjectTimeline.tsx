@@ -259,10 +259,13 @@ export function ProjectTimeline({
         ),
       undefined,
       (_, commands) => {
-        const id = commands.find((command) => command.type === "insert")?.clip
-          .id;
-        if (id === undefined) return;
-        useTimeline.setState({ selection: { ids: new Set([id]), anchor: id } });
+        const inserted = commands.find((command) => command.type === "insert");
+        const id = inserted?.clip.id;
+        if (!inserted || id === undefined) return;
+        useTimeline.setState({
+          selection: { ids: new Set([id]), anchor: id },
+          reveal: { from: at, to: at + inserted.clip.duration, quiet: true },
+        });
         useWorkspace.setState({ inspector: true });
         useTextEdit.setState({ clipId: id });
       },

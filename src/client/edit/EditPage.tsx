@@ -82,7 +82,6 @@ import {
   sourcePlayer,
   useSource,
 } from "./source";
-import { EmptyProject } from "./EmptyProject";
 import { SourceViewer } from "./SourceViewer";
 import { CompositionPath } from "./CompositionPath";
 import { Divider } from "../components/Divider";
@@ -1088,7 +1087,6 @@ export function EditPage({
             onToggleFullscreen={toggleFullscreen}
           />
         )}
-        {opened && !sourceShown && !fullscreen && <EmptyProject />}
         <SourceViewer
           projectId={projectId}
           onToggleFullscreen={toggleFullscreen}

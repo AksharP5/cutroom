@@ -1,8 +1,13 @@
+import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { ProjectSchema } from "../src/shared/project";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import type { CommandInput } from "../src/shared/timeline/schema";
 import { keymap } from "../src/client/keymap";
 import { installWorkCounters, measureWork, settle } from "./work-counts";
+import { createEmptyProject } from "./empty-project";
 import { test, expect } from "./fixtures";
 import {
   readTimeline,
@@ -96,6 +101,67 @@ test("cuts between narrow and wide clips always break the rail", async ({
   );
   for (const [index, difference] of contrasts.entries())
     expect(difference, `rail at cut ${index + 1}`).toBeGreaterThan(20);
+});
+
+test("the first footage on an empty timeline zooms out to show all of it, and later clips leave the zoom alone", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const project = await createEmptyProject(page, baseURL, {
+    name: "First footage",
+  });
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i"],
+    "sine=frequency=220:duration=40",
+    join(project.path, "voice.wav"),
+  ]);
+  const path = `/api/cutroom/projects/${project.id}`;
+  const insert = async (
+    track: number,
+    at: number,
+    clip: Extract<CommandInput, { type: "insert" }>["clip"],
+  ) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (await request.get(`${path}/timeline`)).json(),
+    );
+    const response = await request.post(`${path}/commands`, {
+      data: {
+        expectedRevision: revision,
+        commands: [{ type: "insert", track, at, clip }],
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const clips = timeline.locator(".tl-lanes [data-clip]");
+  const zoom = () =>
+    timeline
+      .locator(".tl-grid")
+      .evaluate((grid: HTMLElement) =>
+        Number(grid.style.getPropertyValue("--ppf")),
+      );
+  await expect.poll(zoom).toBeGreaterThan(0);
+  const empty = await zoom();
+
+  // A title is not footage: the ten seconds an empty timeline shows stay.
+  await insert(0, 0, { kind: "title", text: "Hello", duration: 60 });
+  await expect(clips).toHaveCount(1);
+  expect(await zoom()).toBe(empty);
+
+  const voice = { kind: "audio", src: "voice.wav", duration: 1200 } as const;
+  await insert(1, 0, voice);
+  await expect(clips).toHaveCount(2);
+  await expect.poll(zoom).toBeLessThan(empty / 3);
+  const lanes = (await timeline.locator(".tl-scroll").boundingBox())!;
+  const first = (await clips.last().boundingBox())!;
+  expect(first.x + first.width).toBeLessThanOrEqual(lanes.x + lanes.width);
+
+  const fitted = await zoom();
+  await insert(1, 1200, voice);
+  await expect.poll(() => clips.count()).toBe(3);
+  expect(await zoom()).toBe(fitted);
 });
 
 test(

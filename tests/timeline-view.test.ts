@@ -1150,7 +1150,7 @@ test("viewport zoom skips duplicate scroll notifications while preserving anchor
     const view = createViewport(scroller, grid, header, () => {
       changes++;
     });
-    view.measure({ frames: 18_000, fps: fps30 });
+    view.measure({ frames: 18_000, fps: fps30, footage: true });
     expect(changes).toBe(1);
 
     // Zooming in around x=400 keeps that frame pinned and ignores the browser's matching scroll event.
