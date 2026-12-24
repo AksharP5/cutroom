@@ -55,6 +55,7 @@ export function createWorkspaceRoutes(options: {
   >["subscribeExports"];
   subscribeVariables?: ReturnType<typeof createVariableRoutes>["subscribe"];
   subscribeMattes?: MatteService["subscribe"];
+  activeWork?: () => Promise<{ exporting: boolean; agentRunning: boolean }>;
   watch?: (
     path: string,
     options: { recursive: true },
@@ -66,12 +67,13 @@ export function createWorkspaceRoutes(options: {
 }) {
   const app = new Hono();
   app.use("/projects/:id/*", projectMutationGuard(options.review));
-  app.get("/status", (c) =>
+  app.get("/status", async (c) =>
     c.json({
       version,
       dataDir: options.dataDir,
       projectsDir: options.projectsDir,
       mcpCommand: options.mcpCommand,
+      ...(options.activeWork ? { activeWork: await options.activeWork() } : {}),
     }),
   );
   app.get("/browse", async (c) => {

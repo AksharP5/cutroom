@@ -1,5 +1,6 @@
+import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
@@ -17,6 +18,7 @@ import {
   isApplicationUrl,
   localServerUrl,
 } from "./runtime";
+import { createDesktopUpdater, type DesktopUpdateState } from "./updater";
 
 app.setName("Cutroom");
 app.commandLine.appendSwitch("enable-blink-features", "CanvasDrawElement");
@@ -32,8 +34,14 @@ if (process.platform === "linux") {
   // matrix and measured no playback cost; see scripts/desktop-colour.ts.
   app.commandLine.appendSwitch("disable-gpu-memory-buffer-video-frames");
 }
+const dataHome = resolve(
+  process.env.XDG_DATA_HOME || join(homedir(), ".local/share"),
+);
+const binHome = resolve(
+  process.env.CUTROOM_BIN_HOME || join(homedir(), ".local/bin"),
+);
 const dataDir = resolve(
-  process.env.CUTROOM_DATA_DIR || join(homedir(), ".local", "share", "cutroom"),
+  process.env.CUTROOM_DATA_DIR || join(dataHome, "cutroom"),
 );
 const userData = join(dataDir, "desktop");
 mkdirSync(userData, { recursive: true });
@@ -41,9 +49,25 @@ app.setPath("userData", userData);
 if (process.env.CUTROOM_NO_SANDBOX === "1")
   app.commandLine.appendSwitch("no-sandbox");
 
+const ActiveWorkSchema = z.object({
+  activeWork: z
+    .object({
+      exporting: z.boolean(),
+      agentRunning: z.boolean(),
+    })
+    .optional(),
+});
+
 let window: BrowserWindow | undefined;
 let server: Awaited<ReturnType<typeof connectLocalServer>> | undefined;
+let updater: ReturnType<typeof createDesktopUpdater> | undefined;
 let quitting = false;
+let windowShown = false;
+let restartForUpdate = false;
+const imports = new Map<
+  string,
+  { controller: AbortController; projectId: string }
+>();
 const lifetime = new AbortController();
 let startup: Promise<void> | undefined;
 
@@ -60,21 +84,94 @@ function openExternal(url: string) {
   }
 }
 
+async function readAppVersion(root: string): Promise<string> {
+  const raw = await readFile(join(root, "package.json"), "utf8");
+  const parsed = z
+    .object({ version: z.string().min(1) })
+    .parse(JSON.parse(raw));
+  return parsed.version;
+}
+
+async function busyUpdateReason(baseUrl: string): Promise<string | null> {
+  if (imports.size > 0)
+    return "Wait for the media import to finish before updating.";
+  try {
+    const response = await fetch(`${baseUrl}/api/cutroom/status`, {
+      signal: AbortSignal.timeout(1_500),
+    });
+    if (!response.ok) return null;
+    const status = ActiveWorkSchema.safeParse(await response.json());
+    if (!status.success || !status.data.activeWork) return null;
+    if (status.data.activeWork.exporting)
+      return "Wait for the export to finish or cancel it before updating.";
+    if (status.data.activeWork.agentRunning)
+      return "Wait for the agent to finish before updating.";
+  } catch {
+    /* Server may already be stopping. */
+  }
+  return null;
+}
+
+function relaunchExecutable(executablePath: string) {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.CUTROOM_MANAGED_LAUNCHER;
+  const passthroughArgs = app.isPackaged ? process.argv.slice(1) : [];
+  app.releaseSingleInstanceLock();
+  const child = spawn(executablePath, passthroughArgs, {
+    detached: true,
+    stdio: "ignore",
+    env,
+  });
+  child.unref();
+}
+
+function broadcastUpdateState(state: DesktopUpdateState) {
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
+    window.webContents.send("cutroom:update-changed", state);
+}
+
 async function start() {
   await app.whenReady();
   Menu.setApplicationMenu(null);
   const root = resolve(process.env.CUTROOM_ROOT || app.getAppPath());
-  const baseUrl = localServerUrl(process.env.CUTROOM_PORT);
+  const currentVersion = await readAppVersion(root);
+  const checkDelayMs = process.env.CUTROOM_UPDATE_CHECK_DELAY_MS
+    ? Number(process.env.CUTROOM_UPDATE_CHECK_DELAY_MS)
+    : undefined;
+  updater = createDesktopUpdater({
+    currentVersion,
+    userDataDir: userData,
+    dataHome,
+    binHome,
+    installRoot: process.env.CUTROOM_UPDATE_INSTALL_ROOT,
+    feedUrl: process.env.CUTROOM_UPDATE_FEED_URL,
+    checkDelayMs:
+      checkDelayMs !== undefined && Number.isFinite(checkDelayMs)
+        ? Math.max(0, checkDelayMs)
+        : undefined,
+    isPackaged: app.isPackaged,
+    onChange: broadcastUpdateState,
+  });
+  await updater.init();
+
+  if (process.env.CUTROOM_TEST_FAIL_BEFORE_WINDOW === "1")
+    throw new Error("Simulated startup failure before opening the window.");
+
+  const requestedUrl = localServerUrl(process.env.CUTROOM_PORT);
   const runtimeBin = app.isPackaged
     ? join(process.resourcesPath, "runtime", "bin")
     : undefined;
   server = await connectLocalServer({
     root,
-    baseUrl,
+    baseUrl: requestedUrl,
+    expectedVersion: currentVersion,
+    allowFallbackPort: !process.env.CUTROOM_PORT,
     runtimeBin,
     signal: lifetime.signal,
   });
   if (quitting) return;
+  const baseUrl = server.baseUrl;
   window = new BrowserWindow({
     title: "Cutroom",
     width: 1640,
@@ -101,10 +198,6 @@ async function start() {
     event.sender === window?.webContents &&
     event.senderFrame === window.webContents.mainFrame &&
     isApplicationUrl(event.senderFrame.url, baseUrl);
-  const imports = new Map<
-    string,
-    { controller: AbortController; projectId: string }
-  >();
   const importSocket = importSocketPath(baseUrl, dataDir);
   ipcMain.handle("cutroom:import-media", async (event, value: unknown) => {
     if (!fromCutroom(event))
@@ -165,6 +258,31 @@ async function start() {
     const error = await shell.openPath(path);
     if (error) throw new Error(error);
   });
+  ipcMain.handle("cutroom:update-state", (event) => {
+    if (!fromCutroom(event))
+      throw new Error("Only Cutroom can read update status.");
+    return updater?.getState();
+  });
+  ipcMain.handle(
+    "cutroom:update-set-enabled",
+    async (event, value: unknown) => {
+      if (!fromCutroom(event))
+        throw new Error("Only Cutroom can change update settings.");
+      const enabled = z.boolean().parse(value);
+      return updater?.setEnabled(enabled);
+    },
+  );
+  ipcMain.handle("cutroom:update-restart", async (event) => {
+    if (!fromCutroom(event))
+      throw new Error("Only Cutroom can restart to apply an update.");
+    if (!updater?.hasPendingUpdate())
+      return { ok: false, reason: "No update is ready to install." };
+    const reason = await busyUpdateReason(baseUrl);
+    if (reason) return { ok: false, reason };
+    restartForUpdate = true;
+    window?.close();
+    return { ok: true };
+  });
   window.webContents.setAudioMuted(process.env.CUTROOM_MUTE_AUDIO === "1");
   window.webContents.session.setPermissionRequestHandler(
     (_contents, permission, callback, details) =>
@@ -197,8 +315,18 @@ async function start() {
     event.preventDefault();
     openExternal(url);
   });
-  window.once("ready-to-show", () => window?.show());
+  window.once("ready-to-show", () => {
+    windowShown = true;
+    window?.show();
+    void updater
+      ?.confirmLaunch()
+      .catch((error: unknown) =>
+        console.error("Cutroom could not confirm the updated launch:", error),
+      );
+    updater?.startSchedule();
+  });
   window.webContents.on("will-prevent-unload", () => {
+    restartForUpdate = false;
     if (!window) return;
     void dialog.showMessageBox(window, {
       type: "info",
@@ -233,17 +361,52 @@ else {
     lifetime.abort();
     void (async () => {
       await startup;
+      let relaunchPath: string | undefined;
+      const shouldActivate =
+        updater?.hasPendingUpdate() &&
+        (restartForUpdate || updater.isEnabled());
+      const busy =
+        shouldActivate && server
+          ? await busyUpdateReason(server.baseUrl)
+          : null;
       await server?.stop();
+      if (shouldActivate && !busy && updater) {
+        const activated = await updater.activatePendingUpdate(restartForUpdate);
+        if (restartForUpdate && activated) relaunchPath = activated.executable;
+      }
+      updater?.dispose();
+      if (relaunchPath) relaunchExecutable(relaunchPath);
     })()
       .catch((error: unknown) =>
         console.error("Cutroom could not close cleanly:", error),
       )
       .finally(() => app.quit());
   });
-  startup = start().catch((error: unknown) => {
+  startup = start().catch(async (error: unknown) => {
     if (quitting) return;
     const message = error instanceof Error ? error.message : String(error);
     console.error(message);
+    if (!windowShown) {
+      if (process.env.CUTROOM_MANAGED_LAUNCHER === "1") {
+        // Leave the trial markers intact so the managed launcher rolls back and relaunches.
+        await server?.stop().catch(() => {});
+        updater?.dispose();
+        app.exit(1);
+        return;
+      }
+      const rolled = await updater?.rollbackFailedTrial().catch(() => null);
+      if (rolled) {
+        await server?.stop().catch(() => {});
+        updater?.dispose();
+        const installRoot = resolve(
+          process.env.CUTROOM_UPDATE_INSTALL_ROOT ??
+            join(dataHome, "cutroom/app"),
+        );
+        relaunchExecutable(join(installRoot, "current", "cutroom"));
+        app.exit(0);
+        return;
+      }
+    }
     dialog.showErrorBox("Cutroom could not open", message);
     app.quit();
   });

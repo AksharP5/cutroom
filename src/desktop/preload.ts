@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { IpcRendererEvent } from "electron";
 import type { MediaImportProgress } from "../local/mediaImport";
+import type { DesktopUpdateState } from "./updater";
 
 contextBridge.exposeInMainWorld("cutroomDesktop", {
   async importMedia(
@@ -36,4 +37,25 @@ contextBridge.exposeInMainWorld("cutroomDesktop", {
     ipcRenderer.invoke("cutroom:export-file", { path, action }),
   reveal: (path: string): Promise<void> =>
     ipcRenderer.invoke("cutroom:reveal", path),
+  updates: {
+    getState: (): Promise<DesktopUpdateState> =>
+      ipcRenderer.invoke("cutroom:update-state"),
+    setEnabled: (enabled: boolean): Promise<DesktopUpdateState> =>
+      ipcRenderer.invoke("cutroom:update-set-enabled", enabled),
+    restartToUpdate: (): Promise<
+      { ok: true } | { ok: false; reason: string }
+    > => ipcRenderer.invoke("cutroom:update-restart"),
+    subscribe(listener: (state: DesktopUpdateState) => void): () => void {
+      const onChange = (
+        _event: IpcRendererEvent,
+        state: DesktopUpdateState,
+      ) => {
+        listener(state);
+      };
+      ipcRenderer.on("cutroom:update-changed", onChange);
+      return () => {
+        ipcRenderer.removeListener("cutroom:update-changed", onChange);
+      };
+    },
+  },
 });
