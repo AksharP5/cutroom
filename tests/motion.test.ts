@@ -348,6 +348,80 @@ test("two scripts with their own timelines each edit their own animation", async
   }
 });
 
+test("reading a file without a clip reaches a scene's parts, names them and says when each begins", async () => {
+  const f = await fixture();
+  try {
+    const composition = "compositions/scene.html";
+    const file = join(f.project.path, composition);
+    const source = `<template><div data-composition-id="scene" data-duration="4">
+<div id="logo" class="clip" data-start="0" data-duration="4" data-track-index="0"></div>
+<h1 class="headline">Edit <b>faster</b></h1>
+<div class="stat"><i class="bar"></i><i class="bar"></i></div>
+<script>(function () {
+const tl = gsap.timeline({ paused: true });
+const IN = 1.5;
+tl.to("#logo", { x: 1 }, 0);
+tl.to(".headline", { y: 10, duration: 1 }, IN);
+tl.addLabel("bars", 2);
+tl.to(".stat .bar", { width: 40, duration: 1 }, "bars+=0.5");
+tl.to(".made-later", { x: 5 }, 3);
+window.__timelines["scene"] = tl;
+})();</script></div></template>`;
+    await mkdir(join(f.project.path, "compositions"));
+    await writeFile(file, source);
+    const read = async (composition: string) =>
+      MotionSnapshotSchema.parse(
+        await (
+          await f.request(
+            `${f.base}/motion?${new URLSearchParams({ composition })}`,
+          )
+        ).json(),
+      );
+    const scene = await read(composition);
+    expect(
+      scene.animations.map(({ name, onClip, startsAt, targets, reason }) => [
+        name,
+        onClip,
+        startsAt,
+        targets.length,
+        reason,
+      ]),
+    ).toEqual([
+      ["logo", true, 0, 1, null],
+      ["Edit faster", false, 1.5, 1, null],
+      ["bar", false, 2.5, 2, null],
+      [
+        "made-later",
+        false,
+        3,
+        0,
+        "Nothing in this file matches this target. Use Source.",
+      ],
+    ]);
+    const response = await f.request(`${f.base}/motion`, "POST", {
+      composition,
+      expectedVersion: scene.version,
+      animationId: scene.animations[1]!.id,
+      change: { kind: "property", side: "to", name: "y", value: 30 },
+    });
+    expect(response.status).toBe(200);
+    expect(await readFile(file, "utf8")).toBe(source.replace("y: 10", "y: 30"));
+    const history = z
+      .object({ entries: z.array(z.object({ label: z.string() })) })
+      .parse(await (await f.request(`${f.base}/history`)).json());
+    expect(history.entries.map(({ label }) => label)).toContain(
+      'Edit "Edit faster" motion',
+    );
+    await writeFile(
+      f.file,
+      html("const tl = gsap.timeline(); window.__timelines = { main: tl };"),
+    );
+    expect((await read("index.html")).animations).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("an uncertain target or timeline stays locked and names the cause", async () => {
   const card = "let card=document.getElementById('card');";
   for (const [code, cause] of [
