@@ -29,6 +29,7 @@ import type {
 import { HttpError } from "../../shared/errors";
 import type { MediaImportResult } from "../../shared/media";
 import type { Project } from "../../shared/project";
+import { pooled } from "../pooled";
 import { mediaRefusal } from "../timeline/media";
 import { projectStatePath, unavailableProjectFile } from "./path";
 import type { ReviewService } from "./review";
@@ -125,16 +126,15 @@ export async function importMedia(
 ): Promise<MediaImportResult> {
   const { signal } = options;
   signal.throwIfAborted();
-  const checked = await Promise.all(
-    sources.map(async (source) => {
-      const { file, name, canonical } = await openImportSource(
-        source.path,
-        source.identity,
-      );
-      await file.close();
-      return { source, name, reason: await mediaRefusal(canonical) };
-    }),
-  );
+  const checked = await pooled(sources, async (source) => {
+    signal.throwIfAborted();
+    const { file, name, canonical } = await openImportSource(
+      source.path,
+      source.identity,
+    );
+    await file.close();
+    return { source, name, reason: await mediaRefusal(canonical) };
+  });
   const refused = checked.flatMap(({ name, reason }) =>
     reason ? { name, reason } : [],
   );
