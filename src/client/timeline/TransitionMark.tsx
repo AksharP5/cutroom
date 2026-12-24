@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import type { PointerEvent } from "react";
+import type { MouseEvent, PointerEvent } from "react";
 import type {
   Clip,
   CommandInput,
@@ -46,6 +46,7 @@ export function TransitionMark({
   selected,
   frameAt,
   onSelect,
+  onMenu,
   onEdit,
   onGesture,
 }: {
@@ -59,6 +60,7 @@ export function TransitionMark({
   selected: boolean;
   frameAt(clientX: number): number;
   onSelect(): void;
+  onMenu(event: MouseEvent<HTMLElement>): void;
   onEdit(commands: CommandInput[], basis: Timeline): boolean;
   onGesture(active: boolean): void;
 }) {
@@ -160,6 +162,11 @@ export function TransitionMark({
       onPointerUp={() => end(true)}
       onPointerCancel={() => end(false)}
       onLostPointerCapture={() => end(false)}
+      onContextMenu={(event) => {
+        // The lanes would open their own menu instead.
+        event.stopPropagation();
+        onMenu(event);
+      }}
     >
       <i className="tl-transition-face" aria-hidden />
       <i className="tl-transition-hover" aria-hidden />

@@ -1,10 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { MediaEventSchema } from "./protocol";
-import type { MediaTask } from "./protocol";
+import type { FillTask, MediaTask } from "./protocol";
 import type { z } from "zod";
 
 export function startMediaWorker(
-  task: MediaTask,
+  task: MediaTask | FillTask,
   workerUrl: URL,
   stopTimeoutMs: number,
   /** Progress, each piece of an editing proxy as it is made, and a filmstrip sheet's tiles. */

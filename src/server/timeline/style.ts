@@ -6,6 +6,8 @@ import type { Clip } from "../../shared/timeline/schema";
 import { transformStyle } from "../../shared/timeline/transform";
 import type { ClipTransform } from "../../shared/timeline/transform";
 import {
+  BLEND_NAMES,
+  BLEND_MODES,
   ElementStyleSchema,
   styleDeclarations,
 } from "../../shared/timeline/elementStyle";
@@ -248,6 +250,9 @@ const READERS: Record<
   width: (value) => ({ width: px(value) }),
   height: (value) => ({ height: px(value) }),
   "object-fit": (value) => ({ objectFit: value }),
+  "mix-blend-mode": (value) => ({
+    blend: BLEND_NAMES.find((name) => BLEND_MODES[name].css === value),
+  }),
 };
 
 const EMPTY_ELEMENT_STYLE: Readonly<ElementStyle> = Object.freeze({});

@@ -14,6 +14,7 @@ import { editTimeline, hasClipboard, useTimeline } from "./timeline";
 import { copiedStyle, copyStyle, pasteStyle } from "./copyStyle";
 import { addClipVersion } from "./versions";
 import { useTransport } from "./transport";
+import { silenceUnderRecording } from "../../shared/timeline/sync";
 
 const PlanSchema = z.object({
   label: z.string(),
@@ -21,6 +22,9 @@ const PlanSchema = z.object({
   notice: z.string().optional(),
   /** The revision the plan was measured on; its moves are relative to it. */
   revision: z.string().optional(),
+  /** The files a sync by sound lined up: the camera's, and every other. */
+  camera: z.string().optional(),
+  synced: z.array(z.object({ src: z.string() })).optional(),
 });
 
 const measure = (
@@ -107,7 +111,12 @@ async function applyPlan(
       () => plan.commands,
     );
     dismiss();
-    if (applied && plan.notice) showToast(plan.notice, null, { tone: "info" });
+    if (!applied || !plan.notice) return;
+    const dismissNotice = showToast(
+      plan.notice,
+      muteCamera(projectId, plan, () => dismissNotice()),
+      { tone: "info" },
+    );
   } catch (error) {
     dismiss();
     if (!(error instanceof ApiError)) throw error;
@@ -117,6 +126,29 @@ async function applyPlan(
 
 const bedNames = (beds: readonly Clip[]) =>
   beds.length > 1 ? `${beds.length} clips` : clipName(beds[0]!);
+
+/** Offers to silence the camera once a separate recording of the take is synced to it. */
+function muteCamera(
+  projectId: string,
+  { camera, synced }: z.infer<typeof PlanSchema>,
+  onRun: () => void,
+) {
+  const { view } = useTimeline.getState();
+  if (!view || !camera || !synced) return null;
+  const files = [camera, ...synced.map(({ src }) => src)];
+  if (!silenceUnderRecording(view.timeline, files).length) return null;
+  const label = "Mute camera sound";
+  return {
+    label,
+    run: () => {
+      onRun();
+      if (useTimeline.getState().view?.composition !== view.composition) return;
+      void editTimeline(projectId, { name: label }, (current) =>
+        silenceUnderRecording(current, files),
+      );
+    },
+  };
+}
 
 /** The Media row listing a clip's file, when the panel shows it. */
 function mediaRow(clip: Clip | undefined) {

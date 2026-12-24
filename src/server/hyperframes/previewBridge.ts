@@ -361,9 +361,8 @@ function installPreviewBridge(
           (name === "data-hf-preview-seek-hold" ||
             name === "data-cutroom-media-corrections")) ||
         (element.tagName === "VIDEO" &&
-          (name === "data-cutroom-held" ||
-            name === "data-cutroom-flow" ||
-            name === "data-cutroom-offline")) ||
+          (name === "data-cutroom-held" || name === "data-cutroom-flow")) ||
+        name === "data-cutroom-offline" ||
         name === "data-hf-upcoming" ||
         (element instanceof HTMLMediaElement && name === "preload") ||
         element.matches(
@@ -3054,29 +3053,38 @@ function installPreviewBridge(
   /** Videos whose file the preview server no longer has. The picture goes ahead without them. */
   const offline = new WeakSet<HTMLVideoElement>();
   let offlineStyle: HTMLStyleElement | null = null;
+  const onTheWeb = (media: HTMLVideoElement | HTMLImageElement) =>
+    /^(?:https?:)?\/\//i.test(media.getAttribute("src") ?? "") &&
+    new URL(media.src).origin !== new URL(document.baseURI).origin;
   /**
-   * Draws the editor's offline sign on the video itself, at its own layer, so the clips above it
-   * still composite over it and its timing, opacity and transform still apply.
+   * Draws the editor's offline sign on the video or picture itself, at its own layer, so the clips
+   * above it still composite over it and its timing, opacity and transform still apply.
    */
-  const signOffline = (video: HTMLVideoElement) => {
+  const signOffline = (media: HTMLVideoElement | HTMLImageElement) => {
     const root =
       document.querySelector('[data-composition-id][data-root="true"]') ??
       document.querySelector("[data-composition-id]");
     const width = Number(root?.getAttribute("data-width")) || 1920;
+    const height = Number(root?.getAttribute("data-height")) || 1080;
     if (!offlineStyle) {
       offlineStyle = document.createElement("style");
-      offlineStyle.textContent = `video[data-cutroom-offline]{background-color:${offlineSign.body}!important;box-shadow:inset 0 0 0 ${Math.max(1, Math.round(width / 960))}px ${offlineSign.edge}!important;}`;
+      offlineStyle.textContent = `[data-cutroom-offline]{background-color:${offlineSign.body}!important;box-shadow:inset 0 0 0 ${Math.max(1, Math.round(width / 960))}px ${offlineSign.edge}!important;}img[data-cutroom-offline]{content:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E")!important;}`;
       document.head.append(offlineStyle);
     }
     const id = String(offlineStyle.childNodes.length);
-    video.setAttribute("data-cutroom-offline", id);
-    const name = (video.getAttribute("src") ?? "").split("/").at(-1) ?? "";
+    media.setAttribute("data-cutroom-offline", id);
+    let name = (media.getAttribute("src") ?? "").split("/").at(-1) ?? "";
+    try {
+      name = decodeURIComponent(name);
+    } catch {
+      // A name with a bare % shows as written.
+    }
     const shown =
       name.length > 40 ? `${name.slice(0, 19)}\u2026${name.slice(-19)}` : name;
     const text = shown.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" font-weight="600" fill="${offlineSign.words}">Media offline</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" font-weight="600" fill="${offlineSign.words}">${onTheWeb(media) ? "Not downloaded" : "Media offline"}</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
     offlineStyle.append(
-      `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 2}px) auto no-repeat ${offlineSign.body}!important;}`,
+      `[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${Math.max(width, height) / 2}px) auto no-repeat ${offlineSign.body}!important;}`,
     );
   };
   /**
@@ -3089,33 +3097,59 @@ function installPreviewBridge(
     failure: (src: string | null) => string,
   ) => {
     for (const video of videos) {
-      const response = await fetch(video.currentSrc, { method: "HEAD" }).catch(
-        () => null,
-      );
+      const web = onTheWeb(video);
+      const response = web
+        ? null
+        : await fetch(video.currentSrc, { method: "HEAD" }).catch(() => null);
       const root =
         document.querySelector('[data-composition-id][data-root="true"]') ??
         document.querySelector("[data-composition-id]");
       const named =
         video.hasAttribute("data-hf-cutroom-clip-id") &&
         video.parentElement?.closest("[data-composition-id]") === root;
-      if (response?.status !== 404 || (capturePage && !named))
+      if (web && capturePage)
+        throw new Error(
+          `${failure(video.getAttribute("src"))} It is on the web, which the preview never loads. Download it into the project first.`,
+        );
+      if (!web && (response?.status !== 404 || (capturePage && !named)))
         throw new Error(failure(video.getAttribute("src")));
       offline.add(video);
       if (!capturePage) signOffline(video);
     }
   };
+  /** A picture on the web is signed whatever stopped it; a project's own only when its file is gone. */
+  const signPicture = async (picture: HTMLImageElement) => {
+    const url = URL.parse(picture.currentSrc || picture.src, location.href);
+    if (!url || !/^https?:$/.test(url.protocol)) return;
+    if (url.origin === location.origin) {
+      const response = await fetch(url, { method: "HEAD" }).catch(() => null);
+      if (response?.status !== 404) return;
+    }
+    if (picture.isConnected && picture.complete && !picture.naturalWidth)
+      signOffline(picture);
+  };
   // A clip that fails while it is hidden or during playback is signed as soon as it fails, not at
   // the next paused picture, which reports any failure other than a missing file.
-  if (!capturePage)
+  if (!capturePage) {
     document.addEventListener(
       "error",
       (event) => {
-        const video = event.target;
-        if (!(video instanceof HTMLVideoElement) || offline.has(video)) return;
-        void setAsideOffline([video], () => "").catch(() => {});
+        const media = event.target;
+        if (media instanceof HTMLImageElement) return void signPicture(media);
+        if (!(media instanceof HTMLVideoElement) || offline.has(media)) return;
+        void setAsideOffline([media], () => "").catch(() => {});
       },
       true,
     );
+    document.addEventListener(
+      "load",
+      ({ target }) => {
+        if (target instanceof HTMLImageElement)
+          target.removeAttribute("data-cutroom-offline");
+      },
+      true,
+    );
+  }
   const runtimeHold = () =>
     document.documentElement.hasAttribute("data-hf-preview-seek-hold");
   const hasPendingFootage = (visible?: HTMLVideoElement[]) =>

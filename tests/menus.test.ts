@@ -128,7 +128,7 @@ test("a menu row for a keymap action shows the keymap's label and its first key"
     "editLink",
     "editSelectClipsSelectTrackAfter",
   ];
-  expect(rows({}).map(itemText)).toEqual([
+  const plain = [
     ...actions.map((action) => ({
       label: keymap[action].label,
       keys: keymap[action].keys[0],
@@ -136,24 +136,30 @@ test("a menu row for a keymap action shows the keymap's label and its first key"
     { label: "Add title", keys: "Alt+Shift+T" },
     { label: "Reveal media", keys: undefined },
     { label: "Inspector", keys: undefined },
-  ]);
+  ];
+  // The rows of its groups, such as Speed, sit between these.
+  expect(
+    rows({ selected: ["a"] })
+      .map(itemText)
+      .filter(({ label }) => plain.some((row) => row.label === label)),
+  ).toEqual(plain);
 });
 
 test("the clip menu offers an edit only when its key would act on the selection", () => {
-  // Nothing selected and nothing copied: only the forward selection needs no clip.
-  expect(disabled(rows({}))).toEqual([
-    keymap.editCut.label,
-    keymap.editCopy.label,
-    keymap.editPaste.label,
-    keymap.editPasteAttributes.label,
-    keymap.editPasteInsert.label,
-    keymap.editM2SplitClip.label,
-    keymap.editBackspace.label,
-    keymap.editDelete.label,
-    keymap.editClipEnabled.label,
-    keymap.editLink.label,
-    "Reveal media",
+  // Nothing selected: only the rows that need no clip, and nothing copied to paste.
+  expect(
+    rows({}).flatMap((item) => ("action" in item ? item.action : [])),
+  ).toEqual([
+    "editPaste",
+    "editPasteInsert",
+    "editSelectClipsSelectTrackAfter",
+    "cutroomAddTitle",
   ]);
+  expect(disabled(rows({}))).toEqual([
+    keymap.editPaste.label,
+    keymap.editPasteInsert.label,
+  ]);
+  expect(disabled(rows({ clipboard: true }))).toEqual([]);
   // A selected clip can be cut, lifted and turned off; split waits for the playhead inside it,
   // and one clip has nothing to link to. Its style pastes once a picture's style, not a
   // title's, has been copied, and its grade once a grade has.
