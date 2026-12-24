@@ -1,19 +1,16 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { LIBRARY_CATEGORIES } from "../src/shared/library";
 import { LIBRARY_REF } from "../src/server/library/registry";
+import { serverRoot } from "./server-root";
 
 const POSTERS = "https://static.heygen.ai/hyperframes-oss/docs/images/catalog/";
 /**
  * The library the Library specs use, saved where the server keeps its cache. A complete list and items
  * with cached files never reach the network, so the spec runs offline and the same every time.
  */
-const libraryDir = join(
-  resolve(process.env.CUTROOM_E2E_DIR ?? ".cutroom-dev/e2e", "data"),
-  "library",
-  LIBRARY_REF,
-);
+const libraryDir = join(serverRoot(), "data", "library", LIBRARY_REF);
 const bar = `<!doctype html>
 <html><head><meta charset="UTF-8" /><script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script></head>
 <body><div id="root" data-composition-id="lt-fixture" data-start="0" data-duration="2" data-width="640" data-height="360">

@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -14,11 +13,9 @@ import { voiceoverWav } from "../src/shared/voiceover";
 import { referenceMicrophone } from "./microphone-reference";
 import { parseTimecode } from "../src/shared/timeline/timecode";
 import { historyStep } from "./menus";
+import { serverRoot } from "./server-root";
 
-const input = join(
-  process.env.CUTROOM_E2E_DIR ?? tmpdir(),
-  "cutroom-voiceover-input.wav",
-);
+const input = join(serverRoot(), "cutroom-voiceover-input.wav");
 const rate = 48000;
 const run = promisify(execFile);
 let createdInput = false;
