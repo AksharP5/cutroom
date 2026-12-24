@@ -659,6 +659,20 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           ranges: [null, { start: 36, end: 60 }],
           renderer: "direct",
         },
+        {
+          // A title stays up across a dissolve, which a look grades with it for the first half.
+          fps: { num: 30000, den: 1001 },
+          clips: [
+            { src: "ntsc.mp4", start: 0, frames: 41, mediaStart: 1.2 },
+            { src: "dark.mp4", start: 32, frames: 43, mediaStart: 0.5 },
+          ],
+          look: { adjust: { temperature: 0.3, saturation: -0.2 } },
+          lookEnd: 37,
+          dissolve: { clip: 1, frames: 9 },
+          titles: [{ start: 28, frames: 18 }],
+          ranges: [null],
+          renderer: "layered",
+        },
       ] as const;
       const vendor = join(root, "assets", "vendor");
       await mkdir(vendor, { recursive: true });

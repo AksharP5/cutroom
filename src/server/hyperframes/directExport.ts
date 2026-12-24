@@ -1015,6 +1015,13 @@ async function encodePartAttempt(
   };
   for (const [index, piece] of pieces.entries()) {
     const adjustments = piece.adjustmentCubes.map(gradeLookup);
+    // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
+    // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
+    const overTitle = piece.overTitleCubes.map(gradeLookup);
+    const rgb =
+      !!piece.foregrounds &&
+      (overTitle.length > 0 ||
+        piece.foregrounds.some((layer) => !("overlay" in layer)));
     const layers = [
       ...(piece.under ?? []).map((layer) => ({
         piece: layer,
@@ -1024,6 +1031,8 @@ async function encodePartAttempt(
     ];
     const fade = layers.findIndex((layer) => layer.piece.dissolve);
     const fading = layers[fade];
+    let page: string | null | undefined;
+    let base: string;
     if (fading?.piece.dissolve) {
       // The browser fades one picture with a linear opacity ramp over the ones beneath it, in
       // RGB, then grades the blend: the stack drawn with that picture, blended with the stack
@@ -1051,30 +1060,21 @@ async function encodePartAttempt(
             `m${index}`,
           )}[u${index}]`,
         );
-      chains.push(
-        `[a${index}][${without}]${[`blend=all_expr=A*${opacity}+B*(1-${opacity})+0.5`, ...adjustments, ...delivered].join(",")}[p${index}]`,
+      base = `[a${index}][${without}]${[`blend=all_expr=A*${opacity}+B*(1-${opacity})+0.5`, ...adjustments, ...(rgb ? [] : delivered)].join(",")}`;
+    } else {
+      // Upper adjustments grade the transparent track composite, not the page behind it.
+      page = overTitle.length ? layers[0]!.piece.placement?.beneath : null;
+      if (page)
+        chains.push(
+          `color=c=black@0:s=${width}x${height}:r=${rate},format=gbrap,trim=end_frame=${piece.end - piece.start}[clear${index}]`,
+        );
+      base = stack(
+        layers,
+        adjustments,
+        rgb,
+        page ? `clear${index}` : undefined,
       );
-      continue;
     }
-    // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
-    // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
-    const overTitle = piece.overTitleCubes.map(gradeLookup);
-    const rgb =
-      !!piece.foregrounds &&
-      (overTitle.length > 0 ||
-        piece.foregrounds.some((layer) => !("overlay" in layer)));
-    // Upper adjustments grade the transparent track composite, not the page behind it.
-    const page = overTitle.length ? layers[0]!.piece.placement?.beneath : null;
-    if (page)
-      chains.push(
-        `color=c=black@0:s=${width}x${height}:r=${rate},format=gbrap,trim=end_frame=${piece.end - piece.start}[clear${index}]`,
-      );
-    const base = stack(
-      layers,
-      adjustments,
-      rgb,
-      page ? `clear${index}` : undefined,
-    );
     if (!piece.foregrounds) {
       chains.push(`${base}[p${index}]`);
       continue;
