@@ -138,6 +138,7 @@ import { captionDataUpdate } from "./captionScenes";
 import {
   onlyCaptionsChanged,
   readSounds,
+  sameSounds,
   savedSounds,
   silentSceneFiles,
 } from "./previewSound";
@@ -442,7 +443,7 @@ export function createHyperframesApi(
     return {
       version: source.version,
       signature:
-        source.version === page.version
+        source.version === page.version || sameSounds(before, after)
           ? page.mix.signature
           : `sound:${source.version}`,
       sounds,
