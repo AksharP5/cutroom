@@ -189,13 +189,16 @@ function ProjectTile({
   const [posterState, setPoster] = useState<"pending" | "ready" | "missing">(
     "pending",
   );
+  const summarized = useRef("");
   useEffect(() => {
-    if (!seen) return;
+    // Each refresh of the list asks again until the summary of the latest edit is read.
+    if (!seen || summarized.current === project.updatedAt) return;
     const closing = new AbortController();
     void api(`/projects/${project.id}/summary`, ProjectSummarySchema, {
       signal: closing.signal,
     })
       .then((value) => {
+        summarized.current = project.updatedAt;
         setSummary(value);
         setUnreadable("");
       })
@@ -205,7 +208,7 @@ function ProjectTile({
         setUnreadable(error instanceof Error ? error.message : String(error));
       });
     return () => closing.abort();
-  }, [seen, project.id, project.updatedAt]);
+  }, [seen, project]);
 
   const empty = summary?.duration === 0;
   const poster = unreadable

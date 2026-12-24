@@ -1,4 +1,4 @@
-import { utimes } from "node:fs/promises";
+import { rename, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -321,4 +321,30 @@ test("a project with agent work waiting says how many passes, and its folder", a
     ),
   ]);
   expect(Math.abs(withReviewOffset - withoutReviewOffset)).toBeLessThan(0.5);
+});
+
+test("a project whose folder could not be read recovers when Home is looked at again", async ({
+  page,
+  request,
+}) => {
+  const project = await create(request, { name: `Back again ${Date.now()}` });
+  const away = `${project.path}-away`;
+  await rename(project.path, away);
+  await page.goto("/");
+  const card = page.locator(`.home-project[data-project="${project.id}"]`);
+  await expect(card).toHaveAttribute("data-poster", "missing");
+  await expect(card).toContainText("The project folder was not found.");
+  await rename(away, project.path);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(card).toHaveAttribute("data-poster", "ready");
+
+  // The list can be read while a card's own details are not.
+  await page.route("**/summary", (route) =>
+    route.fulfill({ status: 500, json: { error: "Too many open files" } }),
+  );
+  await page.reload();
+  await expect(card).toContainText("Too many open files");
+  await page.unroute("**/summary");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(card).toHaveAttribute("data-poster", "ready");
 });
