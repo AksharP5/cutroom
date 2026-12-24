@@ -323,6 +323,45 @@ test("fade drags on a clip shorter than its fades keep both handles where they a
   ).toEqual([]);
 });
 
+test("a gain or fade drag on one of several selected clips sets them all, each from its own level", () => {
+  const timeline = sequence();
+  timeline.clips = [
+    clip("one", 2, 0, 90, { hasAudio: true, volume: 0.5 }),
+    clip("two", 2, 90, 90, { hasAudio: true, volume: 0.25 }),
+    clip("silent", 2, 180, 90, { hasAudio: true, volume: 0 }),
+    clip("short", 2, 270, 10, { hasAudio: true }),
+    clip("rest", 2, 300, 90, { hasAudio: true }),
+  ];
+  const selected = ["one", "two", "silent", "short"];
+  const gain = dragPreview(
+    drag({ kind: "gain", clipId: "one", alone: false }, selected, 0, timeline),
+    {
+      frame: 0,
+      track: 2,
+      reach: 0,
+      gain: { from: 0.5, dy: 60, fine: true, body: 60, lane: 1, fade: 1 },
+    },
+  );
+  const [one, two, silent, short, rest] = gain.shown.clips;
+  expect(one!.volume! / 0.5).toBeCloseTo(10 ** (-6 / 20), 2);
+  expect(two!.volume! / one!.volume!).toBeCloseTo(0.5, 6);
+  expect(short!.volume).toBeCloseTo(one!.volume! / 0.5, 6);
+  expect(silent!.volume).toBe(0);
+  expect(rest).toEqual(timeline.clips[4]!);
+  const fade = dragPreview(
+    drag(
+      { kind: "fade", clipId: "one", edge: "fadeIn" },
+      selected,
+      0,
+      timeline,
+    ),
+    { frame: 15, track: 2, reach: 0 },
+  );
+  expect(fade.shown.clips.map(({ fadeIn }) => fadeIn)).toEqual([
+    15, 15, 15, 10, 0,
+  ]);
+});
+
 test("frozen edit anchors include linked partners and ripple followers but ignore unrelated clips", () => {
   const before = sequence();
   const commands = [

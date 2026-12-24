@@ -18,7 +18,11 @@ import {
   Warning,
 } from "@phosphor-icons/react";
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
-import { clearAudioAutomation, clipFades } from "../../../shared/timeline/mix";
+import {
+  clearAudioAutomation,
+  clipFades,
+  shiftGain,
+} from "../../../shared/timeline/mix";
 import { z } from "zod";
 import { toFrames } from "../../../shared/timeline/apply";
 import { api, json } from "../../api";
@@ -447,6 +451,19 @@ export function Inspector({
   const mixedGain = sound.some(
     (item) => (item.volume ?? 1) !== (sound[0]!.volume ?? 1),
   );
+  const editSoundGain = (gain: (clip: Clip) => number | null) => {
+    const ids = new Set(sound.map((clip) => clip.id));
+    // One batch, so the whole selection is one undo step.
+    void editTimeline(projectId, "Edit gain", (current) =>
+      current.clips.flatMap((clip) => {
+        if (!ids.has(clip.id)) return [];
+        const volume = gain(clip);
+        return volume === (clip.volume ?? 1)
+          ? []
+          : [{ type: "setClip", clipId: clip.id, volume }];
+      }),
+    );
+  };
   const warning = usePositionWarning((state) => state.warning);
   useEffect(() => {
     observePosition(
@@ -673,22 +690,11 @@ export function Inspector({
                 bounded
                 fps={timeline.fps}
                 after={<CombinedGain clips={sound} tracks={timeline.tracks} />}
-                onCommit={(volume) => {
-                  const ids = new Set(sound.map((clip) => clip.id));
-                  // One batch, so the whole selection is one undo step.
-                  void editTimeline(projectId, "Edit gain", (current) =>
-                    current.clips
-                      .filter(
-                        (clip) =>
-                          ids.has(clip.id) && (clip.volume ?? 1) !== volume,
-                      )
-                      .map((clip) => ({
-                        type: "setClip",
-                        clipId: clip.id,
-                        volume,
-                      })),
-                  );
-                }}
+                tip="Gain in dB. Drag the label or use Up/Down to move clips at different levels together. Type a level to set them all."
+                onShift={(ratio) =>
+                  editSoundGain((clip) => shiftGain(clip.volume, ratio))
+                }
+                onCommit={(volume) => editSoundGain(() => volume)}
               />
             </details>
           )}
