@@ -47,6 +47,13 @@ export const AnnotationSchema = AnnotationInputSchema.extend({
       time: annotationFields.time,
       endTime: annotationFields.endTime,
       footageRemoved: z.literal(true).optional(),
+      cutSource: z
+        .object({
+          src: z.string(),
+          track: z.number().int(),
+          time: z.number().finite(),
+        })
+        .optional(),
     })
     .optional(),
   createdAt: z.string(),

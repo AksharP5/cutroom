@@ -2697,6 +2697,48 @@ test("ripple edits move chapters once, keep cut markers at the join and respect 
   ).toEqual([0, 0, 120]);
 });
 
+test("renaming a marker at a join keeps the original chapter order", () => {
+  const joined = run(
+    timeline([clip("shot", 0, 0, 120)]),
+    { type: "setMarker", id: "z", frame: 30, name: "Setup" },
+    { type: "setMarker", id: "a", frame: 60, name: "Scene" },
+    { type: "removeRange", from: 30, to: 60, ripple: true },
+    { type: "setMarker", id: "z", name: "Opening" },
+  );
+  expect(joined.markers.map(({ name, frame }) => [name, frame])).toEqual([
+    ["Opening", 30],
+    ["Scene", 30],
+  ]);
+});
+
+test("markers follow music ripples only when there is no picture", () => {
+  const sound = [
+    clip("bed", 1, 0, 30, { kind: "audio" }),
+    clip("tail", 1, 60, 60, { kind: "audio" }),
+  ];
+  for (const picture of [true, false]) {
+    const marked = run(
+      timeline(picture ? [clip("shot", 0, 0, 120), ...sound] : sound, [
+        { index: 0, kind: "video", syncLock: false },
+        { index: 1, kind: "audio" },
+      ]),
+      { type: "setMarker", frame: 90 },
+    );
+    expect(
+      run(marked, { type: "closeGap", track: 1, at: 45 }).markers[0]?.frame,
+    ).toBe(picture ? 90 : 60);
+    expect(
+      run(marked, {
+        type: "trim",
+        clipId: "bed",
+        edge: "end",
+        to: 15,
+        ripple: true,
+      }).markers[0]?.frame,
+    ).toBe(picture ? 90 : 75);
+  }
+});
+
 test("setMarker on an existing marker changes only the fields it names", () => {
   const added = run(timeline([]), {
     type: "setMarker",

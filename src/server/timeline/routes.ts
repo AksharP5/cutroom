@@ -58,6 +58,13 @@ import {
 } from "../../shared/timeline/apply";
 import type { ClipOrigin, Ripple } from "../../shared/timeline/apply";
 import { durationLabel } from "../../shared/timeline/timecode";
+import { resolveClip } from "../../shared/timeline/clipTiming";
+import {
+  decimalFraction,
+  secondsAtSource,
+  sourceAt,
+  sourceSeconds,
+} from "../../shared/timeline/piece";
 import { placeScenes } from "../../shared/timeline/scene";
 import {
   AnimationFeedbackSchema,
@@ -182,22 +189,21 @@ const refused = (c: Context, error: unknown) => {
 function moveNotes(
   notes: Annotation[],
   composition: string,
-  fps: Timeline["fps"],
+  before: Timeline,
+  after: Timeline,
   ripples: Ripple[],
 ) {
   if (!ripples.length) return false;
+  const { fps } = before;
   let notesMoved = false;
   const move = (seconds: number, end = false) => {
     const frame = (seconds * fps.num) / fps.den;
     const rounded = Math.round(frame);
-    const position = ripplePosition(
-      Math.abs(frame - rounded) < 0.001 ? rounded : frame,
-      ripples,
-      end,
-    );
+    const original = Math.abs(frame - rounded) < 0.001 ? rounded : frame;
+    const position = ripplePosition(original, ripples, end);
     return {
       time:
-        position.frame === rounded && !position.removed
+        position.frame === original && !position.removed
           ? seconds
           : toSeconds(position.frame, fps),
       removed: position.removed,
@@ -207,15 +213,76 @@ function moveNotes(
     if (note.compositionPath !== composition) continue;
     const { time, endTime } = note.position ?? note;
     const start = move(time);
+    let cutSource = note.position?.cutSource;
+    let footageRemoved = start.removed
+      ? (true as const)
+      : note.position?.footageRemoved;
+    if (start.removed && !note.position?.footageRemoved) {
+      const mix = trackMix(before);
+      const playing = before.clips.filter(
+        (clip) =>
+          clipVisible(clip, mix) &&
+          clip.src &&
+          !clip.loop &&
+          (clip.kind === "video" || clip.kind === "audio") &&
+          toSeconds(clip.start, fps) <= time &&
+          time < toSeconds(clipEnd(clip), fps),
+      );
+      const clip =
+        playing.find((clip) => clip.id === note.elementId) ??
+        playing.findLast((clip) => clip.kind === "video") ??
+        playing[0];
+      if (clip?.src)
+        cutSource = {
+          src: clip.src,
+          track: clip.track,
+          time: sourceSeconds(
+            sourceAt(resolveClip(clip, fps), decimalFraction(time)),
+          ),
+        };
+    } else if (cutSource) {
+      const left = move(time, true).time;
+      if (left < start.time) {
+        for (const clip of after.clips) {
+          if (
+            clip.src !== cutSource.src ||
+            clip.track !== cutSource.track ||
+            clip.loop ||
+            !clip.enabled
+          )
+            continue;
+          const restored = canonicalSeconds(
+            secondsAtSource(resolveClip(clip, fps), cutSource.time),
+          );
+          if (
+            restored < left ||
+            restored >= start.time ||
+            restored < toSeconds(clip.start, fps) ||
+            restored >= toSeconds(clipEnd(clip), fps)
+          )
+            continue;
+          start.time = restored;
+          footageRemoved = undefined;
+          cutSource = undefined;
+          break;
+        }
+      }
+    }
     const end =
       endTime === undefined
         ? undefined
         : Math.max(start.time, move(endTime, true).time);
-    if (start.time === time && end === endTime && !start.removed) continue;
+    if (
+      start.time === time &&
+      end === endTime &&
+      footageRemoved === note.position?.footageRemoved
+    )
+      continue;
     note.position = {
       time: start.time,
       endTime: end,
-      footageRemoved: start.removed ? true : note.position?.footageRemoved,
+      footageRemoved,
+      cutSource,
     };
     notesMoved = true;
   }
@@ -1246,7 +1313,8 @@ export function createTimelineRoutes(
               moveNotes(
                 document.annotations,
                 composition,
-                timeline.fps,
+                timelineBefore,
+                timeline,
                 ripples,
               ) ||
               !Bun.deepEquals(

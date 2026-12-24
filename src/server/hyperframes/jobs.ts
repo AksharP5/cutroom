@@ -76,7 +76,7 @@ export type ExportRequest = Omit<
   ExportOptions,
   "gpu" | "chapters" | "captions" | "stems"
 > & {
-  sidecars?: { filename: string; text: string }[];
+  sidecars?: { filename: string; text: string; notes?: string[] }[];
   sourceSnapshot?: Record<string, string>;
   wav?: {
     mix: Pick<MixInput, "cacheDir" | "durationFrames" | "clips">;
@@ -633,6 +633,7 @@ export function createRenderWorkers(configuration: {
           return job.state.status === "failed" ? job.state.error : undefined;
         },
         outputPath,
+        notes: output?.sidecars?.flatMap(({ notes }) => notes ?? []),
         files:
           sidecars.length || options.format === "wav"
             ? [

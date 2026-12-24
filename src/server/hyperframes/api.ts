@@ -1163,11 +1163,14 @@ export function createHyperframesApi(
     if (scene || names.captions)
       sourceSnapshot[resolve(project.path, source)] =
         scene?.html ?? parsed.html;
-    if (names.chapters)
+    if (names.chapters) {
+      const notes: string[] = [];
       sidecars.push({
         filename: names.chapters,
-        text: chaptersText(timeline, frames),
+        text: chaptersText(timeline, frames, notes),
+        notes,
       });
+    }
     if (names.captions) {
       const placed = await placedCaptions(project, source, parsed, true);
       if (!placed.length) throw new HttpError(400, noCaptions);

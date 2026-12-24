@@ -209,7 +209,7 @@ A linked picture and sound that play different moments of their file carry `sync
 
 `{ "type": "removeTrack", "index": 0 }` removes an unlocked empty track. An occupied track refuses with `unsupported`, a locked one with `locked`. Other tracks keep their indexes.
 
-`timeline_read` and `review_list` report current times after a ripple edit. Markers and review notes inside a deleted range move to the join. A note there has `footageRemoved: true` and keeps its review status. The saved annotation retains its original time.
+`timeline_read` and `review_list` report current times after a ripple edit moves picture, or sound on an audio-only timeline. Markers and review notes inside a deleted range move to the join. A note there has `footageRemoved: true` and keeps its review status. Restoring the matching source moment on the same track at the join clears the flag. The saved annotation retains its original time.
 
 `setMarker` adds a marker or changes one, and `removeMarker` deletes it. `color` takes the stored names, which the editor shows as other colours: `blue` and `cyan` show grey, `purple` violet, `pink` and `red` rose, and `yellow` teal; `green` is green. For a teal marker send `{ "type": "setMarker", "frame": 300, "name": "Intro", "color": "yellow" }`. `"teal"` is refused. [Markers](editing.md#timeline).
 
@@ -801,7 +801,7 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 - `fps` is 24, 25, 30 or 60, or the composition's own rate when omitted. `range` is in project frames; `export_status` reports it in the export's frames.
 - `maxBitrate` caps an MP4's picture at that many Mbps, as the dialog's Bitrate limit does. Other formats refuse it.
 - Set `loudness` to -16 or -14 to normalize the exported range to that many LUFS. Cutroom adjusts gain across the whole range, then applies a true-peak limiter set to -1.5 dBTP. Main is not changed. Omitting `loudness` skips normalization regardless of the dialog setting. AAC exports can still lower peaks to prevent clipping. GIF and Resolve refuse it.
-- `chapters: true` writes `<name>.chapters.txt` from at least three named markers in the range. The first line is `0:00 Intro` unless a named marker starts the export. Chapter starts must be at least 10 seconds apart.
+- `chapters: true` writes `<name>.chapters.txt` from named markers at three or more distinct times in the range. The first line is `0:00 Intro` unless a named marker starts the export. Chapter starts must be at least 10 seconds apart. For markers on the same frame, the file uses the last name and the export notes list the names left out.
 - `captions: "srt"` writes `<name>.srt` from the captions track, clipped to the range. Both files use time relative to the start of the video. Request either or both with a video format. `export_start` and `export_status` then include `files`, an array of absolute paths with the video first. Wait for `complete` before opening them.
 - `gpu` (default true) encodes an MP4 drawn straight from its sources with NVENC when it works on this machine; `false` uses libx264.
 - `gifLoop` is the GIF loop count, 0 to 65535; 0 loops forever.

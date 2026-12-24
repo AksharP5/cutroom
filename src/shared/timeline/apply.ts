@@ -440,7 +440,7 @@ const compareClips = (a: Clip, b: Clip) =>
 const compareMarkers = (
   a: Timeline["markers"][number],
   b: Timeline["markers"][number],
-) => a.frame - b.frame || compareText(a.id, b.id);
+) => a.frame - b.frame;
 
 function sortedClips(clips: Clip[]): Clip[] {
   const len = clips.length;
@@ -625,6 +625,28 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   const offset = batch.ripples.length;
   let next = run(timeline, command, batch, state);
   if (next === timeline) return timeline;
+  if (offset !== batch.ripples.length) {
+    const picture = (clip: Clip) =>
+      !isAudioKind(clip.kind) &&
+      !clip.adjustment &&
+      clip.enabled &&
+      state.trackByIndex.get(clip.track)?.enabled !== false;
+    let unchanged = 0;
+    const moved = next.clips.some((clip) => {
+      if (!picture(clip)) return false;
+      const previous = state.byId.get(clip.id);
+      if (previous?.start !== clip.start || previous.duration !== clip.duration)
+        return true;
+      unchanged++;
+      return false;
+    });
+    if (
+      !moved &&
+      unchanged &&
+      unchanged === timeline.clips.filter(picture).length
+    )
+      batch.ripples.length = offset;
+  }
   if (next.markers.length && offset !== batch.ripples.length) {
     const ripples = batch.ripples.slice(offset);
     const markers = next.markers.map((marker) => {
@@ -3133,7 +3155,8 @@ function run(
           1,
         );
       // Only the given fields change, so an edit never reverts someone else's newer ones.
-      const current = timeline.markers.find((marker) => marker.id === id) ?? {
+      const index = timeline.markers.findIndex((marker) => marker.id === id);
+      const current = timeline.markers[index] ?? {
         id,
         frame: command.frame,
         duration: 0,
@@ -3144,20 +3167,18 @@ function run(
       const frame = command.frame ?? current.frame;
       if (frame === undefined)
         throw new TimelineError("unsupported", "A new marker needs a frame.");
-      return {
-        ...timeline,
-        markers: [
-          ...timeline.markers.filter((marker) => marker.id !== id),
-          {
-            id,
-            frame,
-            duration: command.duration ?? current.duration,
-            name: command.name ?? current.name,
-            note: command.note ?? current.note,
-            color: command.color ?? current.color,
-          },
-        ],
+      const marker = {
+        id,
+        frame,
+        duration: command.duration ?? current.duration,
+        name: command.name ?? current.name,
+        note: command.note ?? current.note,
+        color: command.color ?? current.color,
       };
+      const markers = timeline.markers.slice();
+      if (index < 0) markers.push(marker);
+      else markers[index] = marker;
+      return { ...timeline, markers };
     }
     case "removeMarker": {
       if (!timeline.markers.some((marker) => marker.id === command.id))

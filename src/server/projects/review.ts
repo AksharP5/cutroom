@@ -166,6 +166,12 @@ export class ReviewFileError extends HttpError {
   }
 }
 
+export function reviewPosition(position: Annotation["position"]) {
+  if (!position) return;
+  const { time, endTime, footageRemoved } = position;
+  return { time, endTime, footageRemoved };
+}
+
 export function addAnnotation(
   store: ProjectStore,
   project: Project,
@@ -503,7 +509,11 @@ export function createReviewService(store: ProjectStore) {
       items: next.map((item) => {
         const framePath = frames.get(item.id);
         const position = annotations.get(item.id)?.position;
-        return { ...item, ...position, ...(framePath && { framePath }) };
+        return {
+          ...item,
+          ...reviewPosition(position),
+          ...(framePath && { framePath }),
+        };
       }),
     };
   };
@@ -546,7 +556,7 @@ export function createReviewService(store: ProjectStore) {
           );
           if (!saved) return;
           const { position, ...note } = saved;
-          return { ...note, ...position };
+          return { ...note, ...reviewPosition(position) };
         },
         who,
       );
