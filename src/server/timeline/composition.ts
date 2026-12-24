@@ -3779,6 +3779,51 @@ export function trackStackingStyle(
   return `<style data-cutroom-track-stacking="${escapeAttribute(compositionId)}">@layer cutroom-tracks{${rules}}</style>`;
 }
 
+export function sourceStackingEdits(html: string, scope: CompositionScope) {
+  if (!html.includes("data-cutroom-track-stacking")) return [];
+  const { all, styles } = compositionMarkup(html, scope);
+  if (!all.some(({ attrs }) => attrs["data-composition-id"] !== undefined))
+    return [];
+  const root = compositionRoot(all, scope);
+  const id = root.attrs["data-composition-id"]!;
+  const tracks = new Set<number>();
+  for (const { tag, attrs } of topLevelElements(root)) {
+    if (tag === "audio" || attrs["data-start"] === undefined) continue;
+    const { trackIndex } = readClipTiming({
+      getAttribute: (name) => attrs[name] ?? null,
+    });
+    tracks.add(trackIndex);
+  }
+  const text = trackStackingStyle(id, tracks);
+  return styles.flatMap(({ attrs, start, end }) => {
+    if (attrs["data-cutroom-track-stacking"] !== id) return [];
+    const block = html.slice(start, end);
+    if (block === text) return [];
+    const previous = new Set(
+      Array.from(block.matchAll(/\{z-index:(\d+)\}/g), (match) =>
+        Number(match[1]),
+      ),
+    );
+    if (block !== trackStackingStyle(id, previous)) return [];
+    return [
+      {
+        start,
+        end,
+        text,
+        missing: [...tracks]
+          .filter((track) => !previous.has(track))
+          .sort((a, b) => a - b),
+        unused: [...previous].filter((track) => !tracks.has(track)),
+      },
+    ];
+  });
+}
+
+export function refreshSourceStacking(html: string, path: string) {
+  const edits = sourceStackingEdits(html, compositionScope(path));
+  return edits.length ? applyEdits(html, edits) : html;
+}
+
 /** Owns the defaults' scope and cascade order. */
 function stackingEdits(
   parsed: ParsedComposition,
@@ -4045,17 +4090,31 @@ function generatedStyleEdits(
  * The source with each generated stylesheet it has rewritten as this build writes it for the
  * document's own timeline, or null when every one already matches. A file saved by an earlier
  * build keeps its old sheets until something rewrites them, and the preview, the footage pipeline
- * and the export only trust a sheet this build would write. Only a sheet's text changes: none is
- * added or removed, and nothing else in the document is touched.
+ * and the export only trust a sheet this build would write. On read only the sheet text changes.
+ * On a source save, a sheet generated for the previous version can also disappear with its effect.
  */
-export function refreshGeneratedStyles(parsed: ParsedComposition) {
+export function refreshGeneratedStyles(
+  parsed: ParsedComposition,
+  known?: ReadonlySet<string | null>,
+) {
   const size = compositionSize(parsed.root);
   const edits = generatedStyleEdits(
     parsed,
     storedTimeline(parsed.timeline, size),
     regionStyle(parsed.timeline, size),
-  ).filter((edit) => edit.start < edit.end && edit.text);
-  return edits.length ? applyEdits(parsed.html, edits) : null;
+  ).filter(({ start, end, text }) => {
+    if (start === end) return false;
+    if (!known) return !!text;
+    return known.has(
+      parsed.html.slice(start, end).trimEnd().replaceAll("\r\n", "\n"),
+    );
+  });
+  if (
+    !edits.length ||
+    (!known && sourceStackingEdits(parsed.html, parsed.scope).length)
+  )
+    return null;
+  return applyEdits(parsed.html, edits);
 }
 
 /**

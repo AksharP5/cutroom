@@ -680,7 +680,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "source_write",
     {
       description:
-        "Save composition source. For existing files pass the exact expectedVersion from source_read; stale writes are refused. Pass expectedVersion: null to create a new file and missing parent folders, without overwriting an existing path. Hidden paths, instructions, tooling configuration, and non-source files are protected.",
+        "Save composition source. For existing files pass the exact expectedVersion from source_read; stale writes are refused. Cutroom updates existing generated styles, including picture track order. Use the returned content and version for the next edit. Pass expectedVersion: null to create a new file and missing parent folders, without overwriting an existing path. Hidden paths, instructions, tooling configuration, and non-source files are protected.",
       inputSchema: SourceWriteSchema.extend(project),
       annotations: edit,
     },

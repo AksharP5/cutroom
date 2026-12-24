@@ -162,7 +162,12 @@ function applyCutroomPolicy(
   }
   const notes = lintRootTimeline(html, file);
   result.findings.push(...notes);
-  result.infoCount += notes.length;
+  for (const note of notes) {
+    if (note.severity === "warning") {
+      result.warningCount++;
+      warningsDelta++;
+    } else result.infoCount++;
+  }
   return { errorsDelta, warningsDelta };
 }
 
@@ -175,14 +180,16 @@ async function lintTimelineProject(...args: Parameters<typeof lintProject>) {
       resolvePreviewCompositionSrc(dir, owner, src)?.file ?? null,
   });
   for (const { file, result } of project.results) {
+    const html = readTextFile(resolve(dir, file));
     if (
       !isTimelinePath(file) &&
+      !html.includes("data-cutroom-track-stacking") &&
       !result.findings.some(({ code }) => MANAGED_AUTHORING_LINTS.has(code))
     )
       continue;
     const { errorsDelta, warningsDelta } = applyCutroomPolicy(
       result,
-      readTextFile(resolve(dir, file)),
+      html,
       file,
       dir,
     );
