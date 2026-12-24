@@ -182,7 +182,38 @@ function compactClip(clip: AgentClip) {
   };
 }
 
+/** A timeline read, with review marks only for the clips and frames it returns. */
 export function readTimelineReply(
+  view: TimelineView,
+  filters: TimelineFilters,
+  format: ReplyFormat,
+  backgrounds?: ReadonlyMap<string, ClipBackground>,
+) {
+  const { agentChanges, agentMarks, ...rest } = view;
+  const timeline = readTimeline(view.timeline, filters, format, backgrounds);
+  if ("clipSummary" in timeline)
+    return {
+      ...rest,
+      timeline: {
+        ...timeline,
+        clipSummary: {
+          ...timeline.clipSummary,
+          agentChangeCount: agentChanges?.length ?? 0,
+          agentMarkCount: agentMarks?.length ?? 0,
+        },
+      },
+    };
+  const { from = 0, to = Infinity } = filters;
+  const returned = new Set(timeline.clips.map(({ id }) => id));
+  return {
+    agentChanges: agentChanges?.filter((id) => returned.has(id)),
+    agentMarks: agentMarks?.filter(({ frame }) => frame >= from && frame < to),
+    ...rest,
+    timeline,
+  };
+}
+
+function readTimeline(
   whole: Timeline,
   filters: TimelineFilters,
   format: ReplyFormat,
@@ -509,11 +540,10 @@ function compactClipChanges(
 
 // Leave room for the MCP envelope, history ID, and the separate human-readable edit line.
 const EDIT_RESULT_BUDGET = 14 * 1024;
-const fitsEditBudget = (result: unknown) => {
+const fitsEditBudget = (result: unknown, budget = EDIT_RESULT_BUDGET) => {
   const json = JSON.stringify(result);
   return (
-    Buffer.byteLength(json) + Buffer.byteLength(JSON.stringify(json)) <=
-    EDIT_RESULT_BUDGET
+    Buffer.byteLength(json) + Buffer.byteLength(JSON.stringify(json)) <= budget
   );
 };
 const counts = (delta?: {
@@ -824,6 +854,43 @@ export function boundedEditReply(result: ReturnType<typeof editReply>) {
   const bounded = fitsEditBudget(withFeedback) ? withFeedback : summary;
   const withIds = { ...bounded, addedClipIds };
   return addedClipIds && fitsEditBudget(withIds) ? withIds : bounded;
+}
+
+/** What a sound edit measured: each clip it set, or the voices it listened to. */
+export const MeasureSchema = z.looseObject({
+  clips: z
+    .array(
+      z.looseObject({
+        measured: z.number().nullable(),
+        reaches: z.number().nullable(),
+        volume: z.number(),
+      }),
+    )
+    .optional(),
+  voices: z.array(z.string()).optional(),
+});
+export type Measure = z.infer<typeof MeasureSchema>;
+
+/** The measurement in full, or with counts and ranges for lists that would swamp the reply. */
+export function boundedMeasure(measure: Measure) {
+  if (fitsEditBudget(measure, EDIT_RESULT_BUDGET / 2)) return measure;
+  const { clips = [], voices, ...totals } = measure;
+  const range = (key: "measured" | "reaches" | "volume") => {
+    const values = clips.flatMap((clip) => clip[key] ?? []);
+    return values.length
+      ? { min: Math.min(...values), max: Math.max(...values) }
+      : null;
+  };
+  return {
+    ...totals,
+    ...(voices && { voiceCount: voices.length }),
+    ...(clips.length && {
+      clipCount: clips.length,
+      measured: range("measured"),
+      reaches: range("reaches"),
+      volume: range("volume"),
+    }),
+  };
 }
 
 /** Clips and markers overlapping the half-open frame range `[from, to)`, on the given tracks. */

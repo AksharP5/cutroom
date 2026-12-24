@@ -21,6 +21,7 @@ const unscoped = [
   "lut_import",
   "matte_download",
   "media_import",
+  "web_media_download",
   "library_add",
 ];
 const reads = [
@@ -41,6 +42,7 @@ const reads = [
   "variables_instance_read",
   "motion_read",
   "layer_text_list",
+  "web_media_list",
   "fonts_list",
   "luts_list",
   "timeline_joins",
@@ -172,6 +174,7 @@ test("native permission rules match every tool advertised over MCP", async () =>
       "mcp__cutroom_studio__project_import",
       "mcp__cutroom_studio__project_duplicate",
       "mcp__cutroom_studio__media_import",
+      "mcp__cutroom_studio__web_media_download",
       "mcp__cutroom_studio__lut_import",
       "mcp__cutroom_studio__library_add",
       "mcp__cutroom_studio__matte_download",

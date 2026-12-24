@@ -83,7 +83,7 @@ const selectedIn = (timeline: Timeline, { selection }: EditTarget) =>
   timeline.clips.filter((clip) => selection.has(clip.id));
 
 /**
- * The clips Q, W and E act on: the selected clips under the playhead, or when none
+ * The clips Q, W, E, Shift+[ and Shift+] act on: the selected clips under the playhead, or when none
  * is, the clips under it on unlocked tracks with auto-select on, ordered as autoSelectAt orders them.
  */
 function underPlayhead(timeline: Timeline, target: EditTarget) {
@@ -130,8 +130,7 @@ const trimToPlayhead =
 const trimAllToPlayhead =
   (edge: "start" | "end") =>
   (timeline: Timeline, target: EditTarget): CommandInput[] => {
-    const clips = autoSelectAt(timeline, target.frame);
-    const clipIds = clips
+    const clipIds = underPlayhead(timeline, target)
       .filter((clip) => edge === "start" || clip.start < target.frame)
       .map(({ id }) => id);
     if (!clipIds.length) return [];

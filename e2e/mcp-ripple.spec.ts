@@ -109,13 +109,43 @@ test("MCP ripple names every other track it cuts in the reply and Changes row", 
       { id: "trailing", start: 120, duration: 60 },
     ]);
     await page.getByRole("button", { name: "Review", exact: true }).click();
-    const row = page
-      .getByRole("list", { name: "Agent changes" })
+    const passes = page.getByRole("list", { name: "Agent changes" });
+    const row = passes
       .getByRole("listitem")
       .filter({ hasText: "Ripple deleted" });
     await expect(row).toContainText("also cut Voiceover in 2 places");
     await expect(row).toContainText("Music in 2 places");
     expect(await row.count()).toBe(1);
+
+    const clock = page.getByRole("button", { name: /^Current time/ });
+    await row.getByRole("button", { name: /^Ripple deleted/ }).click();
+    await expect(clock).toHaveText("00:00:01:00");
+    const pieces = clips.filter(({ track }) => track === 1).slice(1);
+    const quieter = await client.callTool({
+      name: "timeline_edit",
+      arguments: {
+        projectId: project.id,
+        expectedRevision: (await timeline()).revision,
+        label: "Quieter ending",
+        commands: pieces.map(({ id }) => ({
+          type: "setClip",
+          clipId: id,
+          volume: 0.5,
+        })),
+      },
+    });
+    expect(quieter.isError, JSON.stringify(quieter.content)).not.toBe(true);
+    // New rows wait while the pointer is in the panel.
+    await page.mouse.move(0, 0);
+    await page.keyboard.press("Home");
+    // Each click goes to the next clip the pass changed, and from the last back to the first.
+    for (const { id, start } of [...pieces, pieces[0]!]) {
+      await passes.getByRole("button", { name: /^Quieter ending/ }).click();
+      await expect(clock).toHaveText(`00:00:0${start / 30}:00`);
+      await expect(page.locator(`[data-clip="${id}"]`)).toHaveClass(
+        /\bselected\b/,
+      );
+    }
 
     await page.locator('[data-clip="voice"]').click();
     const inspectorRow = page
