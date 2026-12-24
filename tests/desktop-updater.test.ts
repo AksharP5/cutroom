@@ -639,3 +639,88 @@ test("managed launcher rolls back only on non-zero exit, leaving trial intact on
   expect(downloadHits).toBe(0);
   updater.dispose();
 });
+
+test("Check now offers a version that failed to open, while background checks skip it", async () => {
+  const root = await makeTempDir("cutroom-updater-retry-");
+  const dataHome = join(root, "share");
+  const binHome = join(root, "bin");
+  const installRoot = join(dataHome, "cutroom/app");
+  const { executable } = await installDesktop({
+    source: await createFakePackage(
+      join(root, "src-0.1.2"),
+      "0.1.2",
+      "#!/bin/sh\nexit 0\n",
+    ),
+    dataHome,
+    binHome,
+  });
+  const packageParent = join(root, "src-0.1.3");
+  const broken = await createFakePackage(
+    packageParent,
+    "0.1.3",
+    "#!/bin/sh\nexit 1\n",
+  );
+  const packed = await packTarball(packageParent, basename(broken));
+  const feedServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const { origin, pathname } = new URL(request.url);
+      if (pathname === "/archive") return new Response(packed.bytes);
+      if (pathname === "/sha") return new Response(packed.checksumText);
+      return Response.json({
+        tag_name: "v0.1.3",
+        assets: [
+          {
+            name: packed.archiveName,
+            browser_download_url: `${origin}/archive`,
+          },
+          {
+            name: `${packed.archiveName}.sha256`,
+            browser_download_url: `${origin}/sha`,
+          },
+        ],
+      });
+    },
+  });
+  servers.push(feedServer);
+  const reopen = async () => {
+    const updater = createDesktopUpdater({
+      currentVersion: "0.1.2",
+      userDataDir: join(dataHome, "cutroom/desktop"),
+      dataHome,
+      binHome,
+      feedUrl: `${feedServer.url.origin}/latest`,
+      isPackaged: true,
+    });
+    await updater.init();
+    return updater;
+  };
+  await writeFile(join(installRoot, FAILED_MARKER), "0.1.3\n");
+
+  const afterFailure = await reopen();
+  expect((await afterFailure.checkNow()).status).toBe("idle");
+  expect(await afterFailure.checkNow({ manual: true })).toMatchObject({
+    status: "ready",
+    availableVersion: "0.1.3",
+    lastRolledBackVersion: null,
+  });
+
+  const beforeRetry = await reopen();
+  expect(beforeRetry.getState()).toMatchObject({
+    status: "ready",
+    availableVersion: "0.1.3",
+  });
+  await beforeRetry.activatePendingUpdate();
+  const retry = Bun.spawn([executable], {
+    env: { ...process.env, DISPLAY: ":0" },
+  });
+  expect(await retry.exited).toBe(0);
+  expect(await realpath(join(installRoot, "current"))).toBe(
+    join(installRoot, "0.1.2"),
+  );
+
+  const afterRetry = await reopen();
+  expect(afterRetry.getState().lastRolledBackVersion).toBe("0.1.3");
+  expect((await afterRetry.checkNow()).status).toBe("idle");
+});
