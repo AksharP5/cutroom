@@ -1,3 +1,4 @@
+// Modified by Cutroom to export media validation messages.
 export { createStudioApi, type StudioApiOptions } from "./createStudioApi.js";
 export {
   refuseServiceWorkerScripts,
@@ -59,6 +60,7 @@ export type { PreviewApiAdapter, PreviewBuildStep } from "./helpers/mediaProxyPr
 export { PREVIEW_BUNDLE_OPTIONS } from "./routes/preview.js";
 export { PREVIEW_STREAM_HEADER } from "./helpers/streamPreviewShell.js";
 export { createPreviewDocumentStore } from "./helpers/previewDocumentStore.js";
+export { MEDIA_REFUSALS } from "./helpers/mediaValidation.js";
 export { getMimeType, MIME_TYPES } from "./helpers/mime.js";
 export { decodeWellFormedEscapes, requestSubPath } from "./helpers/requestSubPath.js";
 export { originForListeningAddress } from "./helpers/serverOrigin.js";

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { IpcRendererEvent } from "electron";
 import type { MediaImportProgress } from "../local/mediaImport";
+import type { MediaImportResult } from "../shared/media";
 import type { DesktopUpdateState } from "./updater";
 
 contextBridge.exposeInMainWorld("cutroomDesktop", {
@@ -9,7 +10,7 @@ contextBridge.exposeInMainWorld("cutroomDesktop", {
     projectId: string,
     files: File[],
     progress: (event: MediaImportProgress) => void,
-  ): Promise<{ files: string[] } | null> {
+  ): Promise<MediaImportResult | null> {
     const paths = files.map((file) => webUtils.getPathForFile(file));
     if (paths.some((path) => !path))
       throw new Error("Choose files from this computer.");
