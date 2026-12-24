@@ -135,6 +135,17 @@ const interview = [
   ["audio", 1, 0, 180],
 ];
 
+test("Place on top from Media keeps the interview and its sound intact", async ({
+  page,
+  request,
+}) => {
+  const { clips, place } = await open(page, request);
+  await place("still.png", "Place on top");
+  await expect.poll(clips).toEqual([...interview, ["image", 2, 0, 150]]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(clips).toEqual(interview);
+});
+
 test("disabled destinations place only picture or only sound through F9, F10 and the media menu, persist, and follow MCP", async ({
   page,
   request,
@@ -273,7 +284,7 @@ test("disabled destinations place only picture or only sound through F9, F10 and
   await page.keyboard.press("Control+Alt+9");
   await expect.poll(destinations).toEqual(["A1"]);
   await seek("0000");
-  await place("broll.mp4", "Overwrite at playhead");
+  await place("broll.mp4", "Overwrite at playhead · A1");
   await expect
     .poll(
       async () =>
@@ -381,14 +392,14 @@ test("placed media goes to the destination tracks chosen in the headers by click
   await seek("100");
   await page.keyboard.press("Alt+2");
   await expect.poll(destinations).toEqual(["A1", "V2"]);
-  await place("still.png", "Overwrite at playhead");
+  await place("still.png", "Overwrite at playhead · V2");
   await expect.poll(clips).toEqual([...interview, ["image", 2, 30, 150]]);
 
   // Music under it: choose A2 by its code. The interview's sound on A1 is left whole.
   await code("A2").click();
   await expect.poll(destinations).toEqual(["A2", "V2"]);
   await seek("100");
-  await place("music.wav", "Overwrite at playhead");
+  await place("music.wav", "Overwrite at playhead · A2");
   const placed = [...interview, ["image", 2, 30, 150], ["audio", 3, 30, 90]];
   await expect.poll(clips).toEqual(placed);
 
@@ -446,7 +457,7 @@ test("placed media goes to the destination tracks chosen in the headers by click
   await page.getByRole("group", { name: /^V2:/ }).hover();
   await page.getByRole("button", { name: "Lock V2", exact: true }).click();
   await seek("400");
-  await place("still.png", "Overwrite at playhead");
+  await place("still.png", "Overwrite at playhead · V2");
   await expect(page.getByRole("status")).toContainText("V2 is locked.");
   await expect.poll(async () => (await clips()).length).toBe(placed.length);
 });
@@ -458,7 +469,7 @@ test("an overwrite that takes part of another clip says so, with Undo", async ({
   const { clips, place, seek } = await open(page, request);
   // Music sent to A1 replaces three seconds of the interview's sound.
   await seek("100");
-  await place("music.wav", "Overwrite at playhead");
+  await place("music.wav", "Overwrite at playhead · A1");
   await expect
     .poll(clips)
     .toEqual([
@@ -512,7 +523,7 @@ test("an agent reads and sets the destinations, and the open editor follows", as
     expect(await call({ video: 2 })).toEqual({ video: 2, audio: 3 });
     await expect.poll(destinations).toEqual(["A2", "V2"]);
     await seek("100");
-    await place("still.png", "Overwrite at playhead");
+    await place("still.png", "Overwrite at playhead · V2");
     await expect.poll(clips).toEqual([...interview, ["image", 2, 30, 150]]);
     const refused = await client.callTool({
       name: "timeline_destinations",
@@ -560,7 +571,7 @@ test("a project's destinations show after a switch made while the last project i
   await expect.poll(b.destinations).toEqual(["A2", "V2"]);
   // Placement uses what the headers show.
   await b.seek("100");
-  await b.place("still.png", "Overwrite at playhead");
+  await b.place("still.png", "Overwrite at playhead · V2");
   await expect.poll(b.clips).toEqual([...interview, ["image", 2, 30, 150]]);
   saved.resolve();
   await expect

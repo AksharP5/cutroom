@@ -309,7 +309,11 @@ Net in the inspector's Audio section reads clip gain times track gain, without f
 
 In **Audio → Fade**, an edge with a [transition](#transitions) shows the full transition length in frames. Select the transition on the timeline to edit it. Double-clicking **Fade** resets only the edges without a transition.
 
-Insert, Overwrite, and a Media file's Insert at playhead and Overwrite at playhead use the destination tracks, whose codes are filled in their headers. Click a track's code to choose it, or click a lit code to turn that kind off. A kind remembers its track while off. [Keyboard](keyboard.md) lists the keys.
+Right-click a file in Media and choose **Place on top** to cover the shot without cutting it. Cutroom finds space above the destination or adds a track. **Insert at playhead** and **Overwrite at playhead** show the destination codes, such as V1 + A1. Overwrite replaces what is there, even if another track covers it. Dragging onto an occupied lane also overwrites the covered frames.
+
+Insert and Overwrite use the destination tracks, whose codes are filled in their headers. Click a track's code to choose it, or click a lit code to turn that kind off. A kind remembers its track while off. [Keyboard](keyboard.md) lists the keys.
+
+Audio that runs past the picture stays whole. Choose **Trim to picture** in the notice to end the audio with the last picture. Undo once to restore the full audio and again to undo placing it.
 
 Picture goes to the enabled video destination; music, voice and a video's sound go to the enabled audio destination. With audio off, placing b-roll preserves the interview sound. With video off, a video file places only its sound. With both off, placement leaves the timeline and playhead alone. F9 still opens time on the destinations and unlocked tracks with sync lock on; turning a destination off skips incoming media of that kind, rather than excluding existing tracks from ripple edits. A locked enabled destination refuses the placement and names the track. With nothing chosen, or after a chosen track is removed, its remembered destination falls back to V1 or A1. Destinations are saved per composition, outside undo history. Dragging media still lands where it is dropped.
 
