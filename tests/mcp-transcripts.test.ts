@@ -9,6 +9,7 @@ import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createCaptionRoutes } from "../src/server/captions/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { CaptionsViewSchema } from "../src/shared/captions";
 import { projectFixture } from "./project-fixture";
 
 /** Ten minutes of talk: 300 two-second cues of eight words, 2,400 words in all. */
@@ -249,12 +250,36 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
       return listed.transcripts[0]!.words;
     };
 
+    await call("timeline_edit", {
+      expectedRevision: (await read()).revision,
+      commands: [
+        { type: "setMarker", frame: 105, name: "Inside word 3" },
+        { type: "setMarker", frame: 870, name: "Closing" },
+      ],
+    });
+    await call("review_add", { time: 3.5, body: "Check word 3" });
+    await call("review_add", { time: 29, body: "Check the closing shot" });
     await call("transcript_edit", {
       transcriptId: transcript.id,
       action: "cut",
       wordIds: ["w3", "w4", "w10"],
     });
     const cut = await read();
+    const closing = cut.timeline.duration - 30;
+    expect(cut.timeline.markers[1]?.frame).toBe(closing);
+    expect(await call("review_list", {})).toMatchObject({
+      items: [
+        {
+          time: Number((cut.timeline.markers[0]!.frame / 30).toFixed(6)),
+          footageRemoved: true,
+          review: { status: "queued" },
+        },
+        {
+          time: Number((closing / 30).toFixed(6)),
+          review: { status: "queued" },
+        },
+      ],
+    });
     const reported = (await listWords()).filter(({ cut }) => cut);
     expect(reported.map(({ id }) => id)).toEqual(["w3", "w4", "w10"]);
     // One mark per stretch the cut closed, quoting the words transcript_edit reports as cut.
@@ -271,6 +296,21 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
     expect(
       cut.agentMarks?.reduce((sum, { length }) => sum + (length ?? 0), 0),
     ).toBe(900 - cut.timeline.duration);
+
+    await call("transcript_edit", {
+      transcriptId: transcript.id,
+      action: "restore",
+      wordIds: ["w3", "w4", "w10"],
+    });
+    const restored = await read();
+    expect(restored.timeline.markers.map(({ frame }) => frame)).toEqual([
+      147, 870,
+    ]);
+    const notes = await call("review_list", {});
+    expect(notes).toMatchObject({
+      items: [{ time: 3.5, review: { status: "queued" } }, { time: 29 }],
+    });
+    expect(notes).not.toHaveProperty("items.0.footageRemoved");
 
     // A range delete through the timeline says the same of the word it took.
     await call("review_accept_all", {});
@@ -291,12 +331,48 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
       { frame: at, label: "Cut a filler", length: 27, words: "word20" },
     ]);
 
-    // Captions someone styled by hand stay, and the agent hears that its cut left them behind.
-    const { file } = z.object({ file: z.string() }).parse(
+    const { file, layout } = CaptionsViewSchema.parse(
       await call("captions_edit", {
         edit: { action: "generate", transcriptId: transcript.id },
       }),
     );
+    const ids = layout.lines.flat();
+    const appearance = {
+      textColor: "#ffeedd",
+      highlightColor: "#123abc",
+      wordsPerLine: 1,
+    };
+    await call("captions_edit", {
+      edit: { action: "layout", transcriptId: transcript.id, ...appearance },
+    });
+    expect(await call("captions_list", {})).toMatchObject({
+      captions: [{ layout: appearance, stale: false, handEdits: [] }],
+    });
+    await call("captions_edit", {
+      edit: {
+        action: "layout",
+        transcriptId: transcript.id,
+        textColor: null,
+        highlightColor: null,
+        wordsPerLine: null,
+      },
+    });
+    const chosen = {
+      lines: [ids.slice(0, 2), ids.slice(2)],
+      bottom: 45,
+      fontSize: 54,
+      hold: true,
+    };
+    const revised = CaptionsViewSchema.parse(
+      await call("captions_edit", {
+        edit: { action: "layout", transcriptId: transcript.id, ...chosen },
+      }),
+    );
+    expect(revised.cues[0]?.text).toBe("word0 word1");
+    expect(await call("captions_list", {})).toMatchObject({
+      captions: [{ layout: chosen, stale: false }],
+    });
+    // Captions someone styled by hand stay, and the agent hears that its cut left them behind.
     const path = join(project.path, file);
     const styled = (await readFile(path, "utf8")).replace("#fff", "#0ff");
     await writeFile(path, styled);
@@ -310,6 +386,13 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
       ).notices;
     expect((await cutAgain("w12"))?.join(" ")).toContain(file);
     expect(await cutAgain("w14")).toBeUndefined();
+    const edited = await read();
+    expect(edited.agentMarks?.find((mark) => mark.words === "word20")).toEqual({
+      frame: at - 54,
+      label: "Cut a filler",
+      length: 27,
+      words: "word20",
+    });
     expect(await readFile(path, "utf8")).toBe(styled);
   } finally {
     await client.close();

@@ -748,17 +748,16 @@ test("project switches and reload refuse to abandon a recording or a failed save
   await expect(
     page.getByRole("button", { name: "Stop voiceover" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Cutroom projects" }).click();
-  await page.getByRole("button", { name: new RegExp(second.name) }).click();
+  const projects = page.getByRole("button", { name: "Projects", exact: true });
+  await projects.click();
   await expect(page.locator(".toast")).toContainText("Save or discard");
   await expect(page).toHaveURL(new RegExp(first.id));
-  await page.getByRole("button", { name: "Close dialog" }).click();
   await expect(
     page.getByRole("button", { name: "Stop voiceover" }),
   ).toBeVisible();
   await page.screenshot({ path: info.outputPath("switch-refused.png") });
 
-  // Browser history and direct project links must use the same guard as the picker.
+  // Browser history and direct project links must use the same guard as the logo.
   await page.evaluate((id) => {
     location.hash = `project/${id}`;
   }, second.id);
@@ -783,16 +782,14 @@ test("project switches and reload refuse to abandon a recording or a failed save
     await route.fulfill({ status: 503, json: { error: "Unavailable" } });
   });
   await page.keyboard.press("Space");
-  await page.getByRole("button", { name: "Cutroom projects" }).click();
-  await page.getByRole("button", { name: new RegExp(second.name) }).click();
+  await projects.click();
   await expect(page.locator(".toast")).toContainText("finish saving");
   releaseUpload();
   await expect(page.locator(".toast")).toContainText(
     "could not be saved (503)",
   );
-  await page.getByRole("button", { name: new RegExp(second.name) }).click();
+  await projects.click();
   await expect(page.locator(".toast")).toContainText("Save or discard");
-  await page.getByRole("button", { name: "Close dialog" }).click();
   await page.unroute("**/upload?dir=assets/voiceover");
   await page.getByRole("button", { name: "Microphone input A1" }).click();
   await page.getByRole("button", { name: "Retry save", exact: true }).click();
@@ -806,8 +803,8 @@ test("project switches and reload refuse to abandon a recording or a failed save
     44,
   );
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Cutroom projects" }).click();
-  await page.getByRole("button", { name: new RegExp(second.name) }).click();
+  await projects.click();
+  await page.locator(`.home-project[data-project="${second.id}"]`).click();
   await expect(page).toHaveURL(new RegExp(second.id));
   expect(
     (await read(second.id)).timeline.clips.some(

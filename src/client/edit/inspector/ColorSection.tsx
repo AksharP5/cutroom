@@ -7,6 +7,7 @@ import {
   editGrade,
   GRADE_PRESETS,
   LutInfoSchema,
+  needsGradeCapture,
   writeGrade,
 } from "../../../shared/timeline/grade";
 import type { Grade, GradeEdit, LutInfo } from "../../../shared/timeline/grade";
@@ -440,7 +441,26 @@ export function ColorSection({
     !clip.sourceRestrictions?.grade
       ? clip.src
       : null;
-  const [scope, setScope] = useState<"clip" | "source">("clip");
+  const shared = useTimeline(
+    (state) =>
+      media !== null &&
+      state.view?.timeline.clips.some(
+        (other) =>
+          other.id !== clip.id &&
+          other.src === media &&
+          (other.kind === "video" || other.kind === "image"),
+      ),
+  );
+  const [choice, setChoice] = useState<{
+    id: string;
+    scope: "clip" | "source";
+  }>();
+  const scope =
+    choice?.id === clip.id
+      ? choice.scope
+      : shared && (!clip.grade || clip.gradeFrom === "source")
+        ? "source"
+        : "clip";
   const source = scope === "source" && media !== null ? media : undefined;
   const sourceGrade = useTimeline((state) =>
     media === null
@@ -448,6 +468,7 @@ export function ColorSection({
       : (state.view?.timeline.sourceGrades?.[media] ?? null),
   );
   const grade = source === undefined ? clip.grade : sourceGrade;
+  const extras = source === undefined ? clip.gradeExtras : undefined;
   const restriction = clip.sourceRestrictions?.grade;
   const locked = disabled || !!restriction;
   const bypass = useGradeBypass((state) => state.bypass);
@@ -473,11 +494,11 @@ export function ColorSection({
   const previewsOnClip =
     source === undefined ||
     clip.gradeFrom === "source" ||
-    (!sourceGrade && !clip.grade);
+    (!sourceGrade && !clip.grade && !clip.gradeExtras);
   const draft = (change: GradeEdit) => {
     if (!previewsOnClip) return;
     const next = editGrade(grade, change);
-    if ("grade" in next) previewGrade(clip.id, next.grade);
+    if ("grade" in next) previewGrade(clip, next.grade);
   };
   const commit = (label: string, change: GradeEdit) =>
     void commitGradePreview(() => save(label, change));
@@ -563,7 +584,7 @@ export function ColorSection({
       <summary>
         <CaretRight size={10} aria-hidden />
         {look ? "Look" : "Colour"}
-        {(bypass || grade) && (
+        {(bypass || grade || needsGradeCapture(extras)) && (
           <span className="inspector-color-state">
             {bypass ? "Bypassed" : "On"}
           </span>
@@ -575,7 +596,10 @@ export function ColorSection({
         aria-label="Reset grade"
         data-tip="Reset grade"
         disabled={
-          !grade || locked || (source === undefined && !!clip.gradeFrom)
+          !grade ||
+          locked ||
+          (source === undefined && !!clip.gradeFrom) ||
+          (!!extras && Object.keys(grade).every((key) => key === "lut"))
         }
         onClick={() => void save("Reset grade", null)}
       >
@@ -598,7 +622,7 @@ export function ColorSection({
                 return;
               event.preventDefault();
               const next = scope === "clip" ? "source" : "clip";
-              setScope(next);
+              setChoice({ id: clip.id, scope: next });
               event.currentTarget
                 .querySelectorAll<HTMLButtonElement>("[role=radio]")
                 [next === "clip" ? 0 : 1]?.focus();
@@ -613,11 +637,11 @@ export function ColorSection({
                 data-tip={each === "source" ? media : undefined}
                 tabIndex={scope === each ? 0 : -1}
                 disabled={disabled}
-                onClick={() => setScope(each)}
+                onClick={() => setChoice({ id: clip.id, scope: each })}
               >
                 {each === "clip"
                   ? "This clip"
-                  : `Source: ${media.split("/").at(-1)}`}
+                  : `Whole file: ${media.split("/").at(-1)}`}
               </button>
             ))}
           </div>
@@ -628,7 +652,7 @@ export function ColorSection({
           )}
         </div>
       )}
-      {source === undefined && !clip.gradeFrom && sourceGrade && (
+      {source === undefined && !extras && !clip.gradeFrom && sourceGrade && (
         <button
           type="button"
           className="text-button quiet"
@@ -639,6 +663,17 @@ export function ColorSection({
         </button>
       )}
       {restriction && <p className="inspector-color-note">{restriction}</p>}
+      {extras && !restriction && (
+        <p className="inspector-color-note">
+          {extras === "lut"
+            ? "Edit this LUT in the source."
+            : grade?.lut
+              ? "Reset keeps the LUT and other settings."
+              : extras === "effect"
+                ? "Reset keeps this clip’s effects."
+                : "Reset keeps other clip settings."}
+        </p>
+      )}
       {clip.adjustment && <UngradedHere clip={clip} />}
       {source !== undefined && open && (
         <MatchSource
@@ -667,9 +702,12 @@ export function ColorSection({
       <Row label="LUT">
         <SelectMenu
           label="LUT"
-          value={current}
-          disabled={locked}
+          value={extras === "lut" ? "source" : current}
+          disabled={locked || extras === "lut"}
           options={[
+            ...(extras === "lut"
+              ? [{ value: "source", label: "Source LUT" }]
+              : []),
             { value: NONE, label: "None" },
             ...(luts ?? []).map((lut) => ({
               value: lut.path,

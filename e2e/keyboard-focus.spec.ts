@@ -102,13 +102,8 @@ test("Space stays native in text fields, dialogs and viewer menus", async ({
 test("Projects to New project focuses the name for immediate typing", async ({
   page,
 }, testInfo) => {
-  await page
-    .getByRole("button", { name: "Cutroom projects", exact: true })
-    .click();
-  await page
-    .getByRole("dialog", { name: "Projects", exact: true })
-    .getByRole("button", { name: "New project", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "New project", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "New project", exact: true });
   await expect(dialog).toBeVisible();
   await dialog.evaluate((element) =>

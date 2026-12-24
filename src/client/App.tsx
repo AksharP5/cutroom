@@ -12,11 +12,7 @@ import {
 } from "react";
 import {
   CaretDown,
-  Check,
-  FolderOpen,
-  Folders,
   GearSix,
-  Plus,
   Rows,
   SidebarSimple,
   WarningCircle,
@@ -118,6 +114,13 @@ class EditorBoundary extends Component<
 function projectFromHash() {
   const match = /^#project\/([^?]+)/.exec(window.location.hash);
   return match?.[1] ? decodeURIComponent(match[1]) : null;
+}
+
+/** Saves a field still being typed in, then asks the editor whether the project can close. */
+function leaveProject() {
+  if (document.activeElement instanceof HTMLElement)
+    document.activeElement.blur();
+  return useWorkspace.getState().beforeProjectChange?.() !== false;
 }
 
 /** This server's own MCP endpoint, for an agent that connects over HTTP. */
@@ -237,7 +240,7 @@ export function App() {
     (item) => item.review.status === "working",
   );
   const [dialog, setDialog] = useState<
-    "projects" | "create" | "settings" | "shortcuts" | null
+    "create" | "settings" | "shortcuts" | null
   >(null);
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateState | null>(
     null,
@@ -265,10 +268,7 @@ export function App() {
   }, []);
   useKeymap({
     resolveCustomizedActions: () => setDialog("shortcuts"),
-    // Home is already the project list.
-    fileProjectManager: () => {
-      if (activeProjectId.current) setDialog("projects");
-    },
+    fileProjectManager: openHome,
     cutroomFocusLeftPanel: () => {
       flushSync(() => useWorkspace.setState({ left: true }));
       focusByKeyboard(
@@ -302,6 +302,8 @@ export function App() {
   const projectOpening = useRef<object | null>(null);
   const activeProjectId = useRef(projectId);
   activeProjectId.current = projectId;
+  const lastProjectId = useRef(projectId);
+  if (projectId) lastProjectId.current = projectId;
   const projectRequests = useRef(new AbortController());
   useEffect(() => {
     const closing = new AbortController();
@@ -309,6 +311,10 @@ export function App() {
     return () => closing.abort();
   }, [projectId]);
   const project = projects?.find((item) => item.id === projectId);
+  const title = project ? `${project.name} · Cutroom` : "Cutroom";
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
 
   const loadProjects = useCallback(async () => {
     const request = ++projectListRequest.current;
@@ -340,11 +346,10 @@ export function App() {
   }, [projectId]);
 
   // Agents create projects while the page is open, so the list reloads whenever the link
-  // names a project it lacks and each time the picker opens.
+  // names a project it lacks and each time Home opens.
   const known = project !== undefined;
-  const browsing = dialog === "projects";
   useEffect(() => {
-    if (known && !browsing) return;
+    if (known) return;
     const load = () =>
       void loadProjects().catch((error: unknown) => {
         setProjects((current) => current ?? []);
@@ -352,10 +357,9 @@ export function App() {
       });
     load();
     // Home also catches up on outside work when the window is looked at again.
-    if (known) return;
     window.addEventListener("focus", load);
     return () => window.removeEventListener("focus", load);
-  }, [projectId, known, browsing, loadProjects]);
+  }, [projectId, known, loadProjects]);
 
   useEffect(() => {
     void api("/status", statusSchema)
@@ -366,11 +370,7 @@ export function App() {
     const change = () => {
       const next = projectFromHash();
       const current = activeProjectId.current;
-      if (
-        current &&
-        next !== current &&
-        useWorkspace.getState().beforeProjectChange?.() === false
-      ) {
+      if (current && next !== current && !leaveProject()) {
         history.replaceState(
           null,
           "",
@@ -495,18 +495,19 @@ export function App() {
     setDialog(null);
   }
   function openProject(next: Project) {
-    if (
-      next.id !== projectId &&
-      useWorkspace.getState().beforeProjectChange?.() === false
-    )
-      return;
+    if (next.id !== projectId && !leaveProject()) return;
     projectOpening.current = null;
     setCreating(false);
     window.location.hash = `project/${encodeURIComponent(next.id)}`;
     setProjectId(next.id);
     setDialog(null);
     clearToasts();
-    document.title = `${next.name} · Cutroom`;
+  }
+  function openHome() {
+    if (!projectId || !leaveProject()) return;
+    window.location.hash = "";
+    setProjectId(null);
+    clearToasts();
   }
   const onContext = useCallback((value: EditorContext) => {
     context.current = value;
@@ -733,6 +734,7 @@ export function App() {
         (projects.length ? (
           <ProjectsHome
             projects={projects}
+            initialProjectId={lastProjectId.current}
             onOpen={openProject}
             onCreate={() => setDialog("create")}
             onImport={() => setPicker("directory")}
@@ -785,9 +787,10 @@ export function App() {
           <header className="shell-head-left">
             <button
               className="logo-button"
-              aria-label="Cutroom projects"
-              data-tip="Cutroom projects"
-              onClick={() => setDialog("projects")}
+              aria-label={keymap.fileProjectManager.label}
+              data-tip={keymap.fileProjectManager.label}
+              data-tip-keys={keymap.fileProjectManager.keys[0]}
+              onClick={openHome}
             >
               <Logo />
             </button>
@@ -1063,48 +1066,6 @@ export function App() {
             </EditorToolsContext.Provider>
           </section>
         </main>
-      )}
-      {dialog === "projects" && (
-        <Modal title="Projects" onClose={() => setDialog(null)}>
-          <div className="project-actions">
-            <button
-              className="primary-button"
-              onClick={() => setDialog("create")}
-            >
-              <Plus />
-              New project
-            </button>
-            <button
-              className="secondary-button"
-              onClick={() => {
-                setDialog(null);
-                setPicker("directory");
-              }}
-            >
-              <FolderOpen />
-              Open folder
-            </button>
-          </div>
-          <div className="project-list">
-            {projects?.map((item) => (
-              <button
-                key={item.id}
-                className="project-row"
-                onClick={() => openProject(item)}
-              >
-                <Folders size={23} weight="light" />
-                <span>
-                  <strong>{item.name}</strong>
-                  <small>{item.path.replace(/^\/home\/[^/]+/, "~")}</small>
-                </span>
-                {item.id === projectId && <Check size={16} />}
-              </button>
-            ))}
-            {projects?.length === 0 && (
-              <p className="quiet-message">Your projects will appear here.</p>
-            )}
-          </div>
-        </Modal>
       )}
       {dialog === "create" && (
         <Modal

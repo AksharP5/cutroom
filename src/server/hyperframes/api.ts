@@ -12,6 +12,7 @@ import { AGENT_HEADER } from "../../shared/review";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
+  availableAngles,
   defaultExportRange,
   compositionExportName,
   exportFilename,
@@ -161,6 +162,7 @@ import { readTrackMix, trackMixStamp } from "../timeline/mix";
 import { scanLoudness } from "../timeline/loudness";
 import { clipStems, stemProblem } from "../../shared/timeline/loudness";
 import {
+  applyTrackMix,
   compositionScope,
   mixCompositionInstances,
   parseComposition,
@@ -934,17 +936,16 @@ export function createHyperframesApi(
       input.directory ?? (await projectStatePath(project, "renders", true));
     if (!isAbsolute(directory))
       throw new HttpError(400, "Enter an absolute output folder.");
+    const suggestion = exportFilename(
+      compositionExportName(project.name, composition),
+      format,
+      input.scene,
+    );
     const filename =
       input.filename ??
-      (await nextExportName(
-        directory,
-        exportFilename(
-          compositionExportName(project.name, composition),
-          format,
-          input.scene,
-        ),
-        input,
-      ));
+      (input.angles
+        ? suggestion
+        : await nextExportName(directory, suggestion, input));
     // Enter the dialog's route with the caller's identity. It owns destination validation and registration.
     return api.request(
       new URL(`/projects/${encodeURIComponent(project.id)}/render`, c.req.url),
@@ -971,6 +972,7 @@ export function createHyperframesApi(
             captions: input.captions,
             stems: input.stems,
             scene: input.scene,
+            angles: input.angles,
             includeOverlays: input.includeOverlays,
           },
         }),
@@ -1086,7 +1088,9 @@ export function createHyperframesApi(
       throw new HttpError(400, "A GIF has no sound to deliver at a loudness.");
     if (cutroom.stems && format !== "wav")
       throw new HttpError(400, "Stems need a WAV export.");
-    if (cutroom.scene && format === "wav")
+    if (cutroom.scene && cutroom.angles)
+      throw new HttpError(400, "Choose either a scene or multiple angles.");
+    if ((cutroom.scene || cutroom.angles) && format === "wav")
       throw new HttpError(400, "Choose a video format to override the scene.");
     if (format === "wav" && (cutroom.chapters || cutroom.captions))
       throw new HttpError(
@@ -1095,6 +1099,36 @@ export function createHyperframesApi(
       );
     const project = await store.get(c.req.param("id"));
     const source = exportedComposition(composition);
+    const entry = resolve(project.path, source);
+    const angles = cutroom.angles;
+    const frozen =
+      angles &&
+      (await store.serializeMutation(project, async () => {
+        const base = await readComposition(project.id, source);
+        const available = availableAngles(base.timeline);
+        if (
+          !base.timeline.clips.some((clip) => clip.scene || clip.sceneSteps) ||
+          angles.some((angle) => !available.includes(angle))
+        )
+          throw new HttpError(400, "Choose angles on this timeline.");
+        const sources: Record<string, string> = { [entry]: base.parsed.html };
+        for (const path of await playedCompositions(project.path, source))
+          if (path !== source)
+            sources[resolve(project.path, path)] = (
+              await readSource(project, path)
+            ).content;
+        const mixed = await readTrackMix(store, project, sources);
+        for (const { path, html } of mixed)
+          if (path in sources) sources[path] = html;
+        return {
+          base,
+          sources,
+          mix: mixed.find((item) => item.path === entry),
+          captions:
+            cutroom.captions &&
+            (await placedCaptions(project, source, base.parsed, true)),
+        };
+      }));
     const {
       parsed,
       timeline,
@@ -1102,7 +1136,7 @@ export function createHyperframesApi(
       size: composed,
       variables,
       offline,
-    } = await readComposition(project.id, source);
+    } = frozen?.base ?? (await readComposition(project.id, source));
     // Every override must fit its declaration; the render route only checks that they are an object.
     const overrides = z
       .object({ variables: VariableValuesSchema.optional() })
@@ -1119,12 +1153,14 @@ export function createHyperframesApi(
         sizes,
         cutroom.includeOverlays,
       );
-    const missing = await offline(
-      format === "wav"
-        ? timeline.clips.filter((clip) => clip.hasAudio)
-        : (scene?.clips ?? timeline.clips),
-      values,
-    );
+    const missing = frozen
+      ? []
+      : await offline(
+          format === "wav"
+            ? timeline.clips.filter((clip) => clip.hasAudio)
+            : (scene?.clips ?? timeline.clips),
+          values,
+        );
     if (missing.length)
       throw new HttpError(
         422,
@@ -1158,17 +1194,22 @@ export function createHyperframesApi(
     const frames = cutroom.range ?? { start: 0, end: timeline.duration };
     const names = sidecarNames(cutroom.filename, cutroom);
     const sidecars = [];
-    const sourceSnapshot: Record<string, string> = {};
-    if (scene || names.captions)
+    const sourceSnapshot: Record<string, string> = frozen?.sources ?? {};
+    if (!frozen && (scene || names.captions))
       sourceSnapshot[resolve(project.path, source)] =
         scene?.html ?? parsed.html;
-    if (names.chapters)
+    if (names.chapters) {
+      const notes: string[] = [];
       sidecars.push({
         filename: names.chapters,
-        text: chaptersText(timeline, frames),
+        text: chaptersText(timeline, frames, notes),
+        notes,
       });
+    }
     if (names.captions) {
-      const placed = await placedCaptions(project, source, parsed, true);
+      const placed =
+        frozen?.captions ||
+        (await placedCaptions(project, source, parsed, true));
       if (!placed.length) throw new HttpError(400, noCaptions);
       for (const { file, content } of placed)
         sourceSnapshot[resolve(project.path, file)] = content;
@@ -1185,7 +1226,7 @@ export function createHyperframesApi(
         text: formatSubtitles(cues, "srt"),
       });
     }
-    if (sidecars.length || format === "wav") {
+    if (!frozen && (sidecars.length || format === "wav")) {
       const free = await nextExportName(directory, cutroom.filename, cutroom);
       if (free !== cutroom.filename)
         throw new HttpError(
@@ -1236,16 +1277,82 @@ export function createHyperframesApi(
         files: job.files,
       });
     }
+    const layouts = (clips: typeof timeline.clips) =>
+      new Map(
+        clips.flatMap((clip) =>
+          clip.sceneSteps ? [[clip.id, clip.sceneSteps] as const] : [],
+        ),
+      );
+    const passes: ExportRequest["passes"] = frozen ? [] : undefined;
+    if (frozen && passes && angles) {
+      for (const angle of angles) {
+        const filename = await nextExportName(
+          directory,
+          angle === "cut"
+            ? cutroom.filename
+            : exportFilename(
+                cutroom.filename.slice(0, -extname(cutroom.filename).length),
+                format,
+                angle,
+              ),
+          cutroom,
+        );
+        const companion = sidecarNames(filename, cutroom);
+        let html = frozen.sources[entry]!;
+        let clips = timeline.clips;
+        let error: string | undefined;
+        try {
+          if (angle !== "cut") {
+            const variant = sceneExport(
+              parsed,
+              angle,
+              composed,
+              sizes,
+              cutroom.includeOverlays,
+            );
+            clips = variant.clips;
+            html = frozen.mix
+              ? applyTrackMix(
+                  parseComposition(variant.html, frozen.mix.settings, {
+                    scope: compositionScope(source),
+                    mediaLengths: frozen.mix.lengths,
+                  }),
+                )
+              : variant.html;
+          }
+          const missing = await offline(clips, values);
+          if (missing.length)
+            error = `Restore these offline files before exporting: ${missing.join(", ")}.`;
+        } catch (problem) {
+          error = problem instanceof Error ? problem.message : String(problem);
+        }
+        passes.push({
+          angle,
+          filename,
+          html,
+          heldLayouts: layouts(clips),
+          error,
+          sidecars: sidecars.map((file) => ({
+            text: file.text,
+            filename:
+              file.filename === names.chapters
+                ? companion.chapters!
+                : companion.captions!,
+          })),
+        });
+      }
+    }
     await exportRequest.run(
       {
         ...cutroom,
         sidecars,
         sourceSnapshot,
-        heldLayouts: new Map(
-          (scene?.clips ?? timeline.clips).flatMap((clip) =>
-            clip.sceneSteps ? [[clip.id, clip.sceneSteps]] : [],
-          ),
-        ),
+        passes,
+        frozen: frozen && {
+          durationFrames: timeline.duration,
+          fps: timeline.fps,
+        },
+        heldLayouts: layouts(scene?.clips ?? timeline.clips),
         directory,
         range,
         checkRange:
@@ -1267,10 +1374,12 @@ export function createHyperframesApi(
       const started = z
         .object({ jobId: z.string(), status: z.string() })
         .parse(await c.res.json());
+      const job = renders.get(started.jobId);
       c.res = c.json({
         ...started,
-        outputPath: join(directory, cutroom.filename),
-        files: renders.get(started.jobId)?.files,
+        outputPath: job?.outputPath ?? join(directory, cutroom.filename),
+        files: job?.files,
+        angles: job?.angles,
       });
     }
   });
@@ -2969,6 +3078,7 @@ export function createHyperframesApi(
   });
   const snapshot = (job: NonNullable<ReturnType<typeof renders.get>>) => ({
     jobId: job.id,
+    angles: job.angles,
     projectId: job.projectId,
     composition: job.composition,
     checks: job.checks,
@@ -3137,6 +3247,7 @@ export function createHyperframesApi(
           event: "progress",
           data: JSON.stringify({
             progress: job.progress,
+            angles: job.angles,
             status: job.status,
             stage: job.stage,
             stageProgress: job.stageProgress,

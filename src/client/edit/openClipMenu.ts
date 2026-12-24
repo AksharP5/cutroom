@@ -88,6 +88,7 @@ export function openClipMenu(
 ) {
   const { view, selection } = useTimeline.getState();
   if (!view) return;
+  const { gap } = selection;
   const row = mediaRow(
     clicked ?? view.timeline.clips.find((clip) => selection.ids.has(clip.id)),
   );
@@ -95,6 +96,16 @@ export function openClipMenu(
     event,
     "Clip",
     clipMenuItems({
+      gap: gap && {
+        close: () =>
+          void editTimeline(projectId, "Close gap", () => [
+            { type: "closeGap", track: gap.track, at: gap.from },
+          ]),
+        closeAll: () =>
+          void editTimeline(projectId, "Close all gaps", () => [
+            { type: "closeGaps" },
+          ]),
+      },
       timeline: view.timeline,
       selection: selection.ids,
       frame: useTransport.getState().frame,

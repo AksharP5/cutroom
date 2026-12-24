@@ -305,6 +305,7 @@ test("MCP transcription status retains the legacy job shape through successful a
         model: "small.en",
         detectedLanguage: "en",
         wordCount: 1,
+        captionFiles: { filled: [], skipped: [] },
         durationSeconds: 2,
         speechOnsetSeconds: 0,
         transcriptPath,

@@ -226,4 +226,17 @@ test("an agent ripple delete marks a single tick at the cut point instead of spa
   await expect(tick).toBeVisible();
   await expect(tick).toHaveClass(/\btick\b/);
   await expect(page.locator("[data-agent-span]")).toHaveCount(1);
+  const shortened = await request.post(
+    `/api/cutroom/projects/${project.id}/commands`,
+    {
+      headers: { origin: baseURL! },
+      data: {
+        expectedRevision: (await read()).revision,
+        commands: [{ type: "removeRange", from: 0, to: 60, ripple: true }],
+      },
+    },
+  );
+  expect(shortened.ok()).toBe(true);
+  await expect(page.locator('[data-agent-span="frame:240"]')).toBeVisible();
+  await expect(tick).toHaveCount(0);
 });

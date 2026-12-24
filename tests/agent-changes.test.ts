@@ -372,6 +372,110 @@ test("shared script edits make one composition row that accepts, undoes, and red
   }
 });
 
+test("pending cuts follow later edits, while a split keeps both surviving changed pieces", async () => {
+  const fixture = await projectFixture();
+  const { app, store, review, request } = fixture;
+  app.route("/api/cutroom", createTimelineRoutes(store, review));
+  const project = await store.create({ name: "Review a shorter cut" });
+  const root = `/projects/${project.id}`;
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main data-composition-id="main" data-fps="30" data-duration="6"><div id="card" class="clip" data-start="0" data-duration="6" data-track-index="0">Card</div></main>`,
+  );
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await request(root + "/timeline?clipEdits=1")).json(),
+    );
+  const edit = async (command: unknown, agent = false) => {
+    const response = await app.request(`/api/cutroom${root}/commands`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(agent && { [AGENT_HEADER]: "external" }),
+      },
+      body: JSON.stringify({
+        expectedRevision: (await read()).revision,
+        commands: [command],
+      }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return TimelineViewSchema.parse(await response.json());
+  };
+  try {
+    const cut = (from: number, to: number, agent = false) =>
+      edit({ type: "removeRange", from, to, ripple: true }, agent);
+    await edit({ type: "setClip", clipId: "card", label: "New title" }, true);
+    const initial = await cut(120, 135, true);
+    expect(initial.agentMarks).toMatchObject([{ frame: 120, length: 15 }]);
+    const shortened = await cut(0, 60);
+    expect(shortened.agentMarks).toMatchObject([{ frame: 60, length: 15 }]);
+    expect(
+      (await createReviewService(store).changeSummary(project, "index.html"))
+        .agentMarks,
+    ).toEqual(shortened.agentMarks!);
+    const split = await edit({
+      type: "removeRange",
+      from: 15,
+      to: 30,
+      ripple: false,
+    });
+    expect(split.timeline.clips.length).toBeGreaterThan(
+      shortened.timeline.clips.length,
+    );
+    for (const { id } of split.timeline.clips)
+      expect(split.agentChanges).toContain(id);
+    expect(split.agentMarks).toEqual(shortened.agentMarks);
+    const inserted = await edit({
+      type: "insert",
+      mode: "insert",
+      at: 0,
+      track: 0,
+      clip: { kind: "title", id: "intro", text: "Start", duration: 30 },
+    });
+    expect(inserted.agentMarks).toMatchObject([{ frame: 90, length: 15 }]);
+    expect(inserted.agentChanges).not.toContain("intro");
+    expect((await cut(85, 95)).agentMarks).toEqual([]);
+    const undo = await request(root + "/history/undo", "POST", {});
+    expect(undo.status, await undo.clone().text()).toBe(200);
+    expect((await read()).agentMarks).toEqual(inserted.agentMarks);
+    expect(
+      (
+        await request(root + "/history/redo", "POST", {
+          entryId: (await undo.json()).entry.id,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await read()).agentMarks).toEqual([]);
+    await review.acceptChanges(project);
+    expect((await read()).agentChanges).toEqual([]);
+    await edit(
+      {
+        type: "insert",
+        mode: "insert",
+        at: 0,
+        track: 0,
+        clip: { kind: "title", id: "credit", text: "Credit", duration: 90 },
+      },
+      true,
+    );
+    const pieces = await edit({
+      type: "removeRange",
+      from: 30,
+      to: 60,
+      ripple: false,
+    });
+    const right = pieces.timeline.clips.find((clip) => clip.start === 60)!;
+    const tail = await edit({
+      type: "remove",
+      clipIds: ["credit"],
+      ripple: false,
+    });
+    expect(tail.agentChanges).toContain(right.id);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("agent ripple deletes exclude shifted downstream clips, record the cut frame, and still accept or undo as a whole", async () => {
   const fixture = await projectFixture();
   const { app, store, review } = fixture;
@@ -538,6 +642,34 @@ test("an agent ripple under a music bed marks the cut, not the bed's whole lengt
         .flatMap(({ clipId }) => clipId ?? [])
         .toSorted(),
     ).toEqual(["b", ...beds.map(({ id }) => id)].toSorted());
+    const adjust = async (command: unknown) => {
+      const view = await (await app.request(`${path}/timeline`)).json();
+      const response = await app.request(`${path}/commands`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expectedRevision: view.revision,
+          commands: [command],
+        }),
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      return TimelineViewSchema.parse(await response.json());
+    };
+    const nudged = await adjust({
+      type: "move",
+      clipIds: beds.map(({ id }) => id),
+      by: 3,
+    });
+    expect(nudged.agentMarks).toEqual(after.agentMarks);
+    await adjust({
+      type: "insert",
+      mode: "overwrite",
+      at: 120,
+      track: 2,
+      clip: { kind: "title", id: "title", text: "Opening", duration: 60 },
+    });
+    const moved = await adjust({ type: "move", clipIds: ["title"], by: 15 });
+    expect(moved.agentMarks).toEqual(after.agentMarks);
   } finally {
     await fixture.close();
   }

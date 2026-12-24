@@ -57,7 +57,12 @@ import { PROJECT_FONT } from "../../shared/fonts";
 import { guardFreezeHistory } from "./freezeHistory";
 import { rememberTimelineWrite } from "../timeline/watch";
 import { guardSceneRemoval } from "./historyDependencies";
-import { isMissing, projectPath, projectWritePath } from "./path";
+import {
+  isMissing,
+  projectPath,
+  projectWritePath,
+  unavailableProjectFile,
+} from "./path";
 
 export const HISTORY_UNAVAILABLE =
   "Undo is unavailable because Cutroom could not read the project history log.";
@@ -292,8 +297,13 @@ export async function createProjectStore(options: {
   };
   const get = async (id: string) => {
     const project = find(id);
-    await stat(project.path).catch(() => {
-      throw new HttpError(404, "The project folder is unavailable.");
+    await stat(project.path).catch((error: unknown) => {
+      if (unavailableProjectFile(error))
+        throw new HttpError(404, "The project folder was not found.");
+      throw new HttpError(
+        500,
+        `The project folder could not be opened. ${error instanceof Error ? error.message : String(error)}`,
+      );
     });
     return project;
   };
@@ -661,7 +671,14 @@ export async function createProjectStore(options: {
       const current = await Promise.all(
         projects.map(async (project) => ({
           ...project,
-          updatedAt: await projectEditedAt(project),
+          // One folder that cannot be read leaves the rest of the list whole.
+          updatedAt: await projectEditedAt(project).catch((error: unknown) => {
+            console.warn(
+              `Cutroom could not read when "${project.name}" was last edited:`,
+              error instanceof Error ? error.message : String(error),
+            );
+            return project.updatedAt;
+          }),
         })),
       );
       return current.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));

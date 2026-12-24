@@ -113,10 +113,12 @@ declare global {
     __cutroomAuditionGains?: WeakMap<HTMLMediaElement, GainNode>;
     /**
      * Await GPU work registered synchronously by `hf-seek` listeners through
-     * `event.detail.waitUntil(...)`; `videoFrames: false` skips the video-frame holds.
+     * `event.detail.waitUntil(...)`; `videoFrames: false` skips the video-frame holds, `offScreenCopies: false`
+     * only those of clips not shown now, which may never load.
      */
     __hfWaitForSeekCompletion?: (options?: {
       videoFrames?: boolean;
+      offScreenCopies?: boolean;
       timeoutMs?: number;
     }) => Promise<void>;
     /**

@@ -525,7 +525,8 @@ function MediaRow({
               run: () => place("insert"),
             },
             {
-              label: "Place on top",
+              label:
+                kind === "audio" ? "Place on a free track" : "Place on top",
               disabled: unplaceable,
               run: () => place("top"),
             },

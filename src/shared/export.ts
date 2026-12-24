@@ -2,13 +2,38 @@ import { z } from "zod";
 import { FpsSchema } from "./timeline/schema.ts";
 import type { Fps, Timeline } from "./timeline/schema";
 import { frameTime } from "./timeline/time.ts";
-import { SCENES } from "./timeline/scene.ts";
+import { angleOf, SCENES } from "./timeline/scene.ts";
 import { VariableValuesSchema } from "./variables.ts";
 
 export const exportFormats = ["mp4", "mov", "webm", "gif", "wav"] as const;
 export const ExportFormatSchema = z.enum(exportFormats);
 export const ExportSceneSchema = z.enum(SCENES).exclude(["half"]);
 export type ExportScene = z.infer<typeof ExportSceneSchema>;
+const angle = z.enum(["cut", "camera", "screen"]);
+export type ExportAngle = z.infer<typeof angle>;
+export const angleNames: Record<ExportAngle, string> = {
+  cut: "As cut",
+  camera: "Camera",
+  screen: "Screen",
+};
+const angles = z
+  .array(angle)
+  .min(2)
+  .max(3)
+  .refine(
+    (values) => new Set(values).size === values.length,
+    "Choose each angle once.",
+  )
+  .optional()
+  .describe(
+    'Video only: render two or three angles in order from the same edit, e.g. ["cut","camera","screen"]. Use instead of scene. The filename sets the base name.',
+  );
+export function availableAngles(timeline: Timeline) {
+  const roles = new Set(
+    timeline.clips.map((clip) => angleOf(timeline, clip)?.role),
+  );
+  return angle.options.filter((value) => value === "cut" || roles.has(value));
+}
 const includeOverlays = z
   .boolean()
   .optional()
@@ -69,6 +94,7 @@ const sidecars = {
 /** Extra intent on the existing Studio render request. Omit it for Studio's usual defaults. */
 export const ExportOptionsSchema = z.object({
   ...sidecars,
+  angles,
   scene: ExportSceneSchema.optional(),
   includeOverlays,
   filename: FilenameSchema.regex(mediaFilename, mediaFilenameMessage),
@@ -171,6 +197,7 @@ export function retimeFrames(
 export const ExportStartSchema = ExportDestinationSchema.partial()
   .extend({
     ...sidecars,
+    angles,
     scene: ExportSceneSchema.optional().describe(
       "Video only: show every camera and screen piece in this layout without editing the timeline. Omit for As cut. Requires a timeline with scenes.",
     ),
@@ -228,7 +255,16 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
   })
   .superRefine((input, context) => {
     const { format, filename, maxBitrate, loudness } = input;
-    if (input.scene && (format === "wav" || format === "resolve"))
+    if (input.angles && input.scene)
+      context.addIssue({
+        code: "custom",
+        path: ["angles"],
+        message: "Choose either a scene or multiple angles.",
+      });
+    if (
+      (input.scene || input.angles) &&
+      (format === "wav" || format === "resolve")
+    )
       context.addIssue({
         code: "custom",
         path: ["scene"],
@@ -428,8 +464,24 @@ const ExportChecksSchema = z.discriminatedUnion("status", [
 ]);
 export type ExportChecks = z.infer<typeof ExportChecksSchema>;
 
+export const AngleResultSchema = z.object({
+  angle,
+  status: z.enum(["waiting", "rendering", "complete", "failed", "cancelled"]),
+  outputPath: z.string(),
+  files: z.array(z.string()).optional(),
+  error: z.string().optional(),
+  notes: z.array(z.string()).optional(),
+  sizeBytes: z.number().optional(),
+  checks: ExportChecksSchema.optional(),
+  loudness: ExportDeliveredLoudnessSchema.optional(),
+  audioLoweredDb: z.number().optional(),
+  captureNotes: z.array(ExportCaptureNoteSchema).optional(),
+});
+export type AngleResult = z.infer<typeof AngleResultSchema>;
+
 export const ExportJobSchema = z.object({
   jobId: z.string(),
+  angles: z.array(AngleResultSchema).optional(),
   projectId: z.string(),
   composition: z.string().optional(),
   checks: ExportChecksSchema.optional(),
@@ -510,15 +562,16 @@ export function exportChapters(
   timeline: Pick<Timeline, "markers" | "fps">,
   range: z.infer<typeof ExportRangeSchema>,
 ) {
-  const chapters = timeline.markers
-    .filter(
-      ({ frame, name }) =>
-        frame >= range.start && frame < range.end && name.trim(),
-    )
-    .map(({ frame, name }) => ({
-      frame: frame - range.start,
-      name: name.trim(),
-    }))
+  const starts = new Map<number, string>();
+  const omitted: string[] = [];
+  for (const { frame, name } of timeline.markers) {
+    if (frame < range.start || frame >= range.end || !name.trim()) continue;
+    const previous = starts.get(frame);
+    if (previous) omitted.push(previous);
+    starts.set(frame, name.trim());
+  }
+  const chapters = [...starts]
+    .map(([frame, name]) => ({ frame: frame - range.start, name }))
     .sort((a, b) => a.frame - b.frame);
   if (chapters.length < 3)
     return { problem: "Needs 3 named markers in range." };
@@ -529,7 +582,7 @@ export function exportChapters(
     )
       return { problem: "Leave 10 seconds between chapters." };
   }
-  return { chapters };
+  return { chapters, omitted };
 }
 
 export const noCaptions = "Add a captions track first.";

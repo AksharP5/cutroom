@@ -224,6 +224,89 @@ test("the clip menu acts on the selection through the same edits as the keys", a
   await expect.poll(read).toEqual(before);
 });
 
+test("a right-click on a gap closes that gap or every gap, each in one Undo", async ({
+  page,
+  request,
+}) => {
+  const { project, timeline, read } = await open(page, request);
+  const url = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${url}/timeline`)).json(),
+  );
+  const added = await request.post(`${url}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [150, 240, 330].map((at, index) => ({
+        type: "insert",
+        track: 0,
+        at,
+        clip: {
+          kind: "title",
+          id: `card-${index + 1}`,
+          text: "Card",
+          duration: 30,
+        },
+      })),
+    },
+  });
+  expect(added.ok(), await added.text()).toBe(true);
+  await expect(timeline.locator("[data-clip]")).toHaveCount(6);
+  const starts = async () =>
+    Object.fromEntries(
+      (await read()).clips.map(({ id, start }) => [id, start]),
+    );
+  const placed = {
+    picture: 0,
+    sound: 0,
+    title: 180,
+    "card-1": 150,
+    "card-2": 240,
+    "card-3": 330,
+  };
+  expect(await starts()).toEqual(placed);
+  const openGap = async () => {
+    const left = (await timeline
+      .locator('[data-clip="card-2"]')
+      .boundingBox())!;
+    const right = (await timeline
+      .locator('[data-clip="card-3"]')
+      .boundingBox())!;
+    await page.mouse.click(
+      (left.x + left.width + right.x) / 2,
+      left.y + left.height / 2,
+      { button: "right" },
+    );
+    await expect(timeline.locator("[data-gap]")).toHaveCount(1);
+    return menu(page, "Clip");
+  };
+
+  await (
+    await openGap()
+  )
+    .getByRole("menuitem", { name: "Close gap", exact: true })
+    .click();
+  await expect.poll(starts).toEqual({ ...placed, "card-3": 270 });
+  await page.keyboard.press("Control+z");
+  await expect.poll(starts).toEqual(placed);
+
+  // The gap the title plays across stays, and the title stays over it.
+  await (
+    await openGap()
+  )
+    .getByRole("menuitem", { name: "Close all gaps", exact: true })
+    .click();
+  await expect.poll(starts).toEqual({
+    ...placed,
+    "card-1": 120,
+    title: 150,
+    "card-2": 210,
+    "card-3": 240,
+  });
+  await expect(page.getByText("Left 1 gap with clips on V2.")).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await expect.poll(starts).toEqual(placed);
+});
+
 test("the row under the pointer takes the backing, and the keys take it from there", async ({
   page,
   request,

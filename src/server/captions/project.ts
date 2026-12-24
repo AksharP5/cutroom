@@ -6,9 +6,10 @@ import {
 } from "@hyperframes/studio-server";
 import type { FileMutationInput } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
-import { captionText } from "../../shared/captions";
+import { CaptionLayoutSchema, captionText } from "../../shared/captions";
 import type {
   CaptionHandEdit,
+  CaptionLayout,
   CaptionStyle,
   Captions,
   CaptionsView,
@@ -45,6 +46,7 @@ import { playedTranscript } from "../transcript/played";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
 import { readTimeline } from "../timeline/read";
 import {
+  captionLayout,
   carryChange,
   groupWords,
   readCaptions,
@@ -107,6 +109,7 @@ export async function placedCaptions(
   sourceFile: string,
   source: string | ParsedComposition,
   strict = false,
+  transcripts: readonly Transcript[] = [],
 ): Promise<PlacedCaptions[]> {
   if (typeof source === "string" && !/data-track-kind/i.test(source)) return [];
   const parsed =
@@ -161,7 +164,7 @@ export async function placedCaptions(
         );
       start = secondsOf(window.start);
     }
-    placed.push({
+    const item = {
       clipId: id,
       start,
       duration: Number(attrs["data-duration"] ?? 0),
@@ -172,7 +175,13 @@ export async function placedCaptions(
       content: written.content,
       version: written.version,
       ...read,
-    });
+    };
+    const transcript =
+      !item.captions.layout &&
+      transcripts.find(({ id }) => id === item.captions.transcriptId);
+    placed.push(
+      transcript ? recognizeLayout(item, transcript, parsed.html) : item,
+    );
   }
   return placed;
 }
@@ -290,9 +299,10 @@ export function layoutCaptions(
   edits: ReadonlyMap<string, string>,
   composition: { fps: Fps; width: number; height: number; duration: number },
   wordTransforms: Captions["wordTransforms"] = {},
+  layout: CaptionLayout = {},
 ) {
   const words = playedWords(view, edits, composition.duration);
-  const groups = groupWords(words, composition).map((group) => ({
+  const groups = groupWords(words, composition, layout).map((group) => ({
     ...group,
     end: Math.min(group.end, composition.duration),
   }));
@@ -302,6 +312,7 @@ export function layoutCaptions(
     transcriptId: view.id,
     edits: Object.fromEntries(edits),
     wordTransforms,
+    layout,
     groups: [],
   };
   if (!groups.length) return { captions, placement: null };
@@ -377,8 +388,9 @@ function ownLines({ captions, frame }: PlacedCaptions, transcript: Transcript) {
     ...(frame.width >= frame.height ? [{ width: 16, height: 9 }] : []),
   ].some((size) => {
     const groups = groupWords(
-      wordsWhenBroken(timed, texts, breaks, size),
+      wordsWhenBroken(timed, texts, breaks, size, captions.layout),
       size,
+      captions.layout,
     );
     return (
       groups.length === captions.groups.length &&
@@ -392,6 +404,35 @@ function ownLines({ captions, frame }: PlacedCaptions, transcript: Transcript) {
       })
     );
   });
+}
+
+function recognizeLayout(
+  placed: PlacedCaptions,
+  transcript: Transcript,
+  page: string,
+) {
+  const { captions, content, frame } = placed;
+  const current = captionLayout(captions, frame);
+  const bottom = Number(
+    /\.caption-stage\{[^}]*bottom:([\d.]+)%/.exec(content)?.[1],
+  );
+  const fontSize = Number(
+    /\.caption-group\{[^}]*font-size:([\d.]+)px/.exec(content)?.[1],
+  );
+  const layout = CaptionLayoutSchema.safeParse({
+    ...(bottom !== current.bottom && { bottom }),
+    ...(fontSize !== current.fontSize && { fontSize }),
+    ...(!ownLines(placed, transcript) && { lines: current.lines }),
+  }).data;
+  if (!layout || !Object.keys(layout).length) return placed;
+  const candidate = { ...placed, captions: { ...captions, layout } };
+  if (layout.lines && !ownLines(candidate, transcript)) layout.hold = true;
+  if (
+    !ownLines(candidate, transcript) ||
+    !writtenByCutroom(content, candidate, page)
+  )
+    return placed;
+  return candidate;
 }
 
 /**
@@ -413,6 +454,8 @@ function handEditsOf(
         placed.captions.style,
         captionEdits(placed.captions, transcript),
         composition,
+        placed.captions.wordTransforms,
+        placed.captions.layout,
       ).captions,
       placed.captions,
     );
@@ -449,12 +492,16 @@ function showsWords(
   { fps, duration }: Pick<CompositionFrame, "fps" | "duration">,
 ) {
   const played = new Map(
-    playedWords(view, new Map(), duration).map((word) => [word.id, word]),
+    playedWords(view, new Map(), duration).map((word, index) => [
+      word.id,
+      { ...word, index },
+    ]),
   );
   const near = toSeconds(1, fps) / 2;
   const shown = new Set<string>();
-  const ends = pieces.map((piece) => piece.start + piece.duration);
-  for (const [index, piece] of pieces.entries()) {
+  const ordered = pieces.toSorted((a, b) => a.start - b.start);
+  const ends = ordered.map((piece) => piece.start + piece.duration);
+  for (const [index, piece] of ordered.entries()) {
     const offset = piece.start - piece.offset;
     for (const group of piece.captions.groups) {
       const from = Math.max(piece.start, offset + group.start);
@@ -466,7 +513,11 @@ function showsWords(
         const at = offset + start;
         // A split line's other words belong to the piece that plays them.
         if (at < piece.start - near || at >= ends[index]!) continue;
-        if (Math.abs(at - word.start) > near) return false;
+        if (
+          Math.abs(at - word.start) > near ||
+          (!shown.has(id) && word.index !== shown.size)
+        )
+          return false;
         if (
           word.end > ends[index]! + near &&
           !pieces.some((next) => Math.abs(next.start - ends[index]!) < near)
@@ -578,6 +629,7 @@ export function captionsView(
     style: placed.captions.style,
     font: placed.captions.font,
     fonts: timeline.fonts ?? [],
+    layout: captionLayout(placed.captions, placed.frame),
     stale,
     handEdits: handEdits(pieces, transcript, timeline, composition, html),
     cues: captionCues(placed),
@@ -590,9 +642,7 @@ export function captionsView(
  * Words' moves at another picture size. Captions are as large as the picture's shorter side makes
  * them, so a moved word keeps its place in the line.
  */
-function transformsAt(captions: Captions, from: Size, to: Size) {
-  const ratio =
-    Math.min(to.width, to.height) / Math.min(from.width, from.height);
+function transformsAt(captions: Captions, ratio: number) {
   if (ratio === 1) return captions.wordTransforms;
   const scaled = (offset: number | undefined) =>
     offset === undefined ? undefined : Number((offset * ratio).toFixed(3));
@@ -621,9 +671,19 @@ export async function captionsWrite(
   size: Size = placed.frame,
 ): Promise<FileMutationInput> {
   const frame = { id: placed.frame.id, width: size.width, height: size.height };
+  const ratio =
+    Math.min(size.width, size.height) /
+    Math.min(placed.frame.width, placed.frame.height);
   const written = {
     ...captions,
-    wordTransforms: transformsAt(captions, placed.frame, frame),
+    wordTransforms: transformsAt(captions, ratio),
+    ...(ratio !== 1 &&
+      captions.layout?.fontSize && {
+        layout: {
+          ...captions.layout,
+          fontSize: Number((captions.layout.fontSize * ratio).toFixed(4)),
+        },
+      }),
   };
   const after = renderCaptions(written, frame, duration, page);
   remember(fileContentVersion(after), {
@@ -702,11 +762,13 @@ export async function followCaptions(
   page: string,
   {
     style,
+    layout: settings,
     before,
     replaced,
     rewrite = false,
   }: {
     style?: CaptionStyle;
+    layout?: CaptionLayout;
     /** Clip ids before the edit these captions follow; a captions piece with a new id is its split. */
     before?: ReadonlySet<string>;
     /**
@@ -762,6 +824,10 @@ export async function followCaptions(
         ),
     { fps, ...frame },
     replaced ? {} : placed.captions.wordTransforms,
+    settings ??
+      (replaced
+        ? { ...placed.captions.layout, lines: undefined }
+        : placed.captions.layout),
   );
   const placement = layout.placement;
   // An edit that opens time inside the captions clip splits it; they follow the words as one clip.
@@ -873,24 +939,26 @@ export async function followTranscript(
   sourceFile: string,
   html: string,
   settings: TimelineSettings,
-  options: { style?: CaptionStyle; replaced?: Transcript["words"] } = {},
+  options: {
+    style?: CaptionStyle;
+    replaced?: Transcript["words"];
+    layout?: CaptionLayout;
+  } = {},
 ) {
   const { parsed } = await readTimeline(project, sourceFile, html, settings);
   const frame = captionsFrame(parsed, parsed.timeline);
+  const { replaced } = options;
+  const previous = replaced ? { ...transcript, words: replaced } : transcript;
   const placed = await placedCaptions(
     project,
     sourceFile,
     parsed,
     options.replaced !== undefined,
+    [previous],
   );
-  const { replaced } = options;
   const edited = handEdits(
     placed.filter((item) => item.captions.transcriptId === transcript.id),
-    await playedTranscript(
-      project,
-      replaced ? { ...transcript, words: replaced } : transcript,
-      parsed.timeline.clips,
-    ),
+    await playedTranscript(project, previous, parsed.timeline.clips),
     parsed.timeline,
     { fps: parsed.timeline.fps, ...frame },
     html,
@@ -902,7 +970,7 @@ export async function followTranscript(
     frame,
     placed,
     html,
-    { ...options, rewrite: edited.length > 0 },
+    { ...options, rewrite: edited.length > 0 || !!options.layout },
   );
   if (!followed) return null;
   return {
@@ -960,10 +1028,9 @@ export async function followEdit(
   // Placed as the edit left them: a ripple shortens or moves the captions clips, and an edit
   // that opens time inside one splits it into pieces that play the same file.
   const byFile = new Map(
-    (await placedCaptions(project, sourceFile, parsed)).map((item) => [
-      item.file,
-      item,
-    ]),
+    (await placedCaptions(project, sourceFile, parsed, false, own)).map(
+      (item) => [item.file, item],
+    ),
   );
   const placedIn = ({ clips, fps }: Timeline) =>
     clips.flatMap((clip) => {

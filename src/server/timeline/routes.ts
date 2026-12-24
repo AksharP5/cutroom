@@ -28,6 +28,7 @@ import { projectViews } from "../projects/view";
 import { projectMutationGuard } from "../projects/authorization";
 import { AGENT_HEADER, passHoldingStatuses } from "../../shared/review";
 import type { ReviewService } from "../projects/review";
+import type { Movement } from "../projects/reviewLedger";
 import { z } from "zod";
 import { Hono } from "hono";
 import type { PlacementCheck } from "../hyperframes/placement";
@@ -43,7 +44,7 @@ import { fileContentVersion } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import type { OfflinePictures } from "../../shared/preview";
-import type { Project, ProjectSummary } from "../../shared/project";
+import type { Annotation, Project, ProjectSummary } from "../../shared/project";
 import {
   TimelineError,
   applyAll,
@@ -51,12 +52,20 @@ import {
   canonicalSeconds,
   canonicalTimeline,
   clipEnd,
+  ripplePosition,
   toSeconds,
   copyClips,
   trackLabel,
 } from "../../shared/timeline/apply";
-import type { ClipOrigin } from "../../shared/timeline/apply";
+import type { ClipOrigin, Ripple } from "../../shared/timeline/apply";
 import { durationLabel } from "../../shared/timeline/timecode";
+import { resolveClip } from "../../shared/timeline/clipTiming";
+import {
+  decimalFraction,
+  secondsAtSource,
+  sourceAt,
+  sourceSeconds,
+} from "../../shared/timeline/piece";
 import { placeScenes } from "../../shared/timeline/scene";
 import {
   AnimationFeedbackSchema,
@@ -150,6 +159,7 @@ import { undeclaredFontReason } from "./titles";
 import {
   GradeLutSaveSchema,
   GradeMatchSchema,
+  needsGradeCapture,
 } from "../../shared/timeline/grade";
 import { matchGrade } from "../grade/match";
 import { addLut, bakeGrade, readCube } from "../grade/luts";
@@ -177,6 +187,109 @@ const refused = (c: Context, error: unknown) => {
     422,
   );
 };
+
+function moveNotes(
+  notes: Annotation[],
+  composition: string,
+  before: Timeline,
+  after: Timeline,
+  ripples: Ripple[],
+) {
+  if (!ripples.length) return false;
+  const { fps } = before;
+  let notesMoved = false;
+  const move = (seconds: number, end = false) => {
+    const frame = (seconds * fps.num) / fps.den;
+    const rounded = Math.round(frame);
+    const original = Math.abs(frame - rounded) < 0.001 ? rounded : frame;
+    const position = ripplePosition(original, ripples, end);
+    return {
+      time:
+        position.frame === original && !position.removed
+          ? seconds
+          : toSeconds(position.frame, fps),
+      removed: position.removed,
+    };
+  };
+  for (const note of notes) {
+    if (note.compositionPath !== composition) continue;
+    const { time, endTime } = note.position ?? note;
+    const start = move(time);
+    let cutSource = note.position?.cutSource;
+    let footageRemoved = start.removed
+      ? (true as const)
+      : note.position?.footageRemoved;
+    if (start.removed && !note.position?.footageRemoved) {
+      const mix = trackMix(before);
+      const playing = before.clips.filter(
+        (clip) =>
+          clipVisible(clip, mix) &&
+          clip.src &&
+          !clip.loop &&
+          (clip.kind === "video" || clip.kind === "audio") &&
+          toSeconds(clip.start, fps) <= time &&
+          time < toSeconds(clipEnd(clip), fps),
+      );
+      const clip =
+        playing.find((clip) => clip.id === note.elementId) ??
+        playing.findLast((clip) => clip.kind === "video") ??
+        playing[0];
+      if (clip?.src)
+        cutSource = {
+          src: clip.src,
+          track: clip.track,
+          time: sourceSeconds(
+            sourceAt(resolveClip(clip, fps), decimalFraction(time)),
+          ),
+        };
+    } else if (cutSource) {
+      const left = move(time, true).time;
+      if (left < start.time) {
+        for (const clip of after.clips) {
+          if (
+            clip.src !== cutSource.src ||
+            clip.track !== cutSource.track ||
+            clip.loop ||
+            !clip.enabled
+          )
+            continue;
+          const restored = canonicalSeconds(
+            secondsAtSource(resolveClip(clip, fps), cutSource.time),
+          );
+          if (
+            restored < left ||
+            restored >= start.time ||
+            restored < toSeconds(clip.start, fps) ||
+            restored >= toSeconds(clipEnd(clip), fps)
+          )
+            continue;
+          start.time = restored;
+          footageRemoved = undefined;
+          cutSource = undefined;
+          break;
+        }
+      }
+    }
+    const end =
+      endTime === undefined
+        ? undefined
+        : Math.max(start.time, move(endTime, true).time);
+    if (
+      start.time === time &&
+      end === endTime &&
+      footageRemoved === note.position?.footageRemoved
+    )
+      continue;
+    note.position = {
+      time: start.time,
+      endTime: end,
+      footageRemoved,
+      cutSource,
+    };
+    notesMoved = true;
+  }
+  return notesMoved;
+}
 
 /** The fields a split or trim rewrites on the piece it leaves; the rest stay the clip's own. */
 const CUT_FIELDS = [
@@ -210,7 +323,8 @@ function rippleDiff(
   namedClipIds: ReadonlySet<string>,
   origins: ReadonlyMap<string, ClipOrigin>,
   cutTracks: ReadonlySet<number>,
-): { shiftedClipIds: Set<string>; cutClipIds: Set<string>; frames: number[] } {
+  ripples: Ripple[],
+) {
   const afterById = new Map(after.clips.map((clip) => [clip.id, clip]));
   const beforeById = new Map(before.clips.map((clip) => [clip.id, clip]));
   const uncut = (clip: Clip) => {
@@ -248,10 +362,20 @@ function rippleDiff(
     Array<{ beforeStart: number; delta: number }>
   >();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
+  const movement: Movement = { ripples, splits: [], removed: [] };
+  const parents = new Map<string, string>();
+  for (const [id, origin] of origins) {
+    if (!("copyOf" in origin)) continue;
+    const parent = parents.get(origin.copyOf) ?? origin.copyOf;
+    parents.set(id, parent);
+    if (afterById.has(id) && beforeById.has(parent))
+      movement.splits.push([parent, id]);
+  }
 
   for (const prev of before.clips) {
     const next = afterById.get(prev.id);
     if (!next) {
+      movement.removed.push(prev.id);
       const list = removedByTrack.get(prev.track) ?? [];
       list.push({ from: prev.start, to: prev.start + prev.duration });
       removedByTrack.set(prev.track, list);
@@ -301,6 +425,10 @@ function rippleDiff(
     shiftedClipIds,
     cutClipIds,
     frames: [...cutFrames].sort((a, b) => a - b),
+    movement:
+      ripples.length || movement.splits.length || movement.removed.length
+        ? movement
+        : undefined,
   };
 }
 
@@ -645,6 +773,7 @@ export function createTimelineRoutes(
         )
           lengths.set(clip.src, clip.sourceDuration);
     const origins = new Map<string, ClipOrigin>();
+    const ripples: Ripple[] = [];
     const shifts = new Map<string, number>();
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
@@ -674,7 +803,7 @@ export function createTimelineRoutes(
       );
     }
     // A speed change can cut other tracks without naming them, so its row says where, as an agent's does.
-    const ripples =
+    const observeRipples =
       agent ||
       batch.commands.some(
         ({ type }) => type === "setTiming" || type === "setSpeed",
@@ -687,19 +816,20 @@ export function createTimelineRoutes(
     const edited = canonicalTimeline(
       (plan && format && placeScenes(plan.timeline, format, sizes)) ??
         applyAll(timelineBefore, batch.commands, {
+          ripples,
           composition,
           joinSourceRefusal,
           rippleTakes,
           canRejoin: rejoinSourceCheck(current.parsed, origins, snapshots),
           onCreate: (id, origin) => origins.set(id, origin),
-          onRippleShorten: ripples
+          onRippleShorten: observeRipples
             ? ({ track, id }) =>
                 shortened.set(
                   track,
                   (shortened.get(track) ?? new Set()).add(id),
                 )
             : undefined,
-          onRippleCut: ripples
+          onRippleCut: observeRipples
             ? (track, name, framesRemoved) => {
                 const previous = cuts.get(track);
                 cuts.set(track, {
@@ -710,7 +840,7 @@ export function createTimelineRoutes(
                 });
               }
             : undefined,
-          onRippleGap: ripples
+          onRippleGap: observeRipples
             ? (track, name) =>
                 gaps.set(track, {
                   name,
@@ -1087,6 +1217,7 @@ export function createTimelineRoutes(
       namedClipIds,
       origins,
       new Set(cuts.keys()),
+      ripples,
     );
     return {
       label,
@@ -1132,6 +1263,7 @@ export function createTimelineRoutes(
         : undefined,
       // A bed or grade the ripple only cut is marked by its cut frame, not its whole length.
       cutClipIds: diff.cutClipIds,
+      movement: diff.movement,
       batchLabels:
         cutSuffix ||
         summaries.length > 1 ||
@@ -1197,6 +1329,13 @@ export function createTimelineRoutes(
           frozen,
           async () => {
             if (
+              moveNotes(
+                document.annotations,
+                composition,
+                timelineBefore,
+                timeline,
+                ripples,
+              ) ||
               !Bun.deepEquals(
                 settings,
                 timelines[composition] ?? emptyTimelineSettings(),
@@ -1260,6 +1399,7 @@ export function createTimelineRoutes(
       ...(await prepared.save()),
       shiftedClipIds: prepared.shiftedClipIds,
       marks: prepared.marks,
+      movement: prepared.movement,
       ripples: prepared.cutSuffix,
     };
   };
@@ -1478,6 +1618,11 @@ export function createTimelineRoutes(
     const { parsed } = await read(project, composition);
     const clip = parsed.timeline.clips.find((each) => each.id === input.clipId);
     if (!clip) throw new HttpError(404, `There is no clip ${input.clipId}.`);
+    if (needsGradeCapture(clip.gradeExtras))
+      throw new HttpError(
+        422,
+        "A LUT can't reproduce this clip's source effects or external LUT.",
+      );
     if (!clip.grade)
       throw new HttpError(
         409,
@@ -1894,6 +2039,7 @@ export function createTimelineRoutes(
               batchLabels: prepared.batchLabels,
               frame: prepared.frame,
               marks: prepared.marks,
+              movement: prepared.movement,
               shiftedClipIds: prepared.shiftedClipIds,
               cutClipIds: prepared.cutClipIds,
             },
@@ -1905,6 +2051,7 @@ export function createTimelineRoutes(
           batchLabels: (result) => result.batchLabels,
           frame: (result) => result.frame,
           marks: (result) => result.marks,
+          movement: (result) => result.movement,
           shiftedClipIds: (result) => result.shiftedClipIds,
           cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,

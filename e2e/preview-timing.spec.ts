@@ -43,6 +43,7 @@ async function fixture(
     indented = false,
     pipeline = false,
     audio = "sine=frequency=440:duration=10",
+    title = "Chapter one",
   } = {},
 ) {
   const project = ProjectSchema.parse(
@@ -76,7 +77,7 @@ async function fixture(
   ]);
   const videoBox = "position:absolute;inset:0;width:100%;height:100%";
   const videoStyle = pipeline ? ` style="${videoBox}"` : "";
-  const composition = `<!doctype html><html><head><style>html,body{margin:0;background:#111}main{position:relative;width:640px;height:360px}${pipeline ? "" : `video{${videoBox}}`}#title{position:absolute;top:20px;left:20px;color:white;font:24px sans-serif}${css}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-fps="30000/1001" data-duration="10"><video id="v1" src="talk.mp4" muted data-link="p1" data-start="0" data-duration="2.535867" data-media-start="0" data-track-index="0"${videoStyle}></video><audio id="a1" src="talk.mp4" data-link="p1" data-start="0" data-duration="2.535867" data-media-start="0" data-track-index="1"></audio><video id="v2" src="talk.mp4" muted data-link="p2" data-start="2.535867" data-duration="7.464133" data-media-start="2.535867" data-track-index="0"${videoStyle}></video><audio id="a2" src="talk.mp4" data-link="p2" data-start="2.535867" data-duration="7.464133" data-media-start="2.535867" data-track-index="1"></audio><div id="title" class="clip" data-start="1" data-duration="3" data-track-index="2">Chapter one</div></main></body></html>`;
+  const composition = `<!doctype html><html><head><style>html,body{margin:0;background:#111}main{position:relative;width:640px;height:360px}${pipeline ? "" : `video{${videoBox}}`}#title{position:absolute;top:20px;left:20px;color:white;font:24px sans-serif}${css}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-fps="30000/1001" data-duration="10"><video id="v1" src="talk.mp4" muted data-link="p1" data-start="0" data-duration="2.535867" data-media-start="0" data-track-index="0"${videoStyle}></video><audio id="a1" src="talk.mp4" data-link="p1" data-start="0" data-duration="2.535867" data-media-start="0" data-track-index="1"></audio><video id="v2" src="talk.mp4" muted data-link="p2" data-start="2.535867" data-duration="7.464133" data-media-start="2.535867" data-track-index="0"${videoStyle}></video><audio id="a2" src="talk.mp4" data-link="p2" data-start="2.535867" data-duration="7.464133" data-media-start="2.535867" data-track-index="1"></audio><div id="title" class="clip" data-start="1" data-duration="3" data-track-index="2">${title}</div></main></body></html>`;
   await writeFile(
     join(project.path, "index.html"),
     indented
@@ -584,6 +585,42 @@ async function matchesFresh(
     await control.close();
   }
 }
+
+test("moving the pointer over a clip without inline styles keeps the next edit in the same document", async ({
+  page,
+  request,
+}) => {
+  const { edit } = await fixture(
+    request,
+    page,
+    "",
+    "#title{pointer-events:none}",
+    {
+      title: '<span>Chapter</span> <span style="color: red">one</span>',
+    },
+  );
+  await seek(page, 45);
+  const title = page.frameLocator("iframe[data-live]").locator("#title");
+  const original = await title.evaluate(() => performance.timeOrigin);
+  const words = title.locator("span");
+  const styles = () =>
+    words.evaluateAll((words) =>
+      words.map((word) => word.getAttribute("style")),
+    );
+  const expected = [null, "color: red"];
+  expect(await styles()).toEqual(expected);
+  const { x, y, width, height } = (await words.first().boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await expect(page.locator(".edit-select-hover")).toHaveAttribute(
+    "data-outlined",
+    "title",
+  );
+  const previous = await token(page);
+  await edit([{ type: "move", clipIds: ["title"], by: 1, mode: "overwrite" }]);
+  await waitForPreview(page, { after: previous });
+  expect(await title.evaluate(() => performance.timeOrigin)).toBe(original);
+  expect(await styles()).toEqual(expected);
+});
 
 test("a timing edit after the playhead crosses a cut keeps the document", async ({
   page,

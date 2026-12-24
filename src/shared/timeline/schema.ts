@@ -13,7 +13,7 @@ import {
   FxNodeSchema,
   MAX_FX_NODES,
 } from "./fx.ts";
-import { GradeEditSchema, GradeSchema } from "./grade.ts";
+import { GradeEditSchema, GradeExtrasSchema, GradeSchema } from "./grade.ts";
 import { BackgroundEditSchema, BackgroundSchema } from "./background.ts";
 import {
   ElementStyleEditSchema,
@@ -492,8 +492,11 @@ export const ClipSchema = z.object({
   grade: GradeSchema.nullable()
     .default(null)
     .describe(
-      "The colour grade on a video, image or adjustment layer, from HyperFrames' data-color-grading: adjust, wheels, curves, hueCurves, secondaries and a look lut, mixed by intensity. null is ungraded. Change it with setClip.grade; sourceRestrictions.grade says why it cannot be changed.",
+      "The editable colour grade on a video, image or adjustment layer. Change it with setClip.grade; sourceRestrictions.grade says why it cannot be changed.",
     ),
+  gradeExtras: GradeExtrasSchema.optional().describe(
+    "Additional settings kept in the clip's source through grade edits and resets. An effect or a source-only LUT uses frame capture. A source-only LUT cannot be replaced with setClip.",
+  ),
   gradeFrom: z
     .literal("source")
     .optional()
@@ -1118,6 +1121,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
       "Close the empty gap between clips on a track. Everything after it moves earlier by its length on participating tracks. Refused when a clip on one of those tracks is in the gap, naming it. The space after a track's last clip is not a gap.",
     ),
   z
+    .object({ type: z.literal("closeGaps") })
+    .describe(
+      "Close every gap on the timeline at once: each stretch where nothing plays on the lowest video track or on any unlocked track with sync lock on. Everything after a gap moves earlier together, markers and review notes too, and generated captions are laid out again. Nothing is cut. A gap that a title, B-roll or sound plays across stays open, as does one that would put linked clips out of sync; notices says how many and on which tracks. Refused when there is no gap to close.",
+    ),
+  z
     .object({
       type: z.literal("slip"),
       clipId,
@@ -1311,7 +1319,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       grade: GradeEditSchema.nullable()
         .optional()
         .describe(
-          "Change a video, image or adjustment layer's colour grade: fields left out keep their values; null removes the whole grade. On a clip whose file has a source grade, an edit starts the clip's own grade from the source grade and null returns the clip to it. Check the picture with timeline_view.",
+          "Change a video, image or adjustment layer's colour grade: fields left out keep their values. null resets the grade, keeping additional source settings and their LUT on clips with gradeExtras. Use lut: null to remove an editable LUT. Otherwise null returns a clip to its file's source grade if present. Check the picture with timeline_view.",
         ),
       background: BackgroundEditSchema.nullable()
         .optional()

@@ -201,6 +201,7 @@ interface BatchState {
 
 /** Ids are never reused within a batch, so every created clip has one unambiguous origin. */
 interface Batch {
+  ripples: Ripple[];
   composition: string;
   clipboards: ReadonlyMap<string, readonly Clip[]>;
   /** Ids in the timeline and ids the project used before; a new clip takes none of them. */
@@ -233,6 +234,7 @@ interface Batch {
  * `silentMedia` every `src` known to hold no audio stream.
  */
 interface ApplyOptions {
+  ripples?: Ripple[];
   composition?: string;
   clipboards?: Batch["clipboards"];
   /** Observe each admitted command before the batch is written. */
@@ -438,7 +440,7 @@ const compareClips = (a: Clip, b: Clip) =>
 const compareMarkers = (
   a: Timeline["markers"][number],
   b: Timeline["markers"][number],
-) => a.frame - b.frame || compareText(a.id, b.id);
+) => a.frame - b.frame;
 
 function sortedClips(clips: Clip[]): Clip[] {
   const len = clips.length;
@@ -600,10 +602,66 @@ function syncBatchState(timeline: Timeline, batch: Batch): BatchState {
   return state;
 }
 
+export type Ripple = { at: number; change: number };
+
+export function ripplePosition(
+  frame: number,
+  ripples: readonly Ripple[],
+  end = false,
+) {
+  let removed = false;
+  for (const { at, change } of ripples) {
+    if (frame < at || (end && frame === at)) continue;
+    if (frame + change < at) {
+      removed = true;
+      frame = at;
+    } else frame += change;
+  }
+  return { frame, removed };
+}
+
 function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   const state = syncBatchState(timeline, batch);
-  const next = run(timeline, command, batch, state);
+  const offset = batch.ripples.length;
+  let next = run(timeline, command, batch, state);
   if (next === timeline) return timeline;
+  if (offset !== batch.ripples.length) {
+    const picture = (clip: Clip) =>
+      !isAudioKind(clip.kind) &&
+      !clip.adjustment &&
+      clip.enabled &&
+      state.trackByIndex.get(clip.track)?.enabled !== false;
+    let unchanged = 0;
+    const moved = next.clips.some((clip) => {
+      if (!picture(clip)) return false;
+      const previous = state.byId.get(clip.id);
+      if (previous?.start !== clip.start || previous.duration !== clip.duration)
+        return true;
+      unchanged++;
+      return false;
+    });
+    if (
+      !moved &&
+      unchanged &&
+      unchanged === timeline.clips.filter(picture).length
+    )
+      batch.ripples.length = offset;
+  }
+  if (next.markers.length && offset !== batch.ripples.length) {
+    const ripples = batch.ripples.slice(offset);
+    const markers = next.markers.map((marker) => {
+      const { frame } = ripplePosition(marker.frame, ripples);
+      const duration = marker.duration
+        ? Math.max(
+            0,
+            ripplePosition(marker.frame + marker.duration, ripples, true)
+              .frame - frame,
+          )
+        : 0;
+      return { ...marker, frame, duration };
+    });
+    next = { ...next, markers };
+  }
   const settled = settle(timeline, next, state);
   if (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
     return settled;
@@ -629,6 +687,7 @@ export function apply(
   timeline: Timeline,
   command: Command,
   {
+    ripples = [],
     composition = "index.html",
     clipboards = new Map(),
     onSkip = () => {},
@@ -651,6 +710,7 @@ export function apply(
   }: ApplyOptions = {},
 ): Timeline {
   const next = applyIn(timeline, command, {
+    ripples,
     composition,
     clipboards,
     reserved: usedNames(timeline, retired),
@@ -680,6 +740,7 @@ export function applyAll(
   timeline: Timeline,
   commands: readonly Command[],
   {
+    ripples = [],
     composition = "index.html",
     clipboards = new Map(),
     onApply,
@@ -704,6 +765,7 @@ export function applyAll(
 ): Timeline {
   const origins = new Map<string, ClipOrigin>();
   const batch: Batch = {
+    ripples,
     composition,
     clipboards,
     reserved: usedNames(timeline, retired),
@@ -940,6 +1002,10 @@ function run(
       });
       if (!command.ripple) return { ...timeline, clips: trimmed };
       const change = command.edge === "start" ? -delta : delta;
+      batch.ripples.push({
+        at: command.edge === "end" && change < 0 ? command.to : at,
+        change,
+      });
       const edits = new Map(
         members.map((clip) => [clip.track, { at: edge(clip), change }]),
       );
@@ -1016,6 +1082,14 @@ function run(
       const next = clips.map((clip) => trimmed.get(clip.id) ?? clip);
       const first = named[0]!;
       const primaryAt = edge === "start" ? first.start : clipEnd(first);
+      if (ripple) {
+        const { change } = edits.get(first.track)!;
+        if (change)
+          batch.ripples.push({
+            at: edge === "start" ? first.start : at,
+            change,
+          });
+      }
       return {
         ...timeline,
         clips: ripple
@@ -1228,6 +1302,7 @@ function run(
         carve: null,
         // The still is the source's frame, so the same grade draws it as the clip showed it.
         grade: video.grade,
+        ...(video.gradeExtras && { gradeExtras: video.gradeExtras }),
         background: null,
         enabled: video.enabled,
         startRef: replace ? video.startRef : null,
@@ -1251,6 +1326,7 @@ function run(
           report(track, 0);
       const cut = splitClips(clips, cutting, at, fps, mint);
       const next = shiftAfter(cut, tracks, () => at, duration);
+      batch.ripples.push({ at, change: duration });
       assertRippleSync(timeline, next, tracks, copies);
       return {
         ...timeline,
@@ -1299,6 +1375,8 @@ function run(
         );
       }
       const next = removeTimes(remaining, tracks, ranges, timeline, mint);
+      for (const [from, to] of ranges.toReversed())
+        batch.ripples.push({ at: from, change: from - to });
       assertRippleSync(timeline, next, tracks, copies);
       refuseWholeRemovals(
         timeline,
@@ -1444,6 +1522,8 @@ function run(
           ...timeline,
           clips: clearRanges(clips, tracks, ranges, fps, mint),
         };
+      for (const [from, to] of ranges.toReversed())
+        batch.ripples.push({ at: from, change: from - to });
       assertRippleSync(timeline, next, tracks, copies);
       // The range is what In and Out mark on auto-select tracks; a track that only follows
       // through sync lock keeps its whole clips. Lifting is offered only when the lift would run.
@@ -1537,10 +1617,7 @@ function run(
       const tracks = rippleTracks(timeline, [track.index]);
       // Closing a gap requires that the time is empty on every track it ripples.
       const blocking = clips.find(
-        (clip) =>
-          tracks.has(clip.track) &&
-          clip.start < gap.to &&
-          clipEnd(clip) > gap.from,
+        (clip) => tracks.has(clip.track) && fillsGap(clip, gap.from, gap.to),
       );
       if (blocking) {
         const other = trackLabel(timeline, blocking.track);
@@ -1558,6 +1635,7 @@ function run(
         mint,
       );
       // Nothing is cut, so every clip keeps its id; linked clips must move by the same amount.
+      batch.ripples.push({ at: gap.from, change: gap.from - gap.to });
       const shift = (clip: Clip) => clip.start - byId.get(clip.id)!.start;
       for (const clip of next) {
         const stranded =
@@ -1575,6 +1653,21 @@ function run(
           `Linked clips of ${clipName(clip)} on ${other} do not ripple, so closing the gap would put them out of sync. Turn on sync lock on ${other}, or unlink them.`,
         );
       }
+      return { ...timeline, clips: next };
+    }
+    case "closeGaps": {
+      const { lane, tracks, ranges } = closableGaps(timeline);
+      const next = removeTimes(clips, tracks, ranges, timeline, mint);
+      const left = laneGaps(next, lane.index);
+      const held = left.length ? gapHolders(timeline, next, tracks, left) : "";
+      if (!ranges.length)
+        throw new TimelineError(
+          left.length ? "unsupported" : "out_of_bounds",
+          left.length ? held : "There are no gaps to close.",
+        );
+      if (held) batch.onNotice(held);
+      for (const [from, to] of ranges.toReversed())
+        batch.ripples.push({ at: from, change: from - to });
       return { ...timeline, clips: next };
     }
     case "slip": {
@@ -1710,6 +1803,7 @@ function run(
             report(track, 0);
         next = splitClips(next, targets, at, fps, mint);
         next = shiftAfter(next, tracks, () => at, input.duration);
+        batch.ripples.push({ at, change: input.duration });
       }
       /** The new clip with nothing set beyond what the input says. */
       const placed = (fields: Pick<Clip, "kind"> & Partial<Clip>): Clip => ({
@@ -1976,6 +2070,7 @@ function run(
           report(track, 0);
       next = splitClips(next, targets, command.at, fps, mint);
       next = shiftAfter(next, tracks, () => command.at, duration);
+      batch.ripples.push({ at: command.at, change: duration });
       assertRippleSync(timeline, next, tracks, copies);
       return { ...timeline, clips: [...next, ...added] };
     }
@@ -2381,6 +2476,7 @@ function run(
         ),
       );
       if (!change) return { ...timeline, clips: retimed };
+      batch.ripples.push({ at: clipEnd(target) + Math.min(0, change), change });
 
       const edges = new Map(targets.map((clip) => [clip.track, clipEnd(clip)]));
       const editPoint = (track: number) => edges.get(track) ?? clipEnd(target);
@@ -2583,6 +2679,11 @@ function run(
             "unsupported",
             target.sourceRestrictions.grade,
           );
+        if (target.gradeExtras === "lut" && command.grade?.lut !== undefined)
+          throw new TimelineError(
+            "unsupported",
+            "Edit this LUT in the source.",
+          );
       }
       const graded = command.grade && editGrade(target.grade, command.grade);
       if (graded && "refusal" in graded)
@@ -2698,7 +2799,11 @@ function run(
               style: editStyle(clip.style, command.style),
             }),
             ...(command.grade !== undefined && {
-              grade: graded ? graded.grade : null,
+              grade: graded
+                ? graded.grade
+                : target.gradeExtras && target.grade?.lut
+                  ? { lut: target.grade.lut }
+                  : null,
               gradeFrom: undefined,
             }),
             ...(command.background !== undefined && {
@@ -3072,7 +3177,8 @@ function run(
           1,
         );
       // Only the given fields change, so an edit never reverts someone else's newer ones.
-      const current = timeline.markers.find((marker) => marker.id === id) ?? {
+      const index = timeline.markers.findIndex((marker) => marker.id === id);
+      const current = timeline.markers[index] ?? {
         id,
         frame: command.frame,
         duration: 0,
@@ -3083,20 +3189,18 @@ function run(
       const frame = command.frame ?? current.frame;
       if (frame === undefined)
         throw new TimelineError("unsupported", "A new marker needs a frame.");
-      return {
-        ...timeline,
-        markers: [
-          ...timeline.markers.filter((marker) => marker.id !== id),
-          {
-            id,
-            frame,
-            duration: command.duration ?? current.duration,
-            name: command.name ?? current.name,
-            note: command.note ?? current.note,
-            color: command.color ?? current.color,
-          },
-        ],
+      const marker = {
+        id,
+        frame,
+        duration: command.duration ?? current.duration,
+        name: command.name ?? current.name,
+        note: command.note ?? current.note,
+        color: command.color ?? current.color,
       };
+      const markers = timeline.markers.slice();
+      if (index < 0) markers.push(marker);
+      else markers[index] = marker;
+      return { ...timeline, markers };
     }
     case "removeMarker": {
       if (!timeline.markers.some((marker) => marker.id === command.id))
@@ -3716,7 +3820,7 @@ function followSourceGrade(clip: Clip, grades: Timeline["sourceGrades"]): Clip {
     const { gradeFrom: _, ...own } = clip;
     return { ...own, grade: null };
   }
-  return source && clip.grade === null
+  return source && clip.grade === null && !clip.gradeExtras
     ? { ...clip, grade: source, gradeFrom: "source" }
     : clip;
 }
@@ -4411,6 +4515,100 @@ export function gapAt(
     else to = Math.min(to, clip.start);
   }
   return to === Infinity ? null : { from, to };
+}
+
+/**
+ * Whether a clip keeps a gap open. Captions run over the whole video and follow the words, so they
+ * only do when the gap holds all of them.
+ */
+const fillsGap = (clip: Clip, from: number, to: number) =>
+  clip.start < to &&
+  clipEnd(clip) > from &&
+  (!clip.captions || (clip.start >= from && clipEnd(clip) <= to));
+
+/** The empty time before and between `clips`, in order. */
+function emptyRanges(clips: readonly Clip[]) {
+  const ranges: (readonly [number, number])[] = [];
+  let end = 0;
+  for (const clip of clips.toSorted((a, b) => a.start - b.start)) {
+    if (clip.start > end) ranges.push([end, clip.start]);
+    end = Math.max(end, clipEnd(clip));
+  }
+  return ranges;
+}
+
+const laneGaps = (clips: readonly Clip[], track: number) =>
+  emptyRanges(clips.filter((clip) => clip.track === track));
+
+/**
+ * The time `closeGaps` takes out: where nothing plays on the lowest picture track, or the lowest
+ * sound track without one, nor on any track that ripples with it. A gap stays when closing it
+ * would move linked clips by different amounts.
+ */
+export function closableGaps(timeline: Timeline) {
+  const { clips } = timeline;
+  const used = new Set(clips.map((clip) => clip.track));
+  const lane = timeline.tracks
+    .filter((track) => used.has(track.index))
+    .sort(
+      (a, b) =>
+        Number(a.kind === "audio") - Number(b.kind === "audio") ||
+        a.index - b.index,
+    )[0];
+  if (!lane)
+    throw new TimelineError("out_of_bounds", "There are no gaps to close.");
+  if (lane.locked)
+    throw new TimelineError(
+      "locked",
+      `Track ${trackLabel(timeline, lane.index)} is locked.`,
+    );
+  const tracks = rippleTracks(timeline, [lane.index]);
+  const moving = clips.filter((clip) => tracks.has(clip.track));
+  const captions = moving.filter((clip) => clip.captions);
+  const links = new Map<string, { first: number; last: number }>();
+  for (const { link, start } of moving) {
+    if (!link) continue;
+    const group = links.get(link);
+    links.set(link, {
+      first: Math.min(group?.first ?? start, start),
+      last: Math.max(group?.last ?? start, start),
+    });
+  }
+  for (const { link, track } of clips) {
+    const group = link && !tracks.has(track) && links.get(link);
+    if (group) group.first = 0;
+  }
+  const apart = [...links.values()].filter(({ first, last }) => first < last);
+  const ranges = emptyRanges(moving.filter((clip) => !clip.captions)).filter(
+    ([from, to]) =>
+      !captions.some((clip) => fillsGap(clip, from, to)) &&
+      !apart.some(({ first, last }) => first < to && to <= last),
+  );
+  return { lane, tracks, ranges };
+}
+
+/** Says which tracks keep the gaps left in `clips` open. */
+function gapHolders(
+  timeline: Timeline,
+  clips: readonly Clip[],
+  tracks: ReadonlySet<number>,
+  left: readonly (readonly [number, number])[],
+) {
+  const holding = new Set<number>();
+  for (const clip of clips)
+    if (
+      tracks.has(clip.track) &&
+      left.some(([from, to]) => fillsGap(clip, from, to))
+    )
+      holding.add(clip.track);
+  const gaps = `${left.length} gap${left.length === 1 ? "" : "s"}`;
+  if (!holding.size)
+    return `Left ${gaps} that would put linked clips out of sync.`;
+  const names = [...holding]
+    .sort((a, b) => a - b)
+    .map((track) => trackLabel(timeline, track))
+    .join(", ");
+  return `Left ${gaps} with clips on ${names}. Turn off sync lock on a track to close gaps without it.`;
 }
 
 interface OneParamEdit {

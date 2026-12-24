@@ -12,6 +12,25 @@ const marker = (frame: number, name: string): Marker => ({
 });
 const fps = { num: 30, den: 1 };
 
+test("at a join, the file names the later chapter and the export reports the omission", () => {
+  const markers = [
+    marker(0, "Intro"),
+    marker(300, "Setup"),
+    marker(300, "Scene"),
+    marker(600, "Wrap"),
+  ];
+  const notes: string[] = [];
+  expect(chaptersText({ markers, fps }, { start: 0, end: 900 }, notes)).toBe(
+    "0:00 Intro\n0:10 Scene\n0:20 Wrap\n",
+  );
+  expect(notes).toEqual([
+    "Chapters file left out “Setup” because another chapter starts at the same time.",
+  ]);
+  expect(() => chaptersText({ markers, fps }, { start: 0, end: 600 })).toThrow(
+    "3 named markers",
+  );
+});
+
 test("chapters start at In, add Intro only when needed and keep names on one line", () => {
   const markers = [
     marker(0, "Before"),

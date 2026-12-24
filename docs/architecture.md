@@ -18,7 +18,7 @@ HyperFrames plays compositions inside a sandboxed iframe. The server's [preview 
 
 For a generated camera and screen edit, the viewer can keep the same soundtrack and captions while the GPU draws both angles, including the angle the page originally hid. The server compares the compiled preview with the loaded page, allowing verified changes to video placement, existing track faders or [one linked audio clip's gain](editing.md#timeline). The viewer checks both footage plans, waits for the loaded page to apply the gains and uses the drawn boxes for selection. Changes to audio routing, effects or automation require a fresh page. If the GPU stops after a switch, the viewer loads the saved composition before letting the page show video again. This does not change export eligibility.
 
-When you edit during playback, a fresh page loads in the background while the old one plays on. Once the GPU pipeline draws the saved edit, the playing page takes its new sound timing too, as long as nothing you hear in the next half second changes. Undo returns to the earlier sound at once. Track gains, effects, speed ramps and sound inside scenes wait for the fresh page. The fresh page asks the browser for its own process with a `Document-Isolation-Policy` header, so its startup does not hold up the page that plays. Browsers without that header load it as before.
+When you edit during playback, a fresh page loads in the background while the old one plays on. Once the GPU pipeline draws the saved edit, the playing page takes its new sound timing too, as long as nothing you hear in the next half second changes. Sounds the edit adds load first, so playback never stops to wait for them; if it gets close to the cut before they are ready, the page keeps its old sound until the fresh page takes over. Undo returns to the earlier sound at once. Track gains, effects, speed ramps and sound inside scenes wait for the fresh page. The fresh page asks the browser for its own process with a `Document-Isolation-Policy` header, so its startup does not hold up the page that plays. Browsers without that header load it as before.
 
 ### Scrub proxies
 
@@ -26,7 +26,7 @@ The preview can draw scrub proxy frames while the playhead moves, then seek the 
 
 ### Colour grading
 
-Cutroom writes HyperFrames' `data-color-grading` attribute. Preview and browser capture use the HyperFrames shader; direct export uses a LUT baked from the same grading stages. Cutroom leaves authored grades it does not support as written.
+Cutroom edits the colour controls in HyperFrames' `data-color-grading` attribute and keeps the other settings on the original clip. Explicit basic values override preset defaults, including a reset to zero. Direct export bakes colour corrections into a LUT. Spatial effects such as scanlines, grain and vignettes need more than a colour lookup, so the viewer and export use the HyperFrames shader for those clips.
 
 ### Editing proxies
 

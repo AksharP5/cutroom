@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { ReviewItemSchema } from "../src/shared/review";
 import { MediaListSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
@@ -449,6 +450,100 @@ test("a label edit gets its delta without fetching the whole timeline again", as
     expect(mcp.requests).toEqual([
       expect.stringMatching(/^POST .*\/commands$/),
     ]);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("a cut moves chapters and queued notes without changing the saved request, in one Undo", async () => {
+  const mcp = await connect();
+  try {
+    const edit = async (commands: unknown[]) =>
+      mcp.result("timeline_edit", {
+        expectedRevision: (await mcp.read()).revision,
+        commands,
+      });
+    await edit([{ type: "setMarker", frame: 105, name: "Later" }]);
+    await mcp.result("review_add", { body: "At the join", time: 1.5 });
+    await mcp.result("review_add", { body: "After the join", time: 3.5 });
+    const read = async () =>
+      z
+        .object({ items: z.array(ReviewItemSchema) })
+        .parse(await mcp.result("review_list", {}))
+        .items.map((item) => [
+          item.time,
+          item.footageRemoved,
+          item.review.status,
+        ]);
+    await edit([{ type: "removeRange", from: 30, to: 60, ripple: true }]);
+    expect((await mcp.read()).timeline.markers[0]?.frame).toBe(75);
+    expect(await read()).toEqual([
+      [1, true, "queued"],
+      [2.5, undefined, "queued"],
+    ]);
+    expect(
+      await Bun.file(join(mcp.project.path, "cutroom.json")).json(),
+    ).toMatchObject({ annotations: [{ time: 1.5 }, { time: 3.5 }] });
+    await mcp.result("history_undo", {});
+    expect((await mcp.read()).timeline.markers[0]?.frame).toBe(105);
+    expect(await read()).toEqual([
+      [1.5, undefined, "queued"],
+      [3.5, undefined, "queued"],
+    ]);
+    await mcp.result("history_redo", {});
+    expect(await read()).toEqual([
+      [1, true, "queued"],
+      [2.5, undefined, "queued"],
+    ]);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("an agent closes every gap in one Undo, with chapters, notes and a mark at each join", async () => {
+  const mcp = await connect();
+  try {
+    const card = (id: string, track: number, start: number, seconds: number) =>
+      `<div id="${id}" class="clip" data-start="${start}" data-duration="${seconds}" data-track-index="${track}">${id}</div>`;
+    await writeFile(
+      join(mcp.project.path, "index.html"),
+      `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-duration="16">${[
+        card("a", 0, 0, 2),
+        card("b", 0, 4, 2),
+        card("c", 0, 8, 2),
+        card("bridge", 1, 9, 3),
+        card("d", 0, 11, 2),
+        card("e", 0, 15, 1),
+      ].join("")}</main></body></html>`,
+    );
+    const edit = async (commands: unknown[]) =>
+      mcp.result("timeline_edit", {
+        expectedRevision: (await mcp.read()).revision,
+        commands,
+      });
+    await edit([{ type: "setMarker", frame: 270, name: "Third shot" }]);
+    await mcp.result("review_add", { body: "On the last shot", time: 15.5 });
+    const before = await mcp.read();
+    expect(await edit([{ type: "closeGaps" }])).toMatchObject({
+      notices: [
+        "Left 1 gap with clips on V2. Turn off sync lock on a track to close gaps without it.",
+      ],
+    });
+    const after = await mcp.read();
+    expect(
+      Object.fromEntries(
+        after.timeline.clips.map(({ id, start }) => [id, start]),
+      ),
+    ).toEqual({ a: 0, b: 60, c: 120, bridge: 150, d: 210, e: 270 });
+    expect(after.timeline.markers[0]?.frame).toBe(150);
+    expect(await mcp.result("review_list", {})).toMatchObject({
+      items: [{ time: 9.5 }],
+    });
+    expect(after.agentMarks?.map(({ frame, label }) => [frame, label])).toEqual(
+      [60, 120, 270].map((frame) => [frame, "Closed 3 gaps"]),
+    );
+    await mcp.result("history_undo", {});
+    expect((await mcp.read()).timeline).toEqual(before.timeline);
   } finally {
     await mcp.close();
   }

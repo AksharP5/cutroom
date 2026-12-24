@@ -6,9 +6,14 @@ import { frameTime } from "../../shared/timeline/time";
 export function chaptersText(
   timeline: Pick<Timeline, "markers" | "fps">,
   range: { start: number; end: number },
+  notes?: string[],
 ) {
-  const { chapters, problem } = exportChapters(timeline, range);
+  const { chapters, problem, omitted } = exportChapters(timeline, range);
   if (!chapters) throw new HttpError(400, problem);
+  for (const name of omitted)
+    notes?.push(
+      `Chapters file left out “${name}” because another chapter starts at the same time.`,
+    );
   const pad = (n: number) => String(n).padStart(2, "0");
   return chapters
     .map(({ frame, name }) => {
