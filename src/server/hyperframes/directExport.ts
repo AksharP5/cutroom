@@ -920,8 +920,9 @@ async function encodePartAttempt(
       (metadata.width !== fitted.picture.width ||
         metadata.height !== fitted.picture.height)
     )
+      // Without the matrix, FFmpeg 7 drops the one the colour filters just set and converts twice.
       layer.push(
-        `scale=${fitted.picture.width}:${fitted.picture.height}:flags=bicubic`,
+        `scale=${fitted.picture.width}:${fitted.picture.height}:out_color_matrix=bt709:flags=bicubic`,
       );
     const resize =
       sampleSize.width === width && sampleSize.height === height
