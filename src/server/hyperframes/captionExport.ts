@@ -11,12 +11,14 @@ import { trackStackingStyle } from "../timeline/composition";
 import { declaredFonts, titleStyle } from "../timeline/titles";
 import { transitionStyle } from "../timeline/transitions";
 import type { ExportOptions } from "../../shared/export";
+import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import type { Fps } from "../../shared/timeline/schema";
 import {
   activeContent,
   attribute,
   elements,
   isKeyframeSheet,
+  regionFrames,
   ROOT_ATTRIBUTES,
   scriptAnchor,
 } from "./directPlan";
@@ -108,18 +110,26 @@ export async function captionExport(
       libraries.has(attribute(element, "src") ?? "")
     )
       continue;
-    // The keyframe sheet animates only clips that carry keyframes, which a host never does.
+    const css = element.childNodes
+      .filter(defaultTreeAdapter.isTextNode)
+      .map(({ value }) => value)
+      .join("");
+    // The keyframe sheet animates only clips that carry keyframes, which a host never does. A zoom
+    // that takes in the captions captures whole frames, so its sheet never moves their layer.
     if (
       element.tagName === "style" &&
       (knownStyles.has(serializeOuter(element)) ||
         isKeyframeSheet(element, root, fps) ||
-        staticPageStyle(
-          element.childNodes
-            .filter(defaultTreeAdapter.isTextNode)
-            .map(({ value }) => value)
-            .join(""),
-          false,
-        ))
+        (attribute(element, REGION_STYLE_ATTRIBUTE) === "1" &&
+          regionFrames(
+            html,
+            css.trim(),
+            root,
+            fps,
+            Number(attribute(root, "data-width")),
+            Number(attribute(root, "data-height")),
+          )) ||
+        staticPageStyle(css, false))
     )
       continue;
     return;
