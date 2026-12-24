@@ -203,7 +203,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       await unchanged(direct);
       await opened.close();
 
-      // A page in its own browser process reaches no more, and sees no more, than any other.
+      // A page in its own browser process reaches no more than any other.
       for (const query of ["", `?${SEPARATE_PAGE_PARAM}=1`]) {
         const preview = await pendingProject(
           `Isolated preview ${query}`,

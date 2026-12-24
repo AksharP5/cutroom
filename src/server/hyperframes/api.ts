@@ -365,11 +365,7 @@ export function createHyperframesApi(
   };
   type PageLayouts = { signature: string; layouts: SceneLayouts };
   const sourceTimings = new Map<string, SourceTiming>();
-  const rememberSourceTiming = (
-    id: string,
-    timing: SourceTiming,
-    projectId: string,
-  ) => {
+  const rememberSourceTiming = (id: string, timing: SourceTiming) => {
     const prior = sourceTimings.get(id);
     if (prior) timing.prior = { ...prior, prior: undefined };
     sourceTimings.delete(id);
@@ -377,11 +373,7 @@ export function createHyperframesApi(
     if (sourceTimings.size > 8)
       sourceTimings.delete(sourceTimings.keys().next().value!);
     // After the response, off the path of the first live edit.
-    setTimeout(async () => {
-      prepareLivePictures(timing.served);
-      const project = await store.get(projectId).catch(() => null);
-      if (project) await playedSounds(project, timing).catch(() => null);
-    });
+    setTimeout(() => prepareLivePictures(timing.served));
   };
   /** The saved sounds a loaded page may take while it plays, or null when only a compile can say. */
   const playedSounds = async (
@@ -428,7 +420,9 @@ export function createHyperframesApi(
     // Nothing it was read from has changed since, so one read of the loaded page serves every edit.
     page.sounds ??= sounding(page.source).catch(() => null);
     const before = await page.sounds;
-    const after = before && (await sounding(source.content));
+    if (!before) return null;
+    const after =
+      source.content === page.source ? before : await sounding(source.content);
     const sounds = after && savedSounds(before, after, page.compiled.clips);
     if (!sounds) return null;
     const now = await read();
@@ -2692,7 +2686,7 @@ export function createHyperframesApi(
         sourceAfter.version,
       );
       if (checked && documentId && timingDocuments.get(documentId) === loaded)
-        rememberSourceTiming(documentId, checked, projectId);
+        rememberSourceTiming(documentId, checked);
       if (loaded) loaded.pcm.offered = pcmTrack(document.timing, dependencies);
       return c.json({
         version: sourceBefore.version,
@@ -2835,7 +2829,7 @@ export function createHyperframesApi(
           sourceTimings.delete(oldest);
         }
         recorded = true;
-        if (checked) rememberSourceTiming(documentId, checked, projectId);
+        if (checked) rememberSourceTiming(documentId, checked);
       }
     }
     // A document no record owns is not the open preview; what it names is only recently used.

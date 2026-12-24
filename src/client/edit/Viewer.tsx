@@ -100,6 +100,8 @@ function place(start: number, end: number, size: number, focus: number) {
 /** Includes live verification, navigation, preparation, and the first fully visible paint. */
 const READY_TIMEOUT = 15_000;
 const PIPELINE_DRAW_TIMEOUT = 1_000;
+/** How long after the canvas first draws a page its sounds are read. */
+const SOUND_READ_DELAY_MS = 1_000;
 /**
  * Warm one candidate over the last confirmed picture. Only a visible paint can
  * confirm its replacement; a failed or superseded candidate is retired.
@@ -1174,6 +1176,17 @@ export function Viewer({
     const preview = gen !== undefined && connections.current.get(gen);
     return preview ? { gen, preview } : null;
   };
+  // The first read of a page's sounds takes longest. It waits until the project has opened, and is
+  // done before a Delete during Play needs it.
+  useEffect(() => {
+    if (!pipelineActive || !handoff.confirmed) return;
+    const timer = window.setTimeout(() => {
+      const shown = shownPreview();
+      if (shown && mayTakeSounds(shown.gen))
+        void readSavedSounds(shown.preview);
+    }, SOUND_READ_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [pipelineActive, handoff.confirmed]);
   // A paused update can outlast the time Play waits for it. Its sounds alone are ready sooner.
   useLayoutEffect(() => {
     transport.beforeWaitedStart(() => {
