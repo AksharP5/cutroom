@@ -7,7 +7,12 @@ import {
   COLOR_GRADING_WHEEL_KEYS,
   validateColorGradingContract,
 } from "@hyperframes/parsers/color-grading-contract";
-import { HF_COLOR_GRADING_PRESETS } from "@hyperframes/core/color-grading";
+import {
+  HF_COLOR_GRADING_PRESETS,
+  isHfColorGradingActive,
+  isHfColorGradingVariableRef,
+  normalizeHfColorGrading,
+} from "@hyperframes/core/color-grading";
 import { z } from "zod";
 import type { Clip } from "./schema.ts";
 
@@ -191,7 +196,10 @@ export const LutPathSchema = z
 const LutSchema = z
   .object({
     src: LutPathSchema,
-    intensity: unit
+    intensity: z
+      .number()
+      .min(0)
+      .max(1)
       .optional()
       .describe("How much of the LUT shows, 0 to 1; 1 when left out"),
   })
@@ -315,10 +323,6 @@ const isZero = (value: number | undefined) => !value;
 const isIdentityCurve = (points: readonly (readonly number[])[]) =>
   points.every(([input, output]) => input === output);
 
-/**
- * The grade with nothing that changes the picture left in it, or null when nothing does. Two grades
- * that draw the same compare equal, so an edit back to neutral removes the attribute.
- */
 export function tidyGrade(grade: Grade): Grade | null {
   const adjust = Object.fromEntries(
     Object.entries(grade.adjust ?? {}).filter(([, value]) => !isZero(value)),
@@ -341,7 +345,6 @@ export function tidyGrade(grade: Grade): Grade | null {
   const secondaries = (grade.secondaries ?? []).filter(
     (secondary) => secondary.enabled !== false,
   );
-  const lut = grade.lut && grade.lut.intensity !== 0 ? grade.lut : undefined;
   const tidy: Grade = {
     ...(grade.intensity !== undefined &&
       grade.intensity !== 1 && { intensity: grade.intensity }),
@@ -350,16 +353,9 @@ export function tidyGrade(grade: Grade): Grade | null {
     ...(Object.keys(curves).length && { curves }),
     ...(Object.keys(hueCurves).length && { hueCurves }),
     ...(secondaries.length && { secondaries }),
-    ...(lut && { lut }),
+    ...(grade.lut && { lut: grade.lut }),
   };
-  const changes =
-    tidy.adjust ||
-    tidy.wheels ||
-    tidy.curves ||
-    tidy.hueCurves ||
-    tidy.secondaries ||
-    tidy.lut;
-  return changes && tidy.intensity !== 0 ? tidy : null;
+  return Object.keys(tidy).length ? tidy : null;
 }
 
 /**
@@ -408,28 +404,132 @@ export function editGrade(
 }
 
 /** The attribute that draws a grade: compact JSON, or null for none. */
-export const writeGrade = (grade: Grade | null) =>
-  grade && tidyGrade(grade) ? JSON.stringify(tidyGrade(grade)) : null;
+export function writeGrade(grade: Grade | null) {
+  const tidy = grade && tidyGrade(grade);
+  return tidy ? JSON.stringify(tidy) : null;
+}
 
-/**
- * The grade an authored `data-color-grading` holds, or why Cutroom cannot edit it: a stage it has
- * no control for (a preset, grain, an effect, a variable), or a value HyperFrames would refuse.
- */
+export const GradeExtrasSchema = z.enum(["settings", "effect", "lut"]);
+type GradeExtras = z.infer<typeof GradeExtrasSchema>;
+
+export const gradeDefaults = {
+  keys: Object.keys(gradeFields),
+  adjust: neutral.adjust,
+};
+
+export function mergeGrade(
+  original: string,
+  edited: string | null,
+  extras: GradeExtras,
+  defaults: typeof gradeDefaults,
+) {
+  const saved: Record<string, unknown> = original.trim().startsWith("{")
+    ? JSON.parse(original)
+    : { preset: original.trim() };
+  const grade: Grade = edited ? JSON.parse(edited) : {};
+  for (const key of defaults.keys) {
+    if (key === "lut" && (extras === "lut" || saved.lut === null)) continue;
+    delete saved[key];
+  }
+  if (saved.preset) {
+    grade.adjust = { ...defaults.adjust, ...grade.adjust };
+    grade.intensity ??= 1;
+  }
+  return JSON.stringify({ ...saved, ...grade });
+}
+
+export const needsGradeCapture = (extras: GradeExtras | undefined) =>
+  extras === "effect" || extras === "lut";
+
+export function gradeForPaste(target: Clip, grade: Grade | null) {
+  if (
+    !grade?.lut ||
+    !target.gradeExtras ||
+    (target.gradeExtras !== "lut" && !target.grade?.lut)
+  )
+    return grade;
+  const { lut: _, ...corrections } = grade;
+  return tidyGrade(corrections);
+}
+
+const presets = new Map<string, (typeof HF_COLOR_GRADING_PRESETS)[number]>(
+  HF_COLOR_GRADING_PRESETS.map((preset) => [preset.id, preset]),
+);
+
 export function readGrade(
   attribute: string | undefined,
-): { grade: Grade | null } | { restriction: string } {
-  if (attribute === undefined || !attribute.trim()) return { grade: null };
+  scope: "clip" | "layer" = "clip",
+): { grade: Grade | null; extras?: GradeExtras } | { restriction: string } {
+  const text = attribute?.trim();
+  if (!text) return { grade: null };
   let raw: unknown;
   try {
-    raw = JSON.parse(attribute);
+    raw =
+      scope === "clip" && !text.startsWith("{") && presets.has(text)
+        ? { preset: text }
+        : JSON.parse(text);
   } catch {
     return {
       restriction:
         "Its data-color-grading is not JSON. Repair it in the source first.",
     };
   }
+  let extras: GradeExtras | undefined;
+  let preset;
+  if (
+    scope === "clip" &&
+    raw &&
+    typeof raw === "object" &&
+    !Array.isArray(raw)
+  ) {
+    const record = raw as Record<string, unknown>;
+    if (record.enabled !== undefined && record.enabled !== true)
+      return {
+        restriction:
+          "This grade is disabled or controlled by a variable in the source.",
+      };
+    if (
+      record.preset != null &&
+      (typeof record.preset !== "string" ||
+        isHfColorGradingVariableRef(record.preset))
+    )
+      return {
+        restriction:
+          "A variable sets this clip's preset. Edit it in the source.",
+      };
+    if (record.lut === null) delete record.lut;
+    if (record.lut !== undefined && !LutSchema.safeParse(record.lut).success) {
+      extras = "lut";
+      delete record.lut;
+    }
+    if (Object.keys(record).some((key) => !Object.hasOwn(gradeFields, key))) {
+      preset = presets.get(record.preset?.trim() ?? "");
+      const independent = normalizeHfColorGrading({ ...record, intensity: 0 });
+      const variable = [record.details, record.effects].some(
+        (section) =>
+          isHfColorGradingVariableRef(section) ||
+          (section &&
+            typeof section === "object" &&
+            Object.values(section).some(isHfColorGradingVariableRef)),
+      );
+      extras ??=
+        variable || isHfColorGradingActive(independent) ? "effect" : "settings";
+      raw = Object.fromEntries(
+        Object.entries(record).filter(([key]) =>
+          Object.hasOwn(gradeFields, key),
+        ),
+      );
+    }
+  }
   const parsed = GradeSchema.safeParse(raw);
-  if (parsed.success) return { grade: tidyGrade(parsed.data) };
+  if (parsed.success) {
+    const grade = parsed.data;
+    if (preset) {
+      grade.adjust = { ...preset.adjust, ...grade.adjust };
+      grade.intensity ??= preset.intensity;
+    }
+    return { grade: tidyGrade(grade), ...(extras && { extras }) };
+  }
   return {
     restriction: `Its data-color-grading uses ${parsed.error.issues
       .slice(0, 2)

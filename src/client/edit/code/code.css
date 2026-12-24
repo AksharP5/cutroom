@@ -15,20 +15,36 @@
 }
 
 .code-files {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: var(--stroke-hair) solid var(--line-subtle);
+}
+.code-files header {
+  flex: none;
+  height: var(--size-row);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 6px;
+  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+}
+.code-tree {
+  flex: 1;
   min-height: 0;
   overflow: auto;
   padding: var(--space-1) 0;
-  border-right: var(--stroke-hair) solid var(--line-subtle);
 }
-.code-files ul {
+.code-tree ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.code-files ul ul {
+.code-tree ul ul {
   padding-left: var(--space-3);
 }
-.code-files :is(button, summary, .code-asset) {
+.code-tree :is(button, summary, .code-asset) {
   position: relative;
   display: flex;
   align-items: center;
@@ -46,36 +62,46 @@
   cursor: default;
 }
 /* Files that are not source (media, fonts, notes) are listed for orientation, never opened. */
-.code-files .code-asset {
+.code-tree .code-asset {
   display: block;
   line-height: var(--size-ledger-row);
   color: var(--text-tertiary);
 }
-.code-files summary {
+.code-tree .media-rename {
+  height: var(--size-ledger-row);
+  padding: 0 var(--space-2);
+  font: var(--weight-regular) var(--type-xs) / var(--leading-tight)
+    var(--font-sans);
+}
+.code-tree .media-rename input {
+  font: inherit;
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+.code-tree summary {
   list-style: none;
 }
-.code-files summary::-webkit-details-marker {
+.code-tree summary::-webkit-details-marker {
   display: none;
 }
-.code-files summary svg {
+.code-tree summary svg {
   flex: none;
   color: var(--text-tertiary);
 }
-.code-files details[open] > summary svg {
+.code-tree details[open] > summary svg {
   rotate: 90deg;
 }
 @media (hover: hover) and (pointer: fine) {
-  .code-files :is(button, summary):hover {
+  .code-tree :is(button, summary):hover {
     background: var(--overlay-hover);
     color: var(--text-primary);
   }
 }
-.code-files button[aria-current="true"] {
+.code-tree button[aria-current="true"] {
   background: var(--surface-active);
   color: var(--text-primary);
 }
 /* The person's unsaved edit, in their colour. */
-.code-files button[data-edited]::after {
+.code-tree button[data-edited]::after {
   content: "";
   flex: none;
   width: 6px;
@@ -133,10 +159,12 @@
 }
 .code-close {
   margin-left: auto;
+}
+.code-panel header .icon-button {
   width: var(--size-icon-button-sm);
   height: var(--size-icon-button-sm);
 }
-.code-close svg {
+.code-panel header .icon-button svg {
   width: var(--icon-md);
   height: var(--icon-md);
 }

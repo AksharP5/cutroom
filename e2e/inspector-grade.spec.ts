@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { serializeHfColorGrading } from "@hyperframes/core/color-grading";
+import { parseHTML } from "linkedom";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -665,6 +667,82 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
   await page.getByRole("menuitem", { name: "Paste grade" }).click();
   await expect.poll(steps).toBe(pasting + 1);
   expect(await grade("b")).toEqual(await grade("a"));
+});
+
+test("a grade draft, paste, reset and history keep each shot's own effects", async ({
+  page,
+  request,
+}) => {
+  const { project, grade } = await gradeProject(request);
+  const path = join(project.path, "index.html");
+  const a = serializeHfColorGrading({ effects: { scanlines: 0.6 } });
+  const b = serializeHfColorGrading({
+    details: { vignette: 0.3 },
+    adjust: { tint: 0.25 },
+  });
+  await writeFile(
+    path,
+    (await readFile(path, "utf8"))
+      .replace('id="a"', `id="a" data-color-grading='${a}'`)
+      .replace('id="b"', `id="b" data-color-grading='${b}'`),
+  );
+  const saved = async (id: string) => {
+    const { document } = parseHTML(await readFile(path, "utf8"));
+    return JSON.parse(
+      document.getElementById(id)!.getAttribute("data-color-grading")!,
+    );
+  };
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const first = page.locator('.tl-lanes [data-clip="a"]');
+  const second = page.locator('.tl-lanes [data-clip="b"]');
+  await first.click();
+  const colour = page.locator(".inspector-color");
+  await colour.locator("summary").click();
+  await expect(colour.getByRole("radio", { name: "This clip" })).toBeChecked();
+  const slider = colour.getByRole("slider", { name: "Exposure" });
+  await slider.scrollIntoViewIfNeeded();
+  const box = (await slider.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.7, box.y + box.height / 2);
+  const draft = page.frameLocator("iframe[data-live]").locator("video#a");
+  await expect
+    .poll(
+      async () =>
+        JSON.parse((await draft.getAttribute("data-color-grading"))!).adjust
+          .exposure,
+    )
+    .toBeGreaterThan(0);
+  await expect(draft).toHaveAttribute("data-color-grading", /"scanlines":0\.6/);
+  await page.mouse.up();
+  await expect
+    .poll(() => grade("a"))
+    .toMatchObject({ adjust: { exposure: expect.any(Number) } });
+  expect((await saved("a")).effects.scanlines).toBe(0.6);
+  await first.click({ button: "right" });
+  await openMenuGroup(page, "Look");
+  await page.getByRole("menuitem", { name: "Copy grade" }).click();
+  await second.click({ button: "right" });
+  await openMenuGroup(page, "Look");
+  await page.getByRole("menuitem", { name: "Paste grade" }).click();
+  const copied = await grade("a");
+  await expect.poll(() => grade("b")).toEqual(copied);
+  expect(await saved("b")).toMatchObject({
+    details: { vignette: 0.3 },
+    effects: { scanlines: 0 },
+  });
+  await second.click();
+  await colour
+    .getByRole("button", { name: "Reset grade", exact: true })
+    .click();
+  await expect.poll(() => grade("b")).toBeNull();
+  expect((await saved("b")).details.vignette).toBe(0.3);
+  await historyStep(page, "Undo");
+  await expect.poll(() => grade("b")).toEqual(copied);
+  await historyStep(page, "Redo");
+  await expect.poll(() => grade("b")).toBeNull();
+  expect((await saved("b")).details.vignette).toBe(0.3);
 });
 
 test("a Colour preset writes its basic correction in one undo step, as timeline_edit does", async ({

@@ -699,6 +699,11 @@ export function createTranscriptService(
       controller.abort();
       return this.getJob(id);
     },
+    running: () => running.size + admitting.size > 0,
+    runningJob: (projectId: string) =>
+      [...jobs.values()].find(
+        (job) => job.projectId === projectId && job.status === "running",
+      ) ?? null,
     async dispose() {
       disposed = true;
       for (const controller of controllers.values()) controller.abort();

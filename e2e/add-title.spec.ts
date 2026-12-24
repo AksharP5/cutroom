@@ -294,3 +294,31 @@ test("Add title in the lane and track header menus does what the key does", asyn
   ]);
   await expect(words(page)).toBeFocused();
 });
+
+test("a title added near the edge of a zoomed timeline scrolls into view whole, at the same zoom", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { titles } = await starter(page, request, "Title in view");
+  const lanes = page.locator(".tl-scroll");
+  const zoom = () =>
+    page
+      .locator(".tl-grid")
+      .evaluate((grid: HTMLElement) =>
+        Number(grid.style.getPropertyValue("--ppf")),
+      );
+  await seekFrame(page, 0);
+  await page.keyboard.press("Control+=");
+  await page.keyboard.press("Control+=");
+  const zoomed = await zoom();
+  const view = (await lanes.boundingBox())!;
+  const ruler = (await page.locator(".tl-ruler").boundingBox())!;
+  await page.mouse.click(view.x + view.width - 40, ruler.y + ruler.height / 2);
+  await page.keyboard.press("Alt+Shift+T");
+  await expect.poll(titles).toHaveLength(1);
+  const [title] = await titles();
+  const clip = page.locator(`.tl-lanes [data-clip="${title!.id}"]`);
+  await expect(clip).toBeInViewport({ ratio: 1 });
+  expect(await zoom()).toBe(zoomed);
+});

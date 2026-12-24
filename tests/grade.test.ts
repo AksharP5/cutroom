@@ -3,6 +3,11 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bakeHfColorGradingCube } from "@hyperframes/core";
+import {
+  HF_COLOR_GRADING_EFFECT_APPLY_DEFAULTS,
+  normalizeHfColorGrading,
+  serializeHfColorGrading,
+} from "@hyperframes/core/color-grading";
 import { z } from "zod";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
@@ -11,7 +16,7 @@ import {
   emptyTimelineSettings,
 } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
-import { readGrade } from "../src/shared/timeline/grade";
+import { gradeForPaste, readGrade } from "../src/shared/timeline/grade";
 import { editLabel } from "../src/shared/timeline/labels";
 import type { Grade } from "../src/shared/timeline/grade";
 import {
@@ -322,7 +327,7 @@ test("grades are refused on sound, out of range, and on authored grades Cutroom 
   const authored = page(
     shot.replace(
       "<video",
-      `<video data-color-grading='{"preset":"vhs-playback","effects":{"tapeNoise":1}}'`,
+      `<video data-color-grading='{"adjust":{"exposure":"$light"}}'`,
     ),
   );
   const read = clip(authored, "shot");
@@ -336,6 +341,104 @@ test("grades are refused on sound, out of range, and on authored grades Cutroom 
   expect(readGrade("{nope")).toEqual({
     restriction:
       "Its data-color-grading is not JSON. Repair it in the source first.",
+  });
+});
+
+const authoredShot = (attribute: string) =>
+  page(shot.replace("<video", `<video data-color-grading='${attribute}'`));
+
+test("editing, splitting and resetting a full grade keep the clip's effects and LUT", () => {
+  const original = {
+    ...JSON.parse(
+      serializeHfColorGrading({
+        effects: HF_COLOR_GRADING_EFFECT_APPLY_DEFAULTS.scanlines,
+        details: { grain: 0.1256789 },
+        lut: look.lut,
+      }),
+    ),
+    future: { mode: "soft" },
+  };
+  const edited = edit(authoredShot(JSON.stringify(original)), [
+    { type: "setClip", clipId: "shot", grade: { adjust: { exposure: 0.5 } } },
+    { type: "split", at: 120 },
+  ]);
+  const {
+    timeline: { clips: halves },
+    elements,
+  } = parse(edited);
+  expect(halves).toHaveLength(2);
+  for (const half of halves) {
+    expect(half.grade).toEqual({ adjust: { exposure: 0.5 }, lut: look.lut });
+    expect(
+      JSON.parse(elements.get(half.id)!.attrs["data-color-grading"]!),
+    ).toMatchObject({
+      effects: original.effects,
+      details: original.details,
+      future: original.future,
+      lut: look.lut,
+    });
+  }
+  const reset = edit(edited, [
+    { type: "setClip", clipId: "shot", grade: null },
+  ]);
+  const value = parse(reset).elements.get("shot")!.attrs["data-color-grading"]!;
+  expect(normalizeHfColorGrading(value)).toEqual(
+    normalizeHfColorGrading(original),
+  );
+  expect(JSON.parse(value).future).toEqual(original.future);
+  expect(planDirectExport(reset, { num: 30, den: 1 }, null)).toMatchObject({
+    reason: "shot has a grade Cutroom cannot bake",
+  });
+});
+
+test("a source-only LUT allows a pasted correction but cannot be overwritten", () => {
+  const lut = { src: "$look", intensity: 0.7234567 };
+  const html = authoredShot(JSON.stringify({ lut }));
+  const target = clip(html, "shot");
+  const saved = edit(html, [
+    { type: "setClip", clipId: "shot", grade: null },
+    { type: "setClip", clipId: "shot", grade: gradeForPaste(target, look) },
+  ]);
+  expect(clip(saved, "shot").grade?.adjust).toEqual(look.adjust);
+  const value = parse(saved).elements.get("shot")!.attrs["data-color-grading"]!;
+  expect(JSON.parse(value).lut).toEqual(lut);
+  expect(() =>
+    edit(saved, [{ type: "setClip", clipId: "shot", grade: { lut: null } }]),
+  ).toThrow("Edit this LUT in the source.");
+});
+
+test("preset defaults are visible and a zero override stays zero after reopening", () => {
+  const html = authoredShot(
+    '{"preset":"warm-daylight","adjust":{"contrast":0},"colorSpace":"display-p3"}',
+  );
+  expect(clip(html, "shot").grade?.adjust).toMatchObject({
+    exposure: 0.06,
+    temperature: 0.18,
+  });
+  const saved = edit(html, [
+    { type: "setClip", clipId: "shot", grade: { adjust: { exposure: 0 } } },
+  ]);
+  const value = parse(saved).elements.get("shot")!.attrs["data-color-grading"]!;
+  expect(JSON.parse(value)).toMatchObject({
+    preset: "warm-daylight",
+    colorSpace: "display-p3",
+  });
+  expect(normalizeHfColorGrading(value)?.adjust).toMatchObject({
+    exposure: 0,
+    contrast: 0,
+    temperature: 0.18,
+  });
+});
+
+test("a full exposure-only record stays on the direct path", () => {
+  const html = authoredShot(
+    serializeHfColorGrading({ adjust: { exposure: 0.25 } }),
+  );
+  const saved = edit(html, [
+    { type: "setClip", clipId: "shot", grade: { adjust: { exposure: 0.5 } } },
+  ]);
+  expect(planDirectExport(saved, { num: 30, den: 1 }, null)).toMatchObject({
+    segments: [{ kind: "source", grade: { adjust: { exposure: 0.5 } } }],
   });
 });
 

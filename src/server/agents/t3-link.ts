@@ -4,6 +4,7 @@ import { z } from "zod";
 import { t3ThreadIdSchema } from "../../shared/agent";
 import type { AgentMessage, AgentStatus } from "../../shared/agent";
 import { HttpError } from "../../shared/errors";
+import { findCommand } from "./environment";
 
 const threadSchema = z.object({
   threadId: t3ThreadIdSchema,
@@ -110,12 +111,13 @@ export type T3Runner = (
 const runT3: T3Runner = async (args, input, signal) => {
   const executable =
     process.env.T3CODE_CLI_PATH ||
-    Bun.which("t3") ||
+    findCommand("t3") ||
     Bun.which(join(homedir(), ".t3/bin/t3"));
   if (!executable)
     throw new HttpError(503, "The T3 Code CLI is not installed.");
   try {
-    const process = Bun.spawn([executable, ...args], {
+    const child = Bun.spawn([executable, ...args], {
+      env: process.env,
       stdin: input === undefined ? "ignore" : new TextEncoder().encode(input),
       stdout: "pipe",
       stderr: "pipe",
@@ -124,9 +126,9 @@ const runT3: T3Runner = async (args, input, signal) => {
         : AbortSignal.timeout(8_000),
     });
     const [code, stdout, stderr] = await Promise.all([
-      process.exited,
-      new Response(process.stdout).text(),
-      new Response(process.stderr).text(),
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
     ]);
     return { code, stdout, stderr };
   } catch {
