@@ -6,7 +6,10 @@ import type { APIRequestContext, FrameLocator, Page } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
-import { CaptionsViewSchema } from "../src/shared/captions";
+import {
+  CaptionLayoutSchema,
+  CaptionsViewSchema,
+} from "../src/shared/captions";
 import { ExportJobSchema } from "../src/shared/export";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -438,6 +441,145 @@ test("a delayed caption face keeps the line visible and cannot undo a later font
   });
   await expect(line).toHaveCSS("font-family", /Oswald/);
   await expect(line).toHaveText("Cut these words");
+});
+
+test("caption layout follows a drag, cancels with Escape and splits and joins at a word", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Caption layout");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId, style: "plain" },
+  });
+  const { file } = CaptionsViewSchema.parse(await generated.json());
+  const read = () => readFile(join(project.path, file), "utf8");
+  const before = await read();
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const layout = page.getByRole("button", { name: "Layout", exact: true });
+  await expect(layout).toHaveAttribute("aria-expanded", "false");
+  await layout.click();
+  const preview = page.frameLocator("iframe[data-live]");
+  await shownAt(page, preview, 30, "Make room for this");
+  const stage = preview.locator(".caption-stage");
+  const loaded = await stage.evaluate(() => performance.timeOrigin);
+  const position = page.getByRole("textbox", { name: "Caption position" });
+  const shownPosition = () =>
+    stage.evaluate((stage) =>
+      Number.parseFloat(getComputedStyle(stage).bottom),
+    );
+  const handle = page.getByRole("button", {
+    name: "Move all captions vertically",
+  });
+  const drag = async () => {
+    await handle.hover();
+    const { x, y, width, height } = (await handle.boundingBox())!;
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2 + 25, y + height / 2 - 45, {
+      steps: 5,
+    });
+    await expect(position).not.toHaveValue("10%");
+    const live = Number.parseFloat(await position.inputValue());
+    await expect.poll(shownPosition).toBeCloseTo(live * 10.8, 1);
+    await expect(page.locator(".caption-baseline")).toBeVisible();
+  };
+  await drag();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(position).toHaveValue("10%");
+  await expect(preview.locator(".caption-stage")).toHaveCSS("bottom", "108px");
+  await drag();
+  await page.mouse.up();
+  await expect.poll(read).not.toBe(before);
+  await expect(position).toBeEnabled();
+  await expect(preview.locator("[data-caption-layout]")).toHaveAttribute(
+    "data-caption-layout",
+    /"bottom":/,
+  );
+  expect(await stage.evaluate(() => performance.timeOrigin)).toBe(loaded);
+  const moved = await read();
+  const bottom = Number.parseFloat(await position.inputValue());
+  const at = (steps: number) => Number((bottom + steps).toFixed(1));
+  const second = Promise.withResolvers<void>();
+  let presses = 0;
+  await page.route(`**${path}/captions`, async (route) => {
+    if (route.request().method() === "POST" && ++presses === 2)
+      await second.promise;
+    await route.continue();
+  });
+  await handle.focus();
+  const samples = await stage.evaluateHandle((stage) => {
+    const positions: number[] = [];
+    let frame: number;
+    const sample = () => {
+      positions.push(Number.parseFloat(getComputedStyle(stage).bottom));
+      frame = requestAnimationFrame(sample);
+    };
+    sample();
+    return () => {
+      cancelAnimationFrame(frame);
+      return positions;
+    };
+  });
+  const savedPosition = async () => {
+    const layout = await preview
+      .locator("[data-caption-layout]")
+      .getAttribute("data-caption-layout");
+    return CaptionLayoutSchema.parse(JSON.parse(layout ?? "{}")).bottom;
+  };
+  try {
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+    await expect.poll(savedPosition).toBe(at(1));
+    await expect(position).toHaveValue(`${at(3)}%`);
+    await expect.poll(shownPosition).toBeCloseTo(at(3) * 10.8, 1);
+  } finally {
+    second.resolve();
+  }
+  await expect.poll(savedPosition).toBe(at(3));
+  const positions = await samples.evaluate((stop) => stop());
+  expect(positions.at(-1)).toBeCloseTo(at(3) * 10.8, 1);
+  expect(positions).toEqual(positions.toSorted((a, b) => a - b));
+  await expect(handle).toBeFocused();
+  for (const steps of [2, 1, 0]) {
+    await page.keyboard.press("Control+z");
+    await expect(position).toHaveValue(`${at(steps)}%`);
+    await expect.poll(shownPosition).toBeCloseTo(at(steps) * 10.8, 1);
+  }
+  expect(await read()).toBe(moved);
+  const split = page.getByRole("button", { name: "Split before for" });
+  const release = Promise.withResolvers<void>();
+  await page.route(`**${path}/captions`, async (route) => {
+    if (route.request().method() === "POST") await release.promise;
+    await route.continue();
+  });
+  try {
+    await page.getByRole("button", { name: "Split before this" }).click();
+    await split.click();
+    await expect(page.locator(".caption-seek")).toHaveText(["Make", "room"]);
+  } finally {
+    release.resolve();
+  }
+  await expect.poll(() => shownLines(preview)).toBe("Make room");
+  await shownAt(page, preview, 52, "this");
+  await page.getByRole("button", { name: "Join previous" }).press("Enter");
+  await expect.poll(() => shownLines(preview)).toBe("for this");
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => shownLines(preview)).toBe("this");
+  await shownAt(page, preview, 42, "for");
+  for (const expected of ["Make room for", "Make room for this"]) {
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => shownLines(preview)).toBe(expected);
+  }
+  expect(await read()).toBe(moved);
+  await page.keyboard.press("Control+z");
+  await expect.poll(read).toBe(before);
 });
 
 test("the captions lane shows where each line plays and follows cuts, a trim and a nudge of the captions clip, and undo", async ({

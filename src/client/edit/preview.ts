@@ -133,6 +133,13 @@ export type FootagePicture = {
   layers: ReturnType<typeof pictureLayer>[];
 };
 const pictureListeners = new Set<() => void>();
+const captionFrameListeners = new Set<() => void>();
+export function watchCaptionFrame(listener: () => void) {
+  captionFrameListeners.add(listener);
+  return () => {
+    captionFrameListeners.delete(listener);
+  };
+}
 export function watchPicture(listener: () => void) {
   pictureListeners.add(listener);
   return () => {
@@ -168,6 +175,12 @@ let pictureTarget: {
   footage: FootagePicture | null;
   hit(x: number, y: number): Promise<PictureHit[]>;
   boxes(): Promise<ShownClip[]>;
+  caption(
+    transcriptId: string,
+    bottom: number | null,
+    fontSize: number | null,
+  ): (saved: boolean) => void;
+  captionBoxes(transcriptId: string): Promise<ShownClip[] | undefined>;
   audition(version: number, listed: boolean): void;
 } | null = null;
 /** The clips under a point of the shown picture, topmost first, in composition pixels. */
@@ -204,6 +217,29 @@ export async function shownClips() {
  */
 export const auditionPicture = (version: number, listed: boolean) =>
   pictureTarget?.audition(version, listed);
+
+export function previewCaption(
+  transcriptId: string,
+  bottom: number | null,
+  fontSize: number | null,
+) {
+  return pictureTarget?.caption(transcriptId, bottom, fontSize);
+}
+
+export async function captionBounds(transcriptId: string) {
+  const target = pictureTarget;
+  const words = await target?.captionBoxes(transcriptId);
+  if (target !== pictureTarget || !words) return;
+  if (!words.length) return null;
+  const x = Math.min(...words.map(({ box }) => box.x));
+  const y = Math.min(...words.map(({ box }) => box.y));
+  return {
+    x,
+    y,
+    width: Math.max(...words.map(({ box }) => box.x + box.width)) - x,
+    height: Math.max(...words.map(({ box }) => box.y + box.height)) - y,
+  };
+}
 
 /** A move under way on the picture, which the inspector's Position fields show until it ends. */
 export const usePictureMove = create<{
@@ -446,6 +482,10 @@ export function connectPreview(
   let buffering = false;
   /** Runtime messages queued before this command must not undo the local playback intent. */
   let playbackRequest: string | null = null;
+  const captionFrame = () => {
+    if (pictureTarget === picture && !state.playing)
+      for (const listener of captionFrameListeners) listener();
+  };
   const abandonedStarts = new Set<string>();
   type Reply = z.infer<typeof PreviewReplySchema>;
   const pending = new Map<
@@ -595,6 +635,7 @@ export function connectPreview(
       if (transportReply) {
         frame.toggleAttribute("data-seek-pending", Boolean(reply.error));
         if (reply.error) reportFrameError(reply.error);
+        else captionFrame();
       }
       playbackRequest = null;
     }
@@ -784,11 +825,34 @@ export function connectPreview(
       text: observedText,
       transform: observedTransform,
     });
+  let captionDraft = { pending: false };
   const picture = {
     footage: null as FootagePicture | null,
     hit: async (x: number, y: number) =>
       (await request("hit", { x, y })).hits ?? [],
     boxes: async () => (await request("boxes")).boxes ?? [],
+    caption: (
+      transcriptId: string,
+      bottom: number | null,
+      fontSize: number | null,
+    ) => {
+      const draft = { pending: bottom !== null || fontSize !== null };
+      captionDraft = draft;
+      send("caption-layout", { transcriptId, bottom, fontSize });
+      return (saved: boolean) => {
+        draft.pending = false;
+        if (!saved && draft === captionDraft)
+          send("caption-layout", {
+            transcriptId,
+            bottom: null,
+            fontSize: null,
+          });
+      };
+    },
+    captionBoxes: async (transcriptId: string) =>
+      frame.hasAttribute("data-seek-pending")
+        ? undefined
+        : ((await request("caption-box", { transcriptId })).boxes ?? []),
     audition: (version: number, listed: boolean) =>
       frame.contentWindow?.postMessage(
         { source: "cutroom-audition", version, listed },
@@ -1057,6 +1121,7 @@ export function connectPreview(
         reportEditorError("previewFrame", frameError);
       warningSource = frame;
       pictureTarget = picture;
+      captionFrame();
       observers.add(observe);
       observe(observedClip);
       unwatchStripMetering();
@@ -1261,11 +1326,13 @@ export function connectPreview(
                 preload: z.string(),
                 style: z.string(),
                 font: z.string().nullable(),
+                layout: z.string().nullable(),
               }),
             }),
           )
           .parse(await response.json());
       };
+      const savedDraft = captionDraft.pending ? null : captionDraft;
       let snapshot = await read();
       // A snapshot read while an edit or Undo was on its way may predate it.
       while (await landed()) snapshot = await read();
@@ -1278,12 +1345,18 @@ export function connectPreview(
         if (!latest()) return false;
         const reply = await request(
           "timing",
-          { caption, expectedRevision: timingRevision, time },
+          {
+            caption,
+            keepCaptionDraft: savedDraft !== captionDraft,
+            expectedRevision: timingRevision,
+            time,
+          },
           signal,
           started,
         );
         if (reply.timingScenes?.[caption.name] !== caption.hash)
           throw new Error("The preview did not accept the caption style.");
+        captionFrame();
         return true;
       }
       if (!snapshot.live) timingAllowed = false;
@@ -1315,6 +1388,7 @@ export function connectPreview(
           "The preview did not acknowledge the saved timing revision.",
         );
       heard = snapshot.version;
+      captionFrame();
       return true;
     },
     dispose,

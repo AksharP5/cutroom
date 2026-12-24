@@ -3,6 +3,7 @@ import { parseSourceDocument } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { CaptionsSchema } from "../../shared/captions";
 import type {
+  CaptionLayout,
   CaptionStyle,
   Captions,
   CaptionWordTransform,
@@ -147,24 +148,33 @@ export function wordsWhenBroken(
 export function groupWords(
   words: readonly TimedWord[],
   frame: Pick<CaptionsFrame, "width" | "height">,
+  layout: CaptionLayout = {},
 ) {
   // The font scales with the shorter side, so square and vertical frames fit the same text.
   const maxChars = Math.min(
     42,
     Math.floor(24 * Math.max(1, frame.width / frame.height)),
   );
-  const lines = runs(words, endsLine).flatMap((phrase) =>
-    breakLines(phrase, maxChars),
-  );
+  const automatic = (words: readonly TimedWord[]) =>
+    runs(words, endsLine).flatMap((phrase) => breakLines(phrase, maxChars));
+  const chosen = new Map<string, number>();
+  layout.lines?.forEach((ids, line) => {
+    for (const id of ids) chosen.set(id, line);
+  });
+  const lines = chosen.size
+    ? runs(words, (a, b) => chosen.get(a.id) !== chosen.get(b.id)).flatMap(
+        (line) => (chosen.has(line[0]!.id) ? [line] : automatic(line)),
+      )
+    : automatic(words);
   return lines.map((line, index) => {
     const start = line[0]!.start;
     const next = lines[index + 1]?.[0]!.start ?? Infinity;
     // An imported cue already ends where its author wanted.
     const hold = cueOf(line.at(-1)!.id) ? 0 : HOLD;
-    const end = Math.min(
-      Math.max(...line.map((word) => word.end)) + hold,
-      next,
-    );
+    const end =
+      layout.hold && Number.isFinite(next)
+        ? next
+        : Math.min(Math.max(...line.map((word) => word.end)) + hold, next);
     return { start, end: Math.max(end, start + 0.001), words: line };
   });
 }
@@ -203,6 +213,30 @@ const STYLE_RULES: Record<CaptionStyle, { weight: number; word: string }> = {
 
 const WIDE_ANCHOR = "top:calc(100% - 2.5em);min-height:2.5em;align-content:end";
 
+const defaultSize = (frame: CaptionsFrame) =>
+  Math.round(Math.min(frame.width, frame.height) * 0.056);
+
+export function captionLayout(
+  { groups, layout }: Captions,
+  frame: CaptionsFrame,
+) {
+  const shown = groups.map(({ words }) => words.map(({ id }) => id));
+  let lines = layout?.lines;
+  if (lines) {
+    const visible = new Set(shown.flat());
+    const placed = lines
+      .map((line) => line.filter((id) => visible.has(id)))
+      .filter((line) => line.length);
+    if (!Bun.deepEquals(shown, placed)) lines = shown;
+  }
+  return {
+    bottom: layout?.bottom ?? captionInset(frame).bottom,
+    fontSize: layout?.fontSize ?? defaultSize(frame),
+    hold: layout?.hold ?? false,
+    lines: lines ?? shown,
+  };
+}
+
 /**
  * The captions stylesheet. Lines sit where `captionInset` puts them, the zone the viewer's
  * safe-zone overlay draws.
@@ -214,7 +248,7 @@ const WIDE_ANCHOR = "top:calc(100% - 2.5em);min-height:2.5em;align-content:end";
  * animation however long the captions run.
  */
 export function captionAppearance(
-  { style, font }: Pick<Captions, "style" | "font">,
+  { style, font, layout }: Pick<Captions, "style" | "font" | "layout">,
   frame: CaptionsFrame,
   page: string,
 ) {
@@ -223,7 +257,7 @@ export function captionAppearance(
       ? defaultFontFamily(declaredFonts(page))
       : `"${font}",sans-serif`;
   const scope = `[data-composition-id="${frame.id}"]`;
-  const size = Math.round(Math.min(frame.width, frame.height) * 0.056);
+  const size = layout?.fontSize ?? defaultSize(frame);
   const inset = captionInset(frame);
   // A wide frame's lower-third titles rest just above two lines, so lines past the second grow
   // down. A vertical frame's titles sit below its captions, so they grow up, away from them.
@@ -237,7 +271,7 @@ export function captionAppearance(
     `@property --cutroom-caption-t{syntax:"<time>";inherits:true;initial-value:0s}`,
     `@keyframes cutroom-caption-clock{from{--cutroom-caption-t:0s}to{--cutroom-caption-t:var(--l)}}`,
     `${scope}{position:absolute;inset:0;overflow:visible;pointer-events:none}`,
-    `${scope} .caption-stage{position:absolute;left:${inset.side}%;right:${inset.side}%;top:0;bottom:${inset.bottom}%}`,
+    `${scope} .caption-stage{position:absolute;left:${inset.side}%;right:${inset.side}%;top:0;bottom:${layout?.bottom ?? inset.bottom}%}`,
     `${scope} .caption-group{position:absolute;left:0;right:0;${anchor};max-width:100%;margin:0;text-align:center;font-family:${family};font-size:${size}px;line-height:1.25;font-weight:${weight};color:#fff;overflow-wrap:anywhere}`,
     `${scope} .caption-group[${CLIP_HIDDEN_ATTR}]{display:none}`,
     `${scope} .caption-word{display:inline-block;padding:0 .12em;border-radius:.16em;text-shadow:0 .05em .2em rgba(0,0,0,.8),0 0 .08em rgba(0,0,0,.9)}`,
@@ -315,12 +349,13 @@ export function renderCaptions(
   });
   const overrides = (
     [
+      ["data-caption-layout", captions.layout],
       ["data-caption-word-edits", captions.edits],
       ["data-caption-word-transforms", captions.wordTransforms],
     ] as const
   )
     .map(([name, values]) =>
-      Object.keys(values).length
+      values && (name === "data-caption-layout" || Object.keys(values).length)
         ? ` ${name}="${escapeHtml(JSON.stringify(values))}"`
         : "",
     )
@@ -404,7 +439,10 @@ export function writtenByCutroom(
   }: NonNullable<ReturnType<typeof readCaptions>>,
   page: string,
 ) {
-  const now = renderCaptions(captions, frame, fileDuration, page);
+  const rendered = renderCaptions(captions, frame, fileDuration, page);
+  const now = source.includes(" data-caption-layout=")
+    ? rendered
+    : rendered.replace(/ data-caption-layout="[^"]*"/, "");
   if (source === now) return true;
   const [head, body] = now.split(STYLESHEET_END);
   const open = head!.slice(0, head!.indexOf("<style>\n") + "<style>\n".length);
@@ -495,6 +533,7 @@ export function readCaptions(
     }
   };
   const parsed = CaptionsSchema.safeParse({
+    layout: readOverrides("data-caption-layout"),
     edits: readOverrides("data-caption-word-edits"),
     wordTransforms: readOverrides("data-caption-word-transforms"),
     style: root.getAttribute("data-caption-style"),

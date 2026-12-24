@@ -440,7 +440,26 @@ export function ColorSection({
     !clip.sourceRestrictions?.grade
       ? clip.src
       : null;
-  const [scope, setScope] = useState<"clip" | "source">("clip");
+  const shared = useTimeline(
+    (state) =>
+      media !== null &&
+      state.view?.timeline.clips.some(
+        (other) =>
+          other.id !== clip.id &&
+          other.src === media &&
+          (other.kind === "video" || other.kind === "image"),
+      ),
+  );
+  const [choice, setChoice] = useState<{
+    id: string;
+    scope: "clip" | "source";
+  }>();
+  const scope =
+    choice?.id === clip.id
+      ? choice.scope
+      : shared && (!clip.grade || clip.gradeFrom === "source")
+        ? "source"
+        : "clip";
   const source = scope === "source" && media !== null ? media : undefined;
   const sourceGrade = useTimeline((state) =>
     media === null
@@ -598,7 +617,7 @@ export function ColorSection({
                 return;
               event.preventDefault();
               const next = scope === "clip" ? "source" : "clip";
-              setScope(next);
+              setChoice({ id: clip.id, scope: next });
               event.currentTarget
                 .querySelectorAll<HTMLButtonElement>("[role=radio]")
                 [next === "clip" ? 0 : 1]?.focus();
@@ -613,11 +632,11 @@ export function ColorSection({
                 data-tip={each === "source" ? media : undefined}
                 tabIndex={scope === each ? 0 : -1}
                 disabled={disabled}
-                onClick={() => setScope(each)}
+                onClick={() => setChoice({ id: clip.id, scope: each })}
               >
                 {each === "clip"
                   ? "This clip"
-                  : `Source: ${media.split("/").at(-1)}`}
+                  : `Whole file: ${media.split("/").at(-1)}`}
               </button>
             ))}
           </div>
