@@ -1189,7 +1189,7 @@ export function MediaPanel({
           }}
         />
       </header>
-      {desktop && importing && (
+      {importing && (
         <div className="media-import-status">
           <span role="status">
             {cancelling
@@ -1198,7 +1198,7 @@ export function MediaPanel({
                 ? "Importing media"
                 : `Copying media ${copyProgress}%`}
           </span>
-          {copyProgress !== undefined && copyProgress < 100 && (
+          {desktop && copyProgress !== undefined && copyProgress < 100 && (
             <button
               className="text-button"
               disabled={cancelling}
@@ -1276,9 +1276,7 @@ export function MediaPanel({
           </div>
         ) : media?.length === 0 ? (
           <div className="media-invite">
-            {importing ? (
-              !desktop && <span>Importing</span>
-            ) : (
+            {!importing && (
               <>
                 <span>Drop footage here.</span>
                 <button

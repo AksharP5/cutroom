@@ -42,9 +42,17 @@ test("media panel follows project media and imports files into assets", async ({
 
   const outside = await mkdtemp(join(tmpdir(), "cutroom-media-"));
   await tone(join(outside, "narration.mp3"));
+  let finish = () => {};
+  const held = new Promise<void>((resolve) => (finish = resolve));
+  await page.route("**/upload?dir=assets", async (route) => {
+    await held;
+    await route.continue();
+  });
   await media
     .locator('input[type="file"]')
     .setInputFiles(join(outside, "narration.mp3"));
+  await expect(media.getByRole("status")).toHaveText("Importing media");
+  finish();
   await expect(
     media.getByRole("listitem").filter({ hasText: "narration" }),
   ).toBeVisible();
