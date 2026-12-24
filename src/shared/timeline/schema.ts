@@ -1846,6 +1846,7 @@ export const CutMarkSchema = AgentMarkSchema.omit({ label: true });
 export type CutMark = z.infer<typeof CutMarkSchema>;
 
 export const TimelineViewSchema = z.object({
+  audioTail: z.object({ clipIds, pictureEnd: frame }).optional(),
   notices: z.array(z.string()).optional(),
   rippleCuts: RippleCutsSchema.optional(),
   skippedClips: z

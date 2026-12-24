@@ -20,6 +20,8 @@ import {
 } from "../../shared/media";
 import type { MediaInfo } from "../../shared/media";
 import type { TimelineView } from "../../shared/timeline/schema";
+import { trackLabel } from "../../shared/timeline/apply";
+import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
 import { api, json, mediaUrl, reportCommittedEntry } from "../api";
 import {
   fetchMediaReady,
@@ -412,11 +414,26 @@ function MediaRow({
         // Needs the file's length and a timeline to put it on.
         const state = useTimeline.getState();
         const unplaceable = !(placeable || pendingProbe) || !state.view;
-        const place = (mode: "insert" | "overwrite") => {
+        const destinations = useViewSettings.getState().destinations;
+        const tracks = shownTracks(state.view?.timeline.tracks ?? []);
+        const { video, audio, videoEnabled, audioEnabled } = destinationTracks(
+          tracks,
+          destinations,
+        );
+        const targets = [
+          kind !== "audio" &&
+            videoEnabled &&
+            trackLabel({ tracks }, video.index),
+          audioEnabled &&
+            (dragged().hasAudio || pendingProbe) &&
+            trackLabel({ tracks }, audio.index),
+        ].filter(Boolean);
+        const where =
+          !unplaceable && targets.length ? ` · ${targets.join(" + ")}` : "";
+        const place = (mode: "insert" | "overwrite" | "top") => {
           const timeline = useTimeline.getState();
           if (!timeline.view || isNavigatingComposition(projectId)) return;
           const at = playheadPlacementFrame();
-          const destinations = useViewSettings.getState().destinations;
           const navEpoch = currentCompositionEpoch();
           const composition = timeline.view.composition;
           const scope = `${projectId}:${navEpoch}:${composition}`;
@@ -503,12 +520,17 @@ function MediaRow({
             },
             "separator",
             {
-              label: "Insert at playhead",
+              label: `Insert at playhead${where}`,
               disabled: unplaceable,
               run: () => place("insert"),
             },
             {
-              label: "Overwrite at playhead",
+              label: "Place on top",
+              disabled: unplaceable,
+              run: () => place("top"),
+            },
+            {
+              label: `Overwrite at playhead${where}`,
               disabled: unplaceable,
               run: () => place("overwrite"),
             },

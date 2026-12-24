@@ -64,6 +64,36 @@ async function connect() {
 }
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "timeline_edit keeps a long audio file and reports the frame to trim to",
+  async () => {
+    const mcp = await connect();
+    try {
+      await Bun.$`ffmpeg -v error -f lavfi -i anullsrc=d=15 ${join(mcp.project.path, "bed.wav")}`;
+      const { revision } = await mcp.read();
+      const reply = await mcp.result("timeline_edit", {
+        expectedRevision: revision,
+        commands: [
+          { type: "setTrack", kind: "audio", index: 3 },
+          {
+            type: "insert",
+            track: 3,
+            at: 0,
+            clip: { id: "bed", kind: "audio", src: "bed.wav", duration: 450 },
+          },
+        ],
+      });
+      expect(reply).toMatchObject({
+        notices: ["Audio runs 0:03 past the picture."],
+        audioTail: { clipIds: ["bed"], pictureEnd: 360 },
+        changes: { duration: 450 },
+      });
+    } finally {
+      await mcp.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "audio_loudness evens a selection from source levels, limits a short peak and undoes all gains together",
   async () => {
     const mcp = await connect();
