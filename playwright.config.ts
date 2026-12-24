@@ -38,7 +38,9 @@ export default defineConfig({
       ],
     },
     screenshot: "only-on-failure",
-    trace: "retain-on-failure",
+    // A trace's screenshots film every test, passing ones too, for about a sixth of the suite's CPU time.
+    // Its page snapshots stay, and a failed test still saves a screenshot.
+    trace: { mode: "retain-on-failure", screenshots: false },
   },
   webServer: {
     command: "bun src/server/index.ts",
