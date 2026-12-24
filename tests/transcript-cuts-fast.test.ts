@@ -641,6 +641,59 @@ test("tightening keeps a title or another recording placed between two words", (
   expect(tightenCommands(transcript, gap, 0.2).removed).toHaveLength(2);
 });
 
+test("tightening after cutting a word leaves no flash of silence beside the cut", () => {
+  const transcript: PlayedTranscript = {
+    id: "take",
+    mediaPath: "take.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words: [
+      { id: "w0", text: "So", start: 0.2, end: 0.6 },
+      { id: "um", text: "um", start: 0.7, end: 1.0 },
+      { id: "w1", text: "yes", start: 2.0, end: 2.4 },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([["take.mp4", "take.mp4"]]),
+  };
+  const piece = (
+    id: string,
+    start: number,
+    duration: number,
+    mediaStart: number,
+  ) =>
+    makeClip({
+      id,
+      kind: "video",
+      track: 0,
+      start,
+      duration,
+      src: "take.mp4",
+      mediaStart,
+      sourceDuration: 3,
+    });
+  const whole = makeTimeline(90, [piece("whole", 0, 90, 0)]);
+  const cut = applyAll(
+    whole,
+    cutCommands(transcript, whole, new Set(["um"])).commands,
+  );
+  const alreadyFlashing = makeTimeline(61, [
+    piece("so", 0, 21, 0),
+    piece("silence", 21, 4, 1.2),
+    piece("yes", 25, 36, 1.8),
+  ]);
+  for (const timeline of [cut, alreadyFlashing]) {
+    const tightened = applyAll(
+      timeline,
+      tightenCommands(transcript, timeline, 0.25).commands,
+    );
+    const { clips, words } = transcriptView(transcript, tightened);
+    expect(clips.map((clip) => clip.words)).toEqual([[0], [2]]);
+    const pause = words[2]!.timelineStart! - words[0]!.timelineEnd!;
+    expect(Math.abs(pause - 0.25)).toBeLessThanOrEqual(1 / 30);
+    expect(tightenCommands(transcript, tightened, 0.25).removed).toEqual([]);
+  }
+});
+
 test("cutCommands and tightenCommands enforce locked linked tracks and sourceRestrictions", () => {
   const words = [
     { id: "w0", text: "hello", start: 0.2, end: 0.6 },
