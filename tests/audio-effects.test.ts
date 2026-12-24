@@ -553,6 +553,66 @@ test("loudness is gain: a clip measured 4 LU quiet gets +4 dB, held at +12 dB", 
   expect(normalizedGain(-40, 1, -16)).toBeCloseTo(10 ** (12 / 20), 6);
 });
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a muted clip or track is not a voice, so music does not dip under sound nobody hears",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cutroom-duck-muted-"));
+    try {
+      const files = ["bed.wav", "talk.wav", "camera.mp4", "street.wav"];
+      for (const file of files)
+        expect(
+          Bun.spawnSync([
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=2:r=48000",
+            ...(file === "camera.mp4"
+              ? ["-f", "lavfi", "-i", "color=s=64x64:r=30:d=2"]
+              : []),
+            join(directory, file),
+          ]).exitCode,
+        ).toBe(0);
+      const { timeline } = parseComposition(
+        `<!doctype html>\n<html><head></head>\n<body><main id="main" data-composition-id="main" data-duration="2" data-fps="30">
+<audio id="bed" src="bed.wav" data-start="0" data-duration="2" data-track-index="0"></audio>
+<audio id="talk" src="talk.wav" data-start="0" data-duration="2" data-track-index="1"></audio>
+<video id="camera" src="camera.mp4" data-has-audio="true" data-start="0" data-duration="2" data-track-index="2"></video>
+<audio id="street" src="street.wav" data-start="0" data-duration="2" data-track-index="3"></audio>
+</main></body></html>\n`,
+        emptyTimelineSettings(),
+        {
+          mediaLengths: new Map(files.map((file) => [file, 2])),
+        },
+      );
+      const voices = async (...commands: CommandInput[]) =>
+        (
+          await duckPlan(
+            { path: directory },
+            "index.html",
+            applyAll(
+              timeline,
+              commands.map((command) => CommandSchema.parse(command)),
+              { newId: countingIds },
+            ),
+            DuckRequestSchema.parse({ bed: "bed" }),
+          )
+        ).voices.toSorted();
+      expect(await voices()).toEqual(["camera", "street", "talk"]);
+      expect(
+        await voices(
+          { type: "setClip", clipId: "camera", audioMuted: true },
+          { type: "setTrack", index: 3, muted: true },
+        ),
+      ).toEqual(["talk"]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 test("the mix's effects ride the composition root, which HyperFrames plays as the master bus", () => {
   const { output, read } = edit(voice(), [
     { type: "setMaster", fx: [{ type: "limiter", params: { limit: -1 } }] },

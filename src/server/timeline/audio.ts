@@ -629,6 +629,11 @@ function voicesFor(
   bed: Clip,
   request: Pick<DuckRequest, "voices">,
 ) {
+  const mutedTracks = new Set(
+    timeline.tracks
+      .filter((track) => !track.enabled || track.muted)
+      .map((track) => track.index),
+  );
   if (request.voices)
     return request.voices.map((id) => {
       const clip = timeline.clips.find((each) => each.id === id);
@@ -643,6 +648,8 @@ function voicesFor(
     (clip) =>
       clip.id !== bed.id &&
       clip.hasAudio &&
+      !clip.audioMuted &&
+      !mutedTracks.has(clip.track) &&
       clip.enabled &&
       clip.track !== bed.track &&
       overlaps(clip, bed) &&
