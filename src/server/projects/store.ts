@@ -264,7 +264,8 @@ export async function createProjectStore(options: {
     }),
   );
   const documentReads = new WeakMap<ProjectDocument, string | null>();
-  // Readers may change the document they get, so each gets its own copy of the validated one.
+  // Readers may change the document they get, so each gets its own copy of the validated one. The
+  // copies share each transcript's words, which are replaced whole and never changed in place.
   let validated: { raw: string; value: ProjectDocument } | undefined;
   const queues = new Map<string, Promise<unknown>>();
   const operations = new Set<Promise<unknown>>();
@@ -542,6 +543,13 @@ export async function createProjectStore(options: {
     }
     const parsed = ProjectDocumentSchema.safeParse(json);
     if (!parsed.success) throw new ProjectDocumentError("is invalid");
+    const known = new Map(
+      validated?.value.transcripts.map(({ id, words }) => [id, words]),
+    );
+    for (const transcript of parsed.data.transcripts) {
+      const words = known.get(transcript.id);
+      if (Bun.deepEquals(words, transcript.words)) transcript.words = words!;
+    }
     validated = { raw, value: parsed.data };
     return copyDocument(validated);
   };
@@ -552,7 +560,14 @@ export async function createProjectStore(options: {
     raw: string;
     value: ProjectDocument;
   }) => {
-    const copy = structuredClone(value);
+    const { transcripts, ...rest } = value;
+    const copy: ProjectDocument = {
+      ...structuredClone(rest),
+      transcripts: transcripts.map(({ words, ...transcript }) => ({
+        ...structuredClone(transcript),
+        words,
+      })),
+    };
     documentReads.set(copy, raw);
     return copy;
   };
