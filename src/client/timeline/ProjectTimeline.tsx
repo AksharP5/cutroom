@@ -929,10 +929,8 @@ export function ProjectTimeline({
           const composition = useTimeline.getState().composition;
           useWorkspace
             .getState()
-            .importMedia?.(
-              files,
-              (paths) =>
-                void placeImported(projectId, composition, paths, drop),
+            .importMedia?.(files, (paths) =>
+              placeImported(projectId, composition, paths, drop),
             );
         }}
         onGesture={(gesture) => useWorkspace.setState({ gesture })}

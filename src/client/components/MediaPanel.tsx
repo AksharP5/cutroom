@@ -985,25 +985,23 @@ export function MediaPanel({
 
   /** Imports the chosen file, then puts it where the clips look for the missing one. */
   function relink(missing: string, list: FileList | null) {
-    void importFiles(
-      list,
-      (paths) =>
-        void change(async () => {
-          const path = paths[0];
-          if (!path) return;
-          await api(
-            `${cutroomUrl}/media/relink`,
-            z.object({ path: z.string() }),
-            json("POST", { missing, path }),
-          );
-        }).catch(failed),
+    void importFiles(list, (paths) =>
+      change(async () => {
+        const path = paths[0];
+        if (!path) return;
+        await api(
+          `${cutroomUrl}/media/relink`,
+          z.object({ path: z.string() }),
+          json("POST", { missing, path }),
+        );
+      }).catch(failed),
     );
   }
 
-  /** With `place`, Media comes forward only to show a problem or a copy that takes a while. */
+  /** With `place`, Media comes forward only to show a problem or an import that takes a while. */
   async function importFiles(
     list: FileList | null,
-    place?: (paths: string[]) => void,
+    place?: (paths: string[]) => Promise<unknown>,
   ) {
     const tell = (text: string) => {
       setMessage(text);
@@ -1031,6 +1029,7 @@ export function MediaPanel({
     }
     setImporting(true);
     setMessage("");
+    const slow = place && setTimeout(reveal, 1000);
     try {
       const refused = unsupported.length ? [unsupportedNote(unsupported)] : [];
       let result: MediaImportResult | null;
@@ -1041,10 +1040,8 @@ export function MediaPanel({
           id,
           projectId,
           media,
-          ({ copied, total }) => {
-            if (place && copied === 0) reveal();
-            setCopyProgress(Math.floor((100 * copied) / total));
-          },
+          ({ copied, total }) =>
+            setCopyProgress(Math.floor((100 * copied) / total)),
         );
         if (!result) {
           tell("Import cancelled.");
@@ -1069,10 +1066,11 @@ export function MediaPanel({
       );
       if (refused.length) tell(`Not imported. ${refused.join(". ")}.`);
       await load();
-      if (result.files.length) place?.(result.files);
+      if (result.files.length) await place?.(result.files);
     } catch (error) {
       tell(error instanceof Error ? error.message : String(error));
     } finally {
+      clearTimeout(slow);
       nativeImport.current = undefined;
       setCopyProgress(undefined);
       setCancelling(false);
@@ -1127,7 +1125,7 @@ export function MediaPanel({
   useEffect(() => {
     const importMedia = (
       files?: FileList,
-      place?: (paths: string[]) => void,
+      place?: (paths: string[]) => Promise<unknown>,
     ) => {
       if (files) void takeFiles.current(files, place);
       else picker.current?.click();
@@ -1261,7 +1259,7 @@ export function MediaPanel({
           }}
         />
       </header>
-      {desktop && importing && (
+      {importing && (
         <div className="media-import-status">
           <span role="status">
             {cancelling
@@ -1270,7 +1268,7 @@ export function MediaPanel({
                 ? "Importing media"
                 : `Copying media ${copyProgress}%`}
           </span>
-          {copyProgress !== undefined && copyProgress < 100 && (
+          {desktop && copyProgress !== undefined && copyProgress < 100 && (
             <button
               className="text-button"
               disabled={cancelling}
@@ -1363,9 +1361,7 @@ export function MediaPanel({
           </div>
         ) : media?.length === 0 ? (
           <div className="media-invite">
-            {importing ? (
-              !desktop && <span>Importing</span>
-            ) : (
+            {!importing && (
               <>
                 <span>Drop footage here.</span>
                 <button
