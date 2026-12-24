@@ -657,7 +657,9 @@ Select a visual clip to inspect its existing inline GSAP animation in **Motion**
 
 Open a scene, select a visual clip, and put the playhead over it. **Add fade in** writes a GSAP opacity tween lasting half a second or however much time remains on the clip, whichever is shorter. It works on a clip with a unique authored ID and no existing tween or keyed opacity. Open the original scene file. It needs one supported registered inline timeline, explicit nonnegative tween starts and delays, and no nested scenes. The scene carries the fade when you move the scene clip on its parent timeline.
 
-A shared selector lists every affected element. Source-only fields and unsupported constructions show their reason. **Source** opens the composition's code. Save or discard an edited code buffer before changing motion. A source conflict refreshes the inspector instead of overwriting another edit. External HTML scenes are supported in their own scope, with nested templates kept separate. Use Source for external JavaScript, standalone `gsap.to/from/fromTo` calls, removing tweens, computed motion, paths, and curves.
+Each animation is checked by itself, so one made in a loop stays in Source while the others in the same script can still be edited. The script can name an element directly or keep it in a variable that is set once, and each script on a page can have its own timeline. Start stays in Source when the script also changes the timeline's speed or start.
+
+A shared selector lists every affected element. Source-only fields and unsupported constructions show their reason. **Source** opens the composition's code. Save or discard an edited code buffer before changing motion. A source conflict refreshes the inspector instead of overwriting another edit. External HTML scenes are supported in their own scope, with nested templates kept separate. Use Source for external JavaScript, standalone `gsap.to/from/fromTo` calls, removing tweens, motion made in loops, functions or conditions, paths, and curves.
 
 ### Text layers in a graphic
 
