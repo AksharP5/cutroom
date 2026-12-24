@@ -21,6 +21,8 @@ import {
   DuckRequestSchema,
   duckPlan,
   duckPoints,
+  loudnessPlan,
+  LoudnessRequestSchema,
   normalizedGain,
 } from "../src/server/timeline/audio";
 import { withVolumePoints } from "../src/shared/timeline/mix";
@@ -463,6 +465,53 @@ test.skipIf(!Bun.which("ffmpeg"))(
         expect(Math.abs(frame - points(before)[index]!.frame)).toBeLessThan(
           0.5,
         );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "normalizing leaves silent clips at their own gain and says so, and still levels a clip shorter than the meter's window",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cutroom-normalize-"));
+    try {
+      expect(
+        Bun.spawnSync([
+          "ffmpeg",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc='0.1*sin(2*PI*440*t)*lt(t,3)':d=6:s=48000",
+          join(directory, "voice.wav"),
+        ]).exitCode,
+      ).toBe(0);
+      const { timeline } = parseComposition(
+        `<!doctype html>\n<html><head></head>\n<body><main id="main" data-composition-id="main" data-duration="5" data-fps="30">
+<audio id="line" src="voice.wav" data-start="0" data-duration="2" data-track-index="0"></audio>
+<audio id="word" src="voice.wav" data-start="2" data-duration="0.2" data-track-index="0"></audio>
+<audio id="gap" src="voice.wav" data-start="3" data-duration="2" data-media-start="3.5" data-volume="0.5" data-track-index="0"></audio>
+</main></body></html>\n`,
+        emptyTimelineSettings(),
+        { mediaLengths: new Map([["voice.wav", 6]]) },
+      );
+      const normalize = (clipIds: string[]) =>
+        loudnessPlan(
+          { path: directory },
+          "index.html",
+          timeline,
+          LoudnessRequestSchema.parse({ clipIds }),
+        );
+      const plan = await normalize(["line", "word", "gap"]);
+      expect(plan.commands).toHaveLength(2);
+      expect(plan.clips.map(({ clipId }) => clipId)).toEqual(["line", "word"]);
+      expect(plan).toMatchObject({
+        notice: "Left 1 silent clip at its own gain.",
+      });
+      expect(plan.clips.map(({ reaches }) => reaches)).toEqual([-16, -16]);
+      await expect(normalize(["gap"])).rejects.toThrow("is silent");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

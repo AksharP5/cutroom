@@ -443,7 +443,7 @@ Duck under voice, in an audio clip's menu, lowers that clip, such as a music bed
 
 To bring quiet lines closer to loud ones without making them all the same volume, select the dialogue clips, right-click one and choose **Even out levels**. Cutroom measures the source audio, moves each clip halfway toward the selection's typical loudness, then adjusts the group to leave headroom. Clips shorter than 0.4 seconds follow the nearest longer clip on the same track. Include at least one measurable clip that long on each selected track. Clip sample peaks stay at or below -2 dBFS before effects and mixing. With two or more clips, history lists it as one step, Even out levels, with each clip's new gain in its details. Undo restores all the previous gains at once.
 
-**Normalize loudness to -16 LUFS** instead sets each selected clip's gain so it measures -16 LUFS on its own with FFmpeg's EBU R128 meter. Both commands replace clip gains and stop at +12 dB. To deliver the whole mix at a loudness, choose [Loudness](#export) in the Export dialog. Agents use [`audio_duck`, `audio_carve` and `audio_loudness`](mcp.md#ducking-and-loudness).
+**Normalize loudness to -16 LUFS** instead sets each selected clip's gain so it measures -16 LUFS on its own with FFmpeg's EBU R128 meter. Silent clips keep their gain, and a notice counts them. Both commands replace clip gains and stop at +12 dB. To deliver the whole mix at a loudness, choose [Loudness](#export) in the Export dialog. Agents use [`audio_duck`, `audio_carve` and `audio_loudness`](mcp.md#ducking-and-loudness).
 
 ## Review
 
