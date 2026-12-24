@@ -567,6 +567,20 @@ test("a blended clip draws from the source over the footage beneath it, except w
   expect(runs([{ type: "setClip", clipId: "leak", opacity: 0.4 }])).toEqual(
     blended,
   );
+  // Its vignette darkens before it mixes, which only the browser draws.
+  expect(
+    runs([
+      {
+        type: "setClip",
+        clipId: "leak",
+        grade: { details: { vignette: 0.8 } },
+      },
+    ]),
+  ).toEqual([
+    [0, 30, "a.mp4", null],
+    [30, 90, "The vignette needs the composited picture"],
+    [90, 120, "b.mp4", null],
+  ]);
   // The page colour is the only thing beneath it.
   expect(runs([{ type: "setClip", clipId: "a", enabled: false }])[1]).toEqual([
     30,
