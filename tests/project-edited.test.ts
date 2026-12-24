@@ -86,3 +86,23 @@ test("Home dates follow a link added to a file that was already read", async () 
     await f.close();
   }
 });
+
+test("Home lists the newer of two projects edited at the same time first", async () => {
+  const f = await projectFixture();
+  try {
+    const older = await f.store.create({ name: "Older" });
+    await Bun.sleep(2);
+    const newer = await f.store.create({ name: "Newer" });
+    const edited = new Date("2025-06-01");
+    for (const project of [older, newer]) {
+      await writeFile(join(project.path, "index.html"), "<main></main>");
+      for (const path of ["index.html", "cutroom.json"])
+        await utimes(join(project.path, path), edited, edited);
+    }
+    const listed = await f.store.list();
+    expect(listed.map(({ name }) => name)).toEqual(["Newer", "Older"]);
+    expect(listed[0]?.updatedAt).toBe(listed[1]?.updatedAt);
+  } finally {
+    await f.close();
+  }
+});
