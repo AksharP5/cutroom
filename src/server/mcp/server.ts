@@ -1,9 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CancelledNotificationSchema,
+  isJSONRPCRequest,
+} from "@modelcontextprotocol/sdk/types.js";
+import type {
+  CallToolResult,
+  RequestId,
+} from "@modelcontextprotocol/sdk/types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
+import { isConnectionRefused } from "../../local/server";
 import { version } from "../../shared/version";
 import {
   AGENT_HEADER,
@@ -124,7 +132,7 @@ export function createMcpServer(options: McpOptions = {}) {
     {
       capabilities: { logging: {} },
       instructions:
-        "Cutroom is a local video studio. Use project IDs from projects_list. Read existing source before writing and retain its exact version. To create a new composition source file, use source_write with expectedVersion: null; existing paths are refused. Source writes and script edits share the editor's undo history. A script cut is a ripple range delete of the words' frames on every auto-select and sync-locked track, as the editor's range delete does. Read project annotations for frame, drawing, and time context. Review notes persist until you complete, block, or withdraw them with the review tools; reconcile each new message with the queue first. Never modify source media to cut the timeline. For words on screen with a standard entrance and exit (a lower third, a name, a heading), add a Cutroom title with one timeline_edit insert command whose clip.kind is title; the owner can then edit its words and look, and its motion follows every edit. For bespoke motion, give each animated title or graphic its own sub-composition file, placed with one timeline_edit insert whose clip.kind is composition, and in that file a timeline in clip-local seconds starting at 0, registered under its composition id. Timeline edits then move, cut and copy it with its animation. Do not put its tweens at absolute seconds on the root timeline. When the owner asks for several versions of one thing (\"give me 5 animations for this line\"), write each as its own sub-composition file of the clip's length and put them all on that one clip with clip_versions_set; the owner previews them on the clip and keeps one, so do not place them as separate clips. For a colour grade over the whole timeline, use timeline_edit's setLook, not an adjustment layer: it always covers every frame however clips are cut or added. To zoom into, blur or highlight part of the picture, use timeline_edit's region: an adjustment layer (insert clip.kind adjustment) above the footage, or setClip.region for a zoom on one clip, not hand-written CSS or GSAP; the owner can then adjust its box and timing in the editor. For captions or subtitles of speech, transcribe the clip (or import its SRT or WebVTT with subtitles_import) and use captions_edit generate rather than writing a captions composition by hand; script cuts keep them in step, and after other timeline edits to the footage, generate again. To use a font the project does not declare, add it with fonts_add rather than writing @font-face by hand. To use a HyperFrames block or component (lower thirds, transitions, title cards, charts, text effects), find it with library_search and place it with library_add rather than copying registry HTML or running hyperframes add. New projects load the pinned GSAP build from assets/vendor/gsap.min.js in index.html, offline in preview and export. Keep that script tag when editing the root composition. Initialize window.__timelines ??= {} before registering a timeline. To end an animation at the clip's end, read the host clip's data-playback-start and data-duration." +
+        "Cutroom is a local video studio. Use project IDs from projects_list. Read existing source before writing and retain its exact version. To create a new composition source file, use source_write with expectedVersion: null; existing paths are refused. Source writes and script edits share the editor's undo history. A script cut is a ripple range delete of the words' frames on every auto-select and sync-locked track, as the editor's range delete does. Read project annotations for frame, drawing, and time context. Review notes persist until you complete, block, or withdraw them with the review tools; reconcile each new message with the queue first. Never modify source media to cut the timeline. For words on screen with a standard entrance and exit (a lower third, a name, a heading), add a Cutroom title with one timeline_edit insert command whose clip.kind is title; the owner can then edit its words and look, and its motion follows every edit. For bespoke motion, give each animated title or graphic its own sub-composition file, placed with one timeline_edit insert whose clip.kind is composition, and in that file a timeline in clip-local seconds starting at 0, registered under its composition id. Timeline edits then move, cut and copy it with its animation. Do not put its tweens at absolute seconds on the root timeline. When the owner asks for several versions of one thing (\"give me 5 animations for this line\"), write each as its own sub-composition file of the clip's length and put them all on that one clip with clip_versions_set; the owner previews them on the clip and keeps one, so do not place them as separate clips. For a colour grade over the whole timeline, use timeline_edit's setLook, not an adjustment layer: it always covers every frame however clips are cut or added. To zoom into, blur or highlight part of the picture, use timeline_edit's region: an adjustment layer (insert clip.kind adjustment) above the footage, or setClip.region for a zoom on one clip, not hand-written CSS or GSAP; the owner can then adjust its box and timing in the editor. For captions or subtitles of speech, transcribe the clip (or import its SRT or WebVTT with subtitles_import) and use captions_edit generate rather than writing a captions composition by hand; use captions_edit layout to split or join lines, hold them or set position, size, colours and words per line. Captions follow timeline edits. To use a font the project does not declare, add it with fonts_add rather than writing @font-face by hand. To use a HyperFrames block or component (lower thirds, transitions, title cards, charts, text effects), find it with library_search and place it with library_add rather than copying registry HTML or running hyperframes add. New projects load the pinned GSAP build from assets/vendor/gsap.min.js in index.html, offline in preview and export. Keep that script tag when editing the root composition. Initialize window.__timelines ??= {} before registering a timeline. To end an animation at the clip's end, read the host clip's data-playback-start and data-duration." +
         " " +
         reviewReplyGuidance,
     },
@@ -251,11 +259,15 @@ export function createMcpServer(options: McpOptions = {}) {
         structuredContent: { result, ...commit },
       };
     } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
       return {
         content: [
           {
             type: "text" as const,
-            text: error instanceof Error ? error.message : String(error),
+            text:
+              method === "GET" || isConnectionRefused(error)
+                ? text
+                : `${text} The change may have been made. Read the project before trying again.`,
           },
         ],
         isError: true,
@@ -680,7 +692,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "source_write",
     {
       description:
-        "Save composition source. For existing files pass the exact expectedVersion from source_read; stale writes are refused. Pass expectedVersion: null to create a new file and missing parent folders, without overwriting an existing path. Hidden paths, instructions, tooling configuration, and non-source files are protected.",
+        "Save composition source. For existing files pass the exact expectedVersion from source_read; stale writes are refused. Cutroom updates existing generated styles, including picture track order. Use the returned content and version for the next edit. Pass expectedVersion: null to create a new file and missing parent folders, without overwriting an existing path. Hidden paths, instructions, tooling configuration, and non-source files are protected.",
       inputSchema: SourceWriteSchema.extend(project),
       annotations: edit,
     },
@@ -763,7 +775,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_import",
     {
       description:
-        "Attach a word-timed transcript to a media file a timeline plays. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their per-word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word count and duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
+        "Attach a word-timed transcript to a media file a timeline plays. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their line breaks, word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word count and duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
       inputSchema: TranscriptImportSchema.extend(project),
       annotations: edit,
     },
@@ -892,6 +904,8 @@ export function createMcpServer(options: McpOptions = {}) {
 
 // Allow long gaps between agent calls. A request in flight never counts as idle.
 const SESSION_IDLE_MS = 30 * 60 * 1000;
+const sessionNotFound = () =>
+  new Response("MCP session not found.", { status: 404 });
 const sessionClock = {
   after(delay: number, run: () => void) {
     const timer = setTimeout(run, delay);
@@ -910,14 +924,15 @@ export function createMcpHttpHandler(
       server: ReturnType<typeof createMcpServer>;
       transport: WebStandardStreamableHTTPServerTransport;
       active: number;
+      /** How to end each call that has no answer yet. */
+      calls: Map<RequestId, (response: Response) => void>;
       cancelExpiry(): void;
     }
   >();
   const handler = async (request: Request): Promise<Response> => {
     const id = request.headers.get("mcp-session-id");
     let session = id ? sessions.get(id) : undefined;
-    if (id && !session)
-      return new Response("MCP session not found.", { status: 404 });
+    if (id && !session) return sessionNotFound();
     if (!session) {
       const server = createMcpServer(options);
       const transport = new WebStandardStreamableHTTPServerTransport({
@@ -927,9 +942,17 @@ export function createMcpHttpHandler(
           sessions.set(id, created);
         },
       });
-      const created = { server, transport, active: 0, cancelExpiry: () => {} };
+      const calls = new Map<RequestId, (response: Response) => void>();
+      const created = {
+        server,
+        transport,
+        active: 0,
+        calls,
+        cancelExpiry: () => {},
+      };
       transport.onclose = () => {
         created.cancelExpiry();
+        for (const end of calls.values()) end(sessionNotFound());
         if (transport.sessionId) sessions.delete(transport.sessionId);
       };
       await server.connect(transport);
@@ -938,12 +961,39 @@ export function createMcpHttpHandler(
     const current = session;
     current.cancelExpiry();
     current.active++;
+    const ended = Promise.withResolvers<Response>();
+    const ids: RequestId[] = [];
     try {
-      const response = await current.transport.handleRequest(request);
+      const parsedBody: unknown =
+        request.method === "POST"
+          ? await request
+              .clone()
+              .json()
+              .catch(() => undefined)
+          : undefined;
+      const messages = [parsedBody].flat();
+      for (const message of messages) {
+        if (!isJSONRPCRequest(message)) continue;
+        ids.push(message.id);
+        current.calls.set(message.id, ended.resolve);
+      }
+      const response = await Promise.race([
+        current.transport.handleRequest(request, { parsedBody }),
+        ended.promise,
+      ]);
+      // The library never answers a cancelled call, whose request would stay open for good.
+      for (const message of messages) {
+        const { data } = CancelledNotificationSchema.safeParse(message);
+        if (data?.params.requestId !== undefined)
+          current.calls.get(data.params.requestId)?.(
+            new Response(null, { status: 202 }),
+          );
+      }
       if (!current.transport.sessionId || request.method === "DELETE")
         await current.server.close();
       return response;
     } finally {
+      for (const id of ids) current.calls.delete(id);
       current.active--;
       if (
         !current.active &&
@@ -960,6 +1010,7 @@ export function createMcpHttpHandler(
     }
   };
   return Object.assign(handler, {
+    sessions: () => sessions.size,
     dispose: () =>
       Promise.all([...sessions.values()].map(({ server }) => server.close())),
   });

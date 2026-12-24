@@ -2073,6 +2073,126 @@ ${clips.join("\n")}
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a clip of another shape exports from the source as frame capture draws it, with what lies beneath showing beside it",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-shapes-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    try {
+      await Promise.all([
+        source(join(root, "wide.mp4"), "640x360", "30", BT709, true),
+        source(join(root, "tall.mp4"), "360x640", "30", BT709),
+      ]);
+      const fps = { num: 30, den: 1 };
+      const seconds = (frames: number) =>
+        String(Math.round((frames / 30) * 1e6) / 1e6);
+      const box = "position:absolute;inset:0;width:100%;height:100%";
+      const position = (x: number, y: number) =>
+        ` data-x="${x}" data-y="${y}" data-hf-edit-base-x="0" data-hf-edit-base-y="0"`;
+      const dissolve = transitionAttributes(
+        "in",
+        { kind: "dissolve", duration: 6, alignment: "center" },
+        false,
+        fps,
+      )
+        .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+        .join("");
+      const grade = ` data-color-grading="${JSON.stringify({ adjust: { exposure: 0.2, contrast: 0.1 } }).replaceAll('"', "&quot;")}"`;
+      // The tall clip as Cutroom places it, then as the inspector and Fit change it.
+      const runs: { style: string; extra?: string; alone?: boolean }[] = [
+        { style: ";object-fit:contain" },
+        { style: ";object-fit:contain", extra: dissolve },
+        { style: ";object-fit:contain", extra: grade },
+        { style: ";object-fit:cover" },
+        { style: ";object-fit:fill" },
+        // Filling the frame by its scale, and moved.
+        { style: ";object-fit:contain;scale:3.1605", extra: position(0, 90) },
+        {
+          style: ";object-fit:contain;scale:0.7;rotate:8deg",
+          extra: position(60, 15),
+          alone: true,
+        },
+        { style: ";object-fit:contain;clip-path:inset(30px 240px 20px 250px)" },
+        { style: ";object-fit:contain;opacity:0.6", alone: true },
+      ];
+      const length = 10;
+      const end = runs.length * length;
+      const clips = runs.flatMap(({ style, extra = "", alone }, index) => {
+        const timing = (at: number) =>
+          `muted data-start="${seconds(index * length)}" data-duration="${seconds(length)}" data-media-start="${seconds(at)}"`;
+        return [
+          ...(alone
+            ? []
+            : [
+                `<video id="w${index}" src="wide.mp4" ${timing(index * length)} data-track-index="0" style="${box};object-fit:contain"></video>`,
+              ]),
+          `<video id="t${index}" src="tall.mp4" ${timing(40 + index * length)} data-track-index="1" style="${box}${style}"${extra}></video>`,
+        ];
+      });
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8">
+<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${transitionStyle()}</head>
+<body><main id="main" data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0" class="stage">
+${clips.join("\n")}
+<audio id="voice" src="wide.mp4" data-start="0" data-duration="${seconds(end)}" data-track-index="2"></audio>
+</main></body></html>`,
+      );
+      const outputs = [];
+      for (const [workers, renderer] of [
+        [capture, "capture"],
+        [direct, "direct"],
+      ] as const) {
+        const filename = `${renderer}.mp4`;
+        const state = workers.start(
+          {
+            project: { id: "shapes", dir: root },
+            outputPath: join(root, filename),
+            format: "mp4",
+            fps,
+            quality: "high",
+            jobId: filename,
+          },
+          { filename, directory: root, range: null },
+        );
+        const deadline = Date.now() + 90_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(50);
+        expect(state.error).toBeUndefined();
+        expect(state.captureNotes).toBeUndefined();
+        expect(state.renderer).toBe(renderer);
+        outputs.push(state.outputPath);
+      }
+      // The first clip's number reads across its 202 pixel width, in the middle of the frame.
+      await expectParity(outputs[1]!, outputs[0]!, end, (frame) =>
+        frame < length ? (x) => [219 + (x * 202) / WIDTH, 5] : () => [0, 0],
+      );
+      // Its sides land on the same whole pixels, with the wide clip right up to them.
+      const [a, b] = await Promise.all(outputs.map(decode));
+      for (const column of [218, 219, 420, 421]) {
+        let difference = 0;
+        for (let row = 0; row < HEIGHT; row++)
+          for (let channel = 0; channel < 3; channel++) {
+            const at = (row * WIDTH + column) * 3 + channel;
+            difference += Math.abs(a![at]! - b![at]!);
+          }
+        expect(
+          difference / (HEIGHT * 3),
+          `column ${column} difference`,
+        ).toBeLessThan(20);
+      }
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "direct adjustment grades match capture after downscaling and placement",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-adjustment-"));

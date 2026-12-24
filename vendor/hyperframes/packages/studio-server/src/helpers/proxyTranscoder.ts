@@ -1,4 +1,5 @@
 // Modified by Cutroom to release handoff protection once serveWhileOpen tracks the open stream.
+import { terminalText } from "@hyperframes/core/terminal-text";
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { BigIntStats } from "node:fs";
@@ -642,7 +643,9 @@ function maintainProxyCache(cacheDir: string, staleTempMs?: number, usedPath?: s
   // Cache maintenance must never turn a playable preview into an error.
   void cleanupProxyCache(cacheDir, { protectedPaths, staleTempMs }).catch((error: unknown) => {
     console.warn(
-      `[media-proxy] cache cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
+      terminalText(
+        `[media-proxy] cache cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
+      ),
     );
   });
 }
@@ -1487,10 +1490,10 @@ function spawnFfmpeg(
     proc.stderr?.on("data", (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString()).slice(-STDERR_TAIL_MAX_CHARS);
     });
-    proc.on("error", (err) => {
+    proc.on("error", (err: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       if (signal.aborted) return;
-      reject(new FfmpegUnavailableError(`failed to spawn ffmpeg: ${err.message}`, stderrTail));
+      reject(new FfmpegUnavailableError(`failed to spawn ffmpeg: ${err.code}`, stderrTail));
     });
     proc.on("close", (code, killedBy) => {
       clearTimeout(timer);

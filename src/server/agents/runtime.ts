@@ -31,6 +31,8 @@ export interface RuntimeOptions extends ModelSelection {
 }
 
 export interface AgentRuntime {
+  /** The `environmentVersion` its process started in. A turn after that has changed needs a new runtime. */
+  readonly environment?: number;
   prepare?(): Promise<void>;
   /** Close a resumed query after its final writes. Returns whether it reported a turn result. */
   closeAfterTurn?(): Promise<boolean>;

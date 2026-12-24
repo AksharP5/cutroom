@@ -19,6 +19,7 @@ import {
 import type { CompositionScope } from "../timeline/composition";
 import { previewTransitionCss } from "../timeline/transitions";
 import { TimelineError } from "../../shared/timeline/apply";
+import { gradeDefaults, mergeGrade } from "../../shared/timeline/grade";
 import { canonicalText } from "../../shared/timeline/schema";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
@@ -259,6 +260,8 @@ export const OFFLINE_SIGN = {
 /** Runs inside the opaque preview. The only commands affect its own picture and playback. */
 function installPreviewBridge(
   plan: typeof liveUpdatePlan,
+  merge: typeof mergeGrade,
+  gradeFields: typeof gradeDefaults,
   structure: typeof structureMarkup,
   /** Export's picture rule, from the bundled `pictureSource` module. */
   pictures: typeof viewerPictures,
@@ -843,6 +846,7 @@ function installPreviewBridge(
     clipId: string,
     attribute: string | null,
     restore: boolean,
+    extras: unknown,
   ) => {
     const element = gradeElement(clipId, !restore);
     if (!element) return;
@@ -856,7 +860,13 @@ function installPreviewBridge(
       if (restore) return;
       gradeSaved.set(element, element.getAttribute(GRADE_ATTRIBUTE));
     }
-    const value = restore ? gradeSaved.get(element)! : attribute;
+    const original = gradeSaved.get(element);
+    const value = restore
+      ? original!
+      : original &&
+          (extras === "settings" || extras === "effect" || extras === "lut")
+        ? merge(original, attribute, extras, gradeFields)
+        : attribute;
     if (restore) gradeSaved.delete(element);
     if (element.getAttribute(GRADE_ATTRIBUTE) === value) return;
     if (value === null) element.removeAttribute(GRADE_ATTRIBUTE);
@@ -1231,6 +1241,44 @@ function installPreviewBridge(
     }, 350);
   };
   type Box = { x: number; y: number; width: number; height: number };
+  /** The part of a fitted video or image that its picture fills, without the bars beside it. */
+  const pictureIn = (
+    element: Element,
+    { left, top, right, bottom }: Omit<DOMRect, "toJSON">,
+  ) => {
+    const drawn =
+      element instanceof HTMLVideoElement
+        ? pipelineActive && drawnByPipeline(element)
+          ? { width: pipelineShapes.get(clipId(element) ?? ""), height: 1 }
+          : { width: element.videoWidth, height: element.videoHeight }
+        : element instanceof HTMLImageElement
+          ? { width: element.naturalWidth, height: element.naturalHeight }
+          : element instanceof HTMLCanvasElement
+            ? element
+            : null;
+    if (!drawn?.width || !drawn.height || !(element instanceof HTMLElement))
+      return { left, top, right, bottom };
+    const style = getComputedStyle(element);
+    const { offsetWidth: width, offsetHeight: height } = element;
+    if (
+      style.objectFit !== "contain" ||
+      style.objectPosition !== "50% 50%" ||
+      style.rotate !== "none" ||
+      /^matrix\([^,]+, (?!0,)|^matrix3d/.test(style.transform) ||
+      !width ||
+      !height
+    )
+      return { left, top, right, bottom };
+    const scale = Math.min(width / drawn.width, height / drawn.height);
+    const across = ((1 - (drawn.width * scale) / width) / 2) * (right - left);
+    const down = ((1 - (drawn.height * scale) / height) / 2) * (bottom - top);
+    return {
+      left: left + across,
+      top: top + down,
+      right: right - across,
+      bottom: bottom - down,
+    };
+  };
   /** A clip's box in composition pixels: the iframe's viewport is the composition's frame. */
   const boxOf = (element: Element, opaque = false): Box | null => {
     const picture =
@@ -1244,7 +1292,10 @@ function installPreviewBridge(
       })
     )
       return null;
-    let { left, top, right, bottom } = picture.getBoundingClientRect();
+    let { left, top, right, bottom } = pictureIn(
+      picture,
+      picture.getBoundingClientRect(),
+    );
     if (right <= left || bottom <= top) {
       // A clip that only positions its children has no box of its own.
       left = top = Infinity;
@@ -1551,6 +1602,11 @@ function installPreviewBridge(
     }
     return false;
   };
+  // After setting an inline property, Chromium's removeAttribute can leave style="" behind; toggleAttribute doesn't.
+  const restoreStyle = (element: Element, style: string | null) => {
+    if (style === null) element.toggleAttribute("style", false);
+    else element.setAttribute("style", style);
+  };
   /**
    * The clips under a point, topmost first, as the timeline names them: the outermost timed
    * element inside the root. `painted` is false where only a clip's empty box covers the point.
@@ -1603,7 +1659,16 @@ function installPreviewBridge(
       }
       return [...hits].flatMap(([clip, painted]) => {
         const box = boxOf(clip);
-        return box
+        // The bars beside a fitted picture are not part of it, so what lies under them is hit.
+        const media =
+          clip instanceof HTMLVideoElement || clip instanceof HTMLImageElement;
+        const inside =
+          box &&
+          x >= box.x &&
+          x < box.x + box.width &&
+          y >= box.y &&
+          y < box.y + box.height;
+        return box && (inside || !media)
           ? [
               {
                 clipId: clip.getAttribute("data-hf-cutroom-clip-id")!,
@@ -1614,9 +1679,7 @@ function installPreviewBridge(
           : [];
       });
     } finally {
-      for (const { element, style } of overrides)
-        if (style === null) element.removeAttribute("style");
-        else element.setAttribute("style", style);
+      for (const { element, style } of overrides) restoreStyle(element, style);
     }
   };
   let metering = false;
@@ -1990,6 +2053,8 @@ function installPreviewBridge(
   let liveLayoutBase = "";
   let pipelineActive = false;
   let pipelineDrawn = new Set<string>();
+  /** Width over height of the videos the pipeline draws, whose elements here are empty. */
+  let pipelineShapes = new Map<string, number>();
   /** A video's timeline id: its id, or HyperFrames' own when it has none. */
   const clipId = (media: HTMLMediaElement) =>
     media.getAttribute("data-cutroom-version-owner") ??
@@ -2375,7 +2440,11 @@ function installPreviewBridge(
    * nothing changed, when the page must keep its own. Going back to what the page played before may
    * restart the mix: an Undo behind the playhead changes what is heard now.
    */
-  const joinSounds = (sounds: readonly PreviewSound[], goesBack: boolean) => {
+  const joinSounds = (
+    sounds: readonly PreviewSound[],
+    goesBack: boolean,
+    loaded: ReadonlyMap<string, HTMLAudioElement>,
+  ) => {
     const root = document.querySelector(ROOT_COMPOSITION);
     const join = win.__hf?.joinSounds;
     const audio = [...rootMedia("audio")];
@@ -2483,7 +2552,9 @@ function installPreviewBridge(
           changed.push({ element, values: Object.fromEntries(differ) });
       } else {
         const made =
-          (goesBack && spareSounds.get(id)) || parseSound({ id, values, html });
+          loaded.get(id) ??
+          ((goesBack && spareSounds.get(id)) ||
+            parseSound({ id, values, html }));
         if (!made) return false;
         element = made;
         const before = previous;
@@ -2557,6 +2628,51 @@ function installPreviewBridge(
     } else for (const { element } of added) parked.delete(element);
     if (wasRecording) recordRuntime();
     return joined;
+  };
+  /** The newest request to take sounds, which an older one still loading gives way to. */
+  let soundRequest = 0;
+  /**
+   * Loads the new sounds playback is about to reach, away from the page: the runtime stops its
+   * clock at a sound that is not loaded. Null when playback gets there first or a newer request
+   * arrives, and the page keeps the sounds it has.
+   */
+  const loadNewSounds = async (sounds: readonly PreviewSound[]) => {
+    const request = soundRequest;
+    const loaded = new Map<string, HTMLAudioElement>();
+    if (!playRequested) return loaded;
+    const time = () => win.__player?.getTime() ?? 0;
+    const present = new Set([...rootMedia("audio")].map(clipId));
+    const from = time() + STEADY_SECONDS;
+    let first = Infinity;
+    for (const sound of sounds) {
+      const start = Number(sound.values["data-start"]);
+      if (present.has(sound.id) || start < from || start >= from + AUDIO_AHEAD)
+        continue;
+      const made = parseSound(sound);
+      if (!made) continue;
+      made.preload = "auto";
+      made.currentTime = Number(sound.values["data-media-start"] ?? 0);
+      loaded.set(sound.id, made);
+      first = Math.min(first, start);
+    }
+    const ready = (audio: HTMLAudioElement) =>
+      audio.error !== null ||
+      (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !audio.seeking);
+    while (playRequested && ![...loaded.values()].every(ready)) {
+      if (
+        retired ||
+        request !== soundRequest ||
+        time() + STEADY_SECONDS >= first
+      ) {
+        for (const audio of loaded.values()) {
+          audio.removeAttribute("src");
+          audio.load();
+        }
+        return null;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return request === soundRequest ? loaded : null;
   };
   /** Sound near the playhead stays loaded; the rest waits until the playhead comes near. */
   const AUDIO_BEHIND = 2;
@@ -4509,6 +4625,7 @@ function installPreviewBridge(
       }),
     );
   };
+  const captionDraft = new CSSStyleSheet();
   addEventListener("message", (event: MessageEvent<unknown>) => {
     if (
       retired ||
@@ -4600,6 +4717,63 @@ function installPreviewBridge(
     if (!scrub && data.action !== "paint") applySeeks();
     void (async () => {
       switch (data.action) {
+        case "caption-box": {
+          if (
+            !("transcriptId" in data) ||
+            typeof data.transcriptId !== "string"
+          )
+            break;
+          const clipId = data.transcriptId;
+          const selector = `[data-caption-transcript="${CSS.escape(clipId)}"]`;
+          const boxes = [
+            ...document.querySelectorAll(
+              `${selector} .caption-group:not([data-hf-clip-hidden]) .caption-word`,
+            ),
+          ].flatMap((word) => {
+            const box = boxOf(word, true);
+            return box ? [{ clipId, box }] : [];
+          });
+          return reply(id, undefined, { boxes });
+        }
+        case "caption-layout": {
+          if (
+            !("transcriptId" in data) ||
+            typeof data.transcriptId !== "string" ||
+            !("bottom" in data) ||
+            !("fontSize" in data)
+          )
+            break;
+          const selector = `[data-caption-transcript="${CSS.escape(data.transcriptId)}"]`;
+          if (!document.adoptedStyleSheets.includes(captionDraft))
+            document.adoptedStyleSheets.push(captionDraft);
+          captionDraft.replaceSync(
+            (typeof data.bottom === "number"
+              ? `${selector} .caption-stage{bottom:${data.bottom}%!important}`
+              : "") +
+              (typeof data.fontSize === "number"
+                ? `${selector} .caption-group{font-size:${data.fontSize}px!important}`
+                : ""),
+          );
+          if ("color" in data && typeof data.color === "string") {
+            const index = captionDraft.insertRule(
+              `${selector} .caption-word{}`,
+            );
+            const rule = captionDraft.cssRules[index];
+            if (rule instanceof CSSStyleRule) {
+              rule.style.setProperty("color", data.color, "important");
+              if (
+                "backgroundColor" in data &&
+                typeof data.backgroundColor === "string"
+              )
+                rule.style.setProperty(
+                  "background-color",
+                  data.backgroundColor,
+                  "important",
+                );
+            }
+          }
+          return;
+        }
         case "caption-font": {
           if (
             !("name" in data) ||
@@ -4703,8 +4877,16 @@ function installPreviewBridge(
           return;
         }
         case "sounds": {
-          const shown = state().mixSignature;
+          soundRequest += 1;
           const signature = "signature" in data ? data.signature : null;
+          const loaded =
+            "sounds" in data &&
+            Array.isArray(data.sounds) &&
+            pipelineActive &&
+            signature !== undoneMix
+              ? await loadNewSounds(data.sounds as PreviewSound[])
+              : new Map<string, HTMLAudioElement>();
+          const shown = state().mixSignature;
           const sounds =
             "sounds" in data && Array.isArray(data.sounds)
               ? (data.sounds as PreviewSound[])
@@ -4719,6 +4901,7 @@ function installPreviewBridge(
               : null);
           const applied =
             !!sounds &&
+            !!loaded &&
             pipelineActive &&
             !updatingTiming &&
             !rampFiles.size &&
@@ -4730,6 +4913,7 @@ function installPreviewBridge(
             joinSounds(
               sounds,
               signature === soundsBeneath?.signature || signature === undoneMix,
+              loaded,
             );
           if (applied) {
             const wentBack = before?.signature === signature;
@@ -4998,7 +5182,12 @@ function installPreviewBridge(
           )
             return;
           const target = gradeElement(data.clipId);
-          writeGradeDraft(data.clipId, data.attribute, data.restore);
+          writeGradeDraft(
+            data.clipId,
+            data.attribute,
+            data.restore,
+            "extras" in data && data.extras,
+          );
           if (
             adjustment &&
             (target ?? gradeElement(data.clipId))?.hasAttribute(
@@ -5139,6 +5328,10 @@ function installPreviewBridge(
               typeof caption.style !== "string" ||
               !("font" in caption) ||
               !(caption.font === null || typeof caption.font === "string") ||
+              !("layout" in caption) ||
+              !(
+                caption.layout === null || typeof caption.layout === "string"
+              ) ||
               !win.__hfDiscoverAdapters
             )
               throw new Error("The caption preview changed.");
@@ -5166,6 +5359,11 @@ function installPreviewBridge(
             seekAttributes.clear();
             sheet.textContent = caption.css;
             root.setAttribute("data-caption-style", caption.style);
+            if (caption.layout === null)
+              root.removeAttribute("data-caption-layout");
+            else root.setAttribute("data-caption-layout", caption.layout);
+            if (!("keepCaptionDraft" in data && data.keepCaptionDraft === true))
+              captionDraft.replaceSync("");
             if (caption.font === null)
               root.removeAttribute("data-caption-font");
             else root.setAttribute("data-caption-font", caption.font);
@@ -5237,6 +5435,7 @@ function installPreviewBridge(
               throw new Error("The preview document changed.");
             nextScenes[name] = hash;
           }
+          const draft = captionDraft.cssRules[0];
           const sceneSwaps = shownNames.flatMap((name) => {
             if (nextScenes[name] === timingScenes[name]) return [];
             const parts: unknown = Reflect.get(sceneParts, name);
@@ -5933,8 +6132,7 @@ function installPreviewBridge(
                   ...(disabled.get(element) ?? []),
                 ])
                   animation.cancel();
-                if (style === null) element.removeAttribute("style");
-                else element.setAttribute("style", style);
+                restoreStyle(element, style);
               }
               // Flush the replacement animations before the runtime seeks them.
               document.documentElement.getBoundingClientRect();
@@ -5970,6 +6168,13 @@ function installPreviewBridge(
               await swapScenes(
                 `<!doctype html><html><head><meta name="hf-scene-parts" content="${manifest}"></head><body>${sceneSwaps.join("")}</body></html>`,
               );
+              if (
+                draft &&
+                draft === captionDraft.cssRules[0] &&
+                "keepCaptionDraft" in data &&
+                data.keepCaptionDraft === false
+              )
+                captionDraft.replaceSync("");
             }
             // The table of the timing just written; without one, the runtime's times stand.
             pictureTable = pictures.readPictureTable(
@@ -6043,6 +6248,11 @@ function installPreviewBridge(
         case "inspect":
           rememberTitleAnimations();
           break;
+        case "picture-shapes":
+          if (!("shapes" in data) || !data.shapes) return;
+          pipelineShapes = new Map(Object.entries(data.shapes));
+          scheduleBox();
+          return;
         case "pipeline": {
           const nativeIds = "native" in data ? data.native : undefined;
           if (
@@ -6785,7 +6995,7 @@ export function previewDocument(
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
-  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
+  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${mergeGrade.toString()}, ${JSON.stringify(gradeDefaults)}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;
   return {

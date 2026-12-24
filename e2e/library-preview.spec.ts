@@ -315,21 +315,18 @@ test("@performance a library row's first frame shows within 500 ms from the cach
   const elapsed = await row.evaluate(
     (element) =>
       new Promise<number>((resolve) => {
-        const start = performance.now();
-        const done = () => {
-          const frame = document.querySelector<HTMLIFrameElement>(
-            ".library-source iframe",
-          );
-          if (!frame) return requestAnimationFrame(done);
-          frame.addEventListener(
-            "load",
-            () =>
-              requestAnimationFrame(() => resolve(performance.now() - start)),
-            { once: true },
-          );
+        const loaded = ({ target }: Event) => {
+          if (
+            !(target instanceof Element) ||
+            !target.matches(".library-source iframe")
+          )
+            return;
+          document.removeEventListener("load", loaded, true);
+          requestAnimationFrame(() => resolve(performance.now() - start));
         };
+        document.addEventListener("load", loaded, true);
+        const start = performance.now();
         (element as HTMLElement).click();
-        done();
       }),
   );
   await testInfo.attach("row click to first frame", {

@@ -185,8 +185,8 @@ export async function addFromLibrary(
 /**
  * Places the item at the playhead: on top, over the picture on the first free track above the
  * video destination, as F12 places footage, or inserted or overwritten on the destination itself,
- * as F9 and F10 do. A selected clip moves the playhead to its end, so the next placement follows
- * it; one that opened on its words leaves the playhead on them.
+ * as F9 and F10 do. An inserted or overwritten clip moves the playhead to its end, so the next
+ * placement follows it; one that opened on its words leaves the playhead on them.
  */
 export async function placeLibraryAtPlayhead(
   item: LibraryItem,
@@ -219,7 +219,7 @@ export async function placeLibraryAtPlayhead(
     ...(frames !== libraryFrames(item) && { duration: frames }),
     ...(start > 0 && { start }),
   });
-  if (placed === "selected") transport.follow(at + frames)();
+  if (placed === "selected" && mode !== "top") transport.follow(at + frames)();
   return placed;
 }
 

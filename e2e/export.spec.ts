@@ -367,6 +367,93 @@ test("an export finished while hidden does not stay on the next project's Export
   expect(errors).toEqual([]);
 });
 
+test("Multiple keeps the chosen angles and overlays until New export", async ({
+  page,
+  request,
+}) => {
+  const { project, errors } = await exportable(page, request);
+  const size = { width: 320, height: 240 };
+  for (const [file, color] of [
+    ["camera", "red"],
+    ["screen", "blue"],
+  ]) {
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `color=${color}:s=320x240:r=30:d=1`,
+      join(project.path, `${file}.mp4`),
+    ]);
+  }
+  await writeFile(
+    join(project.path, "cutroom.json"),
+    JSON.stringify({
+      schemaVersion: 2,
+      annotations: [],
+      transcripts: [],
+      timelines: {
+        "index.html": {
+          tracks: [],
+          markers: [],
+          range: { in: null, out: null },
+          sources: {
+            "camera.mp4": { role: "camera", size },
+            "screen.mp4": { role: "screen", size },
+          },
+        },
+      },
+    }),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main data-composition-id="main" data-width="320" data-height="240" data-duration="1" data-fps="30" data-no-timeline>
+    <video muted id="screen" src="screen.mp4" data-start="0" data-duration="1" data-track-index="0" data-link="take" data-hidden data-cutroom-scene="camera"></video>
+    <video muted id="camera" src="camera.mp4" data-start="0" data-duration="1" data-track-index="1" data-link="take" data-cutroom-scene="camera"></video>
+  </main>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const open = page.getByRole("button", { name: "Export", exact: true });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const scene = dialog.getByRole("combobox", { name: "Scene" });
+  const chooseMultiple = async () => {
+    await scene.click();
+    await page.getByRole("option", { name: "Multiple" }).click();
+  };
+  await chooseMultiple();
+  const camera = dialog.getByRole("checkbox", { name: "Camera", exact: true });
+  const overlays = dialog.getByRole("checkbox", { name: /B-roll/ });
+  await camera.uncheck();
+  await overlays.uncheck();
+  const submit = dialog.getByRole("button", { name: "Export MP4" });
+  const sent = page.waitForRequest(`**/api/projects/${project.id}/render`);
+  await submit.click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    cutroom: { angles: ["cut", "screen"], includeOverlays: false },
+  });
+  const rows = dialog.locator(".export-angle-result");
+  await expect(rows.locator("strong")).toHaveText(["As cut", "Screen"]);
+  await expect(rows.getByRole("link", { name: "Open" })).toHaveCount(2, {
+    timeout: 45_000,
+  });
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await open.click();
+  await expect(scene).toHaveText("Multiple");
+  await expect(camera).not.toBeChecked();
+  await expect(overlays).not.toBeChecked();
+  await submit.click();
+  await dialog
+    .getByRole("button", { name: "New export", exact: true })
+    .click({ timeout: 45_000 });
+  await expect(scene).toHaveText("As cut");
+  await chooseMultiple();
+  await expect(camera).toBeChecked();
+  await expect(overlays).toBeChecked();
+  expect(errors).toEqual([]);
+});
+
 test("two default exports choose distinct names, show size and keep the tool row still", async ({
   page,
   request,

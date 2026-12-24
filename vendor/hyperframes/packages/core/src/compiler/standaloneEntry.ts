@@ -1,6 +1,7 @@
 // Modified by Cutroom so a standalone scene renders at its own size.
 import { parseHTML } from "@hyperframes/parsers/linkedom";
 import { HF_AUDIO_FX_ATTR } from "../audioFx";
+import { loadsCompositionFile } from "./compositionAssembly";
 import { locateSceneRoot } from "./htmlDocument";
 
 export { isTemplateEntry } from "./htmlDocument";
@@ -75,8 +76,9 @@ export function extractStandaloneEntryFromIndex(
   const hosts = Array.from(document.querySelectorAll("[data-composition-src]")) as Element[];
   const host = hosts.find(
     (candidate) =>
+      loadsCompositionFile(candidate) &&
       normalizeCompositionSrcPath(candidate.getAttribute("data-composition-src") || "") ===
-      normalizedEntryFile,
+        normalizedEntryFile,
   );
   if (!host) return null;
 

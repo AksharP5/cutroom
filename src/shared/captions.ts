@@ -48,6 +48,61 @@ const seconds = z.number().finite().nonnegative();
 const wordId = z.string().min(1).max(200);
 const wordText = z.string().min(1).max(2_000);
 const wordTransforms = z.record(wordId, CaptionWordTransformSchema);
+const captionLines = z.array(z.array(wordId).min(1).max(100)).max(50_000);
+const captionColor = z
+  .string()
+  .regex(/^#[\da-f]{6}$/i, "Use a colour as #rrggbb.");
+export const MAX_CAPTION_WORDS = 12;
+export const CAPTION_COLORS = {
+  textColor: "#ffffff",
+  highlightColor: "#ffd54a",
+};
+export function captionPaint(
+  style: CaptionStyle,
+  {
+    textColor = CAPTION_COLORS.textColor,
+    highlightColor = CAPTION_COLORS.highlightColor,
+  }: CaptionLayout,
+) {
+  if (style === "plain") return { color: textColor, backgroundColor: "" };
+  const channels = (hex: string) =>
+    [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+  const text = channels(textColor);
+  const accent = channels(highlightColor);
+  const blend = (to: number[], alpha = "1") =>
+    `rgb(${text.map((channel, index) => `calc(${channel} + ${to[index]! - channel} * var(--now))`).join(" ")} / ${alpha})`;
+  if (style === "karaoke")
+    return {
+      color: blend(accent, "calc(.5 + .5 * var(--started))"),
+      backgroundColor: "",
+    };
+  const luminance = accent.reduce((sum, channel, index) => {
+    const value = channel / 255;
+    const linear =
+      value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    return sum + linear * [0.2126, 0.7152, 0.0722][index]!;
+  }, 0);
+  return {
+    color: blend(luminance < 0.19 ? [255, 255, 255] : [17, 17, 17]),
+    backgroundColor: `rgb(${accent.join(" ")} / var(--now))`,
+  };
+}
+export const CaptionLayoutSchema = z.strictObject({
+  bottom: z.number().min(0).max(95).optional(),
+  fontSize: z.number().positive().optional(),
+  hold: z.boolean().optional(),
+  lines: captionLines.optional(),
+  textColor: captionColor.optional(),
+  highlightColor: captionColor.optional(),
+  wordsPerLine: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_CAPTION_WORDS)
+    .nullable()
+    .optional(),
+});
+export type CaptionLayout = z.infer<typeof CaptionLayoutSchema>;
 /** A caption word: the transcript word it came from, its shown text, and when it is spoken. */
 export const CaptionWordSchema = z.object({
   id: wordId,
@@ -70,6 +125,7 @@ export const CaptionsSchema = z.object({
   style: CaptionStyleSchema,
   font: captionFont,
   transcriptId: z.string().min(1).max(200),
+  layout: CaptionLayoutSchema.optional(),
   groups: z.array(CaptionGroupSchema).max(50_000),
   /** Corrections also belong to words which are temporarily cut from these lines. */
   edits: z.record(wordId, wordText).default({}),
@@ -114,6 +170,7 @@ export const CaptionsViewSchema = z.object({
   font: captionFont,
   /** Families the captions' timeline declares, which `font` can name. */
   fonts: z.array(z.string()),
+  layout: CaptionLayoutSchema.required(),
   /** True when the captions no longer show the words where they play, or fit another picture size. */
   stale: z.boolean(),
   /** What laying the captions out again would replace in a file changed by hand. */
@@ -140,6 +197,44 @@ const transcriptId = z
   .min(1)
   .describe("Transcript ID from transcripts_list");
 export const CaptionsEditSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("layout"),
+    transcriptId,
+    bottom: CaptionLayoutSchema.shape.bottom
+      .nullable()
+      .describe(
+        "Height from the bottom as a percentage of the picture. Null restores automatic placement.",
+      ),
+    fontSize: CaptionLayoutSchema.shape.fontSize
+      .nullable()
+      .describe(
+        "Font size in picture pixels. Scales with the shorter side. Null restores automatic size.",
+      ),
+    textColor: captionColor
+      .nullable()
+      .optional()
+      .describe("Caption text as #rrggbb. Null restores white."),
+    highlightColor: captionColor
+      .nullable()
+      .optional()
+      .describe(
+        "Spoken word or highlight block as #rrggbb. Null restores the default.",
+      ),
+    wordsPerLine: CaptionLayoutSchema.shape.wordsPerLine.describe(
+      "Maximum words per automatic line. Null restores automatic length. Chosen splits and joins stay.",
+    ),
+    hold: z
+      .boolean()
+      .optional()
+      .describe("Keep each line visible until the next starts."),
+    lines: captionLines
+      .nullable()
+      .optional()
+      .describe(
+        "Split or join layout.lines from captions_list. Keep the same word IDs in the same order, including temporarily cut words. Null restores automatic line breaks.",
+      ),
+    noteId,
+  }),
   z
     .object({
       action: z.literal("generate"),

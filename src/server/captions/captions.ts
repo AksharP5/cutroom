@@ -1,8 +1,13 @@
 import { CLIP_HIDDEN_ATTR } from "@hyperframes/core/studio-preview-mark";
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
-import { CaptionsSchema } from "../../shared/captions";
+import {
+  CAPTION_COLORS,
+  CaptionsSchema,
+  captionPaint,
+} from "../../shared/captions";
 import type {
+  CaptionLayout,
   CaptionStyle,
   Captions,
   CaptionWordTransform,
@@ -59,9 +64,14 @@ const runs = (
  * A phrase in the fewest lines that fit `maxChars`, as even in length as they can be, ending
  * lines at clause ends where that costs little balance. A word longer than a line has its own.
  */
-function breakLines(phrase: readonly TimedWord[], maxChars: number) {
+function breakLines(
+  phrase: readonly TimedWord[],
+  maxChars: number,
+  maxWords: number,
+) {
   const fits = (from: number, to: number) =>
-    to - from === 1 || length(phrase.slice(from, to)) <= maxChars;
+    to - from === 1 ||
+    (to - from <= maxWords && length(phrase.slice(from, to)) <= maxChars);
   // The fewest lines, as filling each line in turn finds them.
   let count = 0;
   for (let from = 0; from < phrase.length; count++) {
@@ -110,12 +120,18 @@ export function wordsWhenBroken(
   spoken: ReadonlyMap<string, string>,
   breaks: ReadonlySet<TimedWord>,
   frame: Pick<CaptionsFrame, "width" | "height">,
+  { lines, wordsPerLine }: CaptionLayout = {},
 ) {
   const corrected = (word: TimedWord) => spoken.get(word.id) !== word.text;
+  if (!words.some(corrected)) return words;
+  const manual = new Set(lines?.flat());
   return runs(
     words,
-    (previous, word) => !corrected(previous) && endsLine(previous, word),
+    (previous, word) =>
+      manual.has(previous.id) !== manual.has(word.id) ||
+      (!corrected(previous) && endsLine(previous, word)),
   ).flatMap((phrase) => {
+    if (manual.has(phrase[0]!.id)) return phrase;
     const ids = [
       ...new Set(phrase.filter(corrected).map(({ id }) => id)),
     ].slice(0, 8);
@@ -125,7 +141,9 @@ export function wordsWhenBroken(
         asSpoken.has(word.id) ? { ...word, text: spoken.get(word.id)! } : word,
       );
       const starts = new Set(
-        groupWords(read, frame).map(({ words }) => read.indexOf(words[0]!)),
+        groupWords(read, frame, { wordsPerLine }).map(({ words }) =>
+          read.indexOf(words[0]!),
+        ),
       );
       if (
         phrase.every(
@@ -147,24 +165,35 @@ export function wordsWhenBroken(
 export function groupWords(
   words: readonly TimedWord[],
   frame: Pick<CaptionsFrame, "width" | "height">,
+  layout: CaptionLayout = {},
 ) {
   // The font scales with the shorter side, so square and vertical frames fit the same text.
   const maxChars = Math.min(
     42,
     Math.floor(24 * Math.max(1, frame.width / frame.height)),
   );
-  const lines = runs(words, endsLine).flatMap((phrase) =>
-    breakLines(phrase, maxChars),
-  );
+  const automatic = (words: readonly TimedWord[]) =>
+    runs(words, endsLine).flatMap((phrase) =>
+      breakLines(phrase, maxChars, layout.wordsPerLine ?? Infinity),
+    );
+  const chosen = new Map<string, number>();
+  layout.lines?.forEach((ids, line) => {
+    for (const id of ids) chosen.set(id, line);
+  });
+  const lines = chosen.size
+    ? runs(words, (a, b) => chosen.get(a.id) !== chosen.get(b.id)).flatMap(
+        (line) => (chosen.has(line[0]!.id) ? [line] : automatic(line)),
+      )
+    : automatic(words);
   return lines.map((line, index) => {
     const start = line[0]!.start;
     const next = lines[index + 1]?.[0]!.start ?? Infinity;
     // An imported cue already ends where its author wanted.
     const hold = cueOf(line.at(-1)!.id) ? 0 : HOLD;
-    const end = Math.min(
-      Math.max(...line.map((word) => word.end)) + hold,
-      next,
-    );
+    const end =
+      layout.hold && Number.isFinite(next)
+        ? next
+        : Math.min(Math.max(...line.map((word) => word.end)) + hold, next);
     return { start, end: Math.max(end, start + 0.001), words: line };
   });
 }
@@ -176,32 +205,50 @@ const escapeHtml = (value: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
-/** #ffd54a, written as channels so a word can blend into it by how much it is spoken. */
-const ACCENT = [255, 213, 74] as const;
-const NOW = "var(--now)";
-/** `rgb()` from `from` toward `to` by `amount`, a 0 to 1 expression. */
-const blend = (
-  from: readonly number[],
-  to: readonly number[],
-  amount: string,
-  alpha = "1",
-) =>
-  `rgb(${from.map((channel, index) => `calc(${channel} + ${to[index]! - channel} * ${amount})`).join(" ")} / ${alpha})`;
-/** What each style adds to the shared layout: weight, and how a word looks before, while and after it is spoken. */
-const STYLE_RULES: Record<CaptionStyle, { weight: number; word: string }> = {
-  karaoke: {
-    weight: 700,
-    // Ahead of the voice the word is dim; while it is spoken, the accent; after, white.
-    word: `color:${blend([255, 255, 255], ACCENT, NOW, "calc(.5 + .5 * var(--started))")}`,
-  },
-  highlight: {
-    weight: 700,
-    word: `background-color:rgb(${ACCENT.join(" ")} / ${NOW});color:${blend([255, 255, 255], [17, 17, 17], NOW)};text-shadow:0 .05em .2em rgb(0 0 0 / calc(.8 - .8 * ${NOW})),0 0 .08em rgb(0 0 0 / calc(.9 - .9 * ${NOW}))`,
-  },
-  plain: { weight: 600, word: "" },
-};
+const captionWeight = (style: CaptionStyle) => (style === "plain" ? 600 : 700);
 
 const WIDE_ANCHOR = "top:calc(100% - 2.5em);min-height:2.5em;align-content:end";
+
+const defaultSize = (frame: CaptionsFrame) =>
+  Math.round(Math.min(frame.width, frame.height) * 0.056);
+
+export function captionLayout(
+  { groups, layout }: Captions,
+  frame: CaptionsFrame,
+) {
+  const shown = groups.map(({ words }) => words.map(({ id }) => id));
+  let lines = layout?.lines;
+  if (lines) {
+    const visible = new Set(shown.flat());
+    const placed = lines
+      .map((line) => line.filter((id) => visible.has(id)))
+      .filter((line) => line.length);
+    if (!Bun.deepEquals(shown, placed)) {
+      const byWord = new Map(
+        lines.map((line) => [line.find((id) => visible.has(id)), line]),
+      );
+      lines = shown.map((line) => {
+        const chosen = byWord.get(line[0]);
+        return chosen &&
+          Bun.deepEquals(
+            chosen.filter((id) => visible.has(id)),
+            line,
+          )
+          ? chosen
+          : line;
+      });
+    }
+  }
+  return {
+    bottom: layout?.bottom ?? captionInset(frame).bottom,
+    fontSize: layout?.fontSize ?? defaultSize(frame),
+    hold: layout?.hold ?? false,
+    lines: lines ?? shown,
+    textColor: layout?.textColor ?? CAPTION_COLORS.textColor,
+    highlightColor: layout?.highlightColor ?? CAPTION_COLORS.highlightColor,
+    wordsPerLine: layout?.wordsPerLine ?? null,
+  };
+}
 
 /**
  * The captions stylesheet. Lines sit where `captionInset` puts them, the zone the viewer's
@@ -214,7 +261,7 @@ const WIDE_ANCHOR = "top:calc(100% - 2.5em);min-height:2.5em;align-content:end";
  * animation however long the captions run.
  */
 export function captionAppearance(
-  { style, font }: Pick<Captions, "style" | "font">,
+  { style, font, layout }: Pick<Captions, "style" | "font" | "layout">,
   frame: CaptionsFrame,
   page: string,
 ) {
@@ -223,12 +270,16 @@ export function captionAppearance(
       ? defaultFontFamily(declaredFonts(page))
       : `"${font}",sans-serif`;
   const scope = `[data-composition-id="${frame.id}"]`;
-  const size = Math.round(Math.min(frame.width, frame.height) * 0.056);
+  const size = layout?.fontSize ?? defaultSize(frame);
   const inset = captionInset(frame);
   // A wide frame's lower-third titles rest just above two lines, so lines past the second grow
   // down. A vertical frame's titles sit below its captions, so they grow up, away from them.
   const anchor = frame.width >= frame.height ? WIDE_ANCHOR : "bottom:0";
-  const { weight, word } = STYLE_RULES[style];
+  const weight = captionWeight(style);
+  const { color, backgroundColor } = captionPaint(style, layout ?? {});
+  const word = backgroundColor
+    ? `background-color:${backgroundColor};color:${color};text-shadow:0 .05em .2em rgb(0 0 0 / calc(.8 - .8 * var(--now))),0 0 .08em rgb(0 0 0 / calc(.9 - .9 * var(--now)))`
+    : `color:${color}`;
   // 0 before a time and 1 from it on. The 20 microsecond ramp below each edge absorbs float
   // error in the seeked clock and is far shorter than any frame.
   const reached = (time: string) =>
@@ -237,11 +288,11 @@ export function captionAppearance(
     `@property --cutroom-caption-t{syntax:"<time>";inherits:true;initial-value:0s}`,
     `@keyframes cutroom-caption-clock{from{--cutroom-caption-t:0s}to{--cutroom-caption-t:var(--l)}}`,
     `${scope}{position:absolute;inset:0;overflow:visible;pointer-events:none}`,
-    `${scope} .caption-stage{position:absolute;left:${inset.side}%;right:${inset.side}%;top:0;bottom:${inset.bottom}%}`,
-    `${scope} .caption-group{position:absolute;left:0;right:0;${anchor};max-width:100%;margin:0;text-align:center;font-family:${family};font-size:${size}px;line-height:1.25;font-weight:${weight};color:#fff;overflow-wrap:anywhere}`,
+    `${scope} .caption-stage{position:absolute;left:${inset.side}%;right:${inset.side}%;top:0;bottom:${layout?.bottom ?? inset.bottom}%}`,
+    `${scope} .caption-group{position:absolute;left:0;right:0;${anchor};max-width:100%;margin:0;text-align:center;font-family:${family};font-size:${size}px;line-height:1.25;font-weight:${weight};color:${layout?.textColor ?? "#fff"};overflow-wrap:anywhere}`,
     `${scope} .caption-group[${CLIP_HIDDEN_ATTR}]{display:none}`,
     `${scope} .caption-word{display:inline-block;padding:0 .12em;border-radius:.16em;text-shadow:0 .05em .2em rgba(0,0,0,.8),0 0 .08em rgba(0,0,0,.9)}`,
-    ...(word
+    ...(style !== "plain"
       ? [
           `${scope} .caption-group{animation:cutroom-caption-clock var(--l) linear forwards}`,
           `${scope} .caption-word{--started:${reached("var(--a)")};--now:calc(var(--started) - ${reached("(var(--a) + var(--d))")});${word}}`,
@@ -269,7 +320,7 @@ function captionChangeTimes(captions: Captions) {
     return [
       start,
       end,
-      ...(STYLE_RULES[captions.style].word
+      ...(captions.style !== "plain"
         ? group.words.flatMap((_, index) => {
             const { at, length } = wordTiming(group, index);
             return [start + at, start + at + length];
@@ -315,12 +366,13 @@ export function renderCaptions(
   });
   const overrides = (
     [
+      ["data-caption-layout", captions.layout],
       ["data-caption-word-edits", captions.edits],
       ["data-caption-word-transforms", captions.wordTransforms],
     ] as const
   )
     .map(([name, values]) =>
-      Object.keys(values).length
+      values && (name === "data-caption-layout" || Object.keys(values).length)
         ? ` ${name}="${escapeHtml(JSON.stringify(values))}"`
         : "",
     )
@@ -404,7 +456,10 @@ export function writtenByCutroom(
   }: NonNullable<ReturnType<typeof readCaptions>>,
   page: string,
 ) {
-  const now = renderCaptions(captions, frame, fileDuration, page);
+  const rendered = renderCaptions(captions, frame, fileDuration, page);
+  const now = source.includes(" data-caption-layout=")
+    ? rendered
+    : rendered.replace(/ data-caption-layout="[^"]*"/, "");
   if (source === now) return true;
   const [head, body] = now.split(STYLESHEET_END);
   const open = head!.slice(0, head!.indexOf("<style>\n") + "<style>\n".length);
@@ -437,7 +492,7 @@ function wordAnimations(style: CaptionStyle, frame: CaptionsFrame) {
     `@keyframes cutroom-caption-mark{from,to{background-color:${accent};color:#111;text-shadow:none}}`,
     `${scope}{position:absolute;inset:0;overflow:visible;pointer-events:none}`,
     `${scope} .caption-stage{position:absolute;left:${inset.side}%;right:${inset.side}%;top:0;bottom:${inset.bottom}%}`,
-    `${scope} .caption-group{position:absolute;left:0;right:0;bottom:0;max-width:100%;margin:0;text-align:center;font-size:${Math.round(Math.min(frame.width, frame.height) * 0.056)}px;line-height:1.25;font-weight:${STYLE_RULES[style].weight};color:#fff;overflow-wrap:anywhere}`,
+    `${scope} .caption-group{position:absolute;left:0;right:0;bottom:0;max-width:100%;margin:0;text-align:center;font-size:${Math.round(Math.min(frame.width, frame.height) * 0.056)}px;line-height:1.25;font-weight:${captionWeight(style)};color:#fff;overflow-wrap:anywhere}`,
     `${scope} .caption-word{display:inline-block;padding:0 .12em;border-radius:.16em;text-shadow:0 .05em .2em rgba(0,0,0,.8),0 0 .08em rgba(0,0,0,.9);${word}}`,
   ].join("\n");
 }
@@ -495,6 +550,7 @@ export function readCaptions(
     }
   };
   const parsed = CaptionsSchema.safeParse({
+    layout: readOverrides("data-caption-layout"),
     edits: readOverrides("data-caption-word-edits"),
     wordTransforms: readOverrides("data-caption-word-transforms"),
     style: root.getAttribute("data-caption-style"),

@@ -182,11 +182,16 @@
   font-size: var(--type-sm);
   pointer-events: none;
 }
-/* An empty project's first step, where its picture will be. There is no footage under it. */
+/* An empty project's first step. There is no footage under it. */
 .edit-start {
   position: absolute;
   inset: 0;
   z-index: 0;
+}
+/* Inside the frame the picture will fill, whatever its shape. */
+.edit-start-frame {
+  position: absolute;
+  container: edit-start / size;
   display: grid;
   align-content: center;
   justify-items: center;
@@ -227,6 +232,37 @@
 .edit-start button {
   height: 36px;
   padding: 0 var(--space-4);
+}
+@container edit-start (width < 300px) {
+  .edit-start-actions {
+    flex-direction: column;
+    width: 100%;
+    max-width: 180px;
+  }
+}
+@container edit-start (height < 220px) or (width < 180px) {
+  .edit-start-mark,
+  .edit-start p {
+    display: none;
+  }
+}
+@container edit-start (height < 150px) {
+  .edit-start h2 {
+    display: none;
+  }
+  .edit-start-actions {
+    margin-top: 0;
+  }
+}
+@container edit-start (width < 180px) {
+  .edit-start h2 {
+    font-size: var(--type-sm);
+    letter-spacing: normal;
+    line-height: 18px;
+  }
+  .edit-start button {
+    padding: 0;
+  }
 }
 .edit-preparing {
   position: absolute;

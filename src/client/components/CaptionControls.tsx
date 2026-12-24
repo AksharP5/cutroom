@@ -1,21 +1,35 @@
-import { useMemo, useState } from "react";
-import { ClosedCaptioning, DownloadSimple } from "@phosphor-icons/react";
+import { Fragment, useMemo, useState } from "react";
+import {
+  CaretDown,
+  ClosedCaptioning,
+  DownloadSimple,
+} from "@phosphor-icons/react";
 import { z } from "zod";
 import {
   CAPTION_STYLES,
   CAPTION_WORD_TRANSFORM_DEFAULTS,
   CaptionWordTransformSchema,
   CAPTION_STYLE_LABELS,
+  MAX_CAPTION_WORDS,
+  captionPaint,
   CaptionsViewSchema,
   SubtitleFormatSchema,
   handEditsText,
 } from "../../shared/captions";
 import type {
+  CaptionLayout,
   CaptionWordTransform,
   CaptionsEdit,
   CaptionsView,
   SubtitleFormat,
 } from "../../shared/captions";
+import type { TranscriptView } from "../../shared/project";
+import { frameTime } from "../../shared/timeline/time";
+import { useTransport } from "../edit/transport";
+import { previewCaption } from "../edit/preview";
+import { ValueCell } from "../edit/inspector/ValueField";
+import { ColourSwatch } from "../edit/inspector/TitleSection";
+import { CaptionDrag } from "./CaptionDrag";
 import { MenuButton } from "./MenuButton";
 import { SelectMenu } from "./SelectMenu";
 import { api, json } from "../api";
@@ -29,6 +43,13 @@ const ExportSchema = z.object({
   filename: z.string(),
   text: z.string(),
 });
+const lineLengths = [
+  { value: "auto", label: "Auto" },
+  ...Array.from({ length: MAX_CAPTION_WORDS }, (_, i) => ({
+    value: String(i + 1),
+    label: String(i + 1),
+  })),
+];
 
 /** Sends one captions edit; the server answers with the captions as they now are. */
 export const editCaptions = (projectId: string, edit: CaptionsEdit) =>
@@ -64,16 +85,30 @@ export function CaptionControls({
   projectId,
   transcriptId,
   captions,
+  words,
+  onSeek,
+  visible,
   busy,
+  pendingLayout,
+  onLayout,
   run,
 }: {
   projectId: string;
   transcriptId: string;
   captions: CaptionsView | undefined;
+  words: TranscriptView["words"];
+  onSeek: (word: TranscriptView["words"][number]) => void;
+  visible: boolean;
   busy: boolean;
+  pendingLayout: CaptionLayout | undefined;
+  onLayout: (change: CaptionLayout) => void;
   /** Runs an action with the panel's busy state and error line. */
   run: (action: () => Promise<unknown>, changesProject?: boolean) => void;
 }) {
+  const [open, setOpen] = useState(
+    () => localStorage.getItem("cutroom:caption-layout") === "true",
+  );
+  const [position, setPosition] = useState<number | null>(null);
   if (!captions)
     return (
       <div className="script-captions">
@@ -91,6 +126,13 @@ export function CaptionControls({
         </button>
       </div>
     );
+  const layout = { ...captions.layout, ...pendingLayout };
+  const disabled = (busy && !pendingLayout) || captions.handEdits.length > 0;
+  const cancel = () => {
+    setPosition(null);
+    previewCaption(transcriptId, null, null);
+  };
+  const { fps } = useTransport.getState();
   return (
     <div className="script-captions" aria-label="Captions">
       <span className="field-label">Captions</span>
@@ -120,6 +162,17 @@ export function CaptionControls({
           )
         }
       />
+      <button
+        className="text-button caption-layout-toggle"
+        aria-expanded={open}
+        data-tip="Caption position, size, colours and line breaks"
+        onClick={() => {
+          localStorage.setItem("cutroom:caption-layout", String(!open));
+          setOpen(!open);
+        }}
+      >
+        Layout <CaretDown size={11} />
+      </button>
       <MenuButton
         className="icon-button script-captions-export"
         label="Export captions"
@@ -137,6 +190,128 @@ export function CaptionControls({
       >
         <DownloadSimple size={14} />
       </MenuButton>
+      {open && visible && (
+        <>
+          <div className="inspector-field caption-layout">
+            <ValueCell
+              axis="Position"
+              label="Caption position"
+              tip="Distance from the bottom of the picture. Drag Position or the caption to move it."
+              value={layout.bottom / 100}
+              live={(position ?? layout.bottom) / 100}
+              unit="percent"
+              fps={fps}
+              max={0.95}
+              step={0.1}
+              disabled={disabled}
+              onPreview={(value) =>
+                previewCaption(transcriptId, value * 100, layout.fontSize)
+              }
+              onCancel={cancel}
+              onCommit={(value) =>
+                value !== null &&
+                onLayout({ bottom: Number((value * 100).toFixed(4)) })
+              }
+            />
+            <ValueCell
+              axis="Size"
+              label="Caption font size"
+              tip="Font size in picture pixels. Drag Size or use Up and Down."
+              value={layout.fontSize}
+              unit="pixels"
+              fps={fps}
+              min={1}
+              max={1000}
+              disabled={disabled}
+              onPreview={(value) =>
+                previewCaption(transcriptId, layout.bottom, value)
+              }
+              onCancel={cancel}
+              onCommit={(value) =>
+                value !== null && onLayout({ fontSize: value })
+              }
+            />
+            <button
+              className="text-button"
+              aria-pressed={layout.hold}
+              data-tip="Hold each line until the next starts"
+              disabled={disabled}
+              onClick={() => onLayout({ hold: !layout.hold })}
+            >
+              Hold
+            </button>
+          </div>
+          <div className="caption-appearance">
+            {(["textColor", "highlightColor"] as const).map((key) => {
+              const label = key === "textColor" ? "Text" : "Highlight";
+              const plain =
+                key === "highlightColor" && captions.style === "plain";
+              return (
+                <label
+                  key={key}
+                  data-tip={
+                    plain
+                      ? "Choose Karaoke or Word highlight to highlight the spoken word"
+                      : `${label} colour ${layout[key]}`
+                  }
+                >
+                  {label}
+                  <ColourSwatch
+                    label={`Caption ${label.toLowerCase()} colour`}
+                    value={layout[key]}
+                    disabled={disabled || plain}
+                    onPreview={(hex) =>
+                      hex === null
+                        ? cancel()
+                        : previewCaption(
+                            transcriptId,
+                            layout.bottom,
+                            layout.fontSize,
+                            captionPaint(captions.style, {
+                              ...layout,
+                              [key]: hex,
+                            }),
+                          )
+                    }
+                    onCommit={(hex) => onLayout({ [key]: hex })}
+                  />
+                </label>
+              );
+            })}
+            <span data-tip="Maximum words in automatic lines. Keeps your splits and joins.">
+              Words per line
+              <SelectMenu
+                label="Words per line"
+                value={layout.wordsPerLine?.toString() ?? "auto"}
+                disabled={disabled}
+                options={lineLengths}
+                onChange={(length) =>
+                  onLayout({
+                    wordsPerLine: length === "auto" ? null : Number(length),
+                  })
+                }
+              />
+            </span>
+          </div>
+          <CaptionLines
+            lines={layout.lines}
+            edits={captions.edits}
+            words={words}
+            onSeek={onSeek}
+            disabled={disabled}
+            update={onLayout}
+          />
+          {!disabled && (
+            <CaptionDrag
+              transcriptId={transcriptId}
+              sourceFile={captions.sourceFile}
+              layout={layout}
+              onMove={setPosition}
+              onCommit={(bottom) => onLayout({ bottom })}
+            />
+          )}
+        </>
+      )}
       {captions.stale && (
         <p className="script-captions-stale">
           {captions.handEdits.length
@@ -159,6 +334,117 @@ export function CaptionControls({
           </button>
         </p>
       )}
+    </div>
+  );
+}
+
+function CaptionLines({
+  lines,
+  edits,
+  words,
+  onSeek,
+  disabled,
+  update,
+}: {
+  lines: CaptionsView["layout"]["lines"];
+  edits: CaptionsView["edits"];
+  words: TranscriptView["words"];
+  onSeek: (word: TranscriptView["words"][number]) => void;
+  disabled: boolean;
+  update: (change: CaptionLayout) => void;
+}) {
+  const byId = useMemo(
+    () => new Map(words.map((word) => [word.id, word])),
+    [words],
+  );
+  const shown = useMemo(
+    () =>
+      lines.flatMap((ids, index) => {
+        const placed = ids.flatMap((id, at) => {
+          const word = byId.get(id);
+          return word && !word.cut && word.timelineStart !== null
+            ? [{ at, word }]
+            : [];
+        });
+        return placed.length
+          ? [{ index, placed, start: placed[0]!.word.timelineStart! }]
+          : [];
+      }),
+    [byId, lines],
+  );
+  const active = useTransport(({ frame, fps }) => {
+    const time = frameTime(frame, fps);
+    let low = 0;
+    let high = shown.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (shown[middle]!.start <= time) low = middle + 1;
+      else high = middle;
+    }
+    return Math.max(0, low - 1);
+  });
+  const selected = shown[active];
+  if (!selected) return null;
+  const previous = shown[active - 1];
+  const split = (at: number) => {
+    const revised = lines.slice();
+    const line = lines[selected.index]!;
+    revised.splice(selected.index, 1, line.slice(0, at), line.slice(at));
+    update({ lines: revised });
+  };
+  const join = () => {
+    if (!previous) return;
+    const revised = lines.slice();
+    revised.splice(previous.index, 2, [
+      ...lines[previous.index]!,
+      ...lines[selected.index]!,
+    ]);
+    update({ lines: revised });
+  };
+  return (
+    <div className="caption-lines">
+      <div className="caption-line">
+        {selected.placed.map(({ word, at }, index) => {
+          const text = edits[word.id] ?? word.text;
+          return (
+            <Fragment key={word.id}>
+              {index > 0 && (
+                <button
+                  className="caption-break"
+                  disabled={disabled}
+                  data-tip={`Split before “${text}”`}
+                  aria-label={`Split before ${text}`}
+                  onClick={() => split(at)}
+                />
+              )}
+              <button
+                className="caption-seek"
+                data-tip={`Go to “${text}”`}
+                onClick={() => onSeek(word)}
+              >
+                {text}
+              </button>
+            </Fragment>
+          );
+        })}
+      </div>
+      <button
+        className="text-button"
+        data-tip={
+          previous
+            ? `Join with “${previous.placed.map(({ word }) => edits[word.id] ?? word.text).join(" ")}”`
+            : "First caption"
+        }
+        disabled={
+          !previous ||
+          previous.index + 1 !== selected.index ||
+          disabled ||
+          lines[previous.index]!.length + lines[selected.index]!.length > 100
+        }
+        onClick={join}
+      >
+        Join previous
+      </button>
     </div>
   );
 }

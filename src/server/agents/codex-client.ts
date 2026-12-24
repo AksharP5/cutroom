@@ -2,6 +2,7 @@ import { version } from "../../shared/version";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { z } from "zod";
+import { environmentVersion } from "./environment";
 
 const rpcMessageSchema = z.object({
   id: z.union([z.string(), z.number()]).optional(),
@@ -23,6 +24,8 @@ export type CodexProcessOptions = {
   executable?: string;
   args?: string[];
   cwd?: string;
+  /** What to wait for before asking anything of the process. */
+  after?: Promise<unknown>;
 };
 
 export class CodexClient {
@@ -31,7 +34,9 @@ export class CodexClient {
   private sequence = 0;
   private closed = false;
   private stderr = "";
+  private uses = 0;
   version?: string;
+  readonly environment = environmentVersion;
   private readonly process;
   readonly ready: Promise<void>;
   readonly exited: Promise<void>;
@@ -88,9 +93,12 @@ export class CodexClient {
         ),
       );
     });
-    this.ready = this.request("initialize", {
-      clientInfo: { name: "cutroom", title: "Cutroom", version },
-    })
+    this.ready = (options.after ?? Promise.resolve())
+      .then(() =>
+        this.request("initialize", {
+          clientInfo: { name: "cutroom", title: "Cutroom", version },
+        }),
+      )
       .then((value) => {
         const metadata = z
           .object({ userAgent: z.string().optional() })
@@ -106,6 +114,20 @@ export class CodexClient {
 
   get connected() {
     return !this.closed;
+  }
+
+  /** Whether a turn, or anything else that must not be cut short, is using this process. */
+  get busy() {
+    return this.uses > 0;
+  }
+
+  async during<T>(use: () => Promise<T>) {
+    this.uses++;
+    try {
+      return await use();
+    } finally {
+      this.uses--;
+    }
   }
 
   subscribe(listener: (message: RpcMessage) => void) {
@@ -170,6 +192,12 @@ export class CodexClient {
       });
     this.listeners.clear();
     this.process.kill();
+  }
+
+  /** Ends the process without telling its idle chats, which open again on their next turn. */
+  retire() {
+    this.listeners.clear();
+    this.dispose();
   }
 
   dispose() {

@@ -276,11 +276,19 @@ export class CodexRuntime implements AgentRuntime {
     return this.starting;
   }
 
-  async prepare() {
-    await this.ensureThread();
+  get environment() {
+    return this.client.environment;
   }
 
-  async send(turn: AgentTurn) {
+  async prepare() {
+    await this.client.during(() => this.ensureThread());
+  }
+
+  send(turn: AgentTurn) {
+    return this.client.during(() => this.run(turn));
+  }
+
+  private async run(turn: AgentTurn) {
     this.stopRequested = false;
     this.turnFinished = false;
     const threadId = await this.ensureThread();

@@ -259,10 +259,13 @@ export function ProjectTimeline({
         ),
       undefined,
       (_, commands) => {
-        const id = commands.find((command) => command.type === "insert")?.clip
-          .id;
-        if (id === undefined) return;
-        useTimeline.setState({ selection: { ids: new Set([id]), anchor: id } });
+        const inserted = commands.find((command) => command.type === "insert");
+        const id = inserted?.clip.id;
+        if (!inserted || id === undefined) return;
+        useTimeline.setState({
+          selection: { ids: new Set([id]), anchor: id },
+          reveal: { from: at, to: at + inserted.clip.duration, quiet: true },
+        });
         useWorkspace.setState({ inspector: true });
         useTextEdit.setState({ clipId: id });
       },
@@ -587,12 +590,16 @@ export function ProjectTimeline({
         (focused && focused !== document.body && !focused.closest(".edit-page"))
       )
         return;
-      const [id] = useTimeline.getState().selection.ids;
-      if (id === undefined) return;
+      const { ids, gap } = useTimeline.getState().selection;
+      const [id] = ids;
+      if (id === undefined && !gap) return;
       // A selected clip scrolled out of the mounted range leaves the lanes to hang the menu from.
       const anchor =
-        document.querySelector(`.tl-lanes [data-clip="${CSS.escape(id)}"]`) ??
-        document.querySelector(".tl-lanes");
+        document.querySelector(
+          id === undefined
+            ? ".tl-lanes [data-gap]"
+            : `.tl-lanes [data-clip="${CSS.escape(id)}"]`,
+        ) ?? document.querySelector(".tl-lanes");
       if (anchor) openClipMenu(event, projectId, anchor);
     };
     window.addEventListener("contextmenu", menuKey);
@@ -867,7 +874,7 @@ export function ProjectTimeline({
             anchor,
           )
         }
-        onClipMenu={(event, anchor, clip) => {
+        onClipMenu={(event, anchor, clip, gap) => {
           // A drag under way keeps the pointer; a second button does not interrupt it.
           if (useWorkspace.getState().gesture) {
             event.preventDefault();
@@ -875,7 +882,7 @@ export function ProjectTimeline({
           }
           // A right-click selects as a click does, and the menu acts on the selection.
           const current = useTimeline.getState().selection;
-          if (!clip) setSelection(emptySelection);
+          if (!clip) setSelection(gap ?? emptySelection);
           else if (!current.ids.has(clip.id))
             setSelection(
               clickSelection(

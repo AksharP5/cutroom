@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import {
   MediaListSchema,
+  RunningWorkSchema,
   SourceSchema,
   TranscriptEditSchema,
   TranscriptImportedSchema,
@@ -33,8 +34,8 @@ import {
   type TranscriptList,
   type TranscriptView,
 } from "../../shared/project";
-import { handEditsText } from "../../shared/captions";
-import type { CaptionsView } from "../../shared/captions";
+import { captionPaint, handEditsText } from "../../shared/captions";
+import type { CaptionLayout, CaptionsView } from "../../shared/captions";
 import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
 import { SelectMenu } from "./SelectMenu";
 import { MenuButton } from "./MenuButton";
@@ -46,6 +47,7 @@ import {
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
 import { queueNoteChange, scriptEdits } from "../edit/noteStore";
+import { previewCaption } from "../edit/preview";
 import {
   compositionName,
   ROOT_COMPOSITION,
@@ -338,7 +340,12 @@ export const ScriptPanel = memo(function ScriptPanel({
   const [job, setJob] = useState<TranscriptJob | null>(() =>
     readJob(projectId),
   );
-  const [busy, setBusy] = useState(false);
+  const [panelBusy, setBusy] = useState(false);
+  const [pendingLayout, setPendingLayout] = useState<{
+    transcriptId: string;
+    change: CaptionLayout;
+  }>();
+  const busy = panelBusy || !!pendingLayout;
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -351,9 +358,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   const pendingTranscript = useRef<string | null>(null);
 
   const refreshRequest = useRef<AbortController | null>(null);
-  // Counts transcripts taken from a cut's reply. A refresh that began before one may carry the
-  // script from before the cut, so it leaves the scripts alone.
-  const cutReplies = useRef(0);
+  const replies = useRef({ transcripts: 0, captions: 0 });
   const recordJob = useCallback(
     (value: TranscriptJob | null) => {
       if (value?.status === "running") pendingTranscript.current = null;
@@ -372,6 +377,23 @@ export const ScriptPanel = memo(function ScriptPanel({
     [projectId],
   );
 
+  // A transcription goes on when its window closes, and only the server remembers it then.
+  useEffect(() => {
+    if (readJob(projectId)) return;
+    const request = new AbortController();
+    void api(`/projects/${projectId}/running`, RunningWorkSchema, {
+      signal: request.signal,
+    })
+      .then(({ transcription }) => {
+        if (transcription && !request.signal.aborted) recordJob(transcription);
+      })
+      .catch((error: unknown) => {
+        if (!request.signal.aborted)
+          setPollError(error instanceof Error ? error.message : String(error));
+      });
+    return () => request.abort();
+  }, [projectId, recordJob]);
+
   // Each part reads again once its own read in flight lands, instead of cancelling it, so a change
   // that arrives mid-read still shows that read first and a slow media list holds back only itself.
   const lanes = useRef(
@@ -381,7 +403,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     const read = <T,>(
       path: string,
       schema: z.ZodType<T>,
-      show: (value: T, replies: number) => void,
+      show: (value: T, started: typeof replies.current) => void,
     ) => {
       const lane = lanes.current.get(path) ?? {
         last: Promise.resolve(),
@@ -394,14 +416,14 @@ export const ScriptPanel = memo(function ScriptPanel({
         .then(async () => {
           lane.queued = null;
           const signal = refreshRequest.current?.signal;
-          const replies = cutReplies.current;
+          const started = { ...replies.current };
           const value = await api(`/projects/${projectId}${path}`, schema, {
             signal,
           }).catch((error: unknown) => {
             if (!signal?.aborted) throw error;
             return null;
           });
-          if (value !== null && !signal?.aborted) show(value, replies);
+          if (value !== null && !signal?.aborted) show(value, started);
         });
       lane.queued = next;
       lane.last = next;
@@ -410,8 +432,8 @@ export const ScriptPanel = memo(function ScriptPanel({
     // Each part shows as it arrives, so a struck word clears without waiting for the media list.
     return Promise.all([
       read("/media", MediaListSchema, (clips) => setMedia(clips.media)),
-      read("/transcripts", TranscriptListSchema, (scripts, replies) => {
-        if (replies === cutReplies.current) {
+      read("/transcripts", TranscriptListSchema, (scripts, started) => {
+        if (started.transcripts === replies.current.transcripts) {
           setViews(scripts.transcripts);
           setUnreadable(scripts.unreadable);
         }
@@ -423,9 +445,10 @@ export const ScriptPanel = memo(function ScriptPanel({
           pendingTranscript.current = null;
         }
       }),
-      read("/captions", CaptionsListSchema, (placed) =>
-        setCaptions(placed.captions),
-      ),
+      read("/captions", CaptionsListSchema, (placed, started) => {
+        if (started.captions === replies.current.captions)
+          setCaptions(placed.captions);
+      }),
     ]).then(() => {});
   }, [projectId]);
 
@@ -523,6 +546,10 @@ export const ScriptPanel = memo(function ScriptPanel({
   const activeCaptions = captions.find(
     (item) => item.transcriptId === active?.id,
   );
+  const pendingChange =
+    pendingLayout?.transcriptId === active?.id
+      ? pendingLayout?.change
+      : undefined;
   const layout = useWorkspace((state) => state.scriptLayout);
   const showCutWords = useWorkspace((state) => state.showCutWords);
   const { lines, words, playing } = useMemo(
@@ -778,6 +805,44 @@ export const ScriptPanel = memo(function ScriptPanel({
   }, [active?.id]);
   useEffect(() => setCaptionEdit(null), [selected]);
 
+  function saveLayout(change: CaptionLayout) {
+    if (!activeCaptions) return;
+    const { transcriptId, layout, style } = activeCaptions;
+    const draft = { transcriptId, change: { ...pendingChange, ...change } };
+    const next = { ...layout, ...draft.change };
+    const paint =
+      change.textColor || change.highlightColor
+        ? captionPaint(style, next)
+        : undefined;
+    const settle =
+      change.bottom !== undefined || change.fontSize !== undefined || paint
+        ? previewCaption(transcriptId, next.bottom, next.fontSize, paint)
+        : undefined;
+    setPendingLayout(draft);
+    setError("");
+    void queueNoteChange(projectId, () =>
+      editCaptions(projectId, { action: "layout", transcriptId, ...change }),
+    )
+      .then((saved) => {
+        settle?.(true);
+        replies.current.captions++;
+        setCaptions((current) =>
+          current.map((item) =>
+            item.transcriptId === transcriptId ? saved : item,
+          ),
+        );
+      })
+      .catch((error: unknown) => {
+        settle?.(false);
+        setError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() =>
+        setPendingLayout((current) =>
+          current === draft ? undefined : current,
+        ),
+      );
+  }
+
   /** Runs one captions action with the panel's busy state; edits refresh the project. */
   const run = useCallback(
     (action: () => Promise<unknown>, changesProject = true) => {
@@ -938,7 +1003,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       const { view, also, saved, notices } = await edit;
       // The reply is the script after the cut, so it shows now rather than after the refresh
       // the edit starts, which waits behind the timeline and preview reloads.
-      cutReplies.current++;
+      replies.current.transcripts++;
       setViews((current) =>
         current.map((item) => (item.id === view.id ? view : item)),
       );
@@ -1200,8 +1265,13 @@ export const ScriptPanel = memo(function ScriptPanel({
           <CaptionControls
             projectId={projectId}
             transcriptId={active.id}
+            words={active.words}
+            onSeek={seekTo}
+            visible={visible}
             captions={activeCaptions}
             busy={busy}
+            pendingLayout={pendingChange}
+            onLayout={saveLayout}
             run={run}
           />
           <div className="script-layout">

@@ -23,7 +23,7 @@ import { browserExecutable } from "./render";
 import { diagnostics, renderFailure } from "./renderFailure";
 import { checkExport } from "./exportCheck";
 import { planCaptureBrowsers, planTitleCapture } from "./exportMemory";
-import { captureDocument } from "./captureWorkload";
+import { captureDocument, timedCaptureMedia } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
 import { frameTime } from "../../shared/timeline/time";
 import { LIBRARY_SCRIPTS, planDirectExport } from "./directPlan";
@@ -35,6 +35,7 @@ import { isPinnedGsap } from "./previewTimingPolicy";
 import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
 import { dropSilentVersions } from "./silentVersions";
+import { planWithShapes } from "./directShapes";
 import { placeStills } from "./directStill";
 import {
   createOwnedDirectory,
@@ -50,6 +51,8 @@ import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { createJobMachine } from "../../shared/jobs";
 import type {
+  AngleResult,
+  ExportAngle,
   ExportCaptureNote,
   ExportChecks,
   ExportDeliveredLoudness,
@@ -58,6 +61,7 @@ import type {
   ExportOptions,
 } from "../../shared/export";
 import {
+  angleNames,
   ExportCaptureNoteSchema,
   ExportDeliveryGainSchema,
   ExportStageSchema,
@@ -74,10 +78,19 @@ type SoundOptions = Omit<RenderOptions, "format"> & { format: "wav" };
 /** Cutroom's output intent for one render, resolved against the composition it renders. */
 export type ExportRequest = Omit<
   ExportOptions,
-  "gpu" | "chapters" | "captions" | "stems"
+  "gpu" | "chapters" | "captions" | "stems" | "angles"
 > & {
   sidecars?: { filename: string; text: string; notes?: string[] }[];
   sourceSnapshot?: Record<string, string>;
+  frozen?: Pick<CaptureWorkload, "durationFrames" | "fps">;
+  passes?: {
+    angle: ExportAngle;
+    filename: string;
+    html: string;
+    heldLayouts: ExportRequest["heldLayouts"];
+    sidecars: ExportRequest["sidecars"];
+    error?: string;
+  }[];
   wav?: {
     mix: Pick<MixInput, "cacheDir" | "durationFrames" | "clips">;
     stems: { role: LoudnessStem; filename: string }[];
@@ -120,6 +133,7 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   gpuFailure?: string;
   sizeBytes?: number;
   files?: string[];
+  angles?: AngleResult[];
   loudness?: ExportDeliveredLoudness;
   checks?: ExportChecks;
   checkedAt?: number;
@@ -346,13 +360,18 @@ async function directPlan(
     options.fps,
   );
   const scenes = await sceneLayers(html, options.project.dir, sources);
-  const planned = planDirectExport(
-    html,
-    options.fps,
-    output?.range ?? null,
-    libraries,
-    scenes.refusals,
-    output?.heldLayouts,
+  const planned = await planWithShapes(
+    (shapes) =>
+      planDirectExport(
+        html,
+        options.fps,
+        output?.range ?? null,
+        libraries,
+        scenes.refusals,
+        output?.heldLayouts,
+        shapes,
+      ),
+    options.project.dir,
   );
   const plan =
     "reason" in planned
@@ -363,6 +382,132 @@ async function directPlan(
     return plan;
   }
   return { plan, html, captions, scripted: scenes.scripted };
+}
+
+function renderAngles(
+  options: RenderOptions | SoundOptions,
+  request: ExportRequest,
+  passes: NonNullable<ExportRequest["passes"]>,
+  announce: (state: RenderState) => void,
+  run: (
+    options: RenderOptions | SoundOptions,
+    output: ExportRequest,
+    layer: boolean,
+    notify: (state: RenderState) => void,
+    problem?: string,
+  ) => { state: RenderState; task: Promise<void> },
+) {
+  const states: RenderState[] = [];
+  let stopping = false;
+  const start = () => {
+    const pass = passes[states.length]!;
+    const entry = join(
+      options.project.dir,
+      options.composition ?? "index.html",
+    );
+    const next = run(
+      options,
+      {
+        ...request,
+        passes: undefined,
+        filename: pass.filename,
+        sourceSnapshot: { ...request.sourceSnapshot, [entry]: pass.html },
+        heldLayouts: pass.heldLayouts,
+        sidecars: pass.sidecars,
+      },
+      false,
+      (child) => {
+        if (child.checkedAt) {
+          job.checkedAt = child.checkedAt;
+          announce(job);
+        }
+      },
+      pass.error,
+    );
+    states.push(next.state);
+    return next;
+  };
+  let current = start();
+  const saved = () => states.filter((state) => state.status === "complete");
+  const job: RenderState = {
+    ...current.state,
+    notes: request.sidecars?.flatMap(({ notes }) => notes ?? []),
+    get status() {
+      if (!job.finishedAt) return "rendering";
+      if (states.length < passes.length || current.state.status === "cancelled")
+        return "cancelled";
+      return saved().length ? "complete" : "failed";
+    },
+    set status(value) {
+      if (value === "cancelled")
+        void Promise.resolve(job.cancel()).catch(() => {});
+    },
+    get progress() {
+      return (
+        ((states.length - 1) * 100 +
+          (job.finishedAt && !stopping ? 100 : current.state.progress)) /
+        passes.length
+      );
+    },
+    get stage() {
+      return job.status === "complete" ? "Finished" : current.state.stage;
+    },
+    get stageProgress() {
+      return current.state.stageProgress;
+    },
+    get estimate() {
+      return current.state.estimate;
+    },
+    get outputPath() {
+      return (saved()[0] ?? states[0]!).outputPath;
+    },
+    get files() {
+      return saved().flatMap((state) => state.files ?? [state.outputPath]);
+    },
+    get angles() {
+      return passes.map(({ angle, filename }, index): AngleResult => {
+        const state = states[index];
+        return {
+          angle,
+          status: state?.status ?? (stopping ? "cancelled" : "waiting"),
+          outputPath: state?.outputPath ?? join(request.directory, filename),
+          files: state?.files,
+          sizeBytes: state?.sizeBytes,
+          notes: state?.notes,
+          checks: state?.checks,
+          loudness: state?.loudness,
+          audioLoweredDb: state?.audioLoweredDb,
+          captureNotes: state?.captureNotes,
+          error: state?.error,
+        };
+      });
+    },
+    get error() {
+      return job.status === "failed"
+        ? job
+            .angles!.map(
+              (result) => `${angleNames[result.angle]}: ${result.error}`,
+            )
+            .join(" ")
+        : undefined;
+    },
+    async cancel() {
+      if (job.finishedAt) return;
+      stopping = true;
+      await Promise.all([current.state.cancel(), finished]);
+    },
+  };
+  const finished = (async () => {
+    for (;;) {
+      await current.task;
+      if (stopping || states.length === passes.length) break;
+      current = start();
+      announce(job);
+    }
+    job.finishedAt = Date.now();
+    announce(job);
+  })();
+  return job;
 }
 
 /** Producer runs in Node because its HTTP adapter changes globals that Bun's API server owns. */
@@ -470,6 +615,7 @@ export function createRenderWorkers(configuration: {
       if (
         job.finishedAt !== null &&
         job.checks?.status !== "checking" &&
+        !job.angles?.some((result) => result.checks?.status === "checking") &&
         Date.now() - (job.checkedAt ?? job.finishedAt) > 300_000
       )
         jobs.delete(id);
@@ -478,42 +624,17 @@ export function createRenderWorkers(configuration: {
     [...jobs.values()].find((job) => job.status === "rendering");
   const closing = new AbortController();
   let checking = Promise.resolve();
-  return {
-    get(jobId: string) {
-      prune();
-      return jobs.get(jobId);
-    },
-    latest(projectId: string) {
-      prune();
-      return [...jobs.values()].findLast(
-        (job) => job.projectId === projectId && !job.packageLayer,
-      );
-    },
-    active,
-    /** Whether NVENC works, probed once. False when the server keeps exports on the CPU. */
-    gpuAvailable: () =>
-      configuration.gpu
-        ? (gpu ??= configuration.gpu())
-        : Promise.resolve(false),
-    subscribe(listener: (job: RenderState) => void) {
-      subscribers.add(listener);
-      return () => {
-        subscribers.delete(listener);
-      };
-    },
-    start(
+  const announce = (state: RenderState) => {
+    for (const listener of subscribers) listener(state);
+  };
+  const worker = {
+    run(
       options: RenderOptions | SoundOptions,
-      output?: ExportRequest,
-      packageLayer = false,
-    ): RenderState {
-      if (closing.signal.aborted)
-        throw new HttpError(503, "The renderer is shutting down.");
-      const running = active();
-      if (running)
-        throw new HttpError(
-          409,
-          `Export "${running.name}" to "${basename(running.outputPath)}" is running. Please wait for it to finish or cancel it with export_cancel using jobId "${running.id}".`,
-        );
+      output: ExportRequest | undefined,
+      packageLayer: boolean,
+      notify: (state: RenderState) => void,
+      problem?: string,
+    ) {
       let worker: ReturnType<typeof Bun.spawn> | undefined;
       let errors: Promise<string> | undefined;
       let stopTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -541,7 +662,7 @@ export function createRenderWorkers(configuration: {
         path: join(dirname(outputPath), filename),
       }));
       const metadataPath =
-        options.format === "wav" || packageLayer
+        options.format === "wav" || packageLayer || output?.frozen
           ? null
           : options.outputPath.replace(/\.(mp4|webm|mov|gif)$/, ".meta.json");
       let scratch: string | undefined;
@@ -679,6 +800,7 @@ export function createRenderWorkers(configuration: {
         state.stage = "Finished";
       };
       task = (async () => {
+        if (problem) throw new Error(problem);
         const node = Bun.which("node");
         if (!node)
           throw new Error(
@@ -690,10 +812,12 @@ export function createRenderWorkers(configuration: {
           throw new Error(
             `A file named "${basename(outputPath)}" is already there. Choose another name.`,
           );
-        let sources = await configuration.sourceOverrides?.(
-          options.project.id,
-          output?.sourceSnapshot,
-        );
+        let sources = output?.frozen
+          ? output.sourceSnapshot
+          : await configuration.sourceOverrides?.(
+              options.project.id,
+              output?.sourceSnapshot,
+            );
         if (isCancelling()) return;
         if (options.format === "wav") {
           if (!output?.wav)
@@ -776,15 +900,16 @@ export function createRenderWorkers(configuration: {
           }
         }
         if (isCancelling()) return;
-        rampRuns =
-          (await configuration.prepareRampRuns?.({
-            projectId: options.project.id,
-            composition: options.composition ?? "index.html",
-            signal: cancellation.signal,
-            onWait: (progress) => {
-              state.stage = `Preparing ramp audio ${Math.floor(progress * 100)}%`;
-            },
-          })) ?? null;
+        rampRuns = output?.frozen
+          ? null
+          : ((await configuration.prepareRampRuns?.({
+              projectId: options.project.id,
+              composition: options.composition ?? "index.html",
+              signal: cancellation.signal,
+              onWait: (progress) => {
+                state.stage = `Preparing ramp audio ${Math.floor(progress * 100)}%`;
+              },
+            })) ?? null);
         if (isCancelling()) return;
         const planned = useDirect
           ? await directPlan(options, sources, output)
@@ -845,12 +970,21 @@ export function createRenderWorkers(configuration: {
         if (captureSource !== undefined && !runs.length)
           sources = { ...sources, [entryPath]: captureSource };
         // The document a fallback captures: the full one when captured runs were narrowed.
-        const workload = await configuration.workload?.(
-          options.project.id,
-          entry,
-          runs.length ? source : sources?.[entryPath],
-          !drawn,
-        );
+        const html = runs.length ? source : sources?.[entryPath];
+        const workload = output?.frozen
+          ? {
+              ...output.frozen,
+              timedMedia:
+                html && isTimelinePath(entry)
+                  ? timedCaptureMedia(html, !drawn)
+                  : undefined,
+            }
+          : await configuration.workload?.(
+              options.project.id,
+              entry,
+              html,
+              !drawn,
+            );
         const available = configuration.freeMemory ?? freemem();
         const browserPlan = (
           ranges?: readonly NonNullable<ExportOptions["range"]>[],
@@ -1312,15 +1446,57 @@ export function createRenderWorkers(configuration: {
                   };
                 }
                 state.checkedAt = Date.now();
-                for (const listener of subscribers) listener(state);
+                notify(state);
               });
             }
-            for (const listener of subscribers) listener(state);
+            notify(state);
           }
         });
+      return { state, task };
+    },
+  };
+  return {
+    get(jobId: string) {
+      prune();
+      return jobs.get(jobId);
+    },
+    latest(projectId: string) {
+      prune();
+      return [...jobs.values()].findLast(
+        (job) => job.projectId === projectId && !job.packageLayer,
+      );
+    },
+    active,
+    /** Whether NVENC works, probed once. False when the server keeps exports on the CPU. */
+    gpuAvailable: () =>
+      configuration.gpu
+        ? (gpu ??= configuration.gpu())
+        : Promise.resolve(false),
+    subscribe(listener: (job: RenderState) => void) {
+      subscribers.add(listener);
+      return () => {
+        subscribers.delete(listener);
+      };
+    },
+    start(
+      options: RenderOptions | SoundOptions,
+      output?: ExportRequest,
+      packageLayer = false,
+    ): RenderState {
+      if (closing.signal.aborted)
+        throw new HttpError(503, "The renderer is shutting down.");
+      const running = active();
+      if (running)
+        throw new HttpError(
+          409,
+          `Export "${running.name}" to "${basename(running.outputPath)}" is running. Please wait for it to finish or cancel it with export_cancel using jobId "${running.id}".`,
+        );
+      const state = output?.passes?.length
+        ? renderAngles(options, output, output.passes, announce, worker.run)
+        : worker.run(options, output, packageLayer, announce).state;
       prune();
       jobs.set(options.jobId, state);
-      for (const listener of subscribers) listener(state);
+      announce(state);
       return state;
     },
     async cancelAll() {

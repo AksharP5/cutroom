@@ -33,7 +33,7 @@ export function registerCaptionTools(
     "captions_list",
     {
       description:
-        "List each transcript's captions: the captions clip and file, style, font (null for the default), fonts (the families their timeline declares), lines in composition seconds, word text corrections, word transforms by transcript word ID, stale, which is true when the captions no longer show the transcript's words where they play or fit another picture size, and handEdits, what someone changed in the file by hand: lines (its line breaks and timing) or styling. Line breaks of your own are not stale.",
+        "List each transcript's captions: clip and file, style, font (null for the default), available fonts, cues in composition seconds, layout (bottom percentage, fontSize in pixels, textColor, highlightColor, wordsPerLine, hold and lines of word IDs), word corrections and transforms by ID. stale means the captions no longer show the words in order where they play, or fit another picture size. handEdits lists what regenerating would replace: lines (breaks and timing) or styling. A layout you choose is not stale.",
       inputSchema: { projectId },
       annotations: readOnly,
     },
@@ -43,7 +43,7 @@ export function registerCaptionTools(
     "captions_edit",
     {
       description:
-        "Add, regenerate, restyle, change the font of, or correct a transcript's captions, as one undo step. generate writes compositions/captions.html, a HyperFrames sub-composition of timed lines in the caption safe area, and places it as one clip on a new Captions track; on captions that exist it rewrites them to follow the transcript's words where they now play, after timeline edits such as razors, ripple deletes or moves of the footage. Script cuts with transcript_edit update captions by themselves. The font action takes a family the project declares (fonts_list; add one with fonts_add) or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. Restyling, font changes, word edits and word transforms keep timing, and keep hand edits to the captions file or refuse. The transform action sets position, scale and rotation for selected word IDs. Null resets their transforms. Timeline and script edits leave a captions file edited by hand as it is; when its words move, the reply's notices say so. Regenerating one replaces the hand edits, so it needs replaceHandEdits: true. It resets the captions clip's start and length on the timeline, but keeps word corrections, the style, the font and its look in the inspector.",
+        "Edit a transcript's captions in one undo step. generate writes compositions/captions.html and places one clip on a new Captions track. layout sets bottom (%), fontSize (px), textColor and highlightColor (#rrggbb), wordsPerLine (maximum for automatic lines only), hold until the next line, or splits and joins layout.lines from captions_list without changing word IDs or their order. The layout follows cuts and timeline edits. font takes a family from fonts_list or null for the default. transform moves, scales or rotates selected words; null resets them. Style, font and word changes keep timing and protect hand edits. Regenerating resets the clip's start and length to the speech but keeps the layout, corrections, style, font and look. If handEdits is not empty, generate requires replaceHandEdits: true to replace those edits.",
       inputSchema: { projectId, edit: CaptionsEditSchema },
       annotations: edit,
     },

@@ -12,7 +12,11 @@ import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { bundledGsapFile } from "../library/scripts";
 import { starterTimelineCssVersions } from "../projects/store";
-import { parseComposition } from "../timeline/composition";
+import {
+  compositionScope,
+  parseComposition,
+  sourceStackingEdits,
+} from "../timeline/composition";
 import {
   generatedTimelineStyles,
   staticPaintProperties,
@@ -105,12 +109,26 @@ function* elements(
   }
 }
 
-/** Source-only advice for project-root timelines. Nested scene files use their own CSS and script. */
+/** Nested scenes share track ordering, but may use their own CSS and scripts. */
 export function lintRootTimeline(
   html: string,
   file: string,
 ): HyperframeLintFinding[] {
-  if (!isTimelinePath(file)) return [];
+  const stacking = sourceStackingEdits(html, compositionScope(file));
+  const findings: HyperframeLintFinding[] = stacking.map(
+    ({ start, missing, unused }) => ({
+      code: "stale_track_stacking",
+      severity: "warning",
+      file,
+      line: html.slice(0, start).split("\n").length,
+      message: missing.length
+        ? `No stacking rule for data-track-index ${missing.join(", ")}. Clips on these tracks may appear behind lower tracks.`
+        : `Stacking rules refer to unused data-track-index values: ${unused.join(", ")}.`,
+      fixHint:
+        "Open this timeline or save the file in Cutroom to refresh the track order.",
+    }),
+  );
+  if (!isTimelinePath(file)) return findings;
   const source = [
     ...elements(
       parse(html, {
@@ -159,7 +177,6 @@ export function lintRootTimeline(
     }
   };
 
-  const findings: HyperframeLintFinding[] = [];
   const inlineStyles = new Map<string, string | undefined>();
   for (const { tagName, attrs, sourceCodeLocation: location } of source) {
     if (!location) continue;
@@ -208,6 +225,7 @@ export function lintRootTimeline(
         values.rel?.toLowerCase().split(/\s+/).includes("stylesheet")) ||
       (tagName === "style" &&
         content &&
+        !stacking.some(({ start }) => start === location.startOffset) &&
         !(
           attrs.some(({ name }) => compiledStyleMarkers.has(name)) &&
           managedStyles().has(

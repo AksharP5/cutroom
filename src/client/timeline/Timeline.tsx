@@ -74,6 +74,7 @@ import {
   CLIP_GAP,
   CLIP_GAP_MIN_WIDTH,
   hasNameStrip,
+  CAPTION_NAME_MIN_HEIGHT,
   CLIP_LABEL_MIN_WIDTH,
   clipGap,
   clipRuns,
@@ -221,7 +222,12 @@ export interface TimelineProps {
    */
   onTrackMenu(event: MouseEvent, anchor: Element, row: Row | null): void;
   /** A right-click in the lanes, on a clip or on empty space. */
-  onClipMenu(event: MouseEvent, anchor: Element, clip: Clip | null): void;
+  onClipMenu(
+    event: MouseEvent,
+    anchor: Element,
+    clip: Clip | null,
+    gap: Selection | null,
+  ): void;
   /** A double-clicked clip, which opens the composition it hosts. */
   onOpenClip?(clip: Clip): void;
   recording?: { track: Track; start: number } | null;
@@ -696,7 +702,7 @@ const Ruler = memo(function Ruler({
   const [revealed, setRevealed] = useState(reveal);
   if (reveal !== revealed) {
     setRevealed(reveal);
-    setFlash(reveal);
+    setFlash(reveal?.quiet ? null : reveal);
   }
   // Ticks closer than their own width draw as one. Clustered before the view is cut, so a cut
   // keeps its company as the ruler scrolls.
@@ -1327,6 +1333,9 @@ export function Timeline({
   const frames = timelineFrames(timeline);
   const totalFramesRef = useRef(frames);
   totalFramesRef.current = frames;
+  const footage = timeline.clips.some(
+    (clip) => !clip.title && !clip.adjustment,
+  );
   const reviewEntries = useTimeline((state) => state.view?.reviewEntries);
   const agentChangeIds = useMemo(
     () => (agentChanges?.size ? [...agentChanges] : undefined),
@@ -1909,7 +1918,11 @@ export function Timeline({
     if (!view || left === source.composition) return;
     if (left !== null) leavePlace(source.projectId, left, view.placement());
     shownComposition.current = source.composition;
-    view.measure({ frames, fps: { num: fps.num, den: fps.den } });
+    view.measure({
+      frames,
+      fps: { num: fps.num, den: fps.den },
+      footage,
+    });
     view.place(
       placeOf(source.projectId, source.composition) ?? null,
       clock.frame(),
@@ -1919,8 +1932,9 @@ export function Timeline({
     viewport.current?.measure({
       frames,
       fps: { num: fps.num, den: fps.den },
+      footage,
     });
-  }, [frames, fps.num, fps.den]);
+  }, [frames, fps.num, fps.den, footage]);
   useEffect(
     () =>
       useTimeline.subscribe(({ reveal }, prior) => {
@@ -2399,10 +2413,12 @@ export function Timeline({
             }}
             onContextMenu={(event) => {
               if (event.button < 0) return;
+              const clip = gestures.menuHitAt(event)?.clip ?? null;
               onClipMenu(
                 event,
                 event.currentTarget,
-                gestures.menuHitAt(event)?.clip ?? null,
+                clip,
+                clip ? null : gestures.gapAtPointer(event),
               );
             }}
           >
@@ -2676,6 +2692,12 @@ export function Timeline({
                             zoom >= CLIP_LABEL_MIN_WIDTH / clip.duration;
                           const named = (sole || (!inRun && !picture)) && wide;
                           const tag = sole && !wide;
+                          if (
+                            clip.captions &&
+                            row.height < CAPTION_NAME_MIN_HEIGHT &&
+                            !tag
+                          )
+                            return null;
                           const offset = offsets.get(clip.id);
                           const offlineClip = offline.has(clip.id);
                           // The name strip does not control title text, sync, or version badges.

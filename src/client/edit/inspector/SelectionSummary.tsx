@@ -1,4 +1,5 @@
 import { isTitle } from "../../../shared/timeline/title";
+import { mergeRanges } from "../../../shared/timeline/apply";
 import { REGION_NAMES } from "../../../shared/timeline/labels";
 import type { Clip, Fps } from "../../../shared/timeline/schema";
 import { formatTimecode } from "../../../shared/timeline/timecode";
@@ -7,9 +8,6 @@ import { TimecodeText } from "../../components/TimecodeText";
 export function SelectionSummary({ clips, fps }: { clips: Clip[]; fps: Fps }) {
   if (!clips.length) return null;
   const kinds = new Map<string, number>();
-  let start = Infinity;
-  let end = 0;
-  let length = 0;
   for (const clip of clips) {
     const kind = clip.adjustment
       ? clip.region
@@ -21,10 +19,13 @@ export function SelectionSummary({ clips, fps }: { clips: Clip[]; fps: Fps }) {
           ? "text"
           : clip.kind;
     kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
-    start = Math.min(start, clip.start);
-    end = Math.max(end, clip.start + clip.duration);
-    length += clip.duration;
   }
+  const ranges = mergeRanges(
+    clips.map(({ start, duration }) => [start, start + duration]),
+  );
+  const start = ranges[0][0];
+  const end = ranges.at(-1)![1];
+  const length = ranges.reduce((sum, [from, to]) => sum + to - from, 0);
   const time = (frame: number) => (
     <time>
       <TimecodeText timecode={formatTimecode(frame, fps)} />
