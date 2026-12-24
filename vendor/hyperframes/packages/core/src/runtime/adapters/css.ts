@@ -1,7 +1,7 @@
 // Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, to drive ::before and ::after animations on their element's clip time, and to take over animations a selector starts after discovery.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
-import { isHtmlElement } from "../domRealm";
+import { isHtmlElement, isSvgGraphicsElement } from "../domRealm";
 import { holdAnimationAt } from "./_holdAnimationAt";
 
 // "" is the element itself.
@@ -15,7 +15,7 @@ export function createCssAdapter(params?: {
   hasEntries: () => boolean;
 } {
   let entries: Array<{
-    el: HTMLElement;
+    el: HTMLElement | SVGGraphicsElement;
     pseudo: PseudoElement;
     baseDelay: string;
     basePlayState: string;
@@ -26,7 +26,7 @@ export function createCssAdapter(params?: {
   let entriesByElement = new Map<Element, typeof entries>();
 
   const safeGetAnimations = (
-    source: Document | HTMLElement,
+    source: Document | Element,
     read = () => source.getAnimations(),
   ): Animation[] => {
     if (typeof source.getAnimations !== "function") return [];
@@ -66,7 +66,7 @@ export function createCssAdapter(params?: {
     ...known.filter((animation) => !scanned.includes(animation) && animation.playState !== "idle"),
   ];
 
-  const resolveEntryStartSeconds = (el: HTMLElement): number => {
+  const resolveEntryStartSeconds = (el: Element): number => {
     const clip = el.closest("[data-start]") ?? el;
     return params?.resolveStartSeconds
       ? params.resolveStartSeconds(clip)
@@ -160,7 +160,11 @@ export function createCssAdapter(params?: {
     }
   };
 
-  const addEntry = (el: HTMLElement, pseudo: PseudoElement, handles?: Animation[]) => {
+  const addEntry = (
+    el: HTMLElement | SVGGraphicsElement,
+    pseudo: PseudoElement,
+    handles?: Animation[],
+  ) => {
     const style = window.getComputedStyle(el, pseudo || null);
     if (!style.animationName || style.animationName === "none") return;
     const entry = {
@@ -181,7 +185,7 @@ export function createCssAdapter(params?: {
   // creates its animation after discovery; the page snapshot is the only place it shows up.
   const adoptLateAnimations = (live: Map<Element, Animation[]>) => {
     for (const [target, animations] of live) {
-      if (!isHtmlElement(target)) continue;
+      if (!isHtmlElement(target) && !isSvgGraphicsElement(target)) continue;
       for (const animation of animations) {
         const name = (animation.effect as KeyframeEffect).pseudoElement ?? "";
         const pseudo = PSEUDO_ELEMENTS.find((known) => known === name);
@@ -212,7 +216,7 @@ export function createCssAdapter(params?: {
       entriesByElement = new Map();
       const all = document.querySelectorAll("*");
       for (const rawEl of all) {
-        if (!isHtmlElement(rawEl)) continue;
+        if (!isHtmlElement(rawEl) && !isSvgGraphicsElement(rawEl)) continue;
         // A pseudo-element animates only while its element shows; its computed style lasts.
         for (const pseudo of PSEUDO_ELEMENTS) {
           addEntry(rawEl, pseudo, known.get(rawEl)?.find((old) => old.pseudo === pseudo)?.handles);
