@@ -562,6 +562,9 @@ export function ReviewPanel({
           <p className="review-row-body" title={item.body}>
             {item.body}
           </p>
+          {item.footageRemoved && (
+            <span className="note-element">Footage removed</span>
+          )}
         </div>
         <button
           className="note-thumb"
@@ -846,6 +849,9 @@ export function ReviewPanel({
               />
             ))}
           <div className="review-full-note">
+            {details.footageRemoved && (
+              <p>Footage removed. This note is at the join.</p>
+            )}
             <p>{details.body}</p>
             {details.instructions.length > 0 && (
               <ol className="review-history" aria-label="Your instructions">

@@ -42,6 +42,20 @@ export const AnnotationInputSchema = z.object({
 });
 export const AnnotationSchema = AnnotationInputSchema.extend({
   id: z.string(),
+  position: z
+    .object({
+      time: annotationFields.time,
+      endTime: annotationFields.endTime,
+      footageRemoved: z.literal(true).optional(),
+      cutSource: z
+        .object({
+          src: z.string(),
+          track: z.number().int(),
+          time: z.number().finite(),
+        })
+        .optional(),
+    })
+    .optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** Status saved before review state moved to `.cutroom/review.json`. Read only to migrate it. */
@@ -69,6 +83,8 @@ export const TranscriptSchema = z.object({
 export const TranscriptViewSchema = TranscriptSchema.extend({
   /** Where the file first plays on the timeline; null when it plays nowhere. */
   start: z.number().nullable(),
+  end: z.number().nullable(),
+  audible: z.boolean(),
   clips: z.array(
     z.object({
       id: z.string(),
@@ -284,6 +300,13 @@ export const ScriptEditFieldsSchema = z.object({
       "The words to cut or restore. For tighten, the stretch whose pauses to tighten; omit for the whole script",
     ),
   action: z.enum(["cut", "restore", "tighten"]),
+  edges: z
+    .array(z.enum(["opening", "ending"]))
+    .max(2)
+    .optional()
+    .describe(
+      "For a whole-script tighten only, also shorten the opening before the first word or the ending after the last word. These can include pictures, so only include them when requested.",
+    ),
   leave: z
     .number()
     .min(TIGHTEN_LEAVE.min)
@@ -295,10 +318,24 @@ export const ScriptEditFieldsSchema = z.object({
   expectedVersion: z.string().optional(),
 });
 export const CutWordsSchema = ScriptEditFieldsSchema.transform(
-  ({ wordIds, leave, ...input }, context) => {
+  ({ wordIds, leave, edges, ...input }, context) => {
+    if (edges?.length && (wordIds || input.action !== "tighten")) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "Only a whole-script tighten can include the opening or ending.",
+      });
+      return z.NEVER;
+    }
     if (input.action === "tighten") {
       if (leave !== undefined)
-        return { ...input, action: input.action, leave, wordIds };
+        return {
+          ...input,
+          action: input.action,
+          leave,
+          wordIds,
+          ...(edges && { edges }),
+        };
       context.addIssue({
         code: "custom",
         path: ["leave"],
@@ -393,6 +430,9 @@ export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;
 export type CreateProjectInput = z.input<typeof CreateProjectSchema>;
 export type TranscriptImport = z.infer<typeof TranscriptImportSchema>;
 export type CutWords = z.infer<typeof CutWordsSchema>;
+export type TightenEdges = NonNullable<
+  z.infer<typeof ScriptEditFieldsSchema>["edges"]
+>;
 export type TranscriptJob = z.infer<typeof TranscriptJobSchema>;
 export type MediaClip = z.infer<typeof MediaClipSchema>;
 

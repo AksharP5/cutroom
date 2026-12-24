@@ -43,6 +43,7 @@ export const useWorkspace = create(() => ({
   leftPanel: "agent" as "agent" | "review" | "script" | "media",
   /** The transcript Script switches to once it has read it, as opening its captions clip asks. */
   scriptTranscript: null as string | null,
+  showCutWords: localStorage.getItem("cutroom.showCutWords") !== "false",
   scriptLayout: (localStorage.getItem("cutroom.scriptLayout") === "Paragraphs"
     ? "Paragraphs"
     : "Cuts") as "Cuts" | "Paragraphs",
@@ -240,6 +241,7 @@ useWorkspace.subscribe((state, previous) => {
     "audioScrubbing",
     "tightenLeave",
     "scriptLayout",
+    "showCutWords",
   ] as const)
     if (state[key] !== previous[key])
       localStorage.setItem(`cutroom.${key}`, String(state[key]));

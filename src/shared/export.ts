@@ -9,6 +9,12 @@ export const exportFormats = ["mp4", "mov", "webm", "gif", "wav"] as const;
 export const ExportFormatSchema = z.enum(exportFormats);
 export const ExportSceneSchema = z.enum(SCENES).exclude(["half"]);
 export type ExportScene = z.infer<typeof ExportSceneSchema>;
+const includeOverlays = z
+  .boolean()
+  .optional()
+  .describe(
+    "Camera or screen only: keep B-roll, titles and other overlays over the recording (default true). The sound mix stays as cut.",
+  );
 export type ExportFormat = z.infer<typeof ExportFormatSchema>;
 export const GifLoopSchema = z.number().int().min(0).max(65535);
 /** What each format carries. MOV and WebM keep transparency, for overlays in another editor. */
@@ -64,6 +70,7 @@ const sidecars = {
 export const ExportOptionsSchema = z.object({
   ...sidecars,
   scene: ExportSceneSchema.optional(),
+  includeOverlays,
   filename: FilenameSchema.regex(mediaFilename, mediaFilenameMessage),
   directory: z.string().trim().min(1),
   /** In the composition's frames. */
@@ -167,6 +174,7 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
     scene: ExportSceneSchema.optional().describe(
       "Video only: show every camera and screen piece in this layout without editing the timeline. Omit for As cut. Requires a timeline with scenes.",
     ),
+    includeOverlays,
     filename: FilenameSchema.optional().describe(
       "The video or WAV file name, or for resolve the package folder's name",
     ),
@@ -318,13 +326,19 @@ export const compositionExportName = (
     : `${projectName} ${name}`;
 };
 
-export const exportFilename = (name: string, format: ExportFormat = "mp4") =>
-  `${
+export const exportFilename = (
+  name: string,
+  format: ExportFormat = "mp4",
+  scene?: ExportScene,
+) => {
+  const suffix = scene === "camera" || scene === "screen" ? ` ${scene}` : "";
+  return `${
     name
       .replace(/[/\\\x00-\x1f]/g, "-")
       .trim()
-      .slice(0, 199 - format.length) || "Cut"
-  }.${format}`;
+      .slice(0, 199 - format.length - suffix.length) || "Cut"
+  }${suffix}.${format}`;
+};
 
 /** A finished render Cutroom made for a project, wherever it was saved. */
 export const RenderFileSchema = z.object({
@@ -496,15 +510,16 @@ export function exportChapters(
   timeline: Pick<Timeline, "markers" | "fps">,
   range: z.infer<typeof ExportRangeSchema>,
 ) {
-  const chapters = timeline.markers
-    .filter(
-      ({ frame, name }) =>
-        frame >= range.start && frame < range.end && name.trim(),
-    )
-    .map(({ frame, name }) => ({
-      frame: frame - range.start,
-      name: name.trim(),
-    }))
+  const starts = new Map<number, string>();
+  const omitted: string[] = [];
+  for (const { frame, name } of timeline.markers) {
+    if (frame < range.start || frame >= range.end || !name.trim()) continue;
+    const previous = starts.get(frame);
+    if (previous) omitted.push(previous);
+    starts.set(frame, name.trim());
+  }
+  const chapters = [...starts]
+    .map(([frame, name]) => ({ frame: frame - range.start, name }))
     .sort((a, b) => a.frame - b.frame);
   if (chapters.length < 3)
     return { problem: "Needs 3 named markers in range." };
@@ -515,7 +530,7 @@ export function exportChapters(
     )
       return { problem: "Leave 10 seconds between chapters." };
   }
-  return { chapters };
+  return { chapters, omitted };
 }
 
 export const noCaptions = "Add a captions track first.";

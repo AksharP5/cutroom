@@ -305,10 +305,14 @@ export function migrateLegacyStatus(
   return { status: "open", updatedAt };
 }
 
-export const NoteContentSchema = AnnotationSchema.omit({ status: true });
-export const ReviewItemSchema = NoteContentSchema.extend(
-  ReviewStateSchema.shape,
-);
+export const NoteContentSchema = AnnotationSchema.omit({
+  status: true,
+  position: true,
+});
+export const ReviewItemSchema = NoteContentSchema.extend({
+  ...ReviewStateSchema.shape,
+  footageRemoved: z.literal(true).optional(),
+});
 export type ReviewItem = z.infer<typeof ReviewItemSchema>;
 
 export const ReviewReorderSchema = z.object({

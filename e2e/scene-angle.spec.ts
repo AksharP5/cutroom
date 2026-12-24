@@ -53,7 +53,7 @@ for (const scenario of [
     const project = ProjectSchema.parse(
       await (
         await request.post("/api/cutroom/projects", {
-          data: { name: "Angle", width: 640, height: 360, duration: 16 },
+          data: { name: "Angle", width: 640, height: 360, duration: 26 },
         })
       ).json(),
     );
@@ -63,7 +63,7 @@ for (const scenario of [
     ] as const)
       await promisify(execFile)("ffmpeg", [
         ...["-v", "error", "-f", "lavfi", "-i"],
-        `color=c=${color}:size=640x360:rate=30:duration=23`,
+        `color=c=${color}:size=640x360:rate=30:duration=30`,
         "-vf",
         ["drawbox=x=32:y=18:w=576:h=42:c=black:t=fill", ...bits].join(","),
         ...["-an", "-c:v", "libx264", "-preset", "veryfast", "-g", "90"],
@@ -93,11 +93,11 @@ for (const scenario of [
     await writeFile(
       join(project.path, "index.html"),
       `<!doctype html><html><head><style>html,body{margin:0;background:#111111}</style></head><body>
-<main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="16" data-fps="30">
-<video id="screen" class="clip" muted src="screen.mp4" data-start="0" data-duration="9" data-media-start="6" data-track-index="0" data-link="take" data-cutroom-scene="camera" data-hidden style="${fill}"></video>
-<video id="cam" class="clip" muted src="cam.mp4" data-start="0" data-duration="9" data-media-start="2" data-track-index="1" data-link="take" data-cutroom-scene="camera" style="${fill}"></video>
-<video id="tail" class="clip" muted src="cam.mp4" data-start="9" data-duration="7" data-media-start="11" data-track-index="1" style="${fill}"></video>
-<div id="title" class="clip" data-start="0" data-duration="16" data-track-index="2" style="position:absolute;left:456px;top:285px;width:160px;height:52px;background:#36db89"></div>
+<main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="26" data-fps="30">
+<video id="screen" class="clip" muted src="screen.mp4" data-start="0" data-duration="19" data-media-start="6" data-track-index="0" data-link="take" data-cutroom-scene="camera" data-hidden style="${fill}"></video>
+<video id="cam" class="clip" muted src="cam.mp4" data-start="0" data-duration="19" data-media-start="2" data-track-index="1" data-link="take" data-cutroom-scene="camera" style="${fill}"></video>
+<video id="tail" class="clip" muted src="cam.mp4" data-start="19" data-duration="7" data-media-start="21" data-track-index="1" style="${fill}"></video>
+<div id="title" class="clip" data-start="0" data-duration="26" data-track-index="2" style="position:absolute;left:456px;top:285px;width:160px;height:52px;background:#36db89"></div>
 </main></body></html>`,
     );
     if (scenario === "cut") {
@@ -225,7 +225,7 @@ for (const scenario of [
     if (late) await expect(stage).toHaveAttribute("data-pipeline", "off");
     // When Screen's document takes over, the playhead is still inside its clip.
     const takeover = { frame: await clockFrame(), at: Date.now() };
-    if (scenario === "busy") expect(takeover.frame).toBeLessThan(270);
+    if (scenario === "busy") expect(takeover.frame).toBeLessThan(570);
     // A Script cut while paused, before Screen draws, replaces the held picture.
     if (scenario === "cut") {
       await page.keyboard.press("Space");
@@ -334,14 +334,15 @@ for (const scenario of [
       expect(
         after.filter(
           ({ at, angle, frame }) =>
-            at > first.at && angle === "cam" && frame - 60 < 270,
+            at > first.at && angle === "cam" && frame - 60 < 570,
         ),
       ).toEqual([]);
     }
     const [h, m, s, f] = clock.split(":").map(Number);
     const seconds = (h! * 60 + m!) * 60 + s!;
     const target =
-      (scenario === "fails" || scenario === "draw fails" || late) && seconds < 9
+      (scenario === "fails" || scenario === "draw fails" || late) &&
+      seconds < 19
         ? "screen"
         : "cam";
     expect(settled.angle).toBe(target);
@@ -953,8 +954,10 @@ test("Play after a switch to Screen never shows the Camera layout again", async 
   const input = page.getByRole("textbox", { name: "Go to time", exact: true });
   await input.pressSequentially("00000200");
   await input.press("Enter");
-  await expect(stage).toHaveAttribute("data-preview-ready");
-  const before = await stage.getAttribute("data-preview-ready");
+  let before: string | null = null;
+  await expect
+    .poll(async () => (before = await stage.getAttribute("data-preview-ready")))
+    .not.toBeNull();
   await page.keyboard.press("2");
   await expect(stage).not.toHaveAttribute("data-preview-ready", before!);
   await expect(stage).toHaveAttribute("data-preview-ready");

@@ -405,6 +405,7 @@ export function createTranscriptService(
                 input.leave,
                 input.wordIds && wordIds,
                 await quietLevels(project, transcript.mediaPath),
+                input.edges,
               )
             : {
                 commands: restoreCommands(

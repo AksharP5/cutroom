@@ -110,7 +110,7 @@ import {
   thumbnailRendererVersion,
 } from "./thumbnails";
 import { STAGING_PREFIX, createRenderWorkers } from "./jobs";
-import { createRenderIndex } from "./renders";
+import { createRenderIndex, projectOutputs } from "./renders";
 import { renderCacheConfig } from "./renderCache";
 import type { ExportRequest } from "./jobs";
 import { captureStill } from "./captureStill";
@@ -138,6 +138,7 @@ import { captionDataUpdate } from "./captionScenes";
 import {
   onlyCaptionsChanged,
   readSounds,
+  sameSounds,
   savedSounds,
   silentSceneFiles,
 } from "./previewSound";
@@ -442,7 +443,7 @@ export function createHyperframesApi(
     return {
       version: source.version,
       signature:
-        source.version === page.version
+        source.version === page.version || sameSounds(before, after)
           ? page.mix.signature
           : `sound:${source.version}`,
       sounds,
@@ -613,8 +614,8 @@ export function createHyperframesApi(
           : undefined,
       };
     },
-    published: async (id, path) =>
-      renderIndex.record(await store.get(id), path),
+    indexOutput: async (id, path, staged) =>
+      renderIndex.record(await store.get(id), path, staged),
     sourceOverrides: async (id, sources) => {
       const mixed = await readTrackMix(store, await store.get(id), sources);
       return {
@@ -894,16 +895,10 @@ export function createHyperframesApi(
                     `The ${output.filename} layer did not render: ${job.error ?? job.status}.`,
                   );
                 },
+                indexOutput: (path, staged) =>
+                  renderIndex.record(project, path, staged),
               },
             ).finally(() => pins?.release());
-            await renderIndex
-              .record(project, result.timeline)
-              .catch((error: unknown) =>
-                console.warn(
-                  `Could not add ${result.outputPath} to the project's renders:`,
-                  error instanceof Error ? error.message : error,
-                ),
-              );
             return result;
           }),
       );
@@ -936,8 +931,7 @@ export function createHyperframesApi(
     if (frames.end > timeline.duration)
       throw new HttpError(400, "In and Out must be inside the timeline.");
     const directory =
-      input.directory ??
-      (await projectStatePath(project, ".cutroom/renders", true));
+      input.directory ?? (await projectStatePath(project, "renders", true));
     if (!isAbsolute(directory))
       throw new HttpError(400, "Enter an absolute output folder.");
     const filename =
@@ -947,6 +941,7 @@ export function createHyperframesApi(
         exportFilename(
           compositionExportName(project.name, composition),
           format,
+          input.scene,
         ),
         input,
       ));
@@ -976,6 +971,7 @@ export function createHyperframesApi(
             captions: input.captions,
             stems: input.stems,
             scene: input.scene,
+            includeOverlays: input.includeOverlays,
           },
         }),
       },
@@ -1115,7 +1111,14 @@ export function createHyperframesApi(
       throw new HttpError(400, formatValidationError(overrides.error));
     const values = await variables(overrides.data.variables);
     const scene =
-      cutroom.scene && sceneExport(parsed, cutroom.scene, composed, sizes);
+      cutroom.scene &&
+      sceneExport(
+        parsed,
+        cutroom.scene,
+        composed,
+        sizes,
+        cutroom.includeOverlays,
+      );
     const missing = await offline(
       format === "wav"
         ? timeline.clips.filter((clip) => clip.hasAudio)
@@ -1148,11 +1151,7 @@ export function createHyperframesApi(
         400,
         `In to Out is shorter than one frame at ${Number((fps.num / fps.den).toFixed(3))} fps.`,
       );
-    const defaultDirectory = await projectStatePath(
-      project,
-      ".cutroom/renders",
-      true,
-    );
+    const defaultDirectory = await projectStatePath(project, "renders", true);
     if (cutroom.directory === defaultDirectory)
       await mkdir(defaultDirectory, { recursive: true });
     const directory = await realpath(cutroom.directory);
@@ -1163,11 +1162,14 @@ export function createHyperframesApi(
     if (scene || names.captions)
       sourceSnapshot[resolve(project.path, source)] =
         scene?.html ?? parsed.html;
-    if (names.chapters)
+    if (names.chapters) {
+      const notes: string[] = [];
       sidecars.push({
         filename: names.chapters,
-        text: chaptersText(timeline, frames),
+        text: chaptersText(timeline, frames, notes),
+        notes,
       });
+    }
     if (names.captions) {
       const placed = await placedCaptions(project, source, parsed, true);
       if (!placed.length) throw new HttpError(400, noCaptions);
@@ -2889,13 +2891,17 @@ export function createHyperframesApi(
     const listing = z
       .looseObject({ files: z.array(z.string()) })
       .parse(await c.res.json());
+    const project = await store.get(c.req.param("id"));
+    const outputs = listing.files.some((path) => path.startsWith("renders/"))
+      ? await projectOutputs(project)
+      : null;
     const files = listing.files.filter(
       (file) =>
+        !outputs?.has(file) &&
         !file.split("/").some((part) => part.startsWith(".")) &&
         !inMediaTrash(file) &&
         !isFreezeExport(file),
     );
-    const project = await store.get(c.req.param("id"));
     const versioned = new Set(files);
     const requested = c.req.query("mediaComposition");
     if (requested) {

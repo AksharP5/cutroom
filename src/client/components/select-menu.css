@@ -110,6 +110,12 @@
 .select-menu button[aria-selected="true"] {
   background: var(--surface-active);
 }
+.select-hint {
+  float: right;
+  margin-left: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
 
 /* The same surface and rows at the pointer, with a column of key hints. */
 .context-menu {
