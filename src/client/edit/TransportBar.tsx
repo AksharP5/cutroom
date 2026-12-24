@@ -329,6 +329,7 @@ export function TransportBar({
     player !== transport && (range.in !== null || range.out !== null);
   const tools = armedPicture ? [...timelineTools, armedPicture] : timelineTools;
   const toolsRef = useRef<HTMLDivElement>(null);
+  const addTitleRef = useRef<HTMLButtonElement>(null);
   const switchesRef = useRef<HTMLDivElement>(null);
   const pictureRef = useRef<HTMLDivElement>(null);
   const more = (): MenuItem[] => {
@@ -344,7 +345,7 @@ export function TransportBar({
             checked: mode === tool.mode,
           }))
         : []),
-      ...(folded(toolsRef.current)
+      ...(folded(addTitleRef.current)
         ? [{ action: "cutroomAddTitle" } as const]
         : []),
       ...(folded(
@@ -499,7 +500,8 @@ export function TransportBar({
             }
           />
           <button
-            className="edit-icon"
+            ref={addTitleRef}
+            className="edit-icon shell-add-title"
             aria-label={keymap.cutroomAddTitle.label}
             data-tip={keymap.cutroomAddTitle.label}
             data-tip-keys={keymap.cutroomAddTitle.keys.join(", ")}

@@ -74,7 +74,7 @@
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
-@container shell-bar-end (width >= 352px) {
+@container shell-bar-end (width >= 358px) {
   .monitor-volume {
     flex: 0 1 auto;
     min-width: 0;

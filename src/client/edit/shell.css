@@ -510,7 +510,7 @@
   padding: 0 4px;
   border-radius: var(--radius-chip);
   background: var(--selection);
-  color: var(--text-on-selection, #000);
+  color: var(--on-selection);
   line-height: 14px;
   pointer-events: none;
 }
@@ -603,7 +603,7 @@
     padding: 0 6px;
   }
 }
-@container shell-bar-start (width < 360px) {
+@container shell-bar-start (width < 376px) {
   .shell-bar .edit-duration {
     min-width: 0;
     margin-right: var(--space-2);
@@ -651,8 +651,8 @@
   }
 }
 /* A narrow right half first closes up, then gives up the timeline's zoom, which Ctrl+= and Ctrl+-
-   still reach, then the volume, which opens over its speaker, then the switches, the tools and
-   Fullscreen, which move into More, as Mute already is. Fit and More always stay. Loop, while it
+   still reach, then the volume, which opens over its speaker, then Add title, the switches, the
+   tools and Fullscreen, which move into More, as Mute already is. Fit and More always stay. Loop, while it
    is on, takes the room of one button. It closes up by the width of the whole bar too, so opening
    the inspector leaves the tools under the pointer. A source's marks take the zoom's room, then
    drop their leading zeros. */
@@ -706,52 +706,84 @@
     padding-right: var(--space-1);
   }
 }
-@container shell-bar-end (width < 414px) {
+@container shell-bar-end (width < 420px) {
   .shell-zoom {
     display: none;
   }
 }
-@container shell-bar-end (width < 444px) {
+@container shell-bar-end (width < 450px) {
   [data-loop] > .shell-zoom {
     display: none;
   }
 }
-@container shell-bar-end (width < 308px) {
+@container shell-bar-end (width < 318px) {
+  .shell-tools .shell-add-title {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 388px) {
+  [data-loop] > .shell-tools .shell-add-title {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 288px) {
+  .shell-tools {
+    margin-right: 0;
+  }
+  .shell-picture {
+    padding-right: 0;
+  }
+  .shell-picture .shell-fit {
+    padding: 0 var(--space-1);
+  }
+}
+@container shell-bar-end (width < 318px) {
+  [data-loop] > .shell-tools {
+    margin-right: 0;
+  }
+  [data-loop] > .shell-picture {
+    padding-right: 0;
+  }
+  [data-loop] > .shell-picture .shell-fit {
+    padding: 0 var(--space-1);
+  }
+}
+@container shell-bar-end (width < 276px) {
   .shell-switches {
     display: none;
   }
 }
-@container shell-bar-end (width < 382px) {
+@container shell-bar-end (width < 306px) {
   [data-loop] > .shell-switches {
     display: none;
   }
 }
-@container shell-bar-end (width < 246px) {
+@container shell-bar-end (width < 216px) {
   .shell-tools {
     display: none;
   }
 }
-@container shell-bar-end (width < 276px) {
+@container shell-bar-end (width < 246px) {
   [data-loop] > .shell-tools {
     display: none;
   }
 }
-@container shell-bar-end (width < 126px) {
+@container shell-bar-end (width < 128px) {
   .shell-picture .edit-icon {
     display: none;
   }
 }
-@container shell-bar-end (width < 156px) {
+@container shell-bar-end (width < 158px) {
   [data-loop] > .shell-picture .edit-icon {
     display: none;
   }
 }
-@container shell-bar-end (width < 96px) {
+@container shell-bar-end (width < 98px) {
   .shell-bar .monitor-volume {
     display: none;
   }
 }
-@container shell-bar-end (width < 126px) {
+@container shell-bar-end (width < 128px) {
   [data-loop] > .monitor-volume {
     display: none;
   }
