@@ -9,6 +9,7 @@
   "loop-wrap.spec.ts",
   "mixer.spec.ts",
   "monitor-volume.spec.ts",
+  "on-picture.spec.ts",
   "pcm-preview.spec.ts",
   "play-before-data.spec.ts",
   "play-from-end.spec.ts",
