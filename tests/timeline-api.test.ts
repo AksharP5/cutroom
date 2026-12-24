@@ -1819,6 +1819,41 @@ test("MCP reports clips left whole by auto-select razor and refuses an explicit 
   }
 });
 
+test("an insert whose file is not in the project changes nothing and names what is missing", async () => {
+  const fixture = await timelineFixture();
+  const { project } = fixture;
+  const api = `/projects/${project.id}`;
+  try {
+    await writeFile(join(project.path, "still.png"), "still");
+    const before = TimelineViewSchema.parse(
+      await (await fixture.request(`${api}/timeline`)).json(),
+    );
+    const files = await fixture.files();
+    const place = (...sources: string[]) =>
+      fixture.request(`${api}/commands`, "POST", {
+        expectedRevision: before.revision,
+        commands: sources.map((src, index) => ({
+          type: "insert",
+          track: 5,
+          at: index * 30,
+          clip: { kind: "image", src, duration: 30 },
+        })),
+      });
+    const refused = await place("still.png", "typo.png", "assets/gone.png");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toEqual({
+      code: "not_found",
+      error:
+        "Not in this project: assets/gone.png, typo.png. Add the files to Media, or correct the path.",
+    });
+    expect(await fixture.files()).toEqual(files);
+    const placed = await place("still.png", "https://example.com/web.png");
+    expect(placed.status, await placed.text()).toBe(200);
+  } finally {
+    await fixture.close();
+  }
+});
+
 for (const [name, command, expectedPicture] of [
   [
     "Q",
@@ -1879,6 +1914,7 @@ for (const [name, command, expectedPicture] of [
       structuredContent: z.object({ result: TimelineViewSchema }),
     });
     try {
+      await writeFile(join(project.path, "still.png"), "still");
       await writeFile(index, html);
       await client.connect(
         new StreamableHTTPClientTransport(
