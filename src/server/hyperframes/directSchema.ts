@@ -45,6 +45,17 @@ const SourceLayerSchema = z.object({
       height: z.number().int().positive().optional(),
     })
     .optional(),
+  /**
+   * A video whose shape differs from the frame's: its pixel size, and the `object-fit` that places
+   * it. Absent for one of the frame's own shape, which fills the frame however it fits.
+   */
+  shape: z
+    .object({
+      fit: z.enum(["contain", "cover", "fill"]),
+      width: z.number().int().positive(),
+      height: z.number().int().positive(),
+    })
+    .optional(),
   /** Absent for a plain full-frame clip, drawn as a straight copy of the source. */
   placement: PlacementSchema.optional(),
   /** A prepared cutout keeps its alpha even when its box fills the frame. */
