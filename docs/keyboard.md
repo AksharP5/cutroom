@@ -302,7 +302,7 @@ In the timeline, Ctrl+wheel, Alt+wheel and a trackpad pinch zoom at the pointer,
 
 On the picture, a Select click picks the topmost clip under the pointer, Alt-click the next one beneath, and Ctrl-click adds or removes a clip. Double-click a text clip to edit its words. Drag a clip to move it. Shift keeps one axis, and with snapping on it snaps to the frame, other clips, and the safe zones and grid while they show. Click a selected clip again to show its corner handles. The arrow keys then nudge it 1 px, or 10 px with Shift.
 
-Drag a file from Media onto a track to add it, or drag the source viewer's picture or waveform to add its marked part. A drop overwrites only the frames it covers. Hold Ctrl+Shift, or Cmd+Shift on macOS, while dropping to insert instead. Drop picture above the top video track or sound below the last audio track to add a track.
+Drag a file from Media onto a track to add it, or drag the source viewer's picture or waveform to add its marked part. A drop overwrites only the frames it covers. Hold Ctrl+Shift, or Cmd+Shift on macOS, while dropping to insert instead. With snapping on, the first clip on an empty timeline starts at 0:00 wherever you drop it. Drop picture above the top video track or sound below the last audio track to add a track.
 
 A transition is a box with a diagonal across its cut. Click it to select it, drag either end to change its length, and press Delete or Backspace to remove it. With linked selection on, linked transitions at the same cut follow only if their kind, length and alignment match. Turn it off with Ctrl+Shift+L to change just the selected transition.
 
