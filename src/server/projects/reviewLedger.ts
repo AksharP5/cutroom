@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ClipEditSchema, CutMarkSchema } from "../../shared/timeline/schema";
+import { ripplePosition } from "../../shared/timeline/apply";
 import { missingSignature } from "./changes";
 
 export const LegacyEditSchema = ClipEditSchema.omit({
@@ -14,6 +15,13 @@ type LegacyEdit = z.infer<typeof LegacyEditSchema>;
 type ClipEdit = z.infer<typeof ClipEditSchema>;
 
 const index = z.number().int().nonnegative();
+const movementSchema = z.object({
+  ripples: z.array(z.object({ at: index, change: z.number().int() })),
+  hidden: z.array(z.object({ from: index, to: index })),
+  splits: z.array(z.tuple([z.string(), z.string()])),
+  removed: z.array(z.string()),
+});
+export type Movement = z.infer<typeof movementSchema>;
 const overrides = z.record(z.string(), z.number().int().min(-1));
 const targetSchema = z.object({
   composition: z.string(),
@@ -34,6 +42,7 @@ const entrySchema = ClipEditSchema.pick({
   // Older entries kept bare cut frames; new ones write `marks`.
   frames: z.array(index).optional(),
   marks: z.array(CutMarkSchema).optional(),
+  through: index.optional(),
   // Members a ripple only cut, outside the clips the edit named.
   cut: z.array(z.string()).optional(),
   noteIds: z.array(z.string()),
@@ -54,6 +63,15 @@ export const LedgerSchema = z
   .object({
     targets: z.array(targetSchema),
     edits: z.array(entrySchema),
+    movements: z
+      .array(
+        movementSchema.extend({
+          number: index,
+          composition: z.string(),
+          historyId: z.string().optional(),
+        }),
+      )
+      .optional(),
   })
   .refine(
     ({ targets, edits }) =>
@@ -181,11 +199,26 @@ export function describeMember(member: Member, resolved: boolean): ClipEdit {
 }
 
 /** Where an entry's ripple closed, from its marks or, in an older ledger, its frames. */
-export const entryMarks = (entry: Entry) =>
-  entry.marks ??
-  (entry.frames ?? (entry.frame === undefined ? [] : [entry.frame])).map(
-    (frame) => ({ frame }),
-  );
+export function entryMarks(entry: Entry, steps: Movement[] = [], start = 0) {
+  const marks =
+    entry.marks ??
+    (entry.frames ?? (entry.frame === undefined ? [] : [entry.frame])).map(
+      (frame) => ({ frame }),
+    );
+  if (start === steps.length) return marks;
+  return marks.flatMap((mark) => {
+    let frame = mark.frame;
+    for (let i = start; i < steps.length; i++) {
+      const step = steps[i]!;
+      if (step.hidden.some((range) => frame >= range.from && frame < range.to))
+        return [];
+      const moved = ripplePosition(frame, step.ripples);
+      if (moved.removed) return [];
+      frame = moved.frame;
+    }
+    return [{ ...mark, frame }];
+  });
+}
 
 export function* activeEntries(ledger: Ledger, undone: ReadonlySet<string>) {
   for (const entry of ledger.edits)
@@ -360,7 +393,31 @@ export function appendEdit(
     clipId: string | null;
   })[],
   batchLabels?: string[],
+  movement?: Movement & { composition: string },
 ) {
+  const first = ledger.edits.find(
+    (entry) => entry.by === "agent" && entry.accepted !== true,
+  );
+  const movements = first
+    ? (ledger.movements?.filter((step) => step.number > (first.through ?? 0)) ??
+      [])
+    : [];
+  if (
+    first &&
+    movement &&
+    ledger.edits.some(
+      (entry) =>
+        entry.by === "agent" &&
+        entry.accepted !== true &&
+        compositionsOf(ledger, entry).has(movement.composition),
+    )
+  )
+    movements.push({
+      ...movement,
+      historyId: metadata.historyId,
+      number: (movements.at(-1)?.number ?? first.through ?? 0) + 1,
+    });
+  ledger.movements = movements.length ? movements : undefined;
   const indexes = indexedTargets(ledger);
   const recorded = new Set(
     ledger.edits
@@ -393,7 +450,15 @@ export function appendEdit(
   if (last) {
     last.batchLabels = batchLabels;
     ledger.edits.push(
-      writeMembers(ledger, { id: randomUUID(), ...metadata }, added),
+      writeMembers(
+        ledger,
+        {
+          id: randomUUID(),
+          ...metadata,
+          through: movements.at(-1)?.number ?? first?.through,
+        },
+        added,
+      ),
     );
   }
   // Keep the existing retention rule for settled review display rows.
@@ -415,7 +480,20 @@ export function appendEdit(
         entries.push(
           writeMembers(
             ledger,
-            { id, historyId, by, agentName, at, label, noteIds },
+            {
+              id,
+              historyId,
+              by,
+              agentName,
+              at,
+              label,
+              noteIds,
+              through: entry.through,
+              marks: entry.marks,
+              frames: entry.frames,
+              frame: entry.frame,
+              cut: entry.cut,
+            },
             rows.map((member) => ({
               index: member.index,
               id: entry.legacyIds?.[member.ordinal],
@@ -555,6 +633,13 @@ export function acceptMembers(
         }
       : entry;
   });
+  if (
+    ledger.movements &&
+    !ledger.edits.some(
+      (entry) => entry.by === "agent" && entry.accepted !== true,
+    )
+  )
+    delete ledger.movements;
 }
 
 export function pendingBaselines(

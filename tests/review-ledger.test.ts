@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   acceptMembers,
   appendEdit,
+  entryMarks,
   memberId,
   members,
   pending,
@@ -71,6 +72,44 @@ test("the owner's edits store no baseline for review", () => {
   );
   expect(ledger.edits[0]!.before).toBeUndefined();
   expect(ledger.targets.every((target) => !target.baselines.length)).toBe(true);
+});
+
+test("a pending cut outlives 200 later rows without losing the ripples that moved it", () => {
+  const ledger: Ledger = { targets: [], edits: [] };
+  const target = { composition: "index.html", clipId: "shot" };
+  const edit = { label: "Cut", at: "", noteIds: [] };
+  appendEdit(ledger, { ...edit, by: "agent", marks: [{ frame: 80 }] }, [
+    { ...target, accepted: false },
+  ]);
+  appendEdit(
+    ledger,
+    { ...edit, by: "human", historyId: "head" },
+    [{ ...target, accepted: true }],
+    undefined,
+    {
+      composition: target.composition,
+      ripples: [{ at: 0, change: -30 }],
+      removed: [],
+      splits: [],
+      hidden: [],
+    },
+  );
+  appendEdit(
+    ledger,
+    { ...edit, by: "human" },
+    Array.from({ length: 201 }, (_, n) => ({
+      ...target,
+      clipId: `card-${n}`,
+      accepted: true,
+    })),
+  );
+  expect(ledger.edits.some((row) => row.historyId === "head")).toBe(false);
+  expect(ledger.movements?.[0]?.historyId).toBe("head");
+  expect(entryMarks(ledger.edits[0]!, ledger.movements)).toEqual([
+    { frame: 50 },
+  ]);
+  acceptMembers(ledger, new Map([[ledger.edits[0]!, new Set([0])]]));
+  expect(ledger.movements).toBeUndefined();
 });
 
 test("a pending row keeps its id when compaction renumbers the clips before it", () => {

@@ -742,6 +742,7 @@ export function createProjectRoutes(
         label: () => label,
         shiftedClipIds: () => review?.shifted,
         marks: () => review?.marks,
+        movement: () => review?.movement,
       },
     );
     // The sentence that names other tracks the cut reached, as a timeline edit's reply has it.
