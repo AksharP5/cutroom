@@ -245,7 +245,10 @@ test("the published stdio entry point connects an outside agent to the running s
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: (request) => fixture.app.fetch(request),
+    fetch: (request) =>
+      request.url.endsWith("/health")
+        ? Response.json({ app: "cutroom", ok: true })
+        : fixture.app.fetch(request),
   });
   const client = new Client({ name: "cutroom-stdio-test", version: "1.0.0" });
   try {

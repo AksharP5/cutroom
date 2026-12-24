@@ -399,6 +399,18 @@ export const TranscriptFillSchema = z.discriminatedUnion("status", [
   }),
 ]);
 export type TranscriptFill = z.infer<typeof TranscriptFillSchema>;
+/** What a window that just opened shows as still going. */
+export const RunningWorkSchema = z.object({
+  transcription: TranscriptJobSchema.nullable(),
+  mediaImport: z
+    .object({
+      id: z.string(),
+      copied: z.number().optional(),
+      total: z.number().optional(),
+    })
+    .nullable(),
+});
+export type RunningWork = z.infer<typeof RunningWorkSchema>;
 /** A file a timeline plays, however many clips play it. */
 export const MediaClipSchema = z.object({
   mediaPath: z.string(),

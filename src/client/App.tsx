@@ -362,6 +362,12 @@ export function App() {
   }, [projectId, known, loadProjects]);
 
   useEffect(() => {
+    if (projectId) return;
+    const open = new EventSource("/api/cutroom/events");
+    return () => open.close();
+  }, [projectId]);
+
+  useEffect(() => {
     void api("/status", statusSchema)
       .then(setStatus)
       .catch((error: unknown) =>

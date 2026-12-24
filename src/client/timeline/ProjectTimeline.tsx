@@ -259,10 +259,13 @@ export function ProjectTimeline({
         ),
       undefined,
       (_, commands) => {
-        const id = commands.find((command) => command.type === "insert")?.clip
-          .id;
-        if (id === undefined) return;
-        useTimeline.setState({ selection: { ids: new Set([id]), anchor: id } });
+        const inserted = commands.find((command) => command.type === "insert");
+        const id = inserted?.clip.id;
+        if (!inserted || id === undefined) return;
+        useTimeline.setState({
+          selection: { ids: new Set([id]), anchor: id },
+          reveal: { from: at, to: at + inserted.clip.duration, quiet: true },
+        });
         useWorkspace.setState({ inspector: true });
         useTextEdit.setState({ clipId: id });
       },
@@ -634,6 +637,8 @@ export function ProjectTimeline({
       () => [{ type: "setTrack", index: track.index, kind: track.kind, role }],
     );
   };
+  const densityName = (density: string) =>
+    density[0]!.toUpperCase() + density.slice(1);
   /** A header's switches, the track density, and adding or removing a track. */
   const trackMenu = (row: Row | null): MenuItem[] => {
     const track = row?.track;
@@ -682,29 +687,42 @@ export function ProjectTimeline({
               run: () => setTrackGain(track, 1),
             },
             "separator" as const,
-            ...audioTrackRoles.map((role): MenuItem => ({
-              label: audioTrackRoleLabels[role],
-              radio: true,
-              checked: track.role === role,
-              run: () => setTrackRole(track, role),
-            })),
             {
-              label: "Auto",
-              radio: true,
-              checked: !track.role,
-              run: () => setTrackRole(track, null),
+              label: "Role",
+              value: track.role ? audioTrackRoleLabels[track.role] : "Auto",
+              items: [
+                ...audioTrackRoles.map((role) => ({
+                  label: audioTrackRoleLabels[role],
+                  radio: true,
+                  checked: track.role === role,
+                  run: () => setTrackRole(track, role),
+                })),
+                {
+                  label: "Auto",
+                  radio: true,
+                  checked: !track.role,
+                  run: () => setTrackRole(track, null),
+                },
+              ],
             },
           ]
         : []),
-      ...(track ? ["separator" as const] : []),
-      ...trackDensities.map((density): MenuItem => ({
-        label: density[0]!.toUpperCase() + density.slice(1),
-        radio: true,
-        checked:
-          viewSettings.density === density &&
-          !Object.keys(viewSettings.heights).length,
-        run: () => saveViewSettings({ ...viewSettings, density, heights: {} }),
-      })),
+      ...(track?.kind === "video" ? ["separator" as const] : []),
+      {
+        label: "Height of all tracks",
+        value: Object.keys(viewSettings.heights).length
+          ? undefined
+          : densityName(viewSettings.density),
+        items: trackDensities.map((density) => ({
+          label: densityName(density),
+          radio: true,
+          checked:
+            viewSettings.density === density &&
+            !Object.keys(viewSettings.heights).length,
+          run: () =>
+            saveViewSettings({ ...viewSettings, density, heights: {} }),
+        })),
+      },
       "separator",
       { action: "cutroomAddTitle" },
       { label: "Add adjustment layer", run: () => addAdjustment(track) },

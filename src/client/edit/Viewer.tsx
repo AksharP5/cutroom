@@ -50,6 +50,7 @@ import {
 import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
 import { transport, useTransport } from "./transport";
+import { EmptyProject } from "./EmptyProject";
 import { useSource } from "./source";
 import { actionFor } from "../keymap";
 import { preparedAt, usePreparation } from "./preparation";
@@ -2374,6 +2375,7 @@ export function Viewer({
           onSave={onSaveNote}
         />
       )}
+      {live && width > 0 && !fullscreen && <EmptyProject box={box} />}
       {hand && (
         <div
           className="edit-hand"

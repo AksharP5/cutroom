@@ -1,6 +1,10 @@
 # MCP tools
 
-In **Settings → Agents**, copy the **MCP address** for HTTP or choose **Copy command** for the stdio bridge. Use the bridge for `media_import`. Keep Cutroom running for either connection. The HTTP endpoint at `/mcp` accepts only loopback origins.
+Give your agent the command `cutroom mcp`. It works with the window open or closed, and every tool is available. In **Settings → Agents**, **Copy command** gives the same command for your copy of Cutroom.
+
+The first tool call starts Cutroom's background server if it isn't running. When Cutroom updates, the connection stays open and the agent gets the new version's tools.
+
+You can also connect over HTTP with the **MCP address** in Settings. Cutroom must already be running, and `media_import` is not available. Run `cutroom server` to keep it running without a window. The endpoint at `/mcp` accepts only loopback origins.
 
 | Tool                                                            | Behavior                                                                       |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -58,6 +62,10 @@ In **Settings → Agents**, copy the **MCP address** for HTTP or choose **Copy c
 
 Start with `projects_list` and keep the returned project ID. Before saving an existing file, `source_read` it and pass its exact version to `source_write`; a stale version is refused. To create a file and its parent folders, pass `expectedVersion: null`; an existing path is refused with 409.
 
+If the file has Cutroom's `data-cutroom-track-stacking` stylesheet, `source_write` updates it for the picture tracks in the saved HTML. Authored `z-index` rules still win. A source edit also updates existing generated rules for title fonts, keyframes and regions. Use the returned `content` and `version` for your next edit.
+
+For edits outside Cutroom, `project_lint` reports `stale_track_stacking` with the affected `data-track-index` values. Opening that timeline with `timeline_read` repairs the rules outside Undo. Read the source again before writing to get the updated version.
+
 Wait for saves to finish before moving a project folder. If `source_write` reports that the folder changed, reopen the original project and check its source and history before retrying. The write may already have landed. On Linux the save stays bound to the open folder. On macOS and Windows Cutroom checks for replacement but cannot prevent a move between a check and a file operation.
 
 `source_write` only creates or edits `.html`, `.htm`, `.css`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`, `.svg` and `.json` files. Hidden paths, agent instruction files and tooling configuration such as `package.json`, `tsconfig.json` or `vite.config.js` are refused with 403, including through symlinks, whatever the approval. History cannot undo or restore them either.
@@ -99,6 +107,8 @@ A timeline approval lists the commands in order, with clip names and timecodes w
 `project_create` requires `name`. The optional `width`, `height` and `fps` default to 1920 × 1080 at 30 fps. Width and height are even, 240 to 7680 pixels, up to 7680 × 4320 in total. Pass FPS as integers, such as `{"num":60000,"den":1001}` for 59.94 fps. The new timeline is empty; its first clips set its length unless you pass `duration` in seconds.
 
 To change an existing project's format, read `revision` from `timeline_read`, then pass it as `expectedRevision` to `timeline_format_preview` with `format: {width, height, fps}`. The preview writes nothing and returns `movedEdges` and `maxShiftMs`, or names the timing that cannot fit. Apply it with one `timeline_edit` command such as `{"type":"setFormat","width":1080,"height":1920,"fps":{"num":60000,"den":1001}}`. Clip edges snap to the nearest new frame, ties to the later one, and inward where the source would run out. Media keeps its source timing. The reply carries the full timeline, and the change is one undo step.
+
+`{"type":"setMotionBlur","motionBlur":"subtle"}` blurs fast-moving elements along their path over a whole timeline, in playback and export. `motionBlur` is `"off"`, `"subtle"` or `"strong"`. `timeline_read` returns `timeline.motionBlur`, left out when it is off, or `"custom"` for settings written by hand in the source; the command replaces those. A paused frame stays sharp in the viewer, and so do `timeline_view` and saved frames. Exports take longer while it is on. Scenes refuse the command, because they take motion blur from the timeline they play in.
 
 ## Timeline
 
@@ -431,7 +441,7 @@ Paint order is track order: a clip on a higher track draws over a lower one. Mov
 
 ### Colour grade
 
-`setClip.grade` grades a video or image clip, and preview, `timeline_view` and every export draw it alike. Fields left out keep their values, `0` resets a basic control, `null` resets a curve or removes the LUT, and `grade: null` removes the whole grade:
+`setClip.grade` grades a video or image clip. Fields left out keep their values, `0` resets a basic control, and `null` resets a curve or removes an editable LUT. `grade: null` resets the grade. On a clip with `gradeExtras`, it keeps the additional settings and any LUT:
 
 ```json
 {
@@ -467,9 +477,9 @@ Paint order is track order: a clip on a higher track draws over a lower one. Mov
 | `lut`         | `{src, intensity}`: a project `.cube`, applied after every other stage                                                                              |
 | `intensity`   | The whole grade mixed with the ungraded picture, 0 to 1                                                                                             |
 
-The stages run in that order on display-referred BT.709 RGB ([details](architecture.md#colour-grading)). To make a clip warmer, read its `grade` and raise `adjust.temperature`, then check with `timeline_view` and its `levels`. Audio, titles and other elements are refused with `unsupported`, as is a clip whose authored grade uses something Cutroom does not edit (`sourceRestrictions.grade` says what). Razor cuts and copies keep the grade.
+The stages run in that order on display-referred BT.709 RGB ([details](architecture.md#colour-grading)). To make a clip warmer, read its `grade` and raise `adjust.temperature`, then check with `timeline_view` and its `levels`. `grade` includes the basic values inherited from a preset. Effects and other source settings stay with the clip. If `gradeExtras` is `lut`, leave the LUT in the source and edit the other controls as usual. `sourceRestrictions.grade` explains when a grade cannot be changed, for example when a variable sets the exposure. Razor cuts and copies keep the grade.
 
-`lut_import` copies a `.cube` 3D LUT from a full path on this computer into `luts/` and returns its path for `grade.lut.src`. It takes up to 65 points per axis and 16 MB, every value a finite number within ±4. `luts_list` lists the LUTs in `luts/`. `grade_save_lut` bakes a clip's whole grade into a new LUT there, at `size` 33 or 65, to reuse the look on other clips or in another editor. History records the new file as the caller's import, so undo leaves it in `luts/`, as it leaves imported media.
+`lut_import` copies a `.cube` 3D LUT from a full path on this computer into `luts/` and returns its path for `grade.lut.src`. It takes up to 65 points per axis and 16 MB, every value a finite number within ±4. `luts_list` lists the LUTs in `luts/`. `grade_save_lut` bakes a clip's grade into a new LUT there, at `size` 33 or 65, to reuse the look on other clips. It refuses grades that need frame capture, such as scanlines or a source-only LUT. History records the new file as the caller's import, so undo leaves it in `luts/`, as it leaves imported media.
 
 `grade_match` takes `projectId`, `src` as in `clip.src`, a project-relative still path in `reference`, and optionally `composition` (default `index.html`). It compares the ungraded middle frame of the first clip of that source with the still and replaces the source grade in one undo step. Clip overrides stay in place. The reply gives the new `revision`, `path` of the 33-point LUT (`luts/match-camera.cube` for `camera.mkv`, numbered if taken), and Lab `anchors`. Each of `skin` and `rest` gives `before` (source) and `after` (target): `L` at the 5th, 50th and 95th percentiles and mean `a` and `b`. If either group covers less than 2% of either picture, `whole` replaces both.
 
@@ -724,16 +734,20 @@ Captions come from a transcript: transcribe a clip with `transcription_start`, i
 
 `edit.action` is one of:
 
-| Action      | Fields                                                    | Does                                                                                                                                                                                                                          |
-| ----------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `generate`  | `transcriptId`, `style?`, `replaceHandEdits?`             | Without captions, writes them and places one Captions clip on a new track with `autoSelect` off. With captions, rewrites them to follow the words where they now play. Captions edited by hand need `replaceHandEdits: true`. |
-| `style`     | `transcriptId`, `style`                                   | `karaoke` (each word lights up as it is spoken), `highlight` (a colour block behind the spoken word) or `plain`. Timing stays.                                                                                                |
-| `font`      | `transcriptId`, `font`                                    | A family the project declares with `@font-face` (`fonts_list`; add one with `fonts_add`), or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. Timing stays.                             |
-| `word`      | `transcriptId`, `wordId`, text                            | Changes how captions show one word. The transcript keeps its own text, and regenerating keeps the correction.                                                                                                                 |
-| `transform` | `transcriptId`, `wordIds`, `transform`                    | Sets the selected words' X and Y offsets in composition pixels, uniform scale and rotation in degrees. Omitted fields stay as saved. Pass null to reset.                                                                      |
-| `layout`    | `transcriptId`, `lines?`, `bottom?`, `fontSize?`, `hold?` | Split or join lines, move or resize all captions, or hold each line until the next starts. Omit fields to leave them alone.                                                                                                   |
+| Action      | Fields                                        | Does                                                                                                                                                                                                                          |
+| ----------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `generate`  | `transcriptId`, `style?`, `replaceHandEdits?` | Without captions, writes them and places one Captions clip on a new track with `autoSelect` off. With captions, rewrites them to follow the words where they now play. Captions edited by hand need `replaceHandEdits: true`. |
+| `style`     | `transcriptId`, `style`                       | `karaoke` (each word lights up as it is spoken), `highlight` (a colour block behind the spoken word) or `plain`. Timing stays.                                                                                                |
+| `font`      | `transcriptId`, `font`                        | A family the project declares with `@font-face` (`fonts_list`; add one with `fonts_add`), or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. Timing stays.                             |
+| `word`      | `transcriptId`, `wordId`, text                | Changes how captions show one word. The transcript keeps its own text, and regenerating keeps the correction.                                                                                                                 |
+| `transform` | `transcriptId`, `wordIds`, `transform`        | Sets the selected words' X and Y offsets in composition pixels, uniform scale and rotation in degrees. Omitted fields stay as saved. Pass null to reset.                                                                      |
+| `layout`    | `transcriptId`, optional settings below       | Split, join or hold lines and set position, size, colours and words per line. Omit fields to leave them alone.                                                                                                                |
 
 `captions_list` returns `layout.lines` as arrays of transcript word IDs. To split `["w1","w2","w3"]` after the second word, replace it with `["w1","w2"],["w3"]` and send the full list. Keep every ID in order, including cut words. `bottom` is the percentage up from the bottom of the picture (0 to 95), `fontSize` is in picture pixels and `hold` is a boolean. Pass `null` for `lines`, `bottom` or `fontSize` to restore that automatic setting. With `hold: true` the final line keeps its normal end.
+
+`textColor` and `highlightColor` take six-digit hex colours (`#rrggbb`). Highlight colours the spoken word in Karaoke and its background in Word highlight. Plain uses only the text colour. Pass `null` to restore white text or the default gold highlight.
+
+`wordsPerLine` sets the maximum for automatic lines (1 to 12, or `null` for no word limit). Only the lines you split or join by changing `lines` keep their exact grouping when the limit changes.
 
 ```json
 {
@@ -744,12 +758,15 @@ Captions come from a transcript: transcribe a clip with `transcription_start`, i
     "lines": [["w1", "w2"], ["w3"]],
     "bottom": 51.7,
     "fontSize": 72,
+    "textColor": "#ffe0b3",
+    "highlightColor": "#6bfde8",
+    "wordsPerLine": 3,
     "hold": true
   }
 }
 ```
 
-Each call is one undo step and returns what `captions_list` does: the captions clip and file, the style, `font` (null for the default), `fonts` (the families `font` can name), each line in composition seconds, `edits` (corrected words by id), `stale`, and `handEdits`. `stale` is true when the captions no longer show the words where they play, or were made for another picture size; how lines break and how long they stay up does not count. `handEdits` lists what `generate` would replace in a file changed by hand: `lines` (breaks and timing) and `styling` (the stylesheet and markup).
+Each call is one undo step and returns what `captions_list` does: the captions clip and file, the style, `layout`, `font` (null for the default), `fonts` (the families `font` can name), each line in composition seconds, `edits` (corrected words by id), `stale`, and `handEdits`. `stale` is true when the captions no longer show the words where they play, or were made for another picture size; how lines break and how long they stay up does not count. `handEdits` lists what `generate` would replace in a file changed by hand: `lines` (breaks and timing) and `styling` (the stylesheet and markup).
 
 The captions file is `compositions/captions.html` beside the composition (`captions-2.html` and so on when taken), a HyperFrames scene with one `<div class="caption-group clip">` per line. Its host clip carries `data-track-kind="captions"`, which HyperFrames reads as the caption track.
 

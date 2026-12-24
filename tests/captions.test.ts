@@ -1542,6 +1542,67 @@ test("a chosen caption layout follows cuts, restores, ripples and format changes
   }
 });
 
+test("words per line reflows automatic captions but keeps manual breaks and colours through edits", async () => {
+  const f = await handEditedCaptions((html) => html);
+  const { transcriptId } = f;
+  const layout = (change: object) =>
+    f.json("/captions", "POST", { action: "layout", transcriptId, ...change });
+  const phrases = async () => (await f.read()).cues.map(({ text }) => text);
+  const chosen = {
+    textColor: "#eabfff",
+    highlightColor: "#013878",
+    wordsPerLine: 1,
+  };
+  const expected = ["Make room", "now.", "Cut", "this", "Keep", "going"];
+  try {
+    const { lines } = (await f.read()).layout;
+    await layout({ lines: [["w1", "w2"], ["w3"], ...lines.slice(1)] });
+    const split = await f.captions();
+    await layout(chosen);
+    expect(await phrases()).toEqual(expected);
+    await f.json("/history/undo", "POST");
+    expect(await f.captions()).toBe(split);
+    await f.json("/history/redo", "POST");
+    for (const action of ["cut", "restore"]) {
+      await f.json(`/transcripts/${transcriptId}/cuts`, "POST", {
+        action,
+        wordIds: ["w2", "w3"],
+      });
+      if (action === "cut")
+        expect(await phrases()).toEqual(["Make", ...expected.slice(2)]);
+    }
+    await f.edit({
+      type: "setFormat",
+      width: 1280,
+      height: 720,
+      fps: (await f.timeline()).timeline.fps,
+    });
+    await f.json("/captions", "POST", { action: "generate", transcriptId });
+    expect(await f.read()).toMatchObject({
+      layout: chosen,
+      stale: false,
+      handEdits: [],
+    });
+    expect(await phrases()).toEqual(expected);
+    await layout({ wordsPerLine: null });
+    expect(await phrases()).toEqual([
+      "Make room",
+      "now.",
+      "Cut this",
+      "Keep going",
+    ]);
+    await f.json("/captions", "POST", {
+      action: "word",
+      transcriptId,
+      wordId: "w4",
+      text: "An exceptionally long correction to a caption word",
+    });
+    expect((await f.read()).handEdits).toEqual([]);
+  } finally {
+    await f.fixture.close();
+  }
+});
+
 test("a legacy caption file can keep its own phrases, hold and raised baseline when updated", async () => {
   const f = await handEditedCaptions((html) => {
     const { captions, frame, fileDuration } = readCaptions(html)!;

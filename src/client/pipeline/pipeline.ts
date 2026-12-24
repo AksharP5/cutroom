@@ -1300,6 +1300,20 @@ export function attachPipeline(
         view.revision === saved?.timeline ? saved.source : "";
       const htmlUngraded = shown.htmlUngraded ?? [];
       const current = usePipeline.getState();
+      const shapes = Object.fromEntries(
+        drawn.flatMap((layer, at) =>
+          layer
+            ? [
+                [
+                  layers![at]!.clip.id,
+                  layer.intrinsic.width / layer.intrinsic.height,
+                ],
+              ]
+            : [],
+        ),
+      );
+      if (Object.keys(shapes).some((id) => shapes[id] !== current.shapes[id]))
+        usePipeline.setState({ shapes: { ...current.shapes, ...shapes } });
       if (
         !current.active ||
         current.htmlUngraded.join("\0") !== htmlUngraded.join("\0")
@@ -1905,7 +1919,12 @@ export function attachPipeline(
       aboveCanvas.hidden = true;
       grades.dispose();
       for (const stop of unsubscribe) stop();
-      usePipeline.setState({ active: false, stopped: null, fallback: null });
+      usePipeline.setState({
+        active: false,
+        stopped: null,
+        fallback: null,
+        shapes: {},
+      });
       for (const path of lifetimes.keys()) discardFootage(path);
       lifetimes.clear();
     },

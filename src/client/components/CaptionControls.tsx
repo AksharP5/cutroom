@@ -10,6 +10,8 @@ import {
   CAPTION_WORD_TRANSFORM_DEFAULTS,
   CaptionWordTransformSchema,
   CAPTION_STYLE_LABELS,
+  MAX_CAPTION_WORDS,
+  captionPaint,
   CaptionsViewSchema,
   SubtitleFormatSchema,
   handEditsText,
@@ -26,6 +28,7 @@ import { frameTime } from "../../shared/timeline/time";
 import { useTransport } from "../edit/transport";
 import { previewCaption } from "../edit/preview";
 import { ValueCell } from "../edit/inspector/ValueField";
+import { ColourSwatch } from "../edit/inspector/TitleSection";
 import { CaptionDrag } from "./CaptionDrag";
 import { MenuButton } from "./MenuButton";
 import { SelectMenu } from "./SelectMenu";
@@ -40,6 +43,13 @@ const ExportSchema = z.object({
   filename: z.string(),
   text: z.string(),
 });
+const lineLengths = [
+  { value: "auto", label: "Auto" },
+  ...Array.from({ length: MAX_CAPTION_WORDS }, (_, i) => ({
+    value: String(i + 1),
+    label: String(i + 1),
+  })),
+];
 
 /** Sends one captions edit; the server answers with the captions as they now are. */
 export const editCaptions = (projectId: string, edit: CaptionsEdit) =>
@@ -155,7 +165,7 @@ export function CaptionControls({
       <button
         className="text-button caption-layout-toggle"
         aria-expanded={open}
-        data-tip="Caption position, size and line breaks"
+        data-tip="Caption position, size, colours and line breaks"
         onClick={() => {
           localStorage.setItem("cutroom:caption-layout", String(!open));
           setOpen(!open);
@@ -230,6 +240,58 @@ export function CaptionControls({
             >
               Hold
             </button>
+          </div>
+          <div className="caption-appearance">
+            {(["textColor", "highlightColor"] as const).map((key) => {
+              const label = key === "textColor" ? "Text" : "Highlight";
+              const plain =
+                key === "highlightColor" && captions.style === "plain";
+              return (
+                <label
+                  key={key}
+                  data-tip={
+                    plain
+                      ? "Choose Karaoke or Word highlight to highlight the spoken word"
+                      : `${label} colour ${layout[key]}`
+                  }
+                >
+                  {label}
+                  <ColourSwatch
+                    label={`Caption ${label.toLowerCase()} colour`}
+                    value={layout[key]}
+                    disabled={disabled || plain}
+                    onPreview={(hex) =>
+                      hex === null
+                        ? cancel()
+                        : previewCaption(
+                            transcriptId,
+                            layout.bottom,
+                            layout.fontSize,
+                            captionPaint(captions.style, {
+                              ...layout,
+                              [key]: hex,
+                            }),
+                          )
+                    }
+                    onCommit={(hex) => onLayout({ [key]: hex })}
+                  />
+                </label>
+              );
+            })}
+            <span data-tip="Maximum words in automatic lines. Keeps your splits and joins.">
+              Words per line
+              <SelectMenu
+                label="Words per line"
+                value={layout.wordsPerLine?.toString() ?? "auto"}
+                disabled={disabled}
+                options={lineLengths}
+                onChange={(length) =>
+                  onLayout({
+                    wordsPerLine: length === "auto" ? null : Number(length),
+                  })
+                }
+              />
+            </span>
           </div>
           <CaptionLines
             lines={layout.lines}
