@@ -21,14 +21,16 @@ When you drop the first video onto an empty main timeline, **Match** offers its 
 
 ## Editor
 
-The picture takes the top of the window between the project menu and Export. Use the project menu to open Code or Settings, or to see the edit Undo or Redo will act on.
+Use the project menu to open Code or Settings, or to see the edit Undo or Redo will act on.
 
 The bar under the picture reads left to right:
 
-1. The clock and Timeline or Source.
-2. Play between Previous edit and Next edit, which move the playhead to the cuts on either side, then the viewer's Fit menu and Fullscreen. The Fit menu holds Zoom and highlight, Safe zones and Grid.
-3. Select, Trim and Blade, snapping, linked selection and timeline zoom.
-4. **More**, for Loop, Mute, Audio scrubbing, Fit timeline, track heights or Mixer. When the bar is too narrow for them, the tools, switches and Fullscreen move into More, and Previous edit and Next edit stay on Up and Down.
+1. The clock, the video's length, and Timeline or Source, which narrow windows show as icons.
+2. Play between Previous edit and Next edit, which move the playhead to the cuts on either side, then the volume, the viewer's Fit menu and Fullscreen. The Fit menu holds Zoom and highlight, Safe zones and Grid.
+3. Select, Trim and Blade, **Add title**, snapping, linked selection and timeline zoom.
+4. **More**, for Loop, Mute, Audio scrubbing, Fit timeline, track heights or Mixer. A narrow bar drops the zoom slider first; Ctrl+= and Ctrl+- still zoom. Then the volume slider opens from its speaker, and the switches, the tools with Add title, and Fullscreen move into More.
+
+The volume is how loud you listen: playback, scrubbing, sources and full screen all follow it. It never changes the project, the meters or an export. Drag the slider, turn the wheel over it, or focus it and use the arrow keys. The speaker, or Ctrl+Shift+M, mutes. Cutroom remembers both in this browser, and a muted speaker stays boxed and struck through.
 
 Notices show in the header, never over the picture. Find Draw and Comment in the Agent composer.
 
@@ -561,7 +563,7 @@ The timeline is a projection of composition HTML in integer frames: a clip start
 
 ### Titles
 
-A title is a text clip with a preset entrance and exit: Fade, Slide, Scale, Wipe, or None for each. Its words, font, size, weight, colour, alignment, place on the picture, optional plate behind the words, optional shadow and stroke, and the two motions are settings on the clip, so they are edited as data and never by rewriting a script. Agents add and change titles through [`timeline_edit`](mcp.md#titles). Alt+Shift+T, or Add title in a clip's, lane's or track header's menu, adds a five-second lower-left title at the playhead on a free video track above the video destination and opens the inspector's Text field on its words; [Keys](keyboard.md) has the track rule. Its In is None, so it is visible from its first frame instead of fading in; its Out fades over 0.3 s. A title an agent adds fades in over 0.4 s; ask for no entrance to match this one's. To give yours the agent's entrance, set In to Fade at 0.4 s. The words are editable in the inspector's Text section and by double-clicking the title on the picture, and the title can be dragged on the picture like any clip. A title goes by its first line of words on the timeline, in the inspector and in history, and the name follows when the words change; its element id stays the same.
+A title is a text clip with a preset entrance and exit: Fade, Slide, Scale, Wipe, or None for each. Its words, font, size, weight, colour, alignment, place on the picture, optional plate behind the words, optional shadow and stroke, and the two motions are settings on the clip, so they are edited as data and never by rewriting a script. Agents add and change titles through [`timeline_edit`](mcp.md#titles). **Add title** in the bar, Alt+Shift+T, or Add title in a clip's, lane's or track header's menu, adds a five-second lower-left title at the playhead on a free video track above the video destination and opens the inspector's Text field on its words; [Keys](keyboard.md) has the track rule. Its In is None, so it is visible from its first frame instead of fading in; its Out fades over 0.3 s. A title an agent adds fades in over 0.4 s; ask for no entrance to match this one's. To give yours the agent's entrance, set In to Fade at 0.4 s. The words are editable in the inspector's Text section and by double-clicking the title on the picture, and the title can be dragged on the picture like any clip. A title goes by its first line of words on the timeline, in the inspector and in history, and the name follows when the words change; its element id stays the same.
 
 Select one title and the inspector shows a Title section between Text and Transform: Font, Weight, Size, Colour, Align, Position, Plate, Shadow, Stroke, In and Out. Every change is one undo step and shows on the picture as soon as it saves.
 

@@ -75,6 +75,9 @@
 .edit-history-unavailable {
   color: var(--danger);
   font-size: var(--type-xs);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 /* The one paper button in the editor. */
@@ -540,7 +543,7 @@ button.edit-note-pin {
   margin-left: var(--space-1);
 }
 
-/* The bar's clock, its speed slot and a source's marks */
+/* The bar's clock, its speed and a source's marks */
 .edit-timecode,
 .edit-range,
 .edit-shuttle {
@@ -612,7 +615,6 @@ input.edit-now {
   cursor: default;
 }
 .edit-shuttle {
-  width: var(--size-shuttle-slot);
   font-size: var(--type-xs);
   font-weight: var(--weight-semibold);
   color: var(--text-primary);
@@ -1037,66 +1039,6 @@ input.edit-now {
 }
 .fs-btn[aria-label="Loop"][aria-pressed="true"] {
   color: var(--text-primary);
-}
-
-.fs-volume {
-  position: relative;
-  flex: none;
-  display: flex;
-  align-items: center;
-}
-.fs-volume-popover {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 50%;
-  translate: -50% 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 32px;
-  padding: 0 10px;
-  border-radius: var(--radius-float);
-  background: var(--surface-float);
-  box-shadow: var(--shadow-float);
-  white-space: nowrap;
-}
-/* Hover bridge so moving from the speaker button to the slider never drops hover. */
-.fs-volume-popover::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  height: 10px;
-}
-.fs-volume-slider {
-  appearance: none;
-  width: 84px;
-  height: 16px;
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.fs-volume-slider::-webkit-slider-runnable-track {
-  height: 3px;
-  border-radius: 1.5px;
-  background: var(--line-strong);
-}
-.fs-volume-slider::-webkit-slider-thumb {
-  appearance: none;
-  width: 10px;
-  height: 10px;
-  margin-top: -3.5px;
-  border-radius: 50%;
-  background: var(--text-primary);
-}
-.fs-volume-readout {
-  min-width: 30px;
-  text-align: right;
-  font-family: var(--font-num);
-  font-size: var(--type-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
 }
 
 .fs-time,
