@@ -41,7 +41,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     const nvenc = (await probeNvenc()) ? "h264_nvenc" : "libx264";
     const capture = createRenderWorkers({ scratchDir, directExport: false });
     const fps = { num: 60, den: 1 };
-    const range = { start: 0, end: 240 };
+    const range = { start: 0, end: 104 };
     const settings = emptyTimelineSettings();
     try {
       await Promise.all([
@@ -62,10 +62,10 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         project(
           fps,
           [
-            { src: "a.mp4", start: 0, frames: 120, mediaStart: 0 },
-            { src: "b.mp4", start: 120, frames: 120, mediaStart: 1 },
+            { src: "a.mp4", start: 0, frames: 62, mediaStart: 0 },
+            { src: "b.mp4", start: 62, frames: 42, mediaStart: 1 },
           ],
-          { titles: [{ start: 170, frames: 15 }] },
+          { titles: [{ start: 80, frames: 15 }] },
         )
           .replace('data-duration="0"', 'data-duration="0" data-fps="60"')
           .replace(
@@ -98,6 +98,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             region: {
               effect: "zoom",
               box: { x: 0.04, y: 0.06, width: 0.9, height: 0.9 },
+              in: 15,
+              out: 6,
             },
           },
           {
@@ -109,7 +111,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           {
             type: "insert",
             track: 3,
-            at: 20,
+            at: 4,
             clip: {
               kind: "adjustment",
               id: "zoom",
@@ -120,22 +122,22 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           {
             type: "insert",
             track: 3,
-            at: 55,
+            at: 36,
             clip: {
               kind: "adjustment",
               id: "blur",
-              duration: 15,
+              duration: 6,
               region: { effect: "blur", box, blur: 9 },
             },
           },
           {
             type: "insert",
             track: 3,
-            at: 80,
+            at: 44,
             clip: {
               kind: "adjustment",
               id: "highlight",
-              duration: 15,
+              duration: 6,
               region: { effect: "highlight", box, dim: 0.45 },
             },
           },
@@ -155,35 +157,35 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(plan.segments.filter(({ kind }) => kind === "capture")).toEqual([
         {
           kind: "capture",
-          start: 55,
-          end: 70,
+          start: 36,
+          end: 42,
           reason: 'Blur on "blur" reads underlying footage',
         },
         {
           kind: "capture",
-          start: 80,
-          end: 95,
+          start: 44,
+          end: 50,
           reason: 'Highlight on "highlight" affects underlying footage',
         },
       ]);
       // The zoom layer's run eases in, holds where the box fills the frame, and eases out.
-      const zoomed = plan.segments.find(({ start }) => start === 20);
-      expect(zoomed).toMatchObject({ kind: "source", end: 50 });
+      const zoomed = plan.segments.find(({ start }) => start === 4);
+      expect(zoomed).toMatchObject({ kind: "source", end: 34 });
       const zoom = zoomed?.kind === "source" ? zoomed.zoom : undefined;
       expect(zoom?.map(({ scale }) => scale)).toContain(
         Number((1 / zoomBox.width).toFixed(6)),
       );
-      const dissolve = { start: 108, frames: 24 };
+      const dissolve = { start: 50, frames: 24 };
       const under = [{ src: "a.mp4", grade: {} }];
-      expect(plan.segments.find(({ start }) => start === 108)).toMatchObject({
-        end: 120,
+      expect(plan.segments.find(({ start }) => start === 50)).toMatchObject({
+        end: 62,
         src: "b.mp4",
         dissolve,
         under,
       });
       // The incoming clip's zoom starts with the clip, halfway through the dissolve.
-      expect(plan.segments.find(({ start }) => start === 120)).toMatchObject({
-        end: 132,
+      expect(plan.segments.find(({ start }) => start === 62)).toMatchObject({
+        end: 74,
         src: "b.mp4",
         zoom: expect.any(Array),
         dissolve,
@@ -223,7 +225,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           (piece?.cubes.length ?? 0) + (piece?.adjustmentCubes.length ?? 0)
         );
       };
-      expect([lookups(0), lookups(20)]).toEqual([1, 2]);
+      expect([lookups(0), lookups(4)]).toEqual([1, 2]);
       const outputs = [];
       for (const [workers, renderer, encoder] of [
         [capture, "capture", undefined],
@@ -261,7 +263,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       // which doubled its difference from capture: 1.2/255 against 0.55.
       const size = WIDTH * HEIGHT * 3;
       let held = 0;
-      for (let i = 26 * size; i < 45 * size; i++)
+      for (let i = 10 * size; i < 29 * size; i++)
         held += Math.abs(cpu![i]! - reference![i]!);
       expect(held / (19 * size)).toBeLessThan(0.9);
       const [referenceAudio, ...mixedAudio] = await Promise.all(
