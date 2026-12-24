@@ -560,7 +560,7 @@ A page's styles and scripts often name a clip by its ID. When a razor, a range d
 
 Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pieces back together, and moving a piece later leaves its animation where it was, like any other clip.
 
-Cutroom only does this when it can follow everything on the page that might reach the clip. Otherwise it refuses the cut, names the reason and leaves the file as it was. These clips can be cut:
+Cutroom only does this when it can follow everything on the page that might reach the clip. Otherwise it refuses the cut, names the reason and leaves the file as it was. Clips your code doesn't name by ID are cut as usual. One it does name can be cut when all of this holds:
 
 - the page's script creates a timeline, then calls `to`, `from`, `fromTo` or `set` on it, or `gsap.set`. Values are plain numbers and text, or constants that hold them, and each start time is a number of seconds
 - one animation at a time moves any one property of the clip. While a `from` or `fromTo` moves, scales or turns it, no other tween does
