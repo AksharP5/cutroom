@@ -727,6 +727,53 @@ test("a resting pointer outlines the clip a press would take and shows the move 
   await expect(hover).toBeHidden();
 });
 
+for (const kind of ["image", "video"] as const)
+  test(`a fitted ${kind} is outlined where it shows, and the bars beside it belong to what lies under them`, async ({
+    page,
+    request,
+  }) => {
+    const media = `id="over" class="clip" data-start="0" data-duration="4" data-track-index="1" data-label="Over" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"`;
+    const project = await createPositionProject(
+      request,
+      { name: "Fitted", width: 360, height: 640, duration: 4 },
+      `<!doctype html><html><body style="margin:0"><main data-composition-id="main" data-width="360" data-height="640" data-fps="30" data-duration="4" style="position:relative;width:360px;height:640px;overflow:hidden"><div id="under" class="clip" data-start="0" data-duration="4" data-track-index="0" data-label="Under" style="position:absolute;inset:0;background:#24406b"></div>${kind === "image" ? `<img ${media} src="wide.png">` : `<video ${media} src="wide.mp4" muted playsinline></video>`}</main></body></html>`,
+    );
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x160:rate=30:duration=4",
+      ...(kind === "image"
+        ? ["-frames:v", "1", join(project.path, "wide.png")]
+        : ["-pix_fmt", "yuv420p", join(project.path, "wide.mp4")]),
+    ]);
+    await page.goto(`/#project/${project.id}`);
+    await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+    const picture = (await page.locator(".edit-picture").boundingBox())!;
+    const scale = picture.width / 360;
+    const press = (x: number, y: number) =>
+      page.mouse.click(picture.x + x * scale, picture.y + y * scale);
+    const outline = page.locator(".edit-select-outline");
+
+    // Twice as wide as tall, it fills 180 of the frame's 640 pixels, in the middle.
+    await press(180, 320);
+    await expect(outline).toHaveAttribute("data-outlined", "over");
+    const edge = async (index: number) =>
+      (await outline.locator("i").nth(index).boundingBox())!.y;
+    const pixel = 2 / scale;
+    expect(
+      Math.abs((await edge(4)) - picture.y - 230 * scale),
+    ).toBeLessThanOrEqual(pixel);
+    expect(
+      Math.abs((await edge(5)) - picture.y - 410 * scale),
+    ).toBeLessThanOrEqual(pixel);
+
+    await press(180, 100);
+    await expect(outline).toHaveAttribute("data-outlined", "under");
+  });
+
 test("a seek under a resting pointer drops the move cursor with the outline", async ({
   page,
   request,
