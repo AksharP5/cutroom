@@ -194,6 +194,21 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             frame: 30,
             value: { x: 80 },
           },
+          // Then it returns on a curve that is seven eighths of the way there after an eighth of its time.
+          {
+            type: "setKeyframe",
+            clipId: "c",
+            property: "position",
+            frame: 30,
+            ease: [0, 1, 0, 1],
+          },
+          {
+            type: "setKeyframe",
+            clipId: "c",
+            property: "position",
+            frame: 54,
+            value: { x: 0 },
+          },
           // A dissolve from frame 45 to 75 brings the blue shot in from half a second before its start.
           {
             type: "setTransition",
@@ -205,7 +220,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       });
 
       // Frame 40 shows only the red shot and frame 100 only the blue one, as the files decode.
-      const frames = [15, 40, 52, 60, 75, 90, 100, 135];
+      const frames = [15, 40, 52, 60, 75, 90, 100, 135, 153];
       const viewed = await call("timeline_view", { frames });
       const preview = await Promise.all(
         viewed.content
@@ -233,6 +248,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(Math.abs(at(75).blueFrom - 40)).toBeLessThanOrEqual(1);
       expect(Math.abs(at(90).blueFrom - 80)).toBeLessThanOrEqual(1);
       expect(Math.abs(at(135).blueFrom - 40)).toBeLessThanOrEqual(1);
+      expect(Math.abs(at(153).blueFrom - 10)).toBeLessThanOrEqual(1);
 
       const exported = z.object({ jobId: z.string() }).parse(
         await (
