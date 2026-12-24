@@ -4297,7 +4297,7 @@ test("Shift brackets trim every eligible clip and close gaps only in Trim mode",
     [{ index: 2, autoSelect: false, syncLock: false }],
   );
   const keys = editKeys.editNudgeTrimStepTrimStart;
-  const target = { frame: 30, selection: new Set(["disabled"]) };
+  const target = { frame: 30, selection: new Set<string>() };
   expect(positions(run(state, ...keys.commands(state, target)))).toEqual({
     low: [0, 30, 30],
     "low-next": [0, 60, 30],
@@ -4326,6 +4326,37 @@ test("Shift brackets trim every eligible clip and close gaps only in Trim mode",
     clipIds: ["low-next", "high-next"],
   });
   expect(() => run(linked, ...ripple)).toThrow("would move linked clips");
+});
+
+test("Shift brackets trim only the selected clips under the playhead", () => {
+  const state = timeline(
+    [
+      clip("talk", 0, 0, 90, { link: "talk" }),
+      clip("broll", 1, 10, 70),
+      clip("voice", 2, 0, 90, { kind: "audio", link: "talk" }),
+    ],
+    [{ index: 2, kind: "audio" }],
+  );
+  const trimmed = (selected: string, key: keyof typeof editKeys) =>
+    positions(
+      run(
+        state,
+        ...editKeys[key].commands(state, {
+          frame: 30,
+          selection: new Set([selected]),
+        }),
+      ),
+    );
+  expect(trimmed("broll", "editNudgeTrimStepTrimEnd")).toEqual({
+    talk: [0, 0, 90],
+    broll: [1, 10, 20],
+    voice: [2, 0, 90],
+  });
+  expect(trimmed("talk", "editNudgeTrimStepTrimStart")).toEqual({
+    talk: [0, 30, 60],
+    broll: [1, 10, 70],
+    voice: [2, 30, 60],
+  });
 });
 
 test("Shift+] ripples later and overlapping clips on following tracks like W", () => {
