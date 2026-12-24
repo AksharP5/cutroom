@@ -144,7 +144,7 @@
   box-shadow: inset 0 0 0 1px var(--panel-ring-active);
 }
 :is(.media-panel, .work-panel, .code-panel, .clip-inspector):has(
-    :focus-visible:not(input, textarea, [contenteditable])
+    :focus-visible:not(input, textarea, [contenteditable], [data-pointer-focus])
   )::after {
   box-shadow: inset 0 0 0 1px var(--panel-ring-focus);
 }
