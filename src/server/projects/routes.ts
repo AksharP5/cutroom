@@ -451,7 +451,7 @@ export function createProjectRoutes(
       () =>
         store.mutateWithEntry(
           project,
-          `Edit ${body.path}`,
+          `${body.expectedVersion === null ? "Create" : "Edit"} ${body.path}`,
           async (project) => {
             historyId = readId(project.path);
             const absolute = await projectWritePath(project, body.path, {

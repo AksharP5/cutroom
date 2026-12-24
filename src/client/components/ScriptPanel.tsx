@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import {
   MediaListSchema,
+  RunningWorkSchema,
   SourceSchema,
   TranscriptEditSchema,
   TranscriptImportedSchema,
@@ -375,6 +376,23 @@ export const ScriptPanel = memo(function ScriptPanel({
     },
     [projectId],
   );
+
+  // A transcription goes on when its window closes, and only the server remembers it then.
+  useEffect(() => {
+    if (readJob(projectId)) return;
+    const request = new AbortController();
+    void api(`/projects/${projectId}/running`, RunningWorkSchema, {
+      signal: request.signal,
+    })
+      .then(({ transcription }) => {
+        if (transcription && !request.signal.aborted) recordJob(transcription);
+      })
+      .catch((error: unknown) => {
+        if (!request.signal.aborted)
+          setPollError(error instanceof Error ? error.message : String(error));
+      });
+    return () => request.abort();
+  }, [projectId, recordJob]);
 
   // Each part reads again once its own read in flight lands, instead of cancelling it, so a change
   // that arrives mid-read still shows that read first and a slow media list holds back only itself.

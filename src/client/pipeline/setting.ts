@@ -33,6 +33,8 @@ export const usePipeline = create(() => ({
   htmlUngraded: [] as readonly string[],
   drawn: [] as readonly string[],
   native: [] as readonly string[],
+  /** Width over height of each clip's footage, as last drawn. */
+  shapes: {} as Readonly<Record<string, number>>,
   sourceRefusals: {} as Readonly<Record<string, string>>,
 }));
 usePipeline.subscribe(({ enabled }, previous) => {

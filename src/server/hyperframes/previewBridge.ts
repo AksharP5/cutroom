@@ -1241,6 +1241,44 @@ function installPreviewBridge(
     }, 350);
   };
   type Box = { x: number; y: number; width: number; height: number };
+  /** The part of a fitted video or image that its picture fills, without the bars beside it. */
+  const pictureIn = (
+    element: Element,
+    { left, top, right, bottom }: Omit<DOMRect, "toJSON">,
+  ) => {
+    const drawn =
+      element instanceof HTMLVideoElement
+        ? pipelineActive && drawnByPipeline(element)
+          ? { width: pipelineShapes.get(clipId(element) ?? ""), height: 1 }
+          : { width: element.videoWidth, height: element.videoHeight }
+        : element instanceof HTMLImageElement
+          ? { width: element.naturalWidth, height: element.naturalHeight }
+          : element instanceof HTMLCanvasElement
+            ? element
+            : null;
+    if (!drawn?.width || !drawn.height || !(element instanceof HTMLElement))
+      return { left, top, right, bottom };
+    const style = getComputedStyle(element);
+    const { offsetWidth: width, offsetHeight: height } = element;
+    if (
+      style.objectFit !== "contain" ||
+      style.objectPosition !== "50% 50%" ||
+      style.rotate !== "none" ||
+      /^matrix\([^,]+, (?!0,)|^matrix3d/.test(style.transform) ||
+      !width ||
+      !height
+    )
+      return { left, top, right, bottom };
+    const scale = Math.min(width / drawn.width, height / drawn.height);
+    const across = ((1 - (drawn.width * scale) / width) / 2) * (right - left);
+    const down = ((1 - (drawn.height * scale) / height) / 2) * (bottom - top);
+    return {
+      left: left + across,
+      top: top + down,
+      right: right - across,
+      bottom: bottom - down,
+    };
+  };
   /** A clip's box in composition pixels: the iframe's viewport is the composition's frame. */
   const boxOf = (element: Element, opaque = false): Box | null => {
     const picture =
@@ -1254,7 +1292,10 @@ function installPreviewBridge(
       })
     )
       return null;
-    let { left, top, right, bottom } = picture.getBoundingClientRect();
+    let { left, top, right, bottom } = pictureIn(
+      picture,
+      picture.getBoundingClientRect(),
+    );
     if (right <= left || bottom <= top) {
       // A clip that only positions its children has no box of its own.
       left = top = Infinity;
@@ -1618,7 +1659,16 @@ function installPreviewBridge(
       }
       return [...hits].flatMap(([clip, painted]) => {
         const box = boxOf(clip);
-        return box
+        // The bars beside a fitted picture are not part of it, so what lies under them is hit.
+        const media =
+          clip instanceof HTMLVideoElement || clip instanceof HTMLImageElement;
+        const inside =
+          box &&
+          x >= box.x &&
+          x < box.x + box.width &&
+          y >= box.y &&
+          y < box.y + box.height;
+        return box && (inside || !media)
           ? [
               {
                 clipId: clip.getAttribute("data-hf-cutroom-clip-id")!,
@@ -2003,6 +2053,8 @@ function installPreviewBridge(
   let liveLayoutBase = "";
   let pipelineActive = false;
   let pipelineDrawn = new Set<string>();
+  /** Width over height of the videos the pipeline draws, whose elements here are empty. */
+  let pipelineShapes = new Map<string, number>();
   /** A video's timeline id: its id, or HyperFrames' own when it has none. */
   const clipId = (media: HTMLMediaElement) =>
     media.getAttribute("data-cutroom-version-owner") ??
@@ -6196,6 +6248,11 @@ function installPreviewBridge(
         case "inspect":
           rememberTitleAnimations();
           break;
+        case "picture-shapes":
+          if (!("shapes" in data) || !data.shapes) return;
+          pipelineShapes = new Map(Object.entries(data.shapes));
+          scheduleBox();
+          return;
         case "pipeline": {
           const nativeIds = "native" in data ? data.native : undefined;
           if (

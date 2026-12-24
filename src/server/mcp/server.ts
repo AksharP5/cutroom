@@ -1,9 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CancelledNotificationSchema,
+  isJSONRPCRequest,
+} from "@modelcontextprotocol/sdk/types.js";
+import type {
+  CallToolResult,
+  RequestId,
+} from "@modelcontextprotocol/sdk/types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
+import { isConnectionRefused } from "../../local/server";
 import { version } from "../../shared/version";
 import {
   AGENT_HEADER,
@@ -251,11 +259,15 @@ export function createMcpServer(options: McpOptions = {}) {
         structuredContent: { result, ...commit },
       };
     } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
       return {
         content: [
           {
             type: "text" as const,
-            text: error instanceof Error ? error.message : String(error),
+            text:
+              method === "GET" || isConnectionRefused(error)
+                ? text
+                : `${text} The change may have been made. Read the project before trying again.`,
           },
         ],
         isError: true,
@@ -892,6 +904,8 @@ export function createMcpServer(options: McpOptions = {}) {
 
 // Allow long gaps between agent calls. A request in flight never counts as idle.
 const SESSION_IDLE_MS = 30 * 60 * 1000;
+const sessionNotFound = () =>
+  new Response("MCP session not found.", { status: 404 });
 const sessionClock = {
   after(delay: number, run: () => void) {
     const timer = setTimeout(run, delay);
@@ -910,14 +924,15 @@ export function createMcpHttpHandler(
       server: ReturnType<typeof createMcpServer>;
       transport: WebStandardStreamableHTTPServerTransport;
       active: number;
+      /** How to end each call that has no answer yet. */
+      calls: Map<RequestId, (response: Response) => void>;
       cancelExpiry(): void;
     }
   >();
   const handler = async (request: Request): Promise<Response> => {
     const id = request.headers.get("mcp-session-id");
     let session = id ? sessions.get(id) : undefined;
-    if (id && !session)
-      return new Response("MCP session not found.", { status: 404 });
+    if (id && !session) return sessionNotFound();
     if (!session) {
       const server = createMcpServer(options);
       const transport = new WebStandardStreamableHTTPServerTransport({
@@ -927,9 +942,17 @@ export function createMcpHttpHandler(
           sessions.set(id, created);
         },
       });
-      const created = { server, transport, active: 0, cancelExpiry: () => {} };
+      const calls = new Map<RequestId, (response: Response) => void>();
+      const created = {
+        server,
+        transport,
+        active: 0,
+        calls,
+        cancelExpiry: () => {},
+      };
       transport.onclose = () => {
         created.cancelExpiry();
+        for (const end of calls.values()) end(sessionNotFound());
         if (transport.sessionId) sessions.delete(transport.sessionId);
       };
       await server.connect(transport);
@@ -938,12 +961,39 @@ export function createMcpHttpHandler(
     const current = session;
     current.cancelExpiry();
     current.active++;
+    const ended = Promise.withResolvers<Response>();
+    const ids: RequestId[] = [];
     try {
-      const response = await current.transport.handleRequest(request);
+      const parsedBody: unknown =
+        request.method === "POST"
+          ? await request
+              .clone()
+              .json()
+              .catch(() => undefined)
+          : undefined;
+      const messages = [parsedBody].flat();
+      for (const message of messages) {
+        if (!isJSONRPCRequest(message)) continue;
+        ids.push(message.id);
+        current.calls.set(message.id, ended.resolve);
+      }
+      const response = await Promise.race([
+        current.transport.handleRequest(request, { parsedBody }),
+        ended.promise,
+      ]);
+      // The library never answers a cancelled call, whose request would stay open for good.
+      for (const message of messages) {
+        const { data } = CancelledNotificationSchema.safeParse(message);
+        if (data?.params.requestId !== undefined)
+          current.calls.get(data.params.requestId)?.(
+            new Response(null, { status: 202 }),
+          );
+      }
       if (!current.transport.sessionId || request.method === "DELETE")
         await current.server.close();
       return response;
     } finally {
+      for (const id of ids) current.calls.delete(id);
       current.active--;
       if (
         !current.active &&
@@ -960,6 +1010,7 @@ export function createMcpHttpHandler(
     }
   };
   return Object.assign(handler, {
+    sessions: () => sessions.size,
     dispose: () =>
       Promise.all([...sessions.values()].map(({ server }) => server.close())),
   });
