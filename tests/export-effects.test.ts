@@ -226,35 +226,38 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         );
       };
       expect([lookups(0), lookups(4)]).toEqual([1, 2]);
-      const outputs = [];
-      for (const [workers, renderer, encoder] of [
-        [capture, "capture", undefined],
-        [direct, "mixed", "libx264"],
-        [gpu, "mixed", nvenc],
-      ] as const) {
-        const filename = `effects-${outputs.length}.mp4`;
-        const state = workers.start(
-          {
-            project: { id: "effects", dir: root },
-            outputPath: join(root, filename),
-            format: "mp4",
-            fps,
-            quality: "high",
-            jobId: filename,
-          },
-          { filename, directory: root, range },
-        );
-        while (state.status === "rendering") await Bun.sleep(50);
-        expect(state.error).toBeUndefined();
-        expect(state.renderer).toBe(renderer);
-        expect(state.encoder).toBe(encoder);
-        // libx264 signs every part it encodes, and the join keeps each part's bytes.
-        if (encoder)
-          expect(
-            (await readFile(state.outputPath!)).includes("x264 - core"),
-          ).toBe(encoder === "libx264");
-        outputs.push(state.outputPath);
-      }
+      const outputs = await Promise.all(
+        (
+          [
+            [capture, "capture", undefined],
+            [direct, "mixed", "libx264"],
+            [gpu, "mixed", nvenc],
+          ] as const
+        ).map(async ([workers, renderer, encoder], index) => {
+          const filename = `effects-${index}.mp4`;
+          const state = workers.start(
+            {
+              project: { id: "effects", dir: root },
+              outputPath: join(root, filename),
+              format: "mp4",
+              fps,
+              quality: "high",
+              jobId: filename,
+            },
+            { filename, directory: root, range },
+          );
+          while (state.status === "rendering") await Bun.sleep(50);
+          expect(state.error).toBeUndefined();
+          expect(state.renderer).toBe(renderer);
+          expect(state.encoder).toBe(encoder);
+          // libx264 signs every part it encodes, and the join keeps each part's bytes.
+          if (encoder)
+            expect(
+              (await readFile(state.outputPath!)).includes("x264 - core"),
+            ).toBe(encoder === "libx264");
+          return state.outputPath;
+        }),
+      );
       const [referencePath, cpuPath] = outputs;
       await expectParity(cpuPath!, referencePath!, range.end);
       const [reference, ...mixed] = await Promise.all(outputs.map(decode));
