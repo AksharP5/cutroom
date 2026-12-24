@@ -74,14 +74,16 @@ const count = (keys: ReadonlySet<KeyframeKey>) =>
   keys.size === 1 ? "keyframe" : `${keys.size} keyframes`;
 
 /** Selects keyframes of one clip, which stays selected with them. */
-export const selectKeyframes = (clip: string, keys: Iterable<KeyframeKey>) =>
+export function selectKeyframes(clip: string, keys: Iterable<KeyframeKey>) {
+  const picked = new Set(keys);
   useTimeline.setState(({ selection: { ids } }) => ({
     selection: {
       ids: ids.has(clip) ? ids : new Set([clip]),
       anchor: clip,
-      keyframes: { clip, keys: new Set(keys) },
+      ...(picked.size && { keyframes: { clip, keys: picked } }),
     },
   }));
+}
 
 export const toggleKeyframeRows = (clip: string) =>
   useTimeline.setState(({ keyframeRows }) => ({

@@ -101,6 +101,7 @@ export const KeyframeRows = memo(function KeyframeRows({
     keys: ReadonlySet<KeyframeKey>;
     adding: boolean;
     moved: boolean;
+    shift: number;
     release(): void;
   } | null>(null);
   const [shift, setShift] = useState(0);
@@ -121,7 +122,7 @@ export const KeyframeRows = memo(function KeyframeRows({
     if (held.moved) {
       onGesture(false);
       if (held.key && commit)
-        shiftKeyframesBy(projectId, clip, held.keys, shift);
+        shiftKeyframesBy(projectId, clip, held.keys, held.shift);
       return;
     }
     if (!commit) return;
@@ -165,6 +166,7 @@ export const KeyframeRows = memo(function KeyframeRows({
           : NO_KEYS,
       adding,
       moved: false,
+      shift: 0,
       release: () => document.removeEventListener("keydown", escape, true),
     };
   };
@@ -205,7 +207,8 @@ export const KeyframeRows = memo(function KeyframeRows({
           )
         : Infinity;
       const to = Math.abs(near - at) * ppf <= SNAP_PX ? near : Math.round(at);
-      setShift(keyframeShift(clip, held.keys, to - held.key.frame));
+      held.shift = keyframeShift(clip, held.keys, to - held.key.frame);
+      setShift(held.shift);
       return;
     }
     const x = [held.x, event.clientX].map((value) =>
