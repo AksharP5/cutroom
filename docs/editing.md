@@ -127,6 +127,8 @@ The editor prepares that same sound for preview when the ramp uses a fixed local
 
 The inspector's Transform section moves a visual clip with Position X/Y offsets in composition pixels, scales it with Scale X/Y, turns it with Rotation and trims its edges with Crop Left, Right, Top and Bottom. Scale and Rotation work about the clip's centre, so 110% is a punch-in and a small scale with a Position offset is a picture-in-picture. The link button between the Scale fields scales both axes together; unlinked, each axis scales alone. Crop is in pixels of the clip's own box, before scale and rotation, and never changes layout. Label dragging follows live; release saves one undo step and Escape restores the picture. A typed value shows on the picture as soon as you press Enter. Position adds to ordinary GSAP x/y motion, and Scale and Rotation compose with the clip's authored transform. A composition's own animation can override them: a translate animation, scale, rotation or zoom overrides Position, a scale or rotation tween overrides Scale or Rotation, and an animated clip-path, such as a title's Wipe, overrides Crop while it runs. Transform names the overridden properties at the observed timecode for the selected clip and keeps the fields usable. Reset clears the whole section. A clip whose inline scale, rotation or clip-path Cutroom cannot read, such as one written with `var()`, shows why in place of those fields; Position still works.
 
+A new clip fits inside the frame, so footage of another shape leaves bars. Select it and press **Fill** beside it on the picture to scale it until the bars are gone, then drag the picture to choose the part that shows. **Fit** in the same place brings the whole picture back; it shows while the pointer is over the picture. Both set Scale and centre the clip in one undo step. The button shows while the playhead is stopped on the clip. It stays away from clips that are rotated, cropped, shrunk, laid out by a scene, or keyframed in position, scale, rotation or crop.
+
 Position, Scale, Rotation, Crop and Opacity animate with keyframes. To animate a row:
 
 1. Put the playhead over the clip.
@@ -139,7 +141,17 @@ The timeline marks a clip's keyframes with diamonds along the foot of its body, 
 
 - Click a diamond to move the playhead to it.
 - Drag it along the clip to retime the keyframes on that frame as one undo step; Esc during the drag puts it back. A keyframe cannot move onto another of the same property or off the clip.
-- Right-click it to set the ease of the keyframes on its frame (Linear, Ease in, Ease out, Ease in and out, or Hold, which keeps the value until the next keyframe) or to delete them. A held keyframe is drawn square. An ease shapes the motion from its keyframe to the next.
+- Right-click it to set the ease of the keyframes on its frame (Linear, Ease in, Ease out, Ease in and out, or Hold, which keeps the value until the next keyframe) or to delete them. A held keyframe is drawn square. An ease shapes the motion from its keyframe to the next. An agent can also give a keyframe a custom curve, which plays and exports the same way.
+
+To work on one property at a time, open the clip: press the arrow beside its name, or Shift+C with the clip selected. A row opens under its track for each property it animates, in place of the diamonds on the clip.
+
+- Click a keyframe to select it and move the playhead there. Shift- or Ctrl-click adds one, a drag from empty space selects what it crosses, and a property's name selects its whole row.
+- Drag a selected keyframe to move the selection together. It stops at the clip's ends and beside a keyframe that stays, and with snapping on it lands on the playhead or another keyframe.
+- Comma and period move the selection a frame, or five with Shift.
+- Ctrl+C and Ctrl+V paste the selection at the playhead with its spacing, on this clip or another selected one. Ctrl+X cuts it.
+- Delete removes it, and right-click sets its ease. While keyframes are selected these keys leave the clip alone; Esc goes back to the clip.
+
+Each change is one undo step. One clip is open at a time, and Shift+C or the arrow closes it.
 
 From the keyboard:
 
@@ -201,13 +213,14 @@ Every visual clip that is not a Cutroom title has a Style section below Composit
 Video clips, images and adjustment layers have a Colour section, closed until opened, above Style. Its header says On while the clip has a grade and Bypassed while Shift+D is on, open or closed. From the top:
 
 - **Preset** sets every basic control to one of HyperFrames' built-in looks in one undo step and leaves curves, wheels and the LUT alone; it reads Custom once a control moves off the preset.
-- **LUT** picks one from the project's `luts` folder or imports a `.cube` from disk (Import .cube…), and Amount sets how much of it shows. Undo takes the LUT off the clip and leaves the imported file in `luts`.
+- **LUT** picks one from the project's `luts` folder or imports a `.cube` from disk (Import .cube…). The list updates when you or an agent add, replace or remove a `.cube` file. **Amount** sets how much of it shows. Undo takes the LUT off the clip and leaves the imported file in `luts`.
 - **Basic controls:** Temperature, Tint, Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Saturation and Vibrance: -100 to 100 around 0, Saturation 0 to 200 around 100, and Exposure in stops from -2 to 2. Each has a slider and a value, and the value follows the slider while it moves. Up and Down move a value by 1, or 10 with Shift; Exposure moves by 0.01 stop, or 0.1 with Shift. Dragging the label moves the same amount per pixel, and Shift while dragging is ten times finer.
+- **Vignette** darkens the edges. Raise **Midpoint** to leave more of the centre clear, move **Roundness** from square to round, and raise **Feather** for a softer edge. Set Vignette to 0 to turn it off without losing the shape. Use an adjustment layer for a stretch of the timeline or **Look** for the whole video. The viewer and export show the vignette. Timeline thumbnails show only the colour correction.
 - **Curves:** Master, Red, Green and Blue each have their own curve. Pressing the line adds a point there and dragging it bends the curve, with the viewer following; the ends move only up and down, a double-click removes a point, and a focused point moves with the arrow keys (Shift for ten times as far) and goes with Delete. Reset straightens the shown curve.
 
 Dragging a slider, scrubbing a label or holding an arrow key draws the grade in the viewer as it moves, from the document already showing, and saves once when it lets go, as one undo step; a run of arrow presses on a slider saves once the keys rest. Double-clicking a label or slider resets that control. Shift+D bypasses every grade in the viewer until pressed again.
 
-**Copy grade** and **Paste grade** in the clip menu apply the editable grade to the selection in one undo step. Effects such as scanlines and grain stay on their original clips. When Colour notes additional source settings, pasting or resetting the grade keeps those settings and the clip's existing LUT. To remove an editable LUT, choose **LUT → None**. A LUT that Cutroom cannot edit stays in the source. You can still change exposure and the other colour controls.
+**Copy grade** and **Paste grade** in the clip menu replace the editable grade on up to 10,000 selected shots in one undo step. Effects such as scanlines and grain stay on their original clips. When Colour notes additional source settings, pasting or resetting the grade keeps those settings and the clip's existing LUT. To remove an editable LUT, choose **LUT → None**. A LUT that Cutroom cannot edit stays in the source. You can still change exposure and the other colour controls.
 
 If a video or image appears more than once on the timeline, Colour starts on **Whole file** unless this clip already has its own grade or colour effects. Choose **This clip** for just this shot. The target stays visible as you scroll. Hover over the source or focus it with the keyboard to read the full path.
 
@@ -676,7 +689,7 @@ In the source, each clip's element runs past the cut by its share, with `data-tr
 
 Use Sync lock in a track header or its menu to choose whether the track follows ripple edits on other tracks. Sync lock starts on for new tracks.
 
-A command that cannot apply exactly fails with a typed error such as `overlap`, `locked`, or `out_of_bounds`; values are never clamped. Overwrite moves clear covered frames before checking for overlaps; `place` moves refuse them. Overlaps already authored in HTML stay editable. Video and audio without `data-duration` take their length from the source file, measured with ffprobe; trims cannot run past the end of the source. A start written as a clip reference (`data-start="intro"`) is kept while it still resolves to the edited position and becomes an absolute time otherwise. Clips styled or animated by id, or containing elements with ids, cannot be split because the copy would lose or duplicate them. The root's length keeps its authored tail after the last clip; a root kept shorter than its content does not grow, and clips placed in an empty composition only lengthen it if they run past its end.
+A command that cannot apply exactly fails with a typed error such as `overlap`, `locked`, or `out_of_bounds`; values are never clamped. Overwrite moves clear covered frames before checking for overlaps; `place` moves refuse them. Overlaps already authored in HTML stay editable. Video and audio without `data-duration` take their length from the source file, measured with ffprobe; trims cannot run past the end of the source. A start written as a clip reference (`data-start="intro"`) is kept while it still resolves to the edited position and becomes an absolute time otherwise. Clips styled or animated by id, or containing elements with ids, cannot be split because the copy would lose or duplicate them. The root's length keeps its authored tail after the last clip; a root kept shorter than its content does not grow, and clips inserted or pasted into empty time at the end only lengthen it if they run past its end. A ripple insert before the last clip ends moves that empty time along with the clips.
 
 A batch writes only the attributes it changes, removed elements, and new clips; all other bytes stay as authored. Clips without an `id` get their positional id written when an edit touches them or would renumber them. It is one undo step, and a stale revision is refused.
 

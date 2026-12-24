@@ -1254,15 +1254,45 @@ function installPreviewBridge(
     height: number;
     plane?: Plane;
   };
-  /** How an element's own CSS turns and scales it, or null outside the picture's plane. */
-  const turnOf = ({ rotate, scale, transform }: CSSStyleDeclaration) => {
-    const angle =
-      rotate === "none" ? 0 : Number(/^([-\d.e+]+)deg$/.exec(rotate)?.[1]);
-    const [across = 1, down = across, deep = 1] =
-      scale === "none" ? [] : scale.split(" ").map(Number);
-    const own = new DOMMatrix(transform === "none" ? "" : transform);
-    if (!Number.isFinite(angle) || deep !== 1 || !own.is2D) return null;
-    return new DOMMatrix().rotate(angle).scale(across, down).multiply(own);
+  /** An element's transform with every ancestor's, without their origins: right but for its place. */
+  const transformOf = (
+    element: Element,
+    styleOf: (element: Element) => CSSStyleDeclaration,
+  ) => {
+    let matrix = new DOMMatrix();
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const css = styleOf(node);
+      let transform = new DOMMatrix(
+        css.transform === "none" ? undefined : css.transform,
+      );
+      if (css.scale !== "none") {
+        const scales = css.scale
+          .split(/\s+/)
+          .map(
+            (value) =>
+              Number.parseFloat(value) / (value.endsWith("%") ? 100 : 1),
+          );
+        transform = new DOMMatrix()
+          .scale(scales[0]!, scales[1] ?? scales[0]!)
+          .multiply(transform);
+      }
+      if (css.rotate !== "none") {
+        const angle = css.rotate.split(/\s+/).at(-1)!;
+        const degrees =
+          Number.parseFloat(angle) *
+          (angle.endsWith("grad")
+            ? 0.9
+            : angle.endsWith("rad")
+              ? 180 / Math.PI
+              : angle.endsWith("turn")
+                ? 360
+                : 1);
+        transform = new DOMMatrix().rotate(degrees).multiply(transform);
+      }
+      const zoom = css.zoom === "normal" ? 1 : Number.parseFloat(css.zoom);
+      matrix = new DOMMatrix().scale(zoom).multiply(transform).multiply(matrix);
+    }
+    return matrix;
   };
   /** The share of a fitted video or image that is empty at each side, and above and below. */
   const barsOf = (element: HTMLElement): [number, number] => {
@@ -1291,13 +1321,12 @@ function installPreviewBridge(
     if (!(element instanceof HTMLElement)) return null;
     const { offsetWidth: width, offsetHeight: height } = element;
     if (!width || !height) return null;
-    let matrix = new DOMMatrix();
-    for (let node: Element | null = element; node; node = node.parentElement) {
-      const turn = turnOf(getComputedStyle(node));
-      if (!turn) return null;
-      matrix = turn.multiply(matrix);
-    }
-    const { a, b, c, d } = matrix;
+    const { a, b, c, d, m13, m14, m23, m24 } = transformOf(
+      element,
+      getComputedStyle,
+    );
+    // Tilted out of the page, the picture and its box no longer share a centre.
+    if (m13 || m14 || m23 || m24) return null;
     const across = Math.abs(a) * width + Math.abs(c) * height;
     const down = Math.abs(b) * width + Math.abs(d) * height;
     // Layout rounds offsetWidth and offsetHeight, by up to half of one of the clip's pixels.
@@ -1510,39 +1539,7 @@ function installPreviewBridge(
           );
     const width = number("width") + extra("width");
     const height = number("height") + extra("height");
-    let matrix = new DOMMatrix();
-    for (let node: Element | null = element; node; node = node.parentElement) {
-      const css = styleOf(node);
-      let transform = new DOMMatrix(
-        css.transform === "none" ? undefined : css.transform,
-      );
-      if (css.scale !== "none") {
-        const scales = css.scale
-          .split(/\s+/)
-          .map(
-            (value) =>
-              Number.parseFloat(value) / (value.endsWith("%") ? 100 : 1),
-          );
-        transform = new DOMMatrix()
-          .scale(scales[0]!, scales[1] ?? scales[0]!)
-          .multiply(transform);
-      }
-      if (css.rotate !== "none") {
-        const angle = css.rotate.split(/\s+/).at(-1)!;
-        const degrees =
-          Number.parseFloat(angle) *
-          (angle.endsWith("grad")
-            ? 0.9
-            : angle.endsWith("rad")
-              ? 180 / Math.PI
-              : angle.endsWith("turn")
-                ? 360
-                : 1);
-        transform = new DOMMatrix().rotate(degrees).multiply(transform);
-      }
-      const zoom = css.zoom === "normal" ? 1 : Number.parseFloat(css.zoom);
-      matrix = new DOMMatrix().scale(zoom).multiply(transform).multiply(matrix);
-    }
+    const matrix = transformOf(element, styleOf);
     // Translations are supplied by the painted rect, so retain only the combined linear part.
     const linear = new DOMMatrix([
       matrix.a,

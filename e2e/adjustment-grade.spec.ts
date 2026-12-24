@@ -417,6 +417,41 @@ for (const pipeline of [true, false])
     await expect(line).toBeHidden();
   });
 
+test("an authored grain adjustment adds texture only during the layer", async ({
+  page,
+  request,
+}) => {
+  const project = await projectWithAdjustment(request, false, false);
+  const path = join(project.path, "index.html");
+  await writeFile(
+    path,
+    (await readFile(path, "utf8")).replace(
+      '{"adjust":{"exposure":-1}}',
+      '{"details":{"grain":1,"grainSize":0.55}}',
+    ),
+  );
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  const sample = async () => {
+    const pixels = await viewerPixels(
+      page,
+      Array.from({ length: 80 }, (_, i) => [0.25 + i / 160, 0.5] as const),
+    );
+    return pixels.map((pixel) => pixel[2]!);
+  };
+  const range = async () => {
+    const blue = await sample();
+    return Math.max(...blue) - Math.min(...blue);
+  };
+  await seekFrame(page, 60);
+  await expect.poll(range).toBeGreaterThan(5);
+  const grain = await sample();
+  await seekFrame(page, 84);
+  await expect.poll(range).toBeLessThan(3);
+  await seekFrame(page, 60);
+  await expect.poll(sample).toEqual(grain);
+});
+
 test("grades lower footage in the GPU pipeline without HTML-in-Canvas", async ({
   page,
   request,
@@ -763,8 +798,9 @@ for (const native of [true, false])
     await section.locator("summary").click();
     const exposure = section.locator("label", { hasText: /^Exposure$/ });
     const drag = async (by: number) => {
+      // Opening the section moves it up the panel a frame later. Hover waits for the label to hold still.
+      await exposure.hover();
       const { x, y, width, height } = (await exposure.boundingBox())!;
-      await page.mouse.move(x + width / 2, y + height / 2);
       await page.mouse.down();
       await page.mouse.move(x + width / 2 + by, y + height / 2, { steps: 8 });
     };

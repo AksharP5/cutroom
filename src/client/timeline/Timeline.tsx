@@ -38,6 +38,7 @@ import type {
 import { createPortal, flushSync } from "react-dom";
 import {
   ArrowsLeftRight,
+  CaretRight,
   CursorClick,
   Eye,
   EyeSlash,
@@ -109,6 +110,14 @@ import type { Bodies } from "./bodies";
 import type { Tool } from "./gesture";
 import { TransitionLength, TransitionMark } from "./TransitionMark";
 import { KeyframeMarks } from "./KeyframeMarks";
+import {
+  KEYFRAME_ROW,
+  KeyframeRowNames,
+  KeyframeRows,
+  animatedProperties,
+  useKeyframeRows,
+} from "./KeyframeRows";
+import { toggleKeyframeRows } from "../edit/keyframeKeys";
 import { useLaneGestures } from "./lanes";
 import { mediaDrag, subscribeMediaDrag } from "./mediaDrag";
 import { syncMotion } from "./motion";
@@ -375,6 +384,7 @@ const ClipLabel = memo(function ClipLabel({
   synced,
   offset,
   preparing,
+  opened,
 }: {
   clip: Clip;
   row: Row;
@@ -392,8 +402,26 @@ const ClipLabel = memo(function ClipLabel({
   offset: number | undefined;
   /** As on its body: where its duration goes, it says how far its footage is prepared. */
   preparing: number | undefined;
+  /** Whether its keyframe rows show. */
+  opened: boolean;
 }) {
   const end = clip.start + clip.duration;
+  const disclosure = clip.keyframes && (
+    <button
+      type="button"
+      className="tl-disclosure"
+      tabIndex={-1}
+      aria-label="Keyframes"
+      aria-expanded={opened}
+      data-tip={opened ? "Hide keyframes" : "Show keyframes"}
+      data-tip-keys={keymap.cutroomKeyframes.keys.join(", ")}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={() => toggleKeyframeRows(clip.id)}
+    >
+      <CaretRight weight="bold" aria-hidden />
+    </button>
+  );
   const name = clipName(clip);
   const className = `tl-label on-${row.track.kind}${timed ? " timed" : ""}${tag ? " tag" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${offline ? " offline" : ""}${synced ? " synced" : ""}`;
   const { left, width } = spanBox(clip.start, clip.duration, CLIP_GAP);
@@ -418,6 +446,7 @@ const ClipLabel = memo(function ClipLabel({
                 data-unscaled
                 style={{ "--f": clip.start, "--e": end }}
               >
+                {index === 0 && disclosure}
                 {line}
               </span>
             ),
@@ -441,6 +470,7 @@ const ClipLabel = memo(function ClipLabel({
             tag ? { "--f": clip.start } : { "--f": clip.start, "--e": end }
           }
         >
+          {disclosure}
           {name}
         </span>
       )}
@@ -1468,6 +1498,11 @@ export function Timeline({
     useSyncExternalStore(subscribeMediaDrag, mediaDrag) !== null;
   const scenes = useMemo(() => sceneRuns(timeline), [timeline]);
   const sceneHeight = scenes.length ? SCENE_HEIGHT : 0;
+  const keyframed = useKeyframeRows(timeline.clips);
+  const keyframedTrack = keyframed?.track;
+  const keyframedHeight = keyframed
+    ? animatedProperties(keyframed).length * KEYFRAME_ROW
+    : 0;
   const rowSizes = useMemo(
     () => ({
       ...sizes.rows,
@@ -1486,8 +1521,20 @@ export function Timeline({
             fill: { height: room - sceneHeight - 1, compact: sizes.compact },
           }
         : {}),
+      ...(keyframedTrack !== undefined && {
+        under: { track: keyframedTrack, height: keyframedHeight },
+      }),
     }),
-    [sizes, viewSettings, draggingMedia, trackDrag, room, sceneHeight],
+    [
+      sizes,
+      viewSettings,
+      draggingMedia,
+      trackDrag,
+      room,
+      sceneHeight,
+      keyframedTrack,
+      keyframedHeight,
+    ],
   );
   const layout = useMemo(
     () => trackRows(shownTracks, rowSizes),
@@ -2138,6 +2185,12 @@ export function Timeline({
           to: markOut,
         }
       : null;
+  const keyframedRow = layout.rows.find(
+    ({ track }) => track.index === keyframedTrack,
+  );
+  const keyframesTop = keyframedRow
+    ? keyframedRow.top + keyframedRow.height + rowSizes.seam
+    : 0;
   const headRows =
     ghost === undefined
       ? rows
@@ -2408,6 +2461,9 @@ export function Timeline({
                   </div>
                 </div>
               ))}
+            {keyframed && (
+              <KeyframeRowNames clip={keyframed} top={keyframesTop} />
+            )}
             <i className="tl-divider" style={{ top: layout.dividerTop }} />
           </div>
           <div
@@ -2758,6 +2814,7 @@ export function Timeline({
                                 synced={!!picture}
                                 offset={offset}
                                 preparing={preparingSlot(clip)}
+                                opened={clip.id === keyframed?.id}
                               />
                             )
                           );
@@ -2768,6 +2825,7 @@ export function Timeline({
                           (item) =>
                             item.row === row &&
                             item.clip.keyframes !== null &&
+                            item.clip.id !== keyframed?.id &&
                             item.clip.duration * mounted.marksPpf >=
                               MARKS_MIN_WIDTH,
                         )
@@ -2802,6 +2860,27 @@ export function Timeline({
                       )}
                   </div>
                 ))}
+                {keyframed && mounted && (
+                  <KeyframeRows
+                    key={keyframed.id}
+                    projectId={source.projectId}
+                    clip={keyframed}
+                    top={keyframesTop}
+                    fps={fps}
+                    locked={!!keyframedRow?.track.locked}
+                    frames={mounted.frames}
+                    keys={
+                      selection.keyframes?.clip === keyframed.id
+                        ? selection.keyframes.keys
+                        : undefined
+                    }
+                    snapping={snapping}
+                    playhead={clock.frame}
+                    onSeek={onSeek}
+                    onEdit={onEdit}
+                    onGesture={onGesture}
+                  />
+                )}
                 <div
                   className="tl-label tag hover"
                   ref={gestures.marks.hoverTag}

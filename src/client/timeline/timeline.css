@@ -1825,6 +1825,89 @@ input.tl-track-gain {
   inset: 3.5px;
   transform: none;
 }
+/* An open clip's keyframes: a row for each property it animates, under its lane. */
+.tl-keyframe-rows {
+  position: absolute;
+  background: var(--surface-panel);
+  pointer-events: auto;
+  touch-action: none;
+}
+.tl-keyframe-rows.locked {
+  opacity: var(--track-locked-opacity);
+  pointer-events: none;
+}
+.tl-keyframe-row {
+  position: relative;
+  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+}
+.tl-keyframe-row .tl-keyframe {
+  top: calc(50% - 6.5px);
+  bottom: auto;
+}
+.tl-keyframe-row .tl-keyframe::before {
+  border-color: var(--text-secondary);
+  background: var(--surface-panel);
+}
+.tl-keyframe-row .tl-keyframe:hover::before {
+  border-color: var(--text-primary);
+}
+.tl-keyframe-row .tl-keyframe.selected::before {
+  border-color: var(--selection);
+  background: var(--selection);
+}
+.tl-keyframe-span {
+  position: absolute;
+  top: calc(50% - 0.5px);
+  height: var(--stroke-hair);
+  background: var(--glyph-faint);
+}
+.tl-keyframe-span[data-ease="hold"] {
+  background: repeating-linear-gradient(
+    to right,
+    var(--glyph-faint) 0 2px,
+    transparent 2px 5px
+  );
+}
+.tl-keyframe-names {
+  position: absolute;
+  right: 0;
+  left: 0;
+}
+.tl-keyframe-names button {
+  display: block;
+  width: 100%;
+  padding: 0 var(--space-2) 0 calc(var(--size-track-id) + var(--space-1));
+  border: 0;
+  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+  background: transparent;
+  color: var(--text-tertiary);
+  font: var(--weight-regular) var(--type-2xs) var(--font-sans);
+  text-align: left;
+}
+.tl-keyframe-names button:hover {
+  color: var(--text-primary);
+}
+.tl-disclosure {
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  height: 1lh;
+  margin-left: -2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  line-height: inherit;
+  vertical-align: top;
+  pointer-events: auto;
+}
+.tl-disclosure svg {
+  width: 8px;
+  height: 8px;
+}
+.tl-disclosure[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
 /* A visible point takes presses as soon as the pointer reaches it. */
 .tl-volume-point {
   position: absolute;

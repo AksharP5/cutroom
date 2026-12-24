@@ -1,5 +1,6 @@
 import { GRADE_CACHE_SIZE } from "./grades";
 import type { GradeTexture } from "./grades";
+import type { vignetteParameters } from "../../shared/timeline/grade";
 import { usesPreviewColourMatrix } from "../../shared/videoColour";
 import { PIXEL_DECIMALS, SCALE_DECIMALS } from "../../shared/timeline/scene";
 import type { PicturePlane } from "../../shared/preview";
@@ -25,7 +26,7 @@ export interface Layer {
   opacity: number;
   /** A dip's `brightness()` filter. */
   brightness: number;
-  grade: GradeTexture | null;
+  grade: DrawGrade | null;
   /** A removed background: the matte frame and its edge refine, in source pixels. */
   matte: Matte | null;
 }
@@ -46,10 +47,15 @@ interface MattePlane {
   bytes: Uint8Array;
 }
 
+export interface DrawGrade {
+  cube: GradeTexture | null;
+  vignette?: ReturnType<typeof vignetteParameters>;
+}
+
 export interface Adjustment {
   /** The number of pictures below this adjustment. */
   after: number;
-  grade: GradeTexture;
+  grade: DrawGrade;
 }
 
 type Geometry = Pick<
@@ -294,12 +300,23 @@ void main() {
   gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
 }`;
 
+const VIGNETTE = `
+uniform vec4 vignette;
+vec3 darkenEdges(vec3 rgb, vec2 point, vec2 size) {
+  if (vignette.x == 0.0) return rgb;
+  vec2 xy = abs(2.0 * point - size) / min(size.x, size.y);
+  float distance = pow(pow(xy.x, vignette.z) + pow(xy.y, vignette.z), 1.0 / vignette.z);
+  return rgb * (1.0 - vignette.x * smoothstep(vignette.y, vignette.y + vignette.w, distance));
+}`;
+
 // Without `planes` it draws an RGBA picture. With them it converts the Y, U and V planes at
 // the picture's own size, each chroma sample covering its 2x2 block of luma, and then filters
 // the RGB to the screen, as the browser draws a <video>.
 const FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 at;
+uniform vec2 view;
+${VIGNETTE}
 uniform sampler2D luma;
 uniform sampler2D cb;
 uniform sampler2D cr;
@@ -393,6 +410,7 @@ void main() {
     );
   }
   if (gradeGrid.x > 0.0) rgb = texture(grade, rgb * gradeGrid.x + gradeGrid.y).rgb;
+  rgb = darkenEdges(rgb, at, view);
   if (showMatte) {
     colour = vec4(vec3(alpha), 1.0);
     return;
@@ -451,6 +469,7 @@ uniform sampler2D backdrop;
 uniform sampler3D grade;
 uniform vec2 gradeGrid;
 uniform vec4 pageColour;
+${VIGNETTE}
 out vec4 colour;
 void main() {
   if (pageColour.a > 0.0) {
@@ -459,7 +478,9 @@ void main() {
   }
   vec4 below = texelFetch(backdrop, ivec2(gl_FragCoord.xy), 0);
   vec3 rgb = below.rgb / max(below.a, 0.00001);
-  colour = vec4(texture(grade, rgb * gradeGrid.x + gradeGrid.y).rgb * below.a, below.a);
+  if (gradeGrid.x > 0.0) rgb = texture(grade, rgb * gradeGrid.x + gradeGrid.y).rgb;
+  rgb = darkenEdges(rgb, gl_FragCoord.xy, vec2(textureSize(backdrop, 0)));
+  colour = vec4(rgb * below.a, below.a);
 }`;
 
 /**
@@ -583,6 +604,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   const gradeUnit = gl.TEXTURE0 + textures.length;
   gl.uniform1i(uniform("grade"), textures.length);
   const gradeGrid = uniform("gradeGrid");
+  const vignette = uniform("vignette");
+  const off = [0, 0, 0, 0] as const;
   const matteUnit = textures.length + 1;
   gl.uniform1i(uniform("matte"), matteUnit);
   const matted = uniform("matted");
@@ -627,24 +650,25 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     grades.set(lut.key, texture);
   };
   let boundGrade: number | null | undefined = null;
-  const bindGrade = (lut: GradeTexture | null) => {
+  const bindGrade = (lut: GradeTexture | null, grid = gradeGrid) => {
     const key = lut?.key ?? null;
-    if (key === boundGrade) return;
-    boundGrade = key;
+    if (grid === gradeGrid && key === boundGrade) return;
+    boundGrade = grid === gradeGrid ? key : undefined;
     gl.activeTexture(gradeUnit);
     if (!lut) {
       gl.bindTexture(gl.TEXTURE_3D, ungraded);
-      gl.uniform2f(gradeGrid, 0, 0);
+      gl.uniform2f(grid, 0, 0);
       return;
     }
     bindCube(lut);
     // The cube's first and last values live at the centres of the edge texels.
-    gl.uniform2f(gradeGrid, (lut.size - 1) / lut.size, 0.5 / lut.size);
+    gl.uniform2f(grid, (lut.size - 1) / lut.size, 0.5 / lut.size);
   };
 
   const makeComposite = () => {
     const stage = link(COMPOSITE_VERTEX, COMPOSITE_FRAGMENT);
     const grid = gl.getUniformLocation(stage, "gradeGrid");
+    const edge = gl.getUniformLocation(stage, "vignette");
     const page = gl.getUniformLocation(stage, "pageColour");
     const backdrop = gl.createTexture();
     gl.useProgram(stage);
@@ -662,7 +686,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     };
     restore();
     return {
-      grade(lut: GradeTexture) {
+      grade({ cube: lut, vignette }: DrawGrade) {
         // The lower tracks stay on the GPU. Their premultiplied alpha survives the LUT.
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, backdrop);
@@ -674,13 +698,11 @@ export function createCompositor(canvas: HTMLCanvasElement) {
         } else
           gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
         gl.useProgram(stage);
-        gl.activeTexture(gradeUnit);
-        bindCube(lut);
-        gl.uniform2f(grid, (lut.size - 1) / lut.size, 0.5 / lut.size);
+        bindGrade(lut, grid);
+        gl.uniform4f(edge, ...(vignette ?? off));
         gl.disable(gl.BLEND);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         gl.enable(gl.BLEND);
-        boundGrade = undefined;
         restore();
       },
       background(r: number, g: number, b: number) {
@@ -1023,7 +1045,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       const { displayWidth: fw, displayHeight: fh } = layer.frame;
       upload(textures[0]!, fw, fh, gl.RGBA, gl.RGBA, layer.frame);
     }
-    bindGrade(layer.grade);
+    bindGrade(layer.grade?.cube ?? null);
+    gl.uniform4f(vignette, ...(layer.grade?.vignette ?? off));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 
