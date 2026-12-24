@@ -7,6 +7,7 @@ import {
   CaptionsEditSchema,
   SubtitleFormatSchema,
   SubtitleImportSchema,
+  handEditsText,
 } from "../../shared/captions";
 import type {
   CaptionStyle,
@@ -39,7 +40,7 @@ import {
   CAPTIONS_TRACK_KIND,
   captionEdits,
   captionsView,
-  captionsWrite,
+  captionsChange,
   compositionFrame,
   followTranscript,
   layoutCaptions,
@@ -90,13 +91,13 @@ export function createCaptionRoutes(
   const viewOf = async (project: Project, transcript: Transcript) => {
     const { content } = await readSource(project, transcript.sourceFile);
     const parsed = await played(project, transcript.sourceFile, content);
-    const placed = (
+    const [placed, ...pieces] = (
       await placedCaptions(project, transcript.sourceFile, parsed)
-    ).find((item) => item.captions.transcriptId === transcript.id);
+    ).filter((item) => item.captions.transcriptId === transcript.id);
     if (!placed) return null;
     const { timeline } = parsed;
     return captionsView(
-      placed,
+      [placed, ...pieces],
       await playedTranscript(project, transcript, timeline.clips),
       transcript.sourceFile,
       content,
@@ -300,6 +301,11 @@ export function createCaptionRoutes(
         await trackSettings(project, sourceFile),
         { style: input.style },
       );
+      if (followed!.handEdits.length && !input.replaceHandEdits)
+        throw new HttpError(
+          409,
+          `${placed.file} was edited by hand, and updating it replaces its ${handEditsText(followed!.handEdits)}. To go ahead, send generate again with replaceHandEdits: true. One Undo brings the edited file back.`,
+        );
       files = [
         ...followed!.files,
         {
@@ -326,7 +332,7 @@ export function createCaptionRoutes(
               pieces.findIndex(({ file }) => file === piece.file) === index,
           )
           .map((piece) =>
-            captionsWrite(
+            captionsChange(
               project,
               piece,
               change(piece.captions),

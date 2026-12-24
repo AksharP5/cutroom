@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -290,6 +290,27 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
     expect((await read()).agentMarks).toEqual([
       { frame: at, label: "Cut a filler", length: 27, words: "word20" },
     ]);
+
+    // Captions someone styled by hand stay, and the agent hears that its cut left them behind.
+    const { file } = z.object({ file: z.string() }).parse(
+      await call("captions_edit", {
+        edit: { action: "generate", transcriptId: transcript.id },
+      }),
+    );
+    const path = join(project.path, file);
+    const styled = (await readFile(path, "utf8")).replace("#fff", "#0ff");
+    await writeFile(path, styled);
+    const cutAgain = async (wordId: string) =>
+      z.object({ notices: z.array(z.string()).optional() }).parse(
+        await call("transcript_edit", {
+          transcriptId: transcript.id,
+          action: "cut",
+          wordIds: [wordId],
+        }),
+      ).notices;
+    expect((await cutAgain("w12"))?.join(" ")).toContain(file);
+    expect(await cutAgain("w14")).toBeUndefined();
+    expect(await readFile(path, "utf8")).toBe(styled);
   } finally {
     await client.close();
     server.stop(true);

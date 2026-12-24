@@ -763,7 +763,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_import",
     {
       description:
-        "Attach a word-timed transcript to a media file a timeline plays. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their per-word corrections and transforms. Returns the transcript's id, word count and duration, `replaced`, and `captionCorrectionsCleared`; read its words with transcripts_list.",
+        "Attach a word-timed transcript to a media file a timeline plays. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their per-word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word count and duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
       inputSchema: TranscriptImportSchema.extend(project),
       annotations: edit,
     },
@@ -789,7 +789,8 @@ export function createMcpServer(options: McpOptions = {}) {
           summary: true,
           reply: (result) => {
             const change = transcriptChange(result);
-            const { removed, revision } = TranscriptEditSchema.parse(result);
+            const { removed, revision, notices } =
+              TranscriptEditSchema.parse(result);
             const edit =
               input.action === "tighten"
                 ? {
@@ -803,7 +804,12 @@ export function createMcpServer(options: McpOptions = {}) {
                       ) / 1000,
                   }
                 : { removed };
-            return { ...change, ...edit, revision };
+            return {
+              ...change,
+              ...edit,
+              ...(notices && { notices }),
+              revision,
+            };
           },
         },
       ),

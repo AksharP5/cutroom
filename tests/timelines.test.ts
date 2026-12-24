@@ -343,6 +343,32 @@ test("a duplicate is one undo step that copies the timeline's settings, and give
   expect(await document()).toEqual(after);
 });
 
+test("a duplicate keeps captions edited by hand as they are, under their own ids", async () => {
+  const { id: transcriptId } = TranscriptSchema.parse(
+    await json("/transcripts/import", "POST", {
+      mediaPath: "talk.mp4",
+      words,
+    }),
+  );
+  const { file } = CaptionsViewSchema.parse(
+    await json("/captions", "POST", { action: "generate", transcriptId }),
+  );
+  const edited = (await text(file))
+    .replace("color:#fff", "color:#0ff")
+    .replace("</style>", ".caption-word{letter-spacing:.02em}\n</style>");
+  await writeFile(at(file), edited);
+  await duplicate({ composition: "index.html" });
+  const copied = (await document()).transcripts.find(
+    ({ id }) => id !== transcriptId,
+  )!;
+  expect(
+    (await text("compositions/captions-2.html"))
+      .replaceAll("captions-2", "captions")
+      .replaceAll(copied.id, transcriptId),
+  ).toBe(edited);
+  expect(await text(file)).toBe(edited);
+});
+
 test("a taken name gets the next number, and only a root-level timeline can be duplicated", async () => {
   expect(await duplicate({ name: "Cut" })).toMatchObject({
     composition: "Cut.html",
