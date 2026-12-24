@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { MEDIA_REFUSALS } from "@hyperframes/studio-server";
 import { z } from "zod";
 import {
   FOOTAGE_PIXEL_LIMIT,
@@ -164,6 +165,23 @@ async function probe(ffprobe: string, path: string): Promise<Probe | null> {
     silent: !streams.some((stream) => stream.codec_type === "audio"),
     footageRefusal,
   };
+}
+
+/**
+ * Why a file outside the project cannot be used as media; undefined when it can, or when ffprobe
+ * is missing or stalls and cannot say.
+ */
+export async function mediaRefusal(path: string) {
+  const kind = mediaKind(path)?.kind;
+  const ffprobe = findFfBinary("ffprobe", { configuredMustExist: true });
+  if (kind === "image" || !ffprobe) return;
+  const result = await probe(ffprobe, path).catch((error: unknown) => {
+    console.warn("Could not probe media:", error);
+  });
+  if (result === null) return MEDIA_REFUSALS.damaged;
+  if (kind === "video" && result && !result.picture)
+    return MEDIA_REFUSALS.noPicture;
+  if (kind === "audio" && result?.silent) return MEDIA_REFUSALS.noSound;
 }
 
 /** A project file's cached probe and its size in bytes; null when it is missing or not a file. */

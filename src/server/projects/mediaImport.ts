@@ -27,7 +27,9 @@ import type {
   MediaImportProgress,
 } from "../../local/mediaImport";
 import { HttpError } from "../../shared/errors";
+import type { MediaImportResult } from "../../shared/media";
 import type { Project } from "../../shared/project";
+import { mediaRefusal } from "../timeline/media";
 import { projectStatePath, unavailableProjectFile } from "./path";
 import type { ReviewService } from "./review";
 import type { ProjectStore } from "./store";
@@ -120,8 +122,25 @@ export async function importMedia(
     agentToken?: string;
     who?: HistoryWho;
   },
-) {
+): Promise<MediaImportResult> {
   const { signal } = options;
+  signal.throwIfAborted();
+  const checked = await Promise.all(
+    sources.map(async (source) => {
+      const { file, name, canonical } = await openImportSource(
+        source.path,
+        source.identity,
+      );
+      await file.close();
+      return { source, name, reason: await mediaRefusal(canonical) };
+    }),
+  );
+  const refused = checked.flatMap(({ name, reason }) =>
+    reason ? { name, reason } : [],
+  );
+  const invalid = refused.length ? { invalid: refused } : {};
+  const readable = checked.filter(({ reason }) => !reason);
+  if (!readable.length) return { files: [], ...invalid };
   signal.throwIfAborted();
   const assets = await projectStatePath(project, "assets", true);
   await mkdir(assets).catch((error: unknown) => {
@@ -135,7 +154,7 @@ export async function importMedia(
     if ((await realpath(pinned)) !== assets)
       throw new HttpError(403, "The project's assets folder changed.");
     const { dev } = await directory.stat({ bigint: true });
-    for (const source of sources) {
+    for (const { source } of readable) {
       signal.throwIfAborted();
       const original = await openImportSource(source.path, source.identity);
       const temp = atomicTempPath(
@@ -215,7 +234,7 @@ export async function importMedia(
               throw error;
             }
             for (const file of files) paths.add(`assets/${file}`);
-            return { files: [...paths] };
+            return { files: [...paths], ...invalid };
           },
           options.who,
           { moves: paths, category: "import" },

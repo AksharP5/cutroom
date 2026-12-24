@@ -86,12 +86,12 @@ async function otherFilesystem() {
 }
 
 test("same-device imports keep their inode, use free names, and stay outside Undo", async () => {
-  const first = join(root, "recording.mp4");
-  const second = join(root, "track.wav");
+  const first = join(root, "recording.png");
+  const second = join(root, "track.png");
   await writeFile(first, "new recording");
   await chmod(first, 0o600);
   await writeFile(second, "new track");
-  await writeFile(assets("recording.mp4"), "existing recording");
+  await writeFile(assets("recording.png"), "existing recording");
   const history = await runtime.projects.history(project);
   await history.checkpoint();
   const projectUrl = `${baseUrl}/api/cutroom/projects/${project.id}`;
@@ -102,14 +102,14 @@ test("same-device imports keep their inode, use free names, and stay outside Und
     });
 
   expect(await send([first, second])).toEqual({
-    files: ["assets/recording 2.mp4", "assets/track.wav"],
+    files: ["assets/recording 2.png", "assets/track.png"],
   });
-  expect((await stat(assets("recording 2.mp4"))).ino).toBe(
+  expect((await stat(assets("recording 2.png"))).ino).toBe(
     (await stat(first)).ino,
   );
-  expect((await stat(assets("recording 2.mp4"))).mode & 0o777).toBe(0o600);
-  expect((await stat(assets("track.wav"))).ino).toBe((await stat(second)).ino);
-  expect(await readFile(assets("recording.mp4"), "utf8")).toBe(
+  expect((await stat(assets("recording 2.png"))).mode & 0o777).toBe(0o600);
+  expect((await stat(assets("track.png"))).ino).toBe((await stat(second)).ino);
+  expect(await readFile(assets("recording.png"), "utf8")).toBe(
     "existing recording",
   );
   expect(
@@ -121,19 +121,44 @@ test("same-device imports keep their inode, use free names, and stay outside Und
   expect(await readFile(first, "utf8")).toBe("new recording");
   expect(await mediaNames()).toEqual([
     "fonts",
-    "recording 2.mp4",
-    "recording.mp4",
-    "track.wav",
+    "recording 2.png",
+    "recording.png",
+    "track.png",
     "vendor",
   ]);
-  expect(await readFile(assets("recording 2.mp4"), "utf8")).toBe(
+  expect(await readFile(assets("recording 2.png"), "utf8")).toBe(
     "new recording",
   );
-  expect(await readFile(assets("track.wav"), "utf8")).toBe("new track");
+  expect(await readFile(assets("track.png"), "utf8")).toBe("new track");
+});
+
+test("broken recordings stay out of the project and say why, and the rest of the batch still lands", async () => {
+  const good = join(root, "good.wav");
+  const cutOff = join(root, "cut off.mp4");
+  const soundOnly = join(root, "sound only.mp4");
+  const ffmpeg = (...args: string[]) =>
+    expect(
+      Bun.spawnSync(["ffmpeg", "-v", "error", "-f", "lavfi", ...args]).exitCode,
+    ).toBe(0);
+  ffmpeg("-i", "sine=d=0.2", good);
+  ffmpeg("-i", "sine=d=0.2", soundOnly);
+  await writeFile(cutOff, "the recorder lost power");
+
+  const invalid = [
+    { name: "cut off.mp4", reason: expect.stringContaining("damaged") },
+    { name: "sound only.mp4", reason: expect.stringContaining("no picture") },
+  ];
+  expect(await send([cutOff, good, soundOnly])).toEqual({
+    files: ["assets/good.wav"],
+    invalid,
+  });
+  expect(await mediaNames()).toEqual(["fonts", "good.wav", "vendor"]);
+  expect(await send([cutOff, soundOnly])).toEqual({ files: [], invalid });
+  expect((await runtime.projects.history(project)).list()).toHaveLength(1);
 });
 
 test("a different filesystem copies the complete file and reports progress", async () => {
-  const source = join(await otherFilesystem(), "recording.mov");
+  const source = join(await otherFilesystem(), "recording.png");
   const content = Buffer.alloc(3 * 1024 * 1024, 17);
   await writeFile(source, content);
   await chmod(source, 0o641);
@@ -144,17 +169,17 @@ test("a different filesystem copies the complete file and reports progress", asy
       signal: new AbortController().signal,
       progress: ({ copied }) => progress.push(copied),
     }),
-  ).toEqual({ files: ["assets/recording.mov"] });
+  ).toEqual({ files: ["assets/recording.png"] });
   expect(progress[0]).toBe(0);
   expect(progress.at(-1)).toBe(content.length);
-  expect(await readFile(assets("recording.mov"))).toEqual(content);
-  expect((await stat(assets("recording.mov"))).mode & 0o777).toBe(0o641);
-  expect(await mediaNames()).toEqual(["fonts", "recording.mov", "vendor"]);
+  expect(await readFile(assets("recording.png"))).toEqual(content);
+  expect((await stat(assets("recording.png"))).mode & 0o777).toBe(0o641);
+  expect(await mediaNames()).toEqual(["fonts", "recording.png", "vendor"]);
 });
 
 test("cancelling partway through a copy leaves neither the file nor staged links", async () => {
-  const source = join(await otherFilesystem(), "cross-device.mov");
-  const local = join(root, "same-device.mp4");
+  const source = join(await otherFilesystem(), "cross-device.png");
+  const local = join(root, "same-device.png");
   await writeFile(source, Buffer.alloc(4 * 1024 * 1024, 8));
   await writeFile(local, "same-device recording");
   const controller = new AbortController();
@@ -185,7 +210,7 @@ test("cancelling partway through a copy leaves neither the file nor staged links
 });
 
 test("free space is checked before a cross-device copy starts", async () => {
-  const source = join(await otherFilesystem(), "no-room.mp4");
+  const source = join(await otherFilesystem(), "no-room.png");
   await writeFile(source, "");
   // Free space can grow before the request reaches the import worker.
   const { blocks, bsize } = await statfs(assets(), { bigint: true });
@@ -204,7 +229,7 @@ test("free space is checked before a cross-device copy starts", async () => {
 });
 
 test("the desktop cancel request confirms cleanup before the import returns", async () => {
-  const source = join(await otherFilesystem(), "cancel-from-desktop.mp4");
+  const source = join(await otherFilesystem(), "cancel-from-desktop.png");
   // Keep enough reads outstanding for a separate socket request to arrive during the copy.
   await writeFile(source, "");
   await truncate(source, 128 * 1024 * 1024);
@@ -224,18 +249,18 @@ test("the desktop cancel request confirms cleanup before the import returns", as
 });
 
 test("absolute regular media only, with no links escaping through the project's assets folder", async () => {
-  const source = join(root, "original.mp4");
-  const alias = join(root, "linked.mp4");
-  const fifo = join(root, "pipe.mp4");
+  const source = join(root, "original.png");
+  const alias = join(root, "linked.png");
+  const fifo = join(root, "pipe.png");
   await writeFile(source, "footage");
   await symlink(source, alias);
   expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
   await expect(send([alias])).rejects.toThrow("regular file");
   await expect(send([fifo])).rejects.toThrow("regular file");
-  await expect(send(["original.mp4"])).rejects.toThrow("full path");
+  await expect(send(["original.png"])).rejects.toThrow("full path");
   await expect(send([join(root, "code.ts")])).rejects.toThrow("full path");
   for (const control of ["\u202e", "\u0085", "\u2028", "\u2029"]) {
-    const name = join(root, `footage${control}.mp4`);
+    const name = join(root, `footage${control}.png`);
     await writeFile(name, "footage");
     await expect(send([name])).rejects.toThrow("full path");
   }
@@ -263,8 +288,8 @@ test("absolute regular media only, with no links escaping through the project's 
 });
 
 test("startup reclaims abandoned copy files and hard-link names", async () => {
-  const source = join(root, "original.mp4");
-  const cross = join(await otherFilesystem(), "recording.mov");
+  const source = join(root, "original.png");
+  const cross = join(await otherFilesystem(), "recording.png");
   const legacy = `.import-${crypto.randomUUID()}.hf012345.tmp`;
   const live = `.import-${process.pid}-${crypto.randomUUID()}.hf012345.tmp`;
   const copySize = 4 * 1024 * 1024;
@@ -338,8 +363,8 @@ test("startup reclaims abandoned copy files and hard-link names", async () => {
 
 test("copy imports wait for the previous copy before checking disk and starting", async () => {
   const directory = await otherFilesystem();
-  const first = join(directory, "first.mov");
-  const second = join(directory, "second.mov");
+  const first = join(directory, "first.png");
+  const second = join(directory, "second.png");
   await writeFile(first, "first");
   await writeFile(second, "second");
   const source = async (path: string) => ({
@@ -370,27 +395,27 @@ test("copy imports wait for the previous copy before checking disk and starting"
   });
   try {
     // A concurrent hard link still publishes while both copies are pending.
-    const local = join(root, "local.mov");
+    const local = join(root, "local.png");
     await writeFile(local, "local");
-    expect(await send([local])).toEqual({ files: ["assets/local.mov"] });
+    expect(await send([local])).toEqual({ files: ["assets/local.png"] });
     expect(began).toBe(false);
-    expect(await mediaNames()).toEqual(["fonts", "local.mov", "vendor"]);
+    expect(await mediaNames()).toEqual(["fonts", "local.png", "vendor"]);
   } finally {
     resume.resolve();
     await Promise.all([copying, waiting]);
   }
   expect(began).toBe(true);
   expect(await mediaNames()).toEqual([
-    "first.mov",
+    "first.png",
     "fonts",
-    "local.mov",
-    "second.mov",
+    "local.png",
+    "second.png",
     "vendor",
   ]);
 });
 
 test("a duplicate job cannot replace an active import", async () => {
-  const source = join(await otherFilesystem(), "recording.mp4");
+  const source = join(await otherFilesystem(), "recording.png");
   await writeFile(source, Buffer.alloc(4 * 1024 * 1024));
   const endpoint = `${baseUrl}/projects/${project.id}/media/import/${crypto.randomUUID()}`;
   const body = JSON.stringify({ sources: [await openIdentity(source)] });
@@ -399,8 +424,8 @@ test("a duplicate job cannot replace an active import", async () => {
   const first = await start();
   const duplicate = await start();
   expect(duplicate.status).toBe(409);
-  expect(await first.text()).toContain('"files":["assets/recording.mp4"]');
-  expect(await mediaNames()).toEqual(["fonts", "recording.mp4", "vendor"]);
+  expect(await first.text()).toContain('"files":["assets/recording.png"]');
+  expect(await mediaNames()).toEqual(["fonts", "recording.png", "vendor"]);
 });
 
 test("editing, removing, undoing and redoing imported media preserve the original bytes", async () => {
@@ -464,7 +489,7 @@ test("editing, removing, undoing and redoing imported media preserve the origina
 });
 
 test("the stdio MCP bridge imports media while public HTTP callers cannot name source paths", async () => {
-  const source = join(root, "from-agent.wav");
+  const source = join(root, "from-agent.png");
   await writeFile(source, "agent recording");
   const client = new Client({ name: "Media import test", version: "1" });
   const transport = new StdioClientTransport({
@@ -505,9 +530,9 @@ test("the stdio MCP bridge imports media while public HTTP callers cannot name s
 
     await client.connect(transport);
     expect((await call(client)).structuredContent).toEqual({
-      result: { files: ["assets/from-agent.wav"] },
+      result: { files: ["assets/from-agent.png"] },
     });
-    expect(await readFile(assets("from-agent.wav"), "utf8")).toBe(
+    expect(await readFile(assets("from-agent.png"), "utf8")).toBe(
       "agent recording",
     );
     const entry = (await runtime.projects.history(project)).list().at(-1);
