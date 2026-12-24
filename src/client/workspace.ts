@@ -43,6 +43,9 @@ export const useWorkspace = create(() => ({
   leftPanel: "agent" as "agent" | "review" | "script" | "media",
   /** The transcript Script switches to once it has read it, as opening its captions clip asks. */
   scriptTranscript: null as string | null,
+  scriptLayout: (localStorage.getItem("cutroom.scriptLayout") === "Paragraphs"
+    ? "Paragraphs"
+    : "Cuts") as "Cuts" | "Paragraphs",
   /** The code panel: the project's files and the open one's source. */
   code: localStorage.getItem("cutroom.code") === "true",
   /** The viewer's safe-zone boxes and thirds grid, drawn over the picture only. */
@@ -236,6 +239,7 @@ useWorkspace.subscribe((state, previous) => {
     "grid",
     "audioScrubbing",
     "tightenLeave",
+    "scriptLayout",
   ] as const)
     if (state[key] !== previous[key])
       localStorage.setItem(`cutroom.${key}`, String(state[key]));
