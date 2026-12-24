@@ -6,7 +6,16 @@ import { renderCaptions } from "../src/server/captions/captions";
 import { captionExport } from "../src/server/hyperframes/captionExport";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import {
+  parseComposition,
+  patchComposition,
+} from "../src/server/timeline/composition";
 import { keyframeStyle } from "../src/server/timeline/keyframes";
+import { applyAll } from "../src/shared/timeline/apply";
+import {
+  CommandSchema,
+  emptyTimelineSettings,
+} from "../src/shared/timeline/schema";
 
 const fps = { num: 30000, den: 1001 };
 const dimensions = { id: "captions", width: 320, height: 180 };
@@ -91,6 +100,36 @@ test("authored motion and other drawable content cannot be held as generated cap
     expect((await keyframed(sheet))?.hosts.size).toBe(2);
     expect(
       await keyframed(sheet.replace("--cutroom-keyframes-span:", "--x:")),
+    ).toBeUndefined();
+    // So does a zoom on footage, while the sheet that draws it is Cutroom's own.
+    const footage = parseComposition(
+      page.replace(
+        "</main>",
+        '<video id="v" src="v.mp4" muted data-start="0" data-duration="5.005" data-track-index="1"></video></main>',
+      ),
+      emptyTimelineSettings(),
+    );
+    const zoomed = patchComposition(
+      footage,
+      applyAll(
+        footage.timeline,
+        [
+          CommandSchema.parse({
+            type: "setClip",
+            clipId: "v",
+            region: {
+              effect: "zoom",
+              box: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
+            },
+          }),
+        ],
+        { mediaLengths: new Map([["v.mp4", 10]]) },
+      ),
+      new Map(),
+    );
+    expect((await eligible(zoomed))?.hosts.size).toBe(2);
+    expect(
+      await eligible(zoomed.replace("perspective:1000px", "perspective:1px")),
     ).toBeUndefined();
     // The sheet would move a host that carried keyframes, so that host is not held.
     expect(
