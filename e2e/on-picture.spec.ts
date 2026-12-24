@@ -796,6 +796,40 @@ for (const kind of ["image", "video", "pipeline video"] as const)
     await expect(outline).toHaveAttribute("data-outlined", "under");
   });
 
+test("a fitted image inside a layer turned on its side is outlined where it shows", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Turned", width: 360, height: 640, duration: 4 },
+    `<!doctype html><html><body style="margin:0"><main data-composition-id="main" data-width="360" data-height="640" data-fps="30" data-duration="4" style="position:relative;width:360px;height:640px;overflow:hidden"><div style="position:absolute;inset:0;transform:rotate(90deg)"><img id="over" class="clip" data-start="0" data-duration="4" data-track-index="0" data-label="Over" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" src="wide.png"></div></main></body></html>`,
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=320x160",
+    "-frames:v",
+    "1",
+    join(project.path, "wide.png"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  const scale = picture.width / 360;
+  await page.mouse.click(picture.x + 180 * scale, picture.y + 320 * scale);
+  const outline = page.locator(".edit-select-outline");
+  await expect(outline).toHaveAttribute("data-outlined", "over");
+  // The 360 × 180 picture stands upright, in the middle of the frame.
+  const top = (await outline.locator("i").nth(4).boundingBox())!;
+  const pixel = 2 / scale;
+  expect(Math.abs(top.y - picture.y - 140 * scale)).toBeLessThanOrEqual(pixel);
+  expect(Math.abs(top.width - 180 * scale)).toBeLessThanOrEqual(2 * pixel);
+});
+
 test("a seek under a resting pointer drops the move cursor with the outline", async ({
   page,
   request,
