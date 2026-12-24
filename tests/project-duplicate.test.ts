@@ -26,6 +26,7 @@ import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { createApp } from "../src/server/app";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import { createRenderIndex } from "../src/server/hyperframes/renders";
 import { matteSource } from "../src/server/matte/manifest";
 import { copyName } from "../src/server/projects/duplicate";
 import { onCopyQueue } from "../src/server/projects/mediaImport";
@@ -194,6 +195,46 @@ describe.each(disks)("on $base", ({ base, clones }) => {
     expect(
       new Uint8Array(await readFile(join(original.path, "assets/clip.mp4"))),
     ).toEqual(footage);
+  });
+
+  test("Media and a duplicate keep personal files in renders but not published outputs", async () => {
+    const original = await runtime.projects.create({ name: "Output" });
+    const folder = join(original.path, "renders");
+    await mkdir(folder);
+    const index = createRenderIndex();
+    for (const file of [
+      "recording.mp4",
+      "finished.mp4",
+      "replacement.mp4",
+      "finished.srt",
+    ]) {
+      const path = join(folder, file);
+      await writeFile(path, file);
+      if (file !== "recording.mp4") await index.record(original, path);
+    }
+    await writeFile(join(folder, "replacement.mp4"), "new source");
+    expect((await index.list(original)).map(({ path }) => path)).toEqual([
+      join(folder, "finished.mp4"),
+    ]);
+    await expect(
+      index.remove(original, join(folder, "recording.mp4")),
+    ).rejects.toThrow();
+    const listing = await runtime.app.request(
+      `${origin}/api/projects/${original.id}`,
+      { headers: { origin } },
+    );
+    const { files } = z
+      .object({ files: z.array(z.string()) })
+      .parse(await listing.json());
+    expect(files.filter((file) => file.startsWith("renders/")).sort()).toEqual([
+      "renders/recording.mp4",
+      "renders/replacement.mp4",
+    ]);
+    const copy = await copyOf(await duplicate(original));
+    expect((await readdir(join(copy.path, "renders"))).sort()).toEqual([
+      "recording.mp4",
+      "replacement.mp4",
+    ]);
   });
 
   test("the copy keeps its notes and settings and leaves the original's history, outputs, cache and escaping links", async () => {
