@@ -13,7 +13,7 @@ import {
   FxNodeSchema,
   MAX_FX_NODES,
 } from "./fx.ts";
-import { GradeEditSchema, GradeSchema } from "./grade.ts";
+import { GradeEditSchema, GradeExtrasSchema, GradeSchema } from "./grade.ts";
 import { BackgroundEditSchema, BackgroundSchema } from "./background.ts";
 import {
   ElementStyleEditSchema,
@@ -492,8 +492,11 @@ export const ClipSchema = z.object({
   grade: GradeSchema.nullable()
     .default(null)
     .describe(
-      "The colour grade on a video, image or adjustment layer, from HyperFrames' data-color-grading: adjust, wheels, curves, hueCurves, secondaries and a look lut, mixed by intensity. null is ungraded. Change it with setClip.grade; sourceRestrictions.grade says why it cannot be changed.",
+      "The editable colour grade on a video, image or adjustment layer. Change it with setClip.grade; sourceRestrictions.grade says why it cannot be changed.",
     ),
+  gradeExtras: GradeExtrasSchema.optional().describe(
+    "Additional settings kept in the clip's source through grade edits and resets. An effect or a source-only LUT uses frame capture. A source-only LUT cannot be replaced with setClip.",
+  ),
   gradeFrom: z
     .literal("source")
     .optional()
@@ -732,6 +735,8 @@ export const SourceSchema = z.object({
     .optional(),
 });
 
+export const MOTION_BLUR_PRESETS = ["subtle", "strong"] as const;
+
 export const TimelineSchema = z.object({
   fps: FpsSchema,
   duration: frame,
@@ -751,6 +756,12 @@ export const TimelineSchema = z.object({
   look: GradeSchema.optional().describe(
     "The timeline's look: one colour grade over every frame of the whole timeline, titles included, applied after every track and clip grade, the picture's counterpart of main. Edits never split or shorten it. Omitted when the timeline has none. Change it with setLook",
   ),
+  motionBlur: z
+    .enum([...MOTION_BLUR_PRESETS, "custom"])
+    .optional()
+    .describe(
+      "Motion blur on fast-moving elements over the whole timeline. custom has settings neither preset has, written in the source. Omitted when off. Change it with setMotionBlur",
+    ),
   sourceGrades: z
     .record(z.string(), GradeSchema)
     .optional()
@@ -1316,7 +1327,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       grade: GradeEditSchema.nullable()
         .optional()
         .describe(
-          "Change a video, image or adjustment layer's colour grade: fields left out keep their values; null removes the whole grade. On a clip whose file has a source grade, an edit starts the clip's own grade from the source grade and null returns the clip to it. Check the picture with timeline_view.",
+          "Change a video, image or adjustment layer's colour grade: fields left out keep their values. null resets the grade, keeping additional source settings and their LUT on clips with gradeExtras. Use lut: null to remove an editable LUT. Otherwise null returns a clip to its file's source grade if present. Check the picture with timeline_view.",
         ),
       background: BackgroundEditSchema.nullable()
         .optional()
@@ -1642,6 +1653,14 @@ export const CommandSchema = z.discriminatedUnion("type", [
     })
     .describe(
       "Grade the whole timeline, titles included, after every track: the look always covers every frame, however clips are cut, moved or added. Use it rather than an adjustment layer for a grade over the whole timeline. To turn an adjustment layer into the look, send setLook with its grade, remove the layer and removeTrack its emptied track in one call",
+    ),
+  z
+    .object({
+      type: z.literal("setMotionBlur"),
+      motionBlur: z.enum(["off", ...MOTION_BLUR_PRESETS]),
+    })
+    .describe(
+      "Blur fast-moving elements along their path over the whole timeline, in playback and export. subtle is a 240 degree shutter, strong 720. A paused frame stays sharp, so timeline_view does not show it. Exports take longer while it is on. Replaces custom settings. Timelines only, not scenes",
     ),
   z
     .object({

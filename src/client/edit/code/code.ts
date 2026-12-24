@@ -138,6 +138,25 @@ export function openFile(path: string, discard = false): Promise<boolean> {
   });
 }
 
+/** Creates an empty source file, with any missing folders, as one undo step. Resolves its path, or null when refused. */
+export async function createFile(path: string) {
+  const { projectId } = get();
+  if (!projectId) return null;
+  try {
+    const created = await api(
+      `/projects/${encodeURIComponent(projectId)}/source`,
+      SourceSchema,
+      json("PUT", { path, content: "", expectedVersion: null }),
+    );
+    return created.path;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409)
+      showToast(`${path} already exists.`);
+    else fail(error);
+    return null;
+  }
+}
+
 /**
  * Saves the buffer through the source writer, against the version it was loaded from: one undo
  * step. A file changed since is a conflict to resolve, never overwritten.
@@ -162,8 +181,13 @@ export function saveFile(over?: string | null) {
         }),
       );
       if (get().file?.path !== file.path) return;
+      const reload = saved.content !== content && buffer() === content;
       set((state) => ({
-        file: state.file && { ...state.file, ...saved },
+        file: state.file && {
+          ...state.file,
+          ...saved,
+          ...(reload && { load: ++loads }),
+        },
         outside: null,
       }));
     } catch (error) {

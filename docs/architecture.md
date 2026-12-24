@@ -4,7 +4,23 @@ Cutroom runs a local Bun/Hono server and a React editor. Start at [`src/server/a
 
 ## Cutroom's own editor
 
-The editor starts at [`src/client/App.tsx`](../src/client/App.tsx). The Electron app hosts the same editor and starts the server when it needs one; see [`src/desktop/main.ts`](../src/desktop/main.ts).
+The editor starts at [`src/client/App.tsx`](../src/client/App.tsx). The Electron app hosts the same editor; see [`src/desktop/main.ts`](../src/desktop/main.ts).
+
+## The shared server
+
+The window and outside agents use one server for each user and port. Whoever needs it first starts it as its own process, and nobody owns it; see [`src/local/server.ts`](../src/local/server.ts). The server takes the port and locks the data folder before it opens a project, so a second one exits without touching any files. Its output goes to `logs/server.log` in the application data folder.
+
+The window and each `cutroom mcp` keep a request open on a Unix socket in the data folder that only your account can use. The server [stops itself](../src/server/lifetime.ts) after ten minutes with no window, page or agent connected and nothing running. Exports, agent runs, transcriptions, media imports, background removal and project copies count as running. Editing proxies and filmstrips do not, because Cutroom can build them again.
+
+Chats run in the environment of the window that connected last, so they use the account you chose for them even when an outside agent started the server.
+
+A request to stop goes over the same socket. The public port has no way to stop the server, so pages, previews and MCP tools cannot. The server refuses while anything is running and says what it is. When you open a version that differs from the server's, the window replaces the server, or waits for its work to finish first.
+
+An update downloads beside the installed version. When you restart or close the window with nothing running, the old server stops, `app/current` moves to the new version, and the next start uses it. If the new version's window does not open, the launcher goes back to the previous one.
+
+[`cutroom mcp`](../src/server/mcp/stdio.ts) keeps the agent's connection and passes messages to a [bridge](../src/server/mcp/bridge.ts) of the version that is running, which it replaces after an update.
+
+A source checkout shares its server too, but the server stops as soon as nothing uses it, so the next start runs your current code. On Windows the window still starts and stops its own server.
 
 ## Projects and edits
 
@@ -26,7 +42,7 @@ The preview can draw scrub proxy frames while the playhead moves, then seek the 
 
 ### Colour grading
 
-Cutroom writes HyperFrames' `data-color-grading` attribute. Preview and browser capture use the HyperFrames shader; direct export uses a LUT baked from the same grading stages. Cutroom leaves authored grades it does not support as written.
+Cutroom edits the colour controls in HyperFrames' `data-color-grading` attribute and keeps the other settings on the original clip. Explicit basic values override preset defaults, including a reset to zero. Direct export bakes colour corrections into a LUT. Spatial effects such as scanlines, grain and vignettes need more than a colour lookup, so the viewer and export use the HyperFrames shader for those clips.
 
 ### Editing proxies
 
@@ -40,7 +56,7 @@ The [Export dialog](editing.md#export) starts a job in a [Node worker](../src/se
 
 ## Agents and MCP
 
-[Native agent adapters](../src/server/agents) run the installed providers with their own configuration and sessions. Both native agents and external clients use the [MCP tools](mcp.md) for project edits. The server exposes those tools over local HTTP at `/mcp`; the [stdio bridge](../src/server/mcp/stdio.ts) forwards requests to it.
+[Native agent adapters](../src/server/agents) run the installed providers with their own configuration and sessions. Both native agents and external clients use the [MCP tools](mcp.md) for project edits. The server exposes those tools over local HTTP at `/mcp`; the [bridge](../src/server/mcp/bridge.ts) forwards requests to it.
 
 ## Contributing
 

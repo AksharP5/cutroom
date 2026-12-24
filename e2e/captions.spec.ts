@@ -582,6 +582,77 @@ test("caption layout follows a drag, cancels with Escape and splits and joins at
   await expect.poll(read).toBe(before);
 });
 
+test("caption colours preview before saving and undo separately from words per line", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Caption colours");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId, style: "karaoke" },
+  });
+  const { file } = CaptionsViewSchema.parse(await generated.json());
+  const read = () => readFile(join(project.path, file), "utf8");
+  const before = await read();
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await page.getByRole("button", { name: "Layout", exact: true }).click();
+  const preview = page.frameLocator("iframe[data-live]");
+  await shownAt(page, preview, 30, "Make [room] for this");
+  const words = preview.locator(".caption-group:visible .caption-word");
+  const loaded = await words.first().evaluate(() => performance.timeOrigin);
+  const choose = async (
+    label: string,
+    index: number,
+    hex: string,
+    css: string,
+  ) => {
+    const swatch = page.getByLabel(`Caption ${label} colour`);
+    const saved = await read();
+    await swatch.evaluate((input: HTMLInputElement, colour) => {
+      const set = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      for (const value of ["#203040", colour]) {
+        set.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }, hex);
+    await expect(words.nth(index)).toHaveCSS("color", css);
+    expect(await read()).toBe(saved);
+    await swatch.dispatchEvent("change");
+    await expect(preview.locator("[data-caption-layout]")).toHaveAttribute(
+      "data-caption-layout",
+      new RegExp(hex),
+    );
+    await expect(words.nth(index)).toHaveCSS("color", css);
+  };
+  await choose("text", 0, "#ffe0b3", "rgb(255, 224, 179)");
+  await choose("highlight", 1, "#6bfde8", "rgb(107, 253, 232)");
+  await page.getByRole("combobox", { name: "Words per line" }).click();
+  await page.getByRole("option", { name: "2", exact: true }).click();
+  await expect(words).toHaveText(["Make", "room"]);
+  await expect(words.nth(1)).toHaveCSS("color", "rgb(107, 253, 232)");
+  await page.keyboard.press("Control+z");
+  await expect(words).toHaveText(["Make", "room", "for", "this"]);
+  await page.keyboard.press("Control+z");
+  await expect(words.nth(1)).toHaveCSS("color", "rgb(255, 213, 74)");
+  await expect(words.first()).toHaveCSS("color", "rgb(255, 224, 179)");
+  await page.keyboard.press("Control+z");
+  await expect(words.first()).toHaveCSS("color", "rgb(255, 255, 255)");
+  expect(await read()).toBe(before);
+  expect(await words.first().evaluate(() => performance.timeOrigin)).toBe(
+    loaded,
+  );
+});
+
 test("the captions lane shows where each line plays and follows cuts, a trim and a nudge of the captions clip, and undo", async ({
   page,
   request,
