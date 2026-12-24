@@ -1048,7 +1048,7 @@ export function Inspector({
                     Audio
                     {subject.audio.length > 1 && (
                       <span className="inspector-subject-detail">
-                        {` · ${audio.label || audio.id}`}
+                        {` · ${clipName(audio)}`}
                       </span>
                     )}
                   </span>
