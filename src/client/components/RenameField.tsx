@@ -4,12 +4,14 @@ import { useEffect, useRef } from "react";
 export function RenameField({
   name,
   extension = name.slice(name.lastIndexOf(".")),
+  label = `Rename ${name}`,
   onCommit,
   onCancel,
 }: {
   name: string;
   /** Shown after the field and kept; empty where the list leaves extensions out. */
   extension?: string;
+  label?: string;
   /** Resolves false when the name was refused and the field stays open to correct it. */
   onCommit(stem: string, by: "key" | "blur"): Promise<boolean>;
   onCancel(): void;
@@ -32,7 +34,7 @@ export function RenameField({
     <span className="media-name media-rename">
       <input
         ref={input}
-        aria-label={`Rename ${name}`}
+        aria-label={label}
         defaultValue={stem}
         spellCheck={false}
         autoComplete="off"

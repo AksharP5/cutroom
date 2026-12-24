@@ -8,7 +8,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
-import { historyStep, menuRow } from "./menus";
+import { historyStep, menuRow, openMenuGroup } from "./menus";
 
 const amplitude = 0.125;
 
@@ -152,8 +152,9 @@ test("a track strip goes by the name its timeline header shows, its role until i
     .getByRole("group", { name: "A1 Audio 1" })
     .locator(".mixer-name")
     .click({ button: "right" });
-  await page
-    .getByRole("menu")
+  await (
+    await openMenuGroup(page, "Role")
+  )
     .getByRole("menuitemradio", { name: "Dialogue", exact: true })
     .click();
   await expect(
@@ -823,12 +824,12 @@ test("changing FX rows remeasures strip meters so silent bars stay unlit and pla
       };
     });
 
-  // At frame 60, A1 is silent while B plays at -18 dBFS (~0.70 of the -60..0 dBFS meter).
+  // At frame 60, A1 is silent while B plays at -18 dBFS (between the fader scale's -12 and -24).
   await seekFrame(page, 60);
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect
     .poll(async () => (await meterState("main")).litRatio)
-    .toBeCloseTo(0.7, 1);
+    .toBeCloseTo(0.38, 1);
   const shortMain = await meterState("main");
   expect((await meterState("track:1")).litRatio).toBeLessThanOrEqual(0.01);
 
@@ -844,10 +845,10 @@ test("changing FX rows remeasures strip meters so silent bars stay unlit and pla
     .toBeLessThanOrEqual(0.01);
   await expect
     .poll(async () => (await meterState("main")).litRatio)
-    .toBeCloseTo(0.7, 1);
+    .toBeCloseTo(0.38, 1);
   await expect
     .poll(async () => (await meterState("main")).peakRatio)
-    .toBeCloseTo(0.7, 1);
+    .toBeCloseTo(0.38, 1);
 
   await page.getByRole("button", { name: "Play", exact: true }).click();
 });

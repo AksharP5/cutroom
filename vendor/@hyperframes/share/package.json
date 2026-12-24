@@ -1,6 +1,6 @@
 {
   "name": "@hyperframes/share",
-  "version": "0.10.46",
+  "version": "0.10.67",
   "description": "Shared review identity, version upload and sharing state for HyperFrames hosts",
   "license": "Apache-2.0",
   "repository": {
@@ -138,11 +138,11 @@
     "access": "public"
   },
   "dependencies": {
-    "@hyperframes/parsers": "0.10.46",
+    "@hyperframes/parsers": "0.10.67",
     "acorn": "^8.17.0",
     "acorn-walk": "^8.3.5",
     "css-tree": "^3.2.1",
     "ignore": "^5.3.2",
-    "linkedom": "^0.18.12"
+    "linkedom": "0.18.12"
   }
 }

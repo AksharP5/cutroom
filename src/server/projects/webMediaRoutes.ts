@@ -31,5 +31,5 @@ export function createWebMediaRoutes(
   api.delete("/projects/:id/media/web", async (c) =>
     c.json(await web.cancel(await store.get(c.req.param("id")))),
   );
-  return { api, dispose: () => web.dispose() };
+  return { api, running: web.running, dispose: () => web.dispose() };
 }

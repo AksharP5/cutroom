@@ -11,17 +11,20 @@ import {
   importSocketPath,
   requestMediaImport,
 } from "../local/mediaImport";
-import { MediaImportSchema } from "../shared/media";
-import { desktopPermission } from "./permissions";
 import {
   connectLocalServer,
-  isApplicationUrl,
   localServerUrl,
   PortConflictError,
-} from "./runtime";
+  requestStop,
+} from "../local/server";
+import type { LocalServer } from "../local/server";
+import { MediaImportSchema } from "../shared/media";
+import { desktopPermission } from "./permissions";
+import { isApplicationUrl } from "./runtime";
 import {
   checkServerBusy,
   createDesktopUpdater,
+  waitBeforeUpdating,
   type DesktopUpdateState,
 } from "./updater";
 
@@ -56,15 +59,12 @@ if (process.env.CUTROOM_NO_SANDBOX === "1")
   app.commandLine.appendSwitch("no-sandbox");
 
 let window: BrowserWindow | undefined;
-let server: Awaited<ReturnType<typeof connectLocalServer>> | undefined;
+let server: LocalServer | undefined;
 let updater: ReturnType<typeof createDesktopUpdater> | undefined;
 let quitting = false;
 let windowShown = false;
 let restartForUpdate = false;
-const imports = new Map<
-  string,
-  { controller: AbortController; projectId: string }
->();
+let waiting: AbortController | undefined;
 const lifetime = new AbortController();
 let startup: Promise<void> | undefined;
 
@@ -89,10 +89,36 @@ async function readAppVersion(root: string): Promise<string> {
   return parsed.version;
 }
 
-async function busyUpdateReason(baseUrl: string): Promise<string | null> {
-  if (imports.size > 0)
-    return "Wait for the media import to finish before updating.";
-  return checkServerBusy(baseUrl);
+/** Null once the server has refused new work and is stopping; otherwise why it must stay up. */
+async function stopForUpdate({
+  baseUrl,
+  owned,
+  stop,
+}: LocalServer): Promise<string | null> {
+  if (owned) {
+    const reason = await checkServerBusy(baseUrl);
+    if (!reason) await stop();
+    return reason;
+  }
+  const answer = await requestStop(
+    importSocketPath(baseUrl, dataDir),
+    "window",
+  );
+  if (answer === "stopping") return null;
+  return waitBeforeUpdating(answer?.work);
+}
+
+/** Leaves the port free for the version a failed update goes back to. */
+async function leaveServer() {
+  if (!server) return;
+  const { baseUrl, closed, stop } = server;
+  const stopping = await requestStop(
+    importSocketPath(baseUrl, dataDir),
+    "window",
+  ).catch(() => undefined);
+  await stop();
+  if (stopping !== "stopping") return;
+  await Promise.race([closed, new Promise((done) => setTimeout(done, 5_000))]);
 }
 
 function currentExecutablePath(): string {
@@ -119,16 +145,62 @@ function relaunchExecutable(executablePath: string) {
   child.unref();
 }
 
+const headless = () =>
+  app.commandLine.getSwitchValue("ozone-platform") === "headless" ||
+  (process.platform === "linux" &&
+    !process.env.DISPLAY &&
+    !process.env.WAYLAND_DISPLAY);
+
 function showStartupError(message: string) {
   console.error(message);
-  if (
-    app.commandLine.getSwitchValue("ozone-platform") === "headless" ||
-    (process.platform === "linux" &&
-      !process.env.DISPLAY &&
-      !process.env.WAYLAND_DISPLAY)
-  )
-    return;
-  dialog.showErrorBox("Cutroom could not open", message);
+  if (!headless()) dialog.showErrorBox("Cutroom could not open", message);
+}
+
+/** Stays up while another version finishes its work, and says what that is. */
+function showWaiting(message: string, version: string) {
+  waiting?.abort();
+  const current = new AbortController();
+  waiting = current;
+  console.log(message);
+  if (headless()) return;
+  void dialog
+    .showMessageBox({
+      type: "info",
+      message,
+      detail: `Cutroom ${version} opens when it is done.`,
+      buttons: ["Quit"],
+      signal: current.signal,
+    })
+    .then(() => {
+      if (!current.signal.aborted) app.quit();
+    });
+}
+
+async function connect(root: string, version: string) {
+  const joined = await connectLocalServer({
+    root,
+    baseUrl: localServerUrl(process.env.CUTROOM_PORT),
+    expectedVersion: version,
+    runtimeBin: app.isPackaged
+      ? join(process.resourcesPath, "runtime", "bin")
+      : undefined,
+    client: "window",
+    onBusy: (message) => showWaiting(message, version),
+    signal: lifetime.signal,
+  }).finally(() => waiting?.abort());
+  server = joined;
+  // Someone may stop the server by hand while the window still needs one.
+  void joined.closed
+    ?.then(async () => {
+      if (window && server === joined) await connect(root, version);
+    })
+    .catch((error: unknown) => {
+      if (!quitting)
+        showStartupError(
+          error instanceof Error ? error.message : String(error),
+        );
+    });
+  return joined;
 }
 
 function broadcastUpdateState(state: DesktopUpdateState) {
@@ -160,17 +232,7 @@ async function start() {
   });
   await updater.init();
 
-  const baseUrl = localServerUrl(process.env.CUTROOM_PORT);
-  const runtimeBin = app.isPackaged
-    ? join(process.resourcesPath, "runtime", "bin")
-    : undefined;
-  server = await connectLocalServer({
-    root,
-    baseUrl,
-    expectedVersion: currentVersion,
-    runtimeBin,
-    signal: lifetime.signal,
-  });
+  const { baseUrl } = await connect(root, currentVersion);
   if (quitting) return;
   window = new BrowserWindow({
     title: "Cutroom",
@@ -206,28 +268,22 @@ async function start() {
       projectId: z.string().min(1),
       id: z.uuid(),
     }).parse(value);
-    if (imports.has(id)) throw new Error("This import is already running.");
-    const controller = new AbortController();
-    imports.set(id, { controller, projectId });
-    try {
-      return await requestMediaImport(importSocket, projectId, paths, {
-        id,
-        signal: controller.signal,
-        progress: (progress) => {
-          if (!event.sender.isDestroyed())
-            event.sender.send("cutroom:import-progress", id, progress);
-        },
-      });
-    } finally {
-      imports.delete(id);
-    }
+    return requestMediaImport(importSocket, projectId, paths, {
+      id,
+      outlivesCaller: true,
+      progress: (progress) => {
+        if (!event.sender.isDestroyed())
+          event.sender.send("cutroom:import-progress", id, progress);
+      },
+    });
   });
   ipcMain.handle("cutroom:cancel-import", async (event, value: unknown) => {
     if (!fromCutroom(event))
       throw new Error("Only Cutroom can cancel a media import.");
-    const id = z.uuid().parse(value);
-    const active = imports.get(id);
-    if (active) await cancelMediaImport(importSocket, active.projectId, id);
+    const { projectId, id } = z
+      .object({ projectId: z.string().min(1), id: z.uuid() })
+      .parse(value);
+    await cancelMediaImport(importSocket, projectId, id);
   });
   ipcMain.handle("cutroom:reveal", async (event, value: unknown) => {
     if (!fromCutroom(event)) throw new Error("Only Cutroom can reveal a file.");
@@ -282,7 +338,7 @@ async function start() {
       throw new Error("Only Cutroom can restart to apply an update.");
     if (!updater?.hasPendingUpdate())
       return { ok: false, reason: "No update is ready to install." };
-    const reason = await busyUpdateReason(baseUrl);
+    const reason = await checkServerBusy(baseUrl);
     if (reason) return { ok: false, reason };
     restartForUpdate = true;
     window?.close();
@@ -340,12 +396,18 @@ async function start() {
     });
   });
   window.on("closed", () => {
-    for (const { controller } of imports.values()) controller.abort();
     window = undefined;
   });
-  await window.loadURL(baseUrl);
+  // Closing the window while its page loads is not a failure to open.
+  let closing = false;
+  window.once("close", () => {
+    closing = true;
+  });
+  await window.loadURL(baseUrl).catch((error: unknown) => {
+    if (!closing) throw error;
+  });
   if (process.env.CUTROOM_DESKTOP_DEBUG === "1")
-    window.webContents.openDevTools({ mode: "detach" });
+    window?.webContents.openDevTools({ mode: "detach" });
 }
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
@@ -371,9 +433,7 @@ else {
         updater?.hasPendingUpdate() &&
         (restartForUpdate || updater.isEnabled());
       const busy =
-        shouldActivate && server
-          ? await busyUpdateReason(server.baseUrl)
-          : null;
+        shouldActivate && server ? await stopForUpdate(server) : null;
       await server?.stop();
       if (shouldActivate && updater) {
         if (busy) {
@@ -411,7 +471,7 @@ else {
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof PortConflictError) {
       // A port conflict is not a broken release: keep current and trial markers intact and exit 0.
-      await server?.stop().catch(() => {});
+      await leaveServer();
       await updater?.dispose();
       showStartupError(message);
       app.exit(0);
@@ -421,14 +481,14 @@ else {
     if (!windowShown) {
       if (process.env.CUTROOM_MANAGED_LAUNCHER === "1") {
         // Leave trial markers intact and exit non-zero so the managed launcher rolls back and relaunches.
-        await server?.stop().catch(() => {});
+        await leaveServer();
         await updater?.dispose();
         app.exit(1);
         return;
       }
       const rolled = await updater?.rollbackFailedTrial().catch(() => null);
       if (rolled) {
-        await server?.stop().catch(() => {});
+        await leaveServer();
         await updater?.dispose();
         relaunchExecutable(currentExecutablePath());
         app.exit(0);

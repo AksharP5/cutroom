@@ -1,15 +1,17 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent, PointerEvent } from "react";
-import { CaretRight, X } from "@phosphor-icons/react";
+import { CaretRight, FilePlus, FolderPlus, X } from "@phosphor-icons/react";
 import { z } from "zod";
 import { protectedPath } from "../../../shared/sourcePaths";
 import { subscribeProjectEvents } from "../../api";
 import { openContextMenu, revealRows } from "../../components/ContextMenu";
+import { RenameField } from "../../components/RenameField";
 import { focusPanel } from "../../keymap";
 import { showToast, useWorkspace } from "../../workspace";
 import { inspectorSubject } from "../inspector/fields";
 import { useTimeline } from "../timeline";
 import {
+  createFile,
   openFile,
   resolveOutside,
   revealClip,
@@ -31,7 +33,13 @@ interface Folder {
   files: string[];
 }
 
-/** Folders first, then files, each by name. */
+/** A file or folder being named inside `parent`, the project folder when empty. */
+interface Draft {
+  kind: "file" | "folder";
+  parent: string;
+}
+
+/** Folders first, then files, each by name. A path ending in a slash is a folder with no file yet. */
 function fileTree(paths: readonly string[]): Folder {
   const root: Folder = { name: "", path: "", folders: [], files: [] };
   for (const path of [...paths].sort((a, b) => a.localeCompare(b))) {
@@ -46,7 +54,7 @@ function fileTree(paths: readonly string[]): Folder {
       }
       folder = next;
     }
-    folder.files.push(path);
+    if (!path.endsWith("/")) folder.files.push(path);
   }
   return root;
 }
@@ -105,6 +113,9 @@ function FolderRows({
   current,
   edited,
   expanded,
+  draft,
+  onName,
+  onCancel,
   onToggle,
   onMenu,
 }: {
@@ -112,18 +123,32 @@ function FolderRows({
   current: string | undefined;
   edited: boolean;
   expanded: ReadonlySet<string>;
+  draft: Draft | null;
+  onName(name: string, by: "key" | "blur"): Promise<boolean>;
+  onCancel(): void;
   onToggle(path: string, open: boolean): void;
-  onMenu(event: MouseEvent<HTMLElement>, path: string): void;
+  onMenu(event: MouseEvent<HTMLElement>, path: string, folder?: boolean): void;
 }) {
   return (
     <ul>
+      {draft?.parent === folder.path && (
+        <li key={draft.kind}>
+          <RenameField
+            name=""
+            extension=""
+            label={`New ${draft.kind} name`}
+            onCommit={onName}
+            onCancel={onCancel}
+          />
+        </li>
+      )}
       {folder.folders.map((child) => (
         <li key={child.path}>
           <details
             open={expanded.has(child.path)}
             onToggle={(event) => onToggle(child.path, event.currentTarget.open)}
           >
-            <summary onContextMenu={(event) => onMenu(event, child.path)}>
+            <summary onContextMenu={(event) => onMenu(event, child.path, true)}>
               <CaretRight size={10} weight="bold" />
               {child.name}
             </summary>
@@ -133,6 +158,9 @@ function FolderRows({
                 current={current}
                 edited={edited}
                 expanded={expanded}
+                draft={draft}
+                onName={onName}
+                onCancel={onCancel}
                 onToggle={onToggle}
                 onMenu={onMenu}
               />
@@ -194,19 +222,14 @@ export function CodePanel({
   const saving = useCode((state) => state.saving);
   const outside = useCode((state) => state.outside);
   const files = useProjectFiles(projectId, open);
-  const tree = useMemo(() => fileTree(files), [files]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const tree = useMemo(
+    () => fileTree(draft?.parent ? [...files, `${draft.parent}/`] : files),
+    [files, draft],
+  );
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [loaded, setLoaded] = useState(open);
-  const panel = useRef<HTMLElement>(null);
-
-  useEffect(() => startCode(projectId), [projectId]);
-  useEffect(() => {
-    if (open) setLoaded(true);
-  }, [open]);
-  // The open file's folders unfold, so the tree shows where it is.
-  useEffect(() => {
-    if (!file) return;
-    const parts = file.path.split("/").slice(0, -1);
+  const unfold = (folder: string) => {
+    const parts = folder.split("/").filter(Boolean);
     const folders = parts.map((_, index) =>
       parts.slice(0, index + 1).join("/"),
     );
@@ -215,6 +238,18 @@ export function CodePanel({
         ? current
         : new Set([...current, ...folders]),
     );
+  };
+  const [loaded, setLoaded] = useState(open);
+  const panel = useRef<HTMLElement>(null);
+  const newFile = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => startCode(projectId), [projectId]);
+  useEffect(() => {
+    if (open) setLoaded(true);
+  }, [open]);
+  // The open file's folders unfold, so the tree shows where it is.
+  useEffect(() => {
+    if (file) unfold(file.path.split("/").slice(0, -1).join("/"));
   }, [file?.path]);
   // While open, the panel shows the selected clip's element, or else the open composition.
   useEffect(() => {
@@ -244,11 +279,50 @@ export function CodePanel({
     focusPanel(document.querySelector<HTMLElement>(".edit-timeline"));
   }, [open]);
 
-  const menu = (event: MouseEvent<HTMLElement>, path: string) =>
+  const start = (kind: Draft["kind"], parent = "") => {
+    unfold(parent);
+    setDraft({ kind, parent });
+  };
+  // A folder is kept by the files in it, so naming one asks for its first file.
+  const name = async (typed: string, by: "key" | "blur") => {
+    if (!draft) return true;
+    const path = [...draft.parent.split("/"), ...typed.split("/")]
+      .filter(Boolean)
+      .join("/");
+    if (draft.kind === "folder") {
+      start("file", path);
+      return true;
+    }
+    const created = await createFile(path);
+    if (created === null) return false;
+    setDraft(null);
+    if (by === "blur") return true;
+    const shown = await openFile(created);
+    panel.current
+      ?.querySelector<HTMLElement>(
+        shown ? ".cm-content" : ".code-files .icon-button",
+      )
+      ?.focus();
+    return true;
+  };
+  const cancel = () => {
+    if (panel.current?.contains(document.activeElement))
+      newFile.current?.focus();
+    setDraft(null);
+  };
+
+  const menu = (event: MouseEvent<HTMLElement>, path: string, folder = false) =>
     openContextMenu(
       event,
       path,
       [
+        ...(folder
+          ? [
+              { label: "New file", run: () => start("file", path) },
+              { label: "New folder", run: () => start("folder", path) },
+              "separator" as const,
+            ]
+          : []),
         {
           label: "Copy path",
           run: () =>
@@ -281,22 +355,48 @@ export function CodePanel({
       data-open={open}
     >
       <nav className="code-files" aria-label="Project files">
-        <FolderRows
-          folder={tree}
-          current={file?.path}
-          edited={edited}
-          expanded={expanded}
-          onToggle={(path, isOpen) =>
-            setExpanded((current) => {
-              if (current.has(path) === isOpen) return current;
-              const next = new Set(current);
-              if (isOpen) next.add(path);
-              else next.delete(path);
-              return next;
-            })
-          }
-          onMenu={menu}
-        />
+        <header>
+          <button
+            ref={newFile}
+            type="button"
+            className="icon-button"
+            aria-label="New file"
+            data-tip="New file"
+            onClick={() => start("file")}
+          >
+            <FilePlus />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="New folder"
+            data-tip="New folder"
+            onClick={() => start("folder")}
+          >
+            <FolderPlus />
+          </button>
+        </header>
+        <div className="code-tree">
+          <FolderRows
+            folder={tree}
+            current={file?.path}
+            edited={edited}
+            expanded={expanded}
+            draft={draft}
+            onName={name}
+            onCancel={cancel}
+            onToggle={(path, isOpen) =>
+              setExpanded((current) => {
+                if (current.has(path) === isOpen) return current;
+                const next = new Set(current);
+                if (isOpen) next.add(path);
+                else next.delete(path);
+                return next;
+              })
+            }
+            onMenu={menu}
+          />
+        </div>
       </nav>
       <div className="code-file">
         <header>

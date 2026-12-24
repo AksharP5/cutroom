@@ -4,6 +4,9 @@ import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { _setDownloadFetchForTests } from "@hyperframes/engine";
 import { createApp } from "../src/server/app";
+import { createLifetime } from "../src/server/lifetime";
+import { createReviewService } from "../src/server/projects/review";
+import { createWebMedia } from "../src/server/projects/webMedia";
 import type { Project } from "../src/shared/project";
 import { WebMediaSchema } from "../src/shared/webMedia";
 
@@ -257,4 +260,49 @@ test("at most four files download at once, and stylesheets never hold up the fil
   });
   expect(most).toBe(4);
   expect(await readdir(assets)).toHaveLength(already + 18);
+});
+
+test("a download cancelled before its first file starts asks for nothing and ends", async () => {
+  const before = page(`<img src="${site}/logo.png">`);
+  await Bun.write(join(project.path, "index.html"), before);
+  const asked = serve({ [`${site}/logo.png`]: () => new Response(picture) });
+  const media = createWebMedia(
+    runtime.projects,
+    createReviewService(runtime.projects),
+  );
+  const started = media.start(project, new Set([`${site}/logo.png`]), {});
+  expect((await media.cancel(project)).download).toBeNull();
+  await started;
+  expect(asked).toEqual([]);
+  expect(await source("index.html")).toBe(before);
+});
+
+test("the server refuses to stop while a web file downloads", async () => {
+  await Bun.write(
+    join(project.path, "index.html"),
+    page(`<img src="${site}/logo.png">`),
+  );
+  const answer = Promise.withResolvers<Response>();
+  serve({ [`${site}/logo.png`]: () => answer.promise });
+  let closed = false;
+  const lifetime = createLifetime({
+    work: runtime.activeWork,
+    connected: () => true,
+    quietMs: () => undefined,
+    close: () => (closed = true),
+  });
+  const stop = () =>
+    lifetime.control(
+      new Request("http://local/stop?window", { method: "POST" }),
+    );
+  await web("POST", { urls: [`${site}/logo.png`] });
+  const refusal = await stop();
+  expect(refusal?.status).toBe(409);
+  expect(await refusal?.json()).toMatchObject({ work: { importing: true } });
+  expect(closed).toBe(false);
+
+  answer.resolve(new Response(picture));
+  await downloaded();
+  expect((await stop())?.status).toBe(202);
+  expect(closed).toBe(true);
 });

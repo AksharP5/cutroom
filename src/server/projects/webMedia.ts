@@ -607,6 +607,7 @@ export function createWebMedia(store: ProjectStore, reviews: ReviewService) {
 
   return {
     status,
+    running: () => jobs.size > 0,
     async start(project: Project, urls: ReadonlySet<string>, caller: Caller) {
       if (jobs.has(project.id))
         throw new HttpError(409, "This project's web files are downloading.");
