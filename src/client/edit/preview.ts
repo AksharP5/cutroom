@@ -15,6 +15,7 @@ import {
   PreviewFrameStatusSchema,
   PlaybackClockSchema,
   PreviewReplySchema,
+  PreviewSoundsSchema,
   PreviewTimingSchema,
   PreviewUnloadedSchema,
   RampAudioFailedSchema,
@@ -37,6 +38,7 @@ import type {
   PictureHit,
   PlaybackClock,
   ShownClip,
+  PreviewSounds,
   PreviewState,
   TrackGainPreview,
 } from "../../shared/preview";
@@ -906,10 +908,70 @@ export function connectPreview(
     if (applied) state = { ...state, mixSignature: snapshot.signature };
     return applied;
   };
+  /** The saved source whose sounds this page plays, once it is not the one it loaded. */
+  let heard: string | undefined;
+  /** The mix of the page's last whole update, while it plays newer sounds than that. */
+  let beneath: Omit<PreviewSounds, "sounds"> | undefined;
+  let savedSounds: PreviewSounds | null = null;
+  let soundReads = 0;
   return {
     player,
     mix,
     layout,
+    get heard() {
+      return heard ?? saved?.source;
+    },
+    /** The version and mix of the page's last whole update, while it plays newer sounds. */
+    get beneath() {
+      return beneath;
+    },
+    /** The last saved sounds read for this page. */
+    get savedSounds() {
+      return savedSounds;
+    },
+    /** Reads the saved sounds this page may take without a compile; null when it may not. */
+    async readSounds() {
+      const shown = beneath?.signature ?? state.mixSignature;
+      if (!timingAllowed || !shown) return null;
+      const read = ++soundReads;
+      const url = new URL(frame.src);
+      // Names the page as a mix check does: this asks about it, not for it.
+      url.searchParams.set(
+        "cutroom-layout",
+        url.searchParams.get("document") ?? "",
+      );
+      url.searchParams.delete("document");
+      url.searchParams.set("cutroom-sound-timing", shown);
+      const sounds = await fetch(url, { signal: closing.signal })
+        .then(async (response) =>
+          response.ok ? PreviewSoundsSchema.parse(await response.json()) : null,
+        )
+        .catch((reason) => {
+          console.debug("The saved sounds need a fresh document:", reason);
+          return null;
+        });
+      if (read === soundReads) savedSounds = sounds;
+      return sounds;
+    },
+    /**
+     * Plays saved sounds without stopping what plays, and says whether the page took them. A Play
+     * sent after this call starts with them. The page still holds those `beneath`, so they need no
+     * list.
+     */
+    async joinSounds(sounds: NonNullable<typeof beneath> | PreviewSounds) {
+      const shown = state.mixSignature;
+      if (!shown) return false;
+      const reply = await request("sounds", { ...sounds, shown });
+      if (reply.mixApplied !== true) return false;
+      const under = beneath ?? {
+        version: heard ?? saved?.source ?? "",
+        signature: shown,
+      };
+      beneath = sounds.signature === under.signature ? undefined : under;
+      heard = sounds.version;
+      state = { ...state, mixSignature: sounds.signature };
+      return true;
+    },
     /** Whether the footage pipeline draws root videos beneath this document, and which. */
     pipeline: (
       active: boolean,
@@ -1159,6 +1221,8 @@ export function connectPreview(
     ) {
       if (!timingAllowed || !timingRevision)
         throw new Error("The preview has no timing revision.");
+      if (beneath)
+        throw new Error("Only this page's sound has the last saved edit.");
       const shown = Object.values(timingScenes)
         .map((hash) => `&cutroom-scene=${encodeURIComponent(hash)}`)
         .join("");
@@ -1245,6 +1309,7 @@ export function connectPreview(
         throw new Error(
           "The preview did not acknowledge the saved timing revision.",
         );
+      heard = snapshot.version;
       return true;
     },
     dispose,

@@ -8,9 +8,9 @@
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 // A Play from where nothing has played yet waits for the media there to have data before the
-// clock starts.
+// clock starts. Saved sounds join a playing mix without restarting it.
 import { setRuntimeVolume } from "./runtimeVolume";
-import type { AudioRun } from "./hfProtocol";
+import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
 import { restSceneAt, sceneRestingAt, takeSceneRedrawDue } from "./sceneRest";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
@@ -241,6 +241,7 @@ import {
 import { TransportClock } from "./clock";
 import { WebAudioTransport } from "./webAudioTransport";
 import { decodesFirst } from "./decodesFirst";
+import { sameAutomation, soundsSteady } from "./steadySound";
 import { watchAudioLoadErrors } from "./mediaLoadFailure";
 import {
   classifyWebAudioMediaRoute,
@@ -7055,11 +7056,15 @@ export function initSandboxRuntimeModular(): void {
     );
   };
   // Within one play generation, so a clip added mid-play joins the mix without restarting it.
+  /** Each clip's last schedule: a decode asked for by an earlier one must not play. */
+  const webAudioPlans = new WeakMap<HTMLMediaElement, symbol>();
   const scheduleWebAudioFor = (clips: HTMLMediaElement[], gen: number) => {
     if (laterWebAudio.gen !== gen) laterWebAudio = { gen, clips: [] };
     const now = clock.now();
     const horizon = webAudioHorizon();
     for (const rawEl of clips) {
+      const plan = Symbol();
+      webAudioPlans.set(rawEl, plan);
       if (audioRun?.followers.has(rawEl) || isSilencedByHidden(rawEl) || claimedByParent(rawEl))
         continue;
       const compStart = resolveAbsoluteMediaStartSeconds(rawEl);
@@ -7117,6 +7122,7 @@ export function initSandboxRuntimeModular(): void {
         if (scheduled && state.playbackRate === 1 && decodesFirst(rawEl, webAudio)) {
           void webAudio.decodeAudioElement(rawEl).then(async (buffer) => {
             if (!buffer || !clock.isPlaying() || gen !== webAudio.currentGeneration()) return;
+            if (webAudioPlans.get(rawEl) !== plan || !rawEl.isConnected) return;
             const played = await webAudio.schedulePlayback(
               rawEl,
               buffer,
@@ -7162,6 +7168,7 @@ export function initSandboxRuntimeModular(): void {
         }
         void webAudio.decodeAudioElement(rawEl).then((buffer) => {
           if (!buffer || !clock.isPlaying()) return;
+          if (webAudioPlans.get(rawEl) !== plan || !rawEl.isConnected) return;
           void webAudio.schedulePlayback(
             rawEl,
             buffer,
@@ -7178,6 +7185,115 @@ export function initSandboxRuntimeModular(): void {
       });
     }
   };
+
+  // Saved sounds join the mix: what sounds now keeps its element and graph, and only what is still
+  // to come is scheduled again.
+  const joinSounds = (update: SoundUpdate, steadySeconds: number | null): boolean => {
+    const { removed, added, changed, covered, run } = update;
+    const playing = clock.isPlaying();
+    const now = clock.now();
+    const restarts = steadySeconds === null;
+    const until = now + (steadySeconds ?? 0) * Math.max(1, state.playbackRate);
+    const followed = (el: Element) => run?.owner === el || run?.followers.has(el as HTMLMediaElement);
+    const nextOf = new Map(
+      changed.map(({ element, values }) => [
+        element,
+        {
+          getAttribute: (name: string) =>
+            Object.hasOwn(values, name) ? values[name]! : element.getAttribute(name),
+        },
+      ]),
+    );
+    if (playing && !restarts) {
+      // A run plays its clips through one element, which its new end alone can cut short.
+      if (audioRun && (!run || run.owner !== audioRun.owner)) return false;
+      if (audioRun && run && audioRun.end !== run.end && Math.min(audioRun.end, run.end) < until)
+        return false;
+      const inRun = (el: HTMLMediaElement) => audioRun?.owner === el || audioRun?.followers.has(el);
+      const steady = [
+        ...removed.map((el) => [el, null] as const),
+        ...changed.map(({ element }) => [element, nextOf.get(element)!] as const),
+        ...added.map(({ element }) => [null, element] as const),
+      ].every(
+        ([before, after]) =>
+          (before && inRun(before)) || soundsSteady(before, after, now, until),
+      );
+      if (!steady) return false;
+      const same = covered.every(({ element, values }) => {
+        const start = Number(element.dataset.start);
+        const from = Number(values["data-start"]) - start;
+        const until = from + Number(values["data-duration"]);
+        const piece = { getAttribute: (name: string) => values[name] ?? null };
+        return sameAutomation(element, piece, Math.max(now - start, from), until, from);
+      });
+      if (!same) return false;
+    } else if (audioRun && !run) return false;
+    const sounding = new Set<HTMLMediaElement>();
+    if (playing && !restarts)
+      for (const { element } of changed) {
+        const window = playedMediaWindow(element, resolveAbsoluteMediaStartSeconds(element));
+        if (now < window.start || now >= window.end) continue;
+        const next = nextOf.get(element)!;
+        // Its automation is booked already, so an edit must leave what is still to play of it.
+        if (
+          !followed(element) &&
+          !sameAutomation(
+            element,
+            next,
+            now - window.start,
+            Number(next.getAttribute("data-duration")),
+          )
+        )
+          return false;
+        sounding.add(element);
+      }
+    const undo: (() => void)[] = [];
+    for (const { element, values } of changed)
+      for (const [name, value] of Object.entries(values)) {
+        const old = element.getAttribute(name);
+        undo.push(() =>
+          old === null ? element.removeAttribute(name) : element.setAttribute(name, old),
+        );
+        if (value === null) element.removeAttribute(name);
+        else element.setAttribute(name, value);
+      }
+    for (const el of sounding)
+      if (!followed(el) && !webAudio.canRetimeEnd(el)) {
+        for (const step of undo) step();
+        return false;
+      }
+    for (const el of removed) el.remove();
+    for (const { place } of added) place();
+    const left = [...(audioRun?.followers ?? [])].filter((el) => el.isConnected && !followed(el));
+    if (audioRun || run) {
+      audioRun = run;
+      mediaClipIndex = null;
+    }
+    releaseDetachedMedia();
+    bindMediaMetadataListeners();
+    if (!playing || restarts) {
+      state.mediaForceSyncNextTick = true;
+      if (playing) {
+        webAudio.stopAll();
+        scheduleWebAudioForActiveClips();
+      }
+      return true;
+    }
+    for (const el of sounding)
+      if (!followed(el))
+        webAudio.retimeEnd(el, Number(el.dataset.duration), clock.now());
+    const due = new Set<HTMLMediaElement>(
+      [...[...changed, ...added].map(({ element }) => element), ...left].filter(
+        (el) => !sounding.has(el) && !followed(el),
+      ),
+    );
+    webAudio.releaseScheduled(due);
+    laterWebAudio.clips = laterWebAudio.clips.filter(({ el }) => !due.has(el) && el.isConnected);
+    if (openWebAudio() && !state.nativeMediaSyncDisabled && !state.webAudioMediaDisabled)
+      scheduleWebAudioFor([...due].filter(joinsWebAudio), webAudio.currentGeneration());
+    return true;
+  };
+  window.__hf.joinSounds = joinSounds;
 
   // Apply a new playback rate to the WebAudio transport. Unbounded sources are
   // rescaled in place; but a bounded source's window was baked into start()'s

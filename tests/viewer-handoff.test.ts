@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { mock } from "node:test";
 import {
+  createPageSeparation,
   createViewerWait,
   transitionHandoff,
 } from "../src/client/edit/viewerHandoff";
@@ -399,4 +400,18 @@ test("the wait notice shows at 300 ms and clears synchronously", () => {
   } finally {
     mock.timers.reset();
   }
+});
+
+test("each new page takes a browser process apart from the page it replaces", () => {
+  const separate = createPageSeparation();
+  expect(separate(1, undefined)).toBe(false);
+  expect(separate(2, 1)).toBe(true);
+  // The second page is dropped for a quick second edit, then for an Undo that keeps the first.
+  expect(separate(3, 1)).toBe(true);
+  expect(separate(4, 1)).toBe(true);
+  // Once page 4 is confirmed, it keeps its answer beside the page that replaces it.
+  expect(separate(4, 4)).toBe(true);
+  expect(separate(5, 4)).toBe(false);
+  expect(separate(5, 5)).toBe(false);
+  expect(separate(6, 5)).toBe(true);
 });
