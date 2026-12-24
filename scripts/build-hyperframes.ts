@@ -126,6 +126,15 @@ async function build() {
           workspace,
         );
       }
+      run(
+        [
+          process.execPath,
+          join(workspace, "node_modules/typescript/bin/tsc"),
+          "-p",
+          "tsconfig.runtime.json",
+        ],
+        join(workspace, "packages/core"),
+      );
     }
 
     for (const sourceManifest of packages) {
