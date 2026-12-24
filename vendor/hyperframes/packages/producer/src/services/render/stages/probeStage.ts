@@ -57,6 +57,7 @@ import {
 } from "@hyperframes/engine";
 import {
   MEDIA_RENDER_ID_ATTR,
+  durationToFrameCount,
   fpsToNumber,
   normalizeRateSpec,
   readMediaStart,
@@ -78,6 +79,7 @@ import {
 import {
   closeFileServerSafely,
   createFileServer,
+  type FileServerOptions,
   type FileServerHandle,
   VIRTUAL_TIME_SHIM,
 } from "../../fileServer.js";
@@ -88,11 +90,12 @@ import {
   BROWSER_MEDIA_EPSILON,
   noteCaptureActivity,
   projectBrowserEndToCompositionTimeline,
+  reportFilmWalkProgress,
   resolveBrowserMediaEnd,
   writeCompiledArtifacts,
   type CompositionMetadata,
 } from "../shared.js";
-import type { RenderConfig, RenderJob } from "../../renderOrchestrator.js";
+import type { ProgressCallback, RenderConfig, RenderJob } from "../../renderOrchestrator.js";
 import { isActionableProbeFailure } from "./probeFailures.js";
 import {
   dropMediaOutsideProject,
@@ -108,6 +111,7 @@ export interface ProbeStageInput {
   measuresShownBoxes?: boolean;
   recordReferenceBackground?: CaptureOptions["recordReferenceBackground"];
   onSetupPassed?: CaptureOptions["onSetupPassed"];
+  onMissingFile?: FileServerOptions["onMissingFile"];
   job: RenderJob;
   cfg: EngineConfig;
   /**
@@ -129,16 +133,7 @@ export interface ProbeStageInput {
   deviceScaleFactor: number;
   subTimelineWaitMemo: SubTimelineWaitMemo;
   staticDedupMemo?: StaticDedupMemo;
-}
-
-const FRAME_BOUNDARY_EPSILON = 1e-3;
-
-function durationToFrameCount(duration: number, fps: number): number {
-  const rawFrameCount = duration * fps;
-  const nearestFrame = Math.round(rawFrameCount);
-  return Math.abs(rawFrameCount - nearestFrame) <= FRAME_BOUNDARY_EPSILON
-    ? nearestFrame
-    : Math.ceil(rawFrameCount);
+  onProgress?: ProgressCallback;
 }
 
 export interface ProbeStageResult {
@@ -645,6 +640,7 @@ export async function runProbeStage(input: ProbeStageInput): Promise<ProbeStageR
         captureOverrides: cfg.captureOverrides,
         allowOutsideProjectAssets: job.config.allowOutsideProjectAssets,
         includeOutsideScripts: job.config.includeOutsideScripts,
+        onMissingFile: input.onMissingFile,
       });
       assertNotAborted();
 
@@ -1042,6 +1038,10 @@ export async function runProbeStage(input: ProbeStageInput): Promise<ProbeStageR
             composition.audios.map((audio) => audio.id),
             composition.duration,
             fpsToNumber(job.config.fps),
+            (done, total) => {
+              assertNotAborted();
+              reportFilmWalkProgress(job, "volume", done, total, input.onProgress);
+            },
           ),
         );
         assertNotAborted();
@@ -1065,7 +1065,10 @@ export async function runProbeStage(input: ProbeStageInput): Promise<ProbeStageR
           videoCount: composition.videos.length,
         });
         const visibilityWindows = await probeStep("finding when each video is on screen", () =>
-          discoverVideoVisibilityFromTimeline(session.page, composition.duration),
+          discoverVideoVisibilityFromTimeline(session.page, composition.duration, (done, total) => {
+            assertNotAborted();
+            reportFilmWalkProgress(job, "videos", done, total, input.onProgress);
+          }),
         );
         assertNotAborted();
 
@@ -1137,7 +1140,7 @@ export async function runProbeStage(input: ProbeStageInput): Promise<ProbeStageR
   const browserProbeMs = Date.now() - probeStart;
 
   const duration = composition.duration;
-  const totalFrames = durationToFrameCount(duration, fpsToNumber(job.config.fps));
+  const totalFrames = durationToFrameCount(duration, job.config.fps);
 
   if (duration <= 0) {
     // Gather diagnostics to help users understand why the render would produce a black video.

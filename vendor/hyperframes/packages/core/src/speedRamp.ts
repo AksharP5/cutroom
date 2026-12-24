@@ -2,23 +2,21 @@
 // let a hold change speed on its next point.
 /** A ramp is a `rate` lane in `data-automation`; `sourceTimeAt` is the one rate-to-time mapping consumers share. */
 
-import { RATE_TARGET, sampleAutomationLane, type HfAutomationLane } from "./audioAutomation.js";
+import {
+  RATE_TARGET,
+  sampleAutomationLane,
+  shiftAutomationLane,
+  type HfAutomationLane,
+} from "./audioAutomation.js";
 import { laneFromAttr } from "./runtime/audioAutomationVolume.js";
 import { MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE } from "./playbackRateBounds.js";
 
 /** A constant multiplier, or a lane whose `v` is the multiplier over clip-local time. */
 export type RateSpec = number | HfAutomationLane;
 
-/**
- * The lane as seen from `dt` seconds into the clip: what a renderer sees after it trims the clip's start.
- * Shifts the clip clock, so trims and splits keep the authored points and integration grid.
- */
-export function shiftRateLane(spec: number, dt: number): number;
-export function shiftRateLane(spec: HfAutomationLane, dt: number): HfAutomationLane;
-export function shiftRateLane(spec: RateSpec, dt: number): RateSpec;
+/** The rate as seen from `dt` seconds into the clip: what a renderer sees after it trims the clip's start. */
 export function shiftRateLane(spec: RateSpec, dt: number): RateSpec {
-  if (typeof spec === "number" || dt === 0) return spec;
-  return { ...spec, offset: (spec.offset ?? 0) + dt };
+  return typeof spec === "number" ? spec : shiftAutomationLane(spec, dt, "log");
 }
 
 const CELLS_PER_SEGMENT = 48;

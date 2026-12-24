@@ -58,7 +58,7 @@ import {
   MEDIA_VISUAL_STYLE_PROPERTIES,
 } from "../inline-scripts/parityContract";
 import { readVariablesForElement } from "./variableScope";
-import { isWebKit, mediaElementTime } from "./mediaClock";
+import { isWebKit, mediaElementTime, playInPage } from "./mediaClock";
 import { swallow } from "./diagnostics";
 import { createRecordFilter } from "./mutationRecords";
 import { findInjectedRenderFrame } from "./renderFrameSibling";
@@ -296,6 +296,10 @@ type LutCacheEntry =
   | { state: "error"; message: string };
 
 const LUT_CACHE = new Map<string, LutCacheEntry>();
+
+export function resetColorGradingLutCacheForTests(): void {
+  LUT_CACHE.clear();
+}
 const COLOR_GRADING_CANVAS_ATTR = "data-hf-color-grading-canvas";
 const COLOR_GRADING_CANVAS_CLASS = "__hf_color_grading_canvas__";
 const MAX_GRADING_CANVAS_PIXELS = 1 << 24;
@@ -4625,7 +4629,7 @@ export function createColorGradingRuntime(pausedMediaLease?: {
     // Borrowed before play(): the runtime stops anything running under a paused
     // clock, and the capture-phase `play` listener makes that immediate.
     pausedMediaLease?.lease(element);
-    void element.play().catch(() => undefined);
+    void playInPage(element).catch(() => undefined);
     return () => {
       pausedMediaLease?.release(element);
       element.pause();

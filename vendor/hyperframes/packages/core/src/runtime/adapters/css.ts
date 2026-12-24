@@ -1,7 +1,7 @@
 // Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, to drive ::before and ::after animations on their element's clip time, and to take over animations a selector starts after discovery.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
-import { isHtmlElement } from "../domRealm";
+import { isHtmlElement, isSvgGraphicsElement } from "../domRealm";
 import { holdAnimationAt } from "./_holdAnimationAt";
 
 // "" is the element itself.
@@ -15,8 +15,7 @@ export function createCssAdapter(params?: {
   hasEntries: () => boolean;
 } {
   let entries: Array<{
-    el: HTMLElement;
-    pseudo: PseudoElement;
+    el: HTMLElement | SVGGraphicsElement;
     baseDelay: string;
     basePlayState: string;
     cycleSeconds: number;
@@ -26,7 +25,7 @@ export function createCssAdapter(params?: {
   let entriesByElement = new Map<Element, typeof entries>();
 
   const safeGetAnimations = (
-    source: Document | HTMLElement,
+    source: Document | Element,
     read = () => source.getAnimations(),
   ): Animation[] => {
     if (typeof source.getAnimations !== "function") return [];
@@ -66,7 +65,7 @@ export function createCssAdapter(params?: {
     ...known.filter((animation) => !scanned.includes(animation) && animation.playState !== "idle"),
   ];
 
-  const resolveEntryStartSeconds = (el: HTMLElement): number => {
+  const resolveEntryStartSeconds = (el: Element): number => {
     const clip = el.closest("[data-start]") ?? el;
     return params?.resolveStartSeconds
       ? params.resolveStartSeconds(clip)
@@ -212,11 +211,16 @@ export function createCssAdapter(params?: {
       entriesByElement = new Map();
       const all = document.querySelectorAll("*");
       for (const rawEl of all) {
-        if (!isHtmlElement(rawEl)) continue;
-        // A pseudo-element animates only while its element shows; its computed style lasts.
-        for (const pseudo of PSEUDO_ELEMENTS) {
-          addEntry(rawEl, pseudo, known.get(rawEl)?.find((old) => old.pseudo === pseudo)?.handles);
-        }
+        if (!isHtmlElement(rawEl) && !isSvgGraphicsElement(rawEl)) continue;
+        const style = window.getComputedStyle(rawEl);
+        if (!style.animationName || style.animationName === "none") continue;
+        entries.push({
+          el: rawEl,
+          baseDelay: rawEl.style.animationDelay || "",
+          basePlayState: rawEl.style.animationPlayState || "",
+          ...readAnimationTimes(style),
+          handles: known.get(rawEl),
+        });
       }
     },
     getAnimationCycleEndSeconds: () => {
