@@ -17,6 +17,7 @@ import {
 } from "../../shared/timeline/tracks";
 import { dropPreview, placedMedia } from "../timeline/gesture";
 import type { MediaDrag } from "../timeline/mediaDrag";
+import { clickSelection } from "../timeline/selection";
 import { useViewSettings } from "../timeline/viewSettings";
 import { editTimeline, useTimeline } from "./timeline";
 import { transport, useTransport } from "./transport";
@@ -34,7 +35,8 @@ export function playheadPlacementFrame() {
  * Places media at the playhead on the destination tracks the headers show: picture on the video
  * destination, sound on the audio one, a video's own sound included. A locked destination
  * refuses the edit. Insert and Overwrite then move the playhead to the end of the new clip, so the
- * next placement follows it. Placing on top leaves it, since the clip joins what plays there.
+ * next placement follows it. Placing on top leaves it, since the clip joins what plays there, and
+ * selects the clip, ready to size, move or turn down.
  */
 export function placeAtPlayhead(
   projectId: string,
@@ -204,8 +206,20 @@ export function placeAtPlayhead(
       );
     },
     undefined,
-    () => {
+    (timeline, commands) => {
+      const id = commands.find((command) => command.type === "insert")?.clip.id;
       if (mode !== "top") saved = transport.follow(end);
+      else if (id)
+        useTimeline.setState(({ selection, linkedSelection }) => ({
+          selection: clickSelection(
+            timeline,
+            [],
+            selection,
+            id,
+            { toggle: false, range: false, alone: false },
+            linkedSelection,
+          ),
+        }));
       onPlace?.();
     },
   ).finally(() => saved());
