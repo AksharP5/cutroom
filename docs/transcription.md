@@ -28,3 +28,5 @@ Times are seconds in the original media. IDs must be unique, words must be order
 Word timings can overlap. If a cut would remove audio from a word you are keeping, Script and `transcript_edit` name that word and leave the edit unapplied. Select the overlapping words together to cut them. Restore them together if another cut still removes part of the word you want back.
 
 Script reads what the timeline plays, so a razor, trim or ripple delete on the timeline shows in Script, and Restore brings those words back. See [Script](editing.md#script) for what a cut moves and what is refused.
+
+This line is a probe.
