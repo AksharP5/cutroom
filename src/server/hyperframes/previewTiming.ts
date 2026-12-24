@@ -735,6 +735,50 @@ function shapeOf(node: DefaultTreeAdapterTypes.Element) {
   });
 }
 
+const attributeOf = (node: DefaultTreeAdapterTypes.Element, name: string) =>
+  node.attrs.find((entry) => entry.name === name);
+
+/** Relative starts and inferred spans can change when a neighbour moves. */
+function authoredWindowIsPlain(node: DefaultTreeAdapterTypes.Element) {
+  const start = attributeOf(node, "data-start")?.value.trim();
+  const duration = attributeOf(node, "data-duration")?.value.trim();
+  return (
+    !!start &&
+    !!duration &&
+    Number(start) >= 0 &&
+    Number(duration) > 0 &&
+    Number.isFinite(Number(start)) &&
+    Number.isFinite(Number(duration))
+  );
+}
+
+/** Writes a clip's window as a compiled preview serves it; false when only a compile can say. */
+export function compiledWindow(
+  node: DefaultTreeAdapterTypes.Element,
+  fps: Fps,
+) {
+  if (!authoredWindowIsPlain(node)) return false;
+  // The compiler fills the end of a media window when it has an authored duration.
+  if (
+    !attributeOf(node, "data-end") &&
+    (node.tagName === "video" || node.tagName === "audio")
+  )
+    node.attrs.push({
+      name: "data-end",
+      value: String(
+        Number(attributeOf(node, "data-start")!.value) +
+          Number(attributeOf(node, "data-duration")!.value),
+      ),
+    });
+  const { changes } = snappedPreviewWindow(
+    new Map(node.attrs.map(({ name, value }) => [name, value])),
+    fps,
+  );
+  for (const [name, value] of changes)
+    attributeOf(node, name)!.value = String(value);
+  return true;
+}
+
 /**
  * An optional faster read for a single authored root with explicit clip IDs. Use the
  * same structural comparison as compiled timing, but mask only the clips the compiler
@@ -749,8 +793,7 @@ export function previewSourceTiming(
 ) {
   if (/\bdata-hf-id\s*=/i.test(html)) return null;
   const document = parse(html);
-  const attribute = (node: DefaultTreeAdapterTypes.Element, name: string) =>
-    node.attrs.find((entry) => entry.name === name);
+  const attribute = attributeOf;
   const children = (node: DefaultTreeAdapterTypes.ParentNode) =>
     node.childNodes.filter(
       (child): child is DefaultTreeAdapterTypes.Element => "tagName" in child,
@@ -799,37 +842,10 @@ export function previewSourceTiming(
         pieces.set(id, { of, hfId });
       }
     }
-    // Relative starts and inferred spans can change when a neighbour moves.
-    const start = attribute(node, "data-start");
-    const duration = attribute(node, "data-duration");
-    if (
-      !start ||
-      !duration ||
-      !start.value.trim() ||
-      !duration.value.trim() ||
-      !Number.isFinite(Number(start.value)) ||
-      Number(start.value) < 0 ||
-      !Number.isFinite(Number(duration.value)) ||
-      Number(duration.value) <= 0 ||
-      attribute(node, "data-hf-cutroom-clip-id")
-    )
+    if (attribute(node, "data-hf-cutroom-clip-id")) return null;
+    if (!(scene ? authoredWindowIsPlain(node) : compiledWindow(node, fps)))
       return null;
     if (scene) continue;
-    // The compiler fills the end of a media window when it has an authored duration.
-    if (
-      !attribute(node, "data-end") &&
-      (node.tagName === "video" || node.tagName === "audio")
-    )
-      node.attrs.push({
-        name: "data-end",
-        value: String(Number(start.value) + Number(duration.value)),
-      });
-    const { changes } = snappedPreviewWindow(
-      new Map(node.attrs.map(({ name, value }) => [name, value])),
-      fps,
-    );
-    for (const [name, value] of changes)
-      attribute(node, name)!.value = String(value);
     node.attrs.push({ name: "data-hf-cutroom-clip-id", value: id });
   }
   return {

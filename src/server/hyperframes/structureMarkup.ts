@@ -86,6 +86,8 @@ export function structureMarkup(
     if (saved !== undefined) set(gradeAttribute, saved);
     for (const [name, { before }] of seeks.get(element) ?? [])
       set(name, before);
+    // The runtime marks clips it loads ahead whenever it likes; a mark is never an edit.
+    attributes.delete("data-hf-upcoming");
     if (element === root) {
       attributes.delete("data-hf-preview-seek-hold");
       attributes.delete("data-cutroom-media-corrections");

@@ -1,0 +1,234 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { writeFile } from "node:fs/promises";
+import type { APIRequestContext, Page } from "@playwright/test";
+import { join } from "node:path";
+import { ProjectSchema } from "../src/shared/project";
+import { expect, test } from "./fixtures";
+import { waitForPreview } from "./preview-ready";
+
+test.use({ viewport: { width: 1280, height: 840 } });
+
+interface Heard {
+  page: string;
+  at: number;
+  time: number;
+  source: number;
+}
+
+/**
+ * Opens five cuts of one tone at 3 s and never lets a second preview page load, so only the page
+ * that plays can take an edit.
+ */
+async function open(page: Page, request: APIRequestContext) {
+  // The tone climbs 100 Hz each second, so what the speakers get names the source it came from.
+  await page.addInitScript(() => {
+    if (window === window.top) {
+      localStorage.setItem("cutroom.footagePipeline", "true");
+      const heard: object[] = [];
+      Object.assign(window, { heard });
+      addEventListener("message", ({ data, source }) => {
+        const frame = [...document.querySelectorAll("iframe")].find(
+          (frame) => frame.contentWindow === source,
+        );
+        if (frame && data?.heardSource !== undefined)
+          heard.push({
+            page: new URL(frame.src).searchParams.get("v"),
+            at: performance.now(),
+            time: data.time,
+            source: data.heardSource,
+          });
+      });
+      return;
+    }
+    const taps: AnalyserNode[] = [];
+    const connect = AudioNode.prototype.connect as (
+      this: AudioNode,
+      ...args: unknown[]
+    ) => unknown;
+    AudioNode.prototype.connect = function (
+      this: AudioNode,
+      ...args: unknown[]
+    ) {
+      if (args[0] === this.context.destination) {
+        const tap = this.context.createAnalyser();
+        tap.fftSize = 4096;
+        tap.smoothingTimeConstant = 0;
+        connect.call(this, tap);
+        taps.push(tap);
+      }
+      return connect.call(this, ...args);
+    } as typeof AudioNode.prototype.connect;
+    const levels = new Float32Array(2048);
+    setInterval(() => {
+      const player = (
+        window as unknown as {
+          __player?: { getTime(): number; isPlaying(): boolean };
+        }
+      ).__player;
+      if (!player?.isPlaying()) return;
+      for (const tap of taps) {
+        tap.getFloatFrequencyData(levels);
+        const peak = levels.indexOf(Math.max(...levels));
+        if (levels[peak]! < -60) continue;
+        const hertz = (peak * tap.context.sampleRate) / tap.fftSize;
+        parent.postMessage(
+          { heardSource: (hertz - 400) / 100, time: player.getTime() },
+          "*",
+        );
+      }
+    }, 50);
+  });
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Live edit sound", width: 640, height: 360 },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi"],
+    ...["-i", "testsrc2=s=320x180:r=30:d=30", "-f", "lavfi"],
+    ...["-i", "aevalsrc=0.4*sin(2*PI*(400*t+50*t*t)):s=48000:d=30"],
+    ...["-map", "0:v", "-c:v", "libx264", "-preset", "ultrafast"],
+    ...["-pix_fmt", "yuv420p", join(project.path, "picture.mp4")],
+    ...["-map", "1:a", join(project.path, "tone.wav")],
+  ]);
+  const cuts = [
+    ["a", 0, 8],
+    ["b", 8, 3],
+    ["c", 11, 3],
+    ["d", 14, 3],
+    ["e", 17, 13],
+  ] as const;
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="30">${cuts
+      .map(
+        ([id, start, duration]) =>
+          `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0"></video><audio id="${id}-sound" src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1"></audio>`,
+      )
+      .join("")}</main></body></html>`,
+  );
+  // Every later page stays away, so only the playing page can take the edit.
+  await page.route(/\/isolated-preview\?v=(?!1&)\d+&document=/, () => {});
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  const seek = async (digits: string) => {
+    await page.getByRole("button", { name: /^Current time/ }).click();
+    await page.getByLabel("Go to time").pressSequentially(digits);
+    await page.keyboard.press("Enter");
+  };
+  await seek("00000300");
+  const heard = () =>
+    page.evaluate(() => (window as unknown as { heard: Heard[] }).heard);
+  const lastTime = async () => (await heard()).at(-1)?.time ?? 0;
+  return {
+    seek,
+    heard,
+    select: async (id: string) => {
+      await page.locator(`[data-clip="${id}"]`).click();
+      await page
+        .locator(`[data-clip="${id}-sound"]`)
+        .click({ modifiers: ["Shift"] });
+    },
+    playPast: (time: number) =>
+      expect.poll(lastTime, { timeout: 30_000 }).toBeGreaterThan(time),
+    /** What is heard from `wait` ms from now, for at least ten readings. */
+    async next(wait: number) {
+      const from = (await page.evaluate(() => performance.now())) + wait;
+      const later = async () => (await heard()).filter(({ at }) => at > from);
+      await expect
+        .poll(async () => (await later()).length, { timeout: 15_000 })
+        .toBeGreaterThan(10);
+      return later();
+    },
+  };
+}
+/** Readings whose source is not what `shift` says plays there. */
+const misplaced = (samples: Heard[], shift: (time: number) => number) =>
+  samples.filter(
+    ({ time, source }) => Math.abs(source - time - shift(time)) > 0.3,
+  );
+
+test("a ripple delete during Play leaves its sound out before a new preview arrives, and Undo brings it back", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const { select, heard, playPast, next } = await open(page, request);
+  await select("b");
+  await page.keyboard.press("Space");
+  await playPast(3.2);
+  await page.keyboard.press("Delete");
+  await playPast(10);
+  const edited = await heard();
+  expect(
+    edited.filter(({ source }) => source > 8.2 && source < 10.8),
+    "the deleted clip is never heard",
+  ).toEqual([]);
+  expect(
+    misplaced(
+      edited.filter(({ time }) => time > 8.3),
+      () => 3,
+    ),
+    "what follows it plays at its new place",
+  ).toEqual([]);
+
+  await page.keyboard.press("Control+z");
+  expect(
+    misplaced(await next(2_000), () => 0),
+    "sound follows the restored edit",
+  ).toEqual([]);
+  expect(new Set((await heard()).map((sample) => sample.page))).toEqual(
+    new Set(["1"]),
+  );
+});
+
+test("an Undo the server refuses returns the sound to the saved edit", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const { select, playPast, next } = await open(page, request);
+  await page.route("**/history/undo", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.fulfill({ status: 500, json: { error: "The disk is full." } });
+  });
+  await select("b");
+  await page.keyboard.press("Space");
+  await playPast(3.2);
+  await page.keyboard.press("Delete");
+  await playPast(9);
+  await page.keyboard.press("Control+z");
+  expect(misplaced(await next(4_000), () => 3)).toEqual([]);
+});
+
+test("a second delete, a pause and a seek keep the sound on the newest edit", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const { select, seek, heard, playPast, next } = await open(page, request);
+  await select("b");
+  await page.keyboard.press("Space");
+  await playPast(3.2);
+  await page.keyboard.press("Delete");
+  await select("d");
+  await page.keyboard.press("Delete");
+  const shift = (time: number) => (time < 8 ? 0 : time < 11 ? 3 : 6);
+  const settled = (samples: Heard[]) =>
+    samples.filter(({ time }) =>
+      [8, 11].every((cut) => time < cut || time > cut + 0.3),
+    );
+  await playPast(12);
+  expect(misplaced(settled(await heard()), shift)).toEqual([]);
+  await page.keyboard.press("k");
+  await seek("00000900");
+  await page.keyboard.press("Space");
+  expect(misplaced(settled(await next(500)), shift)).toEqual([]);
+});

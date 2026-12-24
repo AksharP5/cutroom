@@ -883,6 +883,25 @@ test("Space pressed just after a razor or a ripple delete plays the edited cut i
     }
 });
 
+test("a clip the preview marks to load ahead between edits does not reload it", async ({
+  page,
+  request,
+}) => {
+  await fixture(request, page);
+  const original = await live(page);
+  await seek(page, 150);
+  await waitForPreview(page);
+  await page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("#title")
+    .evaluate((title) => title.toggleAttribute("data-hf-upcoming"));
+  const previous = await token(page);
+  await page.keyboard.press("e");
+  await waitForPreview(page, { after: previous });
+  expect(await live(page)).toBe(original);
+});
+
 test("an edit whose picture is still loading when Play stops waiting keeps the page, and so does its Undo", async ({
   page,
   request,

@@ -153,6 +153,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let around: { first: number; end: number; back: number } | null = null;
   /** What Play from rest waits for, such as an edit the picture is still taking. */
   let ready: StartWait | null = null;
+  let beforeStart: (() => void) | null = null;
   /** The start waiting on `ready`, until it runs or any other transport change replaces it. */
   let waiting = 0;
   let starts = 0;
@@ -330,12 +331,18 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       void result.then((play) => {
         if (waiting !== start) return;
         endWait();
-        if (play !== false) run(next);
+        if (play === false) return;
+        beforeStart?.();
+        run(next);
       });
     },
     /** Ordinary refreshes get one second. A required edit must be playable or cancel the start. */
     waitToStart(next: StartWait | null) {
       ready = next;
+    },
+    /** Calls `next` right before a Play that waited starts. */
+    beforeWaitedStart(next: (() => void) | null) {
+      beforeStart = next;
     },
     cancelStart() {
       endWait();

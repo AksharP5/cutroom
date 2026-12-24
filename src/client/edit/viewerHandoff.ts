@@ -78,6 +78,24 @@ type Event =
   | { type: "reported" }
   | { type: "retired"; gen: number };
 
+/**
+ * Says whether a page asks for a browser process apart from pages that do not. Pages that answer
+ * alike share one, where a page starting up holds up the one playing, so a new page takes the
+ * opposite of the confirmed page it mounts beside. Its answer never changes, since a new address
+ * would reload it.
+ */
+export function createPageSeparation() {
+  const separate = new Map<number, boolean>();
+  return (gen: number, confirmed: number | undefined) => {
+    const known = separate.get(gen);
+    if (known !== undefined) return known;
+    const answer =
+      confirmed !== undefined && confirmed !== gen && !separate.get(confirmed);
+    separate.set(gen, answer);
+    return answer;
+  };
+}
+
 /** Replaces the retained picture only after paint. Stale work has no effect. */
 export function transitionHandoff(state: Handoff, event: Event): Handoff {
   if (event.type === "retired") {

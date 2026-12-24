@@ -1867,6 +1867,18 @@ export function attachPipeline(
     get holding() {
       return holding !== null;
     },
+    /** The saved root file whose picture the canvas draws, once a plan describes the shown view. */
+    get drawnSource() {
+      if (!usePipeline.getState().active || holding?.toDocument) return;
+      const drawn = holding ? pending?.revision : planned;
+      return drawn && drawn.timeline === savedView()?.revision
+        ? drawn.source
+        : undefined;
+    },
+    /** The root file the last plan drew that saved timeline from. */
+    plannedSource(timeline: string) {
+      return planned?.timeline === timeline ? planned.source : undefined;
+    },
     /** The held edit is drawn first by its document, so the canvas waits for that document. */
     get awaitsDocument() {
       return (

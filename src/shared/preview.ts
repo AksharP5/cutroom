@@ -208,6 +208,43 @@ export const PreviewTimingSchema = z.object({
 });
 export type PreviewTiming = z.infer<typeof PreviewTimingSchema>;
 
+/** Where a sound plays, its automation and its fades, apart from its file, speed, track and effects. */
+export const SOUND_ATTRIBUTES = [
+  "data-start",
+  "data-duration",
+  "data-end",
+  "data-media-start",
+  "data-automation",
+  "data-fade-in",
+  "data-fade-out",
+  // A transition's crossfade is in the automation. These say which transition wrote it.
+  "data-transition-in",
+  "data-transition-in-duration",
+  "data-transition-in-align",
+  "data-transition-in-under",
+  "data-transition-out",
+  "data-transition-out-duration",
+  "data-transition-out-align",
+  "data-transition-out-under",
+] as const;
+
+/** Every sound a saved timeline plays at its top level, for a page that is playing an older one. */
+export const PreviewSoundsSchema = z.object({
+  /** The saved source this was read from, and the mix signature of a page playing these sounds. */
+  version: z.string(),
+  signature: z.string(),
+  sounds: z.array(
+    z.object({
+      id: z.string(),
+      values: z.record(z.enum(SOUND_ATTRIBUTES), z.string().nullable()),
+      /** The served markup without those values, for a page without this sound. */
+      html: z.string(),
+    }),
+  ),
+});
+export type PreviewSounds = z.infer<typeof PreviewSoundsSchema>;
+export type PreviewSound = PreviewSounds["sounds"][number];
+
 export const PreviewReplySchema = z.object({
   source: z.literal("cutroom-preview"),
   id: z.string().optional(),
@@ -228,6 +265,8 @@ export const PREVIEW_FRAME_TIMEOUT =
 
 /** How long a paused preview can apply new timing before the viewer reloads. */
 export const PREVIEW_TIMING_TIMEOUT_MS = 5_000;
+/** Asks for a preview page in a browser process apart from pages opened without this. */
+export const SEPARATE_PAGE_PARAM = "cutroom-separate";
 
 export const PreviewFrameStatusSchema = z.object({
   source: z.literal("cutroom-preview"),
