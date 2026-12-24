@@ -12,6 +12,7 @@ import { z } from "zod";
 import {
   MEDIA_TRASH,
   MediaImportResultSchema,
+  isHeic,
   isMediaItem,
   mediaKind,
   mediaKinds,
@@ -75,9 +76,14 @@ import { LibraryList, offlineReason } from "./LibraryList";
 import { useLibrary } from "../edit/library";
 import { RenameField } from "./RenameField";
 
-const acceptedFiles = mediaKinds
-  .flatMap(({ extensions }) => extensions.map((extension) => `.${extension}`))
+const acceptedFiles = [
+  ...mediaKinds.flatMap(({ extensions }) => extensions),
+  "heic",
+  "heif",
+]
+  .map((extension) => `.${extension}`)
   .join(",");
+const importable = (name: string) => isHeic(name) || !!mediaKind(name);
 const UPLOAD_BYTES = 500 * 1024 * 1024;
 const STILL_IMPORTING =
   "Still importing. Drop the next files when it finishes.";
@@ -1008,8 +1014,8 @@ export function MediaPanel({
       if (text && place) reveal();
     };
     const files = [...(list ?? [])];
-    const unsupported = files.filter((file) => !mediaKind(file.name));
-    const media = files.filter((file) => mediaKind(file.name));
+    const unsupported = files.filter((file) => !importable(file.name));
+    const media = files.filter((file) => importable(file.name));
     if (!media.length) {
       if (unsupported.length)
         tell(`Not imported. ${unsupportedNote(unsupported)}.`);

@@ -94,6 +94,9 @@ export const mediaKind = (path: string) => {
   );
 };
 
+/** An iPhone photo. Browsers cannot show one, so importing it makes a JPEG. */
+export const isHeic = (path: string) => /\.hei[cf]$/i.test(path);
+
 /**
  * Where Remove puts a media file: an ordinary folder in the project, so the file stays
  * recoverable by hand and project history can move it back.
