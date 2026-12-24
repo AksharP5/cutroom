@@ -65,6 +65,7 @@ import { registerMotionTools } from "./motionTools";
 import { registerLayerTextTools } from "./layerTextTools";
 import { registerFontTools } from "./fontTools";
 import { registerLibraryTools } from "./libraryTools";
+import { registerWebMediaTools } from "./webMediaTools";
 import { registerGradeTools } from "./gradeTools";
 import { registerMatteTools } from "./matteTools";
 import {
@@ -850,6 +851,7 @@ export function createMcpServer(options: McpOptions = {}) {
   registerVariableTools(registry, request);
   registerMotionTools(registry, request);
   registerLayerTextTools(registry, request);
+  registerWebMediaTools(registry, request);
   registerFontTools(registry, request);
   registerGradeTools(registry, request);
   registerJoinTools(registry, request);

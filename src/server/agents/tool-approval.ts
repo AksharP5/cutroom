@@ -49,6 +49,11 @@ function approvalDetail(name: string, args: Record<string, unknown>) {
         );
       return `From ${locations}`;
     }
+    case "web_media_download": {
+      const urls = z.array(z.string()).parse(args.urls);
+      const sites = new Set(urls.map((url) => URL.parse(url)?.host ?? url));
+      return oneLine(`From ${[...sites].join(", ")}`);
+    }
     case "timeline_edit":
       return Array.isArray(args.commands) && args.commands.length > 1
         ? plural(args.commands.length, "change")
