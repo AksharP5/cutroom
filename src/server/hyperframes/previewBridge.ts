@@ -497,10 +497,20 @@ function installPreviewBridge(
         if (element.getAttribute(name) !== after)
           throw new Error(`The live preview attribute ${name} changed.`);
     }
+    // The runtime marks clips it loads ahead whenever it likes; a mark is never an edit.
+    const seeks = new Map(seekAttributes);
+    for (const marked of document.querySelectorAll("[data-hf-upcoming]"))
+      seeks.set(
+        marked,
+        new Map(seeks.get(marked)).set("data-hf-upcoming", {
+          before: null,
+          after: null,
+        }),
+      );
     return structure(document.documentElement, {
       omit: lookStandIn,
       grades: gradeSaved,
-      seeks: seekAttributes,
+      seeks,
       gradeAttribute: GRADE_ATTRIBUTE,
       maxGain,
     });
