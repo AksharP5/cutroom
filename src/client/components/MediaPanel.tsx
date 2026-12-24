@@ -703,9 +703,6 @@ export function MediaPanel({
   const busy = useRef(false);
   const pendingRename = useRef<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const relinkPicker = useRef<HTMLInputElement>(null);
-  /** The missing file the relink picker is open for. */
-  const relinking = useRef<string>(undefined);
   const panel = useRef<HTMLElement>(null);
   // Its panel key lands on the list's current file, or on Import while there is none.
   // A hidden Media shows first, so its key always lands on a visible row.
@@ -975,10 +972,11 @@ export function MediaPanel({
   }
 
   function findMissing(path: string) {
-    const input = relinkPicker.current;
     const kind = mediaKind(path);
-    if (!input || !kind) return;
-    relinking.current = path;
+    if (!kind) return;
+    const input = document.createElement("input");
+    input.type = "file";
+    input.onchange = () => relink(path, input.files);
     input.accept = kind.extensions
       .map((extension) => `.${extension}`)
       .join(",");
@@ -1257,17 +1255,6 @@ export function MediaPanel({
           accept={acceptedFiles}
           onChange={(event) => {
             void importFiles(event.target.files);
-            event.target.value = "";
-          }}
-        />
-        <input
-          ref={relinkPicker}
-          type="file"
-          hidden
-          aria-label="Find missing file"
-          onChange={(event) => {
-            const missing = relinking.current;
-            if (missing) relink(missing, event.target.files);
             event.target.value = "";
           }}
         />
