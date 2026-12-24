@@ -209,6 +209,8 @@ A linked picture and sound that play different moments of their file carry `sync
 
 `{ "type": "removeTrack", "index": 0 }` removes an unlocked empty track. An occupied track refuses with `unsupported`, a locked one with `locked`. Other tracks keep their indexes.
 
+`timeline_read` and `review_list` report current times after a ripple edit moves picture, or sound on an audio-only timeline. Markers and review notes inside a deleted range move to the join. A note there has `footageRemoved: true` and keeps its review status. Restoring the matching source moment on the same track at the join clears the flag. The saved annotation retains its original time.
+
 `setMarker` adds a marker or changes one, and `removeMarker` deletes it. `color` takes the stored names, which the editor shows as other colours: `blue` and `cyan` show grey, `purple` violet, `pink` and `red` rose, and `yellow` teal; `green` is green. For a teal marker send `{ "type": "setMarker", "frame": 300, "name": "Intro", "color": "yellow" }`. `"teal"` is refused. [Markers](editing.md#timeline).
 
 ### Placing media
@@ -721,13 +723,30 @@ Captions come from a transcript: transcribe a clip with `transcription_start`, i
 
 `edit.action` is one of:
 
-| Action      | Fields                                        | Does                                                                                                                                                                                                                          |
-| ----------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `generate`  | `transcriptId`, `style?`, `replaceHandEdits?` | Without captions, writes them and places one Captions clip on a new track with `autoSelect` off. With captions, rewrites them to follow the words where they now play. Captions edited by hand need `replaceHandEdits: true`. |
-| `style`     | `transcriptId`, `style`                       | `karaoke` (each word lights up as it is spoken), `highlight` (a colour block behind the spoken word) or `plain`. Timing stays.                                                                                                |
-| `font`      | `transcriptId`, `font`                        | A family the project declares with `@font-face` (`fonts_list`; add one with `fonts_add`), or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. Timing stays.                             |
-| `word`      | `transcriptId`, `wordId`, text                | Changes how captions show one word. The transcript keeps its own text, and regenerating keeps the correction.                                                                                                                 |
-| `transform` | `transcriptId`, `wordIds`, `transform`        | Sets the selected words' X and Y offsets in composition pixels, uniform scale and rotation in degrees. Omitted fields stay as saved. Pass null to reset.                                                                      |
+| Action      | Fields                                                    | Does                                                                                                                                                                                                                          |
+| ----------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `generate`  | `transcriptId`, `style?`, `replaceHandEdits?`             | Without captions, writes them and places one Captions clip on a new track with `autoSelect` off. With captions, rewrites them to follow the words where they now play. Captions edited by hand need `replaceHandEdits: true`. |
+| `style`     | `transcriptId`, `style`                                   | `karaoke` (each word lights up as it is spoken), `highlight` (a colour block behind the spoken word) or `plain`. Timing stays.                                                                                                |
+| `font`      | `transcriptId`, `font`                                    | A family the project declares with `@font-face` (`fonts_list`; add one with `fonts_add`), or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. Timing stays.                             |
+| `word`      | `transcriptId`, `wordId`, text                            | Changes how captions show one word. The transcript keeps its own text, and regenerating keeps the correction.                                                                                                                 |
+| `transform` | `transcriptId`, `wordIds`, `transform`                    | Sets the selected words' X and Y offsets in composition pixels, uniform scale and rotation in degrees. Omitted fields stay as saved. Pass null to reset.                                                                      |
+| `layout`    | `transcriptId`, `lines?`, `bottom?`, `fontSize?`, `hold?` | Split or join lines, move or resize all captions, or hold each line until the next starts. Omit fields to leave them alone.                                                                                                   |
+
+`captions_list` returns `layout.lines` as arrays of transcript word IDs. To split `["w1","w2","w3"]` after the second word, replace it with `["w1","w2"],["w3"]` and send the full list. Keep every ID in order, including cut words. `bottom` is the percentage up from the bottom of the picture (0 to 95), `fontSize` is in picture pixels and `hold` is a boolean. Pass `null` for `lines`, `bottom` or `fontSize` to restore that automatic setting. With `hold: true` the final line keeps its normal end.
+
+```json
+{
+  "projectId": "…",
+  "edit": {
+    "action": "layout",
+    "transcriptId": "…",
+    "lines": [["w1", "w2"], ["w3"]],
+    "bottom": 51.7,
+    "fontSize": 72,
+    "hold": true
+  }
+}
+```
 
 Each call is one undo step and returns what `captions_list` does: the captions clip and file, the style, `font` (null for the default), `fonts` (the families `font` can name), each line in composition seconds, `edits` (corrected words by id), `stale`, and `handEdits`. `stale` is true when the captions no longer show the words where they play, or were made for another picture size; how lines break and how long they stay up does not count. `handEdits` lists what `generate` would replace in a file changed by hand: `lines` (breaks and timing) and `styling` (the stylesheet and markup).
 
@@ -738,10 +757,10 @@ Lines break at sentence ends, at pauses of half a second, and at the end of each
 Captions follow edits:
 
 - Script cuts and restores (`transcript_edit`, or Cut in the Script panel) rewrite the transcript's captions in the same undo step. Corrections stay with their words. Media linked to the take cuts in sync with it, and so does footage whose picture runs alongside more than half of the take, such as an unlinked screen recording or second camera, with its sound.
-- Importing a transcript again rewrites its captions to the new words and clears their corrections and transforms. The reply's `captionHandEditsReplaced` lists any hand edits this replaced.
+- Importing a transcript again rewrites its captions to the new words and clears their corrections, transforms and line breaks. The reply's `captionHandEditsReplaced` lists any hand edits this replaced.
 - Other edits that change where the words play, such as a ripple delete, move, trim or mute of the footage, rewrite the captions in the same undo step. A razor leaves them alone. On a locked Captions track, or one with sync lock off, they stay put and `captions_list` reports `stale: true`; call `generate` again, or choose **Update captions** in the Script panel.
 - `setFormat` with a new size lays captions out for it in the same undo step, and scales the X and Y of moved words with the text. Captions on a locked track, or one with sync lock off, keep their lines. Line breaks set by hand stay. A captions file whose styling was changed by hand stays as it is: the reply's `notices` names it and `captions_list` reports `stale: true`.
-- Captions edited by hand never follow. When a cut, restore or timeline edit moves their words, the file stays as it is, the reply's `notices` names it, and `captions_list` reports `stale: true`.
+- A layout saved with `captions_edit` or recognised exactly in an older file follows edits and survives `generate`. Font size scales with the picture's shorter side. Other hand edits stay protected: when a cut, restore or timeline edit moves their words, the file stays as it is, the reply's `notices` names it, and `captions_list` reports `stale: true`.
 - `style`, `font`, `word` and `transform` keep hand edits, or refuse with 409 when the change would have to replace one.
 - Regenerating rewrites the file and keeps word corrections, the style, the font and the clip's look. A captions file Cutroom cannot read back is refused rather than overwritten.
 
@@ -789,7 +808,11 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 
 `export_frame` takes `projectId`, a zero-based `frame` and optional `composition` (`index.html` by default). It saves a full-size PNG of the saved composition in `.cutroom/renders`, as Save Frame does in the editor, and returns its `path` and `filename`.
 
-`export_start` takes `projectId` and optional `composition`, `range`, `format`, `scene`, `includeOverlays`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `loudness`, `stems`, `chapters`, `captions`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
+`export_start` takes `projectId` and optional `composition`, `range`, `format`, `scene`, `angles`, `includeOverlays`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `loudness`, `stems`, `chapters`, `captions`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
+
+To render several versions of one edit, pass `"angles": ["cut", "camera", "screen"]` instead of `scene`. Choose two or three distinct angles. With `filename: "Walk.mp4"` the three files are `Walk.mp4`, `Walk camera.mp4` and `Walk screen.mp4`. `includeOverlays: false` removes overlays from the separate recordings only. The angles render in order from one snapshot. Later edits do not change the remaining files.
+
+Poll `export_status` with the one `jobId`. For multiple angles, `angles` lists each `angle`, `outputPath`, `status`, any `error` and the saved file's `checks` where applicable. `files` lists finished outputs. A failed angle does not stop the next one. A job that finishes with at least one saved angle is `complete`; check each angle for failures. If all fail the job is `failed`. `export_cancel` stops the remaining work and leaves finished files in place.
 
 - Omit `composition` to render `index.html`. Name a scene, such as `compositions/intro.html`, to render it alone at its own length, size and rate, named after the project and the scene (`Launch intro.mp4`). Another root timeline exports as `index.html` does.
 - Omit `range` to export In to Out when both are marked, otherwise the whole timeline. `"marks"` requires both marks, `"timeline"` exports everything, and `{ "start": 30, "end": 90 }` exports those frames, Out exclusive.
@@ -801,7 +824,7 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 - `fps` is 24, 25, 30 or 60, or the composition's own rate when omitted. `range` is in project frames; `export_status` reports it in the export's frames.
 - `maxBitrate` caps an MP4's picture at that many Mbps, as the dialog's Bitrate limit does. Other formats refuse it.
 - Set `loudness` to -16 or -14 to normalize the exported range to that many LUFS. Cutroom adjusts gain across the whole range, then applies a true-peak limiter set to -1.5 dBTP. Main is not changed. Omitting `loudness` skips normalization regardless of the dialog setting. AAC exports can still lower peaks to prevent clipping. GIF and Resolve refuse it.
-- `chapters: true` writes `<name>.chapters.txt` from at least three named markers in the range. The first line is `0:00 Intro` unless a named marker starts the export. Chapter starts must be at least 10 seconds apart.
+- `chapters: true` writes `<name>.chapters.txt` from named markers at three or more distinct times in the range. The first line is `0:00 Intro` unless a named marker starts the export. Chapter starts must be at least 10 seconds apart. For markers on the same frame, the file uses the last name and the export notes list the names left out.
 - `captions: "srt"` writes `<name>.srt` from the captions track, clipped to the range. Both files use time relative to the start of the video. Request either or both with a video format. `export_start` and `export_status` then include `files`, an array of absolute paths with the video first. Wait for `complete` before opening them.
 - `gpu` (default true) encodes an MP4 drawn straight from its sources with NVENC when it works on this machine; `false` uses libx264.
 - `gifLoop` is the GIF loop count, 0 to 65535; 0 loops forever.

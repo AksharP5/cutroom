@@ -212,6 +212,7 @@ export const CLIP_GAP = 2;
 const DROP_ROOM = 16;
 /** From this height a picture sits under its clip's name instead of behind it. */
 export const NAME_STRIP_MIN_HEIGHT = 52;
+export const CAPTION_NAME_MIN_HEIGHT = 34;
 /** A same-source run averaging below this width draws as one body. */
 export const RUN_MAX_WIDTH = 6;
 /** Room kept after the last frame when the whole timeline is fitted. */
