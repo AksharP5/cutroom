@@ -200,3 +200,25 @@ test("a new outside write during replay rolls back published files and keeps the
     ).exists(),
   ).toBe(false);
 });
+
+test("an undo goes through while a background matte is being saved, and leaves the matte alone", async () => {
+  await mkdir(join(projectDir, "mattes"));
+  const ledger = await open({
+    beforeReplay: async () => {
+      await write("mattes/talk.mp4", "matte");
+      await write("mattes/mattes.json", "listed");
+    },
+  });
+  const entry = await record(ledger, owner, "Edit a", { "a.css": "edited a" });
+  const undone = await ledger.revert(
+    owner,
+    () => ({ steps: [inverse(entry)], blobs: new Map() }),
+    {},
+  );
+  expect(undone).toMatchObject({ ok: true, entry: { undoes: entry.id } });
+  expect(await read("a.css")).toBe("before a");
+  await ledger.checkpoint();
+  expect(ledger.list().some(({ who }) => who.kind === "outside")).toBe(false);
+  await ledger.restore("start", owner);
+  expect(await read("mattes/talk.mp4")).toBe("matte");
+});
