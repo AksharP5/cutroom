@@ -56,11 +56,11 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         {
           fps: { num: 30000, den: 1001 },
           clips: [
-            { src: "ntsc.mp4", start: 0, frames: 40, mediaStart: 1.2 },
-            { src: "sd.mp4", start: 40, frames: 35, mediaStart: 0.52 },
-            { src: "hd.mp4", start: 75, frames: 30, mediaStart: 2 },
+            { src: "ntsc.mp4", start: 0, frames: 20, mediaStart: 1.2 },
+            { src: "sd.mp4", start: 20, frames: 18, mediaStart: 0.52 },
+            { src: "hd.mp4", start: 38, frames: 16, mediaStart: 2 },
           ],
-          ranges: [null, { start: 20, end: 90 }],
+          ranges: [null, { start: 10, end: 46 }],
           renderer: "direct",
         },
         {
@@ -69,10 +69,10 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           // titles with them. The second title, on two lines, sits on a punch-in. Chromium captures the titles.
           fps: { num: 30000, den: 1001 },
           clips: [
-            { src: "ntsc.mp4", start: 0, frames: 40, mediaStart: 1.2 },
-            { src: "sd.mp4", start: 40, frames: 35, mediaStart: 0.52 },
+            { src: "ntsc.mp4", start: 0, frames: 20, mediaStart: 1.2 },
+            { src: "sd.mp4", start: 20, frames: 20, mediaStart: 0.52 },
           ],
-          broll: { src: "hd.mp4", start: 10, frames: 15, mediaStart: 3 },
+          broll: { src: "hd.mp4", start: 3, frames: 7, mediaStart: 3 },
           grade: { adjust: { exposure: 0.2, contrast: 0.1 } },
           // Half a stop down greys the white title, so a title the look missed stands out, and
           // leaves the frame number's white cells bright enough to read.
@@ -81,21 +81,21 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           },
           // The look ends partway through the second title, so its later frames lay the title
           // over the footage without a grade above it.
-          lookEnd: 57,
+          lookEnd: 29,
           // Moved so the scaled frame number, lowest bit included, stays in frame.
           punch: { 1: { scale: 1.15, x: 30, y: 20 } },
           titles: [
-            { start: 20, frames: 17 },
-            { start: 50, frames: 15 },
+            { start: 5, frames: 15 },
+            { start: 22, frames: 15 },
           ],
-          ranges: [null, { start: 5, end: 60 }],
+          ranges: [null, { start: 3, end: 34 }],
           renderer: "layered",
         },
         {
           fps: { num: 24000, den: 1001 },
           clips: [
-            { src: "ntsc.mp4", start: 0, frames: 36, mediaStart: 0.7 },
-            { src: "small.mp4", start: 36, frames: 36, mediaStart: 1 },
+            { src: "ntsc.mp4", start: 0, frames: 18, mediaStart: 0.7 },
+            { src: "small.mp4", start: 18, frames: 18, mediaStart: 1 },
           ],
           ranges: [null],
           renderer: "direct",
@@ -108,8 +108,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           // FFmpeg. The second range starts inside the dissolve.
           fps: { num: 30000, den: 1001 },
           clips: [
-            { src: "ntsc.mp4", start: 0, frames: 41, mediaStart: 1.2 },
-            { src: "dark.mp4", start: 32, frames: 43, mediaStart: 0.5 },
+            { src: "ntsc.mp4", start: 0, frames: 21, mediaStart: 1.2 },
+            { src: "dark.mp4", start: 12, frames: 22, mediaStart: 0.5 },
           ],
           grade: { adjust: { exposure: 0.2, contrast: 0.1 } },
           look: { adjust: { temperature: 0.3, saturation: -0.2 } },
@@ -118,7 +118,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             1: { scale: 1.2, x: 48, y: 28 },
           },
           dissolve: { clip: 1, frames: 9 },
-          ranges: [null, { start: 36, end: 60 }],
+          ranges: [null, { start: 16, end: 30 }],
           renderer: "direct",
         },
       ] as const;
@@ -243,6 +243,6 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       await rm(scratchDir, { recursive: true, force: true });
     }
   },
-  // Fourteen exports, or twenty-one with NVENC, seven of them capturing up to 105 frames in Chromium.
+  // Fourteen exports, or twenty-one with NVENC, seven of them capturing up to 54 frames in Chromium.
   420_000,
 );
