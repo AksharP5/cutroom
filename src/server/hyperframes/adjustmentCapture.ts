@@ -1,6 +1,10 @@
 import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import { GRADE_ATTRIBUTE, readGrade } from "../../shared/timeline/grade.ts";
+import {
+  GRADE_ATTRIBUTE,
+  needsGradeCapture,
+  readGrade,
+} from "../../shared/timeline/grade.ts";
 import type { spanIndex } from "../../shared/timeline/spanIndex.ts";
 
 export function isGradedAdjustment({ attrs }: DefaultTreeAdapterTypes.Element) {
@@ -13,7 +17,11 @@ export function isGradedAdjustment({ attrs }: DefaultTreeAdapterTypes.Element) {
 /** A grade that changes the picture: any Cutroom reads as more than the identity, and any it cannot read. */
 const changesPicture = (value: string) => {
   const read = readGrade(value);
-  return "restriction" in read || read.grade !== null;
+  return (
+    "restriction" in read ||
+    needsGradeCapture(read.extras) ||
+    (read.grade !== null && read.grade.intensity !== 0)
+  );
 };
 
 /**

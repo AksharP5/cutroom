@@ -386,6 +386,8 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
               aria-checked={group ? undefined : item.checked}
               aria-haspopup={group ? "menu" : undefined}
               aria-expanded={group ? open : undefined}
+              aria-label={group && item.value ? label : undefined}
+              aria-description={group ? item.value : undefined}
               aria-keyshortcuts={keys?.replace("Ctrl", "Control")}
               data-label={label}
               data-sub={group ? index : undefined}
@@ -424,7 +426,10 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
                 ((!group && item.glyph) || <span aria-hidden="true" />)}
               <span>{label}</span>
               {group ? (
-                <CaretRight size={12} aria-hidden="true" />
+                <span className="context-menu-group">
+                  {item.value}
+                  <CaretRight size={12} aria-hidden="true" />
+                </span>
               ) : (
                 keys && <kbd aria-hidden="true">{keys}</kbd>
               )}

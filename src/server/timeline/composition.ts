@@ -8,6 +8,10 @@ import { z } from "zod";
 import { isCompositionVariable } from "@hyperframes/core/variables";
 import { withoutAssetRevision } from "@hyperframes/core/preview-quality";
 import {
+  motionBlurAttributeEdits,
+  readMotionBlurSettings,
+} from "@hyperframes/core/motion-blur-settings";
+import {
   CSS_URL_RE,
   rewriteSrcsetUrls,
 } from "@hyperframes/parsers/asset-paths";
@@ -43,6 +47,7 @@ import {
   firstTextLine,
   isAudioKind,
   KeyframesSchema,
+  MOTION_BLUR_PRESETS,
   SceneStepsSchema,
 } from "../../shared/timeline/schema";
 import { fpsToFfmpegArg, parseFpsWithDefault } from "@hyperframes/core";
@@ -98,6 +103,8 @@ import { VERSION_SILENT_ATTRIBUTE } from "../hyperframes/silentVersions";
 import {
   GRADE_ATTRIBUTE,
   canHaveGrade,
+  gradeDefaults,
+  mergeGrade,
   readGrade,
   writeGrade,
 } from "../../shared/timeline/grade";
@@ -1597,12 +1604,15 @@ function projectMarkup(
     }
     const rawGrade = element.attrs[GRADE_ATTRIBUTE];
     let parsedGrade: Clip["grade"] = null;
+    let gradeExtras: Clip["gradeExtras"];
     let gradeError: string | undefined;
     if (canHaveGrade(kind, adjustment)) {
       if (rawGrade !== undefined) {
-        const graded = readGrade(rawGrade);
-        if ("grade" in graded) parsedGrade = sourceGrade ?? graded.grade;
-        else {
+        const graded = readGrade(rawGrade, adjustment ? "layer" : "clip");
+        if ("grade" in graded) {
+          parsedGrade = graded.grade;
+          gradeExtras = graded.extras;
+        } else {
           parsedGrade = sourceGrade ?? null;
           gradeError = graded.restriction;
         }
@@ -1736,6 +1746,7 @@ function projectMarkup(
           ? readCarve(element.attrs[HF_AUDIO_CARVE_ATTR])
           : null,
       grade: parsedGrade,
+      ...(gradeExtras && { gradeExtras }),
       ...(sourceGrade && { gradeFrom: "source" as const }),
       background:
         kind === "video" && !adjustment
@@ -1768,6 +1779,7 @@ function projectMarkup(
     (element) => element.attrs[LOOK_ATTRIBUTE] !== undefined,
   );
   const look = lookElement && readableGrade(lookElement.attrs[GRADE_ATTRIBUTE]);
+  const motionBlur = readMotionBlur(root.attrs);
   const main = readMain(
     root.attrs["data-fx-chain"],
     root.attrs[MAIN_GAIN_ATTRIBUTE],
@@ -1804,6 +1816,7 @@ function projectMarkup(
     ...(authoredAudioGroups.length && { authoredAudioGroups }),
     ...(main && { main }),
     ...(look && { look }),
+    ...(motionBlur && { motionBlur }),
     ...(sourceGradeGroups.size && {
       sourceGrades: Object.fromEntries(
         [...sourceGradeGroups].flatMap(([src, element]) => {
@@ -2238,6 +2251,24 @@ function adoptLayouts(
   });
 }
 const MAIN_GAIN_ATTRIBUTE = "data-cutroom-main-gain";
+
+const noMotionBlur = readMotionBlurSettings(() => null);
+const subtleMotionBlur = { ...noMotionBlur, enabled: true, events: true };
+const motionBlurPresets = {
+  subtle: subtleMotionBlur,
+  strong: { ...subtleMotionBlur, shutterDeg: 720, samples: 64 },
+};
+
+function readMotionBlur(attrs: SourceElement["attrs"]): Timeline["motionBlur"] {
+  const settings = readMotionBlurSettings((name) => attrs[name] ?? null);
+  if (!settings.enabled) return undefined;
+  return (
+    MOTION_BLUR_PRESETS.find((preset) =>
+      Bun.deepEquals(settings, motionBlurPresets[preset]),
+    ) ?? "custom"
+  );
+}
+
 const COLOR_GROUP_ATTRIBUTE = "data-color-group";
 /** Marks Cutroom's `<hf-color-group>` for one source file and names the file. */
 const SOURCE_GRADE_ATTRIBUTE = "data-cutroom-grade-source";
@@ -2518,7 +2549,10 @@ function clipChanges(
   if (before.grade !== after.grade || before.gradeFrom !== after.gradeFrom) {
     const ownGrade = (clip: Clip) => (clip.gradeFrom ? null : clip.grade);
     if (!Bun.deepEquals(ownGrade(before), ownGrade(after)))
-      changes.push([GRADE_ATTRIBUTE, writeGrade(ownGrade(after))]);
+      changes.push([
+        GRADE_ATTRIBUTE,
+        writeClipGrade(after, element.attrs[GRADE_ATTRIBUTE]),
+      ]);
   }
   if (
     before.background !== after.background &&
@@ -3121,9 +3155,16 @@ function textRestriction(
   return undefined;
 }
 
+function writeClipGrade(clip: Clip, original: string | undefined) {
+  const edited = writeGrade(clip.gradeFrom ? null : clip.grade);
+  return original && clip.gradeExtras
+    ? mergeGrade(original, edited, clip.gradeExtras, gradeDefaults)
+    : edited;
+}
+
 /** A clip's grade, or none when Cutroom cannot read it; `sourceRestrictions.grade` says why. */
 const readableGrade = (attribute: string | undefined) => {
-  const read = readGrade(attribute);
+  const read = readGrade(attribute, "layer");
   return "grade" in read ? read.grade : null;
 };
 
@@ -3779,6 +3820,46 @@ export function trackStackingStyle(
   return `<style data-cutroom-track-stacking="${escapeAttribute(compositionId)}">@layer cutroom-tracks{${rules}}</style>`;
 }
 
+export function sourceStackingEdits(html: string, scope: CompositionScope) {
+  if (!html.includes("data-cutroom-track-stacking")) return [];
+  const { all, styles } = compositionMarkup(html, scope);
+  if (!all.some(({ attrs }) => attrs["data-composition-id"] !== undefined))
+    return [];
+  const root = compositionRoot(all, scope);
+  const id = root.attrs["data-composition-id"]!;
+  const tracks = new Set<number>();
+  for (const { tag, attrs } of topLevelElements(root)) {
+    if (tag === "audio" || attrs["data-start"] === undefined) continue;
+    const { trackIndex } = readClipTiming({
+      getAttribute: (name) => attrs[name] ?? null,
+    });
+    tracks.add(trackIndex);
+  }
+  const text = trackStackingStyle(id, tracks);
+  return styles.flatMap(({ attrs, start, end }) => {
+    if (attrs["data-cutroom-track-stacking"] !== id) return [];
+    const block = html.slice(start, end);
+    if (block === text) return [];
+    const previous = new Set(
+      Array.from(block.matchAll(/\{z-index:(\d+)\}/g), (match) =>
+        Number(match[1]),
+      ),
+    );
+    if (block !== trackStackingStyle(id, previous)) return [];
+    return [
+      {
+        start,
+        end,
+        text,
+        missing: [...tracks]
+          .filter((track) => !previous.has(track))
+          .sort((a, b) => a - b),
+        unused: [...previous].filter((track) => !tracks.has(track)),
+      },
+    ];
+  });
+}
+
 /** Owns the defaults' scope and cascade order. */
 function stackingEdits(
   parsed: ParsedComposition,
@@ -4041,21 +4122,36 @@ function generatedStyleEdits(
   return edits;
 }
 
+export function existingStyleEdits(parsed: ParsedComposition) {
+  const size = compositionSize(parsed.root);
+  return generatedStyleEdits(
+    parsed,
+    storedTimeline(parsed.timeline, size),
+    regionStyle(parsed.timeline, size),
+  ).filter(({ start, end }) => start !== end);
+}
+
+export function refreshSourceStyles(
+  html: string,
+  scope: CompositionScope,
+  styles: Edit[] = [],
+) {
+  const edits = [...styles, ...sourceStackingEdits(html, scope)];
+  return edits.length ? applyEdits(html, edits) : null;
+}
+
 /**
  * The source with each generated stylesheet it has rewritten as this build writes it for the
  * document's own timeline, or null when every one already matches. A file saved by an earlier
  * build keeps its old sheets until something rewrites them, and the preview, the footage pipeline
- * and the export only trust a sheet this build would write. Only a sheet's text changes: none is
- * added or removed, and nothing else in the document is touched.
+ * and the export only trust a sheet this build would write. On read only the sheet text changes.
  */
 export function refreshGeneratedStyles(parsed: ParsedComposition) {
-  const size = compositionSize(parsed.root);
-  const edits = generatedStyleEdits(
-    parsed,
-    storedTimeline(parsed.timeline, size),
-    regionStyle(parsed.timeline, size),
-  ).filter((edit) => edit.start < edit.end && edit.text);
-  return edits.length ? applyEdits(parsed.html, edits) : null;
+  return refreshSourceStyles(
+    parsed.html,
+    parsed.scope,
+    existingStyleEdits(parsed).filter(({ text }) => text),
+  );
 }
 
 /**
@@ -4881,7 +4977,10 @@ export function patchComposition(
         transitionChanges({}, clip, under(clip.id), fps),
         // A still keeps the grade its video showed as its own.
         clip.grade && !clip.gradeFrom
-          ? { ...attrs, [GRADE_ATTRIBUTE]: writeGrade(clip.grade)! }
+          ? {
+              ...attrs,
+              [GRADE_ATTRIBUTE]: writeClipGrade(clip, attrs[GRADE_ATTRIBUTE])!,
+            }
           : attrs,
         freezeExports.get(clip.src!),
         colorGroupOf(clip, attrs[COLOR_GROUP_ATTRIBUTE]),
@@ -5210,6 +5309,14 @@ export function patchComposition(
       ],
     );
   }
+  if (before.motionBlur !== after.motionBlur && after.motionBlur !== "custom")
+    rootChanges.push(
+      ...Object.entries(
+        motionBlurAttributeEdits(
+          after.motionBlur ? motionBlurPresets[after.motionBlur] : noMotionBlur,
+        ),
+      ),
+    );
   if (rootChanges.length) {
     recordPass1Attrs(parsed.root, rootChanges);
     edits.push(...openingTagEdits(html, parsed.root, "root", rootChanges));
