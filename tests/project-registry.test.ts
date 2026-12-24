@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -363,3 +364,116 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   60_000,
 );
+
+test("a change refused by a full disk says so, and leaves the project as it was", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cutroom-full-disk-"));
+  const runtime = await createApp({
+    dataDir: join(directory, "data"),
+    projectsDir: join(directory, "projects"),
+    port: 4938,
+  });
+  try {
+    const project = await runtime.projects.create({ name: "Rough cut" });
+    const page = join(project.path, "index.html");
+    const before = await readFile(page, "utf8");
+    runtime.projects.writeFiles = () => {
+      throw new Error("backup failed: ENOSPC: no space left on device, write");
+    };
+    const url = `http://127.0.0.1:4938/api/cutroom/projects/${project.id}`;
+    const headers = {
+      Origin: "http://127.0.0.1:4938",
+      "Content-Type": "application/json",
+    };
+    const { version } = SourceSchema.parse(
+      await (await runtime.app.request(`${url}/source?path=index.html`)).json(),
+    );
+    const refused = await runtime.app.request(`${url}/source`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        path: "index.html",
+        expectedVersion: version,
+        content: before.replace("</body>", "<!-- note --></body>"),
+      }),
+    });
+    expect(refused.status).toBe(507);
+    expect(await refused.json()).toEqual({
+      error: "Not saved: the disk is full. Free some space, then try again.",
+    });
+    expect(await readFile(page, "utf8")).toBe(before);
+  } finally {
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a project whose folder moved keeps its id, name and history, and a copy never takes them", async () => {
+  const fixture = await projectFixture();
+  try {
+    const project = await fixture.store.create({ name: "Holiday" });
+    const { id, path: first } = project;
+    await addStarterClips(project);
+    const original = SourceSchema.parse(
+      await (await fixture.request(`/projects/${id}/source`)).json(),
+    );
+    const edit = await fixture.request(`/projects/${id}/source`, "PUT", {
+      content: original.content.replace("</body>", "<!-- cut --></body>"),
+      expectedVersion: original.version,
+    });
+    expect(edit.status).toBe(200);
+    const open = async (path: string) =>
+      ProjectSchema.parse(
+        await (
+          await fixture.request("/projects/import", "POST", { path })
+        ).json(),
+      );
+    const relocate = (path: string, project = id) =>
+      fixture.request(`/projects/${project}/relocate`, "POST", { path });
+    const entries = async () =>
+      HistorySchema.parse(
+        await (await fixture.request(`/projects/${id}/history`)).json(),
+      ).entries.map(({ label }) => label);
+
+    // While the original is there, a copy is a project of its own and cannot replace it.
+    const copy = join(fixture.directory, "Holiday copy");
+    await cp(first, copy, { recursive: true });
+    const copied = await open(copy);
+    expect(copied.id).not.toBe(id);
+    expect((await relocate(copy)).status).toBe(409);
+
+    const before = await entries();
+    expect(before).toContain("Edit index.html");
+    const second = join(fixture.directory, "Holiday 2026");
+    await rename(first, second);
+    expect(await open(second)).toMatchObject({
+      id,
+      name: "Holiday",
+      path: second,
+    });
+    expect(await entries()).toEqual(before);
+
+    // A move to another disk is a new folder, so its owner names it; another project's is refused.
+    const third = join(fixture.directory, "Holiday on the drive");
+    await cp(second, third, { recursive: true });
+    await rm(second, { recursive: true });
+    const other = await fixture.store.create({ name: "Other" });
+    await fixture.request(`/projects/${other.id}/history`);
+    await fixture.store.remove(other.id, () => undefined);
+    const wrong = await relocate(other.path);
+    expect(wrong.status).toBe(409);
+    expect(await wrong.text()).toContain("another project");
+    expect((await fixture.request(`/projects/${id}`)).status).toBe(404);
+    expect(ProjectSchema.parse(await (await relocate(third)).json())).toEqual(
+      expect.objectContaining({ id, name: "Holiday", path: third }),
+    );
+    expect(await entries()).toEqual(before);
+    expect(
+      (await fixture.request(`/projects/${id}/history/undo`, "POST")).status,
+    ).toBe(200);
+    expect(await readFile(join(third, "index.html"), "utf8")).toBe(
+      original.content,
+    );
+  } finally {
+    await fixture.close();
+  }
+});

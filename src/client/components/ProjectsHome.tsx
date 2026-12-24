@@ -143,6 +143,7 @@ function ProjectTile({
   showPath,
   onFocus,
   onOpen,
+  onReopen,
   onRename,
   onDuplicate,
   onRemove,
@@ -154,6 +155,7 @@ function ProjectTile({
   showPath: boolean;
   onFocus: () => void;
   onOpen: () => void;
+  onReopen: () => void;
   onRename: (name: string) => Promise<void>;
   onDuplicate: () => void;
   onRemove: () => void;
@@ -211,6 +213,7 @@ function ProjectTile({
   }, [seen, project]);
 
   const empty = summary?.duration === 0;
+  const open = unreadable ? onReopen : onOpen;
   const poster = unreadable
     ? "missing"
     : empty
@@ -321,7 +324,7 @@ function ProjectTile({
       data-selected={tabbable || undefined}
       data-poster={poster}
       onFocus={onFocus}
-      onClick={onOpen}
+      onClick={open}
       onKeyDown={(event) => {
         if (event.key !== "F2" || event.altKey || event.ctrlKey) return;
         event.preventDefault();
@@ -332,7 +335,7 @@ function ProjectTile({
           event,
           project.name,
           [
-            { label: "Open", run: onOpen },
+            { label: "Open", run: open },
             "separator",
             { label: "Rename", keys: "F2", run: () => setRenaming(true) },
             { label: "Duplicate", run: onDuplicate },
@@ -351,9 +354,10 @@ function ProjectTile({
 
 /** Home once a project exists: one row per project, most recently edited first. */
 export function ProjectsHome({
-  projects,
+  projects: latest,
   initialProjectId,
   onOpen,
+  onReopen,
   onCreate,
   onImport,
   onRename,
@@ -364,6 +368,8 @@ export function ProjectsHome({
   /** The project just left, selected again so Enter returns to it. */
   initialProjectId: string | null;
   onOpen: (project: Project) => void;
+  /** Opens a project this page could not read, whose folder may be gone. */
+  onReopen: (project: Project) => void;
   onCreate: () => void;
   onImport: () => void;
   onRename: (project: Project, name: string) => Promise<void>;
@@ -377,6 +383,21 @@ export function ProjectsHome({
     const tick = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(tick);
   }, []);
+
+  // Clicking back into the window reads the list again. The tile pressed stays put until the click
+  // ends, so it opens that project.
+  const [pressed, setPressed] = useState<Project[] | null>(null);
+  const projects = pressed ?? latest;
+  useEffect(() => {
+    if (!pressed) return;
+    const release = () => requestAnimationFrame(() => setPressed(null));
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    return () => {
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+    };
+  }, [pressed]);
 
   // One row is in the tab order; arrow keys move between rows.
   const grid = useRef<HTMLUListElement>(null);
@@ -481,6 +502,7 @@ export function ProjectsHome({
         ref={grid}
         className="home-list"
         aria-label="Projects"
+        onPointerDown={() => setPressed(latest)}
         onKeyDown={(event) => {
           if (event.metaKey || event.ctrlKey || event.altKey) return;
           const tiles = [
@@ -513,6 +535,7 @@ export function ProjectsHome({
               showPath={(nameCounts.get(project.name) ?? 0) > 1}
               onFocus={() => setActive(project.id)}
               onOpen={() => onOpen(project)}
+              onReopen={() => onReopen(project)}
               onRename={(name) => onRename(project, name)}
               onDuplicate={() => duplicate(project)}
               onRemove={() => {

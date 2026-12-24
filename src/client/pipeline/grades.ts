@@ -1,4 +1,4 @@
-import { writeGrade } from "../../shared/timeline/grade";
+import { colourOnly, writeGrade } from "../../shared/timeline/grade";
 import type { Grade } from "../../shared/timeline/grade";
 import type { GradeReply, GradeRequest } from "./gradeWorker";
 
@@ -122,9 +122,10 @@ function projectGrades(projectId: string) {
       )
         return last.request;
 
-      const attr = writeGrade(grade);
+      const colour = colourOnly(grade);
+      const attr = writeGrade(colour);
       let request: GradeKey | null = null;
-      if (attr) {
+      if (colour && attr) {
         const look =
           path === null
             ? undefined
@@ -132,7 +133,7 @@ function projectGrades(projectId: string) {
         const canonical = JSON.stringify([size, attr, look]);
         request = identities.get(canonical) ?? {
           key: nextId++,
-          grade,
+          grade: colour,
           size,
           lutUrl: look,
           lutPath: path,

@@ -142,13 +142,11 @@ export function createCaptionRoutes(
       ])
     ).filter((item) => item.captions.transcriptId === transcript.id);
     if (!placed) return null;
-    const { timeline } = parsed;
     return captionsView(
       [placed, ...pieces],
-      await playedTranscript(project, transcript, timeline.clips),
+      await playedTranscript(project, transcript, parsed.timeline.clips),
       transcript.sourceFile,
-      content,
-      timeline,
+      parsed,
     );
   };
 

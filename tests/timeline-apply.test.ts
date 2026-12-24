@@ -20,7 +20,10 @@ import { resolveClip } from "../src/shared/timeline/clipTiming";
 import { encode, frames } from "../src/shared/timeline/piece";
 import { editLabel } from "../src/shared/timeline/labels";
 import { countingIds } from "./clip-ids";
-import { syncOffsets } from "../src/shared/timeline/sync";
+import {
+  silenceUnderRecording,
+  syncOffsets,
+} from "../src/shared/timeline/sync";
 import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
 import { volumePoints, withVolumePoints } from "../src/shared/timeline/mix";
 import { valueAt } from "../src/shared/timeline/keyframes";
@@ -2364,6 +2367,25 @@ test("placing the first clip in an empty composition keeps its length", () => {
   ).toBe(300);
 });
 
+test("new clips fill the empty end of a video, and only room made for one lengthens it", () => {
+  const insert = (at: number, mode: "place" | "overwrite" | "insert") => ({
+    type: "insert" as const,
+    mode,
+    track: 0,
+    at,
+    clip: { kind: "video" as const, src: "shot.mp4", duration: 30 },
+  });
+  const open = timeline([clip("a", 0, 0, 30)]);
+  expect(open.duration).toBe(300);
+  for (const mode of ["place", "overwrite", "insert"] as const) {
+    const two = run(open, insert(30, mode));
+    expect(two.duration).toBe(300);
+    expect(run(two, insert(60, mode)).duration).toBe(300);
+    expect(run(open, insert(290, mode)).duration).toBe(320);
+  }
+  expect(run(open, insert(0, "insert")).duration).toBe(330);
+});
+
 test("a root kept shorter than its content does not grow after a ripple delete", () => {
   const cutOff = timeline([clip("a", 0, 0, 30), clip("b", 0, 30, 330)]);
   expect(cutOff.duration).toBe(300);
@@ -4299,7 +4321,7 @@ test("Shift brackets trim every eligible clip and close gaps only in Trim mode",
     [{ index: 2, autoSelect: false, syncLock: false }],
   );
   const keys = editKeys.editNudgeTrimStepTrimStart;
-  const target = { frame: 30, selection: new Set(["disabled"]) };
+  const target = { frame: 30, selection: new Set<string>() };
   expect(positions(run(state, ...keys.commands(state, target)))).toEqual({
     low: [0, 30, 30],
     "low-next": [0, 60, 30],
@@ -4328,6 +4350,37 @@ test("Shift brackets trim every eligible clip and close gaps only in Trim mode",
     clipIds: ["low-next", "high-next"],
   });
   expect(() => run(linked, ...ripple)).toThrow("would move linked clips");
+});
+
+test("Shift brackets trim only the selected clips under the playhead", () => {
+  const state = timeline(
+    [
+      clip("talk", 0, 0, 90, { link: "talk" }),
+      clip("broll", 1, 10, 70),
+      clip("voice", 2, 0, 90, { kind: "audio", link: "talk" }),
+    ],
+    [{ index: 2, kind: "audio" }],
+  );
+  const trimmed = (selected: string, key: keyof typeof editKeys) =>
+    positions(
+      run(
+        state,
+        ...editKeys[key].commands(state, {
+          frame: 30,
+          selection: new Set([selected]),
+        }),
+      ),
+    );
+  expect(trimmed("broll", "editNudgeTrimStepTrimEnd")).toEqual({
+    talk: [0, 0, 90],
+    broll: [1, 10, 20],
+    voice: [2, 0, 90],
+  });
+  expect(trimmed("talk", "editNudgeTrimStepTrimStart")).toEqual({
+    talk: [0, 30, 60],
+    broll: [1, 10, 70],
+    voice: [2, 30, 60],
+  });
 });
 
 test("Shift+] ripples later and overlapping clips on following tracks like W", () => {
@@ -4467,6 +4520,30 @@ test("Paste Attributes replaces the animation tracks and skips speed ramps on ei
       opacity: null,
     });
   }
+});
+
+test("Paste Attributes changes, and names, only what differs", () => {
+  const source = clip("source", 0, 0, 90, { scaleX: 1.25, scaleY: 1.25 });
+  const state = timeline([clip("destination", 0, 90, 90)]);
+  const { commands } = pasteAttributes(
+    state,
+    [source],
+    source.id,
+    new Set(["destination"]),
+  );
+  const pasted = run(state, ...commands);
+  expect(pasted.clips[0]).toMatchObject({ scaleX: 1.25, scaleY: 1.25 });
+  expect(
+    editLabel(
+      commands.map((command) => CommandSchema.parse(command)),
+      state,
+      "Paste attributes",
+    ),
+  ).toBe("Set scale to 125%");
+  expect(
+    pasteAttributes(pasted, [source], source.id, new Set(["destination"]))
+      .commands,
+  ).toEqual([]);
 });
 
 test("Paste Attributes skips speed for a video linked to a composition and pastes the rest", () => {
@@ -5338,4 +5415,23 @@ test("a file starts on Camera when it becomes an angle, except pieces a scene ca
       style: { objectFit: "fill" },
     }),
   ).toThrow("camera.mp4 is placed by its scene.");
+});
+
+test("a separate recording silences only the camera sound it plays with", () => {
+  const audio = { kind: "audio", hasAudio: true } as const;
+  const state = timeline([
+    clip("camera", 0, 60, 200),
+    clip("scratch", 1, 60, 200, audio),
+    clip("tail", 1, 260, 40, audio),
+    clip("screen", 2, 60, 200, { src: "screen.mp4", hasAudio: true }),
+    clip("recorder", 3, 0, 260, { ...audio, src: "voice.wav" }),
+    clip("music", 4, 0, 300, { ...audio, src: "music.wav" }),
+  ]);
+  expect(
+    silenceUnderRecording(state, ["talk.mp4", "screen.mp4", "voice.wav"]),
+  ).toEqual([
+    { type: "setClip", clipId: "scratch", enabled: false },
+    { type: "setClip", clipId: "screen", audioMuted: true },
+  ]);
+  expect(silenceUnderRecording(state, ["talk.mp4", "screen.mp4"])).toEqual([]);
 });

@@ -21,7 +21,7 @@ import {
   usePreviewRegion,
 } from "../edit/preview";
 import { acquireGrades } from "./grades";
-import type { GradeTexture } from "./grades";
+import { vignetteParameters } from "../../shared/timeline/grade";
 import { afterPaint, savedView, useTimeline } from "../edit/timeline";
 import { sameValue } from "../edit/anchors";
 import {
@@ -35,7 +35,7 @@ import { pictureDrawn } from "../edit/playbackLog";
 import { scopesShown, tapScopes, useScopes } from "../edit/scopes/scopes";
 import { createCompositor, pictureLayer } from "./compositor";
 import type { FootagePicture } from "../edit/preview";
-import type { Layer } from "./compositor";
+import type { DrawGrade, Layer } from "./compositor";
 import { SourceDecoder, nextDraw } from "./decoder";
 import { openRanges, readVideoTrack } from "./mp4";
 import {
@@ -911,7 +911,7 @@ export function attachPipeline(
     frame: VideoFrame,
     turn: Layer["turn"],
     intrinsic: Source["intrinsic"],
-    grade: GradeTexture | null,
+    grade: DrawGrade | null,
     matte: VideoFrame | null,
   ): Layer => {
     const { clip } = layer;
@@ -1005,7 +1005,12 @@ export function attachPipeline(
         grade && !bypass
           ? grades.identify(grade, view.composition, fileChanges, editing)
           : null;
-      return key ? grades.get(key) : null;
+      const vignette =
+        !bypass && grade?.details?.vignette
+          ? vignetteParameters(grade.details)
+          : undefined;
+      if (!key) return vignette ? { cube: null, vignette } : null;
+      return grades.get(key).then((cube) => ({ cube, vignette }));
     };
     const textures = Promise.all(layers!.map(textureOf)).catch(
       (error: unknown) => ({ error }),
@@ -1187,6 +1192,7 @@ export function attachPipeline(
         single?.after === 1 &&
         lowerCount === 1 &&
         effects!.length === 1 &&
+        !single.grade.vignette &&
         !baked[0] &&
         coversFrame(shown.pictures[0]!);
       const drawn = frames.map(({ frame, rotation, intrinsic }, at) => {
@@ -1216,14 +1222,18 @@ export function attachPipeline(
               drawingPlan.height,
               fused
                 ? null
-                : effects?.map(({ after, grade }) => [after, grade.key]),
+                : effects?.map(({ after, grade }) => [
+                    after,
+                    grade.cube?.key,
+                    grade.vignette,
+                  ]),
               drawn.map((layer, at) => {
                 if (!layer) return null;
                 const { lane, index } = decoded[at]!;
                 return {
                   ...layer,
                   frame: [identity(lane), index],
-                  grade: layer.grade?.key,
+                  grade: [layer.grade?.cube?.key, layer.grade?.vignette],
                   matte: layer.matte && {
                     ...layer.matte,
                     frame: identity(layer.matte.frame),
@@ -1665,7 +1675,6 @@ export function attachPipeline(
     refreshMatteFootage(initialMattes.status?.revisions ?? {});
   void refresh();
 
-  let lastActivity = -Infinity;
   const unsubscribe = [
     useVersions.subscribe((state, previous) => {
       if (state.open !== previous.open || state.hovered !== previous.hovered) {
@@ -1713,14 +1722,6 @@ export function attachPipeline(
     useTransport.subscribe((state, previous) => {
       if (state.frame === previous.frame && state.state === previous.state)
         return;
-      const now = performance.now();
-      if (usePipeline.getState().active && now - lastActivity >= 1000) {
-        lastActivity = now;
-        void fetch("/api/cutroom/media/viewer-active", {
-          method: "POST",
-          signal: closing.signal,
-        }).catch(() => {});
-      }
       void draw();
     }),
     useTimeline.subscribe((state, previous) => {

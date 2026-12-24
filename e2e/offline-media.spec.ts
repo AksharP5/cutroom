@@ -391,3 +391,65 @@ test("a missing file inside a mounted scene is signed in the viewer, and timelin
     /^The frame could not be captured: .*The preview could not load assets\/gone\.mp4\.$/,
   );
 });
+
+test("a missing picture shows the sign, from the project or the web, until it is back", async ({
+  page,
+  request,
+}) => {
+  const { project } = await withTake(request);
+  const card = join(project.path, "assets/title card.png");
+  const half = "position:absolute;top:0;width:50%;height:100%";
+  await writeFile(
+    join(project.path, "cards.html"),
+    `<template><div id="cards-root" data-composition-id="cards" data-width="1920" data-height="1080" data-duration="2" style="position:absolute;inset:0">
+<img id="card" class="clip" src="assets/title%20card.png" data-start="0" data-duration="2" data-track-index="0" style="${half};left:0">
+<img id="logo" class="clip" src="http://127.0.0.1:9/logo.png" data-start="0" data-duration="2" data-track-index="1" style="${half};right:0">
+</div></template>`,
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  const view = TimelineViewSchema.parse(
+    await (await request.get(api + "/timeline")).json(),
+  );
+  const placed = await request.post(api + "/commands", {
+    data: {
+      expectedRevision: view.revision,
+      commands: [
+        {
+          type: "insert",
+          track: view.timeline.tracks.length,
+          at: 0,
+          clip: { kind: "composition", src: "cards.html", duration: 60 },
+        },
+      ],
+    },
+  });
+  expect(placed.ok(), await placed.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  const preview = page.frameLocator(".edit-frame[data-live]");
+  await expect(preview.locator("img#card[data-cutroom-offline]")).toHaveCount(
+    1,
+  );
+  await expect(preview.locator("img#logo[data-cutroom-offline]")).toHaveCount(
+    1,
+  );
+  await expect.poll(() => shownAt(page, 0.1, 0.1)).toEqual(SIGN);
+  expect(await shownAt(page, 0.9, 0.1)).toEqual(SIGN);
+
+  const made = spawnSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=red:s=64x36",
+    "-frames:v",
+    "1",
+    card,
+  ]);
+  expect(made.status, made.stderr?.toString()).toBe(0);
+  await expect(preview.locator("img#card[data-cutroom-offline]")).toHaveCount(
+    0,
+  );
+  await expect.poll(() => shownAt(page, 0.1, 0.1)).not.toEqual(SIGN);
+  expect(await shownAt(page, 0.9, 0.1)).toEqual(SIGN);
+});

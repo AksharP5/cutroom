@@ -3536,6 +3536,32 @@ export function compositionSize(root: SourceElement) {
   };
 }
 
+const UNDRAWN_TAGS = new Set([
+  "audio",
+  "hf-audio-group",
+  "hf-color-group",
+  "link",
+  "meta",
+  "noscript",
+  "script",
+  "style",
+  "template",
+  "title",
+]);
+
+/** Whether the composition has a picture of its own besides its timed clips. */
+export function drawsOutsideClips({
+  root,
+  scripts,
+}: Pick<ParsedComposition, "root" | "scripts">) {
+  return (
+    root.children.some(
+      ({ tag, attrs }) =>
+        attrs["data-start"] === undefined && !UNDRAWN_TAGS.has(tag),
+    ) || scripts.some((script) => /\b(?:createElement|innerHTML)/.test(script))
+  );
+}
+
 /** A new adjustment layer occupies the frame without drawing a picture of its own. */
 function adjustmentMarkup(clip: Clip, fps: Fps, mix: TrackMix): string {
   const hidden = mixHides(mix, clip);
@@ -3602,6 +3628,11 @@ function lookEdits(
   if (!after.look) {
     if (before.look && element) onRemove?.(element);
     return before.look ? lookRemoval(parsed) : [];
+  }
+  if (element && !before.look) {
+    const existing = readGrade(element.attrs[GRADE_ATTRIBUTE], "layer");
+    if ("restriction" in existing)
+      throw new TimelineError("unsupported", existing.restriction);
   }
   const placement = [
     ["data-start", "0"],

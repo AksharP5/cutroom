@@ -506,11 +506,16 @@ test("selecting a clip keeps wide labels inside bounds, uses a dark callout unde
   const box450 = (await clip450.boundingBox())!;
   expect(box450.width).toBeGreaterThan(200);
   const label450 = timeline.locator('[data-clip-label="clip-450"]');
-  const beforeLengthBox = (await label450.locator(".tl-length").boundingBox())!;
+  // The duration's right edge: while the video is prepared, its narrower percentage stands there.
+  const lengthRight = () =>
+    label450.evaluate(
+      (label) =>
+        label.querySelector(".tl-length")!.getBoundingClientRect().right,
+    );
+  const before = await lengthRight();
   await clip450.click();
   await expect(label450).not.toHaveClass(/\btag\b/);
-  const afterLengthBox = (await label450.locator(".tl-length").boundingBox())!;
-  expect(Math.abs(afterLengthBox.x - beforeLengthBox.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await lengthRight()) - before)).toBeLessThanOrEqual(1);
   await expect(label450.locator(".tl-name")).toHaveCSS(
     "background-color",
     "rgb(237, 237, 237)",

@@ -131,6 +131,38 @@ test("a new title is one element and one stylesheet, and later edits change only
   );
 });
 
+test("a new title without a size takes one that suits its frame, and a size given stays", () => {
+  const sizeOn = (
+    frameSize: { width: number; height: number },
+    title?: { size: number },
+  ) => {
+    const { timeline } = parseComposition(page(shot), emptyTimelineSettings());
+    return applyAll(
+      timeline,
+      [
+        CommandSchema.parse({
+          type: "insert",
+          track: 1,
+          at: 0,
+          clip: {
+            kind: "title",
+            id: "new",
+            text: "Words",
+            duration: 30,
+            title,
+          },
+        }),
+      ],
+      { frameSize },
+    ).clips.find((clip) => clip.id === "new")?.title?.size;
+  };
+  expect(sizeOn({ width: 1920, height: 1080 })).toBe(64);
+  expect(sizeOn({ width: 3840, height: 2160 })).toBe(128);
+  expect(sizeOn({ width: 1080, height: 1080 })).toBe(64);
+  expect(sizeOn({ width: 1080, height: 1920 })).toBe(104);
+  expect(sizeOn({ width: 1080, height: 1920 }, { size: 64 })).toBe(64);
+});
+
 test("shadow and stroke are attributes on the title that read back, change and clear", () => {
   const inserted = edit(page(shot), [
     {

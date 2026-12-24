@@ -4,6 +4,7 @@ import {
   chmod,
   mkdir,
   readFile,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -18,6 +19,9 @@ import {
 } from "../src/shared/project";
 import { NotebookSchema } from "../src/shared/review";
 import { createTranscriptService } from "../src/server/transcript/service";
+import { createMediaService } from "../src/server/media/service";
+import { encodePeaks, peakSampleRate } from "../src/server/media/peaks";
+import { createCaptionRoutes } from "../src/server/captions/routes";
 import { transcriptsReply } from "../src/server/mcp/transcriptReply";
 import { cutMarks } from "../src/server/transcript/cuts";
 import { volumePoints } from "../src/shared/timeline/mix";
@@ -446,6 +450,235 @@ const installedWhisper = {
   models: ["ggml-small.en.bin"],
   model: "small.en",
 };
+
+for (const finish of [
+  "fill",
+  "cancel",
+  "none",
+  "dismiss",
+  "replace",
+  "swap media",
+] as const) {
+  test(`missing speech in a partial script: ${finish} while the local engine runs`, async () => {
+    const fixture = await projectFixture();
+    const media = createMediaService();
+    const peaks = join(fixture.directory, "peaks.bin");
+    const levels = new Int16Array(peakSampleRate * 10);
+    levels.fill(8000, peakSampleRate * 7);
+    await writeFile(peaks, await encodePeaks(new Response(levels).body!));
+    let available = false;
+    const open = () =>
+      createTranscriptService(fixture.store, fixture.editInWindow, {
+        media: {
+          ...media,
+          request: async () => ({
+            key: "voice",
+            artifact: peaks,
+            state: { status: "done", progress: 1 },
+          }),
+        },
+        availability: async () => ({ ...installedWhisper, available }),
+        fillWorkerUrl: new URL("./fixtures/fill-worker.ts", import.meta.url),
+      });
+    let service = open();
+    try {
+      const project = await fixture.store.create({ name: "Missing words" });
+      const path = join(project.path, "index.html");
+      await writeFile(
+        path,
+        `<main data-composition-id="main" data-duration="3" data-fps="30" data-width="1920" data-height="1080"><audio id="a" class="clip" src="voice.wav" data-media-start="6" data-duration="1" data-start="0"></audio><audio id="b" class="clip" src="voice.wav" data-media-start="8" data-duration="2" data-start="1"></audio></main>`,
+      );
+      execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=16000:cl=mono",
+        "-t",
+        "10",
+        join(project.path, "voice.wav"),
+      ]);
+      const input = {
+        mediaPath: "voice.wav",
+        sourceFile: "index.html",
+        language: "en",
+        words: [
+          { id: "one", text: "Come", start: 6, end: 6.9 },
+          { id: "two", text: "here", start: 7.8, end: 9 },
+          { id: "three", text: "please.", start: 9.5, end: 10 },
+        ],
+      };
+      const { id } = await service.importTranscript(project, input);
+      const notice = await service.fill(project, id);
+      expect(notice).toMatchObject({
+        status: "unavailable",
+        gaps: [
+          { start: 6.9, end: 7.8 },
+          { start: 9, end: 9.5 },
+        ],
+      });
+      if (finish === "dismiss") {
+        if (notice.status !== "unavailable")
+          throw new Error("Expected a notice");
+        await service.fill(project, id, undefined, notice.check);
+        await service.dispose();
+        service = open();
+        expect(await service.fill(project, id)).toEqual({ status: "done" });
+        await service.importTranscript(project, {
+          ...input,
+          words: [{ ...input.words[0]!, text: "New" }],
+        });
+        expect((await service.fill(project, id)).status).toBe("unavailable");
+        await expect(
+          service.fill(project, id, undefined, notice.check),
+        ).rejects.toThrow("changed");
+        return;
+      }
+      const captions = join(project.path, "compositions/captions.html");
+      if (finish === "fill") {
+        fixture.app.route(
+          "/api/cutroom",
+          createCaptionRoutes(
+            fixture.store,
+            fixture.review,
+            service,
+            fixture.editInWindow,
+          ),
+        );
+        for (const change of [
+          { action: "generate" },
+          { action: "word", wordId: "two", text: "HERE" },
+        ])
+          expect(
+            (
+              await fixture.request(
+                `/projects/${project.id}/captions`,
+                "POST",
+                { transcriptId: id, ...change },
+              )
+            ).ok,
+          ).toBe(true);
+        await writeFile(
+          captions,
+          `${await readFile(captions, "utf8")}\n<!-- keep me -->`,
+        );
+      }
+      const before = await readFile(path, "utf8");
+      const edited = finish === "fill" ? await readFile(captions, "utf8") : "";
+      available = true;
+      const task = await service.fill(project, id);
+      if (task.status !== "started")
+        throw new Error("Missing words never started");
+      const listening = Bun.file(join(project.path, "listening"));
+      const readyBy = Date.now() + 3000;
+      while (
+        !(await listening.exists()) &&
+        task.job.status === "running" &&
+        Date.now() < readyBy
+      )
+        await Bun.sleep(10);
+      expect(task.job.status, task.job.error).toBe("running");
+      expect(await listening.exists()).toBe(true);
+      expect(await service.fill(project, id)).toMatchObject({
+        status: "started",
+        job: { id: task.job.id },
+      });
+      if (finish === "cancel") service.cancel(task.job.id);
+      if (finish === "replace")
+        await service.importTranscript(project, {
+          ...input,
+          words: [{ ...input.words[0]!, text: "New" }],
+        });
+      if (finish === "swap media")
+        execFileSync("ffmpeg", [
+          "-v",
+          "error",
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+          "anullsrc=r=48000:cl=mono:d=10",
+          join(project.path, "voice.wav"),
+        ]);
+      const heard = [
+        { id: "one", text: "wrong", start: 0, end: 1.05 },
+        { id: "before", text: "COME,", start: 0.92, end: 1.2 },
+        { id: "two", text: "um", start: 0.95, end: 1.9 },
+        { id: "after", text: "Here", start: 1.6, end: 1.99 },
+        { id: "three", text: "overlap", start: 1.85, end: 2.4 },
+        { id: "repeat", text: "here", start: 3.1, end: 3.35 },
+        { id: "four", text: "now", start: 3.35, end: 3.65 },
+      ];
+      await writeFile(
+        join(project.path, "heard.tmp"),
+        JSON.stringify(finish === "none" ? [] : heard),
+      );
+      await rename(
+        join(project.path, "heard.tmp"),
+        join(project.path, "heard.json"),
+      );
+      const deadline = Date.now() + 2000;
+      while (task.job.status === "running" && Date.now() < deadline)
+        await Bun.sleep(10);
+      const view = (await service.list(project)).transcripts[0]!;
+      if (finish === "replace") {
+        expect(task.job.status).toBe("failed");
+        expect(view.words.map((word) => word.text)).toEqual(["New"]);
+        return;
+      }
+      if (finish === "swap media") {
+        expect(task.job.status).toBe("failed");
+        expect(task.job.error).toContain("recording or transcript changed");
+        expect(
+          (await fixture.store.document(project)).transcripts[0]!.words,
+        ).toEqual(input.words);
+        return;
+      }
+      if (finish === "fill") {
+        expect(task.job.status, task.job.error).toBe("complete");
+        expect(view.words.map(({ text, cut }) => [text, cut])).toEqual([
+          ["Come", false],
+          ["um", true],
+          ["here", false],
+          ["here", false],
+          ["now", false],
+          ["please.", false],
+        ]);
+        expect(new Set(view.words.map((word) => word.id)).size).toBe(6);
+        expect(view.words[1]).toMatchObject({ start: 6.9, end: 7.8 });
+        expect(view.words[3]).toMatchObject({ start: 9, end: 9.25 });
+        expect(view.words[4]).toMatchObject({ start: 9.25, end: 9.5 });
+        expect(await readFile(captions, "utf8")).toBe(edited);
+        expect(await readFile(path, "utf8")).toBe(before);
+        await service.dispose();
+        service = open();
+        expect(await service.fill(project, id)).toEqual({ status: "done" });
+        expect(
+          (
+            await fixture.request(
+              `/projects/${project.id}/history/undo`,
+              "POST",
+            )
+          ).ok,
+        ).toBe(true);
+      } else if (finish === "none") {
+        expect(task.job.status, task.job.error).toBe("complete");
+        expect(task.job.message).toBe("No more words found");
+      } else expect(task.job.status).toBe("cancelled");
+      await service.dispose();
+      service = open();
+      expect(
+        (await fixture.store.document(project)).transcripts[0]!.words,
+      ).toEqual(input.words);
+      expect(await service.fill(project, id)).toEqual({ status: "done" });
+    } finally {
+      await service.dispose();
+      await media.dispose();
+      await fixture.close();
+    }
+  });
+}
 
 test("transcription admission is exclusive and shutdown prevents a late start", async () => {
   const fixture = await projectFixture();

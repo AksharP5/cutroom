@@ -9,7 +9,11 @@ import { audioGainToText } from "@hyperframes/core/audio-gain";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReviewItem, ReviewStatus } from "../../shared/review";
 import { toFrames } from "../../shared/timeline/apply";
-import { audioTrackRoles } from "../../shared/timeline/schema";
+import {
+  TRANSITION_KINDS,
+  audioTrackRoles,
+} from "../../shared/timeline/schema";
+import { TRANSITION_NAMES } from "../../shared/timeline/transition";
 import type { AudioTrackRole } from "../../shared/timeline/schema";
 import {
   audioTrackRoleLabels,
@@ -35,9 +39,10 @@ import {
   useTimeline,
 } from "../edit/timeline";
 import { transport, useTransport, velocity } from "../edit/transport";
-import { isTyping, keymap, useKeymap } from "../keymap";
+import { isTyping, keymap, runAction, useKeymap } from "../keymap";
 import type { HeldKey } from "../keymap";
 import { leaveComposition, openClip } from "../edit/compositions";
+import { transitionEdit } from "../edit/transitionEdit";
 import { noteNumbers } from "../review";
 import type { Action } from "../keymap";
 import { showToast, useWorkspace } from "../workspace";
@@ -69,6 +74,15 @@ import {
   selectionFromPlayhead,
 } from "./selection";
 import type { Selection } from "./selection";
+import {
+  copyKeyframes,
+  deleteKeyframes,
+  forgetKeyframes,
+  pasteKeyframes,
+  selectedKeyframes,
+  shiftKeyframesBy,
+} from "../edit/keyframeKeys";
+import { isAudioKind } from "../../shared/timeline/schema";
 import type { VoiceoverSession } from "../voiceover/session";
 import { VoiceoverHeader } from "../voiceover/Voiceover";
 
@@ -98,6 +112,14 @@ const clock: TimelineClock = {
     useTransport.subscribe((state, previous) => {
       if (state.frame !== previous.frame) listener();
     }),
+};
+
+/** How far each nudge key moves selected keyframes. */
+const KEYFRAME_NUDGES: Partial<Record<string, number>> = {
+  editNudgeTrimStepNudgeReverse: -1,
+  editNudgeTrimStepNudgeForward: 1,
+  editNudgeTrimStepTrimMultiFrameLeft: -5,
+  editNudgeTrimStepTrimMultiFrameRight: 5,
 };
 
 /** Reveal the picture a timeline editing action is about to change. */
@@ -179,12 +201,34 @@ export function ProjectTimeline({
     };
   }, [projectId, composition]);
 
+  /** Delete and the nudge keys act on selected keyframes instead of their clip. */
+  const editsKeyframes = (action: string, held?: HeldKey) => {
+    const picked = selectedKeyframes();
+    const by = KEYFRAME_NUDGES[action];
+    if (!picked) return false;
+    if (by) shiftKeyframesBy(projectId, picked.clip, picked.keys, by, held);
+    else if (action === "editDelete" || action === "editBackspace")
+      deleteKeyframes(projectId, picked.clip, picked.keys);
+    else return false;
+    return true;
+  };
+  /** Pastes copied keyframes at the playhead onto the clip selected there. */
+  const pastesKeyframes = () => {
+    const { view, selection } = useTimeline.getState();
+    const clip = view?.timeline.clips.find(
+      ({ id, kind }) => selection.ids.has(id) && !isAudioKind(kind),
+    );
+    return (
+      !!clip && pasteKeyframes(projectId, clip, clock.frame() - clip.start)
+    );
+  };
   // The selection, playhead and timeline are read at the press, and the commands built from them.
   const edits = Object.entries(editKeys).map(
     ([action, { label, commands }]) => [
       action,
       (_binding: number, heldKey?: HeldKey) => {
         revealTimeline();
+        if (editsKeyframes(action, heldKey)) return;
         // The store's selection, not this render's: a click just before the key has not rendered.
         const {
           selection: { ids, transition, gap, editPoint, scene },
@@ -411,11 +455,27 @@ export function ProjectTimeline({
     editAddTransition: transitionKey("both"),
     editAddVideoTransition: transitionKey("video"),
     editAddAudioTransition: transitionKey("audio"),
-    editCopy: () => clipboardEdit(projectId, "copy", clock.frame(), onCopied),
+    editCopy: () => {
+      const picked = selectedKeyframes();
+      if (picked) return copyKeyframes(picked.clip, picked.keys);
+      forgetKeyframes();
+      clipboardEdit(projectId, "copy", clock.frame(), onCopied);
+    },
     editPasteAttributes: () => clipboard("attributes"),
-    editCut: () => clipboard("cut"),
+    editCut: () => {
+      const picked = selectedKeyframes();
+      if (picked) {
+        copyKeyframes(picked.clip, picked.keys);
+        return deleteKeyframes(projectId, picked.clip, picked.keys);
+      }
+      forgetKeyframes();
+      clipboard("cut");
+    },
     editRippleCut: () => clipboard("rippleCut"),
-    editPaste: () => clipboard("overwrite"),
+    editPaste: () => {
+      revealTimeline();
+      if (!pastesKeyframes()) clipboard("overwrite");
+    },
     editPasteInsert: () => clipboard("insert"),
     ...(Object.fromEntries(edits) as Partial<Record<Action, () => void>>),
     editSelectEditPoint: () => {
@@ -492,8 +552,9 @@ export function ProjectTimeline({
     },
     editDeselectAll: (key) => {
       // Esc with nothing selected steps out of a sub-composition, as in Studio.
-      const { ids, transition, gap, editPoint } =
+      const { ids, transition, gap, editPoint, keyframes, anchor } =
         useTimeline.getState().selection;
+      if (keyframes) return setSelection({ ids, anchor });
       if (
         keymap.editDeselectAll.keys[key] === "Esc" &&
         !ids.size &&
@@ -637,6 +698,10 @@ export function ProjectTimeline({
       () => [{ type: "setTrack", index: track.index, kind: track.kind, role }],
     );
   };
+  const removeMarker = ({ id }: Marker) =>
+    editTimeline(projectId, "Remove marker", () => [
+      { type: "removeMarker", id },
+    ]);
   const densityName = (density: string) =>
     density[0]!.toUpperCase() + density.slice(1);
   /** A header's switches, the track density, and adding or removing a track. */
@@ -915,6 +980,81 @@ export function ProjectTimeline({
             );
           openClipMenu(event, projectId, anchor, clip ?? undefined);
         }}
+        onTransitionMenu={(event, anchor, clip) => {
+          event.preventDefault();
+          if (useWorkspace.getState().gesture) return;
+          setSelection({ ...emptySelection, transition: clip.id });
+          const selected = transitionEdit(view.timeline, clip, linkedSelection);
+          if (!selected) return;
+          const apply = (
+            label: string,
+            change: Parameters<typeof selected.commands>[0],
+          ) =>
+            void editTimeline(
+              projectId,
+              label,
+              () => selected.commands(change),
+              view.timeline,
+            );
+          openContextMenu(
+            event,
+            "Transition",
+            [
+              ...TRANSITION_KINDS.map((kind): MenuItem => ({
+                label: TRANSITION_NAMES[kind],
+                radio: true,
+                checked: selected.transition.kind === kind,
+                run: () => apply("Edit transition", { kind }),
+              })),
+              "separator",
+              {
+                label: "Remove transition",
+                keys: keymap.editBackspace.keys[0],
+                run: () => apply("Remove transition", null),
+              },
+            ],
+            anchor,
+          );
+        }}
+        onRulerMenu={(event, anchor, marker) => {
+          if (useWorkspace.getState().gesture) return;
+          const { range } = view.timeline;
+          openContextMenu(
+            event,
+            marker ? "Marker" : "Ruler",
+            marker
+              ? [
+                  {
+                    label: "Edit marker",
+                    run: () => {
+                      const box = anchor.getBoundingClientRect();
+                      setEditingMarker({
+                        marker,
+                        anchor: { x: box.left, y: box.bottom },
+                      });
+                    },
+                  },
+                  { label: "Remove marker", run: () => removeMarker(marker) },
+                ]
+              : [
+                  { action: "markMarkerAdd" },
+                  "separator",
+                  { action: "markIn" },
+                  { action: "markOut" },
+                  {
+                    action: "markResetInOut",
+                    disabled: range.in === null && range.out === null,
+                  },
+                  "separator",
+                  {
+                    label: "Fit timeline",
+                    keys: keymap.viewZoomSubZoomToFit.keys[0],
+                    run: () => runAction("viewZoomSubZoomToFit"),
+                  },
+                ],
+            anchor,
+          );
+        }}
         onOpenPin={onOpenNote}
         onOpenMarker={(marker, anchor) => setEditingMarker({ marker, anchor })}
         onOpenClip={(clip) => void openClip(projectId, clip)}
@@ -946,11 +1086,7 @@ export function ProjectTimeline({
                 ];
               })
             }
-            onDelete={() =>
-              editTimeline(projectId, "Remove marker", () => [
-                { type: "removeMarker", id: editingMarker.marker.id },
-              ])
-            }
+            onDelete={() => removeMarker(editingMarker.marker)}
           />
         )}
     </>

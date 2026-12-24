@@ -355,7 +355,13 @@ async function startStalled(
     quality: "draft",
     jobId: "stalled",
   });
-  await waitFor(() => state.stageProgress?.code === "start_browsers");
+  // The worker is a process of its own, slow to start on a busy machine. Only a render that ends
+  // first means it will not get there.
+  while (state.stageProgress?.code !== "start_browsers") {
+    if (state.status !== "rendering")
+      throw new Error(state.error ?? `The render ended ${state.status}.`);
+    await Bun.sleep(5);
+  }
   const owned = z
     .object({ browser: z.number(), scratch: z.string() })
     .parse(JSON.parse(await readFile(`${outputPath}.json`, "utf8")));
@@ -403,6 +409,7 @@ test.skipIf(process.platform !== "linux")(
       await rm(directory, { recursive: true, force: true });
     }
   },
+  20_000,
 );
 
 test.skipIf(process.platform !== "linux")(
@@ -433,6 +440,7 @@ test.skipIf(process.platform !== "linux")(
       await rm(directory, { recursive: true, force: true });
     }
   },
+  20_000,
 );
 
 test("the startup limit spares a slow startup that keeps advancing", async () => {

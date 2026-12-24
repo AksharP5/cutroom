@@ -9,6 +9,7 @@ import type {
   KeyframeEase,
   KeyframeProperty,
   Keyframes,
+  NamedEase,
 } from "../../shared/timeline/schema";
 import {
   KEYFRAME_ANIMATION,
@@ -73,7 +74,7 @@ export function keyframesAttribute(
       [
         toSeconds(frame, fps),
         ...FORMATS[property].numbers(value),
-        ...(ease === "linear" ? [] : [ease]),
+        ...(ease === "linear" ? [] : [String(ease)]),
       ].join(" "),
     );
   return (
@@ -84,11 +85,12 @@ export function keyframesAttribute(
   );
 }
 
-const NUMBER = /^-?\d+(?:\.\d+)?$/;
+const numeric = (token: string) =>
+  /^-?\d+(?:\.\d+)?$/.test(token) ? Number(token) : Number.NaN;
 
 /**
  * Keyframes at element-local frames from the attribute, or null when it is absent or is not one
- * Cutroom writes. Every value passes the schema, so only numbers and named eases reach CSS.
+ * Cutroom writes. Every value passes the schema, so only numbers and known eases reach CSS.
  */
 export function readKeyframes(
   attribute: string | undefined,
@@ -102,11 +104,12 @@ export function readKeyframes(
     if (!property || !list || tracks[property]) return null;
     tracks[property] = list.split(", ").map((keyframe) => {
       const tokens = keyframe.split(" ");
-      const ease = KEYFRAME_EASES.find((known) => known === tokens.at(-1));
+      const last = tokens.at(-1)!;
+      const ease =
+        KEYFRAME_EASES.find((known) => known === last) ??
+        (last.includes(",") ? last.split(",").map(numeric) : undefined);
       if (ease) tokens.pop();
-      const [seconds, ...numbers] = tokens.map((token) =>
-        NUMBER.test(token) ? Number(token) : Number.NaN,
-      );
+      const [seconds, ...numbers] = tokens.map(numeric);
       return {
         frame: seconds === undefined ? Number.NaN : toFrames(seconds, fps),
         value:
@@ -127,7 +130,9 @@ const TIMING = {
   "ease-out": "ease-out",
   "ease-in-out": "ease-in-out",
   hold: "steps(1,end)",
-} satisfies Record<KeyframeEase, string>;
+} satisfies Record<NamedEase, string>;
+const timing = (ease: KeyframeEase) =>
+  typeof ease === "string" ? TIMING[ease] : `cubic-bezier(${ease})`;
 
 // A zoom over the clip runs after its keyframes, adding onto the position they draw.
 const BASE_RULE =
@@ -174,7 +179,7 @@ function keyframeRules(attribute: string, fps: Fps): string | null {
       ...(toSeconds(first.frame, fps) > at ? [`0%{${css(first.value)}}`] : []),
       ...track.map(
         (keyframe, index) =>
-          `${track[index - 1]?.ease === "hold" ? held(keyframe.frame) : offset(keyframe.frame)}{${css(keyframe.value)};animation-timing-function:${TIMING[keyframe.ease]}}`,
+          `${track[index - 1]?.ease === "hold" ? held(keyframe.frame) : offset(keyframe.frame)}{${css(keyframe.value)};animation-timing-function:${timing(keyframe.ease)}}`,
       ),
       ...(toSeconds(last.frame, fps) < at + span
         ? [`100%{${css(last.value)}}`]
@@ -182,7 +187,7 @@ function keyframeRules(attribute: string, fps: Fps): string | null {
     ];
   };
   const name = `cutroom-keyframes-${Bun.hash(attribute).toString(36)}`;
-  // The attribute holds only numbers, property and ease names, spaces and separators.
+  // The attribute holds only numbers, property and ease names, spaces, commas and semicolons.
   return (
     `[${KEYFRAMES_ATTRIBUTE}="${attribute}"]{--cutroom-keyframes:${name};--cutroom-keyframes-at:${number(at)};--cutroom-keyframes-span:${number(span)}}\n` +
     `@keyframes ${name}{${KEYFRAME_PROPERTIES.flatMap(blocks).join("")}}`

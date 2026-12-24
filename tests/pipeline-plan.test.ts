@@ -332,6 +332,17 @@ test("the adjustment is drawn after the lower footage and only across its interv
   expect(frameLayersAt(timeline, plan, 75, true)?.adjustments).toBeUndefined();
 });
 
+test("only the frames under an authored grain layer need the native compositor", () => {
+  const html = page(
+    `<div id="grain" class="clip" data-start="1" data-duration="1.5" data-track-index="3" data-cutroom-adjustment data-color-grading='{"details":{"grain":0.7}}'></div>`,
+  );
+  const plan = drawable(html);
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  expect(frameLayersAt(timeline, plan, 29, true)).not.toBeNull();
+  expect(frameLayersAt(timeline, plan, 30, true)).toBeNull();
+  expect(frameLayersAt(timeline, plan, 75, true)).not.toBeNull();
+});
+
 test("playback prepares clips that come back into view, not only clips that start", () => {
   const html = page();
   const plan = drawable(html);
@@ -447,4 +458,23 @@ test("a frame showing one of HyperFrames' videos still draws the pipeline's bene
     ],
   };
   expect(shownAt(cut, plan, 20)!.map(({ clip }) => clip.id)).toEqual(["a"]);
+});
+
+test("a blended clip gives HyperFrames only the frames it shows in", () => {
+  const html = edit(page(), [
+    { type: "setClip", clipId: "broll", style: { blend: "screen" } },
+    { type: "setClip", clipId: "title", style: { blend: "overlay" } },
+  ]);
+  const plan = drawable(html);
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  expect(shownAt(timeline, plan, 45)).toBeNull();
+  // The title alone, after the b-roll it overlapped.
+  const alone = edit(html, [
+    { type: "setClip", clipId: "broll", style: { blend: null } },
+  ]);
+  const titled = parseComposition(alone, emptyTimelineSettings()).timeline;
+  expect(shownAt(titled, drawable(alone), 10)).toBeNull();
+  expect(shownAt(timeline, plan, 60)!.map(({ clip }) => clip.id)).toEqual([
+    "a",
+  ]);
 });

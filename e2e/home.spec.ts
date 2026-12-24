@@ -1,4 +1,4 @@
-import { rename, utimes } from "node:fs/promises";
+import { rename, rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -199,6 +199,83 @@ test("home dates direct composition and document edits", async ({
   await expect(date).toHaveText("Just now");
 });
 
+/** Adds a comment to the project's page, which makes it the one edited last. */
+async function touch(request: APIRequestContext, id: string) {
+  const path = `/api/cutroom/projects/${id}/source`;
+  const source = SourceSchema.parse(await (await request.get(path)).json());
+  const saved = await request.put(path, {
+    data: {
+      path: "index.html",
+      content: source.content.replace("</main>", "<!-- edited --></main>"),
+      expectedVersion: source.version,
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+}
+
+test("a click opens the project pressed, though coming back to the window sorts the list again", async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const edited = await create(request, { name: `Edited by an agent ${stamp}` });
+  const wanted = await create(request, { name: `Wanted ${stamp}` });
+  await page.goto("/");
+  const names = page.locator(".home-name");
+  await expect(names.first()).toHaveText(wanted.name);
+  await touch(request, edited.id);
+
+  await tile(page, wanted.name).hover();
+  await page.mouse.down();
+  const sorted = page.waitForResponse("**/api/cutroom/projects");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await (await sorted).finished();
+  await page.waitForTimeout(100);
+  await expect(names.first()).toHaveText(wanted.name);
+  await page.mouse.up();
+  await expect(page).toHaveURL(new RegExp(wanted.id));
+});
+
+test("Home opens with the project just edited already first", async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const edited = await create(request, { name: `Just edited ${stamp}` });
+  const other = await create(request, { name: `Made later ${stamp}` });
+  await page.goto("/");
+  await expect(tile(page, edited.name)).toBeVisible();
+  // The window is clicked straight onto a tile, so a read of the list is out as the project opens.
+  const answer = Promise.withResolvers<void>();
+  await page.route("**/api/cutroom/projects", async (route) => {
+    await answer.promise;
+    await route.continue();
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await tile(page, edited.name).click();
+  await expect(page.locator("iframe[data-live]")).toHaveCount(1);
+  const late = page.waitForResponse("**/api/cutroom/projects");
+  answer.resolve();
+  await (await late).finished();
+  await page.unroute("**/api/cutroom/projects");
+  await touch(request, edited.id);
+
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/cutroom/projects", async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(page.locator(".edit-stage")).toHaveCount(0);
+  // The order from before the edit never shows, so no tile moves as it is pressed.
+  await expect(tile(page, other.name)).toHaveCount(0);
+  release.resolve();
+  const names = page.locator(".home-name");
+  await expect(names.nth(0)).toHaveText(edited.name);
+  await expect(names.nth(1)).toHaveText(other.name);
+  await expect(tile(page, edited.name)).toBeFocused();
+});
+
 test("an empty project has a mark in place of a poster", async ({
   page,
   request,
@@ -347,4 +424,49 @@ test("a project whose folder could not be read recovers when Home is looked at a
   await page.unroute("**/summary");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(card).toHaveAttribute("data-poster", "ready");
+});
+
+test("a project whose folder moved asks where it went, and one that is gone comes off the list", async ({
+  page,
+  request,
+}) => {
+  const project = await create(request, { name: `Moved ${Date.now()}` });
+  const other = await create(request, { name: `Other ${Date.now()}` });
+  const away = `${project.path}-away`;
+  await rename(project.path, away);
+  await page.goto("/");
+  await tile(page, project.name).click();
+  const question = page.getByRole("dialog", {
+    name: `Where did ${project.name} go?`,
+  });
+  const choose = async (path: string) => {
+    await question.getByRole("button", { name: "Choose folder" }).click();
+    const open = page.getByRole("button", { name: "Open this folder" });
+    await expect(open).toBeEnabled();
+    await page.getByLabel("Folder path", { exact: true }).fill(path);
+    await page.getByLabel("Folder path", { exact: true }).press("Enter");
+    await open.click();
+  };
+
+  // A wrong folder says why and asks again.
+  await choose(other.path);
+  await expect(page.locator(".toast-slot")).toContainText(
+    `already on the list as "${other.name}"`,
+  );
+  await expect(question).toBeVisible();
+  await choose(away);
+  await expect(page).toHaveURL(new RegExp(project.id));
+  await expect(question).toHaveCount(0);
+  await expect(page.locator(".project-switcher")).toContainText(project.name);
+
+  // A link to a project whose folder was deleted leads to the same question.
+  await rm(away, { recursive: true });
+  await page.goto("/");
+  await page.goto(`/#project/${project.id}`);
+  await question.getByRole("button", { name: "Remove from list" }).click();
+  await expect(page.locator(".toast-slot")).toContainText(
+    "No files were deleted.",
+  );
+  await expect(tile(page, project.name)).toHaveCount(0);
+  await expect(tile(page, other.name)).toBeVisible();
 });

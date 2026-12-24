@@ -44,6 +44,7 @@ import {
   recordFileWriteReceipt,
 } from "@hyperframes/studio-server/history-host";
 import { realFilePath } from "@hyperframes/studio-server/safe-path";
+import { inMattes } from "../../shared/media.js";
 import { hashOfVersion, hashVersion } from "./fileVersion.js";
 import {
   hashFile,
@@ -371,9 +372,13 @@ const KEPT_HIDDEN_PATHS = new Set<string>([
   MEDIA_LEDGER,
 ]);
 
-/** A hidden name anywhere in a path (a tool's own record, .DS_Store) is nobody's work, except the kept ones above. */
+/**
+ * A hidden name anywhere in a path (a tool's own record, .DS_Store) is nobody's work, except the kept ones above.
+ * Nor is a background matte, which Cutroom makes from the source and saves whenever its job finishes.
+ */
 function isHistoryPath(path: string): boolean {
   if (KEPT_HIDDEN_PATHS.has(path)) return true;
+  if (inMattes(path)) return false;
   return !path.split("/").some((segment) => segment.startsWith("."));
 }
 

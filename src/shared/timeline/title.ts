@@ -7,10 +7,20 @@ const DEFAULT_OUT_SECONDS = 0.3;
 const framesOf = (seconds: number, fps: Fps) =>
   Math.round((seconds * fps.num) / fps.den);
 
-export const defaultTitle = (fps: Fps): Title => ({
+/**
+ * A new title's size: 64 px on 1920x1080, growing with the frame's height until a tall frame's
+ * width holds it back, so 1080x1920 gets 104 px.
+ */
+const titleSize = ({ width, height }: { width: number; height: number }) =>
+  Math.max(8, Math.round(Math.min((height * 64) / 1080, (width * 104) / 1080)));
+
+export const defaultTitle = (
+  fps: Fps,
+  frame = { width: 1920, height: 1080 },
+): Title => ({
   position: "lower-left",
   font: null,
-  size: 64,
+  size: titleSize(frame),
   weight: 600,
   color: "#ffffff",
   align: "left",

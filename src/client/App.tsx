@@ -12,6 +12,7 @@ import {
 } from "react";
 import {
   CaretDown,
+  FolderOpen,
   GearSix,
   Rows,
   SidebarSimple,
@@ -33,7 +34,7 @@ import type {
   EditorReviewDraft,
 } from "../shared/editor";
 import type { DesktopUpdateState } from "../desktop/updater";
-import { api, json, subscribeProjectEvents } from "./api";
+import { ApiError, api, json, subscribeProjectEvents } from "./api";
 import { toFrames } from "../shared/timeline/apply";
 import { version } from "../shared/version";
 import { ChatPanel } from "./components/ChatPanel";
@@ -43,6 +44,7 @@ import { Logo } from "./components/Logo";
 import { MediaPanel } from "./components/MediaPanel";
 import { closeModal, Modal } from "./components/Modal";
 import { ProjectsHome } from "./components/ProjectsHome";
+import { homePath } from "./home";
 import { CopyButton } from "./components/CopyButton";
 import { ContextMenuHost, revealAction } from "./components/ContextMenu";
 import { ShortcutSheet } from "./components/ShortcutSheet";
@@ -164,9 +166,18 @@ function ProjectSwitcher({
   );
 }
 
+/** Whether the server lists a project it can no longer find on disk. */
+const folderGone = (projectId: string) =>
+  api(`/projects/${encodeURIComponent(projectId)}`, ProjectSchema).then(
+    () => false,
+    (error: unknown) => error instanceof ApiError && error.status === 404,
+  );
+
 export function App() {
   // Null until the first list arrives, so home never shows the first-run hero to someone with projects.
   const [projects, setProjects] = useState<Project[] | null>(null);
+  // Home waits for the list it opens with: tiles sorted a moment later would move under the pointer.
+  const [homeListed, setHomeListed] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(projectFromHash);
   const [documentState, setDocumentState] = useState<{
     projectId: string;
@@ -291,6 +302,7 @@ export function App() {
     ProjectFormatSchema.safeParse(projectFormat).success;
   const [name, setName] = useState("");
   const projectName = useRef<HTMLInputElement>(null);
+  const findFolder = useRef<HTMLButtonElement>(null);
   const [creating, setCreating] = useState(false);
   const attachmentResolve = useRef<{
     projectId: string;
@@ -300,6 +312,8 @@ export function App() {
   const documentRequest = useRef(0);
   const projectListRequest = useRef(0);
   const projectOpening = useRef<object | null>(null);
+  /** A listed project whose folder is gone, while its owner is asked about it. */
+  const [lost, setLost] = useState<Project | null>(null);
   const activeProjectId = useRef(projectId);
   activeProjectId.current = projectId;
   const lastProjectId = useRef(projectId);
@@ -349,16 +363,27 @@ export function App() {
   // names a project it lacks and each time Home opens.
   const known = project !== undefined;
   useEffect(() => {
-    if (known) return;
+    if (known) {
+      setHomeListed(false);
+      return;
+    }
+    let showing = true;
     const load = () =>
-      void loadProjects().catch((error: unknown) => {
-        setProjects((current) => current ?? []);
-        showToast(error instanceof Error ? error.message : String(error));
-      });
+      void loadProjects()
+        .catch((error: unknown) => {
+          setProjects((current) => current ?? []);
+          showToast(error instanceof Error ? error.message : String(error));
+        })
+        .finally(() => {
+          if (showing) setHomeListed(true);
+        });
     load();
     // Home also catches up on outside work when the window is looked at again.
     window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
+    return () => {
+      showing = false;
+      window.removeEventListener("focus", load);
+    };
   }, [projectId, known, loadProjects]);
 
   useEffect(() => {
@@ -397,9 +422,25 @@ export function App() {
     attachmentResolve.current = null;
     setPicker((current) => (current === "directory" ? current : null));
     context.current = null;
-    void refreshDocument().catch((error: unknown) =>
-      showToast(error instanceof Error ? error.message : String(error)),
-    );
+    void refreshDocument().catch(async (error: unknown) => {
+      if (
+        projectId &&
+        error instanceof ApiError &&
+        error.status === 404 &&
+        (await folderGone(projectId))
+      ) {
+        const listed = await loadProjects().catch(() => []);
+        const gone = listed.find((item) => item.id === projectId);
+        if (gone && activeProjectId.current === projectId) {
+          window.location.hash = "";
+          setProjectId(null);
+          clearToasts();
+          setLost(gone);
+          return;
+        }
+      }
+      showToast(error instanceof Error ? error.message : String(error));
+    });
     useWorkspace.setState({ fileChanges: {}, fileListingCompositions: {} });
     if (!projectId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -471,7 +512,7 @@ export function App() {
       clearTimeout(timer);
       stop();
     };
-  }, [projectId, refreshDocument]);
+  }, [projectId, refreshDocument, loadProjects]);
 
   useEffect(() => {
     function key(event: KeyboardEvent) {
@@ -508,6 +549,39 @@ export function App() {
     setProjectId(next.id);
     setDialog(null);
     clearToasts();
+  }
+  /** Opens a project from Home, or asks where its folder went when it is gone. */
+  async function reopenProject(next: Project) {
+    const operation = {};
+    projectOpening.current = operation;
+    const gone = await folderGone(next.id);
+    if (projectOpening.current !== operation) return;
+    if (gone) setLost(next);
+    else openProject(next);
+  }
+  async function removeProject(item: Project) {
+    const gone = await folderGone(item.id);
+    return api(
+      `/projects/${encodeURIComponent(item.id)}`,
+      ProjectSchema,
+      json("DELETE"),
+    )
+      .then(async () => {
+        await loadProjects();
+        const reveal = gone ? undefined : revealAction(item.path);
+        showToast(
+          gone
+            ? `Removed ${item.name} from the list. No files were deleted.`
+            : `Removed ${item.name}. Files stay in ${item.path}.`,
+          reveal && { label: "Show folder", run: reveal },
+          { tone: "info" },
+        );
+        return true;
+      })
+      .catch((error: unknown) => {
+        showToast(error instanceof Error ? error.message : String(error));
+        return false;
+      });
   }
   function openHome() {
     if (!projectId || !leaveProject()) return;
@@ -737,11 +811,13 @@ export function App() {
       )}
       {!project ? (
         projects &&
+        homeListed &&
         (projects.length ? (
           <ProjectsHome
             projects={projects}
             initialProjectId={lastProjectId.current}
             onOpen={openProject}
+            onReopen={(item) => void reopenProject(item)}
             onCreate={() => setDialog("create")}
             onImport={() => setPicker("directory")}
             onRename={async (item, name) => {
@@ -753,29 +829,7 @@ export function App() {
               await loadProjects();
             }}
             onDuplicated={loadProjects}
-            onRemove={(item) =>
-              api(
-                `/projects/${encodeURIComponent(item.id)}`,
-                ProjectSchema,
-                json("DELETE"),
-              )
-                .then(async () => {
-                  await loadProjects();
-                  const reveal = revealAction(item.path);
-                  showToast(
-                    `Removed ${item.name}. Files stay in ${item.path}.`,
-                    reveal && { label: "Show folder", run: reveal },
-                    { tone: "info" },
-                  );
-                  return true;
-                })
-                .catch((error: unknown) => {
-                  showToast(
-                    error instanceof Error ? error.message : String(error),
-                  );
-                  return false;
-                })
-            }
+            onRemove={removeProject}
           />
         ) : (
           <EmptyState
@@ -983,7 +1037,8 @@ export function App() {
                   <ScriptPanel
                     key={project.id}
                     projectId={project.id}
-                    revision={`${projectDocument.transcriptVersion}:${sourceRevision}`}
+                    transcriptVersion={projectDocument.transcriptVersion}
+                    revision={sourceRevision}
                     visible={leftOpen && leftPanel === "script"}
                     onChange={refreshDocument}
                     onSeek={seek}
@@ -1383,9 +1438,44 @@ export function App() {
       )}
       <ContextMenuHost />
       <Tooltip />
+      {lost && !picker && (
+        <Modal
+          title={`Where did ${lost.name} go?`}
+          onClose={() => setLost(null)}
+          initialFocus={findFolder}
+        >
+          <p className="lost-project">
+            Its folder is no longer at <span>{homePath(lost.path)}</span>. If it
+            is on a drive, connect the drive and open the project again. If you
+            moved it, choose its new place to keep the project's chats and undo
+            history.
+          </p>
+          <footer className="modal-actions">
+            <button
+              className="secondary-button"
+              onClick={() =>
+                void removeProject(lost).then((removed) => {
+                  if (removed) setLost(null);
+                })
+              }
+            >
+              Remove from list
+            </button>
+            <button
+              ref={findFolder}
+              className="primary-button"
+              onClick={() => setPicker("directory")}
+            >
+              <FolderOpen />
+              Choose folder
+            </button>
+          </footer>
+        </Modal>
+      )}
       {picker && (
         <FileDialog
           kind={picker}
+          title={lost ? `Choose the ${lost.name} folder` : undefined}
           initialPath={project?.path ?? status?.projectsDir ?? "/home"}
           onClose={() => {
             setPicker(null);
@@ -1416,8 +1506,15 @@ export function App() {
             }
             const operation = {};
             projectOpening.current = operation;
-            void api("/projects/import", ProjectSchema, json("POST", { path }))
+            void api(
+              lost
+                ? `/projects/${encodeURIComponent(lost.id)}/relocate`
+                : "/projects/import",
+              ProjectSchema,
+              json("POST", { path }),
+            )
               .then(async (imported) => {
+                setLost(null);
                 await loadProjects();
                 if (projectOpening.current === operation) openProject(imported);
               })

@@ -1,6 +1,7 @@
 name: CI
 
-# A PR runs once, on the merge with main; main runs again after each landing.
+# A PR runs once, on the merge with main. Main runs again after each landing, unless a PR run
+# already passed the same files.
 on:
   push:
     branches: [main]
@@ -9,37 +10,103 @@ on:
 permissions:
   contents: read
 
-# A newer push replaces the older run on the same ref; main's newest head covers what it skipped.
+# A newer push to a PR replaces its older run. A run on main finishes even while more lands; only the
+# newest commit waits behind it, so main keeps getting results during a burst of merges.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Finds the PR run that passed every suite on exactly the files main now has. If this job fails,
+  # the suites run.
+  tested:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      # PRs restore the build main saved, so main still runs when it has none for this source.
+      - id: hyperframes
+        uses: actions/cache/restore@v4
+        with:
+          key: &hyperframes-key hyperframes-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-node24-${{ hashFiles('vendor/hyperframes/**', 'vendor/@hyperframes/*/package.json', 'scripts/build-hyperframes.ts') }}
+          path: &hyperframes-paths |
+            vendor/@hyperframes/.build-id
+            vendor/@hyperframes/*/dist
+            vendor/@hyperframes/*/LICENSE
+            vendor/@hyperframes/*/README.md
+            vendor/@hyperframes/core/docs
+            vendor/@hyperframes/core/schemas
+            vendor/@hyperframes/share/src
+            vendor/@hyperframes/share/scripts
+          lookup-only: true
+      - id: find
+        if: steps.hyperframes.outputs.cache-hit == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A fork can upload an artifact with any name, so accept only this repository's own runs.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$(git rev-parse 'HEAD^{tree}')" \
+            --jq '.artifacts[].workflow_run | select(.head_repository_id == .repository_id) | .id')
+          for run in $runs; do
+            url=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+              --jq 'select(.path == ".github/workflows/ci.yml" and .event == "pull_request" and .conclusion == "success") | .html_url')
+            [ -n "$url" ] || continue
+            echo "run=$url" >> "$GITHUB_OUTPUT"
+            echo "These files already passed every suite in $url" >> "$GITHUB_STEP_SUMMARY"
+            break
+          done
+
   verify:
     name: verify (${{ matrix.suite }})
+    needs: tested
+    if: ${{ !cancelled() && !needs.tested.outputs.run }}
     runs-on: ubuntu-24.04
     # Browser jobs have 13 minutes outside Playwright for installs, a cold build, and artifacts.
-    timeout-minutes: ${{ matrix.shard && 55 || 33 }}
+    timeout-minutes: ${{ matrix.browser && 55 || 33 }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - suite: browser 1 of 6
-            shard: 1/6
-          - suite: browser 2 of 6
-            shard: 2/6
-          - suite: browser 3 of 6
-            shard: 3/6
-          - suite: browser 4 of 6
-            shard: 4/6
-          - suite: browser 5 of 6
-            shard: 5/6
-          - suite: browser 6 of 6
-            shard: 6/6
-          - suite: performance 1 of 2
-            perf: 1/2
-          - suite: performance 2 of 2
-            perf: 2/2
+          - suite: browser 1 of 12
+            browser: 1/12
+          - suite: browser 2 of 12
+            browser: 2/12
+          - suite: browser 3 of 12
+            browser: 3/12
+          - suite: browser 4 of 12
+            browser: 4/12
+          - suite: browser 5 of 12
+            browser: 5/12
+          - suite: browser 6 of 12
+            browser: 6/12
+          - suite: browser 7 of 12
+            browser: 7/12
+          - suite: browser 8 of 12
+            browser: 8/12
+          - suite: browser 9 of 12
+            browser: 9/12
+          - suite: browser 10 of 12
+            browser: 10/12
+          - suite: browser 11 of 12
+            browser: 11/12
+          - suite: browser 12 of 12
+            browser: 12/12
+          - suite: performance 1 of 3
+            perf: 1/3
+          - suite: performance 2 of 3
+            perf: 2/3
+          - suite: performance 3 of 3
+            perf: 3/3
+          - suite: unit 1 of 2
+            unit: 1/2
+          - suite: unit 2 of 2
+            unit: 2/2
           - suite: checks
     steps:
       - uses: actions/checkout@v4
@@ -52,16 +119,8 @@ jobs:
       # Every job restores the built packages; whichever job builds them on a miss saves them.
       - uses: actions/cache@v4
         with:
-          key: hyperframes-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-node24-${{ hashFiles('vendor/hyperframes/**', 'vendor/@hyperframes/*/package.json', 'scripts/build-hyperframes.ts') }}
-          path: |
-            vendor/@hyperframes/.build-id
-            vendor/@hyperframes/*/dist
-            vendor/@hyperframes/*/LICENSE
-            vendor/@hyperframes/*/README.md
-            vendor/@hyperframes/core/docs
-            vendor/@hyperframes/core/schemas
-            vendor/@hyperframes/share/src
-            vendor/@hyperframes/share/scripts
+          key: *hyperframes-key
+          path: *hyperframes-paths
       - run: bun install --frozen-lockfile
       # Static FFmpeg from GitHub instead of apt: Ubuntu mirrors can stall apt-get until the job times out.
       - name: Install FFmpeg
@@ -90,23 +149,28 @@ jobs:
         run: bun run format:check
       - if: matrix.suite == 'checks'
         run: bun run check
-      # A file is timed when a test in it passes or fails on elapsed time; it runs alone after the rest share the runner.
-      - if: matrix.suite == 'checks'
-        run: bun test --parallel --timeout=20000 --path-ignore-patterns='**/*.timed.test.ts'
+      # A file is timed when a test in it passes or fails on elapsed time; it runs alone, away from the parallel files.
       - if: matrix.suite == 'checks'
         run: bun test .timed.test.
-      - name: Run browser shard
-        if: matrix.shard
+      # tests/timings.json balances the shards and starts the slowest files first.
+      - name: Run unit shard
+        if: matrix.unit
         env:
-          SHARD: ${{ matrix.shard }}
-          # Give render-heavy shards fewer tests to balance wall time.
-          PWTEST_SHARD_WEIGHTS: "299:212:109:176:98:106"
-        run: bun run test:e2e --shard="$SHARD" --reporter=list,./e2e/teardown-watchdog.ts --global-timeout=2520000
+          SHARD: ${{ matrix.unit }}
+        run: bun test --parallel --timeout=20000 --shard="$SHARD" --timings=tests/timings.json --path-ignore-patterns='**/*.timed.test.ts'
+      # e2e/slow-tests.json balances the browser and performance shards.
+      - if: matrix.browser || matrix.perf
+        run: bun run build
+      - name: Run browser shard
+        if: matrix.browser
+        env:
+          SHARD: ${{ matrix.browser }}
+        run: bun scripts/test-shard.ts "$SHARD" browser --reporter=list,./e2e/teardown-watchdog.ts --global-timeout=2520000
       - name: Run performance shard
         if: matrix.perf
         env:
           SHARD: ${{ matrix.perf }}
-        run: bun run test:perf --shard="$SHARD" --reporter=list --retries=0
+        run: bun scripts/test-shard.ts "$SHARD" performance --reporter=list --retries=0
       # Also keep a flaky test's failed first attempt.
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
@@ -121,7 +185,27 @@ jobs:
   # The one check main's ruleset requires, so the matrix can change without editing the rule.
   gate:
     if: always()
-    needs: verify
+    needs: [tested, verify]
     runs-on: ubuntu-24.04
     steps:
-      - run: test "${{ needs.verify.result }}" = success
+      - env:
+          TESTED: ${{ needs.tested.outputs.run }}
+        run: test -n "$TESTED" || test "${{ needs.verify.result }}" = success
+      # Name the files this PR run passed, for the run on main to find.
+      - id: files
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "$tree" > tested
+      - if: steps.files.outputs.tree
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-${{ steps.files.outputs.tree }}
+          path: tested
+          retention-days: 7
+          overwrite: true

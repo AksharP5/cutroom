@@ -1,16 +1,23 @@
 import { ArrowCounterClockwise, CaretRight } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { isMediaItem, mediaKind, sourceUrl } from "../../../shared/media";
 import {
   adjustmentScale,
   editGrade,
   GRADE_PRESETS,
+  LUT_DIRECTORY,
   LutInfoSchema,
   needsGradeCapture,
+  vignetteDefaults,
   writeGrade,
 } from "../../../shared/timeline/grade";
-import type { Grade, GradeEdit, LutInfo } from "../../../shared/timeline/grade";
+import type {
+  Grade,
+  GradeEdit,
+  LutInfo,
+  Vignette,
+} from "../../../shared/timeline/grade";
 import type { Clip, Fps } from "../../../shared/timeline/schema";
 import {
   LOOK_ID,
@@ -59,11 +66,12 @@ const NEUTRAL_HUE: CurvePoint[] = [
 
 type AdjustKey = keyof NonNullable<Grade["adjust"]>;
 
-const BASIC: readonly {
-  key: AdjustKey;
+type Control<Key> = {
+  key: Key;
   label: string;
   tip: string;
-}[] = [
+};
+const BASIC: readonly Control<AdjustKey>[] = [
   {
     key: "temperature",
     label: "Temperature",
@@ -116,6 +124,33 @@ const BASIC: readonly {
   },
 ];
 
+const VIGNETTE: readonly Control<keyof Vignette>[] = [
+  {
+    key: "vignette",
+    label: "Vignette",
+    tip: "Darken the edges of the picture.",
+  },
+  {
+    key: "vignetteMidpoint",
+    label: "Midpoint",
+    tip: "Size of the clear centre.",
+  },
+  {
+    key: "vignetteRoundness",
+    label: "Roundness",
+    tip: "Move from square corners to a round edge.",
+  },
+  {
+    key: "vignetteFeather",
+    label: "Feather",
+    tip: "Soften the edge of the vignette.",
+  },
+];
+const controls = [
+  ...BASIC.map((control) => ({ ...control, section: "adjust" as const })),
+  ...VIGNETTE.map((control) => ({ ...control, section: "details" as const })),
+];
+
 const SLIDER_KEYS = new Set([
   "ArrowLeft",
   "ArrowRight",
@@ -132,10 +167,21 @@ const NONE = "";
 const CUSTOM = "custom";
 const IMPORT = "\u0000import";
 
-/** The project's LUTs, read when the section opens and again after an import. */
-function useLuts(projectId: string, open: boolean, sourceLut?: string) {
+/** Read the project's LUTs when the section opens and when its .cube files change. */
+function useLuts(projectId: string, open: boolean) {
   const [luts, setLuts] = useState<LutInfo[] | null>(null);
-  const [version, setVersion] = useState(0);
+  const files = useWorkspace((state) => open && state.fileChanges);
+  const version = useMemo(
+    () =>
+      files &&
+      JSON.stringify(
+        Object.entries(files).filter(
+          ([path]) =>
+            path.startsWith(`${LUT_DIRECTORY}/`) && /\.cube$/i.test(path),
+        ),
+      ),
+    [files],
+  );
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
@@ -153,8 +199,8 @@ function useLuts(projectId: string, open: boolean, sourceLut?: string) {
       },
     );
     return () => controller.abort();
-  }, [projectId, open, version, sourceLut]);
-  return { luts, reload: () => setVersion((value) => value + 1) };
+  }, [projectId, open, version]);
+  return luts;
 }
 
 /**
@@ -473,7 +519,7 @@ export function ColorSection({
   const restriction = clip.sourceRestrictions?.grade;
   const locked = disabled || !!restriction;
   const bypass = useGradeBypass((state) => state.bypass);
-  const { luts, reload } = useLuts(projectId, open, sourceGrade?.lut?.src);
+  const luts = useLuts(projectId, open);
   const [channel, setChannel] = useState<CurveChannel>("master");
   const [wheel, setWheel] = useState<WheelRange>("midtones");
   const [hueCurve, setHueCurve] = useState<HueCurve>("hueVsHue");
@@ -570,7 +616,6 @@ export function ColorSection({
           `The LUT did not import (${response.status}).`,
       );
     const lut = LutInfoSchema.parse(value);
-    reload();
     await save("Set LUT", {
       lut: { src: sourceUrl(composition, lut.path), intensity: 1 },
     });
@@ -768,24 +813,34 @@ export function ColorSection({
           }}
         />
       )}
-      {BASIC.map(({ key, label, tip }) => {
+      {controls.map(({ key, label, tip, section }) => {
         const { neutral, scale, limit, shown } = adjustmentScale(key);
         const step = scale === 1 ? 0.01 : 1;
-        const stored = grade?.adjust?.[key] ?? 0;
+        const initial = section === "details" ? vignetteDefaults[key] : 0;
+        const min =
+          section === "details" && key !== "vignetteRoundness" ? 0 : -limit;
+        const valueOf = (grade: Grade | null) =>
+          shown(
+            (section === "details"
+              ? grade?.details?.[key]
+              : grade?.adjust?.[key]) ?? initial,
+          );
         const stores = (value: number) =>
-          Math.min(limit, Math.max(-limit, (value - neutral) / scale));
+          Math.min(limit, Math.max(min, (value - neutral) / scale));
         const change = (value: number): GradeEdit => ({
-          adjust: { [key]: stores(value) },
+          [section]: { [key]: stores(value) },
         });
+        const reset = () =>
+          void save(`Reset ${label.toLowerCase()}`, change(shown(initial)));
         return (
           <ValueField
             key={`${clip.id}:${scope}:${key}`}
             label={label}
-            value={shown(stored)}
-            live={shown(live?.adjust?.[key] ?? 0)}
-            initial={neutral}
+            value={valueOf(grade)}
+            live={valueOf(live)}
+            initial={shown(initial)}
             unit="number"
-            min={shown(-limit)}
+            min={shown(min)}
             max={shown(limit)}
             step={step}
             fps={fps}
@@ -795,10 +850,10 @@ export function ColorSection({
               <GradeSlider
                 key={`${clip.id}:${scope}:${key}`}
                 label={label}
-                value={shown(stored)}
-                min={shown(-limit)}
+                value={valueOf(grade)}
+                min={shown(min)}
                 max={shown(limit)}
-                neutral={shown(0)}
+                neutral={shown(initial)}
                 step={step}
                 disabled={locked}
                 onPreview={(value) => draft(change(value))}
@@ -806,18 +861,10 @@ export function ColorSection({
                 onCommit={(value) =>
                   commit(`Set ${label.toLowerCase()}`, change(value))
                 }
-                onReset={() =>
-                  void save(`Reset ${label.toLowerCase()}`, {
-                    adjust: { [key]: 0 },
-                  })
-                }
+                onReset={reset}
               />
             }
-            onReset={() =>
-              void save(`Reset ${label.toLowerCase()}`, {
-                adjust: { [key]: 0 },
-              })
-            }
+            onReset={reset}
             onPreview={(value) => draft(change(value))}
             onCancel={() => cancelGradePreview(clip.id)}
             onCommit={(value) => {

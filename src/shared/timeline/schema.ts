@@ -129,6 +129,14 @@ export const KEYFRAME_EASES = [
   "ease-in-out",
   "hold",
 ] as const;
+const curveTime = z.number().min(0).max(1).overwrite(canonical(3));
+/** Past 0 or 1 the value overshoots and comes back. */
+const curveValue = z.number().min(-1).max(2).overwrite(canonical(3));
+/** A keyframe's ease: a named one, or the control points of a CSS `cubic-bezier`. */
+const KeyframeEaseSchema = z.union([
+  z.enum(KEYFRAME_EASES),
+  z.tuple([curveTime, curveValue, curveTime, curveValue]),
+]);
 /** A clip-local frame: 0 is the clip's first frame. Trims can leave keyframes outside the clip. */
 const keyframeFrame = z.number().int().min(-1_000_000).max(1_000_000);
 /** Keyframed position offsets are bounded so every generated CSS length stays exact. */
@@ -151,7 +159,7 @@ const track = <T extends z.ZodType>(value: T) =>
       z.object({
         frame: keyframeFrame,
         value,
-        ease: z.enum(KEYFRAME_EASES),
+        ease: KeyframeEaseSchema,
       }),
     )
     .min(1)
@@ -487,7 +495,7 @@ export const ClipSchema = z.object({
       "An adjustment layer: a clip that draws nothing itself and applies its region and grade to the picture on the video tracks below it while it plays",
     ),
   style: ElementStyleSchema.default({}).describe(
-    "The clip's inline look, as setClip.style writes it: text style on text elements, fill, corner radius, shadow, blur, layout size, and fit on video and images. A field is left out when the clip sets no inline value Cutroom can read; the composition's stylesheets and animation then decide it.",
+    "The clip's inline look, as setClip.style writes it: text style on text elements, fill, corner radius, shadow, blur, layout size, blend mode, and fit on video and images. A field is left out when the clip sets no inline value Cutroom can read; the composition's stylesheets and animation then decide it.",
   ),
   grade: GradeSchema.nullable()
     .default(null)
@@ -1319,7 +1327,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         "Change a Cutroom title's look or motion; omitted fields keep their values. Refused for clips that are not titles.",
       ),
       style: ElementStyleEditSchema.optional().describe(
-        "Restyle any visual clip that is not a Cutroom title, written as inline CSS on its element: omitted fields keep their values, null removes one and hands it back to the composition's stylesheets. Text fields need an element clip, objectFit a video or image. Inline style draws over stylesheets but not over the composition's own animation of the same property.",
+        "Restyle any visual clip, written as inline CSS on its element. A Cutroom title takes only blend here; change the rest of its look with title: omitted fields keep their values, null removes one and hands it back to the composition's stylesheets. Text fields need an element clip, objectFit a video or image. Inline style draws over stylesheets but not over the composition's own animation of the same property.",
       ),
       keyframes: KeyframesSchema.nullable()
         .optional()
@@ -1371,12 +1379,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe(
           "position and scale take {x, y}; crop takes {top, right, bottom, left}; rotation and opacity take a number. Omitted fields, or an omitted value, keep what the clip shows at that frame",
         ),
-      ease: z
-        .enum(KEYFRAME_EASES)
-        .optional()
-        .describe(
-          "The motion from this keyframe to the next; omitted keeps the keyframe's ease, linear for a new one",
-        ),
+      ease: KeyframeEaseSchema.optional().describe(
+        "The motion from this keyframe to the next: a named ease, or a custom curve as the four numbers of a CSS cubic-bezier, [x1, y1, x2, y2], where a y below 0 or above 1 overshoots; omitted keeps the keyframe's ease, linear for a new one",
+      ),
     })
     .describe(
       "Add a keyframe on a clip's position, scale, rotation, crop or opacity, or change the one at that frame. The first keyframe turns the property's static value into keyframes. Keyframing scale or rotation on a clip with a static position keyframes the position too, at the same frame, so the two cannot drift.",
@@ -1634,6 +1639,16 @@ export const CommandSchema = z.discriminatedUnion("type", [
     .describe("Set the master bus's gain or effects"),
   z
     .object({
+      type: z.literal("pasteGrade"),
+      clipIds,
+      grade: GradeSchema.nullable(),
+    })
+    .strict()
+    .describe(
+      "Replace the editable grades of the selected videos, images and adjustment layers with one clip's grade. Keeps each clip's additional source settings and their LUT. null resets the selected grades. One undo step",
+    ),
+  z
+    .object({
       type: z.literal("setSourceGrade"),
       src: z
         .string()
@@ -1889,6 +1904,8 @@ export const TimelineViewSchema = z.object({
   size: z
     .object({ width: z.number().positive(), height: z.number().positive() })
     .optional(),
+  /** The composition has a picture of its own besides its clips. */
+  drawsOutsideClips: z.boolean().optional(),
 });
 
 const seconds = z.number().nonnegative();
@@ -1924,7 +1941,8 @@ export type Clip = z.infer<typeof ClipSchema>;
 export type Version = z.infer<typeof TimelineVersionSchema>;
 export type Keyframes = z.infer<typeof KeyframesSchema>;
 export type KeyframeProperty = (typeof KEYFRAME_PROPERTIES)[number];
-export type KeyframeEase = (typeof KEYFRAME_EASES)[number];
+export type NamedEase = (typeof KEYFRAME_EASES)[number];
+export type KeyframeEase = z.infer<typeof KeyframeEaseSchema>;
 export type ClipKind = z.infer<typeof ClipKindSchema>;
 export type AudioTrackRole = z.infer<typeof AudioTrackRoleSchema>;
 export type Track = z.infer<typeof TrackSchema>;

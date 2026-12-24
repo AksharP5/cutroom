@@ -94,20 +94,26 @@ export function ChangeList({
       setAccepting(null);
     }
   };
-  const row = (edit: InspectorChange) => (
-    <ChangeRow
-      key={edit.id}
-      projectId={projectId}
-      edit={edit}
-      // A removed clip keeps its history, but there is nothing left to show.
-      clip={clips.get(edit.revealClipId)}
-      fps={times ? timeline.fps : undefined}
-      shortTime={shortTime}
-      accepting={accepting !== null}
-      onAccept={() => void accept(edit)}
-      onReveal={(clipId, frame) => revealClip(timeline, clipId, frame)}
-    />
-  );
+  const row = (edit: InspectorChange) => {
+    // A removed clip keeps its history, but there is nothing left to show.
+    const clip = clips.get(edit.revealClipId);
+    return (
+      <ChangeRow
+        key={edit.id}
+        projectId={projectId}
+        edit={edit}
+        clip={clip}
+        fps={times ? timeline.fps : undefined}
+        shortTime={shortTime}
+        accepting={accepting !== null}
+        onAccept={() => void accept(edit)}
+        onReveal={
+          clip &&
+          (() => revealClip(timeline, clip.id, edit.frame ?? clip.start))
+        }
+      />
+    );
+  };
   return (
     <details
       className="inspector-section inspector-history"
@@ -182,7 +188,7 @@ export function ChangeRow({
 }: {
   projectId: string;
   edit: InspectorChange;
-  /** The clip the row reveals; without one the row is text. */
+  /** The clip whose time the row shows. */
   clip?: Clip;
   /** Shows a human edit's time at this rate; left out where every row is the same clip. */
   fps?: Fps;
@@ -196,7 +202,8 @@ export function ChangeRow({
   settled?: string;
   onAccept(): void;
   onUndo?(): void;
-  onReveal?(clipId: string, frame: number): void;
+  /** Shows the change on the timeline; without it the row is text. */
+  onReveal?(): void;
 }) {
   // A settled row keeps the height it had with its actions, so the rows below stay put.
   const item = useRef<HTMLLIElement>(null);
@@ -289,12 +296,12 @@ export function ChangeRow({
       data-by={edit.by}
       data-pending={(settled === undefined && waiting) || undefined}
     >
-      {clip ? (
+      {onReveal ? (
         <button
           type="button"
           className="inspector-change"
           title={title}
-          onClick={() => onReveal?.(clip.id, edit.frame ?? clip.start)}
+          onClick={onReveal}
         >
           {text}
         </button>

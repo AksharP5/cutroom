@@ -126,6 +126,7 @@ import {
   declareTrackLayer,
   parseComposition,
   compositionSize,
+  drawsOutsideClips,
   patchComposition,
   refreshGeneratedStyles,
   authoredAudioGroupContent,
@@ -152,10 +153,8 @@ import {
   CarveRequestSchema,
   DuckRequestSchema,
   LoudnessRequestSchema,
-  carvePlan,
-  duckPlan,
-  loudnessPlan,
-} from "./audio";
+} from "../../shared/timeline/audioRequests";
+import { carvePlan, duckPlan, loudnessPlan } from "./audio";
 import { undeclaredFontReason } from "./titles";
 import {
   GradeLutSaveSchema,
@@ -325,6 +324,7 @@ function rippleDiff(
   origins: ReadonlyMap<string, ClipOrigin>,
   cutTracks: ReadonlySet<number>,
   ripples: Ripple[],
+  allRipples: Ripple[],
 ) {
   const afterById = new Map(after.clips.map((clip) => [clip.id, clip]));
   const beforeById = new Map(before.clips.map((clip) => [clip.id, clip]));
@@ -358,10 +358,6 @@ function rippleDiff(
   );
   const shiftedClipIds = new Set<string>();
   const shiftedByDelta = new Map<number, number>();
-  const survivingByTrack = new Map<
-    number,
-    Array<{ beforeStart: number; delta: number }>
-  >();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
   const movement: Movement = { ripples, splits: [], removed: [] };
   const parents = new Map<string, string>();
@@ -383,11 +379,6 @@ function rippleDiff(
       continue;
     }
     const delta = next.start - prev.start;
-    if (next.track === prev.track) {
-      const list = survivingByTrack.get(prev.track) ?? [];
-      list.push({ beforeStart: prev.start, delta });
-      survivingByTrack.set(prev.track, list);
-    }
     if (
       delta !== 0 &&
       !namedClipIds.has(prev.id) &&
@@ -401,7 +392,7 @@ function rippleDiff(
   }
 
   const cutFrames = new Set<number>(shiftedByDelta.values());
-  for (const [track, spans] of removedByTrack) {
+  for (const spans of removedByTrack.values()) {
     spans.sort((a, b) => a.from - b.from || a.to - b.to);
     const merged: Array<{ from: number; to: number }> = [];
     for (const span of spans) {
@@ -409,17 +400,8 @@ function rippleDiff(
       if (last && span.from <= last.to) last.to = Math.max(last.to, span.to);
       else merged.push({ ...span });
     }
-    const surviving = (survivingByTrack.get(track) ?? []).sort(
-      (a, b) => a.beforeStart - b.beforeStart,
-    );
-    for (const { from } of merged) {
-      let delta = 0;
-      for (const clip of surviving) {
-        if (clip.beforeStart >= from) break;
-        delta = clip.delta;
-      }
-      cutFrames.add(Math.max(0, from + delta));
-    }
+    for (const { from } of merged)
+      cutFrames.add(ripplePosition(from, allRipples, true).frame);
   }
 
   return {
@@ -783,6 +765,7 @@ export function createTimelineRoutes(
           lengths.set(clip.src, clip.sourceDuration);
     const origins = new Map<string, ClipOrigin>();
     const ripples: Ripple[] = [];
+    const allRipples: Ripple[] = [];
     const shifts = new Map<string, number>();
     let last = current.parsed.timeline;
     const labels: string[] = format
@@ -827,6 +810,7 @@ export function createTimelineRoutes(
       (plan && format && placeScenes(plan.timeline, format, sizes)) ??
         applyAll(timelineBefore, batch.commands, {
           ripples,
+          allRipples,
           composition,
           joinSourceRefusal,
           rippleTakes,
@@ -1255,6 +1239,7 @@ export function createTimelineRoutes(
       origins,
       new Set(cuts.keys()),
       ripples,
+      allRipples,
     );
     return {
       label,
@@ -1397,6 +1382,7 @@ export function createTimelineRoutes(
           timeline: written,
           ...(audioTail && { audioTail }),
           size: compositionSize(writtenSource.root),
+          drawsOutsideClips: drawsOutsideClips(writtenSource) || undefined,
           detectAnimation,
           ...(notices.size && { notices: [...notices] }),
           ...(skippedClips.size && {
@@ -1463,6 +1449,7 @@ export function createTimelineRoutes(
             revision,
             timeline: parsed.timeline,
             size: compositionSize(parsed.root),
+            drawsOutsideClips: drawsOutsideClips(parsed) || undefined,
           } satisfies TimelineView;
         } catch (error) {
           if (!(error instanceof TimelineError)) throw error;
@@ -1542,10 +1529,13 @@ export function createTimelineRoutes(
       const changes = passes
         .filter((pass) => !pass.noteIds?.some((id) => holding.has(id)))
         .map(({ members, ...pass }) => {
-          // A row can show its clip only when the pass changed exactly one.
-          const clips = new Set(members.flatMap(({ clipId }) => clipId ?? []));
-          const [revealClipId] = clips.size === 1 ? clips : [];
-          return { ...pass, revealClipId };
+          return {
+            ...pass,
+            clipIds: [
+              ...new Set(members.flatMap(({ clipId }) => clipId ?? [])),
+            ],
+            frames: members.flatMap(({ frames }) => frames ?? []),
+          };
         });
       return c.json({
         hasChanges: passes.length > 0,
@@ -1659,6 +1649,11 @@ export function createTimelineRoutes(
     const { parsed } = await read(project, composition);
     const clip = parsed.timeline.clips.find((each) => each.id === input.clipId);
     if (!clip) throw new HttpError(404, `There is no clip ${input.clipId}.`);
+    if (clip.grade?.details?.vignette)
+      throw new HttpError(
+        422,
+        "A LUT can't reproduce a vignette. Turn it off before saving the LUT.",
+      );
     if (needsGradeCapture(clip.gradeExtras))
       throw new HttpError(
         422,

@@ -2,6 +2,7 @@ import { toggleSpeedLines } from "../timeline/ClipSpeed";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { takesSpeed } from "../../shared/timeline/speed";
 import { watchMattes } from "./mattes";
+import { WebMediaBar, watchWebMedia } from "./WebMedia";
 import { watchPreparation } from "./preparation";
 import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -57,7 +58,12 @@ import {
   useTimingEdit,
 } from "./inspector/Inspector";
 import { matchFrame, stepWithHud } from "./keys";
-import { keyAt, keyframeFrames, removeAt } from "./keyframeKeys";
+import {
+  keyAt,
+  keyframeFrames,
+  removeAt,
+  toggleKeyframeRows,
+} from "./keyframeKeys";
 import { inspectorSubject } from "./inspector/fields";
 import { editorContext, publishSelection } from "./agentContext";
 import { ExportControl } from "./ExportDialog";
@@ -358,6 +364,7 @@ export function EditPage({
       if (frame && !closing.signal.aborted) transport.seek(frame);
     });
     watchMattes(projectId, closing.signal);
+    watchWebMedia(projectId, closing.signal);
     watchPreparation(projectId, closing.signal);
     // Any project change can move the timeline or the undo history.
     const stopProject = subscribeProjectEvents(
@@ -802,6 +809,23 @@ export function EditPage({
         (frames, frame) => frames.find((at) => at > frame),
         "No keyframe after the playhead.",
       ),
+    cutroomKeyframes: () => {
+      const { view, selection, keyframeRows } = useTimeline.getState();
+      if (!view) return;
+      const clip = view.timeline.clips.find(
+        ({ id, keyframes }) => keyframes && selection.ids.has(id),
+      );
+      const open = clip?.id ?? keyframeRows;
+      if (open !== null) return toggleKeyframeRows(open);
+      showKeyRefusal(
+        projectId,
+        view.composition,
+        selection.ids.size
+          ? "No keyframes yet."
+          : "Select a clip with keyframes.",
+        { timeline: view.timeline, target: { selection: selection.ids } },
+      );
+    },
     markKeyframeMakeDynamic: () => addKeyframe("linear"),
     markKeyframeMakeStatic: () => addKeyframe("hold"),
     markKeyframeDelete: () => {
@@ -1083,6 +1107,9 @@ export function EditPage({
         aria-label="Viewer"
         onPointerDownCapture={clearBrowserSelection}
       >
+        {opened && !sourceShown && !fullscreen && (
+          <WebMediaBar projectId={projectId} />
+        )}
         {opened && (
           <Viewer
             key={projectId}

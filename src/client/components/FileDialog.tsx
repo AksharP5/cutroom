@@ -37,11 +37,13 @@ const actions = {
 export function FileDialog({
   initialPath,
   kind,
+  title = titles[kind],
   onSelect,
   onClose,
 }: {
   initialPath: string;
   kind: "file" | "directory";
+  title?: string;
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
@@ -81,7 +83,7 @@ export function FileDialog({
   }, [path]);
 
   return (
-    <Modal title={titles[kind]} onClose={onClose} wide>
+    <Modal title={title} onClose={onClose} wide>
       <form
         className="file-location"
         onSubmit={(event) => {

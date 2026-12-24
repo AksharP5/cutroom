@@ -12,13 +12,13 @@ The window and outside agents use one server for each user and port. Whoever nee
 
 The window and each `cutroom mcp` keep a request open on a Unix socket in the data folder that only your account can use. The server [stops itself](../src/server/lifetime.ts) after ten minutes with no window, page or agent connected and nothing running. Exports, agent runs, transcriptions, media imports, background removal and project copies count as running. Editing proxies and filmstrips do not, because Cutroom can build them again.
 
-Chats run in the environment of the window that connected last, so they use the account you chose for them even when an outside agent started the server.
+Chats run in the environment of the window that connected last, so they use the account you chose for them even when an outside agent started the server. All Codex chats share one process. If a Codex turn is running when a window opens with a different environment, Codex chats keep the earlier window's environment until no Codex turn is running.
 
 A request to stop goes over the same socket. The public port has no way to stop the server, so pages, previews and MCP tools cannot. The server refuses while anything is running and says what it is. When you open a version that differs from the server's, the window replaces the server, or waits for its work to finish first.
 
 An update downloads beside the installed version. When you restart or close the window with nothing running, the old server stops, `app/current` moves to the new version, and the next start uses it. If the new version's window does not open, the launcher goes back to the previous one.
 
-[`cutroom mcp`](../src/server/mcp/stdio.ts) keeps the agent's connection and passes messages to a [bridge](../src/server/mcp/bridge.ts) of the version that is running, which it replaces after an update.
+[`cutroom mcp`](../src/server/mcp/stdio.ts) keeps the agent's connection and passes messages to a [bridge](../src/server/mcp/bridge.ts) of the version that is running, which it replaces after an update. [`cutroom call` and `cutroom tools`](../src/server/shell.ts) use the same tool definitions, so a new MCP tool is also a new command.
 
 A source checkout shares its server too, but the server stops as soon as nothing uses it, so the next start runs your current code. On Windows the window still starts and stops its own server.
 
@@ -42,7 +42,7 @@ The preview can draw scrub proxy frames while the playhead moves, then seek the 
 
 ### Colour grading
 
-Cutroom edits the colour controls in HyperFrames' `data-color-grading` attribute and keeps the other settings on the original clip. Explicit basic values override preset defaults, including a reset to zero. Direct export bakes colour corrections into a LUT. Spatial effects such as scanlines, grain and vignettes need more than a colour lookup, so the viewer and export use the HyperFrames shader for those clips.
+Cutroom edits the colour controls in HyperFrames' `data-color-grading` attribute and keeps the other settings on the original clip. Explicit values override preset defaults, including a reset to zero. Direct export bakes colour corrections into a LUT. The viewer draws the vignette after the colour mix. When the vignette is the last stage on full-frame footage, direct MP4 export reuses a mask of the same shape. More complex composites and effects such as grain and scanlines use HyperFrames capture.
 
 ### Editing proxies
 

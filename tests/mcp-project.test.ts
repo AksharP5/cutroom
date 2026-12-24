@@ -593,6 +593,16 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         "yuv420p",
         join(assets, "broll.mp4"),
       );
+      // A phone stores portrait video sideways and marks it to be turned when it plays.
+      ffmpeg(
+        "-display_rotation",
+        "-90",
+        "-i",
+        join(assets, "broll.mp4"),
+        "-c",
+        "copy",
+        join(assets, "phone.mov"),
+      );
       ffmpeg("-f", "lavfi", "-i", "sine=d=3", join(assets, "music.wav"));
       ffmpeg(
         "-f",
@@ -645,6 +655,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         fps: 23.976,
         audio: false,
       });
+      expect(file("phone.mov")).toMatchObject({ width: 360, height: 640 });
       expect(file("music.wav")).toEqual({
         path: "assets/music.wav",
         kind: "audio",

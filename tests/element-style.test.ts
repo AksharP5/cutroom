@@ -229,3 +229,29 @@ test("history names each style change in the inspector's words", () => {
     label({ fill: null, borderRadius: null, blur: null, width: null }),
   ).toBe("Reset style");
 });
+
+test("a blend mode is one line of CSS on any picture, title included, and leaves with null", () => {
+  const html = page(
+    `${shot}\n<div id="lower" class="clip" data-cutroom-title="1" data-start="0" data-duration="5" data-track-index="4">Name</div>`,
+  );
+  const blended = edit(html, [
+    { type: "setClip", clipId: "shot", style: { blend: "add" } },
+    { type: "setClip", clipId: "lower", style: { blend: "soft-light" } },
+  ]);
+  expect(tag(blended, "shot")).toContain("; mix-blend-mode: plus-lighter");
+  expect(tag(blended, "lower")).toContain(`style="mix-blend-mode: soft-light"`);
+  expect(clip(blended, "shot").style).toMatchObject({ blend: "add" });
+  const command = CommandSchema.parse({
+    type: "setClip",
+    clipId: "shot",
+    style: { blend: "add" },
+  });
+  expect(editLabel([command], parse(html).timeline, "Edit")).toBe(
+    "Set blend mode to Add",
+  );
+  const normal = edit(blended, [
+    { type: "setClip", clipId: "shot", style: { blend: null } },
+    { type: "setClip", clipId: "lower", style: { blend: null } },
+  ]);
+  expect(normal).not.toContain("mix-blend-mode");
+});

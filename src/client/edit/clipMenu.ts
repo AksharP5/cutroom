@@ -55,6 +55,7 @@ export function clipMenuItems({
   onAddVersion,
   onBackground,
   clicked,
+  keyframeRows,
 }: {
   /** The selected gap, which takes the place of selected clips. */
   gap?: { close(): void; closeAll(): void };
@@ -92,6 +93,8 @@ export function clipMenuItems({
   onBackground(clips: Clip[], remove: boolean): void;
   /** The clip a right-click landed on, which Duck under voice lowers. */
   clicked?: Clip;
+  /** The clip whose keyframe rows show. */
+  keyframeRows?: string | null;
 }): MenuItem[] {
   const clips = timeline.clips.filter((clip) => selection.has(clip.id));
   const none = clips.length === 0;
@@ -244,18 +247,29 @@ export function clipMenuItems({
     },
     { label: "Look", items: look },
   ].filter((group) => group.items.length > 0);
+  // On empty space, only what needs no clip.
+  if (none)
+    return [
+      ...(gap
+        ? [
+            { label: "Close gap", run: gap.close },
+            { label: "Close all gaps", run: gap.closeAll },
+            "separator" as const,
+          ]
+        : []),
+      { action: "editPaste", disabled: !clipboard },
+      { action: "editPasteInsert", disabled: !clipboard },
+      "separator",
+      { action: "editSelectClipsSelectTrackAfter" },
+      { action: "cutroomAddTitle" },
+      "separator",
+      { label: "Inspector", run: onInspector, checked: inspector },
+    ];
   return [
-    ...(gap
-      ? [
-          { label: "Close gap", run: gap.close },
-          { label: "Close all gaps", run: gap.closeAll },
-          "separator" as const,
-        ]
-      : []),
-    { action: "editCut", disabled: none },
-    { action: "editCopy", disabled: none },
+    { action: "editCut" },
+    { action: "editCopy" },
     { action: "editPaste", disabled: !clipboard },
-    { action: "editPasteAttributes", disabled: !clipboard || none },
+    { action: "editPasteAttributes", disabled: !clipboard },
     { action: "editPasteInsert", disabled: !clipboard },
     "separator",
     {
@@ -265,9 +279,9 @@ export function clipMenuItems({
         (clip) => clip.start < frame && frame < clipEnd(clip),
       ),
     },
-    { action: "editBackspace", disabled: none },
-    { action: "editDelete", disabled: none },
-    { action: "editClipEnabled", disabled: none },
+    { action: "editBackspace" },
+    { action: "editDelete" },
+    { action: "editClipEnabled" },
     "separator",
     {
       action: "editLink",
@@ -277,6 +291,14 @@ export function clipMenuItems({
     ...(new Set(clips.map((clip) => clip.track)).size > 1 &&
     new Set(clips.flatMap((clip) => clip.src ?? [])).size > 1
       ? [{ label: "Sync by sound", run: () => onSync(clips) }]
+      : []),
+    ...(clips.some((clip) => clip.keyframes)
+      ? [
+          {
+            action: "cutroomKeyframes" as const,
+            checked: clips.some(({ id }) => id === keyframeRows),
+          },
+        ]
       : []),
     ...(versionClip && mediaVersions(versionClip.kind)
       ? [

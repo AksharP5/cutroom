@@ -112,7 +112,13 @@ import {
   speedSourceLimit,
   takesSpeed,
 } from "./speed";
-import { canHaveGrade, editGrade } from "./grade";
+import {
+  canHaveGrade,
+  editGrade,
+  gradeForPaste,
+  takesGrade,
+  tidyGrade,
+} from "./grade";
 import { canRemoveBackground, editBackground } from "./background";
 import {
   closeKeyframes,
@@ -201,7 +207,10 @@ interface BatchState {
 
 /** Ids are never reused within a batch, so every created clip has one unambiguous origin. */
 interface Batch {
+  /** Ripples that moved the picture, which notes and markers follow. */
   ripples: Ripple[];
+  /** Every ripple, including one that only moved sound. */
+  allRipples: Ripple[];
   composition: string;
   clipboards: ReadonlyMap<string, readonly Clip[]>;
   /** Ids in the timeline and ids the project used before; a new clip takes none of them. */
@@ -234,7 +243,8 @@ interface Batch {
  * `silentMedia` every `src` known to hold no audio stream.
  */
 interface ApplyOptions {
-  ripples?: Ripple[];
+  ripples?: Batch["ripples"];
+  allRipples?: Batch["allRipples"];
   composition?: string;
   clipboards?: Batch["clipboards"];
   /** Observe each admitted command before the batch is written. */
@@ -403,9 +413,19 @@ export const clipEnd = (clip: Clip) => clip.start + clip.duration;
 
 /**
  * The root's length once an edit moves where its clips end: the authored tail after the last clip
- * is kept. A root kept shorter than its content never grows on its own, and an empty root is space
- * to fill, not a tail.
+ * is kept. A root kept shorter than its content never grows on its own. An empty root, and the
+ * tail when an edit `fills` it with a new clip, is space to fill.
  */
+function rootLength(
+  length: number,
+  beforeEnd: number,
+  afterEnd: number,
+  fills: boolean,
+) {
+  if (length < beforeEnd) return Math.min(length, afterEnd);
+  return fills ? Math.max(length, afterEnd) : afterEnd + length - beforeEnd;
+}
+
 export function durationAfter(
   before: Timeline,
   clips: readonly Clip[],
@@ -415,10 +435,8 @@ export function durationAfter(
     list.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
   const beforeEnd = contentEnd(before.clips);
   const afterEnd = contentEnd(clips);
-  const tail = before.duration - beforeEnd;
   if (afterEnd === beforeEnd) return unmoved;
-  if (!before.clips.length) return Math.max(before.duration, afterEnd);
-  return tail >= 0 ? afterEnd + tail : Math.min(before.duration, afterEnd);
+  return rootLength(before.duration, beforeEnd, afterEnd, !before.clips.length);
 }
 
 // Plain clips have no persisted source in-point. Track their window only while observing a batch.
@@ -537,6 +555,7 @@ const SCENE_INVARIANT_COMMANDS = new Set<Command["type"]>([
   "setMaster",
   "setLook",
   "setMotionBlur",
+  "pasteGrade",
   "setSourceGrade",
   "setAudioGroup",
   "routeAudioGroup",
@@ -627,6 +646,7 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   let next = run(timeline, command, batch, state);
   if (next === timeline) return timeline;
   if (offset !== batch.ripples.length) {
+    batch.allRipples.push(...batch.ripples.slice(offset));
     const picture = (clip: Clip) =>
       !isAudioKind(clip.kind) &&
       !clip.adjustment &&
@@ -663,7 +683,11 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
     });
     next = { ...next, markers };
   }
-  const settled = settle(timeline, next, state);
+  // A clip added after the last one, or without making room for it, shifts nothing.
+  const fills =
+    (command.type === "insert" || command.type === "paste") &&
+    (command.mode !== "insert" || command.at >= state.contentEnd);
+  const settled = settle(timeline, next, state, fills);
   if (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
     return settled;
   const placed = placeScenes(
@@ -689,6 +713,7 @@ export function apply(
   command: Command,
   {
     ripples = [],
+    allRipples = [],
     composition = "index.html",
     clipboards = new Map(),
     onSkip = () => {},
@@ -712,6 +737,7 @@ export function apply(
 ): Timeline {
   const next = applyIn(timeline, command, {
     ripples,
+    allRipples,
     composition,
     clipboards,
     reserved: usedNames(timeline, retired),
@@ -742,6 +768,7 @@ export function applyAll(
   commands: readonly Command[],
   {
     ripples = [],
+    allRipples = [],
     composition = "index.html",
     clipboards = new Map(),
     onApply,
@@ -767,6 +794,7 @@ export function applyAll(
   const origins = new Map<string, ClipOrigin>();
   const batch: Batch = {
     ripples,
+    allRipples,
     composition,
     clipboards,
     reserved: usedNames(timeline, retired),
@@ -1861,7 +1889,7 @@ function run(
               kind: "element",
               textPreview: firstTextLine(input.text),
               text: input.text,
-              title: editTitle(defaultTitle(fps), input.title),
+              title: editTitle(defaultTitle(fps, batch.frameSize), input.title),
             }),
           ],
         };
@@ -2646,7 +2674,8 @@ function run(
         );
         const refusal = isAudioKind(target.kind)
           ? "Audio clips have no style."
-          : isTitle(target)
+          : isTitle(target) &&
+              Object.keys(command.style).some((field) => field !== "blend")
             ? `${clipName(target)} is a Cutroom title. Change its look with setClip.title.`
             : refused === "objectFit"
               ? `${clipName(target)} is not a video or image, so it has no fit.`
@@ -3125,6 +3154,27 @@ function run(
         ? rest
         : { ...rest, motionBlur: command.motionBlur };
     }
+    case "pasteGrade": {
+      const selected = new Set(command.clipIds.map(find));
+      const grade = command.grade && tidyGrade(command.grade);
+      return {
+        ...timeline,
+        clips: clips.map((clip) => {
+          if (!selected.has(clip)) return clip;
+          if (!takesGrade(clip))
+            throw new TimelineError(
+              "unsupported",
+              clip.sourceRestrictions?.grade ??
+                `${clipName(clip)} has no colour grade.`,
+            );
+          return {
+            ...clip,
+            grade: gradeForPaste(clip, grade),
+            gradeFrom: undefined,
+          };
+        }),
+      };
+    }
     case "setSourceGrade": {
       const { src } = command;
       if (
@@ -3585,6 +3635,7 @@ function settle(
   before: Timeline,
   edited: Timeline,
   state?: BatchState,
+  fills = false,
 ): Timeline {
   const locked =
     state && edited.tracks === state.tracks
@@ -3694,14 +3745,13 @@ function settle(
         else if (maxOldMovedEnd >= beforeEnd) afterEnd = maxClipEnd(afterClips);
       }
       let duration = edited.duration;
-      if (afterEnd !== beforeEnd) {
-        if (!beforeLen) duration = Math.max(before.duration, afterEnd);
-        else {
-          const tail = before.duration - beforeEnd;
-          duration =
-            tail >= 0 ? afterEnd + tail : Math.min(before.duration, afterEnd);
-        }
-      }
+      if (afterEnd !== beforeEnd)
+        duration = rootLength(
+          before.duration,
+          beforeEnd,
+          afterEnd,
+          fills || !beforeLen,
+        );
       state.contentEnd = afterEnd;
       let finalClips = afterClips;
       if (state.hasStartRef || updated.some((clip) => clip.startRef !== null)) {
@@ -3784,14 +3834,13 @@ function settle(
   const afterEnd = maxClipEnd(gradedClips);
   const beforeEnd = state ? state.contentEnd : maxClipEnd(before.clips);
   let duration = edited.duration;
-  if (afterEnd !== beforeEnd) {
-    if (!before.clips.length) duration = Math.max(before.duration, afterEnd);
-    else {
-      const tail = before.duration - beforeEnd;
-      duration =
-        tail >= 0 ? afterEnd + tail : Math.min(before.duration, afterEnd);
-    }
-  }
+  if (afterEnd !== beforeEnd)
+    duration = rootLength(
+      before.duration,
+      beforeEnd,
+      afterEnd,
+      fills || !before.clips.length,
+    );
   const settled = normalizeTimeline({
     ...edited,
     duration,

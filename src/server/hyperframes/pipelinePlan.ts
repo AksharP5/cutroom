@@ -1,5 +1,6 @@
 import { BACKGROUND_ATTRIBUTE } from "../../shared/timeline/background.ts";
-import { GRADE_ATTRIBUTE } from "../../shared/timeline/grade.ts";
+import { GRADE_ATTRIBUTE, readGrade } from "../../shared/timeline/grade.ts";
+import { LOOK_ATTRIBUTE } from "../../shared/timeline/look.ts";
 import {
   REGION_ATTRIBUTE,
   REGION_STYLE_ATTRIBUTE,
@@ -10,7 +11,7 @@ import { defaultTreeAdapter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import type { PipelinePlan } from "../../shared/pipeline.ts";
-import { readClipStyle } from "../timeline/style.ts";
+import { readClipStyle, readElementStyle } from "../timeline/style.ts";
 import {
   TRANSITION_STYLE_ATTRIBUTE,
   readTransitions,
@@ -79,18 +80,24 @@ function blendInStylesheet(css: string) {
   });
   return found;
 }
-/** The first element under `node`, itself included, whose inline style blends. */
-function blendInline(node: Element): string | null {
+/**
+ * The first element under `node`, itself included, whose inline style blends. A clip's own blend
+ * mode is allowed: the viewer reads it from the timeline and gives HyperFrames the frames it shows.
+ */
+function blendInline(node: Element, clip = false): string | null {
   try {
-    const found = declarationsOf(attribute(node, "style") ?? "")
+    const style = attribute(node, "style");
+    const read = clip && readElementStyle(style).blend;
+    const found = declarationsOf(style ?? "")
       .map(blends)
-      .find(Boolean);
+      .find((name) => name && !(read && name === "mix-blend-mode"));
     if (found) return `${attribute(node, "id") ?? node.tagName} sets ${found}`;
   } catch {
     return `${attribute(node, "id") ?? node.tagName} has an unreadable style`;
   }
+  const composition = attribute(node, "data-composition-id") !== undefined;
   for (const child of elements(node)) {
-    const found = blendInline(child);
+    const found = blendInline(child, composition);
     if (found) return found;
   }
   return null;
@@ -261,6 +268,11 @@ export function planPreviewPipeline(
         reason: `${id ?? element.tagName} has no fixed start, duration and id`,
       };
     const video = element.tagName === "video";
+    if (
+      attribute(element, LOOK_ATTRIBUTE) !== undefined &&
+      "restriction" in readGrade(attribute(element, GRADE_ATTRIBUTE), "layer")
+    )
+      return { reason: `The grade on ${id} needs HyperFrames` };
     if (
       attribute(element, KEYFRAMES_ATTRIBUTE) !== undefined &&
       !(video && held.has(id))

@@ -206,7 +206,7 @@ function layerQuery(
         (adjustmentCandidates ??= []).push({ clip, first, end });
         continue;
       }
-      if (!clip.region) continue;
+      if (!clip.region && !clip.sourceRestrictions?.grade) continue;
     }
     candidates.push({ clip, first, end });
   }
@@ -231,8 +231,13 @@ function layerQuery(
       const { first, end } = candidate;
       let { clip } = candidate;
       if (frame < first || frame >= end) continue;
-      // A blur or highlight reads the pictures beneath it, which only HyperFrames composites.
-      if (clip.adjustment && clip.region?.effect !== "zoom") return null;
+      // A blur, highlight or blend reads the pictures beneath it, which only HyperFrames composites.
+      if (
+        clip.adjustment &&
+        (clip.sourceRestrictions?.grade || clip.region?.effect !== "zoom")
+      )
+        return null;
+      if (clip.style.blend) return null;
       const level = plan.trackZ[String(clip.track)] ?? 0;
       const index = order.get(clip.id) ?? Infinity;
       const fit = clip.kind === "video" ? ownerOf(clip) : "hyperframes";
