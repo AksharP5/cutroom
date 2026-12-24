@@ -196,6 +196,27 @@ export function Viewer({
   }, [projectId, pipelineEnabled]);
   useEffect(() => recordPlayback(projectId), [projectId]);
   useEffect(() => {
+    let lastActivity = -Infinity;
+    const closing = new AbortController();
+    const unsubscribe = useTransport.subscribe((state, previous) => {
+      if (state.frame === previous.frame && state.state === previous.state)
+        return;
+      if (state.state.kind === "stopped" && !usePipeline.getState().active)
+        return;
+      const now = performance.now();
+      if (now - lastActivity < 1000) return;
+      lastActivity = now;
+      void fetch("/api/cutroom/media/viewer-active", {
+        method: "POST",
+        signal: closing.signal,
+      }).catch(() => {});
+    });
+    return () => {
+      unsubscribe();
+      closing.abort();
+    };
+  }, [projectId]);
+  useEffect(() => {
     // A saved GSAP file can stop being the pinned library without changing the timeline.
     if (revision && /(?:^|\/)gsap\.min\.js$/i.test(change.path))
       pipeline.current?.refreshDependencies();

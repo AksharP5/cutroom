@@ -385,8 +385,20 @@ export const TranscriptJobSchema = z.object({
   message: z.string(),
   progress: z.number(),
   transcriptId: z.string().optional(),
+  filling: z.string().optional(),
   error: z.string().optional(),
 });
+export const TranscriptFillSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.enum(["checking", "done"]) }),
+  z.object({ status: z.literal("started"), job: TranscriptJobSchema }),
+  z.object({
+    status: z.literal("unavailable"),
+    check: z.string(),
+    gaps: z.array(z.object({ start: z.number(), end: z.number() })).min(1),
+    reason: z.string(),
+  }),
+]);
+export type TranscriptFill = z.infer<typeof TranscriptFillSchema>;
 /** What a window that just opened shows as still going. */
 export const RunningWorkSchema = z.object({
   transcription: TranscriptJobSchema.nullable(),

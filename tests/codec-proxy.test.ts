@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rename, rm, truncate, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  rename,
+  rm,
+  truncate,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { bundleToSingleHtml } from "@hyperframes/core/compiler";
 import { collectRenderMedia } from "@hyperframes/producer";
 import { getProxyCachePath } from "@hyperframes/studio-server/proxy-transcoder";
@@ -606,7 +613,7 @@ test.skipIf(!tools)(
       dataDir: root,
       projectsDir: join(root, "projects"),
     });
-    const media = createMediaService({ maxCacheEntries: 4 });
+    const media = createMediaService({ cacheBytes: 1 });
     const api = createHyperframesApi(
       projects,
       createReviewService(projects),
@@ -655,6 +662,9 @@ test.skipIf(!tools)(
 
       // Timeline tiles fill the cache with exact frames; the copy the open page names stays, so
       // its element never gets the video file's bytes.
+      const old = new Date(0);
+      for (const path of await copies())
+        await utimes(dirname(join(project.path, path)), old, old);
       for (const time of [1, 2, 3, 4, 5, 6]) {
         while (
           !(await media.request(project, "take.mp4", "frame", time)).artifact

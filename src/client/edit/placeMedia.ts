@@ -15,12 +15,18 @@ import {
   destinationTracks,
   higherPlacementTrack,
 } from "../../shared/timeline/tracks";
+import { mediaKind } from "../../shared/media";
+import { mediaAssetUrl, resolveMediaProbe } from "../mediaAsset";
 import { dropPreview, placedMedia } from "../timeline/gesture";
+import type { ImportDrop } from "../timeline/lanes";
+import { STILL_SECONDS, mediaFormat } from "../timeline/mediaDrag";
 import type { MediaDrag } from "../timeline/mediaDrag";
+import { clickSelection } from "../timeline/selection";
 import { useViewSettings } from "../timeline/viewSettings";
-import { editTimeline, useTimeline } from "./timeline";
+import { matchOffer } from "./projectFormat";
+import { editTimeline, isNavigatingComposition, useTimeline } from "./timeline";
 import { transport, useTransport } from "./transport";
-import { showToast } from "../workspace";
+import { showToast, useWorkspace } from "../workspace";
 
 export type SourcePlacement = "insert" | "overwrite" | "replace" | "top";
 
@@ -30,11 +36,108 @@ export function playheadPlacementFrame() {
   return duration > 0 && frame === duration - 1 ? duration : frame;
 }
 
+/** The imported file as a row's drag would describe it; null when its length cannot be read. */
+async function importedMedia(
+  projectId: string,
+  path: string,
+): Promise<MediaDrag | null> {
+  const kind = mediaKind(path)?.kind;
+  if (!kind) return null;
+  if (kind === "image")
+    return { kind, path, seconds: STILL_SECONDS, hasAudio: false };
+  const version = useWorkspace.getState().fileChanges[path];
+  const probe = await resolveMediaProbe(
+    mediaAssetUrl(projectId, "probe", path, version),
+  );
+  const info = probe?.info;
+  const seconds = kind === "video" ? info?.video?.duration : info?.duration;
+  if (!info || !seconds) return null;
+  return {
+    kind,
+    path,
+    seconds,
+    start: info.video?.start,
+    codec: info.video?.codec,
+    hasAudio: info.channels !== undefined,
+    format: mediaFormat(info.video, version),
+  };
+}
+
+/**
+ * Places files dropped on the timeline from outside, once they are imported: one after another on
+ * the track they were dropped on, in one undo step. Files of the other kind start at the same
+ * frame on a free track, so music dropped along with footage does not cut the footage's sound.
+ */
+export async function placeImported(
+  projectId: string,
+  composition: string,
+  paths: readonly string[],
+  drop: ImportDrop,
+) {
+  const read = await Promise.all(
+    paths.map((path) => importedMedia(projectId, path)),
+  );
+  const { view, projectId: open } = useTimeline.getState();
+  if (
+    open !== projectId ||
+    view?.composition !== composition ||
+    isNavigatingComposition(projectId)
+  )
+    return;
+  const media = read.filter((item) => item !== null);
+  if (media.length < paths.length)
+    showToast(
+      "Some files are in Media but not on the timeline, because their length could not be read. Check that FFmpeg is installed.",
+    );
+  if (!media.length) return;
+  await editTimeline(
+    projectId,
+    "Add media",
+    (timeline) => {
+      const { video, audio } = destinationTracks(
+        timeline.tracks,
+        useViewSettings.getState().destinations,
+      );
+      const other = drop.track.kind === "video" ? audio : video;
+      const next = { video: drop.at, audio: drop.at };
+      let shown = timeline;
+      return media.flatMap((item) => {
+        const row = isAudioKind(item.kind) ? "audio" : "video";
+        const placed = placedMedia(item, timeline.fps, composition);
+        const dropped = row === drop.track.kind;
+        const { track, create } = dropped
+          ? drop
+          : higherPlacementTrack(shown, other, next[row], placed.frames);
+        const { commands, shown: after } = dropPreview(
+          shown,
+          placed,
+          track,
+          next[row],
+          0,
+          0,
+          create.filter(
+            ({ index }) =>
+              !shown.tracks.some((existing) => existing.index === index),
+          ),
+          dropped ? drop.mode : "overwrite",
+        );
+        next[row] += placed.frames;
+        shown = after;
+        return commands;
+      });
+    },
+    undefined,
+    undefined,
+    matchOffer(projectId, view, media.find(({ format }) => format)?.format),
+  );
+}
+
 /**
  * Places media at the playhead on the destination tracks the headers show: picture on the video
  * destination, sound on the audio one, a video's own sound included. A locked destination
  * refuses the edit. Insert and Overwrite then move the playhead to the end of the new clip, so the
- * next placement follows it. Placing on top leaves it, since the clip joins what plays there.
+ * next placement follows it. Placing on top leaves it, since the clip joins what plays there, and
+ * selects the clip, ready to size, move or turn down.
  */
 export function placeAtPlayhead(
   projectId: string,
@@ -204,8 +307,20 @@ export function placeAtPlayhead(
       );
     },
     undefined,
-    () => {
+    (timeline, commands) => {
+      const id = commands.find((command) => command.type === "insert")?.clip.id;
       if (mode !== "top") saved = transport.follow(end);
+      else if (id)
+        useTimeline.setState(({ selection, linkedSelection }) => ({
+          selection: clickSelection(
+            timeline,
+            [],
+            selection,
+            id,
+            { toggle: false, range: false, alone: false },
+            linkedSelection,
+          ),
+        }));
       onPlace?.();
     },
   ).finally(() => saved());

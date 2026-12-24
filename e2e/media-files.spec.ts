@@ -1923,3 +1923,28 @@ test("a missing file is found from its Media row, and Undo takes that back", asy
   await expect(row("Interview final.mp4")).toBeVisible();
   expect(await present("assets/talk.mp4")).toBe(false);
 });
+
+test("Media says when FFmpeg is missing, and reads the project again once it is installed", async ({
+  page,
+  request,
+}) => {
+  let ffmpeg = false;
+  await page.route("**/api/cutroom/status", async (route) =>
+    route.fulfill({
+      json: { ...(await (await route.fetch()).json()), ffmpeg },
+    }),
+  );
+  const { media } = await open(page, request);
+  const notice = media.getByText(/Cutroom needs FFmpeg/);
+  const check = media.getByRole("button", { name: "Check again" });
+  await expect(notice).toBeVisible();
+  await check.click();
+  await expect(check).toBeEnabled();
+  await expect(notice).toBeVisible();
+
+  ffmpeg = true;
+  await Promise.all([page.waitForEvent("load"), check.click()]);
+  await openMedia(page);
+  await expect(media.getByRole("listitem")).toHaveCount(4);
+  await expect(notice).toHaveCount(0);
+});

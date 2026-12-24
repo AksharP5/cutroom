@@ -518,3 +518,59 @@ test("a motion edit waits for a queued timeline edit and refuses its stale sourc
   const source = await readFile(join(project.path, "index.html"), "utf8");
   expect(source).toContain("x: 300 /* preserve this */");
 });
+
+test("a scene lists its animated parts, and editing one keeps its row open and the playhead still", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Animated parts", width: 640, height: 360, duration: 3 },
+    `<!doctype html><html><head><style>html,body{margin:0}</style><script src="assets/vendor/gsap.min.js"></script></head><body>
+<main id="root" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="3">
+<div id="intro" class="clip" data-composition-id="intro" data-composition-src="compositions/intro.html" data-start="0" data-duration="3" data-track-index="0" data-width="640" data-height="360"></div>
+</main><script>window.__timelines ??= {}; window.__timelines.main = gsap.timeline({ paused: true });</script></body></html>`,
+  );
+  const file = join(project.path, "compositions/intro.html");
+  const scene = `<template><div data-composition-id="intro" data-width="640" data-height="360" data-duration="3">
+<h1 class="headline">Edit faster</h1><div class="rule"></div>
+<script>
+const tl = gsap.timeline({ paused: true });
+tl.to(".rule", { x: 40, duration: 1, ease: "none" }, 2);
+tl.to(".headline", { x: 100, duration: 1, ease: "none" }, 1);
+window.__timelines ??= {};
+window.__timelines["intro"] = tl;
+</script></div></template>`;
+  await mkdir(join(project.path, "compositions"), { recursive: true });
+  await writeFile(file, scene);
+  await page.goto(`/#project/${project.id}`);
+  const clip = page.locator('[data-clip="intro"]');
+  await expect(clip).toBeVisible();
+  const list = page.getByRole("region", { name: "Animated parts" });
+  await expect(list).toHaveCount(0);
+  await clip.click();
+  await page.keyboard.press("Enter");
+  const rows = list.locator("li > button");
+  await expect(rows).toHaveText(["Edit faster00:00:01:00", "rule00:00:02:00"]);
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  await rows.first().click();
+  await expect(clock).toHaveText(/01:00$/);
+  await seekFrame(page, 10);
+  const start = list.getByRole("textbox", {
+    name: "Motion 1 position",
+    exact: true,
+  });
+  await start.fill("2.5");
+  await start.press("Enter");
+  await expect
+    .poll(() => readFile(file, "utf8"))
+    .toBe(scene.replace("}, 1);", "}, 2.5);"));
+  await expect(rows).toHaveText(["Edit faster00:00:02:15", "rule00:00:02:00"]);
+  await expect(start).toHaveValue("2.5 s");
+  await expect(clock).toHaveText(/00:10$/);
+  await historyStep(page, "Undo");
+  await expect.poll(() => readFile(file, "utf8")).toBe(scene);
+  await expect(start).toHaveValue("1 s");
+  await expect(rows.first()).toHaveAttribute("aria-expanded", "true");
+  await expect(clock).toHaveText(/00:10$/);
+});

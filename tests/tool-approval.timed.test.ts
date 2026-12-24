@@ -295,3 +295,23 @@ test("media import approvals show the requested source folders", async () => {
     detail: `From ${longFolder}, /external/\\u{202e}`,
   });
 });
+
+test("a web download approval names the sites the files come from", async () => {
+  expect(
+    await toolApproval(
+      tool("web_media_download"),
+      {
+        projectId: project.id,
+        urls: [
+          "https://media.example.com/a.mp4",
+          "https://media.example.com/b.png",
+          "https://fonts.example.org/face.woff2",
+        ],
+      },
+      project.path,
+    ),
+  ).toMatchObject({
+    title: "Download 3 files from the web?",
+    detail: "From media.example.com, fonts.example.org",
+  });
+});
