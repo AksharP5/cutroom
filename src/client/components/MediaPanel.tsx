@@ -191,6 +191,7 @@ function MediaRow({
   onRenameCommit,
   onRenameCancel,
   onRemove,
+  onRelink,
 }: {
   projectId: string;
   /** The project's folder on disk, for the desktop's file manager. */
@@ -207,6 +208,8 @@ function MediaRow({
   onRenameCommit(stem: string, by: "key" | "blur"): Promise<boolean>;
   onRenameCancel(): void;
   onRemove(): void;
+  /** Asks for the file to put back; only while this one is offline. */
+  onRelink(): void;
 }) {
   const uses = useTimeline((state) =>
     state.projectId === projectId && state.view
@@ -317,6 +320,7 @@ function MediaRow({
   };
   // The source viewer needs a timeline: its playhead counts the timeline's frames.
   const open = () => {
+    if (offline) return onRelink();
     const timeline = useTimeline.getState();
     if (!timeline.view || isNavigatingComposition(projectId)) return;
     if (placeable) {
@@ -369,9 +373,11 @@ function MediaRow({
       className="media-row"
       aria-label={path}
       title={
-        uses
-          ? `${path} · Used by ${uses} ${uses === 1 ? "clip" : "clips"}`
-          : path
+        offline
+          ? `${path} is missing. Double-click to find it.`
+          : uses
+            ? `${path} · Used by ${uses} ${uses === 1 ? "clip" : "clips"}`
+            : path
       }
       data-used={uses || undefined}
       data-kind={kind}
@@ -403,6 +409,12 @@ function MediaRow({
             event,
             path,
             [
+              ...(offline
+                ? [
+                    { label: "Find missing file…", run: onRelink },
+                    "separator" as const,
+                  ]
+                : []),
               {
                 label: "Copy path",
                 run: () =>
@@ -959,6 +971,35 @@ export function MediaPanel({
     }).catch(failed);
   }
 
+  function findMissing(path: string) {
+    const kind = mediaKind(path);
+    if (!kind) return;
+    const input = document.createElement("input");
+    input.type = "file";
+    input.onchange = () => relink(path, input.files);
+    input.accept = kind.extensions
+      .map((extension) => `.${extension}`)
+      .join(",");
+    input.click();
+  }
+
+  /** Imports the chosen file, then puts it where the clips look for the missing one. */
+  function relink(missing: string, list: FileList | null) {
+    void importFiles(
+      list,
+      (paths) =>
+        void change(async () => {
+          const path = paths[0];
+          if (!path) return;
+          await api(
+            `${cutroomUrl}/media/relink`,
+            z.object({ path: z.string() }),
+            json("POST", { missing, path }),
+          );
+        }).catch(failed),
+    );
+  }
+
   /** With `place`, Media comes forward only to show a problem or a copy that takes a while. */
   async function importFiles(
     list: FileList | null,
@@ -1405,6 +1446,7 @@ export function MediaPanel({
                 onRenameCommit={(stem, by) => rename(path, stem, by)}
                 onRenameCancel={() => setRenaming(undefined)}
                 onRemove={() => void remove(path)}
+                onRelink={() => findMissing(path)}
               />
             ))}
           </ul>
