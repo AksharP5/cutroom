@@ -171,13 +171,15 @@ export type MediaService = ReturnType<typeof createMediaService>;
 export type OriginalSounds = Map<string, true | (() => Promise<boolean>)>;
 export type RampPins = { hold(file: string): void; release(): void };
 const RUNS = "ramp-runs";
+const CACHE_KEEP_MS = 24 * 60 * 60 * 1000;
 
 export function createMediaService(
   options: {
     workerUrl?: URL;
     stopTimeoutMs?: number;
     failureTtlMs?: number;
-    maxCacheEntries?: number;
+    /** Bytes of previews each of a project's cache folders keeps. Recent ones stay even past it. */
+    cacheBytes?: number;
     removeDirectory?: (directory: string) => Promise<void>;
     /** Whether NVENC works here; asked once, before the first editing proxy. */
     nvenc?: () => Promise<boolean>;
@@ -191,6 +193,7 @@ export function createMediaService(
     throw new Error(
       `CUTROOM_RAMP_CACHE_MB must be a positive number of MiB, not "${budget}".`,
     );
+  const cacheBytes = options.cacheBytes ?? 10 * 2 ** 30;
   const rampRunBytes = options.rampRunBytes ?? Number(budget) * 2 ** 20;
   /**
    * How many holders keep each ramp run file or sound copy folder: an open preview document or
@@ -236,28 +239,47 @@ export function createMediaService(
   let closing = false;
   let sequence = 0;
   let maintenance = Promise.resolve();
-  // Bound disposable artifacts across replacements and server restarts, including exact frames.
+  /** Bytes each cache folder can take before it is measured again. */
+  const roomLeft = new Map<string, number>();
+  const entrySize = async (path: string) => {
+    const files = await readdir(path).catch(() => []);
+    const infos = await Promise.all(
+      files.map((name) => stat(join(path, name)).catch(() => null)),
+    );
+    return infos.reduce((sum, info) => sum + (info?.size ?? 0), 0);
+  };
+  /**
+   * Removes the least recently used artifacts once a folder is over its budget. Those used in the
+   * last day stay even past it: a project whose footage needs more would otherwise make the same
+   * strips, waveforms and proxies again without end.
+   */
   const trimCache = (cache: string, current: string) => {
     const task = maintenance.then(async () => {
-      const entries = await readdir(cache, { withFileTypes: true });
-      const cached = entries.filter(
-        (entry) => entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name),
-      );
-      if (cached.length <= (options.maxCacheEntries ?? 256)) return;
-      const directories = await Promise.all(
-        cached.map(async (entry) => {
-          const path = join(cache, entry.name);
-          return { path, modified: (await stat(path)).mtimeMs };
-        }),
-      );
+      const left = roomLeft.get(cache);
+      if (left !== undefined) {
+        const next = left - (await entrySize(current));
+        roomLeft.set(cache, next);
+        if (next >= 0) return;
+      }
+      const directories: { path: string; modified: number; size: number }[] =
+        [];
+      for (const entry of await readdir(cache, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name))
+          continue;
+        const path = join(cache, entry.name);
+        const { mtimeMs: modified } = await stat(path);
+        directories.push({ path, modified, size: await entrySize(path) });
+      }
       directories.sort((a, b) => a.modified - b.modified);
-      let remaining = directories.length;
-      for (const { path } of directories) {
-        if (remaining <= (options.maxCacheEntries ?? 256)) break;
+      let total = directories.reduce((sum, { size }) => sum + size, 0);
+      const inUse = Date.now() - CACHE_KEEP_MS;
+      for (const { path, modified, size } of directories) {
+        if (total <= cacheBytes || modified > inUse) break;
         if (path === current || jobs.has(path) || pinned.has(path)) continue;
         await removeDirectory(path);
-        remaining--;
+        total -= size;
       }
+      roomLeft.set(cache, cacheBytes - total);
     });
     maintenance = task.catch(() => {});
     return task;
