@@ -12,6 +12,7 @@ import {
   commitTransformPreview,
   previewPosition,
   previewTransform,
+  usePictureCrop,
   usePictureMove,
   usePictureTransform,
 } from "./preview";
@@ -113,7 +114,9 @@ export function FillFrame({
   );
   const moving = usePictureMove((state) => state.move !== null);
   const transforming = usePictureTransform((state) => state.draft !== null);
-  if (!clip || !shape || !shown || moving || transforming) return null;
+  const cropping = usePictureCrop((state) => state.clipId !== null);
+  if (!clip || !shape || !shown || moving || transforming || cropping)
+    return null;
 
   const frameShape = frame.width / frame.height;
   // The bars are above and below a wide picture, or either side of a tall one.

@@ -18,6 +18,7 @@ import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   useGradeBypass,
   usePreviewGrade,
+  usePictureCrop,
   usePreviewPlacement,
   usePreviewRegion,
 } from "../edit/preview";
@@ -934,7 +935,12 @@ export function attachPipeline(
       scaleX: clip.scaleX ?? 1,
       scaleY: clip.scaleY ?? 1,
       rotation: clip.rotation ?? 0,
-      crop: clip.crop ?? { top: 0, right: 0, bottom: 0, left: 0 },
+      crop: (usePictureCrop.getState().clipId !== clip.id && clip.crop) || {
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+      },
       // The region tool sets every zoom aside while a box is aimed.
       zoom: usePreviewRegion.getState().zoomsAside ? null : layer.zoom,
       opacity: layer.opacity,
@@ -1722,6 +1728,7 @@ export function attachPipeline(
         resting = window.setTimeout(() => void draw(), REST_MS);
       else void draw();
     }),
+    usePictureCrop.subscribe(() => void draw()),
     useMatteView.subscribe(() => void draw()),
     // A matte that becomes ready, or goes, changes the picture; progress alone does not.
     useMattes.subscribe((state, previous) => {

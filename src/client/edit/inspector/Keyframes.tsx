@@ -75,6 +75,7 @@ export function draftPlacement(clip: Clip, to: Placement) {
   key("position", to.position);
   key("scale", to.scale);
   key("rotation", to.rotation);
+  key("crop", to.crop);
   if (Object.keys(keyed).length) previewKeyframe(clip.id, keyed);
   if (!isKeyed(clip, "position"))
     previewPosition(clip.id, to.position.x, to.position.y);
@@ -86,11 +87,15 @@ export function draftPlacement(clip: Clip, to: Placement) {
         scaleY: to.scale.y,
       }),
       ...(!isKeyed(clip, "rotation") && { rotation: to.rotation }),
+      ...(!isKeyed(clip, "crop") && { crop: to.crop }),
     }),
     clip,
   );
 }
-export type Placement = Pick<KeyframeValues, "position" | "scale" | "rotation">;
+export type Placement = Pick<
+  KeyframeValues,
+  "position" | "scale" | "rotation" | "crop"
+>;
 
 export function cancelPlacement(clip: Clip) {
   if (clip.keyframes) previewKeyframe(clip.id, null);
@@ -114,7 +119,7 @@ export function commitPlacement(
     property: P,
     fields: Pick<
       Extract<CommandInput, { type: "setClip" }>,
-      "x" | "y" | "scale" | "scaleX" | "scaleY" | "rotation"
+      "x" | "y" | "scale" | "scaleX" | "scaleY" | "rotation" | "crop"
     >,
   ) => {
     if (JSON.stringify(to[property]) === JSON.stringify(from[property])) return;
@@ -130,7 +135,7 @@ export function commitPlacement(
         : { type: "setClip", clipId: clip.id, ...fields },
     );
   };
-  const { position, scale, rotation } = to;
+  const { position, scale, rotation, crop } = to;
   save(
     "scale",
     scale.x === scale.y
@@ -138,6 +143,7 @@ export function commitPlacement(
       : { scaleX: scale.x, scaleY: scale.y },
   );
   save("rotation", { rotation });
+  save("crop", { crop });
   save("position", position);
   if (!commands.length) return cancelPlacement(clip);
   const saved = editTimeline(projectId, label, () => commands, timeline);

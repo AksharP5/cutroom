@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import {
   contains,
   cornerAt,
+  croppedPlane,
   dragCorner,
+  dragCrop,
   dragOffset,
   holdOpposite,
   pickHit,
@@ -222,4 +224,81 @@ test("a turn counts past half a circle, steps with Shift and holds near 45°", (
   expect(snapTurn(88.4, false, true)).toBe(90);
   expect(snapTurn(88.4, false, false)).toBe(88.4);
   expect(snapTurn(87.93, false, true)).toBe(87.9);
+});
+
+const whole = { top: 0, right: 0, bottom: 0, left: 0 };
+const cropping = { both: false, shape: false, lines, reach: 0 };
+
+test("a crop starts at a fitted picture's own edge and ends there again", () => {
+  const { crop } = dragCrop(portrait, whole, "w", { x: 100, y: 40 }, cropping);
+  expect(crop).toEqual({ ...whole, left: 756 });
+  expect(cornerAt(croppedPlane(portrait, crop), "nw")).toEqual({
+    x: 756,
+    y: 0,
+  });
+  // Dragged back past the edge of the picture, nothing is cropped, not even its bars.
+  expect(
+    dragCrop(portrait, crop, "w", { x: -300, y: 0 }, cropping).crop,
+  ).toEqual(whole);
+  // An edge stops before the one across from it.
+  expect(
+    dragCrop(portrait, whole, "e", { x: -5000, y: 0 }, cropping).crop.right,
+  ).toBe(Math.round(1920 - 656.25 - 8));
+});
+
+test("Alt crops both sides alike and Shift keeps the shape of what is left", () => {
+  expect(
+    dragCrop(
+      portrait,
+      whole,
+      "n",
+      { x: 0, y: 108 },
+      { ...cropping, both: true },
+    ).crop,
+  ).toEqual({ ...whole, top: 108, bottom: 108 });
+  const { crop } = dragCrop(
+    portrait,
+    whole,
+    "se",
+    { x: 0, y: -540 },
+    { ...cropping, shape: true },
+  );
+  expect(crop).toEqual({
+    ...whole,
+    bottom: 540,
+    right: Math.round(656.25 + 303.75),
+  });
+});
+
+test("a turned clip crops along its own sides, and an upright one snaps to lines", () => {
+  // Turned a quarter at half size, the clip's top faces right.
+  const { crop } = dragCrop(
+    turned(90, 0.5),
+    whole,
+    "n",
+    { x: -50, y: 0 },
+    cropping,
+  );
+  expect(crop).toEqual({ ...whole, top: 100 });
+  const snapped = dragCrop(
+    portrait,
+    whole,
+    "w",
+    { x: 300, y: 0 },
+    { ...cropping, reach: 8 },
+  );
+  expect(snapped.crop.left).toBe(960);
+  expect(snapped.guides).toEqual({ x: 960, y: null });
+});
+
+test("an edge out of view comes to the pointer once it is drawn in", () => {
+  // Three times its size, the picture's top is 1080 px above the frame's.
+  const large = turned(0, 3);
+  const ahead = { x: 0, y: 372 };
+  expect(
+    dragCrop(large, whole, "n", { x: 0, y: 30 }, { ...cropping, ahead }).crop,
+  ).toEqual({ ...whole, top: 382 });
+  expect(
+    dragCrop(large, whole, "n", { x: 0, y: -30 }, { ...cropping, ahead }).crop,
+  ).toEqual(whole);
 });

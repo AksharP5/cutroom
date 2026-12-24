@@ -54,6 +54,7 @@ import type { EditPicture } from "./editFrame";
 import { seekQueue } from "./seekQueue";
 import { writeGrade } from "../../shared/timeline/grade";
 import type { Grade } from "../../shared/timeline/grade";
+import type { KeyframeValues } from "../../shared/timeline/keyframes";
 import type { Clip } from "../../shared/timeline/schema";
 
 export const usePositionWarning = create<{
@@ -250,14 +251,22 @@ export const usePictureMove = create<{
   move: { clipId: string; x: number; y: number } | null;
 }>(() => ({ move: null }));
 
-/** A scale or turn under way on the picture's handles, which the inspector's fields show. */
+/**
+ * A scale, turn or crop under way, which the inspector's fields and the crop on the picture both
+ * show until it ends.
+ */
 export const usePictureTransform = create<{
-  draft: {
-    clipId: string;
-    scale: { x: number; y: number };
-    rotation: number;
-  } | null;
+  draft:
+    | ({ clipId: string } & Partial<
+        Pick<KeyframeValues, "scale" | "rotation" | "crop">
+      >)
+    | null;
 }>(() => ({ draft: null }));
+
+/** The clip being cropped on the picture, which draws whole meanwhile. */
+export const usePictureCrop = create<{ clipId: string | null }>(() => ({
+  clipId: null,
+}));
 
 /** A text clip whose words the inspector should take the keyboard for, asked from the picture. */
 export const useTextEdit = create<{ clipId: string | null }>(() => ({
@@ -371,15 +380,42 @@ export type KeyframeStyle = Record<string, string>;
 type KeyframeDraft = { clipId: string; style: KeyframeStyle | null };
 const keyframeTargets = new Set<(draft: KeyframeDraft) => void>();
 let keyframeDraft: KeyframeDraft | null = null;
+/**
+ * A keyframed crop saved while its clip still shows whole, and the documents from before the save.
+ * They take it when cropping ends, since their own keyframes are older.
+ */
+let savedCrop: {
+  draft: KeyframeDraft;
+  targets: ((draft: KeyframeDraft) => void)[];
+} | null = null;
+/** A keyframe draft outranks every rule, so it leaves out the crop of a clip shown whole. */
+const drawnKeyframe = ({ clipId, style }: KeyframeDraft): KeyframeDraft => ({
+  clipId,
+  style:
+    style &&
+    (usePictureCrop.getState().clipId === clipId
+      ? Object.fromEntries(
+          Object.entries(style).filter(([name]) => name !== "clip-path"),
+        )
+      : style),
+});
 /** A keyframed property's value while it is scrubbed or typed; null restores the saved animation. */
 export function previewKeyframe(clipId: string, style: KeyframeStyle | null) {
   keyframeDraft = { clipId, style };
-  for (const target of keyframeTargets) target(keyframeDraft);
+  for (const target of keyframeTargets) target(drawnKeyframe(keyframeDraft));
 }
 
 export async function commitKeyframePreview(commit: () => Promise<boolean>) {
   const draft = keyframeDraft;
+  const cropped =
+    draft?.style &&
+    "clip-path" in draft.style &&
+    usePictureCrop.getState().clipId === draft.clipId
+      ? { draft, targets: [...keyframeTargets] }
+      : null;
+  if (cropped) savedCrop = cropped;
   const accepted = await commit();
+  if (!accepted && savedCrop === cropped) savedCrop = null;
   // The saved document replaces the drafted one; an earlier commit never clears a later draft.
   if (keyframeDraft !== draft) return;
   if (!accepted && draft) previewKeyframe(draft.clipId, null);
@@ -393,6 +429,7 @@ export async function commitKeyframePreview(commit: () => Promise<boolean>) {
 type RegionDraft = { css: string | null; seek: boolean };
 const regionTargets = new Set<(draft: RegionDraft) => void>();
 let regionDraft: RegionDraft = { css: null, seek: false };
+let regionCss: string | null = null;
 /** Whether every zoom is set aside, which the footage pipeline follows as the preview does. */
 export const usePreviewRegion = create<{ zoomsAside: boolean }>(() => ({
   zoomsAside: false,
@@ -405,9 +442,33 @@ export function previewRegion(
   const zoomsAside = draft?.zoomsAside ?? false;
   if (usePreviewRegion.getState().zoomsAside !== zoomsAside)
     usePreviewRegion.setState({ zoomsAside });
-  const css =
+  regionCss =
     [zoomsAside ? ZOOMS_ASIDE : null, draft?.look].filter(Boolean).join("\n") ||
     null;
+  drawRegion(seek);
+}
+/** Starts cropping a clip on the picture, or ends it with null. */
+export function cropOnPicture(clipId: string | null) {
+  if (usePictureCrop.getState().clipId === clipId) return;
+  usePictureCrop.setState({ clipId });
+  for (const target of savedCrop?.targets ?? [])
+    if (keyframeTargets.has(target)) target(savedCrop!.draft);
+  savedCrop = null;
+  // A paused video's held frame copied the uncropped style, so the end draws the frame again.
+  drawRegion(clipId === null);
+}
+function drawRegion(seek: boolean) {
+  const { clipId } = usePictureCrop.getState();
+  const clip = clipId && `[data-hf-cutroom-clip-id="${CSS.escape(clipId)}"]`;
+  const css =
+    [
+      regionCss,
+      // The canvas that holds a paused video's frame follows it and copies its style.
+      clip &&
+        `${clip},${clip}+[data-cutroom-video-hold]{clip-path:none!important}`,
+    ]
+      .filter(Boolean)
+      .join("\n") || null;
   if (css === regionDraft.css) return;
   regionDraft = { css, seek };
   for (const target of regionTargets) target(regionDraft);
@@ -602,7 +663,12 @@ export function connectPreview(
       }
       const warning = PositionWarningSchema.safeParse(event.data);
       if (warning.success) {
-        const { clipId, time, overridden } = warning.data;
+        const { clipId, time } = warning.data;
+        // A clip being cropped is shown whole on purpose.
+        const overridden = warning.data.overridden.filter(
+          (name) =>
+            name !== "Crop" || usePictureCrop.getState().clipId !== clipId,
+        );
         if (frame === warningSource && clipId === observedClip)
           usePositionWarning.setState({
             warning: overridden.length
@@ -1142,7 +1208,7 @@ export function connectPreview(
         shownGrade = usePreviewGrade.getState().draft;
         if (shown) position(shown);
         if (shownTransform) transform(shownTransform);
-        if (shownKeyframe) keyframe(shownKeyframe);
+        if (shownKeyframe) keyframe(drawnKeyframe(shownKeyframe));
         if (shownGrade) grade(shownGrade);
         await request("paint");
         closing.signal.throwIfAborted();

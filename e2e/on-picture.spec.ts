@@ -1315,6 +1315,84 @@ test("a tall clip that fills a wide frame keeps handles in view, which scale and
     .toBeGreaterThan(5);
 });
 
+test("cropping on the picture shows the whole clip, follows live and saves one step a drag", async ({
+  page,
+  request,
+}) => {
+  const { at, commands, selected, drawn } = await open(page, request);
+  const clipPath = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#title")
+      .evaluate((element) => getComputedStyle(element).clipPath);
+  // Title is 200 x 50 at (60, 100).
+  await page.mouse.click(...at(100, 125));
+  await expect(selected).toHaveText("Title");
+  await positionField(page, "Position X").waitFor();
+  const button = page.getByRole("button", { name: "Crop on the picture" });
+  const outline = page.locator(".edit-select-outline");
+  const right = positionField(page, "Crop Right");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await expect(outline).toHaveAttribute("data-cropping", "");
+  await expect(outline.locator("u").first()).toBeHidden();
+
+  const pull = async (
+    from: readonly [number, number],
+    to: readonly [number, number],
+  ) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 4 });
+  };
+  await page.keyboard.down("Control");
+  await pull(at(260, 125), at(200, 125));
+  await expect(right).toHaveValue("60");
+  expect(commands).toHaveLength(0);
+  // Esc puts the crop back and leaves the clip open for cropping.
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(right).toHaveValue("0");
+  await expect(outline).toHaveAttribute("data-cropping", "");
+  expect(commands).toHaveLength(0);
+
+  await pull(at(260, 125), at(200, 125));
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await expect.poll(() => commands.length).toBe(1);
+  expect(JSON.parse(commands[0]!).commands).toEqual([
+    {
+      type: "setClip",
+      clipId: "title",
+      crop: { top: 0, right: 60, bottom: 0, left: 0 },
+    },
+  ]);
+  await expect.poll(clipPath).toBe("none");
+  // A press on the cropped-away part neither moves the clip nor finishes.
+  await pull(at(230, 110), at(230, 170));
+  await page.mouse.up();
+  expect(commands).toHaveLength(1);
+  await expect(outline).toHaveAttribute("data-cropping", "");
+  await expect(right).toHaveValue("60");
+
+  await outline.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press("Enter");
+  await expect(outline).not.toHaveAttribute("data-cropping", "");
+  await expect.poll(clipPath).toBe("inset(0px 60px 0px 0px)");
+  await expect
+    .poll(() => drawn("title"))
+    .toEqual({ left: 60, top: 100, width: 200, height: 50 });
+  await page.keyboard.press("Control+z");
+  await expect(right).toHaveValue("0");
+  await expect.poll(clipPath).toBe("none");
+
+  // Another tool ends it too.
+  await button.click();
+  await expect(outline).toHaveAttribute("data-cropping", "");
+  await page.keyboard.press("d");
+  await expect(outline).not.toHaveAttribute("data-cropping", "");
+});
+
 for (const release of ["before", "after"] as const)
   test(`a superseded handoff keeps a cancelled drag grabbed when pointerup is ${release} the restore`, async ({
     page,

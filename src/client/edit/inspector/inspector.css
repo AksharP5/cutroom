@@ -528,6 +528,9 @@ details.inspector-section:not([open]) {
   padding: 0;
   color: var(--text-tertiary);
 }
+.clip-inspector .inspector-label button[data-cropping] {
+  color: var(--selection);
+}
 
 /* Paired values share a row, one column each, with a short scrub label inside each field. */
 .inspector-value[data-paired] {

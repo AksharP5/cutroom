@@ -404,6 +404,53 @@
 .edit-select-outline u[data-corner="se"] {
   clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%, 0 50%, 50% 50%);
 }
+/* Cropping on the picture: what the crop cuts stays in sight under a shade. */
+.edit-crop-shade {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  pointer-events: none;
+}
+/* A crop's edges drag anywhere along what shows of them, with a mark at the middle. */
+.edit-select-outline s {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: none;
+  place-items: center;
+  width: var(--length);
+  height: 13px;
+  margin: -6px calc(var(--length) / -2);
+  pointer-events: auto;
+}
+.edit-select-outline[data-shapeable][data-cropping] s {
+  display: grid;
+}
+.edit-select-outline[data-shapeable][data-cropping] u {
+  display: none;
+}
+.edit-select-outline s:is([data-corner="w"], [data-corner="e"]) {
+  width: 13px;
+  height: var(--length);
+  margin: calc(var(--length) / -2) -6px;
+}
+.edit-select-outline s::before {
+  content: "";
+  width: 21px;
+  height: 5px;
+  background: var(--selection);
+  box-shadow: 0 0 0 var(--stroke-hair) var(--pencil-casing);
+}
+.edit-select-outline s:is([data-corner="w"], [data-corner="e"])::before {
+  width: 5px;
+  height: 21px;
+}
+.edit-select-outline s[data-short]::before {
+  display: none;
+}
+.edit-select-outline[data-cropping] b {
+  background: var(--selection);
+}
 .edit-select-guides i[data-axis="x"] {
   height: 100%;
 }

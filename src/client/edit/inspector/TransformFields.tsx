@@ -1,5 +1,9 @@
-import { LinkSimple, LinkSimpleBreak } from "@phosphor-icons/react";
-import { useState } from "react";
+import {
+  Crop as CropIcon,
+  LinkSimple,
+  LinkSimpleBreak,
+} from "@phosphor-icons/react";
+import { useContext, useState } from "react";
 import type {
   Clip,
   CommandInput,
@@ -9,11 +13,15 @@ import type {
 import { editTransform } from "../../../shared/timeline/transform";
 import { valueAt } from "../../../shared/timeline/keyframes";
 import type { KeyframeValues } from "../../../shared/timeline/keyframes";
+import { EditorToolsContext } from "../editorTools";
 import { editTimeline } from "../timeline";
+import { useTransport } from "../transport";
 import {
   cancelTransformPreview,
   commitTransformPreview,
+  cropOnPicture,
   previewTransform,
+  usePictureCrop,
   usePictureTransform,
 } from "../preview";
 import { FieldRow, ValueCell, ValueField } from "./ValueField";
@@ -48,6 +56,11 @@ export function TransformFields({
   const local = useClipFrame(clip);
   const scaleNow = valueAt(clip, "scale", local);
   const [linked, setLinked] = useState(scaleNow.x === scaleNow.y);
+  const tools = useContext(EditorToolsContext);
+  const cropping = usePictureCrop((state) => state.clipId === clip.id);
+  const drawn = useTransport(
+    ({ frame }) => frame >= clip.start && frame < clip.start + clip.duration,
+  );
   // A drag on the picture's handles shows here while it lasts.
   const gesture = usePictureTransform((state) =>
     state.draft?.clipId === clip.id ? state.draft : null,
@@ -85,6 +98,16 @@ export function TransformFields({
     keyframe: (value: number) => KeyframeValues[P],
   ) => {
     const keyed = isKeyed(clip, property);
+    /** The crop drawn over a clip shown whole follows its fields. */
+    const follow = (next: number | null) => {
+      if (property === "crop")
+        usePictureTransform.setState({
+          draft:
+            next === null
+              ? null
+              : { clipId: clip.id, [property]: keyframe(next) },
+        });
+    };
     return {
       label,
       value,
@@ -94,15 +117,18 @@ export function TransformFields({
       fps,
       disabled,
       ...limits,
-      onPreview: (next: number) =>
-        keyed
-          ? draftKeyframe(clip, property, keyframe(next))
-          : previewTransform(clip.id, editTransform(clip, edit(next)), clip),
-      onCancel: () =>
-        keyed
-          ? cancelKeyframeDraft(clip)
-          : cancelTransformPreview(clip.id, clip),
+      onPreview: (next: number) => {
+        follow(next);
+        if (keyed) draftKeyframe(clip, property, keyframe(next));
+        else previewTransform(clip.id, editTransform(clip, edit(next)), clip);
+      },
+      onCancel: () => {
+        follow(null);
+        if (keyed) cancelKeyframeDraft(clip);
+        else cancelTransformPreview(clip.id, clip);
+      },
       onCommit: async (next: number | null) => {
+        follow(null);
         if (next === null) return;
         if (keyed) {
           draftKeyframe(clip, property, keyframe(next));
@@ -221,6 +247,32 @@ export function TransformFields({
           left: 0,
         })}
         keyframe={diamond("crop")}
+        extra={
+          <button
+            type="button"
+            aria-label="Crop on the picture"
+            aria-pressed={cropping}
+            data-cropping={cropping || undefined}
+            data-tip={
+              cropping
+                ? "Finish cropping"
+                : drawn
+                  ? "Crop on the picture"
+                  : "Move the playhead over the clip to crop it"
+            }
+            disabled={disabled || !(drawn || cropping)}
+            onClick={() => {
+              tools?.setMode("select");
+              cropOnPicture(cropping ? null : clip.id);
+            }}
+          >
+            <CropIcon
+              size={12}
+              weight={cropping ? "bold" : "regular"}
+              aria-hidden
+            />
+          </button>
+        }
       >
         {(["left", "top", "right", "bottom"] as const).map((edge) => (
           <ValueCell
@@ -236,6 +288,7 @@ export function TransformFields({
               "crop",
               (value) => ({ ...cropNow, [edge]: value }),
             )}
+            live={rounded((gesture?.crop ?? cropNow)[edge])}
             bare
           />
         ))}

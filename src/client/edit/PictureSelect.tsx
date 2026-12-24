@@ -13,10 +13,15 @@ import { sameValue } from "./anchors";
 import { inspectorSubject } from "./inspector/fields";
 import {
   CORNERS,
+  CROP_HANDLES,
+  boxAround,
   contains,
   cornerAt,
+  croppedPlane,
   dragCorner,
+  dragCrop,
   dragOffset,
+  handleAt,
   holdOpposite,
   isUpright,
   pickHit,
@@ -24,8 +29,9 @@ import {
   snapLines,
   snapTurn,
   turnBetween,
+  within,
 } from "./pictureDrag";
-import type { Corner } from "./pictureDrag";
+import type { Corner, CropHandle } from "./pictureDrag";
 import { valueAt } from "../../shared/timeline/keyframes";
 import {
   cancelKeyframeDraft,
@@ -40,11 +46,13 @@ import type { Placement } from "./inspector/Keyframes";
 import {
   cancelPositionPreview,
   commitPositionPreview,
+  cropOnPicture,
   hitPicture,
   watchPicture,
   pictureBox,
   shownClips,
   previewPosition,
+  usePictureCrop,
   usePictureMove,
   usePictureTransform,
   usePositionWarning,
@@ -91,6 +99,7 @@ const EDGES = [
   ["ne", "se"],
 ] as const satisfies readonly (readonly [Corner, Corner])[];
 const CORNER_NAMES = ["nw", "ne", "sw", "se"] as const;
+const EDGE_NAMES = ["n", "s", "w", "e"] as const;
 const RESIZE = ["ew", "nwse", "ns", "nesw"] as const;
 /** How far inside the picture a corner's handles wait while the corner itself is out of view. */
 const HANDLE_INSET = 12;
@@ -153,17 +162,113 @@ function outlineCorners(plane: PicturePlane, scale: Offset, outside: number) {
   } satisfies Record<Corner, Offset>;
 }
 
+/** Where handles can show, in screen pixels from the picture's corner. */
+interface HandleView {
+  stage: { left: number; top: number; right: number; bottom: number };
+  /** The picture's size. */
+  frame: { width: number; height: number };
+}
+
+/** Where a handle waits: its own place, or while that is out of view, just inside the picture. */
+function seat(
+  { x, y }: Offset,
+  box: PictureBox,
+  scale: Offset,
+  { stage, frame }: HandleView,
+) {
+  if (
+    x >= stage.left - 1 &&
+    x <= stage.right + 1 &&
+    y >= stage.top - 1 &&
+    y <= stage.bottom + 1
+  )
+    return { x, y };
+  const plane = planeOf(box);
+  const near = {
+    x: Math.min(
+      Math.min(stage.right, frame.width) - HANDLE_INSET,
+      Math.max(Math.max(stage.left, 0) + HANDLE_INSET, x),
+    ),
+    y: Math.min(
+      Math.min(stage.bottom, frame.height) - HANDLE_INSET,
+      Math.max(Math.max(stage.top, 0) + HANDLE_INSET, y),
+    ),
+  };
+  // Just inside, since a corner out of view one way only lands on the clip's own edge.
+  const inside = {
+    x: (near.x + Math.sign(plane.x * scale.x - near.x)) / scale.x,
+    y: (near.y + Math.sign(plane.y * scale.y - near.y)) / scale.y,
+  };
+  return contains(box, inside) ? near : { x, y };
+}
+
+/** The part of a line inside the picture and the stage, or null when none of it is. */
+function inView(from: Offset, to: Offset, { stage, frame }: HandleView) {
+  let [start, end] = [0, 1];
+  for (const [at, by, low, high] of [
+    [
+      from.x,
+      to.x - from.x,
+      Math.max(stage.left, 0),
+      Math.min(stage.right, frame.width),
+    ],
+    [
+      from.y,
+      to.y - from.y,
+      Math.max(stage.top, 0),
+      Math.min(stage.bottom, frame.height),
+    ],
+  ] as const) {
+    // An edge on the frame's own edge can fall a fraction of a pixel outside it.
+    if (Math.abs(by) < 1e-6) {
+      if (at < low - 1 || at > high + 1) return null;
+      continue;
+    }
+    const [a, b] = [(low - at) / by, (high - at) / by];
+    start = Math.max(start, Math.min(a, b));
+    end = Math.min(end, Math.max(a, b));
+  }
+  if (start >= end) return null;
+  const point = (share: number) => ({
+    x: from.x + (to.x - from.x) * share,
+    y: from.y + (to.y - from.y) * share,
+  });
+  return {
+    ...point((start + end) / 2),
+    length: Math.hypot(to.x - from.x, to.y - from.y) * (end - start),
+  };
+}
+
+const CROP_EDGES = { n: 0, s: 1, w: 2, e: 3 } as const;
+/** Where a crop's edge is taken hold of: along all of it that shows, or just inside the picture. */
+function edgeSeat(
+  name: keyof typeof CROP_EDGES,
+  corners: Record<Corner, Offset>,
+  box: PictureBox,
+  scale: Offset,
+  view: HandleView,
+) {
+  const [from, to] = EDGES[CROP_EDGES[name]];
+  const [start, end] = [corners[from], corners[to]];
+  const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  return (
+    inView(start, end, view) ?? {
+      ...seat(middle, box, scale, view),
+      length: 60,
+    }
+  );
+}
+
 /**
- * Places the corner handles and the turning zones round them. A corner out of view leaves its
- * handles at the nearest edge of the picture, where the clip still shows.
+ * Places the corner handles and the turning zones round them, and the edge handles of a crop. A
+ * corner out of view leaves its handles at the nearest edge of the picture, where the clip still
+ * shows.
  */
 function placeHandles(
   element: HTMLElement,
   box: PictureBox,
   scale: Offset,
-  stage: { left: number; top: number; right: number; bottom: number },
-  /** The picture's size, in screen pixels. */
-  frame: { width: number; height: number },
+  view: HandleView,
 ) {
   const plane = planeOf(box);
   const [a, b] = plane.matrix;
@@ -175,35 +280,10 @@ function placeHandles(
       Math.hypot(corners.sw.x - corners.nw.x, corners.sw.y - corners.nw.y),
     ) < 32;
   element.toggleAttribute("data-small", small);
-  for (const name of CORNER_NAMES) {
-    const at = corners[name];
-    let { x, y } = at;
-    if (
-      x < stage.left - 1 ||
-      x > stage.right + 1 ||
-      y < stage.top - 1 ||
-      y > stage.bottom + 1
-    ) {
-      const near = {
-        x: Math.min(
-          Math.min(stage.right, frame.width) - HANDLE_INSET,
-          Math.max(Math.max(stage.left, 0) + HANDLE_INSET, x),
-        ),
-        y: Math.min(
-          Math.min(stage.bottom, frame.height) - HANDLE_INSET,
-          Math.max(Math.max(stage.top, 0) + HANDLE_INSET, y),
-        ),
-      };
-      // Just inside, since a corner out of view one way only lands on the clip's own edge.
-      const inside = {
-        x: (near.x + Math.sign(plane.x * scale.x - near.x)) / scale.x,
-        y: (near.y + Math.sign(plane.y * scale.y - near.y)) / scale.y,
-      };
-      if (contains(box, inside)) ({ x, y } = near);
-    }
-    const direction = Math.atan2(CORNERS[name].y, CORNERS[name].x) + turn;
+  const place = (name: CropHandle, { x, y }: Offset) => {
+    const direction = Math.atan2(CROP_HANDLES[name].y, CROP_HANDLES[name].x);
     const cursor =
-      RESIZE[((Math.round((direction * 4) / Math.PI) % 4) + 4) % 4]!;
+      RESIZE[((Math.round(((direction + turn) * 4) / Math.PI) % 4) + 4) % 4]!;
     for (const handle of element.querySelectorAll<HTMLElement>(
       `[data-corner="${name}"]`,
     )) {
@@ -211,7 +291,20 @@ function placeHandles(
       if (!handle.hasAttribute("data-turn"))
         handle.style.cursor = `${cursor}-resize`;
     }
-  }
+  };
+  for (const name of CORNER_NAMES)
+    place(name, seat(corners[name], box, scale, view));
+  if (element.hasAttribute("data-cropping"))
+    for (const name of EDGE_NAMES) {
+      const at = edgeSeat(name, corners, box, scale, view);
+      place(name, at);
+      for (const edge of element.querySelectorAll<HTMLElement>(
+        `s[data-corner="${name}"]`,
+      )) {
+        edge.style.setProperty("--length", `${Math.round(at.length)}px`);
+        edge.toggleAttribute("data-short", at.length < 48);
+      }
+    }
 }
 
 /** The clip-local frame under the playhead, held inside the clip: where a keyframed edit lands. */
@@ -241,11 +334,17 @@ interface Hover {
   hits: readonly PictureHit[] | null;
 }
 
-/** A handle held down: a corner scales the clip, and the zone outside one turns it. */
-interface Shaping {
+/** A handle held down: a corner scales the clip, the zone outside one turns it, and all crop it. */
+type Shaping = (
+  | { kind: "scale" | "turn"; corner: Corner }
+  | {
+      kind: "crop";
+      corner: CropHandle;
+      /** How far inside an edge out of view its handle was pressed, in the clip's own pixels. */
+      ahead: Offset;
+    }
+) & {
   pointerId: number;
-  kind: "scale" | "turn";
-  corner: Corner;
   timeline: Timeline;
   clip: Clip;
   plane: PicturePlane;
@@ -259,7 +358,7 @@ interface Shaping {
   others: PictureBox[];
   from: Placement;
   to: Placement;
-}
+};
 
 const heldKeys = (event: {
   shiftKey: boolean;
@@ -345,6 +444,9 @@ export function PictureSelect({
     !clip.scene &&
     !clip.sceneSteps &&
     !clip.sourceRestrictions?.transform;
+  const cropping = usePictureCrop(
+    ({ clipId }) => clipId !== null && clipId === clip?.id,
+  );
   const latest = useRef({ projectId, frame, scale, clip, locked, active });
   latest.current = { projectId, frame, scale, clip, locked, active };
   const visible = useRef({ left: 0, top: 0, right: 0, bottom: 0 });
@@ -372,12 +474,28 @@ export function PictureSelect({
   });
   const nudge = useRef<(Move & { keys: Set<string> }) | null>(null);
   const shaping = useRef<Shaping | null>(null);
+  const shade = useRef<HTMLDivElement>(null);
 
+  const handleView = (): HandleView => {
+    const { frame, scale } = latest.current;
+    return {
+      stage: visible.current,
+      frame: { width: frame.width * scale.x, height: frame.height * scale.y },
+    };
+  };
+  /** The part of a clip shown whole that its crop leaves, as it is being dragged or typed. */
+  const cropBox = (clip: Clip, box: PictureBox) => {
+    const { draft } = usePictureTransform.getState();
+    const crop =
+      (draft?.clipId === clip.id && draft.crop) ||
+      valueAt(clip, "crop", playheadIn(clip));
+    return boxAround(croppedPlane(planeOf(box), crop));
+  };
   const draw = () => {
     const element = outline.current;
     if (!element) return;
     const shown = pictureBox.current();
-    const { frame, scale } = latest.current;
+    const { scale } = latest.current;
     // A picture hit publishes before React renders the new selection. Read the same store now
     // so the outline can join that paint rather than waiting for the inspector to render.
     const { view, selection } = useTimeline.getState();
@@ -386,11 +504,23 @@ export function PictureSelect({
     element.hidden = !box;
     if (!box || !shown) return;
     element.dataset.outlined = shown.clipId;
-    placeOutline(element, box, scale);
-    placeHandles(element, box, scale, visible.current, {
-      width: frame.width * scale.x,
-      height: frame.height * scale.y,
-    });
+    const cropped =
+      clip && usePictureCrop.getState().clipId === clip.id
+        ? cropBox(clip, box)
+        : null;
+    element.toggleAttribute("data-cropping", cropped !== null);
+    if (shade.current && cropped) {
+      const ring = (plane: PicturePlane) => {
+        const at = outlineCorners(plane, scale, 0);
+        const points = [at.nw, at.ne, at.se, at.sw].map(
+          ({ x, y }) => `${x} ${y}`,
+        );
+        return `M${points.join("L")}Z`;
+      };
+      shade.current.style.clipPath = `path(evenodd, "${ring(planeOf(box))}${ring(planeOf(cropped))}")`;
+    }
+    placeOutline(element, cropped ?? box, scale);
+    placeHandles(element, cropped ?? box, scale, handleView());
   };
 
   /** What a press at the resting pointer would act on, or null. */
@@ -398,7 +528,8 @@ export function PictureSelect({
     const { over, hits, cycle } = hover.current;
     const { view } = useTimeline.getState();
     const { active, clip } = latest.current;
-    if (!active || !over || !hits || !view) return null;
+    if (!active || !over || !hits || !view || usePictureCrop.getState().clipId)
+      return null;
     return pickHit(pickable(view.timeline, hits), clip?.id ?? null, cycle);
   };
   /** Outlines that clip, unless the selection's outline already marks it. */
@@ -429,6 +560,7 @@ export function PictureSelect({
     // The selected clip's box is already known; any other clip waits for the preview's answer.
     const selected =
       !locked &&
+      !usePictureCrop.getState().clipId &&
       shown?.box &&
       shown.clipId === clip?.id &&
       contains(shown.box, hover.current);
@@ -464,9 +596,14 @@ export function PictureSelect({
   useLayoutEffect(() => {
     draw();
     drawHover();
-    return pictureBox.subscribe(draw);
+    const stops = [
+      pictureBox.subscribe(draw),
+      usePictureTransform.subscribe(draw),
+    ];
+    return () => stops.forEach((stop) => stop());
   }, [
-    clip?.id,
+    clip,
+    cropping,
     scale.x,
     scale.y,
     box.left,
@@ -557,7 +694,7 @@ export function PictureSelect({
     snapLines(latest.current.frame, useWorkspace.getState(), others);
   /** A handle drag draws through the same drafts as the inspector's fields. */
   const shape = (current: Shaping) => {
-    const { from, clip, plane, corner, keys } = current;
+    const { from, clip, plane, keys } = current;
     // An overridden Position moves the picture by some other amount than the offset.
     const snapping =
       useTimeline.getState().snapping &&
@@ -570,7 +707,27 @@ export function PictureSelect({
           ? snapTurn(from.rotation + current.turned, keys.shift, snapping)
           : from.rotation,
       };
-    else {
+    else if (current.kind === "crop") {
+      const { crop, guides } = dragCrop(
+        plane,
+        from.crop,
+        current.corner,
+        {
+          x: current.pointer.x - current.press.x,
+          y: current.pointer.y - current.press.y,
+        },
+        {
+          both: keys.alt,
+          shape: keys.shift,
+          lines: guidesFor(current.others),
+          reach: snapping ? SNAP_PX / latest.current.scale.x : 0,
+          ahead: current.ahead,
+        },
+      );
+      current.to = { ...from, crop };
+      showGuides(guides);
+    } else {
+      const { corner } = current;
       const { by, guides } = dragCorner(
         plane,
         corner,
@@ -610,11 +767,36 @@ export function PictureSelect({
       showGuides(guides);
     }
     draftPlacement(clip, current.to);
-    const { scale, rotation, position } = current.to;
+    const { position, ...transform } = current.to;
     usePictureTransform.setState({
-      draft: { clipId: clip.id, scale, rotation },
+      draft: { clipId: clip.id, ...transform },
     });
     usePictureMove.setState({ move: { clipId: clip.id, ...position } });
+  };
+  const grabCrop = (clip: Clip, box: PictureBox, corner: CropHandle) => {
+    const { scale } = latest.current;
+    const cropped = cropBox(clip, box);
+    const plane = planeOf(cropped);
+    const at = handleAt(plane, corner);
+    const drawn = { x: at.x * scale.x, y: at.y * scale.y };
+    const waits =
+      corner in CORNERS
+        ? seat(drawn, cropped, scale, handleView())
+        : edgeSeat(
+            corner as keyof typeof CROP_EDGES,
+            outlineCorners(plane, scale, 0),
+            cropped,
+            scale,
+            handleView(),
+          );
+    return {
+      kind: "crop" as const,
+      corner,
+      ahead: within(planeOf(box), {
+        x: (waits.x - drawn.x) / scale.x,
+        y: (waits.y - drawn.y) / scale.y,
+      }),
+    };
   };
   /** Release saves one edit, so one undo step; Esc or a lost pointer puts the clip back. */
   const endShape = (cancel: boolean) => {
@@ -630,7 +812,7 @@ export function PictureSelect({
     if (cancel) return cancelPlacement(clip);
     commitPlacement(
       latest.current.projectId,
-      kind === "turn" ? "Edit rotation" : "Edit scale",
+      { turn: "Edit rotation", scale: "Edit scale", crop: "Edit crop" }[kind],
       timeline,
       clip,
       playheadIn(clip),
@@ -822,6 +1004,23 @@ export function PictureSelect({
         shape(held);
         return;
       }
+      if (
+        usePictureCrop.getState().clipId &&
+        event.type === "keydown" &&
+        (event.key === "Escape" || event.key === "Enter") &&
+        !useWorkspace.getState().gesture &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest(
+            `input,textarea,select,[contenteditable=true],dialog,[role=menu]${event.key === "Enter" ? ",button" : ""}`,
+          )
+        )
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        cropOnPicture(null);
+        return;
+      }
       if (!current || current.idle) return;
       if (event.key === "Escape" && event.type === "keydown") {
         event.preventDefault();
@@ -878,6 +1077,16 @@ export function PictureSelect({
     }
   }, [active]);
   useEffect(() => () => endNudge(false), [clip?.id]);
+  // Cropping ends with the tool, or with a clip that can no longer be cropped.
+  useEffect(() => {
+    if (!cropping || !shapeable) return cropOnPicture(null);
+    surface.current?.blur();
+    dropHover();
+    return () => {
+      endShape(true);
+      cropOnPicture(null);
+    };
+  }, [cropping, shapeable, clip?.id]);
 
   return (
     <div
@@ -888,9 +1097,11 @@ export function PictureSelect({
       aria-label="Picture"
       aria-describedby="edit-select-help"
       title={
-        active && clip
-          ? `Drag to move, a corner to scale, or just outside a corner to rotate. Click the selected clip again to nudge with arrow keys.${clip.text === null ? "" : " Double-click to edit its text."}`
-          : undefined
+        cropping
+          ? "Drag an edge or corner to crop. Enter finishes."
+          : active && clip
+            ? `Drag to move, a corner to scale, or just outside a corner to rotate. Click the selected clip again to nudge with arrow keys.${clip.text === null ? "" : " Double-click to edit its text."}`
+            : undefined
       }
       data-active={active || undefined}
       tabIndex={active ? 0 : -1}
@@ -926,20 +1137,27 @@ export function PictureSelect({
             y: (event.clientY - bounds.top) / scale.y,
           };
           const local = playheadIn(clip);
+          const plane = planeOf(shown.box);
           const from: Placement = {
             position: valueAt(clip, "position", local),
             scale: valueAt(clip, "scale", local),
             rotation: valueAt(clip, "rotation", local),
+            crop: valueAt(clip, "crop", local),
           };
+          const corner = CORNER_NAMES.find(
+            (name) => name === handle.dataset.corner,
+          );
           const current: Shaping = {
             pointerId: event.pointerId,
-            kind: handle.hasAttribute("data-turn") ? "turn" : "scale",
-            corner: CORNER_NAMES.find(
-              (name) => name === handle.dataset.corner,
-            )!,
+            ...(cropping || !corner
+              ? grabCrop(clip, shown.box, handle.dataset.corner as CropHandle)
+              : {
+                  kind: handle.hasAttribute("data-turn") ? "turn" : "scale",
+                  corner,
+                }),
             timeline,
             clip,
-            plane: planeOf(shown.box),
+            plane,
             press: pointer,
             pointer,
             turned: 0,
@@ -952,7 +1170,7 @@ export function PictureSelect({
           // The capture shows the picture's cursor wherever the pointer goes.
           event.currentTarget.style.cursor = getComputedStyle(handle).cursor;
           event.currentTarget.setPointerCapture(event.pointerId);
-          grab();
+          if (!cropping) grab();
           useWorkspace.setState({ gesture: true });
           shaping.current = current;
           void shownClips().then(
@@ -977,6 +1195,16 @@ export function PictureSelect({
           x: (client.x - bounds.left) / scale.x,
           y: (client.y - bounds.top) / scale.y,
         };
+        if (cropping) {
+          // Only a press off the clip finishes, so one that misses a handle moves nothing.
+          if (
+            shown?.clipId === clip?.id &&
+            shown?.box &&
+            contains(shown.box, at)
+          )
+            return;
+          cropOnPicture(null);
+        }
         event.currentTarget.setPointerCapture(event.pointerId);
         const transport = useTransport.getState();
         const current: Press = {
@@ -1077,6 +1305,7 @@ export function PictureSelect({
       onDoubleClick={(event) => {
         if (
           !active ||
+          cropping ||
           event.button !== 0 ||
           event.ctrlKey ||
           event.metaKey ||
@@ -1277,6 +1506,9 @@ export function PictureSelect({
         <i />
         <i />
       </div>
+      {cropping && (
+        <div ref={shade} className="edit-crop-shade" aria-hidden="true" />
+      )}
       <div
         ref={outline}
         className="edit-select-outline"
@@ -1294,6 +1526,9 @@ export function PictureSelect({
         <i />
         {CORNER_NAMES.map((name) => (
           <u key={name} data-corner={name} data-turn />
+        ))}
+        {EDGE_NAMES.map((name) => (
+          <s key={name} data-corner={name} />
         ))}
         {CORNER_NAMES.map((name) => (
           <b key={name} data-corner={name} />
