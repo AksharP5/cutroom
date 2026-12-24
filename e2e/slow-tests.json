@@ -1,7 +1,8 @@
 {
-  "inspector-position-performance.spec.ts › Position observation and outline tracking stay in budget during 500-clip playback and scrubbing": 207,
   "viewer-media.spec.ts › 50-edit batches bound documents and decoded frames with withheld acknowledgments": 138,
   "preview-title.spec.ts › inspector title controls and supported motion retain the paused document and match fresh PNGs": 117,
+  "inspector-position-performance.spec.ts › Position observation and outline tracking stay in budget during 500-clip playback": 105,
+  "inspector-position-performance.spec.ts › Position observation and outline tracking stay in budget during 500-clip scrubbing": 105,
   "scale-performance.spec.ts › 1,000 clips at 60 fps play, edit and keep history with GPU playback on": 90,
   "scale-performance.spec.ts › 1,000 clips at 60 fps play, edit and keep history with GPU playback off": 75,
   "transition-frames.spec.ts › graded dissolves preserve the mix on V2 at 30/1": 75,
