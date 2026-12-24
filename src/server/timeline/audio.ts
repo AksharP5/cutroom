@@ -11,16 +11,17 @@ import {
   audioDbToGain,
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
-import {
-  DEFAULT_CARVE,
-  analyseCarveBands,
-  carveProfile,
-} from "@hyperframes/core/audio-carve";
+import { analyseCarveBands, carveProfile } from "@hyperframes/core/audio-carve";
 import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
-import { z } from "zod";
+import type { z } from "zod";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
+import type {
+  CarveRequestSchema,
+  DuckRequest,
+  LoudnessRequestSchema,
+} from "../../shared/timeline/audioRequests";
 import { clipEnd, frameTime } from "../../shared/timeline/apply";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import {
@@ -49,66 +50,6 @@ const ANALYSIS_RATE = 16_000;
 const METER_WINDOW = 0.4;
 /** Seconds of quiet, as the timeline plays it, that count as a pause in speech. */
 const MIN_PAUSE = 0.3;
-
-const clipId = z.string().min(1).max(200);
-/** A whole dialogue track in one request, such as 438 voice clips. */
-const MAX_CLIPS = 2_000;
-
-export const DuckRequestSchema = z.object({
-  bed: clipId.describe("The clip to duck, such as a music bed"),
-  voices: z
-    .array(clipId)
-    .min(1)
-    .max(MAX_CLIPS)
-    .optional()
-    .describe(
-      "The voice clips to duck under. Omit to use every other clip with sound that plays over the bed and is not named like music or effects",
-    ),
-  depth: z
-    .number()
-    .min(-40)
-    .max(-1)
-    .default(-12)
-    .describe("How far the bed comes down under the voice, in dB"),
-  attack: z
-    .number()
-    .min(0)
-    .max(2)
-    .default(0.25)
-    .describe("Seconds the bed takes to come down, ending as the voice starts"),
-  release: z
-    .number()
-    .min(0)
-    .max(5)
-    .default(0.6)
-    .describe("Seconds the bed takes to come back up after the voice stops"),
-});
-export type DuckRequest = z.infer<typeof DuckRequestSchema>;
-
-export const CarveRequestSchema = DuckRequestSchema.pick({
-  voices: true,
-}).extend({
-  bed: clipId.describe("The clip to carve, such as a music bed"),
-  strength: z
-    .number()
-    .min(0)
-    .max(1)
-    .default(DEFAULT_CARVE.strength)
-    .describe(
-      "How hard to carve, 0 to 1: deeper cuts in more of the bands the voice speaks in",
-    ),
-});
-
-export const LoudnessRequestSchema = z.object({
-  clipIds: z.array(clipId).min(1).max(MAX_CLIPS),
-  mode: z.literal("even").optional(),
-  target: z
-    .number()
-    .min(-40)
-    .max(-5)
-    .default(-16)
-    .describe("Integrated loudness to reach, in LUFS. Ignored in even mode"),
-});
 
 const ffmpeg = () => {
   const path = Bun.which("ffmpeg");

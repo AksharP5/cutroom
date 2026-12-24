@@ -17,8 +17,8 @@ import {
   timelineContent,
 } from "../src/server/timeline/composition";
 import { compactFxNode } from "../src/shared/timeline/fx";
+import { DuckRequestSchema } from "../src/shared/timeline/audioRequests";
 import {
-  DuckRequestSchema,
   duckPlan,
   duckPoints,
   normalizedGain,

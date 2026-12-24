@@ -151,7 +151,7 @@ function launcherScript(installRoot: string) {
     "unset ELECTRON_RUN_AS_NODE",
     `app_dir=${quotedRoot}`,
     'case "${1-}" in',
-    "  mcp|server)",
+    "  mcp|server|tools|call|status|stop|help)",
     '    exec "$app_dir/current/resources/runtime/bin/bun" --no-env-file "$app_dir/current/resources/app/src/server/cli.ts" "$@" ;;',
     "esac",
     `if [ ! -f "$app_dir/${TRIAL_MARKER}" ]; then`,

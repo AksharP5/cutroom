@@ -27,9 +27,9 @@ import {
   CarveRequestSchema,
   DuckRequestSchema,
   LoudnessRequestSchema,
-} from "../timeline/audio";
+  SyncRequestSchema,
+} from "../../shared/timeline/audioRequests";
 import { registerVersionTools } from "./versionTools";
-import { SyncRequestSchema } from "../media/sync";
 
 type JsonRequest = (
   path: string,

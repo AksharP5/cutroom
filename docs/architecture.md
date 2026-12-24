@@ -18,7 +18,7 @@ A request to stop goes over the same socket. The public port has no way to stop 
 
 An update downloads beside the installed version. When you restart or close the window with nothing running, the old server stops, `app/current` moves to the new version, and the next start uses it. If the new version's window does not open, the launcher goes back to the previous one.
 
-[`cutroom mcp`](../src/server/mcp/stdio.ts) keeps the agent's connection and passes messages to a [bridge](../src/server/mcp/bridge.ts) of the version that is running, which it replaces after an update.
+[`cutroom mcp`](../src/server/mcp/stdio.ts) keeps the agent's connection and passes messages to a [bridge](../src/server/mcp/bridge.ts) of the version that is running, which it replaces after an update. [`cutroom call` and `cutroom tools`](../src/server/shell.ts) use the same tool definitions, so a new MCP tool is also a new command.
 
 A source checkout shares its server too, but the server stops as soon as nothing uses it, so the next start runs your current code. On Windows the window still starts and stops its own server.
 
