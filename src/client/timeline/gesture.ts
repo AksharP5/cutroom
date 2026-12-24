@@ -1605,6 +1605,21 @@ export interface DraggedMedia {
  * Dragged media as the timeline places it: its length in whole frames at the timeline's rate.
  * A marked range is a whole number of frames turned into seconds, which must not round down.
  */
+/** The nearest snap target within `reach` of a drop whose length is not known yet. */
+export const snapDrop = (
+  timeline: Timeline,
+  frame: number,
+  playhead: number,
+  reach: number,
+) =>
+  Math.max(
+    0,
+    Math.round(
+      frame +
+        (snap([frame], defaultSnapTargets(timeline, playhead), reach)?.by ?? 0),
+    ),
+  );
+
 export const placedMedia = (
   media: MediaDrag,
   { num, den }: Timeline["fps"],
