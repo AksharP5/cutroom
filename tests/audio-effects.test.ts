@@ -21,6 +21,7 @@ import {
   DuckRequestSchema,
   duckPlan,
   duckPoints,
+  duckWithin,
   normalizedGain,
 } from "../src/server/timeline/audio";
 import { withVolumePoints } from "../src/shared/timeline/mix";
@@ -348,6 +349,33 @@ test("a duck comes down over its attack before speech, holds through short pause
     6,
   );
   expect(lowered[0]).toEqual({ frame: 0, gain: 0.5 });
+});
+
+test("a duck with more pauses than a clip has points holds through the shortest ones", () => {
+  const fps = { num: 30, den: 1 };
+  const bed = parseComposition(voice(), emptyTimelineSettings(), {
+    mediaLengths,
+  }).timeline.clips[0]!;
+  const talk = [
+    { start: 1, end: 2 },
+    { start: 3.2, end: 4 },
+    { start: 6, end: 7 },
+    { start: 8.5, end: 9 },
+  ];
+  const request = { depth: -6, attack: 0.2, release: 0.4 };
+  const quiet = { ...bed, automation: null };
+  const all = duckWithin(quiet, fps, talk, request, 512);
+  expect(all).toEqual({
+    volume: duckPoints(quiet, fps, talk, request),
+    held: 0,
+  });
+  const { volume, held } = duckWithin(quiet, fps, talk, request, 10);
+  expect(volume.length).toBeLessThanOrEqual(10);
+  expect(held).toBeCloseTo(1.5, 6);
+  const up = volume.filter(({ gain }) => gain === 1).map(({ frame }) => frame);
+  expect(up.some((frame) => frame > 120 && frame < 180)).toBe(true);
+  expect(up.some((frame) => frame > 60 && frame < 96)).toBe(false);
+  expect(up.some((frame) => frame > 210 && frame < 255)).toBe(false);
 });
 
 test("a bed at +12 dB keeps its points within the limit with or without speech to duck under", () => {

@@ -543,7 +543,7 @@ function speech(
     thresholdDb: Math.max(-60, Math.min(-30, level - 20)),
     minMs: MIN_PAUSE * 1000 * slowest,
   }).filter((pause) => toBed(pause.end) - toBed(pause.start) >= MIN_PAUSE);
-  const spans: { start: number; end: number }[] = [];
+  const spans: Speech[] = [];
   let from = 0;
   for (const pause of quiet) {
     if (pause.start > from)
@@ -554,6 +554,20 @@ function speech(
   return spans;
 }
 
+type Speech = { start: number; end: number };
+
+/** Speech with every pause shorter than `pause` seconds closed. */
+function joinSpeech(spans: readonly Speech[], pause: number) {
+  const joined: Speech[] = [];
+  for (const span of [...spans].sort((a, b) => a.start - b.start)) {
+    const last = joined.at(-1);
+    if (last && span.start - last.end < pause)
+      last.end = Math.max(last.end, span.end);
+    else joined.push({ ...span });
+  }
+  return joined;
+}
+
 /**
  * Volume points that bring the bed down by `depth` while any voice speaks: down over `attack`
  * before speech, up over `release` after it. Pauses too short to come back up in stay down.
@@ -562,17 +576,11 @@ function speech(
 export function duckPoints(
   bed: Clip,
   fps: Timeline["fps"],
-  spans: readonly { start: number; end: number }[],
+  spans: readonly Speech[],
   { depth, attack, release }: Pick<DuckRequest, "depth" | "attack" | "release">,
 ) {
   const length = frameTime(bed.duration, fps);
-  const merged: { start: number; end: number }[] = [];
-  for (const span of [...spans].sort((a, b) => a.start - b.start)) {
-    const last = merged.at(-1);
-    if (last && span.start - last.end < attack + release)
-      last.end = Math.max(last.end, span.end);
-    else merged.push({ ...span });
-  }
+  const merged = joinSpeech(spans, attack + release);
   if (!merged.length) return volumePoints(bed.automation, fps) ?? [];
   const floor = audioDbToGain(depth);
   const duck = (time: number) =>
@@ -628,6 +636,34 @@ export function duckPoints(
       point.gain !== points[index - 1]!.gain ||
       point.gain !== points[index + 1]!.gain,
   );
+}
+
+/**
+ * A duck in at most `limit` points, as a long talk has more pauses than a clip has points. The
+ * bed stays down through the shortest pauses until the rest fit; `held` is the longest of those.
+ */
+export function duckWithin(
+  bed: Clip,
+  fps: Timeline["fps"],
+  spans: readonly Speech[],
+  request: Pick<DuckRequest, "depth" | "attack" | "release">,
+  limit: number,
+) {
+  let phrases = joinSpeech(spans, request.attack + request.release);
+  let volume = duckPoints(bed, fps, phrases, request);
+  let held = 0;
+  while (volume.length > limit && phrases.length > 1) {
+    const pauses = phrases
+      .slice(1)
+      .map(({ start }, index) => start - phrases[index]!.end)
+      .sort((a, b) => a - b);
+    // A pause the bed comes back up in takes four points.
+    const excess = Math.ceil((volume.length - limit) / 4);
+    held = pauses[Math.min(excess, pauses.length) - 1]!;
+    phrases = joinSpeech(phrases, held + 1e-6);
+    volume = duckPoints(bed, fps, phrases, request);
+  }
+  return { volume, held };
 }
 
 /** The voices a bed is ducked under: those named, or every other clip with sound over it that is not a bed. */
@@ -694,7 +730,13 @@ export async function duckPlan(
       ),
     );
   });
-  const volume = duckPoints(bed, fps, spans, request);
+  const { volume, held } = duckWithin(
+    bed,
+    fps,
+    spans,
+    request,
+    MAX_AUTOMATION_POINTS,
+  );
   if (volume.length > MAX_AUTOMATION_POINTS)
     throw new HttpError(
       422,
@@ -707,6 +749,9 @@ export async function duckPlan(
     ] satisfies CommandInput[],
     voices: voices.map((voice) => voice.id),
     speech: spans.length,
+    ...(held > 0 && {
+      notice: `${clipName(bed)} stays down through pauses up to ${held.toFixed(1)} s. A clip holds ${MAX_AUTOMATION_POINTS} volume points.`,
+    }),
   };
 }
 
