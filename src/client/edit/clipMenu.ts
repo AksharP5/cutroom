@@ -1,4 +1,5 @@
 import { useSpeedShown } from "../timeline/ClipSpeed";
+import { useTimeline } from "./timeline";
 import { hasRamp } from "../../shared/timeline/speed";
 import { resettable, selectedScenes } from "./keys";
 import type { Scene } from "../../shared/timeline/scene";
@@ -277,6 +278,16 @@ export function clipMenuItems({
     ...(new Set(clips.map((clip) => clip.track)).size > 1 &&
     new Set(clips.flatMap((clip) => clip.src ?? [])).size > 1
       ? [{ label: "Sync by sound", run: () => onSync(clips) }]
+      : []),
+    ...(clips.some((clip) => clip.keyframes)
+      ? [
+          {
+            action: "cutroomKeyframes" as const,
+            checked: clips.some(
+              ({ id }) => id === useTimeline.getState().keyframeRows,
+            ),
+          },
+        ]
       : []),
     ...(versionClip && mediaVersions(versionClip.kind)
       ? [

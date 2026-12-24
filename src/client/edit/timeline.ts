@@ -404,6 +404,8 @@ export const useTimeline = create(() => ({
   history: emptyHistory,
   /** Selected clip ids. A clip id names one clip for good, so an id is that clip or gone. */
   selection: emptySelection as Selection,
+  /** The clip opened to show a row for each property it animates. Session state. */
+  keyframeRows: null as string | null,
   /** Dragged edges snap to clip edges, the playhead, markers, and in and out. Session state. */
   snapping: true,
   /** Whether selection expands to a clip’s linked partners. Session state. */
@@ -900,6 +902,7 @@ export function openTimeline(
     failedRead: null,
     history: emptyHistory,
     selection: emptySelection,
+    keyframeRows: null,
     reveal: null,
   });
   signal?.addEventListener(

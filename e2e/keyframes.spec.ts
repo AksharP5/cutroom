@@ -470,3 +470,83 @@ test("Resolve's keyframe keys add, hold, step between and delete keyframes, and 
   await expect(page.locator("[data-refused-clip]")).toHaveCount(0);
   await expect(page.locator(".toast")).toHaveCount(0);
 });
+
+test("a clip opens to rows of keyframes that select, move, copy and delete together, each one undo step", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Keyframe rows", width: 640, height: 360, duration: 2 },
+    box.replace(
+      'data-track-index="0"',
+      'data-track-index="0" data-cutroom-keyframes="position 0 0 0, 0.333333 100 0; opacity 0 0, 0.5 1"',
+    ),
+  );
+  const saved = async () => {
+    const { clips } = await readTimeline(request, project.id);
+    return {
+      clips: clips.length,
+      position: clips[0]?.keyframes?.position?.map(({ frame }) => frame),
+      opacity: clips[0]?.keyframes?.opacity?.map(({ frame }) => frame),
+    };
+  };
+  const before = { clips: 1, position: [0, 10], opacity: [0, 15] };
+  await page.goto(`/#project/${project.id}`);
+  const rows = page.locator('[data-keyframe-rows="box"]');
+  const selected = rows.locator(".tl-keyframe.selected");
+  await page.getByRole("button", { name: "Keyframes", exact: true }).click();
+  await expect(rows.locator(".tl-keyframe")).toHaveCount(4);
+
+  // A drag across both rows selects the two later keyframes, and dragging one moves both.
+  const area = (await rows.boundingBox())!;
+  const perFrame = area.width / 60;
+  await page.mouse.move(area.x + perFrame * 5, area.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(area.x + perFrame * 20, area.y + area.height - 2, {
+    steps: 4,
+  });
+  await page.mouse.up();
+  await expect(selected).toHaveCount(2);
+  const drag = async (cancel: boolean) => {
+    const from = (await rows
+      .locator('[data-row-keyframe="position:10"]')
+      .boundingBox())!;
+    const [x, y] = [from.x + from.width / 2, from.y + from.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + perFrame * 20, y, { steps: 6 });
+    if (cancel) await page.keyboard.press("Escape");
+    await page.mouse.up();
+  };
+  await drag(true);
+  await expect(rows.locator('[data-row-keyframe="position:10"]')).toBeVisible();
+  await drag(false);
+  await expect
+    .poll(saved)
+    .toEqual({ clips: 1, position: [0, 30], opacity: [0, 35] });
+  await expect(selected).toHaveCount(2);
+
+  // Copied, they paste at the playhead with their spacing, selected.
+  await page.keyboard.press("Control+c");
+  await seekFrame(page, 50);
+  await page.keyboard.press("Control+v");
+  await expect
+    .poll(saved)
+    .toEqual({ clips: 1, position: [0, 30, 50], opacity: [0, 35, 55] });
+  await expect(selected).toHaveCount(2);
+
+  // Delete takes the keyframes, never the clip they are on.
+  await page.keyboard.press("Delete");
+  await expect
+    .poll(saved)
+    .toEqual({ clips: 1, position: [0, 30], opacity: [0, 35] });
+  for (let press = 0; press < 3; press++) {
+    await page.keyboard.press("Control+z");
+    if (press === 0)
+      await expect
+        .poll(saved)
+        .toEqual({ clips: 1, position: [0, 30, 50], opacity: [0, 35, 55] });
+  }
+  await expect.poll(saved).toEqual(before);
+});
