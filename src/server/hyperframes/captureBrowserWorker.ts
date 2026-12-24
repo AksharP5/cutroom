@@ -9,6 +9,7 @@ import {
   createOwnedDirectory,
 } from "./ownedDirectories";
 import { browserExecutable } from "./render";
+import { MISSING_BROWSER } from "./renderFailure";
 import { captureBrowserArgs } from "./captureBrowserArgs";
 
 async function webSocketEndpoint(profile: string) {
@@ -51,10 +52,7 @@ let browser: Browser | undefined;
 let profile: string | undefined;
 try {
   const executablePath = browserExecutable();
-  if (!executablePath)
-    throw new Error(
-      "Chromium is required for frame captures. Set HYPERFRAMES_BROWSER_PATH to the Chromium executable.",
-    );
+  if (!executablePath) throw new Error(MISSING_BROWSER);
   const browserPath = resolve(executablePath);
   const temporaryRoot = resolve(tmpdir());
   profile = await createOwnedDirectory(temporaryRoot, "cutroom-capture");
