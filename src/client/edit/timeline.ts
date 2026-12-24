@@ -1709,7 +1709,12 @@ function humanReason(message: string, timeline: Timeline) {
  * and tone, and the notice follows it. Undo is offered only while the one edit that made the
  * notice is still the top of history, and never beside a failure.
  */
-function tellBurst(projectId: string, report = "", followed = "") {
+function tellBurst(
+  projectId: string,
+  report = "",
+  followed = "",
+  audioTail?: TimelineView["audioTail"],
+) {
   const queued = queuedNotice;
   queuedNotice = null;
   const notice = [
@@ -1751,7 +1756,7 @@ function tellBurst(projectId: string, report = "", followed = "") {
     message,
     undoable
       ? {
-          label: "Undo",
+          label: audioTail ? "Trim to picture" : "Undo",
           run: () => {
             dismissRipple();
             if (
@@ -1760,8 +1765,21 @@ function tellBurst(projectId: string, report = "", followed = "") {
               pending.length
             )
               return;
-            void stepHistory(projectId, "undo", id).catch((error: unknown) =>
-              showToast(error instanceof Error ? error.message : String(error)),
+            if (!audioTail)
+              return void stepHistory(projectId, "undo", id).catch(
+                (error: unknown) =>
+                  showToast(
+                    error instanceof Error ? error.message : String(error),
+                  ),
+              );
+            void editTimeline(projectId, { name: "Trim to picture" }, () =>
+              audioTail.clipIds.map((clipId) => ({
+                type: "trim",
+                clipId,
+                edge: "end",
+                to: audioTail.pictureEnd,
+                linked: false,
+              })),
             );
           },
         }
@@ -1953,6 +1971,7 @@ export async function editTimeline(
       );
     onApply?.(timeline, commands, named.origins);
     let report = "";
+    let audioTail: TimelineView["audioTail"];
     let revision: string | undefined;
     let historyId: string | undefined;
     const commit = async () => {
@@ -1962,6 +1981,7 @@ export async function editTimeline(
         if (draft?.invalidated)
           throw new TimelineError("unsupported", heldEditRefusal);
         const result = await send(made);
+        audioTail = result?.audioTail;
         revision = result?.revision;
         historyId = result?.historyId;
         if (result?.skippedClips?.length) {
@@ -2057,7 +2077,7 @@ export async function editTimeline(
     await save;
     if (made.dropped || useTimeline.getState().projectId !== projectId)
       return accepted;
-    if (removed.size || feedback) {
+    if (removed.size || feedback || audioTail) {
       queuedNotice ??= { removed: new Map(), extras: [], edits: new Map() };
       for (const [track, { name, count }] of removed)
         queuedNotice.removed.set(track, {
@@ -2069,7 +2089,7 @@ export async function editTimeline(
     }
     // A burst speaks once, when its last save lands.
     if (pending.length && !report) return accepted;
-    tellBurst(projectId, report, followed);
+    tellBurst(projectId, report, followed, audioTail);
     return accepted;
   } catch (error) {
     if (edit) pending = pending.filter((item) => item !== edit);

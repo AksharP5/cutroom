@@ -740,6 +740,7 @@ export function editReply(
     ...(after.rippleCuts?.length && { rippleCuts: after.rippleCuts }),
     ...(warnings.length && { warnings }),
     ...(after.notices?.length && { notices: after.notices }),
+    ...(after.audioTail && { audioTail: after.audioTail }),
     ...(timeline && {
       timeline:
         format === "compact"

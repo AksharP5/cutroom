@@ -38,6 +38,8 @@ If playback stutters, check `logs/playback.jsonl` in the application data folder
 
 You can play and seek through new footage while the timeline filmstrips are still filling in. On Linux and macOS, those background jobs pause while the GPU viewer is playing or seeking.
 
+Right-click a file in Media and choose **Place on top** to add B-roll without cutting the shot underneath. If a song runs past the picture, **Trim to picture** ends it there without changing the source file.
+
 Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
 
 Install and authenticate Codex or Claude Code to use the Agent panel. Type `$` in the composer to choose a native skill. Cutroom uses the provider's own configuration and shows its approvals in chat. [Agent setup and review workflow](docs/agents.md).
