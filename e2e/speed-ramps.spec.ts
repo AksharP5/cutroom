@@ -92,6 +92,41 @@ test("Ctrl+D and R bring the focused Timing field fully into view", async ({
   await page.close();
 });
 
+test("a Timing field focused while a section opens stays in view", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await rampProject(page, request);
+  await page.locator('[data-clip="broll"]').click();
+  const speed = page
+    .locator(".inspector-timing")
+    .getByLabel("Speed", { exact: true });
+  // R arrives after Colour opens and before the next frame draws it.
+  await page.evaluate(() =>
+    document.addEventListener(
+      "toggle",
+      ({ target }) => {
+        if (target instanceof Element && target.matches(".inspector-color"))
+          document.activeElement!.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "r",
+              code: "KeyR",
+              bubbles: true,
+            }),
+          );
+      },
+      { capture: true },
+    ),
+  );
+  await page.locator(".clip-inspector summary", { hasText: /^Colour/ }).click();
+  await expect(speed).toBeFocused();
+  await expect(
+    page.getByRole("combobox", { name: "Hue curves" }),
+  ).toBeVisible();
+  await expect(speed).toBeInViewport({ ratio: 1 });
+});
+
 test("a ramp an agent wrote shows on its clip and in Timing", async ({
   page,
   request,
