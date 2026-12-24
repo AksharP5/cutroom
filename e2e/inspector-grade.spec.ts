@@ -1026,6 +1026,7 @@ test("the footage pipeline draws a grade draft and bypass from the same paused f
   await page.locator('.tl-lanes [data-clip="a"]').click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  await inspector.getByRole("radio", { name: "This clip" }).click();
   const slider = inspector.getByRole("slider", { name: "Temperature" });
   const box = (await slider.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
