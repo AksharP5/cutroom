@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { test, expect } from "./fixtures";
 import { timelineWorkload } from "../scripts/timeline-performance";
+import { waitForPreview } from "./preview-ready";
 import { readTimeline, waitForTimelineBodies } from "./timeline-picks";
 
 test(
@@ -13,7 +14,7 @@ test(
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator("iframe[data-live]")).toHaveCount(1);
     await waitForTimelineBodies(page);
-    await page.waitForTimeout(4500);
+    await waitForPreview(page, { timing: true });
     const handle = page.getByRole("separator", { name: "Height V2" });
     const box = (await handle.boundingBox())!;
     const x = box.x + box.width / 2;
