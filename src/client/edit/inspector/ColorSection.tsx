@@ -458,7 +458,8 @@ export function ColorSection({
   const scope =
     choice?.id === clip.id
       ? choice.scope
-      : shared && (!clip.grade || clip.gradeFrom === "source")
+      : shared &&
+          ((!clip.grade && !clip.gradeExtras) || clip.gradeFrom === "source")
         ? "source"
         : "clip";
   const source = scope === "source" && media !== null ? media : undefined;
