@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { MagnifyingGlass } from "@phosphor-icons/react";
+import { MagnifyingGlass, Shapes } from "@phosphor-icons/react";
 import { z } from "zod";
 import {
   COMPONENT_SECONDS,
@@ -102,7 +102,7 @@ const LibraryRow = memo(function LibraryRow({
   const row = useRef<HTMLDivElement>(null);
   // Posters load only for rows that have been in the list's view.
   const [seen, setSeen] = useState(false);
-  // A poster the registry no longer serves leaves the thumb empty, as an item without one.
+  // A poster the registry no longer serves falls back to the glyph of an item without one.
   const [broken, setBroken] = useState(false);
   useEffect(() => {
     const element = row.current;
@@ -201,6 +201,7 @@ const LibraryRow = memo(function LibraryRow({
       }}
     >
       <span className="media-thumb library-thumb" aria-hidden="true">
+        {(!item.hasPoster || broken) && <Shapes size={14} />}
         {seen && !broken && (
           <img
             onError={() => setBroken(true)}

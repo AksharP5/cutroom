@@ -82,6 +82,7 @@
   --shadow-float: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 12px 32px rgb(0 0 0 / 0.6); /* menu, popover, tooltip */
   --shadow-modal: 0 0 0 1px var(--line), inset 0 1px 0 var(--edge-catch), 0 28px 72px rgb(0 0 0 / 0.7);
   --panel-ring: rgb(255 255 255 / 0.08); /* the 1px edge of a panel, drawn inside it (#232323 on a panel) */
+  --panel-ring-active: rgb(255 255 255 / 0.18); /* the panel a press gave the keys, where the row or caret already says so */
   --panel-ring-focus: rgb(255 255 255 / 0.36); /* the panel that has the keys. 3.2 on the ground, so focus is never colour alone */
   --picture-ring: 0 0 0 1px rgb(255 255 255 / 0.07); /* so a black frame still has an edge */
 
@@ -308,7 +309,7 @@
   --size-shuttle-slot: 32px;
   --size-panel-head: 34px;
   --size-row: 28px;
-  --size-media-row: 30px;
+  --size-media-row: 36px;
   --size-ledger-row: 24px; /* inspector change and marker rows */
   --size-ruler: 36px; /* bands: agent span 0-3 with 8px end ticks, labels 9-19, flags, marker names and playhead head 21-31 */
   --ruler-pin-top: 2px;

@@ -92,7 +92,13 @@ test("queue names stay whole and agent replies expand while MCP works a note", a
       ),
     ).toBe(true);
     const summary = row.locator(".review-row-outcome p");
-    expect(await summary.evaluate((element) => element.clientHeight)).toBe(34);
+    expect(await summary.evaluate((element) => element.clientHeight)).toBe(36);
+    // The agent's reply comes before the buttons that judge it.
+    const replyBox = (await summary.boundingBox())!;
+    const judge = row.getByRole("button", { name: "Accept", exact: true });
+    expect((await judge.boundingBox())!.y).toBeGreaterThanOrEqual(
+      replyBox.y + replyBox.height,
+    );
     await row.getByRole("button", { name: "More", exact: true }).click();
     expect(
       await summary.evaluate(

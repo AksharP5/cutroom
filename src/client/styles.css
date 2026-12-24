@@ -689,6 +689,20 @@ option {
   display: flex;
   flex-direction: column;
   background: var(--surface-panel);
+  container: left / inline-size;
+}
+/* Tabs, lists, notes and the script start and end on the chat's own edges. */
+:is(.media-panel, .work-panel) > * {
+  --panel-edge: 14px;
+}
+@container left (width >= 400px) {
+  :is(.media-panel, .work-panel) > * {
+    --panel-edge: 20px;
+  }
+  .review-panel {
+    --size-queue-thumb-w: 64px;
+    --size-queue-thumb-h: 36px;
+  }
 }
 .media-panel {
   grid-area: media;
@@ -729,26 +743,38 @@ option {
   align-items: center;
   gap: 2px;
 }
-/* Media and Compositions share the panel; the open view is the bright name. */
-.panel-views {
+/* Media, Compositions and Library are views of one panel: segments in one well, unlike the tabs above. */
+.media-panel > .panel-header {
+  height: var(--size-tab-row);
+  padding: 0 calc(var(--panel-edge) - 6px) 0 var(--panel-edge);
+  border-bottom: 0;
+}
+.panel-header .panel-views {
   display: flex;
-  gap: var(--space-3);
+  height: var(--size-row);
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-medium);
 }
 .panel-view {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: var(--size-panel-head);
-  color: var(--text-tertiary);
+  height: 100%;
+  padding: 0 10px;
+  border-radius: var(--radius-inner);
+  color: var(--text-secondary);
   font: inherit;
   cursor: default;
 }
 .panel-view[aria-pressed="true"] {
+  background: var(--surface-active);
   color: var(--text-primary);
 }
 @media (hover: hover) and (pointer: fine) {
   .panel-view[aria-pressed="false"]:hover {
-    color: var(--text-secondary);
+    color: var(--text-primary);
   }
 }
 .panel-count {
@@ -763,14 +789,14 @@ option {
 }
 .media-body {
   flex: none;
-  height: var(--media-height, calc(var(--size-media-row) * 8 + 8px));
+  height: var(--media-height, calc(var(--size-media-row) * 7 + 8px));
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 .media-search {
   position: relative;
-  margin: var(--space-2) var(--space-2) 0;
+  margin: 0 var(--panel-edge) var(--space-1);
 }
 .media-search svg {
   position: absolute;
@@ -793,16 +819,16 @@ option {
   min-height: 0;
   overflow-y: auto;
   margin: 0;
-  padding: 4px 6px;
+  padding: 4px calc(var(--panel-edge) - 6px);
   list-style: none;
 }
 .media-row {
   --media-inset: 6px;
-  --media-thumb-width: 40px;
-  --media-thumb-height: 22px;
+  --media-thumb-width: 48px;
+  --media-thumb-height: 27px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   height: var(--size-media-row);
   padding: 0 var(--media-inset);
   border-radius: var(--radius-control);
@@ -956,17 +982,19 @@ option {
 .library-filter .media-search {
   flex: 1;
   min-width: 0;
+  margin-right: 0;
 }
 .library-filter .select-trigger {
   flex: none;
-  margin: var(--space-2) var(--space-3) 0 0;
-  height: var(--size-field);
+  margin: 0 var(--panel-edge) var(--space-1) 0;
+  height: var(--size-row);
   padding: 0 var(--space-2);
   background: var(--surface-raised);
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
 .library-thumb {
+  color: var(--glyph);
   background: var(--surface-raised);
 }
 .library-thumb > img {
@@ -1009,7 +1037,7 @@ option {
   display: grid;
   justify-items: start;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--panel-edge);
   color: var(--text-secondary);
   font-size: var(--type-sm);
 }
@@ -1032,11 +1060,11 @@ option {
   display: grid;
   justify-items: start;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--panel-edge);
   color: var(--text-tertiary);
 }
 .media-message {
-  margin: 8px 12px 0;
+  margin: var(--space-2) var(--panel-edge) 0;
   color: var(--danger);
   font-size: var(--type-xs);
   line-height: var(--leading-body);
@@ -1046,7 +1074,7 @@ option {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  margin: var(--space-2) var(--space-3) 0;
+  margin: var(--space-2) var(--panel-edge) 0;
   color: var(--text-secondary);
   font-size: var(--type-xs);
   line-height: var(--leading-body);
@@ -1059,7 +1087,7 @@ option {
   align-items: center;
   gap: 2px;
   height: var(--size-tab-row);
-  padding: 0 var(--space-2);
+  padding: 0 calc(var(--panel-edge) - 10px);
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
 }
 /* The open tab is lit, as every choice of one is. */
@@ -1087,6 +1115,7 @@ option {
   position: absolute;
   top: -4px;
   right: -7px;
+  z-index: 1;
   font: var(--weight-semibold) var(--type-lane) / 16px var(--font-num);
   pointer-events: none;
 }
@@ -1116,7 +1145,14 @@ option {
 .notebook-content {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
+}
+.notebook-content > div:not([hidden]) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
 }
 /* Panels and tabs fade in; they appear instantly when motion is reduced to a fade. */
 :is(.chat-panel, .notebook-content > div) {
@@ -2459,15 +2495,12 @@ button.chat-steps[data-finished]:hover {
 }
 
 /* Review */
-.script-panel {
-  padding: 0 12px 16px;
-}
 .small-empty {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  padding: 24px 14px;
+  padding: var(--space-6) var(--panel-edge);
   color: var(--text-secondary);
 }
 .small-empty > svg {
@@ -2490,22 +2523,33 @@ button.chat-steps[data-finished]:hover {
   line-height: var(--leading-body);
 }
 .review-panel > .inline-error {
-  margin: 8px 14px;
+  margin: var(--space-2) var(--panel-edge);
 }
-/* The agent's passes in Review: the inspector's rows, set to the panel's edge. */
+/* The agent's passes in Review: the inspector's rows, with room to read what changed and act on it. */
 .review-changes {
-  margin: 0;
-  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+  margin: 0 var(--panel-edge) var(--space-2);
 }
 .review-changes li {
-  gap: var(--space-3);
-  padding-right: 14px;
+  gap: var(--space-1);
+  padding-right: 0;
 }
-.review-changes li + li {
+.review-changes li + li,
+.review-row + .review-row,
+.review-changes + .review-row {
   border-top: var(--stroke-hair) solid var(--line-subtle);
 }
 .review-panel .review-changes .inspector-change {
-  padding-left: 14px;
+  row-gap: 2px;
+  padding: 10px var(--space-2) 10px var(--space-3);
+  line-height: var(--leading-body);
+}
+.review-changes :is(.inspector-undo, .inspector-accept) {
+  height: var(--size-field);
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+}
+.review-changes .inspector-accept {
+  background: var(--surface-raised);
 }
 /* The panel is narrower than its words: a row wraps instead of cutting what it touched. */
 .review-changes :is(.inspector-change-text, .inspector-change-detail) {
@@ -2516,10 +2560,17 @@ button.chat-steps[data-finished]:hover {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: var(--size-row);
-  padding: 0 14px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-height: 40px;
+  padding: 0 calc(var(--panel-edge) - 10px) 0 var(--panel-edge);
+  background: var(--surface-panel);
+}
+.review-group-head h3 > .mono {
   color: var(--text-tertiary);
   font-size: var(--type-xs);
+  font-weight: var(--weight-regular);
 }
 .review-group-head h3 {
   display: flex;
@@ -2530,25 +2581,31 @@ button.chat-steps[data-finished]:hover {
   font-weight: var(--weight-semibold);
 }
 .review-group-head .text-button {
-  font-size: inherit;
+  height: var(--size-field);
+  padding: 0 10px;
+  font-size: var(--type-xs);
 }
 /* Show stands in for the title, its words where the title's are. */
 .review-group-head h3 .text-button {
   align-self: center;
-  margin-left: -8px;
+  margin-left: -10px;
+  font-size: inherit;
 }
 .review-group-head .text-button[aria-disabled="true"] {
   cursor: default;
   opacity: 0.4;
 }
+.review-group-head + .review-row {
+  padding-top: var(--space-1);
+}
 /* Plain notes stay dense. Replies use the full width and grow when expanded. */
 .review-row {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) var(--size-queue-thumb-w);
-  column-gap: 10px;
+  column-gap: var(--space-2);
   align-items: start;
-  padding: 9px 14px 9px 12px;
-  border-bottom: var(--stroke-hair) solid var(--line-subtle);
+  margin: 0 var(--panel-edge);
+  padding: 10px 0;
 }
 .note-pin {
   position: relative;
@@ -2614,7 +2671,6 @@ button.chat-steps[data-finished]:hover {
   align-items: center;
   gap: 8px;
   height: 18px;
-  margin-top: -1px;
   color: var(--text-tertiary);
   font-size: var(--type-xs);
 }
@@ -2640,7 +2696,7 @@ button.chat-steps[data-finished]:hover {
 .review-row-actions {
   position: absolute;
   top: -3px;
-  right: -6px;
+  right: 0;
   display: flex;
   background: var(--surface-panel);
   opacity: 0;
@@ -2665,30 +2721,32 @@ button.chat-steps[data-finished]:hover {
   margin: 0;
   overflow: hidden;
   font-size: var(--type-sm);
-  line-height: 17px;
+  line-height: var(--leading-body);
   overflow-wrap: anywhere;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
-.review-row:has(.review-row-outcome) .review-row-body,
-.review-row:has(.review-row-decide) .review-row-body {
-  -webkit-line-clamp: 1;
-}
 .review-row-decide {
   display: flex;
-  gap: 2px;
-  margin-left: -8px;
+  gap: var(--space-1);
+  margin-top: 6px;
 }
 .review-row-decide .text-button {
-  height: 18px;
+  height: var(--size-field);
+  padding: 0 10px;
+}
+.review-row-decide .text-button:not(.quiet) {
+  background: var(--surface-raised);
 }
 .review-row-outcome,
+.review-row-decide,
 .review-answer {
   grid-column: 2 / -1;
 }
 .review-row-outcome {
+  margin-top: 2px;
   color: var(--text-secondary);
-  line-height: 17px;
+  line-height: var(--leading-body);
 }
 .review-row-outcome p {
   display: -webkit-box;
@@ -2717,6 +2775,7 @@ button.chat-steps[data-finished]:hover {
 }
 .note-thumb {
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   width: var(--size-queue-thumb-w);
   height: var(--size-queue-thumb-h);
@@ -2753,7 +2812,7 @@ button.chat-steps[data-finished]:hover {
   gap: 6px;
 }
 .review-send {
-  padding: 8px 14px;
+  padding: var(--space-2) var(--panel-edge);
 }
 .review-send button {
   width: 100%;
@@ -2816,7 +2875,10 @@ button.chat-steps[data-finished]:hover {
 
 /* Script */
 .script-panel {
-  padding-top: 12px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2) var(--panel-edge) 0;
 }
 .script-empty,
 .script-notice {
@@ -2843,7 +2905,7 @@ button.chat-steps[data-finished]:hover {
   flex: 1;
   min-width: 0;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 10px;
   background: var(--surface-raised);
   font-size: var(--type-sm);
 }
@@ -2933,11 +2995,11 @@ button.chat-steps[data-finished]:hover {
   display: grid;
   grid-template-columns: var(--time-width) minmax(0, 1fr);
   gap: 0 10px;
-  padding-bottom: 8px;
+  padding-bottom: 10px;
   content-visibility: auto;
   /* Until a sentence first shows, it is guessed at 27 characters a line, as at the narrowest panel. */
   contain-intrinsic-size: auto
-    calc(round(up, var(--characters) / 27, 1) * 24px + 8px);
+    calc(round(up, var(--characters) / 27, 1) * 24px + 10px);
 }
 .transcript-sentence::before {
   content: attr(data-time);
@@ -2950,6 +3012,8 @@ button.chat-steps[data-finished]:hover {
   margin: 0;
 }
 .transcript-words {
+  flex: 1 0 auto;
+  padding-bottom: var(--space-3);
   font-size: var(--type-lg);
   line-height: 24px;
 }
@@ -2972,10 +3036,16 @@ button.chat-steps[data-finished]:hover {
     0.2em 0 var(--text-primary);
   color: var(--surface-ground);
 }
-.transcript-words button[data-current] {
-  text-decoration: underline;
-  text-decoration-thickness: var(--stroke-hair);
-  text-underline-offset: 4px;
+/* A paper ring would cover a narrow word on a paper band. */
+.transcript-words button.word-selected:focus-visible {
+  outline: var(--stroke-hair) solid var(--surface-ground);
+  outline-offset: calc(-1 * var(--stroke-hair));
+}
+.transcript-words button[data-current]:not(.word-selected) {
+  background: var(--surface-active);
+  box-shadow:
+    -0.2em 0 var(--surface-active),
+    0.2em 0 var(--surface-active);
 }
 .transcript-words button.word-cut {
   color: var(--text-secondary);
@@ -2989,13 +3059,13 @@ button.chat-steps[data-finished]:hover {
   align-items: center;
   flex-wrap: wrap;
   gap: 2px;
-  margin: 12px -12px -16px;
-  padding: 8px 12px;
+  margin: 0 calc(-1 * var(--panel-edge));
+  padding: var(--space-2) var(--panel-edge);
   border-top: var(--stroke-hair) solid var(--line-subtle);
   background: var(--surface-panel);
 }
 .script-selection-bar > span {
-  padding: 0 6px;
+  padding-right: 6px;
   color: var(--text-secondary);
   font-family: var(--font-num);
   font-size: var(--type-xs);
@@ -3514,7 +3584,7 @@ button.chat-steps[data-finished]:hover {
 /* Breakpoints are the tokens' @custom-media; the build expands them. */
 @media (--short) {
   .media-body {
-    height: var(--media-height, calc(var(--size-media-row) * 6 + 8px));
+    height: var(--media-height, calc(var(--size-media-row) * 5 + 8px));
   }
 }
 @media (--rail) {
