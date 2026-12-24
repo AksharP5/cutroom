@@ -42,7 +42,11 @@ import {
 import { staticPageStyle } from "./foregroundTitle.ts";
 import { readPosition } from "../timeline/position.ts";
 import { readRegion } from "../timeline/regions.ts";
-import { readClipStyle, readElementStyle } from "../timeline/style.ts";
+import {
+  readClipStyle,
+  readElementStyle,
+  writeClipStyle,
+} from "../timeline/style.ts";
 import {
   KEYFRAMES_ATTRIBUTE,
   KEYFRAME_STYLE_ATTRIBUTE,
@@ -1481,9 +1485,9 @@ export function planDirectExport(
     };
     /**
      * The pictures that show, bottom-up: from the highest down to the first that hides everything
-     * beneath it, or over the page colour when none does. A fading picture hides nothing, and nor
-     * does a still until the server reads its size. Several pictures draw together only unrotated
-     * and opaque, with at most one fading over the ones beneath it, which a colour adjustment
+     * beneath it, or over the page colour when none does. A fading or blended picture hides nothing,
+     * and nor does a still until the server reads its size. Several pictures draw together only unrotated
+     * and opaque or blended, with at most one fading over the ones beneath it, which a colour adjustment
      * grades together.
      */
     const pictureStack = (
@@ -1528,6 +1532,7 @@ export function planDirectExport(
           !fade &&
           !drawn.cutout &&
           !drawn.still &&
+          !drawn.blend &&
           (!placement ||
             coversFrame(
               placement,
@@ -1547,9 +1552,19 @@ export function planDirectExport(
         for (const layer of layers) {
           if (layer.placement?.rotation)
             return { reason: `${id(layer)} is rotated over another picture` };
-          if ((layer.placement?.opacity ?? 1) < 1)
+          if ((layer.placement?.opacity ?? 1) < 1 && !layer.blend)
             return { reason: `${id(layer)} shows what lies beneath it` };
         }
+      // A blend reads finished pictures: a fade in the stack, or a grade that skips the page
+      // colour, would have to be drawn before it.
+      const blended = layers.find((layer) => layer.blend);
+      if (
+        blended &&
+        (bottom.blend ||
+          faded.length ||
+          (!covered && activeAdjustments.length > 0))
+      )
+        return { reason: `${id(blended)} blends with the picture beneath it` };
       if (!covered) {
         if (!colour && !bottom.still)
           return { reason: `${id(bottom)} shows what lies beneath it` };
@@ -1862,7 +1877,7 @@ export function pageColour(
 
 type PlacedPicture = Pick<
   SourceSegment,
-  "still" | "shape" | "placement" | "grade" | "cutout"
+  "still" | "shape" | "placement" | "grade" | "cutout" | "blend"
 >;
 
 /**
@@ -1923,9 +1938,11 @@ export function placedClip(
     return { reason: `${id} is not a file in the project` };
   if (seconds(attrs["data-media-start"] ?? "0") === null)
     return { reason: `${id} has an unreadable media start` };
-  const styleAttr = attrs["style"];
-  if (readElementStyle(styleAttr).blend)
-    return { reason: `${id} blends with the picture beneath it` };
+  const { blend } = readElementStyle(attrs["style"]);
+  if (blend && cutout) return { reason: `${id} is a blended cutout` };
+  const styleAttr = blend
+    ? (writeClipStyle(attrs["style"], { "mix-blend-mode": null }) ?? undefined)
+    : attrs["style"];
   let validated: ClipStyleValidation;
   try {
     validated = validateClipStyle(
@@ -1989,7 +2006,8 @@ export function placedClip(
   const fitted = shape && fit !== "fill" ? shape : undefined;
   if (fitted && shown && !cropSize(content, shown, fitted, placement))
     return { reason: `${id} crops part of a pixel` };
-  if (image) return { still: { fit }, placement, ...grade };
+  const mixed = blend && { blend };
+  if (image) return { still: { fit }, placement, ...mixed, ...grade };
   const plain =
     placement.x === 0 &&
     placement.y === 0 &&
@@ -1998,8 +2016,8 @@ export function placedClip(
     placement.rotation === 0 &&
     Object.values(crop).every((edge) => edge === 0) &&
     placement.opacity === 1;
-  const drawn = { ...(shape && { shape }), ...grade };
-  if (plain && !cutout && !fitted) return drawn;
+  const drawn = { ...(shape && { shape }), ...mixed, ...grade };
+  if (plain && !cutout && !fitted && !blend) return drawn;
   if (!shown && !frame.previewBox) return { reason: `${id} is cropped away` };
   if (cutout) {
     if (placement.rotation || placement.opacity < 1)
