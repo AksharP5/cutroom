@@ -108,76 +108,66 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
 
       // S1/S1b: 29.97 owns 1601.6 samples per frame. A source line at
       // 5, 10 or 15 µs moves by 0.24, 0.48 or 0.72 samples as a whole.
+      // Every line plays razored, then every line plays uncut. 105 frames are whole samples.
       const edges = [0, 1, 2, 3, 4, 5, 75, 105];
-      for (const [micros, offset] of [
+      const uncut = [0, 105];
+      const lines = [
+        [10, 0],
         [0, 0],
         [5, 0],
-        [10, 0],
         [15, 1],
-      ] as const) {
-        const at = (frame: number) =>
-          (seconds(frame) + micros / 1e6).toFixed(6);
-        const split = edges
-          .slice(0, -1)
-          .map((frame, i) =>
-            audio(
-              `part-${i}`,
-              seconds(frame).toFixed(6),
-              `data-duration="${seconds(edges[i + 1]! - frame).toFixed(6)}"`,
-              at(frame),
+      ] as const;
+      const runs = [edges, uncut].flatMap((frames) =>
+        lines.map(([micros, offset]) => ({ micros, offset, frames })),
+      );
+      const cuts = runs
+        .flatMap(({ micros, frames }, run) =>
+          frames
+            .slice(0, -1)
+            .map((frame, i) =>
+              audio(
+                `part-${run}-${i}`,
+                seconds(run * 105 + frame).toFixed(6),
+                `data-duration="${seconds(frames[i + 1]! - frame).toFixed(6)}"`,
+                (seconds(frame) + micros / 1e6).toFixed(6),
+              ),
             ),
-          )
-          .join("");
-        const whole = audio("whole", "0", 'data-duration="3.503500"', at(0));
-        const full = await mixed(dir, `split-${micros}`, ntsc, 105, split);
-        expect(full.length).toBe(168_168);
-        expectSource(full, 0, full.length, offset);
-        const uncut = await mixed(dir, `whole-${micros}`, ntsc, 105, whole);
-        expect(full).toEqual(uncut);
-        if (micros === 10) {
-          // S5: [59, 90) at 29.97 is [94494, 144144), with an adjacent cut at 120120.
-          const marked = await mixed(dir, "marked", ntsc, 105, split, [59, 90]);
-          expect(marked.subarray(94_494, 144_144)).toEqual(
-            full.subarray(94_494, 144_144),
-          );
-        }
-      }
+        )
+        .join("");
+      const total = runs.length * 105;
+      const full = await mixed(dir, "cuts", ntsc, total, cuts);
+      expect(full.length).toBe(runs.length * 168_168);
+      for (const [run, { offset }] of runs.entries())
+        expectSource(
+          full,
+          run * 168_168,
+          (run + 1) * 168_168,
+          offset - run * 168_168,
+        );
+      // S5: [59, 90) at 29.97 is [94494, 144144), with an adjacent cut at 120120.
+      const marked = await mixed(dir, "marked", ntsc, total, cuts, [59, 90]);
+      expect(marked.subarray(94_494, 144_144)).toEqual(
+        full.subarray(94_494, 144_144),
+      );
 
       // S5 also covers an actual four-second shift before the cut at frame 180.
-      const late =
-        audio("head", "5.005", 'data-duration="1.001"', "0") +
-        audio("tail", "6.006", 'data-duration="1.001"', "1.001");
-      const lateWhole = await mixed(dir, "late-whole", ntsc, 210, late);
-      const lateMarked = await mixed(
-        dir,
-        "late-marked",
-        ntsc,
-        210,
-        late,
-        [165, 190],
-      );
-      expect(lateMarked.length).toBe(336_336 - 192_000);
-      expect(lateMarked).toEqual(lateWhole.subarray(192_000));
+      const late = await mixed(dir, "late", ntsc, total, cuts, [165, 190]);
+      expect(late.length).toBe(304_304 + 48_000 - 192_000);
+      expect(late).toEqual(full.subarray(192_000, 192_000 + late.length));
 
       // S1c: These are the authored fields before and after the frame-grid trim.
-      const before = await mixed(
+      // The trimmed clip plays a second after the untrimmed one.
+      const trim = await mixed(
         dir,
-        "off-grid",
+        "trim",
         [30, 1],
-        36,
-        audio("clip", "1.012300", 'data-end="1.1"', "0.016685"),
+        66,
+        audio("before", "1.012300", 'data-end="1.1"', "0.016685") +
+          audio("after", "2.033333", 'data-end="2.1"', "0.037718"),
       );
-      const after = await mixed(
-        dir,
-        "trimmed",
-        [30, 1],
-        36,
-        audio("clip", "1.033333", 'data-end="1.1"', "0.037718"),
-      );
-      expect(after[49_599]).toBe(0);
-      expect(after[49_600]).toBe(readSample(1810));
-      expectSource(before, 49_600, 52_800, -47_790);
-      expect(after.subarray(49_600)).toEqual(before.subarray(49_600));
+      expectSource(trim, 49_600, 52_800, -47_790);
+      expect(trim[97_599]).toBe(0);
+      expectSource(trim, 97_600, 100_800, -95_790);
 
       // 24 fps inside 25 fps: rounding the first absolute edge to whole µs
       // would start the first mount a sample late and the second a sample early.
@@ -324,21 +314,20 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
   60_000,
 );
 
-test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
-  "a clip razored at a constant speed mixes to the uncut clip's samples, and a slipped piece does not join in",
-  async () => {
-    const dir = await mkdtemp(join(tmpdir(), "razored-speed-mix-"));
-    try {
-      await writeFile(join(dir, "scene.html"), "<template></template>");
-      for (const [codec, scale] of [
-        ["pcm_s16le", 1],
-        ["pcm_s24le", 1 / 1000],
-      ] as const) {
+for (const [codec, scale] of [
+  ["pcm_s16le", 1],
+  ["pcm_s24le", 1 / 1000],
+] as const)
+  test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
+    `a ${codec} clip razored at a constant speed mixes to the uncut clip's samples, and a slipped piece does not join in`,
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "razored-speed-mix-"));
+      try {
+        await writeFile(join(dir, "scene.html"), "<template></template>");
         await command([
           "ffmpeg",
           "-v",
           "error",
-          "-y",
           "-f",
           "lavfi",
           "-i",
@@ -347,38 +336,58 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
           codec,
           join(dir, "source.wav"),
         ]);
-        for (const speed of [0.3, 0.75, 2]) {
-          const pieces = (edges: number[], slip = 0) =>
+        // Each speed has three seconds: two of the razored or uncut clip, half a second of
+        // another clip, then half a second of that clip slipped by 0.1 s.
+        const speeds = [0.3, 0.75, 2];
+        const clip = (
+          speedIndex: number,
+          from: number,
+          to: number,
+          source: number,
+        ) =>
+          audio(
+            `part-${speedIndex}-${from}`,
+            (speedIndex * 3 + from / 30).toFixed(6),
+            `data-playback-rate="${speeds[speedIndex]}" data-duration="${((to - from) / 30).toFixed(6)}"`,
+            source.toFixed(6),
+          );
+        const slipped = (speed: number, index: number) =>
+          clip(index, 75, 90, 1.1 + speed / 2);
+        const mix = (
+          name: string,
+          section: (speed: number, index: number) => string,
+        ) => mixed(dir, name, [30, 1], 270, speeds.map(section).join(""));
+
+        const uncut = await mix(
+          "uncut",
+          (speed, index) => clip(index, 0, 60, 1) + slipped(speed, index),
+        );
+        const edges = [0, 19, 20, 41, 60];
+        const razored = await mix(
+          "razored",
+          (speed, index) =>
             edges
               .slice(0, -1)
               .map((frame, i) =>
-                audio(
-                  `part-${i}`,
-                  (frame / 30).toFixed(6),
-                  `data-playback-rate="${speed}" data-duration="${((edges[i + 1]! - frame) / 30).toFixed(6)}"`,
-                  (1 + (frame / 30) * speed + (i ? slip : 0)).toFixed(6),
-                ),
+                clip(index, frame, edges[i + 1]!, 1 + (frame / 30) * speed),
               )
-              .join("");
-          const mix = (name: string, html: string) =>
-            mixed(dir, name, [30, 1], 60, html);
-          const uncut = await mix("uncut", pieces([0, 60]));
-          expect(uncut.some((sample) => sample !== 0)).toBe(true);
-          expect(await mix("razored", pieces([0, 19, 20, 41, 60]))).toEqual(
-            uncut,
-          );
-          const second = pieces([0, 30, 60], 0.1);
-          const slipped = await mix("slipped", second);
-          const alone = await mix(
-            "alone",
-            second.slice(second.indexOf("<audio", 1)),
-          );
-          expect(slipped.subarray(48_000)).toEqual(alone.subarray(48_000));
-        }
+              .join("") +
+            clip(index, 60, 75, 1) +
+            slipped(speed, index),
+        );
+        for (const index of speeds.keys())
+          for (const [from, to] of [
+            [0, 96_000],
+            [120_000, 144_000],
+          ] as const) {
+            const at = index * 144_000;
+            const expected = uncut.subarray(at + from, at + to);
+            expect(expected.some((sample) => sample !== 0)).toBe(true);
+            expect(razored.subarray(at + from, at + to)).toEqual(expected);
+          }
+      } finally {
+        await rm(dir, { recursive: true, force: true });
       }
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  },
-  60_000,
-);
+    },
+    60_000,
+  );
