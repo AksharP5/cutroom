@@ -7,7 +7,7 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 - Cut and mix footage, [grade a clip or its source](docs/editing.md#colour) without losing HyperFrames effects, match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions. Select a video or audio clip and press Ctrl+D for Duration or R for Speed in the inspector.
 - Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Click a scene above the video tracks to select its clips, or either angle in the viewer to inspect it. [Export](docs/editing.md#export) one view throughout without changing the cut.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
-- Transcribe footage locally and read the [script](docs/editing.md#script) by clip or in paragraphs. Read just the edit or show cut words and restore them to the timeline. Add [captions](docs/editing.md#captions) that fit the frame and correct a caption in place.
+- Transcribe footage locally and read the [script](docs/editing.md#script) by clip or in paragraphs. Read just the edit or show cut words and restore them to the timeline. Find a phrase, or every "um", and cut them all at once. Add [captions](docs/editing.md#captions) that fit the frame and correct a caption in place.
 - Even out dialogue levels across selected clips. Use Shift+T to [crossfade sound](docs/editing.md#transitions) and adjust the length without adding a picture dissolve. Export at -16 or -14 LUFS without changing the timeline mix.
 - Save the finished mix as a 48 kHz, 24-bit stereo WAV, with optional dialogue, music and effects stems.
 - Save chapters and SRT captions beside the video.

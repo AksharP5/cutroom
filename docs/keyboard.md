@@ -296,7 +296,7 @@ With snapping on, a dragged edge jumps to a nearby clip edge, the playhead, a ma
 
 Linked picture and sound that have drifted apart, after an Alt-drag, an Alt+`,` or a slip of one part alone, show a red badge by the name with how many frames each plays its source late (+) or early (-) against the other. In a take synced by sound, each file's picture and sound measure against the camera, so a screen recording moved or slipped alone shows its offset too. Ctrl+Alt+L unlinks the selected clips, and links them again. Unlinked clips have no badge.
 
-Ctrl-click adds or removes a clip, Shift-click selects through to it, Alt-click leaves linked clips out, and dragging from an empty lane draws a marquee. Click the empty time between two clips, or before a track's first clip, to select that gap. In Script, drag across words to select them, Shift-click to select through to a word, and Shift+Left and Shift+Right extend the selection a word at a time.
+Ctrl-click adds or removes a clip, Shift-click selects through to it, Alt-click leaves linked clips out, and dragging from an empty lane draws a marquee. Click the empty time between two clips, or before a track's first clip, to select that gap. In Script, drag across words to select them, Shift-click to select through to a word, and Shift+Left and Shift+Right extend the selection a word at a time. Ctrl+F there finds words in the script instead of going fullscreen.
 
 In the timeline, Ctrl+wheel, Alt+wheel and a trackpad pinch zoom at the pointer, Shift+wheel scrolls through time, and the wheel scrolls tracks. Over the viewer's picture, Ctrl+wheel and a pinch zoom at the pointer, and Space-drag or a middle-button drag pans.
 
