@@ -4512,6 +4512,7 @@ function installPreviewBridge(
       }),
     );
   };
+  const captionDraft = new CSSStyleSheet();
   addEventListener("message", (event: MessageEvent<unknown>) => {
     if (
       retired ||
@@ -4603,6 +4604,45 @@ function installPreviewBridge(
     if (!scrub && data.action !== "paint") applySeeks();
     void (async () => {
       switch (data.action) {
+        case "caption-box": {
+          if (
+            !("transcriptId" in data) ||
+            typeof data.transcriptId !== "string"
+          )
+            break;
+          const clipId = data.transcriptId;
+          const selector = `[data-caption-transcript="${CSS.escape(clipId)}"]`;
+          const boxes = [
+            ...document.querySelectorAll(
+              `${selector} .caption-group:not([data-hf-clip-hidden]) .caption-word`,
+            ),
+          ].flatMap((word) => {
+            const box = boxOf(word, true);
+            return box ? [{ clipId, box }] : [];
+          });
+          return reply(id, undefined, { boxes });
+        }
+        case "caption-layout": {
+          if (
+            !("transcriptId" in data) ||
+            typeof data.transcriptId !== "string" ||
+            !("bottom" in data) ||
+            !("fontSize" in data)
+          )
+            break;
+          const selector = `[data-caption-transcript="${CSS.escape(data.transcriptId)}"]`;
+          if (!document.adoptedStyleSheets.includes(captionDraft))
+            document.adoptedStyleSheets.push(captionDraft);
+          captionDraft.replaceSync(
+            (typeof data.bottom === "number"
+              ? `${selector} .caption-stage{bottom:${data.bottom}%!important}`
+              : "") +
+              (typeof data.fontSize === "number"
+                ? `${selector} .caption-group{font-size:${data.fontSize}px!important}`
+                : ""),
+          );
+          return;
+        }
         case "caption-font": {
           if (
             !("name" in data) ||
@@ -5142,6 +5182,10 @@ function installPreviewBridge(
               typeof caption.style !== "string" ||
               !("font" in caption) ||
               !(caption.font === null || typeof caption.font === "string") ||
+              !("layout" in caption) ||
+              !(
+                caption.layout === null || typeof caption.layout === "string"
+              ) ||
               !win.__hfDiscoverAdapters
             )
               throw new Error("The caption preview changed.");
@@ -5169,6 +5213,11 @@ function installPreviewBridge(
             seekAttributes.clear();
             sheet.textContent = caption.css;
             root.setAttribute("data-caption-style", caption.style);
+            if (caption.layout === null)
+              root.removeAttribute("data-caption-layout");
+            else root.setAttribute("data-caption-layout", caption.layout);
+            if (!("keepCaptionDraft" in data && data.keepCaptionDraft === true))
+              captionDraft.replaceSync("");
             if (caption.font === null)
               root.removeAttribute("data-caption-font");
             else root.setAttribute("data-caption-font", caption.font);

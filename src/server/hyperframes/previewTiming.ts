@@ -1078,12 +1078,21 @@ export async function captionStyleUpdate(
       ":scope > [data-hf-inner-root][data-cutroom-captions]",
     );
     if (!root || host?.getAttribute("data-composition-file") !== file) continue;
+    const rawLayout = root.getAttribute("data-caption-layout");
+    let layout: unknown;
+    try {
+      if (rawLayout !== null) layout = JSON.parse(rawLayout);
+    } catch {
+      continue;
+    }
     const appearance = CaptionsSchema.pick({
       style: true,
       font: true,
+      layout: true,
     }).safeParse({
       style: root.getAttribute("data-caption-style"),
       font: root.getAttribute("data-caption-font"),
+      layout,
     }).data;
     if (!appearance) continue;
     const previous = { ...captions, ...appearance };
@@ -1116,6 +1125,7 @@ export async function captionStyleUpdate(
       preload,
       style: captions.style,
       font: captions.font,
+      layout: captions.layout ? JSON.stringify(captions.layout) : null,
     };
   }
 }

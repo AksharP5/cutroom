@@ -727,13 +727,30 @@ Captions come from a transcript: transcribe a clip with `transcription_start`, i
 
 `edit.action` is one of:
 
-| Action      | Fields                                        | Does                                                                                                                                                                                                                          |
-| ----------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `generate`  | `transcriptId`, `style?`, `replaceHandEdits?` | Without captions, writes them and places one Captions clip on a new track with `autoSelect` off. With captions, rewrites them to follow the words where they now play. Captions edited by hand need `replaceHandEdits: true`. |
-| `style`     | `transcriptId`, `style`                       | `karaoke` (each word lights up as it is spoken), `highlight` (a colour block behind the spoken word) or `plain`. Timing stays.                                                                                                |
-| `font`      | `transcriptId`, `font`                        | A family the project declares with `@font-face` (`fonts_list`; add one with `fonts_add`), or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. Timing stays.                             |
-| `word`      | `transcriptId`, `wordId`, text                | Changes how captions show one word. The transcript keeps its own text, and regenerating keeps the correction.                                                                                                                 |
-| `transform` | `transcriptId`, `wordIds`, `transform`        | Sets the selected words' X and Y offsets in composition pixels, uniform scale and rotation in degrees. Omitted fields stay as saved. Pass null to reset.                                                                      |
+| Action      | Fields                                                    | Does                                                                                                                                                                                                                          |
+| ----------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `generate`  | `transcriptId`, `style?`, `replaceHandEdits?`             | Without captions, writes them and places one Captions clip on a new track with `autoSelect` off. With captions, rewrites them to follow the words where they now play. Captions edited by hand need `replaceHandEdits: true`. |
+| `style`     | `transcriptId`, `style`                                   | `karaoke` (each word lights up as it is spoken), `highlight` (a colour block behind the spoken word) or `plain`. Timing stays.                                                                                                |
+| `font`      | `transcriptId`, `font`                                    | A family the project declares with `@font-face` (`fonts_list`; add one with `fonts_add`), or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. Timing stays.                             |
+| `word`      | `transcriptId`, `wordId`, text                            | Changes how captions show one word. The transcript keeps its own text, and regenerating keeps the correction.                                                                                                                 |
+| `transform` | `transcriptId`, `wordIds`, `transform`                    | Sets the selected words' X and Y offsets in composition pixels, uniform scale and rotation in degrees. Omitted fields stay as saved. Pass null to reset.                                                                      |
+| `layout`    | `transcriptId`, `lines?`, `bottom?`, `fontSize?`, `hold?` | Split or join lines, move or resize all captions, or hold each line until the next starts. Omit fields to leave them alone.                                                                                                   |
+
+`captions_list` returns `layout.lines` as arrays of transcript word IDs. To split `["w1","w2","w3"]` after the second word, replace it with `["w1","w2"],["w3"]` and send the full list. Keep every ID in order, including cut words. `bottom` is the percentage up from the bottom of the picture (0 to 95), `fontSize` is in picture pixels and `hold` is a boolean. Pass `null` for `lines`, `bottom` or `fontSize` to restore that automatic setting. With `hold: true` the final line keeps its normal end.
+
+```json
+{
+  "projectId": "…",
+  "edit": {
+    "action": "layout",
+    "transcriptId": "…",
+    "lines": [["w1", "w2"], ["w3"]],
+    "bottom": 51.7,
+    "fontSize": 72,
+    "hold": true
+  }
+}
+```
 
 Each call is one undo step and returns what `captions_list` does: the captions clip and file, the style, `font` (null for the default), `fonts` (the families `font` can name), each line in composition seconds, `edits` (corrected words by id), `stale`, and `handEdits`. `stale` is true when the captions no longer show the words where they play, or were made for another picture size; how lines break and how long they stay up does not count. `handEdits` lists what `generate` would replace in a file changed by hand: `lines` (breaks and timing) and `styling` (the stylesheet and markup).
 
@@ -744,10 +761,10 @@ Lines break at sentence ends, at pauses of half a second, and at the end of each
 Captions follow edits:
 
 - Script cuts and restores (`transcript_edit`, or Cut in the Script panel) rewrite the transcript's captions in the same undo step. Corrections stay with their words. Media linked to the take cuts in sync with it, and so does footage whose picture runs alongside more than half of the take, such as an unlinked screen recording or second camera, with its sound.
-- Importing a transcript again rewrites its captions to the new words and clears their corrections and transforms. The reply's `captionHandEditsReplaced` lists any hand edits this replaced.
+- Importing a transcript again rewrites its captions to the new words and clears their corrections, transforms and line breaks. The reply's `captionHandEditsReplaced` lists any hand edits this replaced.
 - Other edits that change where the words play, such as a ripple delete, move, trim or mute of the footage, rewrite the captions in the same undo step. A razor leaves them alone. On a locked Captions track, or one with sync lock off, they stay put and `captions_list` reports `stale: true`; call `generate` again, or choose **Update captions** in the Script panel.
 - `setFormat` with a new size lays captions out for it in the same undo step, and scales the X and Y of moved words with the text. Captions on a locked track, or one with sync lock off, keep their lines. Line breaks set by hand stay. A captions file whose styling was changed by hand stays as it is: the reply's `notices` names it and `captions_list` reports `stale: true`.
-- Captions edited by hand never follow. When a cut, restore or timeline edit moves their words, the file stays as it is, the reply's `notices` names it, and `captions_list` reports `stale: true`.
+- A layout saved with `captions_edit` or recognised exactly in an older file follows edits and survives `generate`. Font size scales with the picture's shorter side. Other hand edits stay protected: when a cut, restore or timeline edit moves their words, the file stays as it is, the reply's `notices` names it, and `captions_list` reports `stale: true`.
 - `style`, `font`, `word` and `transform` keep hand edits, or refuse with 409 when the change would have to replace one.
 - Regenerating rewrites the file and keeps word corrections, the style, the font and the clip's look. A captions file Cutroom cannot read back is refused rather than overwritten.
 
