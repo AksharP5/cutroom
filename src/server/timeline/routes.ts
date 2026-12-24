@@ -28,6 +28,7 @@ import { projectViews } from "../projects/view";
 import { projectMutationGuard } from "../projects/authorization";
 import { AGENT_HEADER, passHoldingStatuses } from "../../shared/review";
 import type { ReviewService } from "../projects/review";
+import type { Movement } from "../projects/reviewLedger";
 import { z } from "zod";
 import { Hono } from "hono";
 import type { PlacementCheck } from "../hyperframes/placement";
@@ -321,7 +322,8 @@ function rippleDiff(
   namedClipIds: ReadonlySet<string>,
   origins: ReadonlyMap<string, ClipOrigin>,
   cutTracks: ReadonlySet<number>,
-): { shiftedClipIds: Set<string>; cutClipIds: Set<string>; frames: number[] } {
+  ripples: Ripple[],
+) {
   const afterById = new Map(after.clips.map((clip) => [clip.id, clip]));
   const beforeById = new Map(before.clips.map((clip) => [clip.id, clip]));
   const uncut = (clip: Clip) => {
@@ -359,10 +361,20 @@ function rippleDiff(
     Array<{ beforeStart: number; delta: number }>
   >();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
+  const movement: Movement = { ripples, splits: [], removed: [] };
+  const parents = new Map<string, string>();
+  for (const [id, origin] of origins) {
+    if (!("copyOf" in origin)) continue;
+    const parent = parents.get(origin.copyOf) ?? origin.copyOf;
+    parents.set(id, parent);
+    if (afterById.has(id) && beforeById.has(parent))
+      movement.splits.push([parent, id]);
+  }
 
   for (const prev of before.clips) {
     const next = afterById.get(prev.id);
     if (!next) {
+      movement.removed.push(prev.id);
       const list = removedByTrack.get(prev.track) ?? [];
       list.push({ from: prev.start, to: prev.start + prev.duration });
       removedByTrack.set(prev.track, list);
@@ -412,6 +424,10 @@ function rippleDiff(
     shiftedClipIds,
     cutClipIds,
     frames: [...cutFrames].sort((a, b) => a - b),
+    movement:
+      ripples.length || movement.splits.length || movement.removed.length
+        ? movement
+        : undefined,
   };
 }
 
@@ -1200,6 +1216,7 @@ export function createTimelineRoutes(
       namedClipIds,
       origins,
       new Set(cuts.keys()),
+      ripples,
     );
     return {
       label,
@@ -1245,6 +1262,7 @@ export function createTimelineRoutes(
         : undefined,
       // A bed or grade the ripple only cut is marked by its cut frame, not its whole length.
       cutClipIds: diff.cutClipIds,
+      movement: diff.movement,
       batchLabels:
         cutSuffix ||
         summaries.length > 1 ||
@@ -1380,6 +1398,7 @@ export function createTimelineRoutes(
       ...(await prepared.save()),
       shiftedClipIds: prepared.shiftedClipIds,
       marks: prepared.marks,
+      movement: prepared.movement,
       ripples: prepared.cutSuffix,
     };
   };
@@ -2014,6 +2033,7 @@ export function createTimelineRoutes(
               batchLabels: prepared.batchLabels,
               frame: prepared.frame,
               marks: prepared.marks,
+              movement: prepared.movement,
               shiftedClipIds: prepared.shiftedClipIds,
               cutClipIds: prepared.cutClipIds,
             },
@@ -2025,6 +2045,7 @@ export function createTimelineRoutes(
           batchLabels: (result) => result.batchLabels,
           frame: (result) => result.frame,
           marks: (result) => result.marks,
+          movement: (result) => result.movement,
           shiftedClipIds: (result) => result.shiftedClipIds,
           cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,
