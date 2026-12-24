@@ -974,10 +974,15 @@ export function createMcpHttpHandler(
               .catch(() => undefined)
           : undefined;
       const messages = [parsedBody].flat();
-      for (const message of messages) {
-        if (!isJSONRPCRequest(message)) continue;
-        ids.push(message.id);
-        current.calls.set(message.id, ended.resolve);
+      const requested = messages.filter(isJSONRPCRequest);
+      // The library would answer only the newer of two calls that share an id.
+      if (requested.some(({ id }) => current.calls.has(id)))
+        return new Response("A call with this id is still running.", {
+          status: 400,
+        });
+      for (const { id } of requested) {
+        ids.push(id);
+        current.calls.set(id, ended.resolve);
       }
       const response = await Promise.race([
         current.transport.handleRequest(request, { parsedBody }),

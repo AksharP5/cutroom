@@ -22,10 +22,11 @@ const names = {
   changing: "an edit",
 } satisfies Record<keyof ActiveWork, string>;
 
+export const workNames = (work: ActiveWork) =>
+  ActiveWorkSchema.keyof().options.flatMap((kind) =>
+    work[kind] ? [names[kind]] : [],
+  );
+
 /** Such as "an export and a transcription"; empty when nothing is running. */
 export const describeWork = (work: ActiveWork) =>
-  new Intl.ListFormat("en").format(
-    ActiveWorkSchema.keyof().options.flatMap((kind) =>
-      work[kind] ? [names[kind]] : [],
-    ),
-  );
+  new Intl.ListFormat("en").format(workNames(work));
