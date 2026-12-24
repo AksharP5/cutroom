@@ -16,7 +16,7 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 
 ## Install
 
-Download the [Linux release](https://github.com/AksharP5/cutroom/releases), extract it, and run `./install.sh` to add Cutroom to your app launcher. Use `./cutroom` to run the portable copy directly. Installed copies check for new Linux releases in the background, verify the SHA-256 checksum, and switch when you restart or close the window; toggle this in **Settings → Updates**. An update waits until nothing is running. The package includes Bun and Node.js. Install FFmpeg and a Chromium-compatible browser for local exports.
+Download the [Linux release](https://github.com/AksharP5/cutroom/releases), extract it, and run `./install.sh` to add Cutroom to your app launcher. Use `./cutroom` to run the portable copy directly. On Ubuntu 23.10 or later, install it and run the command `./install.sh` prints, which allows Cutroom's sandbox. Installed copies check for new Linux releases in the background, verify the SHA-256 checksum, and switch when you restart or close the window; toggle this in **Settings → Updates**. An update waits until nothing is running. The package includes Bun and Node.js. Install FFmpeg and a Chromium-compatible browser for local exports.
 
 ### From source
 
