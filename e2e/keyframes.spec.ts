@@ -270,6 +270,65 @@ test("the inspector keys Position at the playhead, shows the value between keyfr
   await expect(page.locator('[data-keyframe="box:30"]')).toBeVisible();
 });
 
+test("a clip with only Scale keyframes moves on the picture and from its Position field", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Move a zoom", width: 640, height: 360, duration: 2 },
+    box,
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const { revision } = z
+    .object({ revision: z.string() })
+    .parse(await (await request.get(`${base}/timeline`)).json());
+  const keyed = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { frame: 0, value: { x: 1, y: 1 } },
+        { frame: 30, value: { x: 1.2, y: 1.2 } },
+      ].map((keyframe) => ({
+        type: "setKeyframe",
+        clipId: "box",
+        property: "scale",
+        ...keyframe,
+      })),
+    },
+  });
+  expect(keyed.ok(), await keyed.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const position = async () =>
+    (await readTimeline(request, project.id)).clips.find(
+      ({ id }) => id === "box",
+    )?.keyframes?.position;
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  const scale = picture.width / 640;
+  const at = (x: number, y: number) =>
+    [picture.x + x * scale, picture.y + y * scale] as const;
+
+  await page.mouse.move(...at(320, 180));
+  await page.mouse.down();
+  await page.keyboard.down("Control");
+  await page.mouse.move(...at(360, 200), { steps: 4 });
+  const x = positionField(page, "Position X");
+  await expect(x).toHaveValue("40 px");
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await expect
+    .poll(position)
+    .toMatchObject([{ frame: 0, value: { x: 40, y: 20 } }]);
+
+  await x.fill("-30");
+  await x.press("Enter");
+  await expect
+    .poll(position)
+    .toMatchObject([{ frame: 0, value: { x: -30, y: 20 } }]);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
+});
+
 test("a clip switch cannot key or type into the previous inspector subject", async ({
   page,
   request,
