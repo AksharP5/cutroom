@@ -133,6 +133,13 @@ export type FootagePicture = {
   layers: ReturnType<typeof pictureLayer>[];
 };
 const pictureListeners = new Set<() => void>();
+const captionFrameListeners = new Set<() => void>();
+export function watchCaptionFrame(listener: () => void) {
+  captionFrameListeners.add(listener);
+  return () => {
+    captionFrameListeners.delete(listener);
+  };
+}
 export function watchPicture(listener: () => void) {
   pictureListeners.add(listener);
   return () => {
@@ -168,6 +175,12 @@ let pictureTarget: {
   footage: FootagePicture | null;
   hit(x: number, y: number): Promise<PictureHit[]>;
   boxes(): Promise<ShownClip[]>;
+  caption(
+    transcriptId: string,
+    bottom: number | null,
+    fontSize: number | null,
+  ): void;
+  captionBoxes(transcriptId: string): Promise<ShownClip[]>;
   audition(version: number, listed: boolean): void;
 } | null = null;
 /** The clips under a point of the shown picture, topmost first, in composition pixels. */
@@ -204,6 +217,28 @@ export async function shownClips() {
  */
 export const auditionPicture = (version: number, listed: boolean) =>
   pictureTarget?.audition(version, listed);
+
+export function previewCaption(
+  transcriptId: string,
+  bottom: number | null,
+  fontSize: number | null,
+) {
+  pictureTarget?.caption(transcriptId, bottom, fontSize);
+}
+
+export async function captionBounds(transcriptId: string) {
+  const target = pictureTarget;
+  const words = await target?.captionBoxes(transcriptId);
+  if (target !== pictureTarget || !words?.length) return null;
+  const x = Math.min(...words.map(({ box }) => box.x));
+  const y = Math.min(...words.map(({ box }) => box.y));
+  return {
+    x,
+    y,
+    width: Math.max(...words.map(({ box }) => box.x + box.width)) - x,
+    height: Math.max(...words.map(({ box }) => box.y + box.height)) - y,
+  };
+}
 
 /** A move under way on the picture, which the inspector's Position fields show until it ends. */
 export const usePictureMove = create<{
@@ -595,6 +630,8 @@ export function connectPreview(
       if (transportReply) {
         frame.toggleAttribute("data-seek-pending", Boolean(reply.error));
         if (reply.error) reportFrameError(reply.error);
+        else if (pictureTarget === picture && !state.playing)
+          for (const listener of captionFrameListeners) listener();
       }
       playbackRequest = null;
     }
@@ -789,6 +826,15 @@ export function connectPreview(
     hit: async (x: number, y: number) =>
       (await request("hit", { x, y })).hits ?? [],
     boxes: async () => (await request("boxes")).boxes ?? [],
+    caption: (
+      transcriptId: string,
+      bottom: number | null,
+      fontSize: number | null,
+    ) => send("caption-layout", { transcriptId, bottom, fontSize }),
+    captionBoxes: async (transcriptId: string) =>
+      frame.hasAttribute("data-seek-pending")
+        ? []
+        : ((await request("caption-box", { transcriptId })).boxes ?? []),
     audition: (version: number, listed: boolean) =>
       frame.contentWindow?.postMessage(
         { source: "cutroom-audition", version, listed },
@@ -1052,6 +1098,7 @@ export function connectPreview(
         reportEditorError("previewFrame", frameError);
       warningSource = frame;
       pictureTarget = picture;
+      for (const listener of captionFrameListeners) listener();
       observers.add(observe);
       observe(observedClip);
       unwatchStripMetering();
@@ -1256,6 +1303,7 @@ export function connectPreview(
                 preload: z.string(),
                 style: z.string(),
                 font: z.string().nullable(),
+                layout: z.string().nullable(),
               }),
             }),
           )

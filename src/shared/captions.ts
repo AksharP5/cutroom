@@ -48,6 +48,14 @@ const seconds = z.number().finite().nonnegative();
 const wordId = z.string().min(1).max(200);
 const wordText = z.string().min(1).max(2_000);
 const wordTransforms = z.record(wordId, CaptionWordTransformSchema);
+const captionLines = z.array(z.array(wordId).min(1).max(100)).max(50_000);
+export const CaptionLayoutSchema = z.strictObject({
+  bottom: z.number().min(0).max(95).optional(),
+  fontSize: z.number().positive().optional(),
+  hold: z.boolean().optional(),
+  lines: captionLines.optional(),
+});
+export type CaptionLayout = z.infer<typeof CaptionLayoutSchema>;
 /** A caption word: the transcript word it came from, its shown text, and when it is spoken. */
 export const CaptionWordSchema = z.object({
   id: wordId,
@@ -70,6 +78,7 @@ export const CaptionsSchema = z.object({
   style: CaptionStyleSchema,
   font: captionFont,
   transcriptId: z.string().min(1).max(200),
+  layout: CaptionLayoutSchema.optional(),
   groups: z.array(CaptionGroupSchema).max(50_000),
   /** Corrections also belong to words which are temporarily cut from these lines. */
   edits: z.record(wordId, wordText).default({}),
@@ -114,6 +123,7 @@ export const CaptionsViewSchema = z.object({
   font: captionFont,
   /** Families the captions' timeline declares, which `font` can name. */
   fonts: z.array(z.string()),
+  layout: CaptionLayoutSchema.required(),
   /** True when the captions no longer show the words where they play, or fit another picture size. */
   stale: z.boolean(),
   /** What laying the captions out again would replace in a file changed by hand. */
@@ -140,6 +150,31 @@ const transcriptId = z
   .min(1)
   .describe("Transcript ID from transcripts_list");
 export const CaptionsEditSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("layout"),
+    transcriptId,
+    bottom: CaptionLayoutSchema.shape.bottom
+      .nullable()
+      .describe(
+        "Height from the bottom as a percentage of the picture. Null restores automatic placement.",
+      ),
+    fontSize: CaptionLayoutSchema.shape.fontSize
+      .nullable()
+      .describe(
+        "Font size in picture pixels. Scales with the shorter side. Null restores automatic size.",
+      ),
+    hold: z
+      .boolean()
+      .optional()
+      .describe("Keep each line visible until the next starts."),
+    lines: captionLines
+      .nullable()
+      .optional()
+      .describe(
+        "Split or join layout.lines from captions_list. Keep the same word IDs in the same order, including temporarily cut words. Null restores automatic line breaks.",
+      ),
+    noteId,
+  }),
   z
     .object({
       action: z.literal("generate"),

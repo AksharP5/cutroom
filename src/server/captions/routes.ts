@@ -35,7 +35,7 @@ import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import type { TranscriptService } from "../transcript/service";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { setElementAttributes } from "../timeline/composition";
-import { renderCaptions } from "./captions";
+import { captionLayout, renderCaptions } from "./captions";
 import {
   CAPTIONS_TRACK_KIND,
   captionEdits,
@@ -53,11 +53,29 @@ import { cueWords, formatSubtitles, parseSubtitles } from "./subtitles";
 
 const LABELS: Record<CaptionsEdit["action"], string> = {
   generate: "Add captions",
+  layout: "Change caption layout",
   style: "Restyle captions",
   font: "Change caption font",
   word: "Edit a caption word",
   transform: "Transform caption words",
 };
+
+function changedLayout(
+  captions: Captions,
+  input: Extract<CaptionsEdit, { action: "layout" }>,
+) {
+  const previous = captions.layout;
+  return {
+    bottom:
+      input.bottom === null ? undefined : (input.bottom ?? previous?.bottom),
+    fontSize:
+      input.fontSize === null
+        ? undefined
+        : (input.fontSize ?? previous?.fontSize),
+    hold: input.hold ?? previous?.hold,
+    lines: input.lines === null ? undefined : (input.lines ?? previous?.lines),
+  };
+}
 
 export function createCaptionRoutes(
   store: ProjectStore,
@@ -92,7 +110,9 @@ export function createCaptionRoutes(
     const { content } = await readSource(project, transcript.sourceFile);
     const parsed = await played(project, transcript.sourceFile, content);
     const [placed, ...pieces] = (
-      await placedCaptions(project, transcript.sourceFile, parsed)
+      await placedCaptions(project, transcript.sourceFile, parsed, false, [
+        transcript,
+      ])
     ).filter((item) => item.captions.transcriptId === transcript.id);
     if (!placed) return null;
     const { timeline } = parsed;
@@ -203,6 +223,11 @@ export function createCaptionRoutes(
     placed: PlacedCaptions,
     page: string,
   ): Promise<(captions: Captions) => Captions> => {
+    if (input.action === "layout")
+      return (captions) => ({
+        ...captions,
+        layout: changedLayout(captions, input),
+      });
     if (input.action === "style")
       return (captions) => ({ ...captions, style: input.style });
     if (input.action === "font") {
@@ -273,7 +298,9 @@ export function createCaptionRoutes(
     const { sourceFile } = transcript;
     const source = await readSource(project, sourceFile);
     const pieces = (
-      await placedCaptions(project, sourceFile, source.content)
+      await placedCaptions(project, sourceFile, source.content, false, [
+        transcript,
+      ])
     ).filter((item) => item.captions.transcriptId === transcript.id);
     const placed = pieces[0];
     if (input.action === "generate" && !placed) {
@@ -292,16 +319,37 @@ export function createCaptionRoutes(
         "This transcript has no captions. Add captions first.",
       );
     let files: FileMutationInput[];
-    if (input.action === "generate") {
+    if (
+      input.action === "generate" ||
+      (input.action === "layout" &&
+        (input.lines !== undefined || input.hold !== undefined))
+    ) {
+      if (
+        input.action === "layout" &&
+        input.lines &&
+        !Bun.deepEquals(
+          input.lines.flat(),
+          captionLayout(placed.captions, placed.frame).lines.flat(),
+        )
+      )
+        throw new HttpError(
+          422,
+          "Keep every caption word in its original order.",
+        );
       const followed = await followTranscript(
         project,
         transcript,
         sourceFile,
         source.content,
         await trackSettings(project, sourceFile),
-        { style: input.style },
+        input.action === "generate"
+          ? { style: input.style }
+          : { layout: changedLayout(placed.captions, input) },
       );
-      if (followed!.handEdits.length && !input.replaceHandEdits)
+      if (
+        followed!.handEdits.length &&
+        !(input.action === "generate" && input.replaceHandEdits)
+      )
         throw new HttpError(
           409,
           `${placed.file} was edited by hand, and updating it replaces its ${handEditsText(followed!.handEdits)}. To go ahead, send generate again with replaceHandEdits: true. One Undo brings the edited file back.`,

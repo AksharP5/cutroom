@@ -1139,6 +1139,9 @@ export const ScriptPanel = memo(function ScriptPanel({
           <CaptionControls
             projectId={projectId}
             transcriptId={active.id}
+            words={active.words}
+            onSeek={seekTo}
+            visible={visible}
             captions={activeCaptions}
             busy={busy}
             run={run}
