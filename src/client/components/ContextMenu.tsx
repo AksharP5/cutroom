@@ -25,6 +25,13 @@ interface OpenMenu {
   end?: boolean;
   /** What had focus, which gets it back when the menu closes by key or by choosing a row. */
   restore: HTMLElement | null;
+  options: MenuOptions;
+}
+interface MenuOptions {
+  /** Names a search field above the rows, for a list too long to read through. */
+  search?: string;
+  /** Runs once Esc has closed the menu and focus is back. */
+  onEscape?(): void;
 }
 
 const useContextMenu = create(() => ({
@@ -70,6 +77,7 @@ export function openMenu(
   end = false,
   /** What had focus before the press that opens the menu, which focuses its button. */
   focused = document.activeElement,
+  options: MenuOptions = {},
 ) {
   const box = anchor.getBoundingClientRect();
   show(
@@ -83,6 +91,7 @@ export function openMenu(
       end,
     },
     focused,
+    options,
   );
 }
 
@@ -92,6 +101,7 @@ function show(
   keyboard: boolean,
   place: Pick<OpenMenu, "x" | "y" | "above" | "end">,
   focused = document.activeElement,
+  options: MenuOptions = {},
 ) {
   endMenuExits();
   useContextMenu.setState(({ menu }) => ({
@@ -102,6 +112,7 @@ function show(
       keyboard,
       ...place,
       restore: menuFocusTarget(focused, !keyboard),
+      options,
     },
     leaving: false,
   }));
@@ -168,6 +179,16 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const subRoot = useRef<HTMLDivElement>(null);
   const search = useRef({ text: "", at: 0 });
+  const field = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLocaleLowerCase();
+  const shown = needle
+    ? menu.items.filter(
+        (item) =>
+          item !== "separator" &&
+          itemText(item).label.toLocaleLowerCase().includes(needle),
+      )
+    : menu.items;
   /** The open submenu, by its row's index in `menu.items`. */
   const [sub, setSub] = useState<{ index: number; keyboard: boolean } | null>(
     null,
@@ -235,13 +256,17 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
     const below = menu.y + height + MARGIN <= innerHeight;
     const top = below ? menu.y : Math.max(MARGIN, menu.above - height);
     element.style.left = `${left}px`;
-    element.style.top = `${top}px`;
+    // Above its anchor, a searched list keeps its last row there as it gets shorter.
+    if (!below && menu.options.search && height + MARGIN <= menu.above) {
+      element.style.top = "auto";
+      element.style.bottom = `${innerHeight - menu.above}px`;
+    } else element.style.top = `${top}px`;
     // It grows from the pointer, or from the edge that meets its anchor.
     const clamp = (value: number, size: number) =>
       Math.max(0, Math.min(value, size));
     element.style.transformOrigin = `${clamp(menu.x - left, width)}px ${clamp((below ? menu.y : menu.above) - top, height)}px`;
     // Opened by the pointer, nothing shows a focus ring until a key moves through the rows.
-    ((menu.keyboard && rows(element)[0]) || element).focus({
+    (field.current ?? ((menu.keyboard && rows(element)[0]) || element)).focus({
       preventScroll: true,
       focusVisible: menu.keyboard,
     });
@@ -345,6 +370,7 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
         data-instant={(props.keyboard && !leaving) || undefined}
         data-checks={checks || undefined}
         data-glyphs={glyphs || undefined}
+        data-search={(props.top && menu.options.search) || undefined}
         onContextMenu={(event) => event.preventDefault()}
         onPointerMove={(event) => {
           pointer.current = { x: event.clientX, y: event.clientY };
@@ -363,6 +389,21 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
           onKeyDown(event);
         }}
       >
+        {props.top && menu.options.search && (
+          <input
+            ref={field}
+            type="search"
+            className="context-menu-search"
+            aria-label={menu.options.search}
+            placeholder={menu.options.search}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              root.current?.scrollTo({ top: 0 });
+            }}
+          />
+        )}
+        {!items.length && <p className="context-menu-empty">No matches</p>}
         {items.map((item, index) => {
           if (item === "separator") return <hr key={index} />;
           const { label, keys } = itemText(item);
@@ -435,17 +476,40 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
       </div>
     );
   };
-  const open = sub && menu.items[sub.index];
+  const open = sub && shown[sub.index];
   return list(
-    menu.items,
+    shown,
     { ref: root, label: menu.label, keyboard: menu.keyboard, top: true },
     (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
         close(true);
+        menu.options.onEscape?.();
         return;
       }
       const focused = document.activeElement;
+      if (field.current && focused === field.current) {
+        if (event.key === "Enter" && needle) {
+          event.preventDefault();
+          rows(root.current)[0]?.click();
+          return;
+        }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      } else if (
+        field.current &&
+        // Typing anywhere in the list goes on with the search, and Up from its first row returns.
+        ((event.key.length === 1 &&
+          event.key !== " " &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey) ||
+          event.key === "Backspace" ||
+          (event.key === "ArrowUp" && focused === rows(root.current)[0]))
+      ) {
+        if (event.key === "ArrowUp") event.preventDefault();
+        field.current.focus();
+        return;
+      }
       if (
         ["ArrowRight", "Enter", " "].includes(event.key) &&
         focused instanceof HTMLButtonElement &&

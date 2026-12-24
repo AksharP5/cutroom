@@ -187,3 +187,38 @@
   border: 0;
   background: var(--line);
 }
+/* A searched list stops partway through a row, about ten down, to show there is more. */
+.context-menu[data-search] {
+  max-height: min(
+    calc(100dvh - var(--space-4)),
+    calc(var(--size-row) * 12 + var(--space-2))
+  );
+  scroll-padding-top: calc(var(--size-row) + var(--space-2));
+}
+.context-menu-search {
+  position: sticky;
+  z-index: 1;
+  top: calc(-1 * var(--space-1));
+  height: var(--size-row);
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) var(--space-1);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-bottom: var(--stroke-hair) solid var(--line);
+  border-radius: 0;
+  background: var(--surface-float);
+  font-size: var(--type-sm);
+}
+.context-menu[data-search] > .context-menu-search:is(:hover, :focus) {
+  outline: none;
+  box-shadow: none;
+}
+/* Enter adds the first match, so it carries the highlight while the search has focus. */
+.context-menu-search:focus:not(:placeholder-shown)
+  ~ button:first-of-type::before {
+  opacity: 1;
+}
+.context-menu-empty {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--text-tertiary);
+}

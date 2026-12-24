@@ -449,6 +449,52 @@ test("a strip's rack stays open while an effect is chosen from its menu, and clo
   await expect(rack).toBeHidden();
 });
 
+test("an empty strip's effect list is searched by typing, and one Escape closes it with the rack", async ({
+  page,
+  request,
+}) => {
+  const { project, read } = await bench(request, "Mixer effect search");
+  const mixer = await openMixer(page, project.id);
+  const voices = mixer.getByRole("group", { name: "Voices" });
+  const opener = voices.getByRole("button", { name: "Add effect" });
+  const rack = page.getByRole("dialog", { name: "Voices effects" });
+  const menu = page.getByRole("menu", { name: "Add effect" });
+  const search = menu.getByRole("searchbox", { name: "Search effects" });
+  await voices.hover();
+  await opener.click();
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(rack).toBeHidden();
+  await expect(opener).toBeFocused();
+
+  await opener.click();
+  await page.keyboard.type("zz");
+  await expect(menu).toHaveText("No matches");
+  await search.fill("low");
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "Low Shelf",
+    "Low-pass",
+  ]);
+  // The arrows leave the search and return to it, and a letter typed on a row goes on with it.
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Low Shelf" })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("-p");
+  await expect(search).toHaveValue("low-p");
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeHidden();
+  await expect(voices.locator(".mixer-fx")).toHaveText("Low-pass");
+  await expect
+    .poll(async () =>
+      (await read()).authoredAudioGroups?.[0]?.fx.map(({ type }) => type),
+    )
+    .toEqual(["lowpass"]);
+  await expect(rack.getByRole("button", { name: "Add effect" })).toBeFocused();
+});
+
 test("Enter edits the chosen strip effect and Escape returns to it", async ({
   page,
   request,
