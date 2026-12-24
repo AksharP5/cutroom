@@ -170,7 +170,7 @@ const covers = (page: Page, name: string) =>
     );
   });
 
-test("Focus opens with the inspector closed, Export beside a picture as large as with it open, and keeps a saved choice", async ({
+test("Focus opens with the inspector closed, Export over a picture as large as with it open, and keeps a saved choice", async ({
   page,
   request,
 }) => {
@@ -188,9 +188,9 @@ test("Focus opens with the inspector closed, Export beside a picture as large as
   const picture = page.locator(".edit-picture");
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect.poll(async () => (await work.boundingBox())?.width).toBe(410);
-  // The picture takes the head row, and Export and the toggle sit beside it, over none of it.
-  await expect.poll(async () => (await picture.boundingBox())?.y).toBe(12);
-  const risen = (await picture.boundingBox())!;
+  // The picture starts level with the side panel, below Export and the toggle.
+  await expect.poll(async () => (await picture.boundingBox())?.y).toBe(52);
+  const fitted = (await picture.boundingBox())!;
   expect(await covers(page, "Export")).toBe(false);
   expect(await covers(page, "Inspector")).toBe(false);
 
@@ -199,7 +199,7 @@ test("Focus opens with the inspector closed, Export beside a picture as large as
   await toggle.click();
   await expect
     .poll(async () => (await picture.boundingBox())?.width)
-    .toBe(risen.width);
+    .toBe(fitted.width);
   expect(await covers(page, "Export")).toBe(false);
 
   // A choice made before wins over the first-use default.
@@ -370,8 +370,8 @@ test("the column's default width follows the layout within a session, as a reloa
   const work = page.getByRole("region", { name: "Project workspace" });
   const picture = page.locator(".edit-picture");
   await expect.poll(async () => (await work.boundingBox())?.width).toBe(410);
-  await expect.poll(async () => (await picture.boundingBox())?.y).toBe(12);
-  const risen = (await picture.boundingBox())!;
+  await expect.poll(async () => (await picture.boundingBox())?.y).toBe(52);
+  const fitted = (await picture.boundingBox())!;
 
   // Media above has its own default width; its button and the toggle stay under the pointer.
   const split = page.getByRole("button", { name: "Media above" });
@@ -384,20 +384,22 @@ test("the column's default width follows the layout within a session, as a reloa
   await split.click();
   await expect.poll(async () => (await work.boundingBox())?.width).toBe(410);
 
-  // Hidden, the picture rises between the project's cell and Export and keeps its size.
+  // Hidden, the picture stays below the project's cell and Export and keeps its size.
   await toggle.click();
   await expect(work).toBeHidden();
   expect(await toggle.boundingBox()).toEqual(toggleAt);
   await expect
     .poll(async () => (await picture.boundingBox())?.width)
-    .toBe(risen.width);
+    .toBe(fitted.width);
   expect(await covers(page, "Export")).toBe(false);
   const cell = (await page.locator(".shell-head-left").boundingBox())!;
-  expect((await picture.boundingBox())!.x).toBeGreaterThan(cell.x + cell.width);
+  expect((await picture.boundingBox())!.y).toBeGreaterThan(
+    cell.y + cell.height,
+  );
   await page.reload();
   await expect
     .poll(async () => (await picture.boundingBox())?.width)
-    .toBe(risen.width);
+    .toBe(fitted.width);
 
   await toggle.click();
   await split.click();

@@ -28,6 +28,7 @@ import {
   WordSchema,
   tightenFrames,
   type MediaClip,
+  type TightenEdges,
   type TranscriptJob,
   type TranscriptList,
   type TranscriptView,
@@ -188,29 +189,52 @@ const TranscriptLine = memo(function TranscriptLine({
 /** Tightens the pauses between the selected words, or the whole script's, to one length. */
 function TightenPauses({
   words,
+  script,
   selectedIds,
   busy,
   onTighten,
 }: {
-  words: TranscriptWord[];
+  words: ScriptWord[];
+  script: TranscriptView;
   selectedIds: ReadonlySet<string> | null;
   busy: boolean;
-  onTighten: (leave: number) => void;
+  onTighten: (leave: number, edges: TightenEdges) => void;
 }) {
   const saved = useWorkspace((state) => state.tightenLeave);
   const [draft, setDraft] = useState<number | null>(null);
   const leave = draft ?? saved;
   const rate = useFps();
+  const [included, setIncluded] = useState({ opening: false, ending: false });
+  const ends = useMemo(() => {
+    let first = Infinity;
+    let last = -Infinity;
+    for (const word of words) {
+      if (word.timelineStart === null || word.timelineEnd === null) continue;
+      first = Math.min(first, word.timelineStart);
+      last = Math.max(last, word.timelineEnd);
+    }
+    if (!Number.isFinite(first) || script.start === null || script.end == null)
+      return [];
+    return [
+      { edge: "opening" as const, label: "Opening", gap: first - script.start },
+      { edge: "ending" as const, label: "Ending", gap: script.end - last },
+    ].filter(({ gap }) => tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0);
+  }, [words, script, rate]);
+  const offered = selectedIds ? [] : ends;
+  const edges = offered
+    .filter(
+      ({ edge, gap }) => included[edge] && tightenFrames(gap, leave, rate) > 0,
+    )
+    .map(({ edge }) => edge);
   const pauses = useMemo(() => {
-    const placed = words.flatMap(
-      ({ id, timelineStart: start, timelineEnd: end }) =>
-        start === null || end === null ? [] : [{ id, start, end }],
-    );
+    const placed = words.filter((word) => !word.cut);
     return placed.flatMap((word, index) => {
       const next = placed[index + 1];
-      return next &&
-        tightenFrames(next.start - word.end, TIGHTEN_LEAVE.min, rate) > 0
-        ? [{ left: word.id, right: next.id, gap: next.start - word.end }]
+      if (!next || word.replay || next.replay || next.start < word.start)
+        return [];
+      const gap = next.timelineStart! - word.timelineEnd!;
+      return tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0
+        ? [{ left: word.id, right: next.id, gap }]
         : [];
     });
   }, [words, rate]);
@@ -219,40 +243,62 @@ function TightenPauses({
         ({ left, right }) => selectedIds.has(left) && selectedIds.has(right),
       )
     : pauses;
-  const count = gaps.filter(
-    ({ gap }) => tightenFrames(gap, leave, rate) > 0,
-  ).length;
+  const count =
+    gaps.filter(({ gap }) => tightenFrames(gap, leave, rate) > 0).length +
+    edges.length;
   const round = (value: number) => Math.round(value * 100) / 100;
-  if (!gaps.length) return null;
+  if (!gaps.length && !offered.length) return null;
   return (
-    <div className="script-tighten">
-      <ValueCell
-        axis="Leave"
-        label="Pause length"
-        value={saved}
-        unit="seconds"
-        fps={{ num: Math.round(rate), den: 1 }}
-        min={TIGHTEN_LEAVE.min}
-        max={TIGHTEN_LEAVE.max}
-        disabled={busy}
-        onPreview={(value) => setDraft(round(value))}
-        onCancel={() => setDraft(null)}
-        onCommit={(value) => {
-          setDraft(null);
-          if (value !== null)
-            useWorkspace.setState({ tightenLeave: round(value) });
-        }}
-      />
-      {count > 0 && (
-        <button
-          className="text-button"
-          disabled={busy}
-          onClick={() => onTighten(leave)}
-        >
-          Tighten {count} {count === 1 ? "pause" : "pauses"}
-        </button>
+    <>
+      {offered.length > 0 && (
+        <div className="script-ends">
+          {offered.map(({ edge, gap, label }) => (
+            <label key={edge}>
+              <input
+                type="checkbox"
+                checked={included[edge]}
+                disabled={busy || tightenFrames(gap, leave, rate) <= 0}
+                onChange={(event) =>
+                  setIncluded({ ...included, [edge]: event.target.checked })
+                }
+              />
+              {label} {gap.toFixed(1)} s
+            </label>
+          ))}
+        </div>
       )}
-    </div>
+      <div className="script-tighten">
+        <ValueCell
+          axis="Leave"
+          label="Pause length"
+          value={saved}
+          unit="seconds"
+          fps={{ num: Math.round(rate), den: 1 }}
+          min={TIGHTEN_LEAVE.min}
+          max={TIGHTEN_LEAVE.max}
+          disabled={busy}
+          onPreview={(value) => setDraft(round(value))}
+          onCancel={() => setDraft(null)}
+          onCommit={(value) => {
+            setDraft(null);
+            if (value !== null)
+              useWorkspace.setState({ tightenLeave: round(value) });
+          }}
+        />
+        {count > 0 && (
+          <button
+            className="text-button"
+            disabled={busy}
+            onClick={() => {
+              onTighten(leave, edges);
+              setIncluded({ opening: false, ending: false });
+            }}
+          >
+            Tighten {count} {count === 1 ? "pause" : "pauses"}
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -288,7 +334,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     | null
   >(null);
   const [selectedClipKey, setSelectedClipKey] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<ScriptWord[]>([]);
   const [job, setJob] = useState<TranscriptJob | null>(() =>
     readJob(projectId),
   );
@@ -440,17 +486,26 @@ export const ScriptPanel = memo(function ScriptPanel({
     choose(clipKey(askedTranscript));
     useWorkspace.setState({ scriptTranscript: null });
   }, [askedTranscript]);
-  const selectedIds = useMemo(() => new Set(selected), [selected]);
-  const selectedClip =
-    clips.find((clip) => clipKey(clip) === selectedClipKey) ?? clips[0];
-  // Showing the first clip chooses it, so the picker stays on it when an edit moves it down
-  // the list, as cutting a take's first word does.
-  if (!selectedClipKey && selectedClip)
-    setSelectedClipKey(clipKey(selectedClip));
-  const active = views.find(
-    (transcript) =>
-      selectedClip && clipKey(transcript) === clipKey(selectedClip),
+  const selectedIds = useMemo(
+    () => new Set(selected.map((word) => word.id)),
+    [selected],
   );
+  const scripts = useMemo(
+    () => new Map(views.map((view) => [clipKey(view), view])),
+    [views],
+  );
+  const preferred =
+    views.find((view) => view.audible) ??
+    views.find((view) => view.start !== null) ??
+    views[0];
+  const selectedClip =
+    clips.find((clip) => clipKey(clip) === selectedClipKey) ??
+    (preferred && clips.find((clip) => clipKey(clip) === clipKey(preferred))) ??
+    clips[0];
+  // Media can arrive first. Keep the first script chosen, not the first file to load.
+  if (!selectedClipKey && selectedClip && preferred)
+    setSelectedClipKey(clipKey(selectedClip));
+  const active = selectedClip && scripts.get(clipKey(selectedClip));
   // Its scripts are left out while its timeline can't be read, so transcribing it again would fail.
   const offline = unreadable.find(
     ({ sourceFile }) => sourceFile === selectedClip?.sourceFile,
@@ -486,15 +541,30 @@ export const ScriptPanel = memo(function ScriptPanel({
     }
     return groups;
   }, [words]);
-  const selectedWords = useMemo(
-    () => selected.flatMap((id) => byId.get(id)?.[0] ?? []),
-    [byId, selected],
+  const locate = useCallback(
+    (point: ScriptWord) => {
+      const plays = byId.get(point.id);
+      return plays?.find((word) => word.clipId === point.clipId) ?? plays?.[0];
+    },
+    [byId],
   );
-  if (selectedWords.length !== selected.length)
-    setSelected(selectedWords.map((word) => word.id));
+  const selectedWords = useMemo(
+    () => selected.flatMap((word) => locate(word) ?? []),
+    [locate, selected],
+  );
+  if (selectedWords.length !== selected.length) setSelected(selectedWords);
   const kept = selectedWords.filter((word) => !word.cut).length;
   const removed = selectedWords.length - kept;
   const count = selectedWords.length || playing;
+  const length = selectedWords.reduce(
+    (range, word) => {
+      if (kept && word.cut) return range;
+      range.start = Math.min(range.start, word.timelineStart ?? word.start);
+      range.end = Math.max(range.end, word.timelineEnd ?? word.end);
+      return range;
+    },
+    { start: Infinity, end: 0 },
+  );
   const timeWidth = useMemo(
     () =>
       lines.reduce((width, line) => Math.max(width, lineTime(line).length), 0),
@@ -573,10 +643,6 @@ export const ScriptPanel = memo(function ScriptPanel({
     buttons.current = list?.querySelectorAll<HTMLElement>("[data-word-id]");
   }, [words]);
   useLayoutEffect(() => {
-    const locate = (point: ScriptWord) => {
-      const plays = byId.get(point.id);
-      return plays?.find((word) => word.clipId === point.clipId) ?? plays?.[0];
-    };
     let frame: number | undefined;
     if (reading.current) {
       const { word, top } = reading.current;
@@ -610,9 +676,9 @@ export const ScriptPanel = memo(function ScriptPanel({
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [byId, selectedWords]);
+  }, [locate, selectedWords]);
   useLayoutEffect(() => {
-    const marked = selected.flatMap((id) => byId.get(id) ?? []);
+    const marked = selected.flatMap(({ id }) => byId.get(id) ?? []);
     const mark = (pressed: boolean) => {
       for (const word of marked) {
         const button = buttons.current?.[word.index];
@@ -679,13 +745,8 @@ export const ScriptPanel = memo(function ScriptPanel({
       const from = anchor.current?.index;
       if (from === undefined || !words[from] || !words[to]) return;
       focus.current = words[to];
-      setSelected([
-        ...new Set(
-          words
-            .slice(Math.min(from, to), Math.max(from, to) + 1)
-            .map((item) => item.id),
-        ),
-      ]);
+      const range = words.slice(Math.min(from, to), Math.max(from, to) + 1);
+      setSelected([...new Map(range.map((word) => [word.id, word])).values()]);
     },
     [words],
   );
@@ -705,7 +766,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         return;
       }
       anchor.current = focus.current = word;
-      setSelected([word.id]);
+      setSelected([word]);
     },
     [seekTo, extendTo],
   );
@@ -796,7 +857,9 @@ export const ScriptPanel = memo(function ScriptPanel({
   }
 
   async function cut(
-    input: { action: "cut" | "restore" } | { action: "tighten"; leave: number },
+    input:
+      | { action: "cut" | "restore" }
+      | { action: "tighten"; leave: number; edges: TightenEdges },
   ) {
     const wordIds = selectedWords
       .filter((word) => word.cut === (input.action === "restore"))
@@ -848,11 +911,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           const at = range.start - closed;
           closed += range.end - range.start;
           if (range.also) also.push(timecode(at));
-          else if (
-            middle !== null &&
-            range.start <= middle &&
-            middle < range.end
-          )
+          if (middle !== null && range.start <= middle && middle < range.end)
             splice = at;
         }
         const saved =
@@ -864,7 +923,8 @@ export const ScriptPanel = memo(function ScriptPanel({
       scriptEdits.setState({
         projectId,
         composition: active.sourceFile,
-        cutAt: word?.timelineStart,
+        cutAt:
+          word && selectedWords.length > 1 ? "selection" : word?.timelineStart,
         saved: edit.then(
           ({ saved }) => saved,
           (error: unknown) =>
@@ -1030,6 +1090,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 ? clips.map((clip) => ({
                     value: clipKey(clip),
                     label: clip.label,
+                    hint: scripts.has(clipKey(clip)) ? "Transcript" : undefined,
                   }))
                 : [{ value: "", label: "No audio or video clips" }]
             }
@@ -1265,6 +1326,8 @@ export const ScriptPanel = memo(function ScriptPanel({
         <div className="script-selection-bar">
           <span>
             {count} {count === 1 ? "word" : "words"}
+            {selected.length > 0 &&
+              `, ${(length.end - length.start).toFixed(1)} s`}
             {!selected.length &&
               words.length > playing &&
               `, ${words.length - playing} cut`}
@@ -1342,10 +1405,14 @@ export const ScriptPanel = memo(function ScriptPanel({
             </>
           )}
           <TightenPauses
+            key={active.id}
+            script={active}
             words={words}
             selectedIds={selected.length ? selectedIds : null}
             busy={busy}
-            onTighten={(leave) => void cut({ action: "tighten", leave })}
+            onTighten={(leave, edges) =>
+              void cut({ action: "tighten", leave, edges })
+            }
           />
           {captionEdit?.kind === "text" && active && (
             <form
@@ -1389,7 +1456,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           {captionEdit?.kind === "transform" && active && activeCaptions && (
             <CaptionTransformFields
               captions={activeCaptions}
-              wordIds={selected}
+              wordIds={[...selectedIds]}
               busy={busy}
               onCancel={() => {
                 setCaptionEdit(null);
@@ -1401,7 +1468,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                   editCaptions(projectId, {
                     action: "transform",
                     transcriptId: active.id,
-                    wordIds: selected,
+                    wordIds: [...selectedIds],
                     transform,
                   }).then(() => setCaptionEdit(null)),
                 )
