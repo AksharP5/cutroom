@@ -587,6 +587,10 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     preserveDrawingBuffer: true,
   });
   if (!gl) throw new Error("WebGL2 is unavailable.");
+  const named = gl.getExtension("WEBGL_debug_renderer_info");
+  const software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(
+    String(gl.getParameter(named?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)),
+  );
   const compile = (type: number, source: string) => {
     const shader = gl.createShader(type)!;
     gl.shaderSource(shader, source);
@@ -1199,6 +1203,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       onScreen = picture;
     },
     isAvailable,
+    /** Whether this machine draws without a GPU, where one picture can take several frames. */
+    software,
     dispose() {
       if (disposed) return;
       disposed = true;

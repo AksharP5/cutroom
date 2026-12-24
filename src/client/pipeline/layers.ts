@@ -170,6 +170,7 @@ function layerQuery(
   to: number,
   drawsHtml: boolean,
   draftClip?: string,
+  drafted?: (clip: Clip) => Clip,
 ) {
   const { fps } = timeline;
   const zooms = timelineZooms(timeline, plan);
@@ -262,6 +263,7 @@ function layerQuery(
         if (placed) clip = placed;
         else if (clip.sceneSteps) return null;
       }
+      if (drafted) clip = drafted(clip);
       const partner = (edge: "in" | "out") =>
         timeline.clips.find(
           (other) =>
@@ -459,16 +461,28 @@ export function waitingForAngle(
   });
 }
 
-/** `drawsHtml`: whether the browser can draw HTML into a canvas, as `drawsHtml` in setting.ts. */
+/**
+ * `drawsHtml`: whether the browser can draw HTML into a canvas, as `drawsHtml` in setting.ts.
+ * `drafted`: a clip with the placement being dragged on it, which can uncover what lies beneath.
+ */
 export function frameLayersAt(
   timeline: Timeline,
   plan: Plan,
   frame: number,
   drawsHtml: boolean,
   draftClip?: string,
+  drafted?: (clip: Clip) => Clip,
 ) {
   return visible(
-    layerQuery(timeline, plan, frame, frame, drawsHtml, draftClip)(frame),
+    layerQuery(
+      timeline,
+      plan,
+      frame,
+      frame,
+      drawsHtml,
+      draftClip,
+      drafted,
+    )(frame),
   );
 }
 
