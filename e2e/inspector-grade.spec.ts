@@ -796,7 +796,8 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
   await colour.locator("summary").click();
   await expect(colour.getByRole("radio", { name: "This clip" })).toBeChecked();
   const slider = colour.getByRole("slider", { name: "Exposure" });
-  await slider.scrollIntoViewIfNeeded();
+  // Opening the section moves it up the panel a frame later. Hover waits for the slider to hold still.
+  await slider.hover();
   const box = (await slider.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
