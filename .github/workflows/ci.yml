@@ -1,6 +1,7 @@
 name: CI
 
-# A PR runs once, on the merge with main; main runs again after each landing.
+# A PR runs once, on the merge with main. Main runs again after each landing, unless a PR run
+# already passed the same files.
 on:
   push:
     branches: [main]
@@ -16,8 +17,55 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Finds the PR run that passed every suite on exactly the files main now has. If this job fails,
+  # the suites run.
+  tested:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      # PRs restore the build main saved, so main still runs when it has none for this source.
+      - id: hyperframes
+        uses: actions/cache/restore@v4
+        with:
+          key: &hyperframes-key hyperframes-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-node24-${{ hashFiles('vendor/hyperframes/**', 'vendor/@hyperframes/*/package.json', 'scripts/build-hyperframes.ts') }}
+          path: &hyperframes-paths |
+            vendor/@hyperframes/.build-id
+            vendor/@hyperframes/*/dist
+            vendor/@hyperframes/*/LICENSE
+            vendor/@hyperframes/*/README.md
+            vendor/@hyperframes/core/docs
+            vendor/@hyperframes/core/schemas
+            vendor/@hyperframes/share/src
+            vendor/@hyperframes/share/scripts
+          lookup-only: true
+      - id: find
+        if: steps.hyperframes.outputs.cache-hit == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A fork can upload an artifact with any name, so accept only this repository's own runs.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$(git rev-parse 'HEAD^{tree}')" \
+            --jq '.artifacts[].workflow_run | select(.head_repository_id == .repository_id) | .id')
+          for run in $runs; do
+            url=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+              --jq 'select(.path == ".github/workflows/ci.yml" and .event == "pull_request" and .conclusion == "success") | .html_url')
+            [ -n "$url" ] || continue
+            echo "run=$url" >> "$GITHUB_OUTPUT"
+            echo "These files already passed every suite in $url" >> "$GITHUB_STEP_SUMMARY"
+            break
+          done
+
   verify:
     name: verify (${{ matrix.suite }})
+    needs: tested
+    if: ${{ !cancelled() && !needs.tested.outputs.run }}
     runs-on: ubuntu-24.04
     # Browser jobs have 13 minutes outside Playwright for installs, a cold build, and artifacts.
     timeout-minutes: ${{ matrix.browser && 55 || 33 }}
@@ -71,16 +119,8 @@ jobs:
       # Every job restores the built packages; whichever job builds them on a miss saves them.
       - uses: actions/cache@v4
         with:
-          key: hyperframes-${{ runner.os }}-${{ runner.arch }}-bun1.4.4-node24-${{ hashFiles('vendor/hyperframes/**', 'vendor/@hyperframes/*/package.json', 'scripts/build-hyperframes.ts') }}
-          path: |
-            vendor/@hyperframes/.build-id
-            vendor/@hyperframes/*/dist
-            vendor/@hyperframes/*/LICENSE
-            vendor/@hyperframes/*/README.md
-            vendor/@hyperframes/core/docs
-            vendor/@hyperframes/core/schemas
-            vendor/@hyperframes/share/src
-            vendor/@hyperframes/share/scripts
+          key: *hyperframes-key
+          path: *hyperframes-paths
       - run: bun install --frozen-lockfile
       # Static FFmpeg from GitHub instead of apt: Ubuntu mirrors can stall apt-get until the job times out.
       - name: Install FFmpeg
@@ -145,7 +185,27 @@ jobs:
   # The one check main's ruleset requires, so the matrix can change without editing the rule.
   gate:
     if: always()
-    needs: verify
+    needs: [tested, verify]
     runs-on: ubuntu-24.04
     steps:
-      - run: test "${{ needs.verify.result }}" = success
+      - env:
+          TESTED: ${{ needs.tested.outputs.run }}
+        run: test -n "$TESTED" || test "${{ needs.verify.result }}" = success
+      # Name the files this PR run passed, for the run on main to find.
+      - id: files
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "$tree" > tested
+      - if: steps.files.outputs.tree
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-${{ steps.files.outputs.tree }}
+          path: tested
+          retention-days: 7
+          overwrite: true
