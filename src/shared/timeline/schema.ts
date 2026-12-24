@@ -487,7 +487,7 @@ export const ClipSchema = z.object({
       "An adjustment layer: a clip that draws nothing itself and applies its region and grade to the picture on the video tracks below it while it plays",
     ),
   style: ElementStyleSchema.default({}).describe(
-    "The clip's inline look, as setClip.style writes it: text style on text elements, fill, corner radius, shadow, blur, layout size, and fit on video and images. A field is left out when the clip sets no inline value Cutroom can read; the composition's stylesheets and animation then decide it.",
+    "The clip's inline look, as setClip.style writes it: text style on text elements, fill, corner radius, shadow, blur, layout size, blend mode, and fit on video and images. A field is left out when the clip sets no inline value Cutroom can read; the composition's stylesheets and animation then decide it.",
   ),
   grade: GradeSchema.nullable()
     .default(null)
@@ -1317,7 +1317,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         "Change a Cutroom title's look or motion; omitted fields keep their values. Refused for clips that are not titles.",
       ),
       style: ElementStyleEditSchema.optional().describe(
-        "Restyle any visual clip that is not a Cutroom title, written as inline CSS on its element: omitted fields keep their values, null removes one and hands it back to the composition's stylesheets. Text fields need an element clip, objectFit a video or image. Inline style draws over stylesheets but not over the composition's own animation of the same property.",
+        "Restyle any visual clip, written as inline CSS on its element. A Cutroom title takes only blend here; change the rest of its look with title: omitted fields keep their values, null removes one and hands it back to the composition's stylesheets. Text fields need an element clip, objectFit a video or image. Inline style draws over stylesheets but not over the composition's own animation of the same property.",
       ),
       keyframes: KeyframesSchema.nullable()
         .optional()
@@ -1887,6 +1887,8 @@ export const TimelineViewSchema = z.object({
   size: z
     .object({ width: z.number().positive(), height: z.number().positive() })
     .optional(),
+  /** The composition has a picture of its own besides its clips. */
+  drawsOutsideClips: z.boolean().optional(),
 });
 
 const seconds = z.number().nonnegative();

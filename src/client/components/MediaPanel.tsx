@@ -725,6 +725,26 @@ export function MediaPanel({
   );
   const cutroomUrl = `/projects/${encodeURIComponent(projectId)}`;
 
+  const [ffmpeg, setFfmpeg] = useState<"ready" | "missing" | "checking">(
+    "ready",
+  );
+  const readFfmpeg = () =>
+    api("/status", z.object({ ffmpeg: z.boolean() })).then(
+      (status) => status.ffmpeg,
+    );
+  useEffect(() => {
+    void readFfmpeg()
+      .then((found) => setFfmpeg(found ? "ready" : "missing"))
+      .catch((error: unknown) => console.warn("Status failed", error));
+  }, []);
+  const checkFfmpeg = async () => {
+    setFfmpeg("checking");
+    const found = await readFfmpeg().catch(() => false);
+    // Lengths, pictures and waveforms that failed without FFmpeg are all read again.
+    if (found) window.location.reload();
+    else setFfmpeg("missing");
+  };
+
   const latestLoad = useRef(0);
   const active = useRef(false);
   useEffect(() => {
@@ -1217,6 +1237,21 @@ export function MediaPanel({
               Cancel import
             </button>
           )}
+        </div>
+      )}
+      {ffmpeg !== "ready" && (
+        <div className="media-import-status" role="status">
+          <span>
+            Cutroom needs FFmpeg to read video and export. Install it with your
+            package manager.
+          </span>
+          <button
+            className="text-button"
+            disabled={ffmpeg === "checking"}
+            onClick={() => void checkFfmpeg()}
+          >
+            Check again
+          </button>
         </div>
       )}
       {message && (

@@ -43,6 +43,8 @@ type FieldProps = {
   /** Capture the source before a scrub, text edit, or run of arrow steps starts. */
   onStart?(): void;
   onCommit(value: number | null): void;
+  /** Takes a drag or arrow steps on a mixed field, which move every clip from its own value. */
+  onShift?(value: number): void;
   onPreview?(value: number): void;
   onCancel?(): void;
 };
@@ -68,6 +70,7 @@ function useValue({
   bounded = false,
   onStart,
   onCommit,
+  onShift,
   onPreview,
   onCancel,
 }: FieldProps) {
@@ -92,6 +95,7 @@ function useValue({
   const input = useRef<HTMLInputElement>(null);
   const cancelled = useRef(false);
   const stepping = useRef(false);
+  const shifting = useRef(false);
   const cancelPreview = useRef(onCancel);
   cancelPreview.current = onCancel;
   useEffect(
@@ -105,6 +109,8 @@ function useValue({
   const format = (next: number | null) =>
     bare && next !== null ? String(next) : formatField(next, unit, fps);
   const commit = () => {
+    const shift = shifting.current ? onShift : undefined;
+    shifting.current = false;
     if (draft === null) return;
     if (readOnly) {
       onCancel?.();
@@ -121,7 +127,8 @@ function useValue({
         throw new Error(
           `${label} must be between ${formatField(min, unit, fps)} and ${formatField(max, unit, fps)}.`,
         );
-      if (next !== value) onCommit(next);
+      if (shift && next !== null) shift(next);
+      else if (next !== value) onCommit(next);
       else onCancel?.();
     } catch (error) {
       onCancel?.();
@@ -187,7 +194,8 @@ function useValue({
       if (readOnly) return;
       if (!current) return;
       if (!current.moved) input.current?.focus();
-      else if (current.next !== current.value) onCommit(current.next);
+      else if (current.next !== current.value)
+        (mixed && onShift ? onShift : onCommit)(current.next);
       else onCancel?.();
     },
     onPointerCancel: () => endDrag(),
@@ -232,12 +240,14 @@ function useValue({
       onChange={(event) => {
         if (readOnly) return;
         if (draft === null) onStart?.();
+        shifting.current = false;
         setDraft(event.target.value);
       }}
       onBlur={() => {
         if (cancelled.current) {
           onCancel?.();
           stepping.current = false;
+          shifting.current = false;
           setDraft(null);
         } else commit();
         cancelled.current = false;
@@ -250,7 +260,10 @@ function useValue({
         ) {
           event.preventDefault();
           try {
-            if (draft === null) onStart?.();
+            if (draft === null) {
+              onStart?.();
+              shifting.current = mixed && !!onShift;
+            }
             const current =
               draft === null || draft.trim().toLowerCase() === "auto"
                 ? (value ?? 1)

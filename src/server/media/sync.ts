@@ -1,8 +1,8 @@
 import { Hono } from "hono";
-import { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath, mediaSettings } from "../../shared/media";
 import type { Project } from "../../shared/project";
+import { SyncRequestSchema } from "../../shared/timeline/audioRequests";
 import { TimelineError } from "../../shared/timeline/errors";
 import { syncCommands, syncFiles } from "../../shared/timeline/sync";
 import type { ProjectStore } from "../projects/store";
@@ -221,22 +221,6 @@ export function matchSound(a: Float64Array, b: Float64Array) {
   };
 }
 
-export const SyncRequestSchema = z.object({
-  clipIds: z
-    .array(z.string().min(1))
-    .min(2)
-    .describe(
-      "Clips of two or more files recorded together; their linked partners come too",
-    ),
-  cameraId: z
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "A clip of the camera file, which stays put. Omitted: the file whose role is camera, else the one on the upper picture track",
-    ),
-});
-
 const fileName = (src: string) => src.split("/").at(-1)!;
 
 /**
@@ -294,6 +278,7 @@ export function createSyncRoutes(
         files,
         synced.map(({ offset }) => offset),
       ),
+      camera: files.camera.src,
       synced,
       notice: `Synced. ${synced
         .map(({ src, offset }) => {
