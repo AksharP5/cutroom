@@ -1,0 +1,471 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { MotionSnapshotSchema } from "../src/shared/motion";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import type { CommandInput } from "../src/shared/timeline/schema";
+import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { browserExecutable } from "../src/server/hyperframes/render";
+import { createMotionRoutes } from "../src/server/projects/motion";
+import { createReviewService } from "../src/server/projects/review";
+import { createProjectStore } from "../src/server/projects/store";
+import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { projectFixture } from "./project-fixture";
+
+const clip = (inner = "Card", attributes = "") =>
+  `<div id="card" class="clip" data-label="Card" data-start="0" data-duration="8" data-track-index="0"${attributes}>${inner}</div>`;
+const page = ({ body = clip(), style = "", script = "", head = "" }) =>
+  `<!doctype html>
+<html>
+  <head>${head}
+    <style>
+      body { margin: 0; }
+${style}
+    </style>
+  </head>
+  <body>
+    <main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="8">
+      ${body}
+      <div id="other" class="clip" data-start="0" data-duration="8" data-track-index="1">Other</div>
+    </main>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+${script}
+      window.__timelines.main = tl;
+    </script>
+  </body>
+</html>`;
+
+async function fixture(
+  html: string,
+  files: Record<string, string> = {},
+  composition = "index.html",
+) {
+  const base = await projectFixture();
+  const routes = createTimelineRoutes(base.store, base.review);
+  base.app.route("/api/cutroom", routes);
+  base.app.route("/api/cutroom", createMotionRoutes(base.store, base.review));
+  const project = await base.store.create({ name: "Split by id" });
+  const file = join(project.path, composition);
+  for (const [path, content] of Object.entries({
+    ...files,
+    [composition]: html,
+  })) {
+    await mkdir(join(project.path, path, ".."), { recursive: true });
+    await writeFile(join(project.path, path), content);
+  }
+  const api = `/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await base.request(`${api}/timeline?composition=${composition}`)
+      ).json(),
+    );
+  return {
+    ...base,
+    api,
+    routes,
+    project,
+    read,
+    source: () => readFile(file, "utf8"),
+    edit: async (...commands: CommandInput[]) =>
+      base.request(`${api}/commands`, "POST", {
+        composition,
+        expectedRevision: (await read()).revision,
+        commands,
+      }),
+  };
+}
+
+const razor: CommandInput = {
+  type: "split",
+  clipIds: ["card"],
+  at: 90,
+  ids: { card: ["second"] },
+};
+/** The lines of `after` that `before` did not have, once every line of `before` is found in order. */
+function addedLines(before: string, after: string) {
+  const added: string[] = [];
+  const old = before.split("\n");
+  for (const line of after.split("\n"))
+    if (line === old[0]) old.shift();
+    else added.push(line.trim());
+  expect(old).toEqual([]);
+  return added;
+}
+const scriptOf = (html: string) =>
+  html.slice(html.lastIndexOf("<script>"), html.lastIndexOf("</script>"));
+
+test("a razor gives the second piece the clip's styles and animation, and undo restores the file", async () => {
+  const html = page({
+    body: clip('<b id="word">Hi</b><label for="word"></label>'),
+    style: `      #card, .plain { color: red; }
+      #card #word { color: blue; }`,
+    script: `      gsap.set("#card", { y: 5 });
+      tl.to("#card", { x: 100, duration: 4, onComplete: () => done() }, 1); // slide in
+      tl.from("#card #word, .plain", { opacity: 0, duration: 1 }, 2);`,
+  });
+  const f = await fixture(html);
+  try {
+    expect((await f.edit(razor)).status).toBe(200);
+    const after = await f.source();
+    expect(after).toMatch(/#card, \.plain,\s+#second \{ color: red; \}/);
+    const word = /<b id="(word-[\w-]+)">Hi<\/b><label for="([\w-]+)">/.exec(
+      after,
+    )!;
+    expect(word[2]).toBe(word[1]);
+    expect(after).toMatch(
+      new RegExp(`#card #word,\\s+#second #${word[1]} \\{ color: blue; \\}`),
+    );
+    expect(addedLines(scriptOf(html), scriptOf(after))).toEqual([
+      'gsap.set("#second", { y: 5 });',
+      'tl.to("#second", { x: 100, duration: 4 }, 1);',
+      `tl.from("#second #${word[1]}", { opacity: 0, duration: 1 }, 2);`,
+    ]);
+    expect((await f.request(`${f.api}/history/undo`, "POST", {})).status).toBe(
+      200,
+    );
+    expect(await f.source()).toBe(html);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a cut that moves the second piece moves its animation, from partway in when it had started", async () => {
+  const video = `<video id="card" class="clip" src="talk.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>`;
+  const html = page({
+    body: video,
+    script: `      tl.to("#card", { x: 100, duration: 4 }, 3);
+      tl.to("#card", { y: 50, duration: 1 }, 6);`,
+  });
+  const f = await fixture(html);
+  try {
+    const cut = async (from: number, to: number, id: string, piece: string) => {
+      const before = scriptOf(await f.source());
+      const response = await f.edit({
+        type: "removeRange",
+        from,
+        to,
+        ripple: true,
+        ids: { [id]: [piece] },
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      return addedLines(before, scriptOf(await f.source()));
+    };
+    expect(await cut(30, 60, "card", "second")).toEqual([
+      'tl.to("#second", { x: 100, duration: 4 }, 2);',
+      'tl.to("#second", { y: 50, duration: 1 }, 5);',
+    ]);
+    expect((await cut(60, 150, "second", "third")).join("")).toBe(
+      'tl.add(gsap.timeline({ paused: true }).to("#third", { x: 100, duration: 4 }, 2).to("#third", { y: 50, duration: 1 }, 5).addLabel("end").tweenFromTo(3, "end"),0,);',
+    );
+    expect((await cut(65, 70, "third", "fourth")).join("")).toContain(
+      '.tweenFromTo(3.166667, "end")',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("a second piece carries on its CSS animation", async () => {
+  const f = await fixture(
+    page({
+      body: clip('<i class="dot"></i>'),
+      style: `      @keyframes slide { to { left: 9px; } }
+      #card { animation: slide 5s 0.5s both; }
+      .dot { animation: slide 2s infinite; }`,
+    }),
+  );
+  try {
+    expect((await f.edit(razor)).status).toBe(200);
+    const delays = [
+      ...(await f.source()).matchAll(/animation-delay: (-[\d.]+)s/g),
+    ].map(([, delay]) => Number(delay));
+    expect(delays).toHaveLength(2);
+    expect(delays[0]).toBeCloseTo(-2.5, 4);
+    expect(delays[1]).toBeCloseTo(-3, 4);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a scene written in the page is split under a name of its own", async () => {
+  const f = await fixture(
+    page({
+      body: `<div id="card" data-composition-id="scene" data-start="0" data-duration="8" data-track-index="0"><p id="line">Hi</p><script>
+const inner = gsap.timeline({ paused: true });
+inner.to("#line", { x: 9, duration: 4 }, 0);
+window.__timelines["scene"] = inner;
+</script></div>`,
+    }),
+  );
+  try {
+    expect((await f.edit(razor)).status).toBe(200);
+    const second = (await f.source()).split('id="second"')[1]!;
+    const name = /data-composition-id="(scene-[\w-]+)"/.exec(second)![1]!;
+    const line = /<p id="(line-[\w-]+)"/.exec(second)![1]!;
+    expect(second).toContain(`window.__timelines["${name}"] = inner;`);
+    expect(second).toContain(`inner.to("#${line}", { x: 9, duration: 4 }, 0);`);
+  } finally {
+    await f.close();
+  }
+});
+
+const refusals: [
+  string,
+  Parameters<typeof page>[0],
+  string,
+  Record<string, string>?,
+][] = [
+  [
+    "a script that finds it by id",
+    { script: 'document.getElementById("card").textContent = "x";' },
+    "A script finds it by its ID.",
+  ],
+  [
+    "a loop",
+    { script: 'for (const x of [1]) tl.to("#card", { x }, 1);' },
+    "Its animation runs from a loop, condition or function.",
+  ],
+  [
+    "a position beside another animation",
+    { script: 'tl.to("#card", { x: 1 }, "<");' },
+    "Its animation is timed from a label or another animation.",
+  ],
+  [
+    "a random value",
+    { script: 'tl.to("#card", { x: "random(0, 9)" }, 1);' },
+    "Its animation uses random, function-based or changing values.",
+  ],
+  [
+    "a rule for what stands beside it",
+    { style: "#other + #card { color: red; }" },
+    "A style rule or animation picks it by its place beside other elements.",
+  ],
+  [
+    "a rule that excludes it",
+    { style: ".clip:not(#card) { color: red; }" },
+    "A style rule or animation names its ID inside another condition, such as :not().",
+  ],
+  [
+    "a linked stylesheet that names it",
+    { head: '<link rel="stylesheet" href="look.css">' },
+    "look.css names its ID.",
+    { "look.css": "#card { color: red; }" },
+  ],
+  [
+    "a linked script that names it",
+    { head: '<script src="draw.js"></script>' },
+    "draw.js names its ID.",
+    { "draw.js": 'document.querySelector("#card").remove();' },
+  ],
+];
+for (const [name, parts, reason, files] of refusals)
+  test(`${name} stops a split of that clip only, and says so`, async () => {
+    const html = page(parts);
+    const f = await fixture(html, files);
+    try {
+      const refused = await f.edit(razor);
+      expect(refused.status).toBe(422);
+      expect(await refused.json()).toMatchObject({
+        error: `Command 1 (split): Card can't be split. ${reason}`,
+      });
+      expect(await f.source()).toBe(html);
+      expect(
+        (await f.edit({ type: "split", clipIds: ["other"], at: 90 })).status,
+      ).toBe(200);
+    } finally {
+      await f.close();
+    }
+  });
+
+test("a split says nothing about animation it copied, and a later move still does", async () => {
+  const f = await fixture(
+    page({ script: 'tl.to("#card", { x: 100, duration: 4 }, 1);' }),
+  );
+  try {
+    const behind = async (command: CommandInput) => {
+      const done = Promise.withResolvers<{ clips: { clipId: string }[] }>();
+      const stop = f.routes.subscribeAnimationFeedback(
+        f.project.id,
+        done.resolve,
+      );
+      expect((await f.edit(command)).status).toBe(200);
+      const { clips } = await done.promise;
+      stop();
+      return clips.map(({ clipId }) => clipId);
+    };
+    expect(await behind(razor)).toEqual([]);
+    expect(
+      await behind({ type: "remove", clipIds: ["card"], ripple: true }),
+    ).toEqual(["second"]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a script with animation carried on from a cut can still be edited in Motion", async () => {
+  const scene = "compositions/scene.html";
+  const html = `<template><div data-composition-id="scene" data-width="640" data-height="360" data-fps="30" data-duration="8">
+<video id="card" class="clip" src="../talk.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>
+<div id="other" class="clip" data-start="0" data-duration="2" data-track-index="1">Other</div>
+<div id="third" class="clip" data-start="0" data-duration="2" data-track-index="2">Third</div>
+<script>
+const tl = gsap.timeline({ paused: true });
+tl.to("#card", { x: 100, duration: 6 }, 0);
+tl.to("#other", { x: 10, duration: 1 }, 0);
+window.__timelines["scene"] = tl;
+</script></div></template>`;
+  const f = await fixture(html, {}, scene);
+  try {
+    expect(
+      (
+        await f.edit({
+          type: "removeRange",
+          from: 90,
+          to: 120,
+          ripple: true,
+          ids: { card: ["second"] },
+        })
+      ).status,
+    ).toBe(200);
+    const nested = /tl\.add\([^]*?\n\);/.exec(await f.source())![0];
+    const motion = async (clipId: string) =>
+      MotionSnapshotSchema.parse(
+        await (
+          await f.request(
+            `${f.api}/motion?composition=${scene}&clipId=${clipId}`,
+          )
+        ).json(),
+      );
+    const other = await motion("other");
+    expect(other.animations[0]!.reason).toBeNull();
+    expect((await motion("second")).notices).toContain(
+      "Motion carried on from a cut stays in Source.",
+    );
+    const change = (body: Record<string, unknown>) =>
+      f.request(`${f.api}/motion`, "POST", { composition: scene, ...body });
+    const edited = await change({
+      clipId: "other",
+      expectedVersion: other.version,
+      animationId: other.animations[0]!.id,
+      change: { kind: "property", side: "to", name: "x", value: 25 },
+    });
+    expect(edited.status, await edited.clone().text()).toBe(200);
+    const third = await motion("third");
+    expect(third.fadeReason).toBeNull();
+    const faded = await change({
+      clipId: "third",
+      expectedVersion: third.version,
+      frame: 15,
+    });
+    expect(faded.status, await faded.clone().text()).toBe(200);
+    const after = await f.source();
+    expect(after).toContain('tl.to("#other", { x: 25, duration: 1 }, 0);');
+    expect(after).toContain(nested);
+  } finally {
+    await f.close();
+  }
+});
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a clip styled and animated by its id shows the same frames after a razor and a ripple cut",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-split-"));
+    const store = await createProjectStore({ dataDir: root });
+    const review = createReviewService(store);
+    const api = createHyperframesApi(store, review);
+    const app = new Hono()
+      .route("/api", api)
+      .route("/api/cutroom", createTimelineRoutes(store, review));
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 120,
+      fetch: (request) => app.fetch(request),
+    });
+    const run = async (args: string[], input?: Uint8Array) => {
+      const child = Bun.spawn(["ffmpeg", "-v", "error", ...args], {
+        stdin: input ?? "ignore",
+        stdout: "pipe",
+      });
+      const bytes = await new Response(child.stdout).bytes();
+      expect(await child.exited).toBe(0);
+      return bytes;
+    };
+    try {
+      const project = await store.create({ name: "Split" });
+      await run([
+        ..."-f lavfi -i testsrc2=s=320x180:r=30:d=8 -g 15 -pix_fmt yuv420p".split(
+          " ",
+        ),
+        join(project.path, "talk.mp4"),
+      ]);
+      await Bun.write(
+        join(project.path, "gsap.js"),
+        Bun.file("node_modules/gsap/dist/gsap.min.js"),
+      );
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><head><script src="gsap.js"></script><style>body{margin:0;background:#000}@keyframes fade{to{opacity:.2}}#talk{width:320px;height:180px;animation:fade 7s linear both}</style></head><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="8"><video id="talk" muted src="talk.mp4" data-start="0" data-duration="8" data-track-index="0"></video></main><script>
+window.__timelines = {};
+const tl = gsap.timeline({ paused: true });
+tl.fromTo("#talk", { scale: 1.4 }, { scale: 0.5, duration: 5, ease: "power2.inOut" }, 0.5);
+tl.to("#talk", { x: 80, duration: 2 }, 5);
+window.__timelines.main = tl;
+</script></body></html>`,
+      );
+      const base = `${server.url.origin}/api`;
+      const frame = async (at: number) => {
+        const response = await fetch(
+          `${base}/projects/${project.id}/thumbnail/index.html?t=${at / 30}&format=png&output=source`,
+        );
+        expect(response.status).toBe(200);
+        return run(
+          ["-i", "pipe:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+          await response.bytes(),
+        );
+      };
+      const edit = async (command: CommandInput) => {
+        const url = `${base}/cutroom/projects/${project.id}`;
+        const { revision } = TimelineViewSchema.parse(
+          await (await fetch(`${url}/timeline`)).json(),
+        );
+        const response = await fetch(`${url}/commands`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            expectedRevision: revision,
+            commands: [command],
+          }),
+        });
+        expect(response.status, await response.clone().text()).toBe(200);
+      };
+      const kept = [60, 89, 90, 91, 150, 151, 200];
+      const before = new Map<number, Uint8Array>();
+      for (const at of kept) before.set(at, await frame(at));
+      const expectSame = async (shown: (at: number) => number) => {
+        for (const at of kept) {
+          const now = await frame(shown(at));
+          const was = before.get(at)!;
+          expect(now.length).toBe(was.length);
+          const off = now.filter((value, i) => Math.abs(value - was[i]!) > 8);
+          expect(off.length / now.length, `frame ${at}`).toBeLessThan(0.002);
+        }
+      };
+      await edit({ type: "split", clipIds: ["talk"], at: 90 });
+      await expectSame((at) => at);
+      await edit({ type: "removeRange", from: 100, to: 150, ripple: true });
+      await expectSame((at) => (at < 100 ? at : at - 50));
+    } finally {
+      await api.dispose();
+      await store.close();
+      await server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);

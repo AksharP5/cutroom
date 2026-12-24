@@ -1190,8 +1190,13 @@ function run(
         clips,
         new Map(
           targets.flatMap((clip) =>
-            clip.sourceRestrictions?.copy
-              ? [[clip, clip.sourceRestrictions.copy] as const]
+            clip.sourceRestrictions?.split
+              ? [
+                  [
+                    clip,
+                    splitRefused(clip, clip.sourceRestrictions.split),
+                  ] as const,
+                ]
               : [],
           ),
         ),
@@ -1319,7 +1324,7 @@ function run(
         clips.filter((clip) => tracks.has(clip.track) && spans(clip)),
       ).filter(spans);
       for (const clip of cutting)
-        if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
+        if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
       if (report)
         for (const track of new Set(cutting.map((clip) => clip.track)))
           report(track, 0);
@@ -1499,7 +1504,7 @@ function run(
           for (const clip of reached) {
             const reason =
               clip.start < from && clipEnd(clip) > to
-                ? clip.sourceRestrictions?.copy
+                ? clip.sourceRestrictions?.split
                 : clip.start >= from && clipEnd(clip) <= to
                   ? clip.sourceRestrictions?.remove
                   : undefined;
@@ -1783,7 +1788,7 @@ function run(
           next.filter((clip) => tracks.has(clip.track) && spans(clip)),
         ).filter(spans);
         for (const clip of targets)
-          if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
+          if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
         const report = rippleObserver(timeline, own, batch.onRippleCut);
         if (report)
           for (const track of new Set(targets.map((clip) => clip.track)))
@@ -2050,7 +2055,7 @@ function run(
         next.filter((clip) => tracks.has(clip.track) && spans(clip)),
       ).filter(spans);
       for (const clip of targets)
-        if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
+        if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
       const report = rippleObserver(timeline, own, batch.onRippleCut);
       if (report)
         for (const track of new Set(targets.map((clip) => clip.track)))
@@ -5194,6 +5199,10 @@ export function slideRange(timeline: Timeline, clips: Clip[]) {
   }
 }
 
+/** Names the clip a split was refused for, and what stops it. */
+export const splitRefused = (clip: Clip, reason: string) =>
+  `${clip.label ?? clip.id} can't be split. ${reason}`;
+
 function refuseRippleCut(
   clip: Clip,
   timeline: Timeline,
@@ -5203,7 +5212,7 @@ function refuseRippleCut(
   const name = clip.label ?? clip.src?.split("/").at(-1) ?? clip.id;
   throw new TimelineError(
     "unsupported",
-    `${name} on ${track} can't be cut here. Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
+    `${name} on ${track} can't be cut here. ${clip.sourceRestrictions?.split ? `${clip.sourceRestrictions.split} ` : ""}Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
   );
 }
 
@@ -5719,7 +5728,7 @@ function cutTime(
       continue;
     }
     const reason = spans(clip)
-      ? clip.sourceRestrictions?.copy
+      ? clip.sourceRestrictions?.split
       : clip.start >= start && clipEnd(clip) <= end
         ? clip.sourceRestrictions?.remove
         : undefined;
@@ -6219,7 +6228,7 @@ function openTime(
         point < clipEnd(clip),
     );
     for (const clip of cut)
-      if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
+      if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
     if (cut.length) report?.(track, 0);
     next = splitClips(next, cut, point, timeline.fps, mint);
   }
@@ -6983,8 +6992,11 @@ function splitClips(
 ): Clip[] {
   if (!targets.length) return clips;
   for (const clip of targets)
-    if (clip.sourceRestrictions?.copy)
-      throw new TimelineError("unsupported", clip.sourceRestrictions.copy);
+    if (clip.sourceRestrictions?.split)
+      throw new TimelineError(
+        "unsupported",
+        splitRefused(clip, clip.sourceRestrictions.split),
+      );
   const regionPiece = (clip: Clip, side: "left" | "right") => {
     const region = shownRegion(clip);
     if (!region) return null;

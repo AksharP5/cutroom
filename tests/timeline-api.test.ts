@@ -1785,7 +1785,7 @@ test("MCP reports clips left whole by auto-select razor and refuses an explicit 
         {
           clipId: "lower",
           label: "Lower third",
-          reason: expect.stringContaining("animated by its id"),
+          reason: "Lower third can't be split. A script finds it by its ID.",
         },
       ]);
       expect(edited.timeline).not.toEqual(before.timeline);
@@ -1809,7 +1809,7 @@ test("MCP reports clips left whole by auto-select razor and refuses an explicit 
     });
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused.content)).toContain(
-      "Edit it in the source instead.",
+      "A script finds it by its ID.",
     );
     expect((await read()).timeline).toEqual(before.timeline);
   } finally {
@@ -1887,7 +1887,7 @@ for (const [name, command, expectedPicture] of [
       );
       const before = await read();
       const files = await fixture.files();
-      const reason = `Command 1 (${command.type}): Lower third on V2 can't be cut here. Turn off sync lock on V2 to ripple without it.`;
+      const reason = `Command 1 (${command.type}): Lower third on V2 can't be cut here. A script finds it by its ID. Turn off sync lock on V2 to ripple without it.`;
       const response = await fixture.request(`${api}/commands`, "POST", {
         expectedRevision: before.revision,
         commands: [command],

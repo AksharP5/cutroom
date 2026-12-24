@@ -48,6 +48,7 @@ import {
   TimelineError,
   applyAll,
   animationOrigin,
+  frameTime,
   canonicalSeconds,
   canonicalTimeline,
   clipEnd,
@@ -758,6 +759,7 @@ export function createTimelineRoutes(
     const origins = new Map<string, ClipOrigin>();
     const ripples: Ripple[] = [];
     const shifts = new Map<string, number>();
+    let last = current.parsed.timeline;
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
       : [];
@@ -831,6 +833,7 @@ export function createTimelineRoutes(
                 })
             : undefined,
           onApply: (before, after, command) => {
+            last = after;
             if (command.type === "join" && before === after) return;
             // A title or text clip given versions is lifted and replaced by a scene clip that
             // plays them. That reads as one change: the versions, not the lift and the insert.
@@ -909,6 +912,31 @@ export function createTimelineRoutes(
           retired: await usedClipIds(project),
         }),
     );
+    // How far each new piece's content moved, so its own animation can move with it.
+    const pieceShifts = new Map<string, number>();
+    if (origins.size) {
+      const sources = new Map(
+        timelineBefore.clips.map((clip) => [clip.id, clip]),
+      );
+      for (const clip of last.clips) {
+        const origin = origins.get(clip.id);
+        const source =
+          origin && "copyOf" in origin && sources.get(origin.copyOf);
+        if (source)
+          pieceShifts.set(
+            clip.id,
+            frameTime(
+              Math.round(
+                ((animationOrigin(clip, last.fps) -
+                  animationOrigin(source, timelineBefore.fps)) *
+                  last.fps.num) /
+                  last.fps.den,
+              ),
+              last.fps,
+            ),
+          );
+      }
+    }
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
     // Captions follow where their words play now, in the same undo step. A Script edit names
@@ -1011,6 +1039,7 @@ export function createTimelineRoutes(
         freezeExports,
         format,
         readBack,
+        pieceShifts,
       ),
       resized,
       size ?? frame,

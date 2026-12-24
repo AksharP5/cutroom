@@ -575,6 +575,7 @@ export const ClipSchema = z.object({
   sourceRestrictions: z
     .object({
       copy: z.string().optional(),
+      split: z.string().optional(),
       remove: z.string().optional(),
       text: z.string().optional(),
       title: z.string().optional(),

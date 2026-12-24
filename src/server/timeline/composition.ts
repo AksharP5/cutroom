@@ -134,6 +134,7 @@ import {
   clipEnd,
   frameTime,
   normalizeTimeline,
+  splitRefused,
   toFrames,
   toSeconds,
 } from "../../shared/timeline/apply";
@@ -152,6 +153,8 @@ import {
   localWindows,
 } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
+import { pageUses, splitEdits, splitPiece, splitRefusal } from "./splitPage";
+import type { LinkedUses, PageUses, SplitPiece } from "./splitPage";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
 import type { TrackMix } from "../../shared/timeline/tracks";
@@ -187,7 +190,7 @@ interface OwnedBytes {
   reach: number;
 }
 
-interface SourceElement {
+export interface SourceElement {
   tag: string;
   attrs: Record<string, string>;
   insidePicture?: true;
@@ -220,6 +223,8 @@ export interface ParsedComposition {
   ids: Set<string>;
   scripts: string[];
   scriptsAndStyles: string[];
+  /** What the page's scripts and stylesheets do with the ids they name. */
+  page: PageUses;
   fonts: ReadonlySet<string>;
   /** Measured source lengths in seconds, by `src`. */
   mediaLengths: ReadonlyMap<string, number>;
@@ -649,7 +654,31 @@ function readMarkup(html: string, scope: CompositionScope) {
     }
     return [...urls];
   };
-  return { ...tree, html, scope, all, styles, allStyles, sources, scenes };
+  /** The stylesheets and scripts the page links to, as authored. */
+  const linkedCode = () => [
+    ...new Set(
+      all.flatMap(({ tag, attrs }) =>
+        tag === "script" && attrs.src
+          ? [attrs.src]
+          : tag === "link" &&
+              attrs.href &&
+              /\bstylesheet\b/i.test(attrs.rel ?? "")
+            ? [attrs.href]
+            : [],
+      ),
+    ),
+  ];
+  return {
+    ...tree,
+    html,
+    scope,
+    all,
+    styles,
+    allStyles,
+    sources,
+    scenes,
+    linkedCode,
+  };
 }
 
 /** Local or remote media references, as authored `src` values. */
@@ -664,7 +693,7 @@ export function mediaSources(
   return compositionMarkup(html, scope).sources({ images, versions });
 }
 
-type CompositionMarkup = ReturnType<typeof readMarkup>;
+export type CompositionMarkup = ReturnType<typeof readMarkup>;
 
 const markupDeclaredFonts = new WeakMap<CompositionMarkup, readonly string[]>();
 const parsedMarkups = new WeakMap<ParsedComposition, CompositionMarkup>();
@@ -1243,6 +1272,8 @@ type ProjectionOptions = {
   mediaFiles?: ReadonlySet<string>;
   /** Every scene `src` known to play video or audio. */
   footageScenes?: ReadonlySet<string>;
+  /** What the project's own files linked from this page do with its elements. */
+  linked?: LinkedUses;
   /** Ignore studio preview `?hf-rev=` stamps when projecting compiled preview HTML. */
   stripAssetRevision?: boolean;
 };
@@ -1292,6 +1323,7 @@ export function projectTimeline(
     sorted(options.silentMedia),
     sorted(options.mediaFiles),
     sorted(options.footageScenes),
+    options.linked && [[...options.linked.ids], options.linked.animated],
     Boolean(options.stripAssetRevision),
   ]);
   const kept = projections.get(markup);
@@ -1311,6 +1343,7 @@ function projectMarkup(
     silentMedia = new Set(),
     mediaFiles,
     footageScenes,
+    linked,
     stripAssetRevision = false,
   }: ProjectionOptions = {},
 ): ParsedComposition {
@@ -1814,6 +1847,16 @@ function projectMarkup(
     }),
     ...(settings.sources && { sources: settings.sources }),
   });
+  const authored = all.filter(
+    (element) =>
+      element.tag === "script" ||
+      (element.tag === "style" &&
+        element.attrs["data-cutroom-track-stacking"] === undefined &&
+        element.attrs["data-cutroom-titles"] === undefined &&
+        element.attrs[TRANSITION_STYLE_ATTRIBUTE] === undefined &&
+        element.attrs[KEYFRAME_STYLE_ATTRIBUTE] === undefined &&
+        element.attrs[REGION_STYLE_ATTRIBUTE] === undefined),
+  );
   const parsed: ParsedComposition = {
     parseError: markup.parseError,
     html,
@@ -1837,18 +1880,18 @@ function projectMarkup(
     scripts: all
       .filter((element) => element.tag === "script")
       .map((element) => html.slice(element.openEnd, element.end)),
-    scriptsAndStyles: all
-      .filter(
-        (element) =>
-          element.tag === "script" ||
-          (element.tag === "style" &&
-            element.attrs["data-cutroom-track-stacking"] === undefined &&
-            element.attrs["data-cutroom-titles"] === undefined &&
-            element.attrs[TRANSITION_STYLE_ATTRIBUTE] === undefined &&
-            element.attrs[KEYFRAME_STYLE_ATTRIBUTE] === undefined &&
-            element.attrs[REGION_STYLE_ATTRIBUTE] === undefined),
-      )
-      .map((element) => html.slice(element.openEnd, element.end)),
+    scriptsAndStyles: authored.map((element) =>
+      html.slice(element.openEnd, element.end),
+    ),
+    page: pageUses(
+      authored,
+      (element) =>
+        html.slice(
+          element.openEnd,
+          nodes[element.index]!.own[1]?.[0] ?? element.end,
+        ),
+      linked,
+    ),
     fonts,
     mediaLengths: lengths,
   };
@@ -3250,14 +3293,17 @@ function cutAndTextRestrictions(
     if (!(error instanceof TimelineError)) throw error;
     return {
       copy: error.message,
+      split: error.message,
       remove: error.message,
       ...(clip.text !== null && {
         text: text ?? "This text's markup is misnested. Edit it in the source.",
       }),
     };
   }
+  const split = splitRefusal(parsed.page, element);
   const authoredId = element.attrs.id;
-  if (authoredId && parsed.scriptsAndStyles.length) {
+  const linked = authoredId && parsed.page.linked.ids.get(authoredId);
+  if (authoredId && (parsed.scriptsAndStyles.length || linked)) {
     let referenced: boolean;
     if (SIMPLE_ID.test(authoredId)) {
       referenced = referencedIds.has(authoredId);
@@ -3268,15 +3314,17 @@ function cutAndTextRestrictions(
       );
       referenced = parsed.scriptsAndStyles.some((item) => reference.test(item));
     }
-    if (referenced)
+    if (referenced || linked)
       return {
-        copy: `Clip ${clip.id} is styled or animated by its id, so a cut copy would lose that. Edit it in the source instead.`,
+        ...(split && { split }),
+        copy: `Clip ${clip.id} is styled or animated by its id, so a pasted copy would lose that. Edit it in the source instead.`,
         ...(text && { text }),
       };
   }
   if (hasDescendantId(element))
     return {
-      copy: `Clip ${clip.id} contains elements with ids, which a cut copy would duplicate. Edit it in the source instead.`,
+      ...(split && { split }),
+      copy: `Clip ${clip.id} contains elements with ids, which a pasted copy would duplicate. Edit it in the source instead.`,
       ...(text && { text }),
     };
   return text ? { text } : undefined;
@@ -3292,50 +3340,87 @@ function copyMarkup(
   hosted: (src: string) => HostedComposition,
   implicitLength: boolean | undefined,
   colorGroup: string | undefined,
+  piece: SplitPiece | null = null,
 ): string {
   const element = parsed.elements.get(template.id)!;
-  if (template.sourceRestrictions?.copy)
-    throw new TimelineError("unsupported", template.sourceRestrictions.copy);
   const source = parsed.html.slice(
     element.start,
     elementEnd(parsed, element, template.id),
   );
   const [first, ...inner] = scanHtmlOpeningTags(source);
   const origin = element.attrs["data-sync-origin"];
+  const changes: AttributeChange[] = [
+    ["id", clip.id],
+    ["data-hf-id", null],
+    ...(!template.authoredAudioGroupId &&
+    !clip.authoredAudioGroupId &&
+    template.hasAudio
+      ? [["data-audio-group", null] as const]
+      : []),
+    ...clipChanges(
+      elementClip(template, parsed.timeline.fps),
+      elementClip(clip, parsed.timeline.fps),
+      element,
+      parsed.timeline.fps,
+      normalizeTracks,
+      mix,
+      false,
+      0,
+      implicitLength,
+    ),
+    ...versionChanges(template, clip, element.attrs, hosted),
+    ...transitionChanges(element.attrs, clip, under, parsed.timeline.fps),
+    ...(origin !== undefined &&
+    clip.link !== null &&
+    clip.link !== template.link
+      ? [["data-sync-origin", clip.link] as const]
+      : []),
+    ...(colorGroup !== element.attrs[COLOR_GROUP_ATTRIBUTE]
+      ? [[COLOR_GROUP_ATTRIBUTE, colorGroup ?? null] as const]
+      : []),
+  ];
+  if (!piece)
+    return applyEdits(source, [
+      ...attributeEdits(first!, source, changes),
+      ...inner.flatMap((span) =>
+        attributeEdits(span, source, [["data-hf-id", null]]),
+      ),
+    ]);
+  const own = piece.attributes(
+    element.tag,
+    applyAttributeChangesToRecord(element.attrs, changes),
+    true,
+  );
+  const replaced = new Set(own.map(([name]) => name));
   return applyEdits(source, [
     ...attributeEdits(first!, source, [
-      ["id", clip.id],
-      ["data-hf-id", null],
-      ...(!template.authoredAudioGroupId &&
-      !clip.authoredAudioGroupId &&
-      template.hasAudio
-        ? [["data-audio-group", null] as const]
-        : []),
-      ...clipChanges(
-        elementClip(template, parsed.timeline.fps),
-        elementClip(clip, parsed.timeline.fps),
-        element,
-        parsed.timeline.fps,
-        normalizeTracks,
-        mix,
-        false,
-        0,
-        implicitLength,
-      ),
-      ...versionChanges(template, clip, element.attrs, hosted),
-      ...transitionChanges(element.attrs, clip, under, parsed.timeline.fps),
-      ...(origin !== undefined &&
-      clip.link !== null &&
-      clip.link !== template.link
-        ? [["data-sync-origin", clip.link] as const]
-        : []),
-      ...(colorGroup !== element.attrs[COLOR_GROUP_ATTRIBUTE]
-        ? [[COLOR_GROUP_ATTRIBUTE, colorGroup ?? null] as const]
-        : []),
+      ...changes.filter(([name]) => !replaced.has(name)),
+      ...own,
     ]),
-    ...inner.flatMap((span) =>
-      attributeEdits(span, source, [["data-hf-id", null]]),
-    ),
+    ...inner.flatMap((span) => {
+      const tag = span.name.toLowerCase();
+      const attrs = Object.fromEntries(
+        span.attributes.map((attribute) => [
+          attribute.name,
+          attribute.kind === "value" ? attribute.value : "",
+        ]),
+      );
+      const edits = attributeEdits(span, source, [
+        ["data-hf-id", null],
+        ...piece.attributes(tag, attrs, false),
+      ]);
+      if (tag !== "script" && tag !== "style") return edits;
+      const length = source.slice(span.end).search(new RegExp(`</${tag}`, "i"));
+      const text = source.slice(span.end, span.end + length);
+      return [
+        ...edits,
+        {
+          start: span.end,
+          end: span.end + length,
+          text: piece.content(tag, text),
+        },
+      ];
+    }),
   ]);
 }
 
@@ -4389,6 +4474,8 @@ export function patchComposition(
   format?: ProjectFormat,
   /** The media facts the caller reads the written source back with, so the two reads share one projection. */
   _readBack?: Pick<ProjectionOptions, "silentMedia" | "mediaFiles">,
+  /** Seconds each new piece plays later than the content it was cut from. A piece left out stays put. */
+  shifts: ReadonlyMap<string, number> = new Map(),
 ): string {
   const { html } = parsed;
   for (const c of edited.clips)
@@ -4839,6 +4926,7 @@ export function patchComposition(
     audioGroupAfterPass1: string | undefined;
   }
   const pendingNewClips: PendingNewClip[] = [];
+  const pieces: SplitPiece[] = [];
 
   if (newClips.length > 1)
     newClips.sort((a, b) => a.start - b.start || a.track - b.track);
@@ -4916,6 +5004,11 @@ export function patchComposition(
       const template = snapshot.timeline.clips.find(
         (item) => item.id === origin.clipId,
       )!;
+      if (template.sourceRestrictions?.copy)
+        throw new TimelineError(
+          "unsupported",
+          template.sourceRestrictions.copy,
+        );
       const last = getLastClip();
       at = last ? elementEnd(parsed, last[1], last[0]) : parsed.root.openEnd;
       anchor = last ? last[1] : null;
@@ -4952,7 +5045,22 @@ export function patchComposition(
             : templateEl.attrs["data-audio-group"];
     } else {
       const template = previous.get(origin.copyOf)!;
+      if (template.sourceRestrictions?.split)
+        throw new TimelineError(
+          "unsupported",
+          splitRefused(template, template.sourceRestrictions.split),
+        );
       const element = parsed.elements.get(template.id)!;
+      const shift = shifts.get(clip.id) ?? 0;
+      const piece = splitPiece(parsed, element, clip.id, {
+        elapsed:
+          toSeconds(clip.start, fps) -
+          shift -
+          (parseNumeric(element.attrs["data-start"]) ??
+            toSeconds(template.start, before.fps)),
+        shift,
+      });
+      if (piece) pieces.push(piece);
       at = elementEnd(parsed, element, template.id);
       anchor = element;
       prefix = `\n${indentOf(html, element.start)}`;
@@ -4970,6 +5078,7 @@ export function patchComposition(
         hostedComposition,
         implicit.get(clip.id),
         colorGroup,
+        piece,
       );
       audioGroupAfterPass1 =
         clip.authoredAudioGroupId !== template.authoredAudioGroupId
@@ -5327,6 +5436,17 @@ export function patchComposition(
   for (const [at, texts] of inserts)
     edits.push({ start: at, end: at, text: texts.join("") });
   edits.push(...addedGroupEdits);
+
+  if (pieces.length)
+    edits.push(
+      ...splitEdits(
+        parsed.page,
+        pieces,
+        before.clips.flatMap(({ id }) =>
+          current.has(id) ? [] : [parsed.elements.get(id)!],
+        ),
+      ),
+    );
 
   const output = applyEdits(html, edits);
   // A clip that names no length and starts after the composition ends shows nothing. Once the

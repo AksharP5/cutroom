@@ -611,7 +611,7 @@ test("cutCommands and tightenCommands enforce locked linked tracks and sourceRes
       hasAudio: false,
       link: "lk-1",
       sourceRestrictions: {
-        copy: "cannot split styled clip",
+        split: "cannot split styled clip",
         remove: "cannot delete styled clip",
       },
     }),

@@ -12,6 +12,7 @@ import {
   clipEnd,
   mergeRanges,
   rangeTracks,
+  splitRefused,
   toSeconds,
   trackLabel,
 } from "../../shared/timeline/apply";
@@ -990,7 +991,7 @@ export function cutCommands(
           leftAlone(timeline, clip.track, "cut these words"),
         );
       const restrictions = clip.sourceRestrictions;
-      if (!restrictions?.copy && !restrictions?.remove) continue;
+      if (!restrictions?.split && !restrictions?.remove) continue;
       const end = clip.start + clip.duration;
       let low = 0;
       let high = removed.length;
@@ -1004,7 +1005,7 @@ export function cutCommands(
         if (from >= end) break;
         const refused =
           clip.start < from && end > to
-            ? restrictions.copy
+            ? restrictions.split && splitRefused(clip, restrictions.split)
             : clip.start >= from && end <= to
               ? restrictions.remove
               : undefined;

@@ -31,6 +31,7 @@ import {
   parseComposition,
   scopeElements,
 } from "../timeline/composition";
+import { scriptUses, withoutNestedTimelines } from "../timeline/splitScript";
 import { projectMutationGuard } from "./authorization";
 import { lockedCompositionTracks } from "./lockedCompositionTracks";
 import { projectWritePath, resolveProjectPath } from "./path";
@@ -259,7 +260,8 @@ function timelineOwnership(
   };
 }
 
-function parseScript(code: string, start: number, rootId: string) {
+function parseScript(source: string, start: number, rootId: string) {
+  const { code, restore } = withoutNestedTimelines(source);
   const raw = parseGsapScriptAcornForWrite(code);
   if (!raw) return null;
   const parsed = parseGsapScript(code);
@@ -307,6 +309,7 @@ function parseScript(code: string, start: number, rootId: string) {
   }));
   return {
     code,
+    restore,
     start,
     raw,
     parsed,
@@ -444,6 +447,7 @@ function inspect(
     snapshot.reason =
       "Motion needs a unique authored element id in this composition. Use Source for this clip.";
   const scripts: Script[] = [];
+  let carriedOn = false;
   for (const script of all.filter((node) => node.tag === "script")) {
     if (script.attrs.src) {
       snapshot.notices.push("External JavaScript stays in Source.");
@@ -474,7 +478,12 @@ function inspect(
       continue;
     }
     scripts.push(parsed);
+    carriedOn ||= !!scriptUses(code)
+      ?.tweens.get(element.attrs.id ?? "")
+      ?.some(({ clock }) => clock.nested);
   }
+  if (carriedOn)
+    snapshot.notices.push("Motion carried on from a cut stays in Source.");
   if (scripts.filter((script) => script.raw.hasTimeline).length > 1)
     snapshot.reason ??=
       "Multiple GSAP timelines in this composition stay in Source.";
@@ -578,7 +587,7 @@ function inspect(
     if (isAudioKind(clip.kind) || clip.adjustment)
       return "Adding a fade needs a visual clip.";
     if (clip.title) return "Set a Cutroom title's fade in Title.";
-    if (clip.keyframes?.opacity || snapshot.animations.length)
+    if (clip.keyframes?.opacity || snapshot.animations.length || carriedOn)
       return "This clip already has motion.";
     // A mounted scene can add IDs that do not exist in this file's DOM yet.
     if (
@@ -626,7 +635,7 @@ function addFade(
   });
   const after =
     content.slice(0, fadeTimeline.start) +
-    script +
+    fadeTimeline.restore(script) +
     content.slice(fadeTimeline.start + fadeTimeline.code.length);
   const written = inspect(
     after,
