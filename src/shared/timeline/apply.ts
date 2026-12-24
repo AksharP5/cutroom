@@ -201,7 +201,10 @@ interface BatchState {
 
 /** Ids are never reused within a batch, so every created clip has one unambiguous origin. */
 interface Batch {
+  /** Ripples that moved the picture, which notes and markers follow. */
   ripples: Ripple[];
+  /** Every ripple, including one that only moved sound. */
+  allRipples: Ripple[];
   composition: string;
   clipboards: ReadonlyMap<string, readonly Clip[]>;
   /** Ids in the timeline and ids the project used before; a new clip takes none of them. */
@@ -234,7 +237,8 @@ interface Batch {
  * `silentMedia` every `src` known to hold no audio stream.
  */
 interface ApplyOptions {
-  ripples?: Ripple[];
+  ripples?: Batch["ripples"];
+  allRipples?: Batch["allRipples"];
   composition?: string;
   clipboards?: Batch["clipboards"];
   /** Observe each admitted command before the batch is written. */
@@ -627,6 +631,7 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   let next = run(timeline, command, batch, state);
   if (next === timeline) return timeline;
   if (offset !== batch.ripples.length) {
+    batch.allRipples.push(...batch.ripples.slice(offset));
     const picture = (clip: Clip) =>
       !isAudioKind(clip.kind) &&
       !clip.adjustment &&
@@ -689,6 +694,7 @@ export function apply(
   command: Command,
   {
     ripples = [],
+    allRipples = [],
     composition = "index.html",
     clipboards = new Map(),
     onSkip = () => {},
@@ -712,6 +718,7 @@ export function apply(
 ): Timeline {
   const next = applyIn(timeline, command, {
     ripples,
+    allRipples,
     composition,
     clipboards,
     reserved: usedNames(timeline, retired),
@@ -742,6 +749,7 @@ export function applyAll(
   commands: readonly Command[],
   {
     ripples = [],
+    allRipples = [],
     composition = "index.html",
     clipboards = new Map(),
     onApply,
@@ -767,6 +775,7 @@ export function applyAll(
   const origins = new Map<string, ClipOrigin>();
   const batch: Batch = {
     ripples,
+    allRipples,
     composition,
     clipboards,
     reserved: usedNames(timeline, retired),
