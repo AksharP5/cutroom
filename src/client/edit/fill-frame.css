@@ -1,0 +1,14 @@
+/* Fill and Fit, in the bar beside a clip that is not the frame's shape. */
+.edit-fill {
+  position: absolute;
+  z-index: 1;
+  border-radius: var(--radius-float);
+  background: var(--surface-float);
+  box-shadow: var(--shadow-float);
+  color: var(--text-primary);
+  font-size: var(--type-xs);
+  translate: -50% -50%;
+}
+.edit-fill:hover {
+  background: var(--surface-active);
+}
