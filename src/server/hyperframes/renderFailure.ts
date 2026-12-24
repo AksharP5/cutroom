@@ -45,6 +45,9 @@ const stages = {
   ],
 } satisfies Record<ExportStage["code"], [string, string]>;
 
+export const MISSING_BROWSER =
+  "Cutroom needs Google Chrome or Chromium for this. Install one, then try again. Chromium from the Snap Store does not work.";
+
 /** Keep browser diagnostics and stacks in the server log, and give the editor a next step. */
 export function renderFailure(reported: ExportStage["code"], cause: string) {
   // HyperFrames' chunk renderer fails inside capture, whichever startup step was last reported.
@@ -56,6 +59,8 @@ export function renderFailure(reported: ExportStage["code"], cause: string) {
   )?.[1];
   if (missing)
     return `${label} failed. The pictures extracted for clip ${missing} were not where frame capture looked for them. This is a Cutroom bug; try again, and report it if it repeats.`;
+  if (/\[BrowserManager\] No verified browser/.test(cause))
+    return MISSING_BROWSER;
   const prefix = `${label} failed.`;
   if (
     /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded|MB of temporary frame storage/i.test(

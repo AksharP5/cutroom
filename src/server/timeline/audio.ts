@@ -11,16 +11,17 @@ import {
   audioDbToGain,
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
-import {
-  DEFAULT_CARVE,
-  analyseCarveBands,
-  carveProfile,
-} from "@hyperframes/core/audio-carve";
+import { analyseCarveBands, carveProfile } from "@hyperframes/core/audio-carve";
 import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
-import { z } from "zod";
+import type { z } from "zod";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
+import type {
+  CarveRequestSchema,
+  DuckRequest,
+  LoudnessRequestSchema,
+} from "../../shared/timeline/audioRequests";
 import { clipEnd, frameTime } from "../../shared/timeline/apply";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import {
@@ -49,66 +50,6 @@ const ANALYSIS_RATE = 16_000;
 const METER_WINDOW = 0.4;
 /** Seconds of quiet, as the timeline plays it, that count as a pause in speech. */
 const MIN_PAUSE = 0.3;
-
-const clipId = z.string().min(1).max(200);
-/** A whole dialogue track in one request, such as 438 voice clips. */
-const MAX_CLIPS = 2_000;
-
-export const DuckRequestSchema = z.object({
-  bed: clipId.describe("The clip to duck, such as a music bed"),
-  voices: z
-    .array(clipId)
-    .min(1)
-    .max(MAX_CLIPS)
-    .optional()
-    .describe(
-      "The voice clips to duck under. Omit to use every other clip with sound that plays over the bed and is not named like music or effects",
-    ),
-  depth: z
-    .number()
-    .min(-40)
-    .max(-1)
-    .default(-12)
-    .describe("How far the bed comes down under the voice, in dB"),
-  attack: z
-    .number()
-    .min(0)
-    .max(2)
-    .default(0.25)
-    .describe("Seconds the bed takes to come down, ending as the voice starts"),
-  release: z
-    .number()
-    .min(0)
-    .max(5)
-    .default(0.6)
-    .describe("Seconds the bed takes to come back up after the voice stops"),
-});
-export type DuckRequest = z.infer<typeof DuckRequestSchema>;
-
-export const CarveRequestSchema = DuckRequestSchema.pick({
-  voices: true,
-}).extend({
-  bed: clipId.describe("The clip to carve, such as a music bed"),
-  strength: z
-    .number()
-    .min(0)
-    .max(1)
-    .default(DEFAULT_CARVE.strength)
-    .describe(
-      "How hard to carve, 0 to 1: deeper cuts in more of the bands the voice speaks in",
-    ),
-});
-
-export const LoudnessRequestSchema = z.object({
-  clipIds: z.array(clipId).min(1).max(MAX_CLIPS),
-  mode: z.literal("even").optional(),
-  target: z
-    .number()
-    .min(-40)
-    .max(-5)
-    .default(-16)
-    .describe("Integrated loudness to reach, in LUFS. Ignored in even mode"),
-});
 
 const ffmpeg = () => {
   const path = Bun.which("ffmpeg");
@@ -264,32 +205,18 @@ async function decodeClips(
   return pieces.map(({ sound }, index) => ({ sound, samples: samples[index] }));
 }
 
-/** Integrated loudness and true peak of a file, or of a clip played into the stereo mix. */
-export async function measureLoudness(
-  path: string,
-  part?: { clip: Clip; fps: Timeline["fps"] },
-  signal?: AbortSignal,
-) {
-  const sound = part && soundWindow(part.clip, part.fps);
-  const read =
-    sound && exactAudioRead(sound.from, sound.seconds, await probe(path));
-  // Preview and export play mono clips at unity in both channels. Meter finished files as stored.
-  const meter = part ? "ebur128=peak=true:dualmono=true" : "ebur128=peak=true";
-  const repeat =
-    sound &&
-    sound.seconds < METER_WINDOW &&
-    `aloop=loop=${Math.ceil(METER_WINDOW / sound.seconds)}:size=192000`;
+/** Integrated loudness and true peak of a finished file, metered as stored. */
+export async function measureLoudness(path: string, signal?: AbortSignal) {
   const { stderr } = await run(
     [
       "-hide_banner",
       "-nostats",
       ...localMediaInputOptions,
-      ...(read?.input ?? []),
       "-i",
       path,
       "-vn",
       "-af",
-      [read?.filter, repeat, meter].filter(Boolean).join(","),
+      "ebur128=peak=true",
       "-f",
       "null",
       "-",
@@ -312,12 +239,16 @@ export function normalizedGain(lufs: number, gain: number, target: number) {
   return Math.min(MAX_AUDIO_GAIN, Math.round(wanted * 1e6) / 1e6);
 }
 
-/** Share FFmpeg startup across cuts, with a separate meter and gate per clip. */
+/**
+ * Share FFmpeg startup across cuts, with a separate meter and gate per clip. A clip shorter than
+ * the meter's window has no loudness of its own unless `loopShort` repeats it to fill one.
+ */
 async function measureLevels(
-  project: Project,
+  project: Pick<Project, "path">,
   composition: string,
   fps: Timeline["fps"],
   clips: Clip[],
+  { loopShort = false, truePeak = false } = {},
 ) {
   const batchSize = 12;
   const batches: Clip[][] = [];
@@ -333,10 +264,16 @@ async function measureLevels(
       const { from, seconds } = soundWindow(clip, fps);
       const read = exactAudioRead(from, seconds, file);
       inputs.push(...localMediaInputOptions, ...read.input, "-i", path);
-      // ebur128's summary rounds peaks to tenths. Use the unrounded sample peak for the ceiling.
-      meters.push(
-        `[${i}:a:${file.audioStream}]${read.filter},ebur128@${i}=dualmono=true:framelog=verbose,astats@${i}=measure_perchannel=none:measure_overall=Peak_level[clip${i}]`,
-      );
+      const filters = [
+        read.filter,
+        ...(loopShort && seconds < METER_WINDOW
+          ? [`aloop=loop=${Math.ceil(METER_WINDOW / seconds)}:size=192000`]
+          : []),
+        `ebur128@${i}=dualmono=true:framelog=verbose${truePeak ? ":peak=true" : ""}`,
+        // ebur128's summary rounds peaks to tenths. Use the unrounded sample peak for the ceiling.
+        `astats@${i}=measure_perchannel=none:measure_overall=Peak_level`,
+      ];
+      meters.push(`[${i}:a:${file.audioStream}]${filters.join(",")}[clip${i}]`);
       outputs.push("-map", `[clip${i}]`);
     }
     // Separate output graphs can log over one another and drop a meter's clip ID in FFmpeg 7.
@@ -369,13 +306,22 @@ async function measureLevels(
           stderr,
         )?.[1],
       );
+      const peak = new RegExp(
+        `ebur128@${i} [^\\[]*Summary:[^\\[]*True peak:\\s+Peak:\\s+(-?[\\d.]+|-inf)`,
+      ).exec(stderr)?.[1];
       if (Number.isNaN(lufs) || Number.isNaN(samplePeak))
         throw new HttpError(422, `Could not measure ${clipName(clip)}.`);
       const measured =
-        frameTime(clip.duration, fps) >= METER_WINDOW && lufs > -70
+        (loopShort || frameTime(clip.duration, fps) >= METER_WINDOW) &&
+        lufs > -70
           ? lufs
           : null;
-      return { clip, measured, samplePeak };
+      return {
+        clip,
+        measured,
+        samplePeak,
+        truePeak: peak === undefined || peak === "-inf" ? null : Number(peak),
+      };
     });
   });
   return results.flat();
@@ -471,7 +417,7 @@ function gainCommands(clips: { clipId: string; volume: number }[]) {
 
 /** Set the selected clip gains as one undo step. */
 export async function loudnessPlan(
-  project: Project,
+  project: Pick<Project, "path">,
   composition: string,
   timeline: Timeline,
   request: z.infer<typeof LoudnessRequestSchema>,
@@ -493,33 +439,41 @@ export async function loudnessPlan(
       await measureLevels(project, composition, timeline.fps, clips),
     );
   }
-  const measured = await pooled(clips, async (clip) => {
-    // Measured at the file's own level, so the clip's current gain does not matter.
-    const { lufs, truePeak } = await measureLoudness(
-      await sourceOf(project, composition, clip),
-      { clip, fps: timeline.fps },
-    );
-    if (lufs === null)
-      throw new HttpError(
-        422,
-        `${clipName(clip)} is too quiet to measure: it is silent under the meter's gate.`,
-      );
-    const volume = normalizedGain(lufs, 1, request.target);
-    return {
-      clipId: clip.id,
-      measured: lufs,
-      truePeak,
-      volume,
-      reaches:
-        Math.round((lufs + audioGainToDb(volume)) * 10) / 10 === request.target
-          ? request.target
-          : Math.round((lufs + audioGainToDb(volume)) * 10) / 10,
-    };
+  const levels = await measureLevels(
+    project,
+    composition,
+    timeline.fps,
+    clips,
+    { loopShort: true, truePeak: true },
+  );
+  const measured = levels.flatMap(({ clip, measured, truePeak }) => {
+    if (measured === null) return [];
+    const volume = normalizedGain(measured, 1, request.target);
+    return [
+      {
+        clipId: clip.id,
+        measured,
+        truePeak,
+        volume,
+        reaches: Math.round((measured + audioGainToDb(volume)) * 10) / 10,
+      },
+    ];
   });
+  if (!measured.length)
+    throw new HttpError(
+      422,
+      clips.length > 1
+        ? "The selected clips are silent."
+        : `${clipName(clips[0]!)} is silent.`,
+    );
+  const silent = clips.length - measured.length;
   return {
     label: `Normalize loudness to ${request.target} LUFS`,
     commands: gainCommands(measured),
     clips: measured,
+    ...(silent > 0 && {
+      notice: `Left ${silent} silent ${silent === 1 ? "clip" : "clips"} at ${silent === 1 ? "its" : "their"} own gain.`,
+    }),
   };
 }
 
@@ -543,7 +497,7 @@ function speech(
     thresholdDb: Math.max(-60, Math.min(-30, level - 20)),
     minMs: MIN_PAUSE * 1000 * slowest,
   }).filter((pause) => toBed(pause.end) - toBed(pause.start) >= MIN_PAUSE);
-  const spans: { start: number; end: number }[] = [];
+  const spans: Speech[] = [];
   let from = 0;
   for (const pause of quiet) {
     if (pause.start > from)
@@ -554,6 +508,20 @@ function speech(
   return spans;
 }
 
+type Speech = { start: number; end: number };
+
+/** Speech with every pause shorter than `pause` seconds closed. */
+function joinSpeech(spans: readonly Speech[], pause: number) {
+  const joined: Speech[] = [];
+  for (const span of [...spans].sort((a, b) => a.start - b.start)) {
+    const last = joined.at(-1);
+    if (last && span.start - last.end < pause)
+      last.end = Math.max(last.end, span.end);
+    else joined.push({ ...span });
+  }
+  return joined;
+}
+
 /**
  * Volume points that bring the bed down by `depth` while any voice speaks: down over `attack`
  * before speech, up over `release` after it. Pauses too short to come back up in stay down.
@@ -562,17 +530,11 @@ function speech(
 export function duckPoints(
   bed: Clip,
   fps: Timeline["fps"],
-  spans: readonly { start: number; end: number }[],
+  spans: readonly Speech[],
   { depth, attack, release }: Pick<DuckRequest, "depth" | "attack" | "release">,
 ) {
   const length = frameTime(bed.duration, fps);
-  const merged: { start: number; end: number }[] = [];
-  for (const span of [...spans].sort((a, b) => a.start - b.start)) {
-    const last = merged.at(-1);
-    if (last && span.start - last.end < attack + release)
-      last.end = Math.max(last.end, span.end);
-    else merged.push({ ...span });
-  }
+  const merged = joinSpeech(spans, attack + release);
   if (!merged.length) return volumePoints(bed.automation, fps) ?? [];
   const floor = audioDbToGain(depth);
   const duck = (time: number) =>
@@ -628,6 +590,34 @@ export function duckPoints(
       point.gain !== points[index - 1]!.gain ||
       point.gain !== points[index + 1]!.gain,
   );
+}
+
+/**
+ * A duck in at most `limit` points, as a long talk has more pauses than a clip has points. The
+ * bed stays down through the shortest pauses until the rest fit; `held` is the longest of those.
+ */
+export function duckWithin(
+  bed: Clip,
+  fps: Timeline["fps"],
+  spans: readonly Speech[],
+  request: Pick<DuckRequest, "depth" | "attack" | "release">,
+  limit: number,
+) {
+  let phrases = joinSpeech(spans, request.attack + request.release);
+  let volume = duckPoints(bed, fps, phrases, request);
+  let held = 0;
+  while (volume.length > limit && phrases.length > 1) {
+    const pauses = phrases
+      .slice(1)
+      .map(({ start }, index) => start - phrases[index]!.end)
+      .sort((a, b) => a - b);
+    // A pause the bed comes back up in takes four points.
+    const excess = Math.ceil((volume.length - limit) / 4);
+    held = pauses[Math.min(excess, pauses.length) - 1]!;
+    phrases = joinSpeech(phrases, held + 1e-6);
+    volume = duckPoints(bed, fps, phrases, request);
+  }
+  return { volume, held };
 }
 
 /** The voices a bed is ducked under: those named, or every other clip with sound over it that is not a bed. */
@@ -694,7 +684,13 @@ export async function duckPlan(
       ),
     );
   });
-  const volume = duckPoints(bed, fps, spans, request);
+  const { volume, held } = duckWithin(
+    bed,
+    fps,
+    spans,
+    request,
+    MAX_AUTOMATION_POINTS,
+  );
   if (volume.length > MAX_AUTOMATION_POINTS)
     throw new HttpError(
       422,
@@ -707,6 +703,9 @@ export async function duckPlan(
     ] satisfies CommandInput[],
     voices: voices.map((voice) => voice.id),
     speech: spans.length,
+    ...(held > 0 && {
+      notice: `${clipName(bed)} stays down through pauses up to ${held.toFixed(1)} s. A clip holds ${MAX_AUTOMATION_POINTS} volume points.`,
+    }),
   };
 }
 

@@ -228,3 +228,29 @@ test("a person's speed change names the sync-locked track it also cut in their C
     await f.close();
   }
 });
+
+test("adding a clip on a new track is named by the clip, and still asks about the track", async () => {
+  const edits = await setup();
+  try {
+    const { timeline } = await edits.read();
+    const commands: CommandInput[] = [
+      { type: "setTrack", index: 1, kind: "video" },
+      {
+        type: "insert",
+        track: 1,
+        at: 0,
+        mode: "place",
+        clip: { kind: "title", text: "Hello", duration: 30 },
+      },
+    ];
+    const parsed = commands.map((command) => CommandSchema.parse(command));
+    expect(editLabel(parsed, timeline, "Edit", "done")).toBe(
+      'Added title "Hello" at 00:00:00:00',
+    );
+    expect(editLabel(parsed, timeline, "Edit", "pending")).toStartWith(
+      "Add video track 1",
+    );
+  } finally {
+    await edits.close();
+  }
+});

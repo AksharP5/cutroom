@@ -24,6 +24,7 @@ const tools = Array.from(cutroomToolRegistry, ([name, tool]) => {
       name !== "project_duplicate" &&
       name !== "lut_import" &&
       name !== "media_import" &&
+      name !== "web_media_download" &&
       projectId !== undefined &&
       !isSchemaOptional(projectId),
   };

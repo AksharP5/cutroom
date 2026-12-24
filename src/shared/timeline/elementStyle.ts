@@ -47,6 +47,26 @@ export const STYLE_FITS = [
   "scale-down",
 ] as const;
 
+/** How a clip mixes with the picture beneath it: the inspector's name and the CSS that draws it. */
+export const BLEND_MODES = {
+  screen: { label: "Screen", css: "screen" },
+  add: { label: "Add", css: "plus-lighter" },
+  lighten: { label: "Lighten", css: "lighten" },
+  "color-dodge": { label: "Colour dodge", css: "color-dodge" },
+  multiply: { label: "Multiply", css: "multiply" },
+  darken: { label: "Darken", css: "darken" },
+  "color-burn": { label: "Colour burn", css: "color-burn" },
+  overlay: { label: "Overlay", css: "overlay" },
+  "soft-light": { label: "Soft light", css: "soft-light" },
+  "hard-light": { label: "Hard light", css: "hard-light" },
+  difference: { label: "Difference", css: "difference" },
+} as const;
+export type BlendMode = keyof typeof BLEND_MODES;
+export const BLEND_NAMES = Object.keys(BLEND_MODES) as [
+  BlendMode,
+  ...BlendMode[],
+];
+
 const gradient = z.object({
   from: colour,
   to: colour,
@@ -93,6 +113,11 @@ const fields = {
   objectFit: z
     .enum(STYLE_FITS)
     .describe("How a video or image fills its box; video and image clips only"),
+  blend: z
+    .enum(BLEND_NAMES)
+    .describe(
+      "How the clip mixes with the picture on the tracks beneath it: screen or add for light leaks, flares and sparks shot on black, multiply for ink and paper on white, overlay or soft-light for texture and contrast. null draws it normally. Titles take it too",
+    ),
 };
 
 export const ElementStyleSchema = z.object(fields).partial();
@@ -115,6 +140,7 @@ export const ElementStyleEditSchema = z
     width: fields.width.nullable(),
     height: fields.height.nullable(),
     objectFit: fields.objectFit.nullable(),
+    blend: fields.blend.nullable(),
   })
   .partial();
 
@@ -193,6 +219,7 @@ export function styleDeclarations(style: ElementStyle) {
     width: px(style.width),
     height: px(style.height),
     "object-fit": style.objectFit ?? null,
+    "mix-blend-mode": style.blend ? BLEND_MODES[style.blend].css : null,
   };
 }
 export type StyleProperty = keyof ReturnType<typeof styleDeclarations>;

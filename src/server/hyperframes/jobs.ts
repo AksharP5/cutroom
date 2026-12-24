@@ -184,11 +184,7 @@ async function checkDelivery(
   let reduction = 0;
   for (let pass = 0; pass <= 3; pass++) {
     signal.throwIfAborted();
-    const { lufs, truePeak } = await measureLoudness(
-      delivery,
-      undefined,
-      signal,
-    );
+    const { lufs, truePeak } = await measureLoudness(delivery, signal);
     if (truePeak === null || lufs === null)
       throw new Error("Could not measure the encoded audio.");
     if (truePeak <= -1) {
