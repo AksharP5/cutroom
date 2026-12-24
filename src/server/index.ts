@@ -17,6 +17,7 @@ import { localServerUrl, PORT_TAKEN } from "../local/server";
 import { version } from "../shared/version";
 import { createApp } from "./app";
 import { HistoryBusyError, takeHistoryOwnership } from "./history/ownerLock";
+import { adoptEnvironment } from "./agents/environment";
 import { createLifetime, unavailable } from "./lifetime";
 
 // Register before startup so quitting the desktop during initialization is remembered.
@@ -48,6 +49,7 @@ const lifetime = createLifetime({
     !rolledBack() && (server.pendingRequests > 0 || !!runtime?.mcpSessions()),
   quietMs: () =>
     quietMs !== undefined && (onTrial() || !isInstalled()) ? 0 : quietMs,
+  adopt: adoptEnvironment,
   close: () => {
     void stop().catch((error: unknown) => {
       console.error("Cutroom could not close cleanly:", error);

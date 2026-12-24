@@ -5,6 +5,7 @@ import type { AgentCapabilities, AgentProvider } from "../../shared/agent";
 import { ClaudeRuntime, claudeCapabilities } from "./claude";
 import { CodexClient } from "./codex-client";
 import { CodexRuntime, codexCapabilities } from "./codex";
+import { environmentVersion, findCommand } from "./environment";
 import type { RuntimeFactory, RuntimeOptions } from "./runtime";
 
 export function createNativeRuntimeFactory(
@@ -38,13 +39,19 @@ export function createNativeRuntimeFactory(
           },
         }
       : {};
+  /** One process for every chat. One from an earlier environment is replaced once nothing uses it. */
   const codexClient = () => {
-    if (codex?.connected) return codex;
-    if (!Bun.which("codex"))
+    if (codex?.connected) {
+      if (codex.environment === environmentVersion || codex.busy) return codex;
+      codex.retire();
+    }
+    if (!findCommand("codex"))
       throw new Error(
         "Codex is not installed. Install and sign in to Codex, then refresh.",
       );
     codex = new CodexClient({
+      // Codex refuses to open a chat that another of its processes still has open.
+      after: codex && Promise.race([codex.exited, Bun.sleep(5_000)]),
       args: [
         "app-server",
         "--listen",
@@ -73,9 +80,10 @@ export function createNativeRuntimeFactory(
       const controller = new AbortController();
       discoveries.add(controller);
       try {
-        return provider === "codex"
-          ? await codexCapabilities(codexClient(), cwd)
-          : await claudeCapabilities(cwd, studioMcp(), controller.signal);
+        if (provider === "claude")
+          return await claudeCapabilities(cwd, studioMcp(), controller.signal);
+        const client = codexClient();
+        return await client.during(() => codexCapabilities(client, cwd));
       } catch (error) {
         return {
           provider,

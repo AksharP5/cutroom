@@ -24,9 +24,14 @@ const agentToken =
   process.env.CUTROOM_AGENT_TOKEN ?? externalHistoryCredential();
 
 const MessageSchema = z.object({
-  id: z.union([z.string(), z.number()]).optional(),
+  jsonrpc: z.literal("2.0"),
+  // Null answers a message whose own id could not be read.
+  id: z
+    .union([z.string(), z.number()])
+    .nullish()
+    .transform((id) => id ?? undefined),
   method: z.string().optional(),
-  params: z.looseObject({}).optional(),
+  params: z.unknown().optional(),
 });
 const PackageSchema = z.object({ version: z.string() });
 type Bridge = ReturnType<typeof startBridge>;
@@ -84,7 +89,12 @@ function startBridge({
   let current = true;
   let opened: (() => void) | undefined;
   createInterface({ input: child.stdout }).on("line", (line) => {
-    const { id, method } = MessageSchema.parse(JSON.parse(line));
+    const message = parse(line);
+    if (!message) {
+      console.error(line);
+      return;
+    }
+    const { id, method } = message;
     if (opened && id === initialize?.id) {
       opened();
       return;

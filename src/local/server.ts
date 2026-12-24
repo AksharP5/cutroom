@@ -144,12 +144,19 @@ export async function requestStop(
 
 export type LocalClient = "window" | "agent";
 
-/** Holds a request open while this process needs the server; the system closes it if we crash. */
-export async function holdServer(socket: string, client: LocalClient) {
+/**
+ * Holds a request open while this process needs the server; the system closes it if we crash. A
+ * window sends its environment along, so chats run in it even when an agent started the server.
+ */
+export async function holdServer(
+  socket: string,
+  client: LocalClient,
+  environment?: NodeJS.ProcessEnv,
+) {
   const response: IncomingMessage | undefined = await postImportSocket(
     socket,
     client === "window" ? "/connect?window" : "/connect",
-    "",
+    environment ? JSON.stringify(environment) : "",
   ).catch(() => undefined);
   if (response?.statusCode !== 200) {
     response?.resume();
@@ -179,11 +186,46 @@ interface ServerOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+/** Settings that choose an agent provider's account, endpoint or sandbox. */
+const providerSetting = /^(ANTHROPIC|CLAUDE|CODEX|OPENAI)/;
+
+/**
+ * What the server runs with. An agent's own provider settings stay out of it, since they would reach
+ * every chat; a window's are its owner's, apart from the marks of an agent that opened it.
+ */
+function serverEnvironment(
+  { runtimeBin, baseUrl, env = process.env }: ServerOptions,
+  client: LocalClient,
+): NodeJS.ProcessEnv {
+  const inherited =
+    client === "window"
+      ? env
+      : Object.fromEntries(
+          Object.entries(env).filter(([name]) => !providerSetting.test(name)),
+        );
+  return {
+    ...inherited,
+    CLAUDECODE: undefined,
+    CLAUDE_CODE_ENTRYPOINT: undefined,
+    CLAUDE_CODE_SSE_PORT: undefined,
+    CUTROOM_AGENT_TOKEN: undefined,
+    CUTROOM_PORT: new URL(baseUrl).port,
+    CUTROOM_URL: baseUrl,
+    ...(runtimeBin && {
+      PATH: `${runtimeBin}${delimiter}${env.PATH ?? ""}`,
+    }),
+    HYPERFRAMES_NO_TELEMETRY: "1",
+    DO_NOT_TRACK: "1",
+  };
+}
+
 /** Starts a server of its own session, or a child where the private socket cannot exist. */
 async function startServer(
-  { root, runtimeBin, baseUrl, env = process.env }: ServerOptions,
+  options: ServerOptions,
   dataDir: string,
+  client: LocalClient,
 ) {
+  const { root, runtimeBin, baseUrl, env = process.env } = options;
   mkdirSync(join(dataDir, "logs"), { recursive: true });
   const shared = await openImportSocket(
     importSocketPath(baseUrl, dataDir),
@@ -213,24 +255,12 @@ async function startServer(
       ? ["ignore", output, output]
       : ["ignore", output, output, "ipc"],
     env: {
-      ...env,
-      // Marks of the agent that happened to start the server, which would reach every chat it runs.
-      CLAUDECODE: undefined,
-      CLAUDE_CODE_ENTRYPOINT: undefined,
-      CLAUDE_CODE_SSE_PORT: undefined,
-      CUTROOM_AGENT_TOKEN: undefined,
-      CUTROOM_PORT: new URL(baseUrl).port,
-      CUTROOM_URL: baseUrl,
+      ...serverEnvironment(options, client),
       ...(shared && {
         CUTROOM_QUIET_MS:
           // A checkout's next start should run its current code.
           env.CUTROOM_QUIET_MS ?? String(runtimeBin ? QUIET_MS : 0),
       }),
-      ...(runtimeBin
-        ? { PATH: `${runtimeBin}${delimiter}${env.PATH ?? ""}` }
-        : {}),
-      HYPERFRAMES_NO_TELEMETRY: "1",
-      DO_NOT_TRACK: "1",
     },
   });
   closeSync(output);
@@ -316,7 +346,13 @@ export async function connectLocalServer(
       if (live.status === "ok") {
         const { version } = live;
         if (!expectedVersion || !version || version === expectedVersion) {
-          const held = await holdServer(socket, client);
+          const held = await holdServer(
+            socket,
+            client,
+            client === "window"
+              ? serverEnvironment(options, client)
+              : undefined,
+          );
           if (held !== "closing") {
             signal?.throwIfAborted();
             started?.detach();
@@ -351,7 +387,7 @@ export async function connectLocalServer(
         }
       }
       if (live.status === "free" && !starting)
-        started = await startServer(options, dataDir);
+        started = await startServer(options, dataDir, client);
       if (live.status === "unresponsive" && !starting)
         refuse(
           `Port ${port} is already in use and did not answer Cutroom's health check. Quit the other Cutroom or application on that port before opening Cutroom.`,

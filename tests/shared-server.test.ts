@@ -153,6 +153,182 @@ test("the server stops itself once nobody is connected, and only the local socke
   expect(await gone(baseUrl)).toBe(true);
 }, 30_000);
 
+/** What Claude and Codex are run with once a window is open on a server that `starter` began. */
+async function chatEnvironment(starter: "window" | "agent") {
+  const { home, baseUrl, env } = await workspace();
+  const commands = join(home, "owner-bin");
+  await mkdir(commands);
+  // Checking the sign-in outlasts starting Claude, so neither is stopped before it writes.
+  for (const name of ["claude", "codex"])
+    await writeFile(
+      join(commands, name),
+      `#!${process.execPath}
+const fs = require("node:fs");
+const file = ${JSON.stringify(join(home, name))} + "-" + process.argv[2];
+fs.writeFileSync(file + ".part", JSON.stringify(process.env));
+fs.renameSync(file + ".part", file);
+if (process.argv[2] === "auth") setTimeout(() => {}, 1_000);`,
+      { mode: 0o755 },
+    );
+  const owner = {
+    ...env,
+    PATH: `${commands}:${env.PATH}`,
+    CLAUDE_CONFIG_DIR: join(home, "owner-claude"),
+    OPENAI_BASE_URL: "http://owner.test",
+  };
+  const agent = {
+    ...env,
+    CLAUDECODE: "1",
+    CLAUDE_CONFIG_DIR: join(home, "agent-claude"),
+    ANTHROPIC_API_KEY: "agent-key",
+    OPENAI_BASE_URL: "http://agent.test",
+    CODEX_SANDBOX: "agent-sandbox",
+    HTTPS_PROXY: "http://agent-proxy.test",
+  };
+  const options = { root: repository, baseUrl };
+  if (starter === "agent")
+    await connectLocalServer({ ...options, env: agent, client: "agent" });
+  await connectLocalServer({ ...options, env: owner, client: "window" });
+  const { id } = await (
+    await fetch(`${baseUrl}/api/cutroom/projects`, {
+      method: "POST",
+      headers: { origin: baseUrl, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Chats" }),
+    })
+  ).json();
+  for (const provider of ["claude", "codex"])
+    await fetch(
+      `${baseUrl}/api/cutroom/agents/capabilities?provider=${provider}&projectId=${id}`,
+    );
+  const environment = async (run: string) => {
+    const file = Bun.file(join(home, run));
+    while (!(await file.exists())) await Bun.sleep(20);
+    const text = await file.text();
+    return JSON.parse(
+      text.replaceAll(home, "/home").replaceAll(new URL(baseUrl).port, "PORT"),
+    );
+  };
+  return {
+    chat: await environment("claude---output-format"),
+    signIn: await environment("claude-auth"),
+    codex: await environment("codex-app-server"),
+  };
+}
+
+test("chats run in the window's environment, whether it or an agent started the server", async () => {
+  const chats = await chatEnvironment("agent");
+  expect(chats.chat).toMatchObject({
+    CLAUDE_CONFIG_DIR: "/home/owner-claude",
+    OPENAI_BASE_URL: "http://owner.test",
+  });
+  expect(JSON.stringify(chats)).not.toContain("agent-");
+  expect(chats).toEqual(await chatEnvironment("window"));
+}, 30_000);
+
+/** Answers as Codex does, and keeps a turn that says "Wait" running until `finish` exists. */
+const standInCodex = (home: string) => `#!${process.execPath}
+const { appendFileSync, existsSync } = require("node:fs");
+const home = ${JSON.stringify(home)};
+const reply = (message) => console.log(JSON.stringify(message));
+const session = crypto.randomUUID();
+appendFileSync(home + "/codex-processes", process.pid + "\\n");
+for await (const line of require("node:readline").createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) continue;
+  const threadId = params.threadId ?? session + id;
+  const result = { config: {}, data: [], thread: { id: threadId }, turn: { id: "turn" } };
+  reply({ id, result });
+  if (method !== "turn/start") continue;
+  const finish = () => {
+    if (params.input[0].text.includes("Wait") && !existsSync(home + "/finish"))
+      return setTimeout(finish, 20);
+    reply({ method: "turn/completed", params: { threadId, turn: { id: "turn", status: "completed" } } });
+  };
+  finish();
+}
+`;
+
+test("reopening the window replaces Codex once no turn uses it, so one process is left", async () => {
+  const { home, baseUrl, env } = await workspace();
+  const commands = join(home, "owner-bin");
+  await mkdir(commands);
+  await writeFile(join(commands, "codex"), standInCodex(home), { mode: 0o755 });
+  const options = { root: repository, baseUrl };
+  await connectLocalServer({ ...options, env, client: "agent" });
+  const openWindow = (token: string) =>
+    connectLocalServer({
+      ...options,
+      env: {
+        ...env,
+        PATH: `${commands}:${env.PATH}`,
+        XDG_ACTIVATION_TOKEN: token,
+      },
+      client: "window",
+    });
+  const api = async (path: string, body?: object) => {
+    const response = await fetch(`${baseUrl}/api/cutroom${path}`, {
+      method: body ? "POST" : "GET",
+      headers: { origin: baseUrl, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    return response.json();
+  };
+  const settled = async (id: string) => {
+    for (;;) {
+      const { status } = await api(`/agents/sessions/${id}`);
+      if (status !== "running") return status;
+      await Bun.sleep(20);
+    }
+  };
+  const send = (id: string, text: string) =>
+    api(`/agents/sessions/${id}/turns`, { text, skills: [], attachments: [] });
+  const processes = async () => {
+    await Bun.sleep(200);
+    const started = (await readFile(join(home, "codex-processes"), "utf8"))
+      .trim()
+      .split("\n")
+      .map(Number);
+    const running = started.filter((pid) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    });
+    return { started: started.length, running: running.length };
+  };
+
+  let window = await openWindow("first");
+  const newChat = async (name: string) => {
+    const { id: projectId } = await api("/projects", { name });
+    const chat = { projectId, provider: "codex" };
+    return (await api("/agents/sessions", chat)).id;
+  };
+  const id = await newChat("One");
+  const other = await newChat("Two");
+  await send(id, "Go on");
+  expect(await settled(id)).toBe("idle");
+  await window.stop();
+
+  window = await openWindow("second");
+  await send(id, "Go on");
+  expect(await settled(id)).toBe("idle");
+  expect(await processes()).toEqual({ started: 2, running: 1 });
+  await send(other, "Wait");
+  await window.stop();
+
+  await openWindow("third");
+  await send(id, "Go on");
+  expect(await settled(id)).toBe("idle");
+  expect(await processes()).toEqual({ started: 2, running: 1 });
+  await writeFile(join(home, "finish"), "");
+  expect(await settled(other)).toBe("idle");
+  await send(id, "Go on");
+  expect(await settled(id)).toBe("idle");
+  expect(await processes()).toEqual({ started: 3, running: 1 });
+}, 30_000);
+
 test("work keeps the server up and is named to whoever asks it to stop", async () => {
   let work = { ...idle, exporting: true, transcribing: true };
   let closed = 0;
@@ -228,8 +404,18 @@ test.skipIf(process.platform !== "linux")(
     const dataHome = join(home, "share");
     const binHome = env.CUTROOM_BIN_HOME;
     const installRoot = join(dataHome, "cutroom/app");
+    const first = await packaged(home, "0.1.2");
+    const bridge = join(first, "resources/app/src/server/mcp/bridge.ts");
+    const unreadable =
+      '{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}';
+    await writeFile(
+      bridge,
+      `console.log("a stray line");
+console.log('${unreadable}');
+${await readFile(bridge, "utf8")}`,
+    );
     const { executable } = await installDesktop({
-      source: await packaged(home, "0.1.2"),
+      source: first,
       dataHome,
       binHome,
     });
@@ -243,16 +429,18 @@ test.skipIf(process.platform !== "linux")(
       toolChanges++;
     });
     cleanups.push(() => client.close());
-    await client.connect(
-      new StdioClientTransport({
-        command: executable,
-        args: ["mcp"],
-        env,
-        stderr: "ignore",
-      }),
-    );
+    const transport = new StdioClientTransport({
+      command: executable,
+      args: ["mcp"],
+      env,
+      stderr: "pipe",
+    });
+    let messages = "";
+    transport.stderr?.on("data", (chunk) => (messages += String(chunk)));
+    await client.connect(transport);
     expect((await client.listTools()).tools.length).toBeGreaterThan(50);
     expect(await answers(baseUrl)).toBe(false);
+    expect(messages).toBe("a stray line\n");
 
     const call = async (name: string, args: Record<string, unknown> = {}) => {
       const result = await client.callTool({ name, arguments: args });

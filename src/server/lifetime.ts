@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { describeWork } from "../shared/activeWork";
 import type { ActiveWork } from "../shared/activeWork";
 import type { StopRefusal } from "../local/server";
@@ -10,6 +11,7 @@ export const unavailable = (error: string) =>
     { status: 503, headers: { [UNAVAILABLE_HEADER]: "1" } },
   );
 
+const EnvironmentSchema = z.record(z.string(), z.string());
 const FIRST_CLIENT_MS = 30_000;
 const DRAIN_MS = 5_000;
 const CHECK_MS = 500;
@@ -24,6 +26,8 @@ export function createLifetime(options: {
   connected: () => boolean;
   /** Undefined keeps the server up until someone stops it. */
   quietMs: () => number | undefined;
+  /** Called with the environment of a window that connects. */
+  adopt?: (environment: Record<string, string>) => void;
   close: () => void;
 }) {
   const clients = new Map<object, { window: boolean; end: () => void }>();
@@ -128,7 +132,13 @@ export function createLifetime(options: {
       const { pathname, searchParams } = new URL(request.url);
       if (request.method !== "POST") return undefined;
       const window = searchParams.has("window");
-      if (pathname === "/connect") return closing ? refused() : connect(window);
+      if (pathname === "/connect") {
+        const environment = window && (await request.text());
+        if (closing) return refused();
+        if (environment)
+          options.adopt?.(EnvironmentSchema.parse(JSON.parse(environment)));
+        return connect(window);
+      }
       if (pathname !== "/stop") return undefined;
       const refusal = closing ? undefined : await stop(window);
       return refusal
