@@ -73,6 +73,7 @@ import {
   transitionHandoff,
 } from "./viewerHandoff";
 import { editPicture, followEditPicture } from "./editFrame";
+import { previewSettled } from "../lint";
 import { usePipeline } from "../pipeline/setting";
 import type { attachPipeline } from "../pipeline/pipeline";
 
@@ -417,6 +418,7 @@ export function Viewer({
       if (ready || handoff.kind === "failed") {
         replacement.current?.resolve(ready);
         replacement.current = null;
+        previewSettled(projectId);
       }
       if (needsPage)
         showWait(
@@ -476,6 +478,7 @@ export function Viewer({
     pipelineActive,
     preparationMessage,
     showWait,
+    projectId,
   ]);
 
   useLayoutEffect(() => {

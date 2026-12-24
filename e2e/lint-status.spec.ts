@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
 import { menuRow } from "./menus";
+import { waitForPreview } from "./preview-ready";
 
 const composition = (video: string) =>
   `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-width="1920" data-height="1080" data-duration="8" data-no-timeline>
@@ -222,4 +223,38 @@ test("mixed errors and warnings show only the error count in the header while Co
     "2 errors, 1 warning, 1 note",
   );
   await expect(findings.getByRole("button")).toHaveCount(4);
+});
+
+test("opening a project draws its picture before checking it", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Picture first" },
+      })
+    ).json(),
+  );
+  await writeFile(join(project.path, "index.html"), composition(""));
+  const asked: string[] = [];
+  page.on("request", (sent) => {
+    if (new URL(sent.url()).pathname.endsWith("/lint")) asked.push(sent.url());
+  });
+  const held = Promise.withResolvers<void>();
+  const wanted = Promise.withResolvers<void>();
+  await page.route("**/isolated-preview?*", async (route) => {
+    wanted.resolve();
+    await held.promise;
+    await route.continue();
+  });
+  await page.goto(`/#project/${project.id}`);
+  await wanted.promise;
+  await expect(page.locator('[data-clip="title"]')).toBeVisible();
+  // A check used to start at once and again 400 ms after the timeline was read.
+  await page.waitForTimeout(1_000);
+  expect(asked).toEqual([]);
+  held.resolve();
+  await waitForPreview(page);
+  await expect.poll(() => asked.length).toBe(1);
 });
