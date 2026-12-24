@@ -140,6 +140,18 @@ export async function createApp(
     if (error instanceof SyntaxError)
       return c.json({ error: "The request body is not valid JSON." }, 400);
     console.error(error);
+    if (
+      /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded/i.test(
+        error.message,
+      )
+    )
+      return c.json(
+        {
+          error:
+            "Not saved: the disk is full. Free some space, then try again.",
+        },
+        507,
+      );
     return c.json({ error: error.message }, 500);
   });
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
