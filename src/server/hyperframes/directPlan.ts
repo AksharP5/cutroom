@@ -12,7 +12,11 @@ import { frameTime } from "../../shared/timeline/time.ts";
 import { toSeconds } from "../../shared/timeline/apply.ts";
 import { BACKGROUND_ATTRIBUTE } from "../../shared/timeline/background.ts";
 import { EXPORT_FOLDER } from "../matte/export.ts";
-import { GRADE_ATTRIBUTE, readGrade } from "../../shared/timeline/grade.ts";
+import {
+  GRADE_ATTRIBUTE,
+  needsGradeCapture,
+  readGrade,
+} from "../../shared/timeline/grade.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look.ts";
 import {
@@ -1196,7 +1200,7 @@ export function planDirectExport(
     )
       continue;
     if (adjustment) {
-      const grade = readGrade(attribute(element, GRADE_ATTRIBUTE));
+      const grade = readGrade(attribute(element, GRADE_ATTRIBUTE), "layer");
       const track = Number(attribute(element, "data-track-index"));
       if (
         "restriction" in grade ||
@@ -1912,7 +1916,7 @@ export function placedClip(
     attrs[GRADE_ATTRIBUTE] ??
       (group === undefined ? undefined : colorGroups.get(group)),
   );
-  if ("restriction" in read)
+  if ("restriction" in read || needsGradeCapture(read.extras))
     return { reason: `${id} has a grade Cutroom cannot bake` };
   const grade = read.grade ? { grade: read.grade } : {};
   if (image && attrs["class"] !== "clip")

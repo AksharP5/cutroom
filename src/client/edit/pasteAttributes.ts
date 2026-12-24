@@ -5,7 +5,7 @@ import type {
   CommandInput,
   Timeline,
 } from "../../shared/timeline/schema";
-import { takesGrade } from "../../shared/timeline/grade";
+import { gradeForPaste, takesGrade } from "../../shared/timeline/grade";
 import { takesSpeed } from "../../shared/timeline/speed";
 import { TimelineError } from "../../shared/timeline/errors";
 
@@ -50,6 +50,7 @@ export function pasteAttributes(
     const video = picture && !isAudioKind(clip.kind) ? picture : undefined;
     const audio = sound && clip.hasAudio ? sound : undefined;
     const grade = video && takesGrade(video) && takesGrade(clip);
+    const copiedGrade = grade && gradeForPaste(clip, video.grade);
     const region =
       video &&
       (!video.region || video.region.effect === "zoom" || clip.adjustment);
@@ -96,7 +97,7 @@ export function pasteAttributes(
         ...(grade && { grade: null }),
         ...(effects && { fx: [] }),
       });
-    if (transform || region || (grade && video.grade) || audio)
+    if (transform || region || copiedGrade || audio)
       commands.push({
         type: "setClip",
         clipId,
@@ -111,7 +112,7 @@ export function pasteAttributes(
           keyframes: video.keyframes,
         }),
         ...(region && { region: video.region }),
-        ...(grade && video.grade && { grade: video.grade }),
+        ...(copiedGrade && { grade: copiedGrade }),
         ...(audio && { volume: audio.volume }),
         ...(effects && {
           fx: audio.fx.map(({ id, type, enabled, label, params }) => ({

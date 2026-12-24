@@ -64,16 +64,43 @@ function changedLayout(
   captions: Captions,
   input: Extract<CaptionsEdit, { action: "layout" }>,
 ) {
-  const previous = captions.layout;
+  const previous = captions.layout ?? {};
+  const {
+    bottom = previous.bottom,
+    fontSize = previous.fontSize,
+    hold = previous.hold,
+    textColor = previous.textColor,
+    highlightColor = previous.highlightColor,
+    wordsPerLine = previous.wordsPerLine,
+  } = input;
+  let lines = previous.lines;
+  if (input.lines === null) lines = undefined;
+  else if (input.lines) {
+    const chosen = new Set(lines?.flat());
+    const current = new Map(
+      captions.groups.map(({ words }) => [
+        words[0]!.id,
+        words.map(({ id }) => id),
+      ]),
+    );
+    const retained = new Set(input.lines.flat());
+    const hidden =
+      lines?.filter((ids) => ids.every((id) => !retained.has(id))) ?? [];
+    lines = input.lines
+      .filter(
+        (ids) =>
+          chosen.has(ids[0]!) || !Bun.deepEquals(current.get(ids[0]!), ids),
+      )
+      .concat(hidden);
+  }
   return {
-    bottom:
-      input.bottom === null ? undefined : (input.bottom ?? previous?.bottom),
-    fontSize:
-      input.fontSize === null
-        ? undefined
-        : (input.fontSize ?? previous?.fontSize),
-    hold: input.hold ?? previous?.hold,
-    lines: input.lines === null ? undefined : (input.lines ?? previous?.lines),
+    bottom: bottom ?? undefined,
+    fontSize: fontSize ?? undefined,
+    hold,
+    lines,
+    textColor: textColor ?? undefined,
+    highlightColor: highlightColor ?? undefined,
+    wordsPerLine: wordsPerLine ?? undefined,
   };
 }
 
@@ -322,7 +349,9 @@ export function createCaptionRoutes(
     if (
       input.action === "generate" ||
       (input.action === "layout" &&
-        (input.lines !== undefined || input.hold !== undefined))
+        (input.lines !== undefined ||
+          input.hold !== undefined ||
+          input.wordsPerLine !== undefined))
     ) {
       if (
         input.action === "layout" &&
