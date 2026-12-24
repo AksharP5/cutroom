@@ -25,7 +25,7 @@ test("export defaults read the chosen folder, fill numbering gaps and never rese
     };
     const initial = await defaults();
     expect(initial).toEqual({
-      directory: join(project.path, ".cutroom/renders"),
+      directory: join(project.path, "renders"),
       filename: "Cut.mp4",
     });
     expect(existsSync(initial.directory)).toBe(false);

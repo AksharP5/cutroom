@@ -44,6 +44,7 @@ import { projectMutationGuard } from "./authorization";
 import { projectStatePath, unavailableProjectFile } from "./path";
 import { onCopyQueue, stagedName } from "./mediaImport";
 import { reviewNotesOnly } from "./review";
+import { projectOutputs } from "../hyperframes/renders";
 import type { ReviewService } from "./review";
 import { projectSlug } from "./store";
 import type { ProjectStore } from "./store";
@@ -172,12 +173,19 @@ async function* walk(
 
 async function snapshot(root: string) {
   const entries: Entry[] = [];
+  let outputs: Set<string> | undefined;
   const skip = (path: string, parent: string, name: string) =>
     LEFT_BEHIND.has(path) ||
+    (path.startsWith("renders/") &&
+      /^\.cutroom-render-[\da-z]{6}$/i.test(name)) ||
     stagedName.test(name) ||
     // Atomic writes in progress.
     (parent === ".cutroom" && name.endsWith(".tmp"));
   for await (const { path, absolute, info } of walk(root, skip)) {
+    if (path.startsWith("renders/")) {
+      outputs ??= await projectOutputs({ path: root });
+      if (outputs.has(path)) continue;
+    }
     const mode = Number(info.mode & 0o777n);
     if (info.isDirectory()) entries.push({ kind: "directory", path, mode });
     else if (info.isFile()) entries.push(fileEntry(path, info));
