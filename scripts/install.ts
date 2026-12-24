@@ -103,7 +103,7 @@ function launcherScript(installRoot: string) {
     "fi",
     'CUTROOM_MANAGED_LAUNCHER=1 "$app_dir/current/cutroom" "$@"',
     "status=$?",
-    `if [ -f "$app_dir/${TRIAL_MARKER}" ] && [ -f "$app_dir/${ROLLBACK_MARKER}" ]; then`,
+    `if [ "$status" -ne 0 ] && [ -f "$app_dir/${TRIAL_MARKER}" ] && [ -f "$app_dir/${ROLLBACK_MARKER}" ]; then`,
     `  failed=$(cat "$app_dir/${TRIAL_MARKER}" 2>/dev/null || true)`,
     `  prev=$(cat "$app_dir/${ROLLBACK_MARKER}" 2>/dev/null || true)`,
     '  case "$prev" in',
@@ -138,7 +138,7 @@ async function refreshDesktopDatabase(applicationsDir: string) {
         : error instanceof Error
           ? error.message
           : String(error);
-    throw new Error(
+    console.warn(
       `Installed Cutroom, but the desktop cache could not refresh: ${detail}`,
     );
   }

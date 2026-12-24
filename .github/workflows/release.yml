@@ -25,6 +25,9 @@ jobs:
     name: Build and verify portable Linux release
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
     outputs:
       sha: ${{ steps.validate.outputs.sha }}
       version: ${{ steps.validate.outputs.version }}
@@ -49,14 +52,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cleaned=$(bun scripts/releaseCheck.ts sha "$INPUT_COMMIT")
-          sha=$(git rev-parse --verify "${cleaned}^{commit}")
+          trimmed=$(printf '%s' "$INPUT_COMMIT" | tr -d '[:space:]')
+          if ! [[ "$trimmed" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "Commit must be a 7 to 40 character hex SHA." >&2
+            exit 1
+          fi
+          sha=$(git rev-parse --verify "${trimmed}^{commit}")
           if ! git merge-base --is-ancestor "$sha" origin/main; then
             echo "Commit $sha is not on origin/main." >&2
             exit 1
           fi
-          bun scripts/releaseCheck.ts ci "$GITHUB_REPOSITORY" "$sha"
-          version=$(git show "$sha:package.json" | bun scripts/releaseCheck.ts version)
+          green_runs=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=push&head_sha=${sha}&status=completed&per_page=100" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')
+          if [ "${green_runs:-0}" -lt 1 ]; then
+            echo "No successful ci.yml push run found for ${sha}." >&2
+            exit 1
+          fi
+          version=$(git show "$sha:package.json" | node -e 'const fs = require("node:fs"); const p = JSON.parse(fs.readFileSync(0, "utf8")); process.stdout.write(typeof p.version === "string" ? p.version : "");')
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "package.json version must be plain major.minor.patch, got: ${version}" >&2
+            exit 1
+          fi
           tag="v${version}"
           if [ "$PUBLISH_DRAFT" = "true" ]; then
             if [ -n "$(git ls-remote --tags origin "refs/tags/${tag}")" ]; then
@@ -106,10 +123,6 @@ jobs:
           browser=$(bun -e 'import { chromium } from "@playwright/test"; process.stdout.write(chromium.executablePath())')
           echo "CUTROOM_BROWSER_PATH=$browser" >> "$GITHUB_ENV"
           echo "HYPERFRAMES_BROWSER_PATH=$browser" >> "$GITHUB_ENV"
-      - name: Run checks
-        run: |
-          bun run format:check
-          bun run check
       - name: Build portable package
         id: package
         env:
@@ -139,13 +152,12 @@ jobs:
           installed_link="$fake_home/.local/share/cutroom/app/current"
           test -x "$fake_home/.local/bin/cutroom"
           test -L "$installed_link"
-          installed_dir=$(realpath "$installed_link")
           test -f "$fake_home/.local/share/applications/io.github.AksharP5.Cutroom.desktop"
           if command -v desktop-file-validate >/dev/null 2>&1; then
             desktop-file-validate "$fake_home/.local/share/applications/io.github.AksharP5.Cutroom.desktop"
           fi
           CUTROOM_TEST_DESKTOP=1 \
-            CUTROOM_TEST_PACKAGE="$installed_dir" \
+            CUTROOM_TEST_PACKAGE="$installed_link" \
             CUTROOM_TEST_NO_SANDBOX=1 \
             bun test tests/desktop-runtime.test.ts
       - uses: actions/upload-artifact@v4
@@ -187,6 +199,7 @@ jobs:
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           SHA: ${{ needs.build-and-verify.outputs.sha }}
           VERSION: ${{ needs.build-and-verify.outputs.version }}
           ARCHIVE: ${{ needs.build-and-verify.outputs.archive }}
@@ -203,7 +216,7 @@ jobs:
             --draft \
             --target "$SHA" \
             --title "Cutroom ${VERSION}" \
-            --generate-notes \
+            --notes "" \
             "release/${ARCHIVE}" \
             "release/${CHECKSUM}")
           echo "Created draft release: ${url}" >> "$GITHUB_STEP_SUMMARY"

@@ -1,5 +1,6 @@
+import { existsSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
@@ -141,12 +142,13 @@ export async function createApp(
     return c.json({ error: error.message }, 500);
   });
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const mcpPaths = resolveManagedMcpPaths(root, process.execPath);
   const mcpCommand = [
     "env",
     `CUTROOM_DATA_DIR=${dataDir}`,
     ...(port === 4317 ? [] : [`CUTROOM_URL=${baseUrl}`]),
-    process.execPath,
-    join(root, "src/server/mcp/stdio.ts"),
+    mcpPaths.execPath,
+    join(mcpPaths.root, "src/server/mcp/stdio.ts"),
   ]
     .map((argument) => `'${argument.replaceAll("'", "'\\''")}'`)
     .join(" ");
@@ -311,5 +313,39 @@ export async function createApp(
           );
       })());
     },
+  };
+}
+
+/**
+ * When running from a managed desktop install (`<installRoot>/<version>/resources/app`),
+ * point external MCP commands through `<installRoot>/current` so saved commands keep working
+ * after auto-updates prune older versions.
+ */
+export function resolveManagedMcpPaths(
+  root: string,
+  execPath: string,
+): { root: string; execPath: string } {
+  const resolvedRoot = resolve(root);
+  if (
+    basename(resolvedRoot) !== "app" ||
+    basename(dirname(resolvedRoot)) !== "resources"
+  )
+    return { root: resolvedRoot, execPath };
+  const versionDir = resolve(resolvedRoot, "../..");
+  if (!existsSync(join(versionDir, ".cutroom-install.json")))
+    return { root: resolvedRoot, execPath };
+  const currentLink = join(dirname(versionDir), "current");
+  try {
+    if (!lstatSync(currentLink).isSymbolicLink())
+      return { root: resolvedRoot, execPath };
+  } catch {
+    return { root: resolvedRoot, execPath };
+  }
+  const versionPrefix = `${versionDir}/`;
+  return {
+    root: join(currentLink, "resources", "app"),
+    execPath: execPath.startsWith(versionPrefix)
+      ? join(currentLink, execPath.slice(versionPrefix.length))
+      : execPath,
   };
 }

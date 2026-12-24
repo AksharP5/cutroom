@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { createServer } from "node:net";
 import { delimiter, join } from "node:path";
+
+export class PortConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PortConflictError";
+  }
+}
 
 export function localServerUrl(rawPort = "4317") {
   const port = Number(rawPort);
@@ -38,7 +44,7 @@ async function health(
   try {
     value = await response.json();
   } catch {
-    throw new Error(
+    throw new PortConflictError(
       "Another application is using Cutroom's port. Set CUTROOM_PORT to an available port.",
     );
   }
@@ -51,7 +57,7 @@ async function health(
     !("ok" in value) ||
     value.ok !== true
   ) {
-    throw new Error(
+    throw new PortConflictError(
       "Another application is using Cutroom's port. Set CUTROOM_PORT to an available port.",
     );
   }
@@ -64,41 +70,17 @@ async function health(
   };
 }
 
-function allocateLocalPort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.unref();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      if (!address || typeof address === "string") {
-        probe.close(() =>
-          reject(new Error("Could not allocate a local Cutroom port.")),
-        );
-        return;
-      }
-      const { port } = address;
-      probe.close((error) => {
-        if (error) reject(error);
-        else resolve(port);
-      });
-    });
-  });
-}
-
 /** The desktop owns only the server process it started; an existing workspace keeps running. */
 export async function connectLocalServer(options: {
   root: string;
   runtimeBin?: string;
   baseUrl: string;
   expectedVersion?: string;
-  allowFallbackPort?: boolean;
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
 }) {
   options.signal?.throwIfAborted();
-  let targetUrl = options.baseUrl;
-  let existing = await health(targetUrl, options.signal);
+  let existing = await health(options.baseUrl, options.signal);
   if (existing.ok) {
     const versionMatches =
       !options.expectedVersion ||
@@ -107,7 +89,7 @@ export async function connectLocalServer(options: {
     if (versionMatches) {
       return {
         owned: false,
-        baseUrl: targetUrl,
+        baseUrl: options.baseUrl,
         version: existing.version,
         stop: async () => {},
       };
@@ -117,24 +99,21 @@ export async function connectLocalServer(options: {
     while (Date.now() < settleDeadline && existing.ok) {
       options.signal?.throwIfAborted();
       await new Promise((done) => setTimeout(done, 100));
-      existing = await health(targetUrl, options.signal);
+      existing = await health(options.baseUrl, options.signal);
       if (existing.ok && existing.version === options.expectedVersion) {
         return {
           owned: false,
-          baseUrl: targetUrl,
+          baseUrl: options.baseUrl,
           version: existing.version,
           stop: async () => {},
         };
       }
     }
     if (existing.ok) {
-      if (!options.allowFallbackPort) {
-        const port = new URL(targetUrl).port;
-        throw new Error(
-          `Cutroom ${existing.version} is already running on port ${port}; expected ${options.expectedVersion}.`,
-        );
-      }
-      targetUrl = `http://127.0.0.1:${await allocateLocalPort()}`;
+      const port = new URL(options.baseUrl).port;
+      throw new PortConflictError(
+        `Cutroom ${existing.version} is already running on port ${port}. Quit it before opening Cutroom ${options.expectedVersion}.`,
+      );
     }
   }
   options.signal?.throwIfAborted();
@@ -150,8 +129,8 @@ export async function connectLocalServer(options: {
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     env: {
       ...env,
-      CUTROOM_PORT: new URL(targetUrl).port,
-      CUTROOM_URL: targetUrl,
+      CUTROOM_PORT: new URL(options.baseUrl).port,
+      CUTROOM_URL: options.baseUrl,
       ...(options.runtimeBin
         ? { PATH: `${options.runtimeBin}${delimiter}${env.PATH ?? ""}` }
         : {}),
@@ -195,7 +174,7 @@ export async function connectLocalServer(options: {
         throw new Error(
           diagnostics.trim() || "The local editor stopped before it was ready.",
         );
-      const live = await health(targetUrl, options.signal);
+      const live = await health(options.baseUrl, options.signal);
       if (live.ok) {
         options.signal?.throwIfAborted();
         if (
@@ -203,10 +182,15 @@ export async function connectLocalServer(options: {
           live.version &&
           live.version !== options.expectedVersion
         )
-          throw new Error(
-            `Cutroom started server version ${live.version}, expected ${options.expectedVersion}.`,
+          throw new PortConflictError(
+            `Cutroom ${live.version} is already running on port ${new URL(options.baseUrl).port}. Quit it before opening Cutroom ${options.expectedVersion}.`,
           );
-        return { owned: true, baseUrl: targetUrl, version: live.version, stop };
+        return {
+          owned: true,
+          baseUrl: options.baseUrl,
+          version: live.version,
+          stop,
+        };
       }
       await new Promise((done) => setTimeout(done, 80));
     }

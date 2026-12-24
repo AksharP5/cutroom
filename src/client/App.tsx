@@ -250,7 +250,9 @@ export function App() {
     void updates
       .getState()
       .then((state) => {
-        if (active) setDesktopUpdate(state);
+        if (!active) return;
+        setDesktopUpdate(state);
+        if (state.switchError) showToast(state.switchError);
       })
       .catch(() => {});
     const unsubscribe = updates.subscribe((state) => {
@@ -696,7 +698,7 @@ export function App() {
               desktopUpdate.availableVersion && (
                 <button
                   type="button"
-                  className="home-update-button"
+                  className="text-button quiet"
                   title={`Cutroom ${desktopUpdate.availableVersion} is ready`}
                   disabled={restartingUpdate}
                   onClick={() => {
@@ -1330,6 +1332,53 @@ export function App() {
                     }}
                   />
                 </label>
+                <div className="settings-row">
+                  <span className="settings-agent-info">
+                    <span>Version {desktopUpdate.currentVersion}</span>
+                    <span className="settings-agent-status">
+                      {desktopUpdate.status === "checking"
+                        ? "Checking…"
+                        : desktopUpdate.status === "downloading" &&
+                            desktopUpdate.availableVersion
+                          ? `Downloading ${desktopUpdate.availableVersion}…`
+                          : desktopUpdate.status === "ready" &&
+                              desktopUpdate.availableVersion
+                            ? `${desktopUpdate.availableVersion} ready`
+                            : "Up to date"}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={
+                      desktopUpdate.status === "checking" ||
+                      desktopUpdate.status === "downloading"
+                    }
+                    onClick={() => {
+                      void window.cutroomDesktop?.updates
+                        ?.checkNow()
+                        .then(setDesktopUpdate)
+                        .catch((error: unknown) =>
+                          showToast(
+                            error instanceof Error
+                              ? error.message
+                              : String(error),
+                          ),
+                        );
+                    }}
+                  >
+                    Check now
+                  </button>
+                </div>
+                {desktopUpdate.lastRolledBackVersion && (
+                  <p className="field-help">
+                    Cutroom {desktopUpdate.lastRolledBackVersion} failed to open
+                    and was rolled back.
+                  </p>
+                )}
+                {desktopUpdate.error && (
+                  <p className="field-help">{desktopUpdate.error}</p>
+                )}
               </section>
             )}
             <section className="settings-group">

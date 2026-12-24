@@ -17,8 +17,13 @@ import {
   connectLocalServer,
   isApplicationUrl,
   localServerUrl,
+  PortConflictError,
 } from "./runtime";
-import { createDesktopUpdater, type DesktopUpdateState } from "./updater";
+import {
+  checkServerBusy,
+  createDesktopUpdater,
+  type DesktopUpdateState,
+} from "./updater";
 
 app.setName("Cutroom");
 app.commandLine.appendSwitch("enable-blink-features", "CanvasDrawElement");
@@ -34,29 +39,21 @@ if (process.platform === "linux") {
   // matrix and measured no playback cost; see scripts/desktop-colour.ts.
   app.commandLine.appendSwitch("disable-gpu-memory-buffer-video-frames");
 }
-const dataHome = resolve(
-  process.env.XDG_DATA_HOME || join(homedir(), ".local/share"),
+// Match the server's data folder; XDG_DATA_HOME affects only the desktop install location.
+const dataDir = resolve(
+  process.env.CUTROOM_DATA_DIR || join(homedir(), ".local", "share", "cutroom"),
+);
+const installDataHome = resolve(
+  process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"),
 );
 const binHome = resolve(
-  process.env.CUTROOM_BIN_HOME || join(homedir(), ".local/bin"),
-);
-const dataDir = resolve(
-  process.env.CUTROOM_DATA_DIR || join(dataHome, "cutroom"),
+  process.env.CUTROOM_BIN_HOME || join(homedir(), ".local", "bin"),
 );
 const userData = join(dataDir, "desktop");
 mkdirSync(userData, { recursive: true });
 app.setPath("userData", userData);
 if (process.env.CUTROOM_NO_SANDBOX === "1")
   app.commandLine.appendSwitch("no-sandbox");
-
-const ActiveWorkSchema = z.object({
-  activeWork: z
-    .object({
-      exporting: z.boolean(),
-      agentRunning: z.boolean(),
-    })
-    .optional(),
-});
 
 let window: BrowserWindow | undefined;
 let server: Awaited<ReturnType<typeof connectLocalServer>> | undefined;
@@ -95,21 +92,17 @@ async function readAppVersion(root: string): Promise<string> {
 async function busyUpdateReason(baseUrl: string): Promise<string | null> {
   if (imports.size > 0)
     return "Wait for the media import to finish before updating.";
-  try {
-    const response = await fetch(`${baseUrl}/api/cutroom/status`, {
-      signal: AbortSignal.timeout(1_500),
-    });
-    if (!response.ok) return null;
-    const status = ActiveWorkSchema.safeParse(await response.json());
-    if (!status.success || !status.data.activeWork) return null;
-    if (status.data.activeWork.exporting)
-      return "Wait for the export to finish or cancel it before updating.";
-    if (status.data.activeWork.agentRunning)
-      return "Wait for the agent to finish before updating.";
-  } catch {
-    /* Server may already be stopping. */
-  }
-  return null;
+  return checkServerBusy(baseUrl);
+}
+
+function currentExecutablePath(): string {
+  const installRoot = resolve(
+    process.env.CUTROOM_UPDATE_INSTALL_ROOT ??
+      join(installDataHome, "cutroom/app"),
+  );
+  return app.isPackaged
+    ? join(installRoot, "current", "cutroom")
+    : process.execPath;
 }
 
 function relaunchExecutable(executablePath: string) {
@@ -124,6 +117,18 @@ function relaunchExecutable(executablePath: string) {
     env,
   });
   child.unref();
+}
+
+function showStartupError(message: string) {
+  console.error(message);
+  if (
+    app.commandLine.getSwitchValue("ozone-platform") === "headless" ||
+    (process.platform === "linux" &&
+      !process.env.DISPLAY &&
+      !process.env.WAYLAND_DISPLAY)
+  )
+    return;
+  dialog.showErrorBox("Cutroom could not open", message);
 }
 
 function broadcastUpdateState(state: DesktopUpdateState) {
@@ -142,7 +147,7 @@ async function start() {
   updater = createDesktopUpdater({
     currentVersion,
     userDataDir: userData,
-    dataHome,
+    dataHome: installDataHome,
     binHome,
     installRoot: process.env.CUTROOM_UPDATE_INSTALL_ROOT,
     feedUrl: process.env.CUTROOM_UPDATE_FEED_URL,
@@ -155,23 +160,18 @@ async function start() {
   });
   await updater.init();
 
-  if (process.env.CUTROOM_TEST_FAIL_BEFORE_WINDOW === "1")
-    throw new Error("Simulated startup failure before opening the window.");
-
-  const requestedUrl = localServerUrl(process.env.CUTROOM_PORT);
+  const baseUrl = localServerUrl(process.env.CUTROOM_PORT);
   const runtimeBin = app.isPackaged
     ? join(process.resourcesPath, "runtime", "bin")
     : undefined;
   server = await connectLocalServer({
     root,
-    baseUrl: requestedUrl,
+    baseUrl,
     expectedVersion: currentVersion,
-    allowFallbackPort: !process.env.CUTROOM_PORT,
     runtimeBin,
     signal: lifetime.signal,
   });
   if (quitting) return;
-  const baseUrl = server.baseUrl;
   window = new BrowserWindow({
     title: "Cutroom",
     width: 1640,
@@ -272,6 +272,11 @@ async function start() {
       return updater?.setEnabled(enabled);
     },
   );
+  ipcMain.handle("cutroom:update-check", async (event) => {
+    if (!fromCutroom(event))
+      throw new Error("Only Cutroom can check for updates.");
+    return updater?.checkNow({ manual: true });
+  });
   ipcMain.handle("cutroom:update-restart", async (event) => {
     if (!fromCutroom(event))
       throw new Error("Only Cutroom can restart to apply an update.");
@@ -343,7 +348,7 @@ async function start() {
     window.webContents.openDevTools({ mode: "detach" });
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
+if (!app.requestSingleInstanceLock()) app.exit(0);
 else {
   app.on("second-instance", () => {
     if (window?.isMinimized()) window.restore();
@@ -370,11 +375,30 @@ else {
           ? await busyUpdateReason(server.baseUrl)
           : null;
       await server?.stop();
-      if (shouldActivate && !busy && updater) {
-        const activated = await updater.activatePendingUpdate(restartForUpdate);
-        if (restartForUpdate && activated) relaunchPath = activated.executable;
+      if (shouldActivate && updater) {
+        if (busy) {
+          if (restartForUpdate) {
+            await updater.recordSwitchError(busy);
+            relaunchPath = currentExecutablePath();
+          }
+        } else {
+          try {
+            const activated =
+              await updater.activatePendingUpdate(restartForUpdate);
+            if (restartForUpdate && activated)
+              relaunchPath = activated.executable;
+          } catch (error: unknown) {
+            const detail =
+              error instanceof Error ? error.message : String(error);
+            console.error("Cutroom could not switch to the update:", detail);
+            await updater.recordSwitchError(
+              `Cutroom could not apply the update: ${detail}`,
+            );
+            if (restartForUpdate) relaunchPath = currentExecutablePath();
+          }
+        }
       }
-      updater?.dispose();
+      await updater?.dispose();
       if (relaunchPath) relaunchExecutable(relaunchPath);
     })()
       .catch((error: unknown) =>
@@ -385,29 +409,33 @@ else {
   startup = start().catch(async (error: unknown) => {
     if (quitting) return;
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof PortConflictError) {
+      // A port conflict is not a broken release: keep current and trial markers intact and exit 0.
+      await server?.stop().catch(() => {});
+      await updater?.dispose();
+      showStartupError(message);
+      app.exit(0);
+      return;
+    }
     console.error(message);
     if (!windowShown) {
       if (process.env.CUTROOM_MANAGED_LAUNCHER === "1") {
-        // Leave the trial markers intact so the managed launcher rolls back and relaunches.
+        // Leave trial markers intact and exit non-zero so the managed launcher rolls back and relaunches.
         await server?.stop().catch(() => {});
-        updater?.dispose();
+        await updater?.dispose();
         app.exit(1);
         return;
       }
       const rolled = await updater?.rollbackFailedTrial().catch(() => null);
       if (rolled) {
         await server?.stop().catch(() => {});
-        updater?.dispose();
-        const installRoot = resolve(
-          process.env.CUTROOM_UPDATE_INSTALL_ROOT ??
-            join(dataHome, "cutroom/app"),
-        );
-        relaunchExecutable(join(installRoot, "current", "cutroom"));
+        await updater?.dispose();
+        relaunchExecutable(currentExecutablePath());
         app.exit(0);
         return;
       }
     }
-    dialog.showErrorBox("Cutroom could not open", message);
-    app.quit();
+    showStartupError(message);
+    app.exit(1);
   });
 }
