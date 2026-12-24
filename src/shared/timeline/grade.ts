@@ -508,12 +508,9 @@ export const needsGradeCapture = (extras: GradeExtras | undefined) =>
   extras === "effect" || extras === "lut";
 
 export function gradeForPaste(target: Clip, grade: Grade | null) {
-  if (
-    !grade?.lut ||
-    !target.gradeExtras ||
-    (target.gradeExtras !== "lut" && !target.grade?.lut)
-  )
-    return grade;
+  if (target.gradeExtras && target.grade?.lut)
+    return { ...grade, lut: target.grade.lut };
+  if (!grade?.lut || target.gradeExtras !== "lut") return grade;
   const { lut: _, ...corrections } = grade;
   return tidyGrade(corrections);
 }

@@ -16,6 +16,7 @@ import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
 import { historyStep, openMenuGroup } from "./menus";
+import { timelinePick } from "./timeline-picks";
 
 const HistorySchema = z.object({
   entries: z.array(z.object({ undone: z.boolean() })),
@@ -128,6 +129,51 @@ async function centrePixel(page: Page) {
 async function warmth(page: Page) {
   return (await centrePixel(page)).warmth;
 }
+
+test("Paste grade reaches more than 500 selected clips in one undo step", async ({
+  page,
+  request,
+}) => {
+  const { project, grade, steps } = await gradeProject(request, [], true);
+  const path = join(project.path, "index.html");
+  const shots = Array.from(
+    { length: 500 },
+    (_, i) =>
+      `<video id="cut-${i}" muted src="grey.mp4" data-start="${2 + i / 10}" data-duration="0.1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>`,
+  );
+  await writeFile(
+    path,
+    (await readFile(path, "utf8"))
+      .replace(
+        'id="a"',
+        `id="a" data-color-grading='{"adjust":{"exposure":1}}'`,
+      )
+      .replace(/<video id="b".*?<\/video>/, shots.join("\n"))
+      .replace('data-duration="4"', 'data-duration="52"'),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const before = await steps();
+  const { x, y } = await timelinePick(page, {
+    track: 0,
+    start: 0,
+    duration: 60,
+  });
+  await page.mouse.click(x, y, { button: "right" });
+  await openMenuGroup(page, "Look");
+  await page.getByRole("menuitem", { name: "Copy grade" }).click();
+  await page.keyboard.press("Control+a");
+  await page.mouse.click(x, y, { button: "right" });
+  await openMenuGroup(page, "Look");
+  await page.getByRole("menuitem", { name: "Paste grade" }).click();
+  await expect
+    .poll(() => grade("cut-499"))
+    .toEqual({ adjust: { exposure: 1 } });
+  expect(await steps()).toBe(before + 1);
+  await historyStep(page, "Undo");
+  await expect.poll(() => grade("cut-499")).toBeNull();
+  expect(await grade("a")).toEqual({ adjust: { exposure: 1 } });
+});
 
 test("the timeline filmstrip holds a grade through edits, undo and redo", async ({
   page,

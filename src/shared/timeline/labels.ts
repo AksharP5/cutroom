@@ -752,6 +752,8 @@ export function editLabel(
           return command.motionBlur === "off"
             ? `${pending ? "Turn" : "Turned"} off motion blur`
             : `Set motion blur to ${command.motionBlur}`;
+        case "pasteGrade":
+          return `${pending ? "Paste" : "Pasted"} grade on ${target(command.clipIds)}`;
         case "setSourceGrade": {
           const file = command.src.split("/").at(-1);
           if (command.grade === null)

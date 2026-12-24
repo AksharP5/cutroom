@@ -112,7 +112,13 @@ import {
   speedSourceLimit,
   takesSpeed,
 } from "./speed";
-import { canHaveGrade, editGrade } from "./grade";
+import {
+  canHaveGrade,
+  editGrade,
+  gradeForPaste,
+  takesGrade,
+  tidyGrade,
+} from "./grade";
 import { canRemoveBackground, editBackground } from "./background";
 import {
   closeKeyframes,
@@ -541,6 +547,7 @@ const SCENE_INVARIANT_COMMANDS = new Set<Command["type"]>([
   "setMaster",
   "setLook",
   "setMotionBlur",
+  "pasteGrade",
   "setSourceGrade",
   "setAudioGroup",
   "routeAudioGroup",
@@ -3129,6 +3136,27 @@ function run(
       return command.motionBlur === "off"
         ? rest
         : { ...rest, motionBlur: command.motionBlur };
+    }
+    case "pasteGrade": {
+      const selected = new Set(command.clipIds.map(find));
+      const grade = command.grade && tidyGrade(command.grade);
+      return {
+        ...timeline,
+        clips: clips.map((clip) => {
+          if (!selected.has(clip)) return clip;
+          if (!takesGrade(clip))
+            throw new TimelineError(
+              "unsupported",
+              clip.sourceRestrictions?.grade ??
+                `${clipName(clip)} has no colour grade.`,
+            );
+          return {
+            ...clip,
+            grade: gradeForPaste(clip, grade),
+            gradeFrom: undefined,
+          };
+        }),
+      };
     }
     case "setSourceGrade": {
       const { src } = command;
