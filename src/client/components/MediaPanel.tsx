@@ -410,12 +410,12 @@ function MediaRow({
             event,
             path,
             [
-              {
-                label: "Find missing file…",
-                disabled: !offline,
-                run: onRelink,
-              },
-              "separator",
+              ...(offline
+                ? [
+                    { label: "Find missing file…", run: onRelink },
+                    "separator" as const,
+                  ]
+                : []),
               {
                 label: "Copy path",
                 run: () =>

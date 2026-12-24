@@ -390,15 +390,13 @@ export async function relinkMedia(
     project,
     `Relink ${name}`,
     async () => {
-      const edits =
-        path === missing
-          ? []
-          : await referenceEdits(
-              project,
-              new Map([[missing, path]]),
-              false,
-              missing,
-            );
+      // Clips that already play the picked file follow it to its new place.
+      const names = new Map(
+        [missing, file.canonical]
+          .filter((from) => from !== path)
+          .map((from) => [from, path]),
+      );
+      const edits = await referenceEdits(project, names, false, missing);
       await mkdir(dirname(absolute), { recursive: true });
       moveFiles(
         path === file.path
