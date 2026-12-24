@@ -436,6 +436,12 @@ function recognizeLayout(
 }
 
 /**
+ * Captions known to stand as Cutroom laid them out, with the transcript words they were laid out
+ * from. Checking a long take's lines again costs more than the rest of an edit.
+ */
+const asLaidOut = new WeakMap<Captions, Transcript["words"]>();
+
+/**
  * What laying placed captions out again would replace that someone changed by hand. `timeline` is
  * one the captions may have been laid out for: a changed speed or a trimmed word shows only there.
  */
@@ -446,6 +452,7 @@ function handEditsOf(
   composition: CompositionFrame,
   page: string,
 ): CaptionHandEdit[] {
+  if (asLaidOut.get(placed.captions) === transcript.words) return [];
   const ours =
     ownLines(placed, transcript) ||
     sameCaptions(
@@ -459,12 +466,14 @@ function handEditsOf(
       ).captions,
       placed.captions,
     );
-  return [
+  const edits = [
     ...(ours ? [] : (["lines"] as const)),
     ...(writtenByCutroom(placed.content, placed, page)
       ? []
       : (["styling"] as const)),
   ];
+  if (!edits.length) asLaidOut.set(placed.captions, transcript.words);
+  return edits;
 }
 
 /** What laying any of these captions out again would replace. */
@@ -669,6 +678,8 @@ export async function captionsWrite(
   page: string,
   duration = placed.duration,
   size: Size = placed.frame,
+  /** The words `captions` were just laid out from. */
+  laidOutFrom?: Transcript["words"],
 ): Promise<FileMutationInput> {
   const frame = { id: placed.frame.id, width: size.width, height: size.height };
   const ratio =
@@ -691,6 +702,7 @@ export async function captionsWrite(
     frame,
     fileDuration: duration,
   });
+  if (laidOutFrom) asLaidOut.set(written, laidOutFrom);
   return {
     sourceFile: placed.file,
     absPath: await projectWritePath(project, placed.file),
@@ -918,6 +930,7 @@ export async function followCaptions(
           page,
           duration,
           frame,
+          transcript.words,
         ),
       ),
     ),
