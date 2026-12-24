@@ -182,7 +182,38 @@ function compactClip(clip: AgentClip) {
   };
 }
 
+/** A timeline read, with review marks only for the clips and frames it returns. */
 export function readTimelineReply(
+  view: TimelineView,
+  filters: TimelineFilters,
+  format: ReplyFormat,
+  backgrounds?: ReadonlyMap<string, ClipBackground>,
+) {
+  const { agentChanges, agentMarks, ...rest } = view;
+  const timeline = readTimeline(view.timeline, filters, format, backgrounds);
+  if ("clipSummary" in timeline)
+    return {
+      ...rest,
+      timeline: {
+        ...timeline,
+        clipSummary: {
+          ...timeline.clipSummary,
+          agentChangeCount: agentChanges?.length ?? 0,
+          agentMarkCount: agentMarks?.length ?? 0,
+        },
+      },
+    };
+  const { from = 0, to = Infinity } = filters;
+  const returned = new Set(timeline.clips.map(({ id }) => id));
+  return {
+    agentChanges: agentChanges?.filter((id) => returned.has(id)),
+    agentMarks: agentMarks?.filter(({ frame }) => frame >= from && frame < to),
+    ...rest,
+    timeline,
+  };
+}
+
+function readTimeline(
   whole: Timeline,
   filters: TimelineFilters,
   format: ReplyFormat,
