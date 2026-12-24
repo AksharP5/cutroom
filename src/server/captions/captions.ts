@@ -8,6 +8,7 @@ import type {
   CaptionWordTransform,
 } from "../../shared/captions";
 import { canonicalSeconds } from "../../shared/timeline/apply";
+import { PROJECT_FONT } from "../../shared/fonts";
 import { captionInset } from "../../shared/safeZones";
 import { declaredFonts, defaultFontFamily } from "../timeline/titles";
 import { cueOf } from "./subtitles";
@@ -94,6 +95,49 @@ function breakLines(phrase: readonly TimedWord[], maxChars: number) {
   return lines;
 }
 
+const endsLine = (previous: TimedWord, word: TimedWord) =>
+  word.start - previous.end >= PAUSE ||
+  SENTENCE_END.test(previous.text) ||
+  cueOf(previous.id) !== cueOf(word.id);
+
+/**
+ * The words as they read when `groupWords` last broke these lines. A word corrected since kept
+ * its line, so in each phrase the corrected words read as now or as spoken, whichever gives
+ * these breaks. A phrase no reading explains comes back as it reads now.
+ */
+export function wordsWhenBroken(
+  words: readonly TimedWord[],
+  spoken: ReadonlyMap<string, string>,
+  breaks: ReadonlySet<TimedWord>,
+  frame: Pick<CaptionsFrame, "width" | "height">,
+) {
+  const corrected = (word: TimedWord) => spoken.get(word.id) !== word.text;
+  return runs(
+    words,
+    (previous, word) => !corrected(previous) && endsLine(previous, word),
+  ).flatMap((phrase) => {
+    const ids = [
+      ...new Set(phrase.filter(corrected).map(({ id }) => id)),
+    ].slice(0, 8);
+    for (let reading = 0; reading < 2 ** ids.length; reading++) {
+      const asSpoken = new Set(ids.filter((_, bit) => reading & (1 << bit)));
+      const read = phrase.map((word) =>
+        asSpoken.has(word.id) ? { ...word, text: spoken.get(word.id)! } : word,
+      );
+      const starts = new Set(
+        groupWords(read, frame).map(({ words }) => read.indexOf(words[0]!)),
+      );
+      if (
+        phrase.every(
+          (word, at) => at === 0 || breaks.has(word) === starts.has(at),
+        )
+      )
+        return read;
+    }
+    return phrase;
+  });
+}
+
 /**
  * Words in readable lines. A sentence end, a pause, or the end of an imported subtitle cue
  * always ends a line, and the words between are broken into lines that fit the caption safe
@@ -109,13 +153,9 @@ export function groupWords(
     42,
     Math.floor(24 * Math.max(1, frame.width / frame.height)),
   );
-  const lines = runs(
-    words,
-    (previous, word) =>
-      word.start - previous.end >= PAUSE ||
-      SENTENCE_END.test(previous.text) ||
-      cueOf(previous.id) !== cueOf(word.id),
-  ).flatMap((phrase) => breakLines(phrase, maxChars));
+  const lines = runs(words, endsLine).flatMap((phrase) =>
+    breakLines(phrase, maxChars),
+  );
   return lines.map((line, index) => {
     const start = line[0]!.start;
     const next = lines[index + 1]?.[0]!.start ?? Infinity;
@@ -161,6 +201,8 @@ const STYLE_RULES: Record<CaptionStyle, { weight: number; word: string }> = {
   plain: { weight: 600, word: "" },
 };
 
+const WIDE_ANCHOR = "top:calc(100% - 2.5em);min-height:2.5em;align-content:end";
+
 /**
  * The captions stylesheet. Lines sit where `captionInset` puts them, the zone the viewer's
  * safe-zone overlay draws.
@@ -185,10 +227,7 @@ export function captionAppearance(
   const inset = captionInset(frame);
   // A wide frame's lower-third titles rest just above two lines, so lines past the second grow
   // down. A vertical frame's titles sit below its captions, so they grow up, away from them.
-  const anchor =
-    frame.width >= frame.height
-      ? "top:calc(100% - 2.5em);min-height:2.5em;align-content:end"
-      : "bottom:0";
+  const anchor = frame.width >= frame.height ? WIDE_ANCHOR : "bottom:0";
   const { weight, word } = STYLE_RULES[style];
   // 0 before a time and 1 from it on. The 20 microsecond ramp below each edge absorbs float
   // error in the seeked clock and is far shorter than any frame.
@@ -315,21 +354,117 @@ function captionsRoot(html: string) {
   );
 }
 
-/** The same captions file under another composition id, following another transcript. */
-export function copyCaptions(
-  html: string,
-  id: string,
-  transcriptId: string,
-  page: string,
-) {
+/** The same captions file, hand edits and all, under another composition id and transcript. */
+export function copyCaptions(html: string, id: string, transcriptId: string) {
   const read = readCaptions(html);
   if (!read) return null;
-  return renderCaptions(
-    { ...read.captions, transcriptId },
-    { ...read.frame, id },
-    read.fileDuration,
-    page,
+  const from = read.frame.id;
+  return html
+    .replace(
+      new RegExp(`(data-composition-id=["'])${from}(?=["'])`, "g"),
+      `$1${id}`,
+    )
+    .replace(new RegExp(`(["'#])${from}(?=-line-\\d)`, "g"), `$1${id}`)
+    .replace(
+      `data-caption-transcript="${escapeHtml(read.captions.transcriptId)}"`,
+      () => `data-caption-transcript="${escapeHtml(transcriptId)}"`,
+    );
+}
+
+const STYLESHEET_END = "\n</style>\n";
+
+/** Each stylesheet Cutroom has given these captions, newest first. */
+function stylesheets(captions: Captions, frame: CaptionsFrame, page: string) {
+  const { css } = captionAppearance(captions, frame, page);
+  // The timeline can declare or lose the project font after its captions were written.
+  const families =
+    captions.font === null
+      ? [defaultFontFamily([PROJECT_FONT]), defaultFontFamily([])]
+      : [`"${captions.font}",sans-serif`];
+  const now = families.map((family) =>
+    css.replace(/font-family:[^;]+;/, () => `font-family:${family};`),
   );
+  // Before 11 December 2026 every line grew up from the bottom, whatever the frame's shape.
+  const low = now.map((sheet) => sheet.replace(WIDE_ANCHOR, "bottom:0"));
+  if (captions.font !== null) return [...now, ...low];
+  const plain = low[0]!.replace(/font-family:[^;]+;/, "");
+  return [...now, ...low, plain];
+}
+
+/**
+ * Whether Cutroom wrote this file as it stands: rendering what it reads back gives the same
+ * bytes, as this version draws captions or as an earlier one did.
+ */
+export function writtenByCutroom(
+  source: string,
+  {
+    captions,
+    frame,
+    fileDuration,
+  }: NonNullable<ReturnType<typeof readCaptions>>,
+  page: string,
+) {
+  const now = renderCaptions(captions, frame, fileDuration, page);
+  if (source === now) return true;
+  const [head, body] = now.split(STYLESHEET_END);
+  const open = head!.slice(0, head!.indexOf("<style>\n") + "<style>\n".length);
+  if (!source.startsWith(open)) return false;
+  const [written, markup] = source.slice(open.length).split(STYLESHEET_END);
+  if (markup === body)
+    return stylesheets(captions, frame, page).includes(written!);
+  // Before 10 December 2026 each word ran its own animation, so lines carried no clock.
+  return (
+    markup === body!.replaceAll(/ style="--l:[\d.]+s"/g, "") &&
+    written === wordAnimations(captions.style, frame)
+  );
+}
+
+/** The stylesheet of captions written before their lines ran one clock. */
+function wordAnimations(style: CaptionStyle, frame: CaptionsFrame) {
+  const scope = `[data-composition-id="${frame.id}"]`;
+  const inset = captionInset(frame);
+  const accent = "#ffd54a";
+  const word = {
+    karaoke:
+      "animation-name:cutroom-caption-ahead,cutroom-caption-now;animation-duration:var(--a),var(--d);animation-delay:0s,var(--a);animation-timing-function:linear",
+    highlight:
+      "animation-name:cutroom-caption-mark;animation-duration:var(--d);animation-delay:var(--a);animation-timing-function:linear",
+    plain: "",
+  }[style];
+  return [
+    "@keyframes cutroom-caption-ahead{from,to{color:rgba(255,255,255,.5)}}",
+    `@keyframes cutroom-caption-now{from,to{color:${accent}}}`,
+    `@keyframes cutroom-caption-mark{from,to{background-color:${accent};color:#111;text-shadow:none}}`,
+    `${scope}{position:absolute;inset:0;overflow:visible;pointer-events:none}`,
+    `${scope} .caption-stage{position:absolute;left:${inset.side}%;right:${inset.side}%;top:0;bottom:${inset.bottom}%}`,
+    `${scope} .caption-group{position:absolute;left:0;right:0;bottom:0;max-width:100%;margin:0;text-align:center;font-size:${Math.round(Math.min(frame.width, frame.height) * 0.056)}px;line-height:1.25;font-weight:${STYLE_RULES[style].weight};color:#fff;overflow-wrap:anywhere}`,
+    `${scope} .caption-word{display:inline-block;padding:0 .12em;border-radius:.16em;text-shadow:0 .05em .2em rgba(0,0,0,.8),0 0 .08em rgba(0,0,0,.9);${word}}`,
+  ].join("\n");
+}
+
+/**
+ * A captions file changed by hand with what differs between two renderings of its captions, and
+ * nothing else. Null when a line that must change is not there as Cutroom wrote it.
+ */
+export function carryChange(source: string, from: string, to: string) {
+  const lines = source.split("\n");
+  const [before, after] = [from, to].map((html) =>
+    html.split(STYLESHEET_END).map((part) => part.split("\n")),
+  );
+  for (const [part, old] of before!.entries()) {
+    const next = after![part]!;
+    for (let index = 0; index < Math.max(old.length, next.length); index++) {
+      if (old[index] === next[index]) continue;
+      // Only the stylesheet's end grows or shrinks, as a style with moving words adds rules.
+      const anchor = old[index] ?? next[index - 1]!;
+      const at = lines.indexOf(anchor);
+      if (at < 0 || lines.includes(anchor, at + 1)) return null;
+      const line = next[index] === undefined ? [] : [next[index]!];
+      if (old[index] === undefined) lines.splice(at + 1, 0, ...line);
+      else lines.splice(at, 1, ...line);
+    }
+  }
+  return lines.join("\n");
 }
 
 /**

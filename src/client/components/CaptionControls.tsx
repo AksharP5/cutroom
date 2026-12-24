@@ -8,6 +8,7 @@ import {
   CAPTION_STYLE_LABELS,
   CaptionsViewSchema,
   SubtitleFormatSchema,
+  handEditsText,
 } from "../../shared/captions";
 import type {
   CaptionWordTransform,
@@ -138,13 +139,19 @@ export function CaptionControls({
       </MenuButton>
       {captions.stale && (
         <p className="script-captions-stale">
-          The footage or format changed since these captions were made.
+          {captions.handEdits.length
+            ? `These captions were edited by hand and no longer match the footage. Updating replaces their ${handEditsText(captions.handEdits)}.`
+            : "The footage or format changed since these captions were made."}
           <button
             className="text-button"
             disabled={busy}
             onClick={() =>
               run(() =>
-                editCaptions(projectId, { action: "generate", transcriptId }),
+                editCaptions(projectId, {
+                  action: "generate",
+                  transcriptId,
+                  replaceHandEdits: captions.handEdits.length > 0,
+                }),
               )
             }
           >

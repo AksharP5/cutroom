@@ -7,6 +7,7 @@ import {
 import { z } from "zod";
 import { TimelineSettingsSchema } from "./timeline/schema";
 import { JobStateSchema } from "./jobs";
+import { CaptionHandEditSchema } from "./captions";
 
 export const PROJECT_DOCUMENT_PATH = "cutroom.json";
 
@@ -78,10 +79,12 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
   ),
   duration: z.number().nonnegative(),
 });
-/** An import's result: the script, whether it replaced the file's earlier words, and how many caption words lost corrections then. */
+/** An import's result: the script, whether it replaced the file's earlier words, and what its captions lost then. */
 export const TranscriptImportedSchema = TranscriptViewSchema.extend({
   replaced: z.boolean(),
   captionCorrectionsCleared: z.number().int().nonnegative(),
+  /** What the import replaced in captions someone had changed by hand. */
+  captionHandEditsReplaced: z.array(CaptionHandEditSchema).default([]),
 });
 /** A Script cut's or restore's result: the script after it, and each stretch of the timeline a cut removed, in order. */
 export const TranscriptEditSchema = TranscriptViewSchema.extend({
@@ -95,6 +98,7 @@ export const TranscriptEditSchema = TranscriptViewSchema.extend({
       also: z.boolean(),
     }),
   ),
+  notices: z.array(z.string()).optional(),
 });
 /** A project's scripts as the timeline plays them, and the compositions whose timeline can't be read. */
 export const TranscriptListSchema = z.object({
