@@ -383,6 +383,42 @@ test("a zoom punches into a full-frame video on the source, and a zoomed title o
     ]);
 });
 
+test("keyframes send only their own clip's frames to the browser, and a keyframed title keeps its layer", () => {
+  const title = titleAttributes(defaultTitle(fps), fps)
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  const video = (id: string, start: number) =>
+    `<video id="${id}" src="talk.mp4" muted data-start="${start}" data-duration="1" data-media-start="${start}" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0, 2])}${titleStyle([])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="3">${video("a", 0)}${video("b", 1)}${video("c", 2)}<div id="name" class="clip" data-start="0" data-duration="1" data-track-index="2"${title}>Name</div></main></body></html>`;
+  const slide = (clipId: string): CommandInput => ({
+    type: "setClip",
+    clipId,
+    keyframes: {
+      position: [
+        { frame: 0, value: { x: 0, y: 200 }, ease: "ease-out" },
+        { frame: 15, value: { x: 0, y: 0 }, ease: "linear" },
+      ],
+    },
+  });
+  const plan = planDirectExport(
+    edit(html, [slide("name"), slide("b")]),
+    fps,
+    null,
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(
+    plan.segments.map((run) =>
+      run.kind === "source"
+        ? [run.start, run.end, run.overlays?.join() ?? null]
+        : [run.start, run.end, run.reason],
+    ),
+  ).toEqual([
+    [0, 30, "name"],
+    [30, 60, 'The motion on "b" needs the browser'],
+    [60, 90, null],
+  ]);
+});
+
 test("a look above a title grades the title with its footage, and one below grades only the footage", () => {
   const look = (track: number) =>
     `<div id="look${track}" class="clip" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-adjustment data-color-grading="{&quot;adjust&quot;:{&quot;temperature&quot;:${track / 10}}}"></div>`;

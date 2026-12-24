@@ -1176,10 +1176,6 @@ export function planDirectExport(
       ? attribute(element, KEYFRAMES_ATTRIBUTE)
       : undefined;
     const steps = id === undefined ? undefined : held?.get(id);
-    if (motion !== undefined && (!steps || element.tagName !== "video"))
-      return {
-        reason: `the motion on ${id ?? element.tagName} needs the browser`,
-      };
     if (element.tagName === "video" || element.tagName === "img")
       pictures.push(element);
     if (
@@ -1230,12 +1226,22 @@ export function planDirectExport(
     const trackAttr = attribute(element, "data-track-index");
     const name =
       attribute(element, "data-timeline-label") ?? id ?? element.tagName;
+    // An overlay plays its keyframes on its own layer.
+    const overlay = overlayClips.has(element);
+    const whole = [{ element, start: first, end: last }];
     const parts =
-      motion === undefined || !steps
-        ? [{ element, start: first, end: last }]
-        : heldPlacements(element, motion, steps, first, last, fps, height);
-    if (!parts) return { reason: `the motion on ${name} needs the browser` };
-    for (const part of parts)
+      motion === undefined || overlay
+        ? whole
+        : steps &&
+          element.tagName === "video" &&
+          heldPlacements(element, motion, steps, first, last, fps, height);
+    if (!parts)
+      effects.push({
+        start: first,
+        end: last,
+        reason: `The motion on "${name}" needs the browser`,
+      });
+    for (const part of parts || whole)
       visual.push({
         ...part,
         origin: first,
@@ -1245,7 +1251,7 @@ export function planDirectExport(
         trackAttr: trackAttr ?? "",
         id,
         name,
-        overlay: overlayClips.has(element),
+        overlay,
         cutout: cutouts.has(element),
       });
     if (transitions) {
