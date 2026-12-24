@@ -25,7 +25,24 @@ export function createRecordFilter(
     );
 }
 
-export const createTimingRecordFilter = (timingAttributes: readonly string[]) =>
-  createRecordFilter(
-    [...TIMING_ELEMENTS, ...timingAttributes.map((name) => `[${name}]`)].join(","),
+// The runtime's own nodes, such as a graded clip's canvas, carry ids no timing expression names.
+const RUNTIME_OWNED_ATTR = "data-hf-ignore";
+
+export const createTimingRecordFilter = (timingAttributes: readonly string[]) => {
+  const touches = createRecordFilter(
+    [
+      ...TIMING_ELEMENTS,
+      ...timingAttributes.map((name) =>
+        name === "id" ? `[id]:not([${RUNTIME_OWNED_ATTR}])` : `[${name}]`,
+      ),
+    ].join(","),
   );
+  return (records: readonly MutationRecord[]): boolean =>
+    touches(
+      records.filter(
+        (record) =>
+          record.attributeName !== "id" ||
+          !(record.target as Element).hasAttribute(RUNTIME_OWNED_ATTR),
+      ),
+    );
+};
