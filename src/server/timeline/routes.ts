@@ -124,6 +124,7 @@ import {
   declareTrackLayer,
   parseComposition,
   compositionSize,
+  drawsOutsideClips,
   patchComposition,
   refreshGeneratedStyles,
   authoredAudioGroupContent,
@@ -1340,6 +1341,7 @@ export function createTimelineRoutes(
           timeline: written,
           ...(audioTail && { audioTail }),
           size: compositionSize(writtenSource.root),
+          drawsOutsideClips: drawsOutsideClips(writtenSource) || undefined,
           detectAnimation,
           ...(notices.size && { notices: [...notices] }),
           ...(skippedClips.size && {
@@ -1402,6 +1404,7 @@ export function createTimelineRoutes(
             revision,
             timeline: parsed.timeline,
             size: compositionSize(parsed.root),
+            drawsOutsideClips: drawsOutsideClips(parsed) || undefined,
           } satisfies TimelineView;
         } catch (error) {
           if (!(error instanceof TimelineError)) throw error;

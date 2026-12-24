@@ -16,7 +16,9 @@ const hasFiles = (event: DragEvent) =>
 
 /** The first step of a project with nothing on its timeline, where its picture will be. */
 export function EmptyProject() {
-  const empty = useTimeline((state) => state.view?.timeline.clips.length === 0);
+  const empty = useTimeline(
+    ({ view }) => view?.timeline.clips.length === 0 && !view.drawsOutsideClips,
+  );
   const importMedia = useWorkspace((state) => state.importMedia);
   const agentMissing = useWorkspace(
     (state) => state.agent?.available === false,

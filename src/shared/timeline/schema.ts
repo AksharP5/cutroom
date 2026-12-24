@@ -1863,6 +1863,8 @@ export const TimelineViewSchema = z.object({
   size: z
     .object({ width: z.number().positive(), height: z.number().positive() })
     .optional(),
+  /** The composition has a picture of its own besides its clips. */
+  drawsOutsideClips: z.boolean().optional(),
 });
 
 const seconds = z.number().nonnegative();
