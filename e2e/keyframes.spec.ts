@@ -329,6 +329,41 @@ test("a clip with only Scale keyframes moves on the picture and from its Positio
   await expect(page.locator(".editor-error")).toHaveCount(0);
 });
 
+test("an undo pressed as soon as a keyframed value saves puts the picture back too", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Keyframe undo", width: 640, height: 360, duration: 2 },
+    box,
+  );
+  const x = page.getByRole("textbox", { name: "Position X", exact: true });
+  const left = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#box")
+      .evaluate((element) => Math.round(element.getBoundingClientRect().left));
+  await page.goto(`/#project/${project.id}`);
+  await page.locator('[data-clip="box"]').click();
+  await seekFrame(page, 0);
+  await page
+    .getByRole("button", { name: "Position keyframe", exact: true })
+    .click();
+  const saved = async () =>
+    (await readTimeline(request, project.id)).clips[0]?.keyframes?.position?.[0]
+      ?.value.x;
+  await expect.poll(saved).toBe(0);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+
+  await x.fill("100");
+  await x.press("Enter");
+  await expect.poll(left).toBe(320);
+  await page.keyboard.press("Control+z");
+  await expect.poll(saved).toBe(0);
+  await expect.poll(left).toBe(220);
+});
+
 test("a clip switch cannot key or type into the previous inspector subject", async ({
   page,
   request,
