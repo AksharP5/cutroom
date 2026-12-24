@@ -27,8 +27,11 @@ export function useClipFrame(clip: Clip) {
 export const rounded = (value: number, percent = false) =>
   Number(value.toFixed(percent ? 4 : 2));
 
-export const isKeyed = (clip: Clip, property: KeyframeProperty) =>
-  tracksOf(clip)[property] !== undefined;
+/** Whether an edit to a property saves as a keyframe. Scale and Rotation keyframes key Position too. */
+export const isKeyed = (clip: Clip, property: KeyframeProperty) => {
+  const { [property]: track, scale, rotation } = tracksOf(clip);
+  return !!track || (property === "position" && !!(scale || rotation));
+};
 
 /** Draws a keyframed property's value on the picture before it saves. */
 export const draftKeyframe = <P extends KeyframeProperty>(
