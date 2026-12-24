@@ -51,6 +51,7 @@ import { LayerTextFields } from "./LayerTextFields";
 import { Row, TitleSection } from "./TitleSection";
 import { isTitle } from "../../../shared/timeline/title";
 import { clipName } from "../../../shared/timeline/labels";
+import { BlendRow } from "./BlendRow";
 import { StyleSection } from "./StyleSection";
 import { canHaveGrade } from "../../../shared/timeline/grade";
 import { ColorSection } from "./ColorSection";
@@ -961,7 +962,9 @@ export function Inspector({
                 aria-label="Reset composite"
                 data-tip="Reset composite"
                 disabled={
-                  (clip.opacity === null && !clip.background) ||
+                  (clip.opacity === null &&
+                    !clip.style.blend &&
+                    !clip.background) ||
                   track?.track.locked
                 }
                 onClick={() =>
@@ -970,6 +973,7 @@ export function Inspector({
                       type: "setClip",
                       clipId: clip.id,
                       ...(clip.opacity !== null && { opacity: null }),
+                      ...(clip.style.blend && { style: { blend: null } }),
                       ...(clip.background && { background: null }),
                     },
                   ])
@@ -983,6 +987,11 @@ export function Inspector({
                 clip={clip}
                 fps={timeline.fps}
                 disabled={track?.track.locked}
+              />
+              <BlendRow
+                projectId={projectId}
+                clip={clip}
+                disabled={track?.track.locked ?? false}
               />
               {canRemoveBackground(clip) && (
                 <BackgroundRow

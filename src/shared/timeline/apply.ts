@@ -2639,7 +2639,8 @@ function run(
         );
         const refusal = isAudioKind(target.kind)
           ? "Audio clips have no style."
-          : isTitle(target)
+          : isTitle(target) &&
+              Object.keys(command.style).some((field) => field !== "blend")
             ? `${clipName(target)} is a Cutroom title. Change its look with setClip.title.`
             : refused === "objectFit"
               ? `${clipName(target)} is not a video or image, so it has no fit.`

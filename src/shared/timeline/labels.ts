@@ -13,7 +13,11 @@ import { audioTrackRoleLabels } from "./tracks";
 import { formatTimecode } from "./timecode";
 import { TRANSITION_NAMES } from "./transition";
 import { SCENE_NAMES } from "./scene";
-import { ElementStyleSchema, styleDeclarations } from "./elementStyle";
+import {
+  BLEND_MODES,
+  ElementStyleSchema,
+  styleDeclarations,
+} from "./elementStyle";
 import type { StyleField } from "./elementStyle";
 
 /** How a summary names each style field, in the inspector's words. */
@@ -34,6 +38,7 @@ const STYLE_NAMES = new Map<string, string>(
     width: "width",
     height: "height",
     objectFit: "fit",
+    blend: "blend mode",
   } satisfies Record<StyleField, string>),
 );
 
@@ -471,6 +476,12 @@ export function editLabel(
             else
               for (const [field, value] of fields) {
                 const name = STYLE_NAMES.get(field);
+                if (field === "blend" && command.style.blend) {
+                  parts.push(
+                    `Set ${name} to ${BLEND_MODES[command.style.blend].label}`,
+                  );
+                  continue;
+                }
                 const written =
                   value !== null &&
                   Object.values(

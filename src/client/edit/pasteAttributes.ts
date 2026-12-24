@@ -109,6 +109,9 @@ export function pasteAttributes(
           crop: video.crop,
           opacity: video.opacity,
           keyframes: video.keyframes,
+          ...(video.style.blend !== clip.style.blend && {
+            style: { blend: video.style.blend ?? null },
+          }),
         }),
         ...(region && { region: video.region }),
         ...(grade && video.grade && { grade: video.grade }),

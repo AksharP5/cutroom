@@ -12,6 +12,7 @@ import { mainChain } from "../../shared/timeline/fx";
 import type { FxNode } from "../../shared/timeline/fx";
 import { cubicBezier, valueAt } from "../../shared/timeline/keyframes";
 import type { KeyframeValues } from "../../shared/timeline/keyframes";
+import { BLEND_MODES } from "../../shared/timeline/elementStyle";
 import type { Grade } from "../../shared/timeline/grade";
 import { REGION_EASE_CURVES } from "../../shared/timeline/region";
 import type { Region } from "../../shared/timeline/region";
@@ -803,6 +804,10 @@ function pictureAdjustments(
       ),
     );
 
+  if (clip.style.blend)
+    context.notes.push(
+      `Set the Composite Mode of ${where(context, clip)} to ${BLEND_MODES[clip.style.blend].label} in Resolve's Inspector.`,
+    );
   let unsupported: string[] | undefined;
   for (const [field, name] of UNSUPPORTED_STYLES) {
     if (clip.style[field] === undefined) continue;

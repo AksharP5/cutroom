@@ -552,7 +552,8 @@ const rendered = (
   keyframes: null,
   region: null,
   adjustment: false,
-  style: {},
+  // Resolve still has to mix the finished layer with the tracks beneath it.
+  style: clip.style.blend ? { blend: clip.style.blend } : {},
   fadeIn: 0,
   fadeOut: 0,
   transitionIn: handles.includes("in") ? clip.transitionIn : null,
