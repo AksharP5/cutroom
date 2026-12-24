@@ -355,17 +355,23 @@ export function App() {
       setHomeListed(false);
       return;
     }
+    let showing = true;
     const load = () =>
       void loadProjects()
         .catch((error: unknown) => {
           setProjects((current) => current ?? []);
           showToast(error instanceof Error ? error.message : String(error));
         })
-        .finally(() => setHomeListed(true));
+        .finally(() => {
+          if (showing) setHomeListed(true);
+        });
     load();
     // Home also catches up on outside work when the window is looked at again.
     window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
+    return () => {
+      showing = false;
+      window.removeEventListener("focus", load);
+    };
   }, [projectId, known, loadProjects]);
 
   useEffect(() => {

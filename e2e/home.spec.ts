@@ -244,8 +244,20 @@ test("Home opens with the project just edited already first", async ({
   const edited = await create(request, { name: `Just edited ${stamp}` });
   const other = await create(request, { name: `Made later ${stamp}` });
   await page.goto("/");
+  await expect(tile(page, edited.name)).toBeVisible();
+  // The window is clicked straight onto a tile, so a read of the list is out as the project opens.
+  const answer = Promise.withResolvers<void>();
+  await page.route("**/api/cutroom/projects", async (route) => {
+    await answer.promise;
+    await route.continue();
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await tile(page, edited.name).click();
   await expect(page.locator("iframe[data-live]")).toHaveCount(1);
+  const late = page.waitForResponse("**/api/cutroom/projects");
+  answer.resolve();
+  await (await late).finished();
+  await page.unroute("**/api/cutroom/projects");
   await touch(request, edited.id);
 
   const release = Promise.withResolvers<void>();
