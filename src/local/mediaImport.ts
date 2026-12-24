@@ -143,41 +143,56 @@ export async function requestMediaImport(
   paths: string[],
   options: {
     id?: string;
-    signal: AbortSignal;
+    signal?: AbortSignal;
+    /** Lets the import finish when the caller goes away. It is cancelled by its id. */
+    outlivesCaller?: boolean;
     headers?: Record<string, string>;
     progress?: (event: MediaImportProgress) => void;
   },
 ) {
   const sources: z.infer<typeof ImportSourcesSchema>["sources"] = [];
   for (const path of paths) {
-    options.signal.throwIfAborted();
+    options.signal?.throwIfAborted();
     const { file, identity } = await openImportSource(path);
     await file.close();
     sources.push({ path, identity });
   }
   const response = await postImportSocket(
     socket,
-    importEndpoint(projectId, options.id ?? randomUUID()),
+    `${importEndpoint(projectId, options.id ?? randomUUID())}${options.outlivesCaller ? "?outlives-caller" : ""}`,
     JSON.stringify({ sources }),
     options,
-  );
+  ).catch((error: unknown) => {
+    throw hasCode(error, "ECONNRESET") ? importCutOff(error) : error;
+  });
+  let failure: Error | undefined;
+  let dropped: unknown;
   try {
     for await (const line of createInterface({
       input: response,
       crlfDelay: Infinity,
     })) {
       const event = MediaImportEventSchema.parse(JSON.parse(line));
-      if (event.type === "error") throw new Error(event.error);
+      if (event.type === "error") throw (failure = new Error(event.error));
       if (event.type === "cancelled") return null;
       if (event.type === "result") return { files: event.files };
       options.progress?.(event);
     }
+  } catch (error) {
+    if (failure) throw failure;
+    dropped = error;
   } finally {
     if (!response.complete) response.destroy();
   }
-  options.signal.throwIfAborted();
-  throw new Error("Cutroom stopped before the media import finished.");
+  options.signal?.throwIfAborted();
+  throw importCutOff(dropped);
 }
+
+const importCutOff = (cause: unknown) =>
+  new Error(
+    "Cutroom stopped before the media import finished. Some files may have been copied. Check the project's media before trying again.",
+    { cause },
+  );
 
 const importEndpoint = (projectId: string, id: string) =>
   `/projects/${encodeURIComponent(projectId)}/media/import/${encodeURIComponent(id)}`;
@@ -197,7 +212,7 @@ export async function cancelMediaImport(
     throw new Error("Cutroom could not cancel the import.");
 }
 
-async function postImportSocket(
+export async function postImportSocket(
   socket: string,
   path: string,
   body: string,

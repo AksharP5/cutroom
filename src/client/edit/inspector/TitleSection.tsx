@@ -150,25 +150,32 @@ const parseHex = (text: string) => {
   return hex;
 };
 
-/**
- * The system colour picker behind a swatch, with the same colour as typed hex. The picker reports
- * every colour it passes over; only the one it closes on is committed, so a pick is one edit.
- */
-export function ColourFields({
-  label,
-  value,
-  disabled,
-  onCommit,
-}: {
+type ColourProps = {
   label: string;
   value: string;
   disabled: boolean;
   onCommit(hex: string): void;
+};
+
+/**
+ * The system colour picker behind a swatch, with the same colour as typed hex. The picker reports
+ * every colour it passes over; only the one it closes on is committed, so a pick is one edit.
+ */
+export function ColourSwatch({
+  label,
+  value,
+  disabled,
+  onCommit,
+  onPreview,
+}: ColourProps & {
+  onPreview?(hex: string | null): void;
 }) {
   const swatch = useRef<HTMLInputElement>(null);
   const [picking, setPicking] = useState<string | null>(null);
   const commit = useRef(onCommit);
   commit.current = onCommit;
+  const preview = useRef(onPreview);
+  preview.current = onPreview;
   const saved = useRef(value);
   saved.current = value;
   useEffect(() => {
@@ -177,7 +184,9 @@ export function ColourFields({
     // React's onChange is the input event; the picker's own change event marks the final colour.
     const change = () => {
       setPicking(null);
-      if (input.value !== saved.current) commit.current(input.value);
+      if (input.value !== saved.current.toLowerCase())
+        commit.current(input.value);
+      else preview.current?.(null);
       // A colour picked with the pointer hands the transport keys back, as a toggle click does.
       if (!reachedByKeyboard(input)) restoreMenuFocus(null);
     };
@@ -185,16 +194,40 @@ export function ColourFields({
     return () => input.removeEventListener("change", change);
   }, []);
   return (
+    <input
+      ref={swatch}
+      type="color"
+      className="inspector-swatch"
+      aria-label={label}
+      disabled={disabled}
+      value={picking ?? value}
+      onChange={(event) => {
+        if (event.nativeEvent.type !== "input") return;
+        const hex =
+          event.target.value === value.toLowerCase()
+            ? null
+            : event.target.value;
+        setPicking(hex);
+        onPreview?.(hex);
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+    />
+  );
+}
+
+export function ColourFields({
+  label,
+  value,
+  disabled,
+  onCommit,
+}: ColourProps) {
+  return (
     <>
-      <input
-        ref={swatch}
-        type="color"
-        className="inspector-swatch"
-        aria-label={label}
+      <ColourSwatch
+        label={label}
+        value={value}
         disabled={disabled}
-        value={picking ?? value}
-        onChange={(event) => setPicking(event.target.value)}
-        onKeyDown={(event) => event.stopPropagation()}
+        onCommit={onCommit}
       />
       <DraftField
         label={`${label} hex`}

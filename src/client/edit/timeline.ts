@@ -410,8 +410,11 @@ export const useTimeline = create(() => ({
   linkedSelection: true,
   /** What the Trim tool's comma and period do, switched with S. Session state. */
   trimKeys: "slip" as "slip" | "slide",
-  /** Frames the timeline should bring into view, a new object per request. */
-  reveal: null as FrameRange | null,
+  /**
+   * Frames the timeline should bring into view, a new object per request. `quiet` leaves the
+   * agent's span there unmarked.
+   */
+  reveal: null as (FrameRange & { quiet?: true }) | null,
 }));
 
 /** An edit as the user made it: commands built once, from the view they saw. */

@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { STUDIO_MOTION_PATH } from "@hyperframes/studio-server";
 import type { Project } from "../../shared/project";
+import { needsGradeCapture } from "../../shared/timeline/grade";
 import { scenePartners } from "../../shared/timeline/scene";
 import { transformStyle } from "../../shared/timeline/transform";
 import { titleAttributes } from "../timeline/titles";
@@ -142,6 +143,7 @@ export async function linkedBoxes(
       clip.rotation ||
       clip.opacity !== null ||
       clip.sourceRestrictions?.grade ||
+      needsGradeCapture(clip.gradeExtras) ||
       attrs["data-hf-id"] !== undefined
     )
       return;

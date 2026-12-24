@@ -3,6 +3,7 @@ import { agentProviderSchema } from "../../shared/agent";
 import type { AgentMessage, AgentProvider } from "../../shared/agent";
 import { HttpError } from "../../shared/errors";
 import { CodexClient } from "./codex-client";
+import { findCommand } from "./environment";
 import {
   claudeTranscript,
   codexTranscript,
@@ -177,9 +178,10 @@ export function codexSessions(
 }
 
 async function claudeSdk(cwd: string) {
-  const executable = Bun.which("claude");
+  const executable = findCommand("claude");
   if (!executable) throw new HttpError(503, "Claude Code is not installed.");
   const auth = Bun.spawn([executable, "auth", "status", "--json"], {
+    env: process.env,
     cwd,
     stdout: "pipe",
     stderr: "ignore",

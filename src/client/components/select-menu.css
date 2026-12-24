@@ -172,7 +172,10 @@
 .context-menu button[aria-expanded="true"]:not(:focus)::before {
   opacity: 1;
 }
-.context-menu button > svg:last-child {
+.context-menu-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--text-tertiary);
 }
 /* An unavailable command's key hint is as quiet as its name. */

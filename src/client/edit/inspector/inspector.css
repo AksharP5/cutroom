@@ -801,6 +801,11 @@ details.inspector-section:not([open]) {
 .inspector-facts .inspector-selection-types {
   font: inherit;
 }
+.inspector-format-note {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
+}
 .inspector-range-join {
   color: var(--text-tertiary);
   font-family: var(--font-sans);

@@ -2914,11 +2914,20 @@ button.chat-steps[data-finished]:hover {
   margin-left: -8px;
 }
 .script-captions {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto repeat(2, minmax(0, max-content)) auto 1fr;
   align-items: center;
-  flex-wrap: wrap;
   gap: 4px 8px;
   padding: 8px 0 12px;
+}
+.script-captions
+  > :is(
+    .caption-layout,
+    .caption-appearance,
+    .caption-lines,
+    .script-captions-stale
+  ) {
+  grid-column: 1 / -1;
 }
 .script-captions > .text-button:first-child {
   margin-left: -8px;
@@ -2952,6 +2961,41 @@ button.chat-steps[data-finished]:hover {
 }
 .caption-layout-toggle[aria-expanded="true"] svg {
   transform: rotate(180deg);
+}
+@container left (width < 400px) {
+  .script-captions {
+    column-gap: 4px;
+  }
+  .script-captions > :is(.select-trigger, .caption-layout-toggle) {
+    padding: 0 2px;
+    gap: 2px;
+  }
+  .script-captions-export {
+    margin-right: -6px;
+  }
+}
+.caption-appearance {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
+.caption-appearance > :is(label, span) {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.caption-appearance .inspector-swatch {
+  width: 18px;
+  height: 18px;
+}
+.caption-appearance .select-trigger {
+  min-width: 42px;
+  gap: 2px;
+  padding: 0 2px;
 }
 .caption-lines,
 .caption-line {
