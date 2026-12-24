@@ -637,6 +637,8 @@ const TRANSFORM = /^(?:[xyz]$|[xy]Percent|scale|rotat|skew|transform$)/;
 const SIDES = /^(?:left|top|right|bottom)$/;
 /** Whether what one tween moves is part of what another does, as margin is of marginTop. */
 function sharesProperty(a: ScriptTween, b: ScriptTween) {
+  // GSAP keeps every transform of an element in one value, which a from tween starts by writing.
+  const starts = [a, b].some(({ method }) => method.startsWith("from"));
   return a.properties.some((one) =>
     b.properties.some((other) => {
       const [x, y] = [one, other].map((name) =>
@@ -646,7 +648,7 @@ function sharesProperty(a: ScriptTween, b: ScriptTween) {
       return (
         x.startsWith(y) ||
         y.startsWith(x) ||
-        (transforms && [x, y].includes("transform")) ||
+        (transforms && (starts || [x, y].includes("transform"))) ||
         ([x, y].includes("inset") && SIDES.test(x === "inset" ? y : x))
       );
     }),

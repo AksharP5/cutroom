@@ -553,7 +553,7 @@ Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pi
 Cutroom only does this when it can follow everything on the page that might reach the clip. Otherwise it refuses the cut, names the reason and leaves the file as it was. These clips can be cut:
 
 - the page's script creates a timeline, then calls `to`, `from`, `fromTo` or `set` on it, or `gsap.set`. Values are plain numbers and text, or constants that hold them, and each start time is a number of seconds
-- one animation at a time moves any one property of the clip
+- one animation at a time moves any one property of the clip. While a `from` or `fromTo` moves, scales or turns it, no other tween does
 - styles pick the clip by its ID, class or tag
 
 These are refused:

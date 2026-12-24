@@ -502,7 +502,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 window.__timelines = {};
 const tl = gsap.timeline({ paused: true });
 tl.fromTo("#talk", { scale: 1.4 }, { scale: 0.5, duration: 5, ease: "power2.inOut" }, 0.5);
-tl.to("#talk", { x: 80, duration: 2 }, 5);
+tl.to("#talk", { x: 80, duration: 2 }, 5.5);
 window.__timelines.main = tl;
 </script></body></html>`,
       );

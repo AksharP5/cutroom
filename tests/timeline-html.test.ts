@@ -487,14 +487,18 @@ test("compositions that cannot be edited exactly are refused", () => {
   );
   expect(() =>
     edit(animated, [{ type: "split", at: 200, clipIds: ["title"] }]),
-  ).toThrow("A script finds it by its ID.");
+  ).toThrow(
+    "A script on this page uses code Cutroom can't follow, such as a loop or a function.",
+  );
   const lookedUp = source.replace(
     "</script>",
     `document.getElementById("title");</script>`,
   );
   expect(() =>
     edit(lookedUp, [{ type: "split", at: 200, clipIds: ["title"] }]),
-  ).toThrow("A script finds it by its ID.");
+  ).toThrow(
+    "A script on this page uses code Cutroom can't follow, such as a loop or a function.",
+  );
 });
 
 test("frame rates HyperFrames ignores are refused instead of read as 30 fps", () => {
