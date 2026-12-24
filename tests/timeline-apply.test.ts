@@ -2647,6 +2647,98 @@ test("overwrite keeps the existing audio fallback without a partner and refuses 
   expect(failure(() => run(state, { ...command, at: 0 }))).toBe("unsupported");
 });
 
+test("ripple edits move chapters once, keep cut markers at the join and respect both edges of a range", () => {
+  const marked = run(
+    timeline([clip("shot", 0, 0, 300)]),
+    { type: "setMarker", id: "open", frame: 15, duration: 45 },
+    { type: "setMarker", id: "join", frame: 40, name: "Join" },
+    { type: "setMarker", id: "late", frame: 180, name: "Later" },
+  );
+  const ranges = [
+    { from: 90, to: 120 },
+    { from: 30, to: 45 },
+    { from: 40, to: 60 },
+  ];
+  const cut = run(marked, { type: "removeRanges", ranges, ripple: true });
+  expect(cut.markers.map(({ frame, duration }) => [frame, duration])).toEqual([
+    [15, 15],
+    [30, 0],
+    [120, 0],
+  ]);
+  const insert = {
+    type: "insert",
+    track: 0,
+    at: 30,
+    clip: { kind: "title", id: "card", text: "Card", duration: 15 },
+  } as const;
+  expect(
+    run(cut, { ...insert, mode: "insert" }).markers.map(
+      ({ frame, duration }) => [frame, duration],
+    ),
+  ).toEqual([
+    [15, 15],
+    [45, 0],
+    [135, 0],
+  ]);
+  expect(run(cut, { ...insert, mode: "overwrite" }).markers).toEqual(
+    cut.markers,
+  );
+  expect(
+    run(marked, { type: "removeRanges", ranges, ripple: false }).markers,
+  ).toEqual(marked.markers);
+  expect(
+    run(marked, {
+      type: "trim",
+      clipId: "shot",
+      edge: "start",
+      to: 60,
+      ripple: true,
+    }).markers.map(({ frame }) => frame),
+  ).toEqual([0, 0, 120]);
+});
+
+test("renaming a marker at a join keeps the original chapter order", () => {
+  const joined = run(
+    timeline([clip("shot", 0, 0, 120)]),
+    { type: "setMarker", id: "z", frame: 30, name: "Setup" },
+    { type: "setMarker", id: "a", frame: 60, name: "Scene" },
+    { type: "removeRange", from: 30, to: 60, ripple: true },
+    { type: "setMarker", id: "z", name: "Opening" },
+  );
+  expect(joined.markers.map(({ name, frame }) => [name, frame])).toEqual([
+    ["Opening", 30],
+    ["Scene", 30],
+  ]);
+});
+
+test("markers follow music ripples only when there is no picture", () => {
+  const sound = [
+    clip("bed", 1, 0, 30, { kind: "audio" }),
+    clip("tail", 1, 60, 60, { kind: "audio" }),
+  ];
+  for (const picture of [true, false]) {
+    const marked = run(
+      timeline(picture ? [clip("shot", 0, 0, 120), ...sound] : sound, [
+        { index: 0, kind: "video", syncLock: false },
+        { index: 1, kind: "audio" },
+      ]),
+      { type: "setMarker", frame: 90 },
+    );
+    expect(
+      run(marked, { type: "closeGap", track: 1, at: 45 }).markers[0]?.frame,
+    ).toBe(picture ? 90 : 60);
+    expect(
+      run(marked, {
+        type: "trim",
+        clipId: "bed",
+        edge: "end",
+        to: 15,
+        ripple: true,
+      }).markers[0]?.frame,
+    ).toBe(picture ? 90 : 75);
+  }
+});
+
 test("setMarker on an existing marker changes only the fields it names", () => {
   const added = run(timeline([]), {
     type: "setMarker",
