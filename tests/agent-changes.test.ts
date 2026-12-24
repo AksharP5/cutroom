@@ -642,6 +642,34 @@ test("an agent ripple under a music bed marks the cut, not the bed's whole lengt
         .flatMap(({ clipId }) => clipId ?? [])
         .toSorted(),
     ).toEqual(["b", ...beds.map(({ id }) => id)].toSorted());
+    const adjust = async (command: unknown) => {
+      const view = await (await app.request(`${path}/timeline`)).json();
+      const response = await app.request(`${path}/commands`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expectedRevision: view.revision,
+          commands: [command],
+        }),
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      return TimelineViewSchema.parse(await response.json());
+    };
+    const nudged = await adjust({
+      type: "move",
+      clipIds: beds.map(({ id }) => id),
+      by: 3,
+    });
+    expect(nudged.agentMarks).toEqual(after.agentMarks);
+    await adjust({
+      type: "insert",
+      mode: "overwrite",
+      at: 120,
+      track: 2,
+      clip: { kind: "title", id: "title", text: "Opening", duration: 60 },
+    });
+    const moved = await adjust({ type: "move", clipIds: ["title"], by: 15 });
+    expect(moved.agentMarks).toEqual(after.agentMarks);
   } finally {
     await fixture.close();
   }

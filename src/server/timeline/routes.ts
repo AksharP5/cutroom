@@ -361,50 +361,18 @@ function rippleDiff(
     Array<{ beforeStart: number; delta: number }>
   >();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
-  const movement: Movement = { ripples, hidden: [], splits: [], removed: [] };
-  const children = new Map<string, Clip[]>();
+  const movement: Movement = { ripples, splits: [], removed: [] };
   const parents = new Map<string, string>();
   for (const [id, origin] of origins) {
     if (!("copyOf" in origin)) continue;
     const parent = parents.get(origin.copyOf) ?? origin.copyOf;
     parents.set(id, parent);
-    const child = afterById.get(id);
-    if (!child || !beforeById.has(parent)) continue;
-    movement.splits.push([parent, id]);
-    const pieces = children.get(parent) ?? [];
-    pieces.push(child);
-    children.set(parent, pieces);
+    if (afterById.has(id) && beforeById.has(parent))
+      movement.splits.push([parent, id]);
   }
 
   for (const prev of before.clips) {
     const next = afterById.get(prev.id);
-    if (
-      !ripples.length &&
-      (!next ||
-        next.start !== prev.start ||
-        next.duration !== prev.duration ||
-        next.src !== prev.src ||
-        next.mediaStart !== prev.mediaStart)
-    ) {
-      const pieces = children.get(prev.id) ?? [];
-      if (next) pieces.push(next);
-      let from = prev.start;
-      const end = clipEnd(prev);
-      for (const part of pieces.sort((a, b) => a.start - b.start)) {
-        if (
-          part.src !== prev.src ||
-          part.track !== prev.track ||
-          (part.start !== prev.start && part.duration === prev.duration) ||
-          (part.start === prev.start && part.mediaStart !== prev.mediaStart)
-        )
-          continue;
-        if (part.start > from)
-          movement.hidden.push({ from, to: Math.min(part.start, end) });
-        from = Math.max(from, clipEnd(part));
-        if (from >= end) break;
-      }
-      if (from < end) movement.hidden.push({ from, to: end });
-    }
     if (!next) {
       movement.removed.push(prev.id);
       const list = removedByTrack.get(prev.track) ?? [];
@@ -457,10 +425,7 @@ function rippleDiff(
     cutClipIds,
     frames: [...cutFrames].sort((a, b) => a - b),
     movement:
-      ripples.length ||
-      movement.hidden.length ||
-      movement.splits.length ||
-      movement.removed.length
+      ripples.length || movement.splits.length || movement.removed.length
         ? movement
         : undefined,
   };

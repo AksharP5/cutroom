@@ -91,7 +91,6 @@ test("a pending cut outlives 200 later rows without losing the ripples that move
       ripples: [{ at: 0, change: -30 }],
       removed: [],
       splits: [],
-      hidden: [],
     },
   );
   appendEdit(

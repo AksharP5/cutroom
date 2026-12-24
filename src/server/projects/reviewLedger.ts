@@ -17,7 +17,6 @@ type ClipEdit = z.infer<typeof ClipEditSchema>;
 const index = z.number().int().nonnegative();
 const movementSchema = z.object({
   ripples: z.array(z.object({ at: index, change: z.number().int() })),
-  hidden: z.array(z.object({ from: index, to: index })),
   splits: z.array(z.tuple([z.string(), z.string()])),
   removed: z.array(z.string()),
 });
@@ -210,8 +209,6 @@ export function entryMarks(entry: Entry, steps: Movement[] = [], start = 0) {
     let frame = mark.frame;
     for (let i = start; i < steps.length; i++) {
       const step = steps[i]!;
-      if (step.hidden.some((range) => frame >= range.from && frame < range.to))
-        return [];
       const moved = ripplePosition(frame, step.ripples);
       if (moved.removed) return [];
       frame = moved.frame;
