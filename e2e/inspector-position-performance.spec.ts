@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { timelineWorkload } from "../scripts/timeline-performance";
 import { expect, test } from "./fixtures";
 import { positionField, waitFrames } from "./position-helpers";
+import { waitForPreview } from "./preview-ready";
 import {
   readTimeline,
   showWholeTimeline,
@@ -444,11 +445,8 @@ test(
     for (let run = 0; run < 3; run++) {
       await page.goto("about:blank");
       await page.goto(`/#project/${project.id}`);
-      await expect(
-        page.locator(".edit-stage[data-preview-ready]"),
-      ).toBeVisible();
+      await waitForPreview(page, { timing: true });
       await waitForTimelineBodies(page);
-      await page.waitForTimeout(4500);
       const boxes = await page
         .frameLocator("iframe[data-live]")
         .locator("#title-0")
