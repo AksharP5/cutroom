@@ -134,6 +134,24 @@ test("Ctrl+T adds a cross dissolve the viewer mixes; its end drags its length; D
   await page.keyboard.press("Control+z");
   await expect.poll(async () => (await read())?.duration).toBe(60);
   await expect(page.locator("[data-transition]")).toHaveCount(2);
+
+  // A right-click selects the transition, changes its kind and removes it.
+  await page.keyboard.press("Escape");
+  await expect(mark).not.toHaveClass(/selected/);
+  const menu = page.getByRole("menu", { name: "Transition" });
+  await mark.click({ button: "right" });
+  await expect(mark).toHaveClass(/selected/);
+  await expect(
+    menu.getByRole("menuitemradio", { name: "Cross dissolve" }),
+  ).toBeChecked();
+  await menu.getByRole("menuitemradio", { name: "Dip to black" }).click();
+  await expect
+    .poll(read)
+    .toEqual({ kind: "dip", duration: 60, alignment: "center" });
+  await mark.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Remove transition" }).click();
+  await expect(page.locator("[data-transition]")).toHaveCount(0);
+  await expect.poll(read).toBeNull();
 });
 
 test("selected cuts get transitions by scope in one edit and skip missing handles", async ({
