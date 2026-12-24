@@ -875,7 +875,7 @@ for (const viewport of [
     await expect.poll(() => right(picture)).toBeLessThanOrEqual(edge);
     expect((await picture.boundingBox())!.width).toBeGreaterThan(300);
     // The inspector opens between the header and the bar, so it covers none of their controls.
-    for (const name of ["Inspector", "Add title", "More"])
+    for (const name of ["Snapping", "More", "Fullscreen"])
       expect(
         await page
           .getByRole("button", { name, exact: true })
