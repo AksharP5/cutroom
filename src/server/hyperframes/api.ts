@@ -66,6 +66,7 @@ import {
   isTemplateEntry,
 } from "@hyperframes/core/compiler";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
+import { createPreviewFontFetch } from "./previewFonts";
 import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { AUDITION_PARAM, auditionDocument } from "./audition";
 import { rewriteIsolatedPreviewUrls } from "./previewUrls";
@@ -1592,6 +1593,7 @@ export function createHyperframesApi(
     return resolved;
   };
 
+  const fontFetch = createPreviewFontFetch();
   const adapter: StudioApiAdapter & {
     previewDocuments: ReturnType<typeof createPreviewDocumentStore>;
   } = {
@@ -1690,6 +1692,7 @@ export function createHyperframesApi(
           scope,
           lengths,
         ),
+        { fetchImpl: fontFetch },
       );
     },
     async getProjectSignature(dir) {
