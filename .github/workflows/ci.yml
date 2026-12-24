@@ -9,10 +9,11 @@ on:
 permissions:
   contents: read
 
-# A newer push replaces the older run on the same ref; main's newest head covers what it skipped.
+# A newer push to a PR replaces its older run. A run on main finishes even while more lands; only the
+# newest commit waits behind it, so main keeps getting results during a burst of merges.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
