@@ -187,6 +187,8 @@ export function fileFingerprint(
   return JSON.stringify([path, info.size, info.mtimeMs]);
 }
 
+export const isWebAddress = (src: string) => /^(?:https?:)?\/\//i.test(src);
+
 /**
  * The project file a `src` in `sourceFile` names, relative to the project root; null for remote
  * media and malformed escapes. A `src` is always taken relative to its file's folder, leading

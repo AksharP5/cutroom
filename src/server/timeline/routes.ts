@@ -138,7 +138,7 @@ import type { HostedComposition, ParsedComposition } from "./composition";
 import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
-import { mediaFacts, offlineClipFiles, picturesAt } from "./media";
+import { mediaFacts, picturesAt, undrawnClipFiles } from "./media";
 import { readTimeline, revisionOf } from "./read";
 import { prepareFrozenFrames, saveFrozenFrames } from "./freeze";
 import { freezeCompanion } from "../projects/freezeAssets";
@@ -1442,7 +1442,7 @@ export function createTimelineRoutes(
     );
     return c.json(snapshot, snapshot.error === undefined ? 200 : 422);
   });
-  // The picture clips at a frame whose file is missing. The frame itself draws without them.
+  // The picture clips at a frame whose file is missing or on the web. The frame itself draws without them.
   api.get("/projects/:id/timeline/offline", async (c) => {
     const project = await store.get(c.req.param("id"));
     const composition = canonicalProjectPath(
@@ -1459,7 +1459,7 @@ export function createTimelineRoutes(
     const clips = await Promise.all(
       picturesAt(timeline.clips, frame).map(async (clip) => ({
         track: trackLabel(timeline, clip.track),
-        files: await offlineClipFiles(
+        files: await undrawnClipFiles(
           project,
           composition,
           [clip],
@@ -1468,9 +1468,10 @@ export function createTimelineRoutes(
       })),
     );
     return c.json(
-      clips.flatMap(({ track, files }) =>
-        files.map((path) => ({ track, path })),
-      ) satisfies OfflinePictures,
+      clips.flatMap(({ track, files: { missing, web } }) => [
+        ...missing.map((path) => ({ track, path, web: false })),
+        ...web.map((path) => ({ track, path, web: true })),
+      ]) satisfies OfflinePictures,
     );
   });
   api.post("/projects/:id/timeline/changes", async (c) => {
