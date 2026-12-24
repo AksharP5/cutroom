@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { createServer, type Socket } from "node:net";
 import {
   lstat,
   mkdir,
@@ -7,6 +8,7 @@ import {
   readFile,
   realpath,
   rm,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,13 +22,16 @@ import {
   stageInstallVersion,
   TRIAL_MARKER,
 } from "../scripts/install";
-import { connectLocalServer } from "../src/desktop/runtime";
+import { connectLocalServer, PortConflictError } from "../src/desktop/runtime";
 import {
+  checkServerBusy,
   createDesktopUpdater,
   parseSha256Checksum,
   selectUpdateCandidate,
+  sweepStaleInstallTemps,
   validateArchiveEntries,
 } from "../src/desktop/updater";
+import { resolveManagedMcpPaths } from "../src/server/app";
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 const tempDirs: string[] = [];
@@ -128,7 +133,7 @@ test("checksum parsing and archive path validation reject bad inputs", () => {
   ).toThrow("Unexpected top-level");
 });
 
-test("connectLocalServer refuses to attach to a mismatched Cutroom server version", async () => {
+test("connectLocalServer raises PortConflictError instead of starting a second server on version or port conflict", async () => {
   const oldServer = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -144,147 +149,343 @@ test("connectLocalServer refuses to attach to a mismatched Cutroom server versio
   expect(matched.owned).toBe(false);
   expect(matched.baseUrl).toBe(oldServer.url.origin);
 
-  await expect(
-    connectLocalServer({
-      root: "/unused",
-      baseUrl: oldServer.url.origin,
-      expectedVersion: "0.1.3",
-      allowFallbackPort: false,
-    }),
-  ).rejects.toThrow("already running on port");
+  const versionMismatch = await connectLocalServer({
+    root: "/unused",
+    baseUrl: oldServer.url.origin,
+    expectedVersion: "0.1.3",
+  }).catch((error: unknown) => error);
+  expect(versionMismatch).toBeInstanceOf(PortConflictError);
+  expect((versionMismatch as Error).message).toContain(
+    "Cutroom 0.1.2 is already running",
+  );
+  expect((versionMismatch as Error).message).toContain(
+    "Quit it before opening Cutroom 0.1.3",
+  );
+
+  const otherApp = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.json({ app: "other", ok: true }),
+  });
+  servers.push(otherApp);
+  const foreignPort = await connectLocalServer({
+    root: "/unused",
+    baseUrl: otherApp.url.origin,
+    expectedVersion: "0.1.3",
+  }).catch((error: unknown) => error);
+  expect(foreignPort).toBeInstanceOf(PortConflictError);
 });
 
-test("updater downloads, verifies SHA-256, stages without switching yet, activates with trial markers, and keeps previous version", async () => {
+test("connectLocalServer treats an unresponsive occupied port as PortConflictError and does not spawn a second server", async () => {
+  const sockets = new Set<Socket>();
+  const silentListener = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    // Deliberately accept the TCP connection and never reply.
+  });
+  await new Promise<void>((resolveListen, rejectListen) => {
+    silentListener.once("error", rejectListen);
+    silentListener.listen(0, "127.0.0.1", () => resolveListen());
+  });
+  const address = silentListener.address();
+  if (!address || typeof address === "string")
+    throw new Error("Expected TCP address.");
+  try {
+    const error = await connectLocalServer({
+      root: "/unused",
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      expectedVersion: "0.1.3",
+      env: { ...process.env, CUTROOM_BUN_PATH: "/should-never-be-spawned" },
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PortConflictError);
+    expect((error as Error).message).toContain("already in use");
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((done) => silentListener.close(() => done()));
+  }
+});
+
+test("checkServerBusy fails closed on slow, failed, non-OK, or unreadable status replies", async () => {
+  // Unreachable port
+  const probe = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(),
+  });
+  const closedOrigin = probe.url.origin;
+  await probe.stop(true);
+  expect(await checkServerBusy(closedOrigin, { timeoutMs: 200 })).toContain(
+    "Could not confirm Cutroom is idle",
+  );
+
+  let mode:
+    | "slow"
+    | "error"
+    | "invalid-json"
+    | "missing-field"
+    | "exporting"
+    | "agent"
+    | "idle" = "slow";
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch() {
+      if (mode === "slow") {
+        await new Promise((done) => setTimeout(done, 400));
+        return Response.json({
+          activeWork: { exporting: false, agentRunning: false },
+        });
+      }
+      if (mode === "error") return new Response("boom", { status: 500 });
+      if (mode === "invalid-json") return new Response("not-json");
+      if (mode === "missing-field") return Response.json({ version: "0.1.2" });
+      if (mode === "exporting")
+        return Response.json({
+          activeWork: { exporting: true, agentRunning: false },
+        });
+      if (mode === "agent")
+        return Response.json({
+          activeWork: { exporting: false, agentRunning: true },
+        });
+      return Response.json({
+        activeWork: { exporting: false, agentRunning: false },
+      });
+    },
+  });
+  servers.push(server);
+
+  expect(
+    await checkServerBusy(server.url.origin, { timeoutMs: 100 }),
+  ).toContain("Could not confirm Cutroom is idle");
+
+  mode = "error";
+  expect(await checkServerBusy(server.url.origin)).toContain(
+    "Could not confirm Cutroom is idle",
+  );
+
+  mode = "invalid-json";
+  expect(await checkServerBusy(server.url.origin)).toContain(
+    "Could not confirm Cutroom is idle",
+  );
+
+  mode = "missing-field";
+  expect(await checkServerBusy(server.url.origin)).toContain(
+    "Could not confirm Cutroom is idle",
+  );
+
+  mode = "exporting";
+  expect(await checkServerBusy(server.url.origin)).toContain("export");
+
+  mode = "agent";
+  expect(await checkServerBusy(server.url.origin)).toContain("agent");
+
+  mode = "idle";
+  expect(await checkServerBusy(server.url.origin)).toBeNull();
+});
+
+test("updater sweeps stale temp folders at startup without touching active ones", async () => {
+  const root = await makeTempDir("cutroom-sweep-");
+  const staleUpdate = join(root, ".update-stale");
+  const staleInstall = join(root, ".install-stale");
+  const freshUpdate = join(root, ".update-fresh");
+  const activeUpdate = join(root, ".update-active");
+  for (const dir of [staleUpdate, staleInstall, freshUpdate, activeUpdate])
+    await mkdir(dir, { recursive: true });
+  const oldTime = new Date(Date.now() - 60_000);
+  await utimes(staleUpdate, oldTime, oldTime);
+  await utimes(staleInstall, oldTime, oldTime);
+  await utimes(activeUpdate, oldTime, oldTime);
+
+  const removed = await sweepStaleInstallTemps(root, {
+    maxAgeMs: 10_000,
+    keepNames: new Set([basename(activeUpdate)]),
+  });
+  expect(removed.toSorted()).toEqual([".install-stale", ".update-stale"]);
+  expect(
+    await lstat(freshUpdate).then(
+      () => true,
+      () => false,
+    ),
+  ).toBe(true);
+  expect(
+    await lstat(activeUpdate).then(
+      () => true,
+      () => false,
+    ),
+  ).toBe(true);
+});
+
+test("resolveManagedMcpPaths uses app/current for managed installs and leaves source checkouts alone", async () => {
+  const root = await makeTempDir("cutroom-mcp-paths-");
+  const dataHome = join(root, "share");
+  const binHome = join(root, "bin");
+  const pkg = await createFakePackage(
+    join(root, "src-0.1.2"),
+    "0.1.2",
+    "#!/bin/sh\n",
+  );
+  const installed = await installDesktop({ source: pkg, dataHome, binHome });
+  const appRoot = join(installed.installed, "resources/app");
+  const bunExec = join(installed.installed, "resources/runtime/bin/bun");
+
+  expect(resolveManagedMcpPaths(appRoot, bunExec)).toEqual({
+    root: join(dataHome, "cutroom/app/current/resources/app"),
+    execPath: join(dataHome, "cutroom/app/current/resources/runtime/bin/bun"),
+  });
+
+  // Unmanaged source checkout stays untouched.
+  expect(resolveManagedMcpPaths(process.cwd(), process.execPath)).toEqual({
+    root: process.cwd(),
+    execPath: process.execPath,
+  });
+});
+
+test("updater downloads, verifies SHA-256, stages without switching yet, activates with trial markers, keeps previous version, and survives failing update-desktop-database", async () => {
   const root = await makeTempDir("cutroom-updater-flow-");
   const dataHome = join(root, "share");
   const binHome = join(root, "bin");
   const userDataDir = join(dataHome, "cutroom/desktop");
   const installRoot = join(dataHome, "cutroom/app");
 
-  const pkg010 = await createFakePackage(
-    join(root, "src-0.1.0"),
-    "0.1.0",
-    "#!/bin/sh\necho 0.1.0\n",
+  // Put a failing update-desktop-database ahead on PATH to prove it does not break activation.
+  const fakeTools = join(root, "tools");
+  await mkdir(fakeTools, { recursive: true });
+  await writeFile(
+    join(fakeTools, "update-desktop-database"),
+    "#!/bin/sh\necho broken >&2\nexit 1\n",
+    { mode: 0o755 },
   );
-  await stageInstallVersion({ source: pkg010, installRoot });
+  const originalPath = process.env.PATH ?? "";
+  process.env.PATH = `${fakeTools}:${originalPath}`;
+  try {
+    const pkg010 = await createFakePackage(
+      join(root, "src-0.1.0"),
+      "0.1.0",
+      "#!/bin/sh\necho 0.1.0\n",
+    );
+    await stageInstallVersion({ source: pkg010, installRoot });
 
-  const pkg012 = await createFakePackage(
-    join(root, "src-0.1.2"),
-    "0.1.2",
-    "#!/bin/sh\necho 0.1.2\n",
-  );
-  await installDesktop({ source: pkg012, dataHome, binHome });
+    const pkg012 = await createFakePackage(
+      join(root, "src-0.1.2"),
+      "0.1.2",
+      "#!/bin/sh\necho 0.1.2\n",
+    );
+    await installDesktop({ source: pkg012, dataHome, binHome });
 
-  const pkg013Parent = join(root, "src-0.1.3");
-  const pkg013 = await createFakePackage(
-    pkg013Parent,
-    "0.1.3",
-    "#!/bin/sh\necho 0.1.3\n",
-  );
-  const packed = await packTarball(pkg013Parent, basename(pkg013));
+    const pkg013Parent = join(root, "src-0.1.3");
+    const pkg013 = await createFakePackage(
+      pkg013Parent,
+      "0.1.3",
+      "#!/bin/sh\necho 0.1.3\n",
+    );
+    const packed = await packTarball(pkg013Parent, basename(pkg013));
 
-  let corruptArchive = true;
-  const feedServer = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(request) {
-      const { origin, pathname } = new URL(request.url);
-      if (pathname === "/releases/latest") {
-        return Response.json({
-          tag_name: "v0.1.3",
-          draft: false,
-          prerelease: false,
-          assets: [
-            {
-              name: packed.archiveName,
-              browser_download_url: `${origin}/download/${packed.archiveName}`,
-            },
-            {
-              name: `${packed.archiveName}.sha256`,
-              browser_download_url: `${origin}/download/${packed.archiveName}.sha256`,
-            },
-          ],
-        });
-      }
-      if (pathname === `/download/${packed.archiveName}.sha256`)
-        return new Response(packed.checksumText);
-      if (pathname === `/download/${packed.archiveName}`)
-        return new Response(
-          corruptArchive ? Buffer.from("corrupted tarball") : packed.bytes,
-        );
-      return new Response("Not found", { status: 404 });
-    },
-  });
-  servers.push(feedServer);
+    let corruptArchive = true;
+    const feedServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const { origin, pathname } = new URL(request.url);
+        if (pathname === "/releases/latest") {
+          return Response.json({
+            tag_name: "v0.1.3",
+            draft: false,
+            prerelease: false,
+            assets: [
+              {
+                name: packed.archiveName,
+                browser_download_url: `${origin}/download/${packed.archiveName}`,
+              },
+              {
+                name: `${packed.archiveName}.sha256`,
+                browser_download_url: `${origin}/download/${packed.archiveName}.sha256`,
+              },
+            ],
+          });
+        }
+        if (pathname === `/download/${packed.archiveName}.sha256`)
+          return new Response(packed.checksumText);
+        if (pathname === `/download/${packed.archiveName}`)
+          return new Response(
+            corruptArchive ? Buffer.from("corrupted tarball") : packed.bytes,
+          );
+        return new Response("Not found", { status: 404 });
+      },
+    });
+    servers.push(feedServer);
 
-  const updater = createDesktopUpdater({
-    currentVersion: "0.1.2",
-    userDataDir,
-    dataHome,
-    binHome,
-    feedUrl: `${feedServer.url.origin}/releases/latest`,
-    isPackaged: true,
-  });
-  const initial = await updater.init();
-  expect(initial.supported).toBe(true);
-  expect(initial.enabled).toBe(true);
-  expect(initial.status).toBe("idle");
+    const updater = createDesktopUpdater({
+      currentVersion: "0.1.2",
+      userDataDir,
+      dataHome,
+      binHome,
+      feedUrl: `${feedServer.url.origin}/releases/latest`,
+      isPackaged: true,
+    });
+    const initial = await updater.init();
+    expect(initial.supported).toBe(true);
+    expect(initial.enabled).toBe(true);
+    expect(initial.status).toBe("idle");
+    expect(initial.checked).toBe(false);
 
-  // Bad checksum is rejected cleanly without staging or flipping current.
-  const failedState = await updater.checkNow();
-  expect(failedState.status).toBe("error");
-  expect(failedState.error).toContain("checksum mismatch");
-  expect(await realpath(join(installRoot, "current"))).toBe(
-    join(installRoot, "0.1.2"),
-  );
+    const failedState = await updater.checkNow();
+    expect(failedState.status).toBe("error");
+    expect(failedState.checked).toBe(false);
+    expect(failedState.error).toContain("checksum mismatch");
+    expect(await realpath(join(installRoot, "current"))).toBe(
+      join(installRoot, "0.1.2"),
+    );
 
-  // Valid checksum downloads and stages 0.1.3 without flipping current yet.
-  corruptArchive = false;
-  const readyState = await updater.checkNow();
-  expect(readyState.status).toBe("ready");
-  expect(readyState.availableVersion).toBe("0.1.3");
-  expect(await realpath(join(installRoot, "current"))).toBe(
-    join(installRoot, "0.1.2"),
-  );
-  expect(
-    await lstat(join(installRoot, "0.1.3")).then((info) => info.isDirectory()),
-  ).toBe(true);
+    corruptArchive = false;
+    const readyState = await updater.checkNow();
+    expect(readyState.status).toBe("ready");
+    expect(readyState.checked).toBe(true);
+    expect(readyState.availableVersion).toBe("0.1.3");
+    expect(await realpath(join(installRoot, "current"))).toBe(
+      join(installRoot, "0.1.2"),
+    );
 
-  // Activating switches current to 0.1.3 and records trial + rollback markers.
-  const activated = await updater.activatePendingUpdate(true);
-  expect(activated?.version).toBe("0.1.3");
-  expect(await realpath(join(installRoot, "current"))).toBe(
-    join(installRoot, "0.1.3"),
-  );
-  expect((await readFile(join(installRoot, TRIAL_MARKER), "utf8")).trim()).toBe(
-    "0.1.3",
-  );
-  expect(
-    (await readFile(join(installRoot, ROLLBACK_MARKER), "utf8")).trim(),
-  ).toBe("0.1.2");
+    // Persisted switch error survives restart until cleared.
+    await updater.recordSwitchError("Disk full during switch.");
+    expect(updater.getState().switchError).toBe("Disk full during switch.");
 
-  // Confirming launch clears trial markers, keeps 0.1.3 + 0.1.2, and prunes 0.1.0.
-  const confirmed = await confirmInstallTrial({
-    installRoot,
-    currentVersion: "0.1.3",
-  });
-  expect(confirmed).toEqual({ confirmed: true, previousVersion: "0.1.2" });
-  expect(
-    await lstat(join(installRoot, "0.1.2")).then(
-      () => true,
-      () => false,
-    ),
-  ).toBe(true);
-  expect(
-    await lstat(join(installRoot, "0.1.0")).then(
-      () => true,
-      () => false,
-    ),
-  ).toBe(false);
-  updater.dispose();
+    const activated = await updater.activatePendingUpdate(true);
+    expect(activated?.version).toBe("0.1.3");
+    expect(updater.getState().switchError).toBeNull();
+    expect(await realpath(join(installRoot, "current"))).toBe(
+      join(installRoot, "0.1.3"),
+    );
+    expect(
+      (await readFile(join(installRoot, TRIAL_MARKER), "utf8")).trim(),
+    ).toBe("0.1.3");
+    expect(
+      (await readFile(join(installRoot, ROLLBACK_MARKER), "utf8")).trim(),
+    ).toBe("0.1.2");
+
+    const confirmed = await confirmInstallTrial({
+      installRoot,
+      currentVersion: "0.1.3",
+    });
+    expect(confirmed).toEqual({ confirmed: true, previousVersion: "0.1.2" });
+    expect(
+      await lstat(join(installRoot, "0.1.2")).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(true);
+    expect(
+      await lstat(join(installRoot, "0.1.0")).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
+    updater.dispose();
+  } finally {
+    process.env.PATH = originalPath;
+  }
 });
 
-test("managed launcher rolls back automatically if a newly activated version crashes before opening its window", async () => {
+test("managed launcher rolls back only on non-zero exit, leaving trial intact on exit 0", async () => {
   const root = await makeTempDir("cutroom-updater-rollback-");
   const dataHome = join(root, "share");
   const binHome = join(root, "bin");
@@ -298,11 +499,12 @@ test("managed launcher rolls back automatically if a newly activated version cra
   );
   await installDesktop({ source: pkg012, dataHome, binHome });
 
-  const pkg013Parent = join(root, "src-0.1.3");
+  // Script exits 0 when passed "--exit-zero" (simulating double-launch/early quit/port conflict),
+  // and exits 139 otherwise (simulating crash before opening window).
   const pkg013 = await createFakePackage(
-    pkg013Parent,
+    join(root, "src-0.1.3"),
     "0.1.3",
-    "#!/bin/sh\nexit 139\n",
+    '#!/bin/sh\nif [ "${1-}" = "--exit-zero" ]; then exit 0; fi\nexit 139\n',
   );
   await stageInstallVersion({ source: pkg013, installRoot });
   const activated = await activateInstallVersion({
@@ -313,13 +515,32 @@ test("managed launcher rolls back automatically if a newly activated version cra
     binHome,
   });
 
-  // Launching through the managed wrapper hits the broken 0.1.3, rolls back to 0.1.2, and launches 0.1.2.
-  const run = Bun.spawn([activated.executable, "hello"], {
+  // Exit 0 during trial MUST leave current and trial markers untouched.
+  const zeroRun = Bun.spawn([activated.executable, "--exit-zero"], {
     stdout: "pipe",
     stderr: "pipe",
   });
-  expect(await run.exited).toBe(0);
-  expect(await new Response(run.stdout).text()).toBe("ok-0.1.2:hello\n");
+  expect(await zeroRun.exited).toBe(0);
+  expect(await realpath(join(installRoot, "current"))).toBe(
+    join(installRoot, "0.1.3"),
+  );
+  expect((await readFile(join(installRoot, TRIAL_MARKER), "utf8")).trim()).toBe(
+    "0.1.3",
+  );
+  expect(
+    await lstat(join(installRoot, FAILED_MARKER)).then(
+      () => true,
+      () => false,
+    ),
+  ).toBe(false);
+
+  // Non-zero exit during trial rolls back to 0.1.2, records 0.1.3 as failed, and launches 0.1.2.
+  const crashRun = Bun.spawn([activated.executable, "hello"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(await crashRun.exited).toBe(0);
+  expect(await new Response(crashRun.stdout).text()).toBe("ok-0.1.2:hello\n");
   expect(await realpath(join(installRoot, "current"))).toBe(
     join(installRoot, "0.1.2"),
   );
@@ -327,7 +548,7 @@ test("managed launcher rolls back automatically if a newly activated version cra
     (await readFile(join(installRoot, FAILED_MARKER), "utf8")).trim(),
   ).toBe("0.1.3");
 
-  // After rollback, the updater absorbs 0.1.3 into failedVersions and does not re-download it.
+  // After rollback, updater absorbs 0.1.3 into failedVersions + lastRolledBackVersion and skips it.
   let downloadHits = 0;
   const feedServer = Bun.serve({
     hostname: "127.0.0.1",
@@ -363,65 +584,11 @@ test("managed launcher rolls back automatically if a newly activated version cra
     feedUrl: `${feedServer.url.origin}/releases/latest`,
     isPackaged: true,
   });
-  await updater.init();
+  const afterRollback = await updater.init();
+  expect(afterRollback.lastRolledBackVersion).toBe("0.1.3");
   const state = await updater.checkNow();
   expect(state.status).toBe("idle");
   expect(state.availableVersion).toBeNull();
   expect(downloadHits).toBe(0);
   updater.dispose();
 });
-
-test("connectLocalServer falls back to a free port when an older Cutroom version occupies the default port", async () => {
-  const root = await makeTempDir("cutroom-fallback-port-");
-  const oldServer = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => Response.json({ app: "cutroom", ok: true, version: "0.0.1" }),
-  });
-  servers.push(oldServer);
-
-  const dataDir = join(root, "data");
-  const projectsDir = join(root, "projects");
-  const connection = await connectLocalServer({
-    root: process.cwd(),
-    baseUrl: oldServer.url.origin,
-    expectedVersion: "0.1.2",
-    allowFallbackPort: true,
-    env: {
-      ...process.env,
-      CUTROOM_BUN_PATH: process.execPath,
-      CUTROOM_DATA_DIR: dataDir,
-      CUTROOM_PROJECTS_DIR: projectsDir,
-    },
-  });
-  try {
-    expect(connection.owned).toBe(true);
-    expect(connection.baseUrl).not.toBe(oldServer.url.origin);
-    expect(connection.version).toBe("0.1.2");
-    const statusResponse = await fetch(
-      `${connection.baseUrl}/api/cutroom/status`,
-    );
-    expect(statusResponse.ok).toBe(true);
-    const statusBody = (await statusResponse.json()) as {
-      activeWork?: { exporting: boolean; agentRunning: boolean };
-    };
-    expect(statusBody.activeWork).toEqual({
-      exporting: false,
-      agentRunning: false,
-    });
-    // No update route exists on the local server.
-    expect(
-      (await fetch(`${connection.baseUrl}/api/cutroom/updates`)).status,
-    ).toBe(404);
-    expect(
-      (
-        await fetch(`${connection.baseUrl}/api/cutroom/update`, {
-          method: "POST",
-          headers: { origin: connection.baseUrl },
-        })
-      ).status,
-    ).toBe(404);
-  } finally {
-    await connection.stop();
-  }
-}, 20_000);

@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld("cutroomDesktop", {
       ipcRenderer.invoke("cutroom:update-state"),
     setEnabled: (enabled: boolean): Promise<DesktopUpdateState> =>
       ipcRenderer.invoke("cutroom:update-set-enabled", enabled),
+    checkNow: (): Promise<DesktopUpdateState> =>
+      ipcRenderer.invoke("cutroom:update-check"),
     restartToUpdate: (): Promise<
       { ok: true } | { ok: false; reason: string }
     > => ipcRenderer.invoke("cutroom:update-restart"),

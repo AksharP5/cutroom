@@ -5,6 +5,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rename,
   rm,
@@ -28,6 +29,7 @@ const DEFAULT_FEED_URL =
   "https://api.github.com/repos/AksharP5/cutroom/releases/latest";
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const INITIAL_CHECK_DELAY_MS = 15_000;
+const DEFAULT_STALE_TEMP_MAX_AGE_MS = 10 * 60 * 1000;
 
 const BASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-[\w.-]+)?$/;
 const STABLE_RELEASE_VERSION = /^v?(\d+\.\d+\.\d+)$/;
@@ -38,8 +40,11 @@ export interface DesktopUpdateState {
   enabled: boolean;
   currentVersion: string;
   status: "idle" | "checking" | "downloading" | "ready" | "error";
+  checked: boolean;
   availableVersion: string | null;
   error: string | null;
+  lastRolledBackVersion: string | null;
+  switchError: string | null;
 }
 
 const PersistedUpdaterSchema = z.object({
@@ -51,6 +56,8 @@ const PersistedUpdaterSchema = z.object({
     })
     .optional(),
   failedVersions: z.array(z.string()).default([]),
+  lastRolledBackVersion: z.string().nullable().default(null),
+  switchError: z.string().nullable().default(null),
 });
 
 type PersistedUpdater = z.infer<typeof PersistedUpdaterSchema>;
@@ -65,6 +72,13 @@ const ReleaseResponseSchema = z.object({
   draft: z.boolean().optional(),
   prerelease: z.boolean().optional(),
   assets: z.array(ReleaseAssetSchema),
+});
+
+const ActiveWorkSchema = z.object({
+  activeWork: z.object({
+    exporting: z.boolean(),
+    agentRunning: z.boolean(),
+  }),
 });
 
 export function parseBaseVersion(
@@ -116,6 +130,41 @@ export function parseSha256Checksum(
     if (filename === expectedFilename) return digest;
   }
   throw new Error(`Checksum file does not contain ${expectedFilename}.`);
+}
+
+/**
+ * Queries the local server's read-only status endpoint to verify no export or
+ * agent turn is active. Fails closed on slow, failed, or unreadable responses.
+ */
+export async function checkServerBusy(
+  baseUrl: string,
+  options: { timeoutMs?: number } = {},
+): Promise<string | null> {
+  const timeoutMs = options.timeoutMs ?? 1_500;
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/api/cutroom/status`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    return "Could not confirm Cutroom is idle. Wait a moment and try again.";
+  }
+  if (!response.ok)
+    return "Could not confirm Cutroom is idle. Wait a moment and try again.";
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return "Could not confirm Cutroom is idle. Wait a moment and try again.";
+  }
+  const parsed = ActiveWorkSchema.safeParse(body);
+  if (!parsed.success)
+    return "Could not confirm Cutroom is idle. Wait a moment and try again.";
+  if (parsed.data.activeWork.exporting)
+    return "Wait for the export to finish or cancel it before updating.";
+  if (parsed.data.activeWork.agentRunning)
+    return "Wait for the agent to finish before updating.";
+  return null;
 }
 
 function assertAllowedDownloadUrl(rawUrl: string, allowLoopbackHttp: boolean) {
@@ -192,6 +241,34 @@ export function validateArchiveEntries(
   }
 }
 
+export async function sweepStaleInstallTemps(
+  installRoot: string,
+  options: { maxAgeMs?: number; keepNames?: ReadonlySet<string> } = {},
+): Promise<string[]> {
+  const maxAgeMs = options.maxAgeMs ?? DEFAULT_STALE_TEMP_MAX_AGE_MS;
+  const now = Date.now();
+  const entries = await readdir(installRoot, { withFileTypes: true }).catch(
+    () => [],
+  );
+  const removed: string[] = [];
+  for (const entry of entries) {
+    if (
+      !entry.name.startsWith(".update-") &&
+      !entry.name.startsWith(".install-")
+    )
+      continue;
+    if (!entry.isDirectory()) continue;
+    if (options.keepNames?.has(entry.name)) continue;
+    const entryPath = join(installRoot, entry.name);
+    const info = await lstat(entryPath).catch(() => undefined);
+    if (!info || !info.isDirectory()) continue;
+    if (now - info.mtimeMs < maxAgeMs) continue;
+    await rm(entryPath, { recursive: true, force: true }).catch(() => {});
+    removed.push(entry.name);
+  }
+  return removed;
+}
+
 async function downloadAndVerifyArchive(options: {
   archiveUrl: string;
   expectedDigest: string;
@@ -251,6 +328,7 @@ export interface DesktopUpdaterOptions {
   feedUrl?: string;
   checkDelayMs?: number;
   checkIntervalMs?: number;
+  staleTempMaxAgeMs?: number;
   isPackaged?: boolean;
   onChange?: (state: DesktopUpdateState) => void;
 }
@@ -265,14 +343,24 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
   const allowLoopbackHttp = Boolean(options.feedUrl && isLoopbackUrl(feedUrl));
   const checkDelayMs = options.checkDelayMs ?? INITIAL_CHECK_DELAY_MS;
   const checkIntervalMs = options.checkIntervalMs ?? CHECK_INTERVAL_MS;
+  const staleTempMaxAgeMs =
+    options.staleTempMaxAgeMs ?? DEFAULT_STALE_TEMP_MAX_AGE_MS;
   const userAgent = `Cutroom/${options.currentVersion}`;
 
   let supported = false;
-  let persisted: PersistedUpdater = { autoUpdate: true, failedVersions: [] };
+  let persisted: PersistedUpdater = {
+    autoUpdate: true,
+    failedVersions: [],
+    lastRolledBackVersion: null,
+    switchError: null,
+  };
   let status: DesktopUpdateState["status"] = "idle";
+  let checked = false;
   let availableVersion: string | null = null;
   let errorMessage: string | null = null;
   let activeRun: AbortController | null = null;
+  let activeCheckPromise: Promise<unknown> | null = null;
+  let activeStagingName: string | null = null;
   let delayTimer: ReturnType<typeof setTimeout> | undefined;
   let intervalTimer: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
@@ -282,8 +370,11 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     enabled: persisted.autoUpdate,
     currentVersion: options.currentVersion,
     status,
+    checked,
     availableVersion,
     error: errorMessage,
+    lastRolledBackVersion: persisted.lastRolledBackVersion,
+    switchError: persisted.switchError,
   });
 
   const emit = () => {
@@ -292,11 +383,22 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
 
   async function loadPersisted(): Promise<PersistedUpdater> {
     const raw = await readFile(statePath, "utf8").catch(() => undefined);
-    if (!raw) return { autoUpdate: true, failedVersions: [] };
+    if (!raw)
+      return {
+        autoUpdate: true,
+        failedVersions: [],
+        lastRolledBackVersion: null,
+        switchError: null,
+      };
     try {
       return PersistedUpdaterSchema.parse(JSON.parse(raw));
     } catch {
-      return { autoUpdate: true, failedVersions: [] };
+      return {
+        autoUpdate: true,
+        failedVersions: [],
+        lastRolledBackVersion: null,
+        switchError: null,
+      };
     }
   }
 
@@ -310,14 +412,19 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       await readFile(markerPath, "utf8").catch(() => undefined)
     )?.trim();
     if (!failed) return;
-    if (!persisted.failedVersions.includes(failed)) {
-      persisted = {
-        ...persisted,
-        failedVersions: [...persisted.failedVersions, failed],
-      };
-      await savePersisted();
-    }
+    const failedVersions = persisted.failedVersions.includes(failed)
+      ? persisted.failedVersions
+      : [...persisted.failedVersions, failed];
+    persisted = {
+      ...persisted,
+      failedVersions,
+      lastRolledBackVersion: failed,
+      pending:
+        persisted.pending?.version === failed ? undefined : persisted.pending,
+    };
+    await savePersisted();
     await rm(markerPath, { force: true });
+    emit();
   }
 
   async function init() {
@@ -327,6 +434,13 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       Boolean(options.isPackaged || options.feedUrl) &&
       (await isManagedInstall(installRoot, options.currentVersion));
     await absorbFailedMarker();
+    if (supported) {
+      await sweepStaleInstallTemps(installRoot, {
+        maxAgeMs: staleTempMaxAgeMs,
+        keepNames: activeStagingName ? new Set([activeStagingName]) : undefined,
+      });
+    }
+    if (persisted.switchError) errorMessage = persisted.switchError;
     if (persisted.pending) {
       const pendingVersion = persisted.pending.version;
       const stillValid =
@@ -347,13 +461,25 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     return snapshot();
   }
 
-  async function checkNow(): Promise<DesktopUpdateState> {
-    if (disposed || !supported || !persisted.autoUpdate) return snapshot();
+  async function checkNow(
+    checkOptions: { manual?: boolean } = {},
+  ): Promise<DesktopUpdateState> {
+    const manual = Boolean(checkOptions.manual);
+    if (disposed || !supported) return snapshot();
+    if (!manual && !persisted.autoUpdate) return snapshot();
     if (activeRun) return snapshot();
     const controller = new AbortController();
     activeRun = controller;
+    let resolveRun!: () => void;
+    activeCheckPromise = new Promise<void>((done) => {
+      resolveRun = done;
+    });
     status = "checking";
     errorMessage = null;
+    if (persisted.switchError) {
+      persisted = { ...persisted, switchError: null };
+      await savePersisted();
+    }
     emit();
 
     let stagingDir: string | undefined;
@@ -375,6 +501,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         );
       const release = ReleaseResponseSchema.parse(await releaseResponse.json());
       if (release.draft || release.prerelease) {
+        checked = true;
         status = persisted.pending ? "ready" : "idle";
         availableVersion = persisted.pending?.version ?? null;
         emit();
@@ -389,6 +516,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         persisted.failedVersions.includes(nextVersion) ||
         persisted.pending?.version === nextVersion
       ) {
+        checked = true;
         status = persisted.pending ? "ready" : "idle";
         availableVersion = persisted.pending?.version ?? null;
         emit();
@@ -403,6 +531,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         (asset) => asset.name === checksumName,
       );
       if (!archiveAsset || !checksumAsset) {
+        checked = true;
         status = persisted.pending ? "ready" : "idle";
         availableVersion = persisted.pending?.version ?? null;
         emit();
@@ -437,6 +566,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
 
       await mkdir(installRoot, { recursive: true });
       stagingDir = await mkdtemp(join(installRoot, ".update-"));
+      activeStagingName = basename(stagingDir);
       const archivePath = join(stagingDir, archiveName);
       await downloadAndVerifyArchive({
         archiveUrl: archiveAsset.browser_download_url,
@@ -469,7 +599,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
           `Package manifest version ${staged.version} did not match release ${nextVersion}.`,
         );
 
-      if (controller.signal.aborted || !persisted.autoUpdate) {
+      if (controller.signal.aborted || (!manual && !persisted.autoUpdate)) {
         status = persisted.pending ? "ready" : "idle";
         availableVersion = persisted.pending?.version ?? null;
         emit();
@@ -481,8 +611,11 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
           version: staged.version,
           previousVersion: options.currentVersion,
         },
+        lastRolledBackVersion: null,
+        switchError: null,
       };
       await savePersisted();
+      checked = true;
       status = "ready";
       availableVersion = staged.version;
       errorMessage = null;
@@ -501,8 +634,11 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       return snapshot();
     } finally {
       if (activeRun === controller) activeRun = null;
+      activeStagingName = null;
       if (stagingDir)
         await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+      resolveRun();
+      activeCheckPromise = null;
     }
   }
 
@@ -549,6 +685,11 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       installRoot,
       currentVersion: options.currentVersion,
     });
+    if (result.confirmed && persisted.lastRolledBackVersion) {
+      persisted = { ...persisted, lastRolledBackVersion: null };
+      await savePersisted();
+      emit();
+    }
     await absorbFailedMarker();
     return result;
   }
@@ -561,18 +702,29 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     });
     if (!rolled) return null;
     const current = await loadPersisted();
-    if (!current.failedVersions.includes(rolled.rolledBackFrom)) {
-      persisted = {
-        ...current,
-        pending:
-          current.pending?.version === rolled.rolledBackFrom
-            ? undefined
-            : current.pending,
-        failedVersions: [...current.failedVersions, rolled.rolledBackFrom],
-      };
-      await savePersisted();
-    }
+    const failedVersions = current.failedVersions.includes(
+      rolled.rolledBackFrom,
+    )
+      ? current.failedVersions
+      : [...current.failedVersions, rolled.rolledBackFrom];
+    persisted = {
+      ...current,
+      pending:
+        current.pending?.version === rolled.rolledBackFrom
+          ? undefined
+          : current.pending,
+      failedVersions,
+      lastRolledBackVersion: rolled.rolledBackFrom,
+    };
+    await savePersisted();
     return rolled;
+  }
+
+  async function recordSwitchError(message: string) {
+    persisted = { ...persisted, switchError: message };
+    errorMessage = message;
+    await savePersisted();
+    emit();
   }
 
   async function activatePendingUpdate(force = false) {
@@ -586,18 +738,25 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       dataHome: options.dataHome,
       binHome: options.binHome,
     });
-    persisted = { ...persisted, pending: undefined };
+    persisted = { ...persisted, pending: undefined, switchError: null };
     await savePersisted();
     status = "idle";
     availableVersion = null;
+    errorMessage = null;
     emit();
     return activated;
   }
 
-  function dispose() {
+  async function dispose() {
     disposed = true;
     stopSchedule();
     activeRun?.abort();
+    if (activeCheckPromise) {
+      await Promise.race([
+        activeCheckPromise,
+        new Promise((done) => setTimeout(done, 2_000)),
+      ]);
+    }
   }
 
   return {
@@ -610,6 +769,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     startSchedule,
     confirmLaunch,
     rollbackFailedTrial,
+    recordSwitchError,
     activatePendingUpdate,
     dispose,
   };

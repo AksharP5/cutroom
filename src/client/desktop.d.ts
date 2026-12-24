@@ -17,6 +17,7 @@ declare global {
       updates?: {
         getState(): Promise<DesktopUpdateState>;
         setEnabled(enabled: boolean): Promise<DesktopUpdateState>;
+        checkNow(): Promise<DesktopUpdateState>;
         restartToUpdate(): Promise<
           { ok: true } | { ok: false; reason: string }
         >;
