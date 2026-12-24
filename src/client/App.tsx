@@ -1335,17 +1335,27 @@ export function App() {
                 <div className="settings-row">
                   <span className="settings-agent-info">
                     <span>Version {desktopUpdate.currentVersion}</span>
-                    <span className="settings-agent-status">
-                      {desktopUpdate.status === "checking"
-                        ? "Checking…"
-                        : desktopUpdate.status === "downloading" &&
-                            desktopUpdate.availableVersion
-                          ? `Downloading ${desktopUpdate.availableVersion}…`
-                          : desktopUpdate.status === "ready" &&
+                    {(() => {
+                      const label =
+                        desktopUpdate.status === "checking"
+                          ? "Checking…"
+                          : desktopUpdate.status === "downloading" &&
                               desktopUpdate.availableVersion
-                            ? `${desktopUpdate.availableVersion} ready`
-                            : "Up to date"}
-                    </span>
+                            ? `Downloading ${desktopUpdate.availableVersion}…`
+                            : desktopUpdate.status === "ready" &&
+                                desktopUpdate.availableVersion
+                              ? `${desktopUpdate.availableVersion} ready`
+                              : desktopUpdate.status === "error"
+                                ? "Couldn't check for updates"
+                                : desktopUpdate.checked
+                                  ? "Up to date"
+                                  : null;
+                      return (
+                        label && (
+                          <span className="settings-agent-status">{label}</span>
+                        )
+                      );
+                    })()}
                   </span>
                   <button
                     type="button"

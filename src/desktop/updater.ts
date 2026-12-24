@@ -40,6 +40,7 @@ export interface DesktopUpdateState {
   enabled: boolean;
   currentVersion: string;
   status: "idle" | "checking" | "downloading" | "ready" | "error";
+  checked: boolean;
   availableVersion: string | null;
   error: string | null;
   lastRolledBackVersion: string | null;
@@ -354,6 +355,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     switchError: null,
   };
   let status: DesktopUpdateState["status"] = "idle";
+  let checked = false;
   let availableVersion: string | null = null;
   let errorMessage: string | null = null;
   let activeRun: AbortController | null = null;
@@ -368,6 +370,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     enabled: persisted.autoUpdate,
     currentVersion: options.currentVersion,
     status,
+    checked,
     availableVersion,
     error: errorMessage,
     lastRolledBackVersion: persisted.lastRolledBackVersion,
@@ -498,6 +501,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         );
       const release = ReleaseResponseSchema.parse(await releaseResponse.json());
       if (release.draft || release.prerelease) {
+        checked = true;
         status = persisted.pending ? "ready" : "idle";
         availableVersion = persisted.pending?.version ?? null;
         emit();
@@ -512,6 +516,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         persisted.failedVersions.includes(nextVersion) ||
         persisted.pending?.version === nextVersion
       ) {
+        checked = true;
         status = persisted.pending ? "ready" : "idle";
         availableVersion = persisted.pending?.version ?? null;
         emit();
@@ -526,6 +531,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         (asset) => asset.name === checksumName,
       );
       if (!archiveAsset || !checksumAsset) {
+        checked = true;
         status = persisted.pending ? "ready" : "idle";
         availableVersion = persisted.pending?.version ?? null;
         emit();
@@ -609,6 +615,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         switchError: null,
       };
       await savePersisted();
+      checked = true;
       status = "ready";
       availableVersion = staged.version;
       errorMessage = null;

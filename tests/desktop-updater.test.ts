@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { createServer, type Socket } from "node:net";
 import {
   lstat,
   mkdir,
@@ -173,6 +174,35 @@ test("connectLocalServer raises PortConflictError instead of starting a second s
     expectedVersion: "0.1.3",
   }).catch((error: unknown) => error);
   expect(foreignPort).toBeInstanceOf(PortConflictError);
+});
+
+test("connectLocalServer treats an unresponsive occupied port as PortConflictError and does not spawn a second server", async () => {
+  const sockets = new Set<Socket>();
+  const silentListener = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    // Deliberately accept the TCP connection and never reply.
+  });
+  await new Promise<void>((resolveListen, rejectListen) => {
+    silentListener.once("error", rejectListen);
+    silentListener.listen(0, "127.0.0.1", () => resolveListen());
+  });
+  const address = silentListener.address();
+  if (!address || typeof address === "string")
+    throw new Error("Expected TCP address.");
+  try {
+    const error = await connectLocalServer({
+      root: "/unused",
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      expectedVersion: "0.1.3",
+      env: { ...process.env, CUTROOM_BUN_PATH: "/should-never-be-spawned" },
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PortConflictError);
+    expect((error as Error).message).toContain("already in use");
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((done) => silentListener.close(() => done()));
+  }
 });
 
 test("checkServerBusy fails closed on slow, failed, non-OK, or unreadable status replies", async () => {
@@ -396,9 +426,11 @@ test("updater downloads, verifies SHA-256, stages without switching yet, activat
     expect(initial.supported).toBe(true);
     expect(initial.enabled).toBe(true);
     expect(initial.status).toBe("idle");
+    expect(initial.checked).toBe(false);
 
     const failedState = await updater.checkNow();
     expect(failedState.status).toBe("error");
+    expect(failedState.checked).toBe(false);
     expect(failedState.error).toContain("checksum mismatch");
     expect(await realpath(join(installRoot, "current"))).toBe(
       join(installRoot, "0.1.2"),
@@ -407,6 +439,7 @@ test("updater downloads, verifies SHA-256, stages without switching yet, activat
     corruptArchive = false;
     const readyState = await updater.checkNow();
     expect(readyState.status).toBe("ready");
+    expect(readyState.checked).toBe(true);
     expect(readyState.availableVersion).toBe("0.1.3");
     expect(await realpath(join(installRoot, "current"))).toBe(
       join(installRoot, "0.1.2"),
