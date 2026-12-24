@@ -193,6 +193,9 @@ test("speed points, eases, presets and reset each edit as one undo step", async 
 
   // Ease shapes the segment from the point at the playhead.
   const easeInOut = timing.getByRole("radio", { name: "Ease in and out" });
+  // The clip's list of changes shortens as the Undo lands, moving the rows. It holds still while the
+  // pointer is in the inspector, which a person's is well before the press.
+  await easeInOut.hover();
   await easeInOut.click();
   await expect(easeInOut).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Control+z");

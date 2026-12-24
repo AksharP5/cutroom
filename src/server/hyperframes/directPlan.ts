@@ -42,7 +42,7 @@ import {
 import { staticPageStyle } from "./foregroundTitle.ts";
 import { readPosition } from "../timeline/position.ts";
 import { readRegion } from "../timeline/regions.ts";
-import { readClipStyle } from "../timeline/style.ts";
+import { readClipStyle, readElementStyle } from "../timeline/style.ts";
 import {
   KEYFRAMES_ATTRIBUTE,
   KEYFRAME_STYLE_ATTRIBUTE,
@@ -1917,6 +1917,8 @@ export function placedClip(
   if (seconds(attrs["data-media-start"] ?? "0") === null)
     return { reason: `${id} has an unreadable media start` };
   const styleAttr = attrs["style"];
+  if (readElementStyle(styleAttr).blend)
+    return { reason: `${id} blends with the picture beneath it` };
   let validated: ClipStyleValidation;
   try {
     validated = validateClipStyle(

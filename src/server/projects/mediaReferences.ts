@@ -137,7 +137,7 @@ export function mediaReferenceRenamer(
   return async (source: string, file: string) => {
     const sceneImages = imageOverridesAt(file, resolveScene);
     const values = new Map<string, Set<string>>();
-    mapReferences(source, file, sceneImages, (value, _url, fromFile = file) => {
+    mapReferences(source, file, sceneImages, (value, _url, fromFile) => {
       let urls = values.get(fromFile);
       if (!urls) values.set(fromFile, (urls = new Set()));
       urls.add(value);
@@ -173,39 +173,62 @@ export function mediaReferenceRenamer(
       ),
     );
     if (!replacements.size) return source;
-    return mapReferences(
-      source,
-      file,
-      sceneImages,
-      (value, url, fromFile = file) => {
-        const target = replacements.get(JSON.stringify([fromFile, value]));
-        if (!target) return value;
-        const pathname = value.split(/[?#]/, 1)[0]!;
-        const name = posix.basename(target.path);
-        const replacement = target.keepPrefix
-          ? pathname.slice(0, pathname.lastIndexOf("/") + 1) +
-            (/%[\da-f]{2}/i.test(pathname) || url
-              ? encodeUrlPath(name)
-              : name.replace(/[%?#]/g, encodeURIComponent))
-          : sourceUrl(fromFile, target.path);
-        return replacement + value.slice(pathname.length);
-      },
-    );
+    return mapReferences(source, file, sceneImages, (value, url, fromFile) => {
+      const target = replacements.get(JSON.stringify([fromFile, value]));
+      if (!target) return value;
+      const pathname = value.split(/[?#]/, 1)[0]!;
+      const name = posix.basename(target.path);
+      const replacement = target.keepPrefix
+        ? pathname.slice(0, pathname.lastIndexOf("/") + 1) +
+          (/%[\da-f]{2}/i.test(pathname) || url
+            ? encodeUrlPath(name)
+            : name.replace(/[%?#]/g, encodeURIComponent))
+        : sourceUrl(fromFile, target.path);
+      return replacement + value.slice(pathname.length);
+    });
   };
 }
 
-function mapReferences(
+export type ReferencePlace =
+  | "script"
+  | "css"
+  | "css-import"
+  | { tag: HtmlOpeningTagSpan; attribute: string };
+
+export function mapReferences(
   source: string,
   file: string,
   sceneImages: ReturnType<typeof imageOverridesAt>,
-  path: (value: string, url: boolean, fromFile?: string) => string,
+  path: (
+    value: string,
+    url: boolean,
+    fromFile: string,
+    place: ReferencePlace,
+  ) => string,
 ) {
+  const cssUrl = (whole: string, raw: string, place: ReferencePlace) => {
+    const value = decodeCssEscapes(raw);
+    const next = path(value, true, file, place);
+    return next === value ? whole : whole.replace(raw, () => next);
+  };
   const css = (text: string) =>
-    text.replace(CSS_URL_RE, (whole: string, _quote: string, raw: string) => {
-      const value = decodeCssEscapes(raw);
-      const next = path(value, true);
-      return next === value ? whole : whole.replace(raw, next);
-    });
+    text
+      .replace(
+        CSS_URL_RE,
+        (whole: string, _quote: string, raw: string, offset: number) =>
+          cssUrl(
+            whole,
+            raw,
+            /@import\s+$/i.test(text.slice(Math.max(0, offset - 32), offset))
+              ? "css-import"
+              : "css",
+          ),
+      )
+      .replace(
+        /@import\s+(["'])([^"'\r\n]+)\1/gi,
+        (whole: string, _quote: string, raw: string) =>
+          cssUrl(whole, raw, "css-import"),
+      );
   const script = (text: string) =>
     text.replace(
       /(["'`])((?:\\[^\r\n]|(?!\1)[^\\\r\n])*?)\1/g,
@@ -236,7 +259,7 @@ function mapReferences(
             return escapes[char ?? ""] ?? char ?? "";
           },
         );
-        const next = path(value, false);
+        const next = path(value, false, file, "script");
         if (next === value) return whole;
         const escaped = next
           .replace(/\\/g, "\\\\")
@@ -257,31 +280,33 @@ function mapReferences(
     for (const attr of tag.attributes) {
       if (attr.kind !== "value") continue;
       const value = decodeAuthoredAttribute(attr.value);
+      const at = (reference: string, url: boolean, fromFile = file) =>
+        path(reference, url, fromFile, { tag, attribute: attr.name });
       let instance = value;
       if (attr.name === "data-variable-values") {
         const overrides = sceneImages(tag);
         if (overrides)
           instance = renameSceneImages(value, overrides, (url) =>
-            path(url, true, "index.html"),
+            at(url, true, "index.html"),
           );
       }
       const next =
         attr.name === VERSIONS_ATTRIBUTE
           ? // A take's src is compared with the clip's quoted src, so it is written the same way.
-            rebaseVersions(value, (src) => path(src, false))
+            rebaseVersions(value, (src) => at(src, false))
           : attr.name === "style"
             ? css(value)
             : attr.name === "data-composition-variables"
-              ? rewriteImageDeclarationUrls(value, (url) => path(url, true))
+              ? rewriteImageDeclarationUrls(value, (url) => at(url, true))
               : attr.name === "data-variable-values"
                 ? instance
                 : attr.name === "srcset"
                   ? value.replace(
                       /(^|,)\s*([^,\s]+)/g,
                       (whole: string, _lead: string, url: string) =>
-                        whole.replace(url, path(url, true)),
+                        whole.replace(url, at(url, true)),
                     )
-                  : path(value, !attr.quote);
+                  : at(value, !attr.quote);
       if (next === value) continue;
       const escaped = next
         .replaceAll("&", "&amp;")

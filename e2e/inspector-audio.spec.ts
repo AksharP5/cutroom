@@ -175,6 +175,7 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
   await historyStep(page, "Undo");
   await expect(gain).toHaveValue("-6.0 dB");
   const label = inspector.locator("label").filter({ hasText: /^Gain$/ });
+  await label.scrollIntoViewIfNeeded();
   const box = (await label.boundingBox())!;
   const beforeScrub = (await read()).timeline;
   await page.mouse.move(box.x + 10, box.y + box.height / 2);
@@ -191,6 +192,7 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
   // Esc during a scrub cancels it: release commits nothing, and the key goes no further.
   // Undo can reflow the inspector, so find the label where it is now.
   await expect(gain).toHaveValue("-6.0 dB");
+  await label.scrollIntoViewIfNeeded();
   const label2 = (await label.boundingBox())!;
   await page.mouse.move(label2.x + 10, label2.y + label2.height / 2);
   await page.mouse.down();

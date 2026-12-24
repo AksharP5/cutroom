@@ -100,6 +100,93 @@ async function selectedWords(page: Page) {
     .allTextContents();
 }
 
+test("Script looks for missing words in the background and lets me stop", async ({
+  page,
+  request,
+}) => {
+  const job = {
+    id: "local",
+    projectId: "",
+    status: "running",
+    message: "Finding missing words",
+    progress: 0.4,
+    filling: "partial",
+  };
+  await page.route("**/transcripts/*/fill", (route) => {
+    job.projectId = route
+      .request()
+      .url()
+      .split("/projects/")[1]!
+      .split("/")[0]!;
+    return route.fulfill({
+      json:
+        job.status === "running"
+          ? { status: "started", job }
+          : { status: "done" },
+    });
+  });
+  await page.route("**/transcription-jobs/local", (route) => {
+    if (route.request().method() === "DELETE") job.status = "cancelled";
+    return route.fulfill({ json: job });
+  });
+  const panel = await openScript(
+    page,
+    request,
+    (index) => NAMES[index]!,
+    12,
+    0.5,
+  );
+  await expect(panel.getByRole("progressbar")).toHaveAttribute("value", "0.4");
+  await waitForPreview(page);
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  const activity = page.waitForResponse("/api/cutroom/media/viewer-active");
+  await play.click();
+  expect((await activity).ok()).toBe(true);
+  await play.click();
+  await panel.getByRole("button", { name: "alpha", exact: true }).click();
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(panel.getByRole("progressbar")).toHaveCount(0);
+  expect(job.status).toBe("cancelled");
+  expect(await selectedWords(page)).toEqual(["alpha"]);
+});
+
+test("dismissing audio without words keeps the selected word", async ({
+  page,
+  request,
+}) => {
+  const notice = {
+    status: "unavailable",
+    check: "take1",
+    gaps: [{ start: 2.5, end: 3.5 }],
+    reason: "Install a local Whisper model.",
+  };
+  await page.route("**/transcripts/*/fill*", (route) =>
+    route.fulfill({
+      json: route.request().url().endsWith("?dismiss=take1")
+        ? { status: "done" }
+        : notice,
+    }),
+  );
+  const panel = await openScript(
+    page,
+    request,
+    (index) => NAMES[index]!,
+    12,
+    0.5,
+  );
+  await panel.getByText("Audio without words", { exact: false }).click();
+  await expect(panel.getByText(notice.reason)).toBeVisible();
+  await panel.getByRole("button", { name: "charlie", exact: true }).click();
+  const dismiss = panel.getByRole("button", {
+    name: "Dismiss audio without words",
+  });
+  const saved = page.waitForResponse("**/fill?dismiss=take1");
+  await dismiss.click();
+  expect((await saved).ok()).toBe(true);
+  await expect(dismiss).toHaveCount(0);
+  expect(await selectedWords(page)).toEqual(["charlie"]);
+});
+
 test("dragging across words selects them live", async ({ page, request }) => {
   await openScript(page, request, (index) => NAMES[index]!, 12, 0.5);
   await waitForPreview(page);

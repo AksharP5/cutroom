@@ -675,6 +675,55 @@ test("an agent ripple under a music bed marks the cut, not the bed's whole lengt
   }
 });
 
+test("each clip an agent ripple-deletes in one edit is marked where its own cut closed", async () => {
+  const fixture = await projectFixture();
+  const { app, store } = fixture;
+  app.route("/api/cutroom", createTimelineRoutes(store, fixture.review));
+  const project = await store.create({ name: "Two ripple deletes" });
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-duration="8">
+      <div id="pause-a" class="clip" data-start="1" data-duration="1" data-track-index="0">One</div>
+      <div id="pause-b" class="clip" data-start="4" data-duration="1" data-track-index="0">Two</div>
+      <audio id="voice" src="voice.wav" data-start="0" data-duration="8" data-track-index="1"></audio>
+    </main></body></html>`,
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  try {
+    const before = TimelineViewSchema.parse(
+      await (await app.request(`${path}/timeline`)).json(),
+    );
+    const response = await app.request(`${path}/commands`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [AGENT_HEADER]: "external",
+      },
+      body: JSON.stringify({
+        expectedRevision: before.revision,
+        commands: [
+          { type: "remove", clipIds: ["pause-a", "pause-b"], ripple: true },
+        ],
+      }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const after = TimelineViewSchema.parse(
+      await (await app.request(`${path}/timeline`)).json(),
+    );
+    expect(
+      after.timeline.clips.map(({ start, duration }) => [start, duration]),
+    ).toEqual([
+      [0, 30],
+      [30, 60],
+      [90, 90],
+    ]);
+    // The second pause was at 120, and closing the first moved it to 90.
+    expect(after.agentMarks?.map(({ frame }) => frame)).toEqual([30, 90]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("clips an agent adds after its ripple keep their marks on the tracks it cut", async () => {
   const fixture = await projectFixture();
   const { app, store } = fixture;

@@ -1171,6 +1171,7 @@ function Rack({
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const cancel = useRef(() => {});
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element || !anchor) return;
@@ -1197,17 +1198,20 @@ function Rack({
       )
         close.current();
     };
+    cancel.current = () => {
+      close.current();
+      focusByKeyboard(
+        opener?.isConnected
+          ? opener
+          : anchor.querySelector<HTMLElement>(".mixer-fx button"),
+      );
+    };
     const key = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" && event.key !== "Tab") return;
       if (document.querySelector(`:is(${menu}):popover-open`)) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        close.current();
-        focusByKeyboard(
-          opener?.isConnected
-            ? opener
-            : anchor.querySelector<HTMLElement>(".mixer-fx button"),
-        );
+        cancel.current();
         return;
       }
       if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -1240,7 +1244,13 @@ function Rack({
       popover="manual"
     >
       <h2>{name}</h2>
-      <FxRack fx={fx} disabled={disabled} open={open} onChange={onChange} />
+      <FxRack
+        fx={fx}
+        disabled={disabled}
+        open={open}
+        onChange={onChange}
+        onCancel={() => cancel.current()}
+      />
     </div>
   );
 }

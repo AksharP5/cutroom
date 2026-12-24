@@ -811,3 +811,12 @@ test("a failed plan reaches the editor without the renderer's internals", () => 
     "Preparing the composition failed. Check that the project opens in the editor, then try again.",
   );
 });
+
+test("an export without a browser says what to install", () => {
+  expect(
+    renderFailure(
+      "start_browsers",
+      "[Parallel] Capture failed: Worker 0: [BrowserManager] No verified browser to render with. Run `npx hyperframes browser ensure`, or name one in PRODUCER_HEADLESS_SHELL_PATH.",
+    ),
+  ).toStartWith("Cutroom needs Google Chrome or Chromium");
+});

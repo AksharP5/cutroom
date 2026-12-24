@@ -44,6 +44,7 @@ import type { ReviewService } from "./review";
 
 const FADE_SOURCE_ONLY =
   "Only direct literal calls on one top-level GSAP timeline can take a new fade. Use Source.";
+const NO_FADE_CLIP = "Select a clip to add a fade.";
 const FADE_FILE_LINK =
   "Open the original scene file to add a fade. This path is a file link.";
 
@@ -73,21 +74,40 @@ function fieldsReason(tween: MotionTween) {
   return null;
 }
 
+/** What a part is called in a list: its own words when it has a few, otherwise its id or class. */
+function partName(elements: readonly Element[], selector: string) {
+  const words = elements.map((element) =>
+    [...element.childNodes].some(
+      (node) => node.nodeType === 3 && node.textContent?.trim(),
+    )
+      ? element.textContent.replace(/\s+/g, " ").trim()
+      : "",
+  );
+  const text = words.join(", ");
+  if (words.length && words.every(Boolean) && text.length <= 60) return text;
+  const ids = selector.split(",").map((part) => {
+    const last = part.trim().split(/\s+/).at(-1)!;
+    return (/#([\w-]+)/.exec(last) ?? /\.([\w-]+)/.exec(last))?.[1];
+  });
+  return ids.every((id) => id !== undefined) ? ids.join(", ") : selector;
+}
+
 /** Source and identities come from this one read. Templates use the timeline projection's scope. */
 function inspect(
   content: string,
   version: string,
   composition: string,
-  clipId: string,
+  clipId: string | undefined,
   settings: TimelineSettings,
   sourceLocks: ReadonlySet<number>,
 ) {
   const projection = parseComposition(content, settings, {
     scope: compositionScope(composition),
   });
-  const element = projection.elements.get(clipId);
+  const element =
+    clipId === undefined ? undefined : projection.elements.get(clipId);
   const clip = projection.timeline.clips.find((clip) => clip.id === clipId);
-  if (!element || !clip)
+  if (clipId !== undefined && (!element || !clip))
     throw new HttpError(404, `No clip ${clipId} in ${composition}.`);
   const all = scopeElements(projection.roots, projection.scope);
   const lockedTracks = new Set(sourceLocks);
@@ -116,7 +136,12 @@ function inspect(
       ? (document.querySelector("template")?.content ?? document)
       : document;
   const selected = [...queryRoot.querySelectorAll("[id]")].filter(
-    (node) => node.id === element.attrs.id,
+    (node) => node.id === element?.attrs.id,
+  );
+  const clipIds = new Set(
+    projection.timeline.clips.map(
+      (clip) => projection.elements.get(clip.id)!.attrs.id,
+    ),
   );
   const snapshot: Omit<MotionSnapshot, "fadeReason"> = {
     composition,
@@ -126,7 +151,7 @@ function inspect(
     notices: [],
     animations: [],
   };
-  if (!element.attrs.id || selected.length !== 1)
+  if (element && (!element.attrs.id || selected.length !== 1))
     snapshot.reason =
       "Motion needs a unique authored element id in this composition. Use Source for this clip.";
   const scripts: MotionScript[] = [];
@@ -161,22 +186,24 @@ function inspect(
   const usedElsewhere = (script: MotionScript, name: string) =>
     scripts.some((other) => other !== script && other.references.has(name));
   const pageReason = scripts.find((script) => script.pageReason)?.pageReason;
-  const startReason = ({ timeline }: MotionTween) => {
-    if (!timeline || timeline === "gsap") return null;
-    const late = timeline.registrations.find((id) => {
-      if (id === rootId) return false;
-      const start = [...queryRoot.querySelectorAll("[data-composition-id]")]
-        .find((node) => node.getAttribute("data-composition-id") === id)
-        ?.getAttribute("data-start");
-      return Number(start ?? 0) !== 0;
-    });
-    return (
-      timeline.startReason ??
-      pageReason ??
-      (late
-        ? `Start stays in Source because the ${late} composition doesn't begin at 0.`
-        : null)
-    );
+  const timelineStart = ({ timeline }: MotionTween) => {
+    if (!timeline || timeline === "gsap") return { at: null, reason: null };
+    const reason = timeline.startReason ?? pageReason ?? null;
+    if (reason) return { at: null, reason };
+    for (const id of timeline.registrations) {
+      if (id === rootId) continue;
+      const at = Number(
+        [...queryRoot.querySelectorAll("[data-composition-id]")]
+          .find((node) => node.getAttribute("data-composition-id") === id)
+          ?.getAttribute("data-start") ?? 0,
+      );
+      if (at !== 0)
+        return {
+          at: Number.isFinite(at) ? at : null,
+          reason: `Start stays in Source because the ${id} composition doesn't begin at 0.`,
+        };
+    }
+    return { at: 0, reason: null };
   };
   const entries = new Map<string, Entry>();
   for (const script of scripts) {
@@ -185,10 +212,9 @@ function inspect(
         usedElsewhere(script, name),
       );
       const targets = target.reason === null ? target.elements : [];
-      if (
-        !targets.includes(selected[0]!) &&
-        (target.reason === null || !tween.timeline)
-      )
+      // A call on an unknown object with an unknown target may not be an animation at all.
+      if (target.reason !== null && !tween.timeline) continue;
+      if (element && target.reason === null && !targets.includes(selected[0]!))
         continue;
       if (
         tween.timeline &&
@@ -201,6 +227,9 @@ function inspect(
       const reason =
         tween.reason ??
         target.reason ??
+        (targets.length
+          ? null
+          : "Nothing in this file matches this target. Use Source.") ??
         fieldsReason(tween) ??
         (targets.some((target) => target.closest(`[${lockAttribute}]`))
           ? "This motion targets a locked track."
@@ -209,7 +238,10 @@ function inspect(
       const { method } = tween;
       const props = tweenFields(tween);
       const position = numberValue(props.position);
-      const fixedStart = position === null ? null : startReason(tween);
+      const start = timelineStart(tween);
+      const fixedStart = position === null ? null : start.reason;
+      const selector =
+        target.reason === null ? target.selector : "Unresolved target";
       const sourceOnly: string[] = [];
       const numeric = (values: Map<string, Expression> | null, side: string) =>
         Object.fromEntries(
@@ -231,8 +263,9 @@ function inspect(
       );
       snapshot.animations.push({
         id,
-        selector:
-          target.reason === null ? target.selector : "Unresolved target",
+        selector,
+        name: partName(targets, selector),
+        onClip: targets.some((node) => clipIds.has(node.id)),
         method,
         targets: targets.map((node) =>
           node.id ? `#${node.id}` : `${node.localName} (no id)`,
@@ -242,6 +275,10 @@ function inspect(
         to,
         position: tween.timeline === "gsap" || fixedStart ? null : position,
         startReason: fixedStart,
+        startsAt:
+          tween.reason || start.at === null || tween.start === null
+            ? null
+            : start.at + tween.start,
         duration:
           method === "set" ? null : numberValue(props.vars?.get("duration")),
         ease: stringValue(props.vars?.get("ease")),
@@ -262,9 +299,12 @@ function inspect(
         timeline.registrations[0] === rootId,
     ),
   );
-  const elementId = element.attrs.id;
+  const elementId = element?.attrs.id;
   return {
-    snapshot: { ...snapshot, fadeReason: fadeRestriction(clip, elementId) },
+    snapshot: {
+      ...snapshot,
+      fadeReason: clip ? fadeRestriction(clip, elementId) : NO_FADE_CLIP,
+    },
     entries,
     projection,
     lockedTracks,
@@ -341,7 +381,7 @@ function addFade(
 ) {
   const { snapshot, clip, projection, fadeScript, elementId, lockedTracks } =
     inspected;
-  if (snapshot.fadeReason || !fadeScript || !elementId)
+  if (snapshot.fadeReason || !fadeScript || !elementId || !clip)
     throw new HttpError(
       422,
       snapshot.fadeReason ?? "No writable GSAP timeline was found.",
@@ -484,6 +524,19 @@ export function createMotionRoutes(
     const composition = path(input.composition);
     const target = await resolveProjectPath(project, composition);
     const source = await readSource(project, composition);
+    // The whole-file read runs with nothing selected, so ordinary footage timelines skip the parse.
+    if (
+      input.clipId === undefined &&
+      !/\.\s*(to|from|fromTo|set)\s*\(/.test(source.content)
+    )
+      return c.json({
+        composition,
+        version: source.version,
+        reason: null,
+        fadeReason: NO_FADE_CLIP,
+        notices: [],
+        animations: [],
+      } satisfies MotionSnapshot);
     const { timelines } = await store.document(project);
     const settings = timelines[composition] ?? emptyTimelineSettings();
     const locks = await lockedCompositionTracks(
@@ -505,6 +558,9 @@ export function createMotionRoutes(
   api.post("/projects/:id/motion", async (c) => {
     const input = parseInput(MotionWriteSchema, await c.req.json());
     const addingFade = "frame" in input;
+    let label = addingFade
+      ? `Add fade-in to ${input.clipId}`
+      : `Edit ${input.clipId ?? "authored"} motion`;
     const project = await store.get(c.req.param("id"));
     const composition = path(input.composition);
     const result = await reviews.editComposition(
@@ -514,9 +570,7 @@ export function createMotionRoutes(
       () =>
         store.mutateWithEntry(
           project,
-          addingFade
-            ? `Add fade-in to ${input.clipId}`
-            : `Edit ${input.clipId} motion`,
+          label,
           async () => {
             const target = await resolveProjectPath(project, composition);
             if (addingFade && target.path !== composition)
@@ -542,6 +596,13 @@ export function createMotionRoutes(
               settings,
               locks,
             );
+            if (!addingFade && input.clipId === undefined) {
+              const edited = inspected.snapshot.animations.find(
+                ({ id }) => id === input.animationId,
+              );
+              if (edited)
+                label = `Edit ${/\s/.test(edited.name) ? `"${edited.name}"` : edited.name} motion`;
+            }
             const { after, snapshot } = addingFade
               ? addFade(source.content, inspected, input, settings)
               : {
@@ -576,6 +637,7 @@ export function createMotionRoutes(
             );
           },
           historyWho(reviews, c, project),
+          { relabel: () => label },
         ),
     );
     return c.json(result);
