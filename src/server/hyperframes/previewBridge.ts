@@ -3054,6 +3054,9 @@ function installPreviewBridge(
   /** Videos whose file the preview server no longer has. The picture goes ahead without them. */
   const offline = new WeakSet<HTMLVideoElement>();
   let offlineStyle: HTMLStyleElement | null = null;
+  const onTheWeb = (video: HTMLVideoElement) =>
+    /^(?:https?:)?\/\//i.test(video.getAttribute("src") ?? "") &&
+    new URL(video.src).origin !== new URL(document.baseURI).origin;
   /**
    * Draws the editor's offline sign on the video itself, at its own layer, so the clips above it
    * still composite over it and its timing, opacity and transform still apply.
@@ -3074,7 +3077,7 @@ function installPreviewBridge(
     const shown =
       name.length > 40 ? `${name.slice(0, 19)}\u2026${name.slice(-19)}` : name;
     const text = shown.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" font-weight="600" fill="${offlineSign.words}">Media offline</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" font-weight="600" fill="${offlineSign.words}">${onTheWeb(video) ? "Not downloaded" : "Media offline"}</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
     offlineStyle.append(
       `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 2}px) auto no-repeat ${offlineSign.body}!important;}`,
     );
@@ -3089,16 +3092,21 @@ function installPreviewBridge(
     failure: (src: string | null) => string,
   ) => {
     for (const video of videos) {
-      const response = await fetch(video.currentSrc, { method: "HEAD" }).catch(
-        () => null,
-      );
+      const web = onTheWeb(video);
+      const response = web
+        ? null
+        : await fetch(video.currentSrc, { method: "HEAD" }).catch(() => null);
       const root =
         document.querySelector('[data-composition-id][data-root="true"]') ??
         document.querySelector("[data-composition-id]");
       const named =
         video.hasAttribute("data-hf-cutroom-clip-id") &&
         video.parentElement?.closest("[data-composition-id]") === root;
-      if (response?.status !== 404 || (capturePage && !named))
+      if (web && capturePage)
+        throw new Error(
+          `${failure(video.getAttribute("src"))} It is on the web, which the preview never loads. Download it into the project first.`,
+        );
+      if (!web && (response?.status !== 404 || (capturePage && !named)))
         throw new Error(failure(video.getAttribute("src")));
       offline.add(video);
       if (!capturePage) signOffline(video);
