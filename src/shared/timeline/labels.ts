@@ -46,7 +46,7 @@ type LabelMode = "past" | "done" | "pending" | "history";
 
 /** What a grade edit changes, in the inspector's words, as setClip and setLook name it. */
 function gradeParts(
-  { preset, adjust, lut, intensity, ...stages }: GradeEdit,
+  { preset, adjust, details, lut, intensity, ...stages }: GradeEdit,
   mode: LabelMode,
 ) {
   const parts = [
@@ -61,6 +61,10 @@ function gradeParts(
         mode === "history" ? adjustmentScale(control).shown(value) : value;
       return `Set ${control} to ${shown}`;
     }),
+    ...Object.entries(details ?? {}).map(
+      ([control, value]) =>
+        `Set ${control.replace(/([A-Z])/g, " $1").toLowerCase()} to ${formatPercent(value)}`,
+    ),
     ...Object.entries({
       wheels: "colour wheels",
       curves: "curves",
@@ -748,6 +752,8 @@ export function editLabel(
           return command.motionBlur === "off"
             ? `${pending ? "Turn" : "Turned"} off motion blur`
             : `Set motion blur to ${command.motionBlur}`;
+        case "pasteGrade":
+          return `${pending ? "Paste" : "Pasted"} grade on ${target(command.clipIds)}`;
         case "setSourceGrade": {
           const file = command.src.split("/").at(-1);
           if (command.grade === null)

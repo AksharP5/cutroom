@@ -251,7 +251,9 @@ const claudeSessions: NativeProvider = {
 
 async function claudeLastModified(cwd: string, id: string) {
   const { getSessionInfo } = await import("@anthropic-ai/claude-agent-sdk");
-  const info = await getSessionInfo(id, { dir: cwd });
+  // A chat from before the project folder moved stays filed under the old folder.
+  const info =
+    (await getSessionInfo(id, { dir: cwd })) ?? (await getSessionInfo(id));
   if (!info) missingSession();
   return info.lastModified;
 }

@@ -1,6 +1,17 @@
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  stat,
+  utimes,
+} from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { cacheRoot } from "../src/server/hyperframes/renderCache";
 import core from "../vendor/hyperframes/packages/core/package.json";
 import engine from "../vendor/hyperframes/packages/engine/package.json";
 import lint from "../vendor/hyperframes/packages/lint/package.json";
@@ -24,6 +35,8 @@ const output = join(root, "vendor", "@hyperframes");
 const scratch = join(root, ".cutroom-dev");
 const markerPath = join(output, ".build-id");
 const marker = Bun.file(markerPath);
+const shared = join(cacheRoot(), "hyperframes-builds");
+const SHARED_BUILDS = 8;
 const generated = new Set([
   "dist",
   "docs",
@@ -34,11 +47,60 @@ const generated = new Set([
   "README.md",
 ]);
 
-function builtEntries(name: string) {
-  const pkgDir = join(output, basename(name));
-  return name === "@hyperframes/share"
-    ? [join(pkgDir, "src", "index.mjs"), join(pkgDir, "dist", "index.d.mts")]
-    : [join(pkgDir, "dist", "index.js")];
+async function isComplete(dir: string) {
+  const entries = packages.flatMap(({ name }) => {
+    const pkgDir = join(dir, basename(name));
+    return name === "@hyperframes/share"
+      ? [join(pkgDir, "src", "index.mjs"), join(pkgDir, "dist", "index.d.mts")]
+      : [join(pkgDir, "dist", "index.js")];
+  });
+  const present = await Promise.all(
+    entries.map((path) => Bun.file(path).exists()),
+  );
+  return present.every(Boolean);
+}
+
+/** Puts built packages in this checkout, keeping its workspace manifests and Bun's nested dependency links. */
+async function install(built: string, id: string) {
+  await rm(markerPath, { force: true });
+  for (const { name } of packages) {
+    const target = join(output, basename(name));
+    for (const file of generated)
+      await rm(join(target, file), { recursive: true, force: true });
+    await cp(join(built, basename(name)), target, {
+      recursive: true,
+      mode: constants.COPYFILE_FICLONE,
+    });
+  }
+  await Bun.write(marker, id);
+}
+
+/** Keeps a build for this computer's other checkouts of the same source, and drops the least recently used. */
+async function keepBuild(built: string, id: string) {
+  const entry = join(shared, id);
+  if (await isComplete(entry)) return;
+  await mkdir(shared, { recursive: true });
+  const partial = await mkdtemp(join(shared, ".partial-"));
+  try {
+    await cp(built, partial, {
+      recursive: true,
+      mode: constants.COPYFILE_FICLONE,
+    });
+    await rm(entry, { recursive: true, force: true });
+    await rename(partial, entry);
+  } finally {
+    await rm(partial, { recursive: true, force: true });
+  }
+  const builds = await Promise.all(
+    (await readdir(shared)).map(async (name) => {
+      const path = join(shared, name);
+      return { path, used: (await stat(path)).mtimeMs };
+    }),
+  );
+  for (const { path } of builds
+    .sort((a, b) => b.used - a.used)
+    .slice(SHARED_BUILDS))
+    await rm(path, { recursive: true, force: true });
 }
 
 const env = { ...process.env };
@@ -89,22 +151,24 @@ async function build() {
     id &&
     (await marker.exists()) &&
     (await marker.text()) === id &&
-    (
-      await Promise.all(
-        packages
-          .flatMap(({ name }) => builtEntries(name))
-          .map((path) => Bun.file(path).exists()),
-      )
-    ).every(Boolean)
+    (await isComplete(output))
   ) {
     console.log("HyperFrames packages are up to date.");
+    return;
+  }
+
+  if (id && (await isComplete(join(shared, id)))) {
+    const now = new Date();
+    await utimes(join(shared, id), now, now);
+    await install(join(shared, id), id);
+    console.log("Reused this computer's HyperFrames build of the same source.");
     return;
   }
 
   await mkdir(scratch, { recursive: true });
   const stage = await mkdtemp(join(scratch, "hyperframes-"));
   const workspace = join(stage, "source");
-  const stagedFiles = new Map<string, string[]>();
+  const built = join(stage, "built");
   try {
     if (!updateManifests) {
       await cp(source, workspace, {
@@ -201,22 +265,17 @@ async function build() {
         if (!generated.has(file))
           throw new Error(`Unexpected packaged file: ${name}/${file}`);
       }
-      stagedFiles.set(name, files);
+      await mkdir(join(built, name), { recursive: true });
+      for (const file of files)
+        await rename(join(packageStage, file), join(built, name, file));
     }
     if (!id) return;
 
-    // Keep the workspace manifests and Bun's own nested dependency links in place.
-    await rm(markerPath, { force: true });
-    for (const [name, files] of stagedFiles) {
-      const target = join(output, name);
-      const packageStage = join(stage, name, "package");
-      for (const file of generated)
-        await rm(join(target, file), { recursive: true, force: true });
-      for (const file of files)
-        await rename(join(packageStage, file), join(target, file));
-    }
-    await Bun.write(marker, id);
+    await install(built, id);
     console.log("Built HyperFrames packages from vendored source.");
+    await keepBuild(built, id).catch((error) =>
+      console.warn("Could not keep this HyperFrames build for reuse:", error),
+    );
   } finally {
     await rm(stage, { recursive: true, force: true });
   }

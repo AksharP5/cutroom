@@ -1,0 +1,68 @@
+import { KEYFRAME_PROPERTIES } from "../../shared/timeline/schema";
+import type {
+  Clip,
+  CommandInput,
+  KeyframeProperty,
+} from "../../shared/timeline/schema";
+import { tracksOf } from "../../shared/timeline/keyframes";
+import { keyframeKey } from "./selection";
+import type { KeyframeKey } from "./selection";
+
+/** The clip's keyframes these keys name, by property and then frame. */
+export const pickKeyframes = (clip: Clip, keys: ReadonlySet<KeyframeKey>) =>
+  KEYFRAME_PROPERTIES.flatMap((property) =>
+    (tracksOf(clip)[property] ?? [])
+      .filter(({ frame }) => keys.has(keyframeKey(property, frame)))
+      .map(({ frame, value, ease }) => ({ property, frame, value, ease })),
+  );
+
+/** The keys of a property's keyframes inside the clip. */
+export const keysOf = (clip: Clip, property: KeyframeProperty) =>
+  (tracksOf(clip)[property] ?? [])
+    .filter(({ frame }) => frame >= 0 && frame < clip.duration)
+    .map(({ frame }) => keyframeKey(property, frame));
+
+/** The furthest these keyframes can move together towards `by`: inside the clip and off the keyframes that stay. */
+export function keyframeShift(
+  clip: Clip,
+  keys: ReadonlySet<KeyframeKey>,
+  by: number,
+) {
+  const moving = pickKeyframes(clip, keys);
+  if (!moving.length) return 0;
+  const frames = moving.map(({ frame }) => frame);
+  const staying = new Set(
+    KEYFRAME_PROPERTIES.flatMap((property) => keysOf(clip, property)).filter(
+      (key) => !keys.has(key),
+    ),
+  );
+  let shift = Math.max(
+    0 - Math.min(...frames),
+    Math.min(clip.duration - 1 - Math.max(...frames), by),
+  );
+  const back = shift > 0 ? -1 : 1;
+  while (
+    shift !== 0 &&
+    moving.some(({ property, frame }) =>
+      staying.has(keyframeKey(property, frame + shift)),
+    )
+  )
+    shift += back;
+  return shift;
+}
+
+/** Moves the keyframes together, the leading one first so none lands on another still to move. */
+export const moveKeyframes = (
+  clip: Clip,
+  keys: ReadonlySet<KeyframeKey>,
+  by: number,
+): CommandInput[] =>
+  pickKeyframes(clip, keys)
+    .toSorted((a, b) => (by > 0 ? b.frame - a.frame : a.frame - b.frame))
+    .map(({ property, frame }) => ({
+      type: "moveKeyframe",
+      clipId: clip.id,
+      property,
+      frame,
+      to: frame + by,
+    }));

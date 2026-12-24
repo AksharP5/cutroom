@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
@@ -317,8 +317,21 @@ export async function createApp(
     c.json({ error: "This API route does not exist." }, 404),
   );
   const staticDir = options.staticDir ?? resolve(root, "dist");
-  app.get("*", serveStatic({ root: staticDir }));
-  app.get("*", serveStatic({ root: staticDir, path: "index.html" }));
+  const builtFiles = (path?: string) =>
+    serveStatic({
+      root: staticDir,
+      path,
+      // Names in assets/ carry a hash of their content. Kept, the browser compiles them only once.
+      onFound: (file, c) =>
+        c.header(
+          "cache-control",
+          basename(dirname(file)) === "assets"
+            ? "public, max-age=31536000, immutable"
+            : "no-cache",
+        ),
+    });
+  app.get("*", builtFiles());
+  app.get("*", builtFiles("index.html"));
   return {
     app,
     dataDir,

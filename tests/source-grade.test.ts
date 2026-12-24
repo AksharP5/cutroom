@@ -67,6 +67,28 @@ const grades = (html: string) =>
 
 const warm = { adjust: { temperature: 0.2 } };
 
+test("pasting replaces the source correction only on the named shots", () => {
+  const grade = { adjust: { contrast: 0.3 } };
+  const clipIds = ["cam", "screen"];
+  const pasted = edit(page, [
+    { type: "setSourceGrade", src: "camera.mkv", grade: warm },
+    { type: "pasteGrade", clipIds, grade },
+  ]);
+  expect(grades(pasted.html)).toEqual({
+    cam: [grade, null],
+    screen: [grade, null],
+    "cam-2": [warm, "source"],
+  });
+  const reset = edit(pasted.html, [
+    { type: "pasteGrade", clipIds, grade: null },
+  ]);
+  expect(grades(reset.html)).toEqual({
+    cam: [warm, "source"],
+    screen: [null, null],
+    "cam-2": [warm, "source"],
+  });
+});
+
 test("a source grade colours every clip of its file through one colour group, splits and new clips included", () => {
   const graded = edit(page, [
     { type: "setSourceGrade", src: "camera.mkv", grade: warm },

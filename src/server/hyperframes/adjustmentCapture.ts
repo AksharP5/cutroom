@@ -20,6 +20,7 @@ const changesPicture = (value: string) => {
   return (
     "restriction" in read ||
     needsGradeCapture(read.extras) ||
+    !!read.grade?.details?.vignette ||
     (read.grade !== null && read.grade.intensity !== 0)
   );
 };
@@ -118,6 +119,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
   };
   type Band = {
     track: number;
+    order: number;
     group: HTMLDivElement;
     output: HTMLDivElement;
     source: HTMLCanvasElement;
@@ -140,7 +142,6 @@ export function adjustmentCapture(index: typeof spanIndex) {
   let preparedOwner: Element | null = null;
   let drawing = new Map<HTMLElement, Map<number, Grade>>();
   let animation = 0;
-  let serial = 0;
   let bypassed = false;
   let pipelineRoot: Element | null = null;
   let suspended = false;
@@ -318,7 +319,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
     const highest = selected.get(tracks.at(-1)!)!.element;
     root.insertBefore(capture, highest);
     for (const track of tracks) {
-      const boundary = selected.get(track)!.element;
+      const { element: boundary, order } = selected.get(track)!;
       const group = document.createElement("div");
       group.setAttribute("drawable", "");
       group.style.cssText = fill;
@@ -330,7 +331,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
       if (boundary !== highest) output.style.opacity = "0";
       root.insertBefore(output, highest);
       const source = document.createElement("canvas");
-      source.id = "cutroom-adjustment-source-" + ++serial;
+      source.id = "cutroom-adjustment-source-" + (order + 1);
       source.setAttribute("data-hf-ignore", "");
       source.style.cssText = fill;
       output.append(source);
@@ -339,6 +340,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
         throw new Error("The adjustment layer's output canvas is unavailable.");
       bands.push({
         track,
+        order,
         group,
         output,
         source,
@@ -406,7 +408,9 @@ export function adjustmentCapture(index: typeof spanIndex) {
       const next = selection.get(root);
       if (
         next?.size === scene.bands.length &&
-        scene.bands.every(({ track }) => next.has(track))
+        scene.bands.every(
+          ({ track, order }) => next.get(track)?.order === order,
+        )
       )
         continue;
       restore(scene);

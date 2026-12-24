@@ -93,6 +93,59 @@ test("a keyframe turns the static value into keyframes and the HTML draws them i
   );
 });
 
+test("a custom curve is saved with its keyframe, overshoots, and stops opacity at full", () => {
+  const overshoot = [0.5, 1.6, 0.5, 1.6] as const;
+  const { html, timeline } = edit(page(shot), [
+    ...fadeUp,
+    {
+      type: "setKeyframe",
+      clipId: "a",
+      property: "opacity",
+      frame: 0,
+      ease: [...overshoot],
+    },
+    {
+      type: "setKeyframe",
+      clipId: "a",
+      property: "rotation",
+      frame: 0,
+      value: 0,
+      ease: [...overshoot],
+    },
+    {
+      type: "setKeyframe",
+      clipId: "a",
+      property: "rotation",
+      frame: 30,
+      value: 100,
+    },
+  ]);
+  const a = clipOf(timeline, "a");
+  // Halfway through its time this curve is 0.75 * 1.6 + 0.125 of the way.
+  expect(valueAt(a, "rotation", 15)).toBeCloseTo(132.5);
+  expect(valueAt(a, "opacity", 15)).toBe(1);
+  expect(html).toContain("rotation 0 0 0.5,1.6,0.5,1.6, 1 100;");
+  expect(html).toContain(
+    "animation-timing-function:cubic-bezier(0.5,1.6,0.5,1.6)",
+  );
+  // A curve outside CSS's range is refused, whoever wrote it.
+  const command = {
+    type: "setKeyframe",
+    clipId: "a",
+    property: "opacity",
+    frame: 0,
+  };
+  expect(
+    CommandSchema.safeParse({ ...command, ease: [1.2, 0, 0, 1] }).success,
+  ).toBe(false);
+  expect(
+    clipOf(
+      edit(html.replaceAll("0.5,1.6,0.5,1.6", "1.2,0,0,1"), []).timeline,
+      "a",
+    ).keyframes,
+  ).toBeNull();
+});
+
 test("editing one crop edge keeps the other edges and ease on the saved keyframe", () => {
   const key = {
     type: "setKeyframe",

@@ -573,7 +573,7 @@ export function createBodies(
                 start + x + tile > visible.x.from,
             )
           : undefined;
-        if (requireGrade && !graded) return false;
+        if (requireGrade && grade && !graded) return false;
         const centred = middle && shown < wide;
         // Without a clip, Chromium can filter the whole canvas for each disabled tile.
         const filtered = ctx.filter !== "none";
