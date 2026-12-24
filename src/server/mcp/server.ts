@@ -775,7 +775,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_import",
     {
       description:
-        "Attach a word-timed transcript to a media file a timeline plays. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their line breaks, word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word count and duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
+        "Import the whole recording in source seconds, including rejected takes, not just the words left in the edit. Use transcript_edit to cut or restore words. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their line breaks, word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word and cut counts, duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
       inputSchema: TranscriptImportSchema.extend(project),
       annotations: edit,
     },

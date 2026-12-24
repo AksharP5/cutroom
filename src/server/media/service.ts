@@ -208,6 +208,15 @@ export function createMediaService(
     process.platform === "win32" ? Math.max(1, Math.floor(cpus / 4)) : cpus;
   const previews = new Set<ReturnType<typeof startMediaWorker>>();
   let resume: ReturnType<typeof setTimeout> | undefined;
+  const yieldToViewer = async (worker: ReturnType<typeof startMediaWorker>) => {
+    previews.add(worker);
+    try {
+      if (resume) worker.pause(true);
+      await worker.done;
+    } finally {
+      previews.delete(worker);
+    }
+  };
   /** Sheet decodes running across every strip. */
   let decoding = 0;
   const decoderWaiters: (() => void)[] = [];
@@ -858,14 +867,11 @@ export function createMediaService(
               },
             );
             cancels.add(worker.cancel);
-            if (kind === "filmstrip" || kind === "scrub") {
-              previews.add(worker);
-              if (resume) worker.pause(true);
-            }
             try {
-              await worker.done;
+              if (kind === "filmstrip" || kind === "scrub")
+                await yieldToViewer(worker);
+              else await worker.done;
             } finally {
-              previews.delete(worker);
               cancels.delete(worker.cancel);
             }
             return tiles;
@@ -1143,6 +1149,7 @@ export function createMediaService(
     request,
     soundFormat,
     rampRun,
+    yieldToViewer,
     viewerActive() {
       if (closing || process.platform === "win32") return;
       if (resume) {

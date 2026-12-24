@@ -1665,7 +1665,6 @@ export function attachPipeline(
     refreshMatteFootage(initialMattes.status?.revisions ?? {});
   void refresh();
 
-  let lastActivity = -Infinity;
   const unsubscribe = [
     useVersions.subscribe((state, previous) => {
       if (state.open !== previous.open || state.hovered !== previous.hovered) {
@@ -1713,14 +1712,6 @@ export function attachPipeline(
     useTransport.subscribe((state, previous) => {
       if (state.frame === previous.frame && state.state === previous.state)
         return;
-      const now = performance.now();
-      if (usePipeline.getState().active && now - lastActivity >= 1000) {
-        lastActivity = now;
-        void fetch("/api/cutroom/media/viewer-active", {
-          method: "POST",
-          signal: closing.signal,
-        }).catch(() => {});
-      }
       void draw();
     }),
     useTimeline.subscribe((state, previous) => {

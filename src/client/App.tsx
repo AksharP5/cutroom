@@ -983,7 +983,8 @@ export function App() {
                   <ScriptPanel
                     key={project.id}
                     projectId={project.id}
-                    revision={`${projectDocument.transcriptVersion}:${sourceRevision}`}
+                    transcriptVersion={projectDocument.transcriptVersion}
+                    revision={sourceRevision}
                     visible={leftOpen && leftPanel === "script"}
                     onChange={refreshDocument}
                     onSeek={seek}
