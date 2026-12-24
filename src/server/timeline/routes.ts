@@ -18,7 +18,12 @@ import type {
   ReviewChanges,
 } from "../../shared/timeline/reviewChanges";
 import type { ClipSourcesSchema } from "../../shared/code";
-import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
+import {
+  clipVisible,
+  destinationTracks,
+  shownTracks,
+  trackMix,
+} from "../../shared/timeline/tracks";
 import { projectViews } from "../projects/view";
 import { projectMutationGuard } from "../projects/authorization";
 import { AGENT_HEADER, passHoldingStatuses } from "../../shared/review";
@@ -45,11 +50,13 @@ import {
   animationOrigin,
   canonicalSeconds,
   canonicalTimeline,
+  clipEnd,
   toSeconds,
   copyClips,
   trackLabel,
 } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
+import { durationLabel } from "../../shared/timeline/timecode";
 import { placeScenes } from "../../shared/timeline/scene";
 import {
   AnimationFeedbackSchema,
@@ -62,6 +69,7 @@ import {
   CommandBatchSchema,
   CopyClipsSchema,
   emptyTimelineSettings,
+  isAudioKind,
 } from "../../shared/timeline/schema";
 import type {
   Clip,
@@ -902,6 +910,42 @@ export function createTimelineRoutes(
       ...readBack,
     });
     const { timeline: written } = writtenSource;
+    let audioTail: TimelineView["audioTail"];
+    if (
+      applied.some(
+        (command) => command.type === "insert" && command.clip.kind === "audio",
+      )
+    ) {
+      const mix = trackMix(written);
+      let pictureEnd = 0;
+      for (const clip of written.clips)
+        if (
+          !isAudioKind(clip.kind) &&
+          !clip.adjustment &&
+          clipVisible(clip, mix)
+        )
+          pictureEnd = Math.max(pictureEnd, clipEnd(clip));
+      const overhang = written.clips.filter((clip) => {
+        const origin = origins.get(clip.id);
+        return (
+          origin &&
+          "insert" in origin &&
+          clip.kind === "audio" &&
+          !clip.link &&
+          clip.start < pictureEnd &&
+          clipEnd(clip) > pictureEnd
+        );
+      });
+      if (overhang.length) {
+        const extra = toSeconds(
+          Math.max(...overhang.map(clipEnd)) - pictureEnd,
+          written.fps,
+        );
+        const by = extra < 1 ? "less than a second" : durationLabel(extra);
+        audioTail = { clipIds: overhang.map((clip) => clip.id), pictureEnd };
+        notices.add(`Audio runs ${by} past the picture.`);
+      }
+    }
     if (!timelineReadbackMatches(written, timeline))
       throw new TimelineError(
         "unsupported",
@@ -1174,6 +1218,7 @@ export function createTimelineRoutes(
             timelines[composition] ?? emptyTimelineSettings(),
           ),
           timeline: written,
+          ...(audioTail && { audioTail }),
           size: compositionSize(writtenSource.root),
           detectAnimation,
           ...(notices.size && { notices: [...notices] }),

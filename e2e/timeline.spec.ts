@@ -510,8 +510,15 @@ test("edits, history and agent changes keep the timeline's zoom, and only Fit re
   await expect(row).toHaveAttribute("draggable", "true");
   await row.click({ button: "right" });
   await page
-    .getByRole("menuitem", { name: "Overwrite at playhead", exact: true })
+    .getByRole("menuitem", { name: "Overwrite at playhead · A1", exact: true })
     .click();
+  await expect.poll(length).toBe(2700);
+  await expect(page.getByRole("status")).toContainText(
+    "Audio runs 1:18 past the picture.",
+  );
+  await page.getByRole("button", { name: "Trim to picture" }).click();
+  await expect.poll(length).toBe(360);
+  await page.keyboard.press("Control+z");
   await expect.poll(length).toBe(2700);
   expect(await scale()).toBe(opened);
   // The view followed the playhead to the end of the new clip; back at the start nothing moved.

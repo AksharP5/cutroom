@@ -42,3 +42,14 @@ export function parseTimecode(digits: string, fps: Fps): number | null {
   ).map(Number);
   return ((hours * 60 + minutes) * 60 + seconds) * nominal(fps) + frames;
 }
+
+/** `0:12`, `21:05`, `1:02:34`: whole seconds, hours only when there are any. */
+export function durationLabel(seconds: number): string {
+  const total = Math.round(seconds);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const minutes = Math.floor(total / 60) % 60;
+  const hours = Math.floor(total / 3600);
+  return hours
+    ? `${hours}:${pad(minutes)}:${pad(total % 60)}`
+    : `${minutes}:${pad(total % 60)}`;
+}
