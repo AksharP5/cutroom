@@ -317,7 +317,7 @@ When a picture has several linked sounds, each Audio section shows the clip labe
 
 Net in the inspector's Audio section reads clip gain times track gain, without fades, automation or authored-group clips, and reads Mixed when the selected clips differ. Clips in an authored audio group keep that group and show a warning that track gain does not apply; [how to set it](keyboard.md). Clips on a locked track dim and cannot be selected.
 
-In **Audio → Fade**, an edge with a [transition](#transitions) shows the full transition length in frames. Select the transition on the timeline to edit it. Double-clicking **Fade** resets only the edges without a transition.
+In **Audio → Fade**, an edge with a [transition](#transitions) shows the full transition length in frames. Select the transition on the timeline to edit it. Double-clicking **Fade** resets only the edges without a transition. With several clips selected, Fade sets every selected clip on an unlocked track at once and Mute covers every video among them, each in one undo step. A field reads Mixed while the clips differ.
 
 Right-click a file in Media and choose **Place on top** to cover the shot without cutting it. Cutroom finds space above the destination or adds a track. A sound file has **Place on a free track** instead, which puts music or an effect beside the voice without cutting it. Both leave the playhead and the timeline's view where they are. **Insert at playhead** and **Overwrite at playhead** show the destination codes, such as V1 + A1. Overwrite replaces what is there, even if another track covers it. Dragging onto an occupied lane also overwrites the covered frames.
 
