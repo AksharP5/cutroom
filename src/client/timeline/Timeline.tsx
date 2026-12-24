@@ -204,6 +204,7 @@ export interface TimelineProps {
   snapping: boolean;
   /** A drag or drop ended in an edit: one undo step. */
   onEdit: LaneGestureOptions["onEdit"];
+  onImport: LaneGestureOptions["onImport"];
   onGesture: LaneGestureOptions["onGesture"];
   /** A click on a marker or pin. */
   onSeek(frame: number): void;
@@ -1258,6 +1259,7 @@ export function Timeline({
   tool,
   snapping,
   onEdit,
+  onImport,
   onGesture,
   onSeek,
   onScrub,
@@ -1773,6 +1775,7 @@ export function Timeline({
     playhead: clock.frame,
     onSelect,
     onEdit,
+    onImport,
     onGesture,
     onTrackDrag: setTrackDrag,
   });

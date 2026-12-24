@@ -1,4 +1,4 @@
-import { offerMediaFormat } from "../edit/projectFormat";
+import { matchOffer } from "../edit/projectFormat";
 import { trackDensities } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import { openContextMenu } from "../components/ContextMenu";
@@ -29,6 +29,7 @@ import {
   editKeys,
   editedPlayhead,
 } from "../edit/keys";
+import { placeImported } from "../edit/placeMedia";
 import { useTextEdit } from "../edit/preview";
 import { showSource, useSource } from "../edit/source";
 import { pendingBatchLabel } from "../edit/reviewChanges";
@@ -914,21 +915,25 @@ export function ProjectTimeline({
         onEdit={(label, commands, basis, match) => {
           // The editor shows an edit it takes before this returns.
           const before = useTimeline.getState().view;
-          const offer =
-            match &&
-            before?.composition === "index.html" &&
-            before.timeline.clips.length === 0;
           void editTimeline(
             projectId,
             label,
             () => commands,
             basis,
             undefined,
-            offer
-              ? (saved) => offerMediaFormat(projectId, saved, match)
-              : undefined,
+            matchOffer(projectId, before, match),
           );
           return useTimeline.getState().view !== before;
+        }}
+        onImport={(files, drop) => {
+          const composition = useTimeline.getState().composition;
+          useWorkspace
+            .getState()
+            .importMedia?.(
+              files,
+              (paths) =>
+                void placeImported(projectId, composition, paths, drop),
+            );
         }}
         onGesture={(gesture) => useWorkspace.setState({ gesture })}
         onSeek={transport.seek}

@@ -51,6 +51,7 @@ import {
   dragPreview,
   dropPreview,
   placedMedia,
+  snapDrop,
   idle,
   intentAt,
   previewCommands,
@@ -83,7 +84,9 @@ import {
 import type { Row, RowLayout, TrackClips } from "./math";
 import { addFromLibrary } from "../edit/library";
 import { clipEnd, toFrames } from "../../shared/timeline/apply";
-import { MEDIA_DRAG_TYPE, mediaDrag } from "./mediaDrag";
+import { mediaKind } from "../../shared/media";
+import { useWorkspace } from "../workspace";
+import { MEDIA_DRAG_TYPE, hasFiles, mediaDrag } from "./mediaDrag";
 import type { MediaFormat } from "./mediaDrag";
 import { clipOffset, clipOffsets, slideClips, takeSlide } from "./motion";
 import type { Offset } from "./motion";
@@ -95,6 +98,18 @@ import {
 } from "./selection";
 import type { Selection } from "./selection";
 import type { TimelineViewport } from "./view";
+
+/** Where files from outside were dropped, before their lengths are known. */
+export interface ImportDrop {
+  track: Row["track"];
+  /** Tracks to add first, for a drop past the edge ones. */
+  create: Row["track"][];
+  at: number;
+  mode: "insert" | "overwrite";
+}
+
+/** The ghost's width for files whose length is read only after they are imported. */
+const IMPORT_GHOST_PX = 160;
 
 export interface LaneGestureOptions {
   timeline: Timeline;
@@ -127,6 +142,8 @@ export interface LaneGestureOptions {
   /** A press began or ended. While one is under way, Esc cancels it and does nothing else. */
   onGesture(active: boolean): void;
   onTrackDrag(active: boolean): void;
+  /** Files from outside landed here: import them, then place them. */
+  onImport(files: FileList, drop: ImportDrop): void;
 }
 
 /** Pixels between a held edge and its readout; within `READOUT_FLIP` of the right side it flips left. */
@@ -2755,8 +2772,69 @@ export function useLaneGestures(options: LaneGestureOptions) {
     };
   }
 
+  /** Files from outside over the lanes. A browser gives their types while they are dragged, and their names only once dropped. */
+  function filesAt(event: DragEvent): { drop: ImportDrop; row: Row } | null {
+    const { dataTransfer } = event;
+    if (!hasFiles(dataTransfer) || !useWorkspace.getState().importMedia)
+      return null;
+    const sound = dataTransfer.files.length
+      ? [...dataTransfer.files].every(
+          ({ name }) => mediaKind(name)?.kind === "audio",
+        )
+      : [...dataTransfer.items].every(({ type }) => type.startsWith("audio/"));
+    const { timeline, playhead } = latest.current;
+    const { row, create } = destination(
+      sound ? "audio" : "video",
+      event.clientY,
+    );
+    const command = event.ctrlKey || event.metaKey;
+    const snapping = reach(command);
+    return {
+      row,
+      drop: {
+        track: row.track,
+        create,
+        // As for a drag from Media, the first clip snaps to the start from anywhere.
+        at:
+          snapping && !timeline.clips.length
+            ? 0
+            : snapDrop(timeline, frameAt(event.clientX), playhead(), snapping),
+        mode: event.shiftKey && command ? "insert" : "overwrite",
+      },
+    };
+  }
+
+  function onFilesOver(
+    event: DragEvent,
+    { drop, row }: NonNullable<ReturnType<typeof filesAt>>,
+  ) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    latest.current.onTrackDrag(true);
+    const box = ghost.current;
+    if (!box) return;
+    const count = event.dataTransfer.items.length;
+    box.className = `tl-ghost ${row.track.kind}`;
+    box.style.width = `${IMPORT_GHOST_PX}px`;
+    box.textContent = `${drop.mode === "insert" ? "Insert" : "Overwrite"}: ${drop.create.length ? `${row.id}: ` : ""}${count === 1 ? "1 file" : `${count} files`}`;
+    mark(box, drop.at, row);
+    writeReadout(
+      drop.mode === "insert"
+        ? "Release Ctrl/Cmd+Shift to overwrite"
+        : "Ctrl/Cmd+Shift to insert",
+    );
+    if (readout.current) readout.current.hidden = false;
+    placeReadout(local(event.clientX, event.clientY), {
+      gap: 14,
+      below: 18,
+      line: null,
+    });
+  }
+
   function onDragOver(event: DragEvent<HTMLDivElement>) {
     if (hovered.current) hoverClip(null);
+    const files = filesAt(event);
+    if (files) return onFilesOver(event, files);
     const over = dropAt(event);
     if (!over) return;
     event.preventDefault();
@@ -2814,7 +2892,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
         event.clientY < box.bottom
       );
     });
-    if (!inside) clear();
+    const files = hasFiles(event.dataTransfer);
+    // A drag from outside has no dragend: leaving for nothing means it was cancelled or left the window.
+    if (inside && !(files && !event.relatedTarget)) return;
+    clear();
+    if (files) latest.current.onTrackDrag(false);
   }
   useEffect(() => {
     const ended = () => clear();
@@ -2823,6 +2905,14 @@ export function useLaneGestures(options: LaneGestureOptions) {
   }, []);
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
+    const files = filesAt(event);
+    if (files) {
+      event.preventDefault();
+      clear();
+      latest.current.onTrackDrag(false);
+      latest.current.onImport(event.dataTransfer.files, files.drop);
+      return;
+    }
     const drop = dropAt(event)?.preview;
     if (!drop) return;
     event.preventDefault();

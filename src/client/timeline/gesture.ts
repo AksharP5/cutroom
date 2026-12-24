@@ -1641,6 +1641,21 @@ export interface DraggedMedia {
   hasAudio?: boolean;
 }
 
+/** The nearest snap target within `reach` of a drop whose length is not known yet. */
+export const snapDrop = (
+  timeline: Timeline,
+  frame: number,
+  playhead: number,
+  reach: number,
+) =>
+  Math.max(
+    0,
+    Math.round(
+      frame +
+        (snap([frame], defaultSnapTargets(timeline, playhead), reach)?.by ?? 0),
+    ),
+  );
+
 /**
  * Dragged media as the timeline places it: its length in whole frames at the timeline's rate.
  * A marked range is a whole number of frames turned into seconds, which must not round down.
