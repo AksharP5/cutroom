@@ -98,6 +98,8 @@ import { VERSION_SILENT_ATTRIBUTE } from "../hyperframes/silentVersions";
 import {
   GRADE_ATTRIBUTE,
   canHaveGrade,
+  gradeDefaults,
+  mergeGrade,
   readGrade,
   writeGrade,
 } from "../../shared/timeline/grade";
@@ -1597,12 +1599,15 @@ function projectMarkup(
     }
     const rawGrade = element.attrs[GRADE_ATTRIBUTE];
     let parsedGrade: Clip["grade"] = null;
+    let gradeExtras: Clip["gradeExtras"];
     let gradeError: string | undefined;
     if (canHaveGrade(kind, adjustment)) {
       if (rawGrade !== undefined) {
-        const graded = readGrade(rawGrade);
-        if ("grade" in graded) parsedGrade = sourceGrade ?? graded.grade;
-        else {
+        const graded = readGrade(rawGrade, adjustment ? "layer" : "clip");
+        if ("grade" in graded) {
+          parsedGrade = graded.grade;
+          gradeExtras = graded.extras;
+        } else {
           parsedGrade = sourceGrade ?? null;
           gradeError = graded.restriction;
         }
@@ -1736,6 +1741,7 @@ function projectMarkup(
           ? readCarve(element.attrs[HF_AUDIO_CARVE_ATTR])
           : null,
       grade: parsedGrade,
+      ...(gradeExtras && { gradeExtras }),
       ...(sourceGrade && { gradeFrom: "source" as const }),
       background:
         kind === "video" && !adjustment
@@ -2518,7 +2524,10 @@ function clipChanges(
   if (before.grade !== after.grade || before.gradeFrom !== after.gradeFrom) {
     const ownGrade = (clip: Clip) => (clip.gradeFrom ? null : clip.grade);
     if (!Bun.deepEquals(ownGrade(before), ownGrade(after)))
-      changes.push([GRADE_ATTRIBUTE, writeGrade(ownGrade(after))]);
+      changes.push([
+        GRADE_ATTRIBUTE,
+        writeClipGrade(after, element.attrs[GRADE_ATTRIBUTE]),
+      ]);
   }
   if (
     before.background !== after.background &&
@@ -3121,9 +3130,16 @@ function textRestriction(
   return undefined;
 }
 
+function writeClipGrade(clip: Clip, original: string | undefined) {
+  const edited = writeGrade(clip.gradeFrom ? null : clip.grade);
+  return original && clip.gradeExtras
+    ? mergeGrade(original, edited, clip.gradeExtras, gradeDefaults)
+    : edited;
+}
+
 /** A clip's grade, or none when Cutroom cannot read it; `sourceRestrictions.grade` says why. */
 const readableGrade = (attribute: string | undefined) => {
-  const read = readGrade(attribute);
+  const read = readGrade(attribute, "layer");
   return "grade" in read ? read.grade : null;
 };
 
@@ -4936,7 +4952,10 @@ export function patchComposition(
         transitionChanges({}, clip, under(clip.id), fps),
         // A still keeps the grade its video showed as its own.
         clip.grade && !clip.gradeFrom
-          ? { ...attrs, [GRADE_ATTRIBUTE]: writeGrade(clip.grade)! }
+          ? {
+              ...attrs,
+              [GRADE_ATTRIBUTE]: writeClipGrade(clip, attrs[GRADE_ATTRIBUTE])!,
+            }
           : attrs,
         freezeExports.get(clip.src!),
         colorGroupOf(clip, attrs[COLOR_GROUP_ATTRIBUTE]),

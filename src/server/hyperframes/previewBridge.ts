@@ -19,6 +19,7 @@ import {
 import type { CompositionScope } from "../timeline/composition";
 import { previewTransitionCss } from "../timeline/transitions";
 import { TimelineError } from "../../shared/timeline/apply";
+import { gradeDefaults, mergeGrade } from "../../shared/timeline/grade";
 import { canonicalText } from "../../shared/timeline/schema";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
@@ -259,6 +260,8 @@ export const OFFLINE_SIGN = {
 /** Runs inside the opaque preview. The only commands affect its own picture and playback. */
 function installPreviewBridge(
   plan: typeof liveUpdatePlan,
+  merge: typeof mergeGrade,
+  gradeFields: typeof gradeDefaults,
   structure: typeof structureMarkup,
   /** Export's picture rule, from the bundled `pictureSource` module. */
   pictures: typeof viewerPictures,
@@ -843,6 +846,7 @@ function installPreviewBridge(
     clipId: string,
     attribute: string | null,
     restore: boolean,
+    extras: unknown,
   ) => {
     const element = gradeElement(clipId, !restore);
     if (!element) return;
@@ -856,7 +860,13 @@ function installPreviewBridge(
       if (restore) return;
       gradeSaved.set(element, element.getAttribute(GRADE_ATTRIBUTE));
     }
-    const value = restore ? gradeSaved.get(element)! : attribute;
+    const original = gradeSaved.get(element);
+    const value = restore
+      ? original!
+      : original &&
+          (extras === "settings" || extras === "effect" || extras === "lut")
+        ? merge(original, attribute, extras, gradeFields)
+        : attribute;
     if (restore) gradeSaved.delete(element);
     if (element.getAttribute(GRADE_ATTRIBUTE) === value) return;
     if (value === null) element.removeAttribute(GRADE_ATTRIBUTE);
@@ -5120,7 +5130,12 @@ function installPreviewBridge(
           )
             return;
           const target = gradeElement(data.clipId);
-          writeGradeDraft(data.clipId, data.attribute, data.restore);
+          writeGradeDraft(
+            data.clipId,
+            data.attribute,
+            data.restore,
+            "extras" in data && data.extras,
+          );
           if (
             adjustment &&
             (target ?? gradeElement(data.clipId))?.hasAttribute(
@@ -6923,7 +6938,7 @@ export function previewDocument(
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
-  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
+  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${mergeGrade.toString()}, ${JSON.stringify(gradeDefaults)}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;
   return {

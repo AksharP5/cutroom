@@ -54,6 +54,7 @@ import type { EditPicture } from "./editFrame";
 import { seekQueue } from "./seekQueue";
 import { writeGrade } from "../../shared/timeline/grade";
 import type { Grade } from "../../shared/timeline/grade";
+import type { Clip } from "../../shared/timeline/schema";
 
 export const usePositionWarning = create<{
   warning: {
@@ -375,6 +376,7 @@ export function previewRegion(
 type GradeDraft = {
   clipId: string;
   grade: Grade | null;
+  extras?: Clip["gradeExtras"];
   restore: boolean;
 };
 const gradeTargets = new Set<(draft: GradeDraft) => void>();
@@ -384,8 +386,13 @@ export const usePreviewGrade = create<{ draft: GradeDraft | null }>(() => ({
 const updateGradeDraft = (draft: GradeDraft | null) =>
   usePreviewGrade.setState({ draft });
 /** Like Position, a grade draft goes only to preview documents, never through the timeline. */
-export function previewGrade(clipId: string, grade: Grade | null) {
-  const draft = { clipId, grade, restore: false };
+export function previewGrade(clip: Clip, grade: Grade | null) {
+  const draft = {
+    clipId: clip.id,
+    grade,
+    extras: clip.gradeExtras,
+    restore: false,
+  };
   updateGradeDraft(draft);
   for (const target of gradeTargets) target(draft);
 }
