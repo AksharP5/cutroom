@@ -877,8 +877,14 @@ export function connectPreview(
     },
   );
   let unfollowEdit = () => {};
+  const sendShapes = () =>
+    send("picture-shapes", { shapes: usePipeline.getState().shapes });
+  const unfollowShapes = usePipeline.subscribe(({ shapes }, previous) => {
+    if (shapes !== previous.shapes) sendShapes();
+  });
   const dispose = () => {
     dismissDiagnostics();
+    unfollowShapes();
     unfollowEdit();
     edit.dispose();
     moving.dispose();
@@ -1047,6 +1053,7 @@ export function connectPreview(
       drawn: readonly string[],
       native: readonly string[],
     ) => {
+      sendShapes();
       const id = send("pipeline", { active, drawn, native });
       // Parking never seeks a playing document, so its clock stays good while it repaints.
       if (state.playing) return;

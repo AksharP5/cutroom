@@ -1238,7 +1238,9 @@ function installPreviewBridge(
   ) => {
     const drawn =
       element instanceof HTMLVideoElement
-        ? { width: element.videoWidth, height: element.videoHeight }
+        ? pipelineActive && drawnByPipeline(element)
+          ? { width: pipelineShapes.get(clipId(element) ?? ""), height: 1 }
+          : { width: element.videoWidth, height: element.videoHeight }
         : element instanceof HTMLImageElement
           ? { width: element.naturalWidth, height: element.naturalHeight }
           : element instanceof HTMLCanvasElement
@@ -2041,6 +2043,8 @@ function installPreviewBridge(
   let liveLayoutBase = "";
   let pipelineActive = false;
   let pipelineDrawn = new Set<string>();
+  /** Width over height of the videos the pipeline draws, whose elements here are empty. */
+  let pipelineShapes = new Map<string, number>();
   /** A video's timeline id: its id, or HyperFrames' own when it has none. */
   const clipId = (media: HTMLMediaElement) =>
     media.getAttribute("data-cutroom-version-owner") ??
@@ -6142,6 +6146,11 @@ function installPreviewBridge(
         case "inspect":
           rememberTitleAnimations();
           break;
+        case "picture-shapes":
+          if (!("shapes" in data) || !data.shapes) return;
+          pipelineShapes = new Map(Object.entries(data.shapes));
+          scheduleBox();
+          return;
         case "pipeline": {
           const nativeIds = "native" in data ? data.native : undefined;
           if (

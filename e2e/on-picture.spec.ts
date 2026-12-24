@@ -727,30 +727,52 @@ test("a resting pointer outlines the clip a press would take and shows the move 
   await expect(hover).toBeHidden();
 });
 
-for (const kind of ["image", "video"] as const)
+for (const kind of ["image", "video", "pipeline video"] as const)
   test(`a fitted ${kind} is outlined where it shows, and the bars beside it belong to what lies under them`, async ({
     page,
     request,
   }) => {
-    const media = `id="over" class="clip" data-start="0" data-duration="4" data-track-index="1" data-label="Over" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"`;
+    const box = "position:absolute;inset:0;width:100%;height:100%";
+    const clip = (id: string, track: number) =>
+      `id="${id}" class="clip" data-start="0" data-duration="4" data-track-index="${track}" data-label="${id}"`;
+    // The pipeline draws only footage with no page elements beneath it.
+    const under =
+      kind === "pipeline video"
+        ? `<video ${clip("under", 0)} style="${box}" src="tall.mp4" muted></video>`
+        : `<div ${clip("under", 0)} style="${box};background:#24406b"></div>`;
+    const over =
+      kind === "image"
+        ? `<img ${clip("over", 1)} style="${box};object-fit:contain" src="wide.png">`
+        : `<video ${clip("over", 1)} style="${box};object-fit:contain" src="wide.mp4" muted></video>`;
     const project = await createPositionProject(
       request,
       { name: "Fitted", width: 360, height: 640, duration: 4 },
-      `<!doctype html><html><body style="margin:0"><main data-composition-id="main" data-width="360" data-height="640" data-fps="30" data-duration="4" style="position:relative;width:360px;height:640px;overflow:hidden"><div id="under" class="clip" data-start="0" data-duration="4" data-track-index="0" data-label="Under" style="position:absolute;inset:0;background:#24406b"></div>${kind === "image" ? `<img ${media} src="wide.png">` : `<video ${media} src="wide.mp4" muted playsinline></video>`}</main></body></html>`,
+      `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main id="main" data-composition-id="main" data-width="360" data-height="640" data-fps="30" data-duration="4">${under}${over}</main></body></html>`,
     );
-    await promisify(execFile)("ffmpeg", [
-      "-v",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "testsrc2=size=320x160:rate=30:duration=4",
-      ...(kind === "image"
-        ? ["-frames:v", "1", join(project.path, "wide.png")]
-        : ["-pix_fmt", "yuv420p", join(project.path, "wide.mp4")]),
+    const source = (size: string, name: string) =>
+      promisify(execFile)("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        `testsrc2=size=${size}:rate=30:duration=4`,
+        ...(name.endsWith(".png")
+          ? ["-frames:v", "1"]
+          : ["-pix_fmt", "yuv420p"]),
+        join(project.path, name),
+      ]);
+    await Promise.all([
+      source("320x160", kind === "image" ? "wide.png" : "wide.mp4"),
+      source("360x640", "tall.mp4"),
     ]);
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+    if (kind === "pipeline video")
+      await expect(page.locator(".edit-pipeline")).toHaveAttribute(
+        "data-frame",
+        "0",
+      );
     const picture = (await page.locator(".edit-picture").boundingBox())!;
     const scale = picture.width / 360;
     const press = (x: number, y: number) =>
