@@ -23,6 +23,98 @@ async function until(check: () => boolean) {
   }
 }
 
+for (const ending of ["cancel", "conflict", "all fail"]) {
+  test(`one angle job keeps saved files and reports each result: ${ending}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-angles-"));
+    const workerPath = join(root, "worker.mjs");
+    await writeFile(
+      workerPath,
+      `import {writeFile} from 'node:fs/promises';
+      let raw='';for await (const chunk of process.stdin) raw+=chunk;
+      const {outputPath}=JSON.parse(raw);
+      await writeFile(outputPath,'video');
+      if (${ending === "cancel"} && outputPath.includes('camera')) {
+        console.log('CUTROOM_RENDER:'+JSON.stringify({type:'progress',progress:50,stage:'Capturing frames'}));
+        setInterval(()=>{},1000);
+      } else console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
+    );
+    const workers = createRenderWorkers({
+      scratchDir: join(root, "scratch"),
+      workerPath,
+    });
+    try {
+      const angles = ["cut", "camera", "screen"] as const;
+      const fps = { num: 30, den: 1 };
+      const passes = angles.map((angle) => ({
+        angle,
+        filename: `${angle}.mp4`,
+        html: "<main></main>",
+        heldLayouts: undefined,
+        sidecars: undefined,
+      }));
+      for (const { angle, filename } of passes)
+        if (
+          ending === "all fail" ||
+          (ending === "conflict" && angle === "camera")
+        )
+          await writeFile(join(root, filename), "mine");
+      const job = workers.start(
+        {
+          project: { id: "test", dir: root },
+          outputPath: join(root, "internal.mp4"),
+          format: "mp4",
+          fps,
+          quality: "standard",
+          jobId: "test",
+        },
+        {
+          filename: "cut.mp4",
+          directory: root,
+          range: null,
+          passes,
+          frozen: { durationFrames: 30, fps },
+        },
+      );
+      if (ending === "cancel") {
+        await until(
+          () =>
+            job.angles?.[1]?.status === "rendering" &&
+            job.stage === "Capturing frames",
+        );
+        expect(workers.active()).toBe(job);
+        await job.cancel();
+      }
+      await until(() => job.status !== "rendering");
+      expect(workers.active()).toBeUndefined();
+      const results = job.angles?.map((angle) => angle.status);
+      if (ending === "all fail") {
+        expect(job.status).toBe("failed");
+        expect(job.error).toContain("Camera:");
+        expect(results).toEqual(["failed", "failed", "failed"]);
+        expect(job.files).toEqual([]);
+      } else {
+        expect(await readFile(join(root, "cut.mp4"), "utf8")).toBe("video");
+        if (ending === "cancel") {
+          expect(job.status).toBe("cancelled");
+          expect(results).toEqual(["complete", "cancelled", "cancelled"]);
+          expect(existsSync(join(root, "camera.mp4"))).toBe(false);
+          expect(existsSync(join(root, "screen.mp4"))).toBe(false);
+        } else {
+          expect(job.status).toBe("complete");
+          expect(results).toEqual(["complete", "failed", "complete"]);
+          expect(await readFile(join(root, "camera.mp4"), "utf8")).toBe("mine");
+          expect(await readFile(join(root, "screen.mp4"), "utf8")).toBe(
+            "video",
+          );
+        }
+      }
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
 for (const range of [null, { start: 30, end: 60 }])
   test(`cancelling a ${range ? "marked" : "whole"} export removes the producer's scratch beside its output`, async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-export-cancel-"));
