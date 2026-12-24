@@ -317,6 +317,7 @@ function mountLaneHarness(init: HarnessOptions): MountedHarness {
         root.render(React.createElement(Harness));
       });
     },
+    onImport: () => {},
     onEdit: (label, commands) => {
       edits.push({ label, commands });
       return true;

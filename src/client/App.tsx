@@ -222,6 +222,35 @@ export function App() {
       document.removeEventListener("drop", end, true);
     };
   }, []);
+  // Files dropped where nothing takes them go to Media. A browser would open them in place of the app.
+  useEffect(() => {
+    const takes = (event: DragEvent) =>
+      !event.defaultPrevented &&
+      !pageDrag.current &&
+      !!event.dataTransfer?.types.includes("Files");
+    const over = (event: DragEvent) => {
+      if (!takes(event)) return;
+      event.preventDefault();
+      event.dataTransfer!.dropEffect = useWorkspace.getState().importMedia
+        ? "copy"
+        : "none";
+    };
+    const drop = (event: DragEvent) => {
+      if (!takes(event)) return;
+      event.preventDefault();
+      const { importMedia, leftLayout } = useWorkspace.getState();
+      if (!importMedia) return;
+      if (leftLayout === "focus") showPanel("media");
+      else useWorkspace.setState({ left: true });
+      importMedia(event.dataTransfer!.files);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
   const chatVisible = leftOpen && leftPanel === "agent";
   const scriptVisibleRef = useRef(false);
   scriptVisibleRef.current = leftOpen && leftPanel === "script";
