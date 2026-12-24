@@ -60,7 +60,12 @@ import { frameTime } from "../../shared/timeline/time";
 import { durationLabel } from "../home";
 import { DRAG_THRESHOLD } from "../timeline/gesture";
 import { clickSelection } from "../timeline/selection";
-import { scriptLines, type ScriptLine, type ScriptWord } from "./scriptLines";
+import {
+  scriptLines,
+  wordRuns,
+  type ScriptLine,
+  type ScriptWord,
+} from "./scriptLines";
 import { ValueCell } from "../edit/inspector/ValueField";
 import { useFps, useWorkspace } from "../workspace";
 
@@ -157,9 +162,6 @@ const TranscriptLine = memo(function TranscriptLine({
   line: ScriptLine;
   onTimeClick: (line: ScriptLine) => void;
 }) {
-  const runs = [];
-  for (let i = 0; i < line.words.length; i += 80)
-    runs.push(<WordRun key={i} words={line.words.slice(i, i + 80)} />);
   const time = lineTime(line);
   return (
     <div
@@ -184,7 +186,13 @@ const TranscriptLine = memo(function TranscriptLine({
         <span className="script-time" data-time={time} />
       )}
       <p>
-        {runs.length ? runs : <span className="script-no-words">No words</span>}
+        {line.words.length ? (
+          wordRuns(line.words).map((words, at) => (
+            <WordRun key={at} words={words} />
+          ))
+        ) : (
+          <span className="script-no-words">No words</span>
+        )}
       </p>
     </div>
   );
