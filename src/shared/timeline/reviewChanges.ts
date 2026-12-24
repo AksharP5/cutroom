@@ -1,15 +1,21 @@
 import { EDIT_LABEL_LIMIT, agentLabelOf, joinEditLabels } from "./labels";
 import { z } from "zod";
 import { ClipEditSchema } from "./schema";
-import type { TimelineView } from "./schema";
+import type { Clip, TimelineView } from "./schema";
 
 type ClipEdits = NonNullable<TimelineView["clipEdits"]>;
 export const pendingEdit = (edit: ClipEdits[number]) =>
   edit.by === "agent" && !edit.accepted && !edit.resolution;
 
+/** An edit with every frame its cuts closed at now. */
+export type PlacedEdit = ClipEdits[number] & { frames?: number[] };
+
 /** A row spans one batch. Each affected clip keeps its own review record. */
-export function ledgerChanges(edits: ClipEdits, clipIds?: ReadonlySet<string>) {
-  const groups = new Map<string, ClipEdits>();
+export function ledgerChanges<T extends ClipEdits[number]>(
+  edits: readonly T[],
+  clipIds?: ReadonlySet<string>,
+) {
+  const groups = new Map<string, T[]>();
   const batchLabels = new Map<string, string[]>();
 
   for (const edit of edits) {
@@ -69,8 +75,9 @@ export function ledgerChanges(edits: ClipEdits, clipIds?: ReadonlySet<string>) {
  * Agent passes still waiting for review: pending edits grouped by the history entry that
  * made them, one row per pass however many clips it touched.
  */
-export const pendingPasses = (edits: ClipEdits) =>
-  ledgerChanges(edits.filter(pendingEdit));
+export const pendingPasses = <T extends ClipEdits[number]>(
+  edits: readonly T[],
+) => ledgerChanges(edits.filter(pendingEdit));
 
 export const InspectorChangeSchema = ClipEditSchema.extend({
   groupId: z.string(),
@@ -80,12 +87,39 @@ export const InspectorChangeSchema = ClipEditSchema.extend({
   revealClipId: z.string().optional(),
 });
 export type InspectorChange = z.infer<typeof InspectorChangeSchema>;
+
+export const ReviewPassSchema = InspectorChangeSchema.extend({
+  /** Every clip the pass changed. */
+  clipIds: z.array(z.string()),
+  /** Every frame the pass closed a cut at. */
+  frames: z.array(z.number().int().nonnegative()),
+});
+export type ReviewPass = z.infer<typeof ReviewPassSchema>;
+
+/** Where a pass can be looked at now: its cuts, or else each start its clips have, in order. */
+export function passStops(
+  { clipIds, frames }: Pick<ReviewPass, "clipIds" | "frames">,
+  clips: readonly Pick<Clip, "id" | "start">[],
+): { frame: number; clipId?: string }[] {
+  if (frames.length)
+    return [...new Set(frames)]
+      .sort((a, b) => a - b)
+      .map((frame) => ({ frame }));
+  const changed = new Set(clipIds);
+  const starts = new Map<number, string>();
+  for (const { id, start } of clips)
+    if (changed.has(id) && !starts.has(start)) starts.set(start, id);
+  return [...starts]
+    .sort(([a], [b]) => a - b)
+    .map(([frame, clipId]) => ({ frame, clipId }));
+}
+
 export const ReviewChangesSchema = z.object({
   /** Any agent edit waits, including one made for a note. */
   hasChanges: z.boolean(),
   /** Passes that wait for review, except those waiting as a note still in play: they count as the note. */
   pending: z.number().int().nonnegative(),
-  changes: z.array(InspectorChangeSchema),
+  changes: z.array(ReviewPassSchema),
 });
 export type ReviewChanges = z.infer<typeof ReviewChangesSchema>;
 export const ChangeDetailsInputSchema = z.discriminatedUnion("view", [
