@@ -420,6 +420,20 @@ test("an Undo gives back the loaded page's own mix, and only the page that holds
   expect((await read("another page's mix")).status).toBe(409);
 });
 
+test("an edit that changes no sound keeps the loaded page's mix", async () => {
+  const picture = (start: number) =>
+    page([
+      sound("voice", 0, 8),
+      element("video", { id: "camera", start, duration: 4, "track-index": 0 }),
+    ]);
+  const { response, loaded } = await readings(picture(0), picture(2));
+  const { signature } = PreviewSoundsSchema.parse(
+    await response.clone().json(),
+  );
+  expect(signature).toBe(loaded.signature);
+  expect(await played(response)).toEqual(loaded.sounds);
+});
+
 test("a paused update the page may not have taken leaves its own sounds readable", async () => {
   const { loaded, read, load } = await readings(before, after);
   const timing = await app.request(`${loaded.url}&cutroom-timing=1`);
