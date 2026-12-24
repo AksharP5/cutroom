@@ -1239,12 +1239,33 @@ function installPreviewBridge(
       scheduleObservation();
     }, 350);
   };
-  type Box = { x: number; y: number; width: number; height: number };
-  /** The part of a fitted video or image that its picture fills, without the bars beside it. */
-  const pictureIn = (
-    element: Element,
-    { left, top, right, bottom }: Omit<DOMRect, "toJSON">,
-  ) => {
+  type Plane = {
+    x: number;
+    y: number;
+    matrix: [number, number, number, number];
+    width: number;
+    height: number;
+    bars: [number, number];
+  };
+  type Box = {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    plane?: Plane;
+  };
+  /** How an element's own CSS turns and scales it, or null outside the picture's plane. */
+  const turnOf = ({ rotate, scale, transform }: CSSStyleDeclaration) => {
+    const angle =
+      rotate === "none" ? 0 : Number(/^([-\d.e+]+)deg$/.exec(rotate)?.[1]);
+    const [across = 1, down = across, deep = 1] =
+      scale === "none" ? [] : scale.split(" ").map(Number);
+    const own = new DOMMatrix(transform === "none" ? "" : transform);
+    if (!Number.isFinite(angle) || deep !== 1 || !own.is2D) return null;
+    return new DOMMatrix().rotate(angle).scale(across, down).multiply(own);
+  };
+  /** The share of a fitted video or image that is empty at each side, and above and below. */
+  const barsOf = (element: HTMLElement): [number, number] => {
     const drawn =
       element instanceof HTMLVideoElement
         ? pipelineActive && drawnByPipeline(element)
@@ -1255,27 +1276,43 @@ function installPreviewBridge(
           : element instanceof HTMLCanvasElement
             ? element
             : null;
-    if (!drawn?.width || !drawn.height || !(element instanceof HTMLElement))
-      return { left, top, right, bottom };
-    const style = getComputedStyle(element);
+    if (!drawn?.width || !drawn.height) return [0, 0];
+    const { objectFit, objectPosition } = getComputedStyle(element);
+    if (objectFit !== "contain" || objectPosition !== "50% 50%") return [0, 0];
     const { offsetWidth: width, offsetHeight: height } = element;
-    if (
-      style.objectFit !== "contain" ||
-      style.objectPosition !== "50% 50%" ||
-      style.rotate !== "none" ||
-      /^matrix\([^,]+, (?!0,)|^matrix3d/.test(style.transform) ||
-      !width ||
-      !height
-    )
-      return { left, top, right, bottom };
     const scale = Math.min(width / drawn.width, height / drawn.height);
-    const across = ((1 - (drawn.width * scale) / width) / 2) * (right - left);
-    const down = ((1 - (drawn.height * scale) / height) / 2) * (bottom - top);
+    return [
+      Math.max(0, (width - drawn.width * scale) / 2),
+      Math.max(0, (height - drawn.height * scale) / 2),
+    ];
+  };
+  /** Null when the element has no box, or its box is not where its CSS turns say it is. */
+  const planeOf = (element: Element, rect: DOMRect): Plane | null => {
+    if (!(element instanceof HTMLElement)) return null;
+    const { offsetWidth: width, offsetHeight: height } = element;
+    if (!width || !height) return null;
+    let matrix = new DOMMatrix();
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const turn = turnOf(getComputedStyle(node));
+      if (!turn) return null;
+      matrix = turn.multiply(matrix);
+    }
+    const { a, b, c, d } = matrix;
+    const across = Math.abs(a) * width + Math.abs(c) * height;
+    const down = Math.abs(b) * width + Math.abs(d) * height;
+    // Layout rounds offsetWidth and offsetHeight, by up to half of one of the clip's pixels.
+    if (
+      Math.abs(across - rect.width) > 1 + Math.abs(a) + Math.abs(c) ||
+      Math.abs(down - rect.height) > 1 + Math.abs(b) + Math.abs(d)
+    )
+      return null;
     return {
-      left: left + across,
-      top: top + down,
-      right: right - across,
-      bottom: bottom - down,
+      x: (rect.left + rect.right) / 2,
+      y: (rect.top + rect.bottom) / 2,
+      matrix: [a, b, c, d],
+      width,
+      height,
+      bars: barsOf(element),
     };
   };
   /** A clip's box in composition pixels: the iframe's viewport is the composition's frame. */
@@ -1291,10 +1328,21 @@ function installPreviewBridge(
       })
     )
       return null;
-    let { left, top, right, bottom } = pictureIn(
-      picture,
-      picture.getBoundingClientRect(),
-    );
+    const rect = picture.getBoundingClientRect();
+    const plane = planeOf(picture, rect);
+    if (plane) {
+      const [a, b, c, d] = plane.matrix.map(Math.abs) as Plane["matrix"];
+      const across = 2 * (a * plane.bars[0] + c * plane.bars[1]);
+      const down = 2 * (b * plane.bars[0] + d * plane.bars[1]);
+      return {
+        x: rect.left + across / 2,
+        y: rect.top + down / 2,
+        width: rect.width - across,
+        height: rect.height - down,
+        plane,
+      };
+    }
+    let { left, top, right, bottom } = rect;
     if (right <= left || bottom <= top) {
       // A clip that only positions its children has no box of its own.
       left = top = Infinity;
@@ -1319,9 +1367,7 @@ function installPreviewBridge(
     const box = boxElement ? boxOf(boxElement) : null;
     performance.measure("cutroom:clip-box", { start, end: performance.now() });
     performance.clearMeasures("cutroom:clip-box");
-    const key = box
-      ? `${observedClip} ${box.x} ${box.y} ${box.width} ${box.height}`
-      : observedClip;
+    const key = box ? `${observedClip} ${JSON.stringify(box)}` : observedClip;
     if (key === postedBox) return;
     postedBox = key;
     parent.postMessage(
@@ -1661,13 +1707,17 @@ function installPreviewBridge(
         // The bars beside a fitted picture are not part of it, so what lies under them is hit.
         const media =
           clip instanceof HTMLVideoElement || clip instanceof HTMLImageElement;
+        const plane = media ? box?.plane : undefined;
+        const point =
+          plane &&
+          new DOMMatrix([...plane.matrix, plane.x, plane.y])
+            .inverse()
+            .transformPoint({ x, y });
         const inside =
-          box &&
-          x >= box.x &&
-          x < box.x + box.width &&
-          y >= box.y &&
-          y < box.y + box.height;
-        return box && (inside || !media)
+          !point ||
+          (Math.abs(point.x) < plane.width / 2 - plane.bars[0] &&
+            Math.abs(point.y) < plane.height / 2 - plane.bars[1]);
+        return box && inside
           ? [
               {
                 clipId: clip.getAttribute("data-hf-cutroom-clip-id")!,

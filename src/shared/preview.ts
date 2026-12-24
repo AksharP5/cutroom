@@ -109,12 +109,30 @@ export const RampAudioFailedSchema = z.object({
   type: z.literal("ramp-audio-failed"),
 });
 
+const FiniteSchema = z.number().finite();
+/** A clip's own box as it is turned, scaled and skewed onto the picture. */
+export const PicturePlaneSchema = z.object({
+  /** The box's centre, in composition pixels. */
+  x: FiniteSchema,
+  y: FiniteSchema,
+  /** The clip's own pixels to composition pixels, as CSS `matrix()` orders them: a, b, c, d. */
+  matrix: z.tuple([FiniteSchema, FiniteSchema, FiniteSchema, FiniteSchema]),
+  /** The box in the clip's own pixels. */
+  width: z.number().positive().finite(),
+  height: z.number().positive().finite(),
+  /** The empty bars beside a fitted picture, in the clip's own pixels: at the sides, and above and below. */
+  bars: z.tuple([z.number().nonnegative(), z.number().nonnegative()]),
+});
+export type PicturePlane = z.infer<typeof PicturePlaneSchema>;
+
 /** A clip's box in composition pixels, as the preview lays it out at the shown frame. */
 export const PictureBoxSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
   width: z.number().positive().finite(),
   height: z.number().positive().finite(),
+  /** Left out for a clip with no box of its own, or one turned out of the picture's plane. */
+  plane: PicturePlaneSchema.optional(),
 });
 export type PictureBox = z.infer<typeof PictureBoxSchema>;
 

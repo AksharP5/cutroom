@@ -2,6 +2,7 @@ import { GRADE_CACHE_SIZE } from "./grades";
 import type { GradeTexture } from "./grades";
 import { usesPreviewColourMatrix } from "../../shared/videoColour";
 import { PIXEL_DECIMALS, SCALE_DECIMALS } from "../../shared/timeline/scene";
+import type { PicturePlane } from "../../shared/preview";
 
 /** One picture as Cutroom places it: the clip's box fills the composition, then CSS moves it. */
 export interface Layer {
@@ -223,41 +224,56 @@ function meetingEdges(
 }
 
 /**
- * The linked layer has no rotation or effects. Its handles surround the picture inside its box,
- * without the bars of another shape, and ignore its inset.
+ * Its handles surround the picture inside its box, without the bars of another shape, and ignore
+ * its inset.
  */
 export function pictureLayer(
   clipId: string,
   layer: Geometry,
-  width: number,
-  height: number,
+  viewWidth: number,
+  viewHeight: number,
 ) {
-  const placed = placement(layer, width, height);
-  const [sx, , , , sy, , x, y] = placed.matrix;
+  const placed = placement(layer, viewWidth, viewHeight);
+  const { width, height } = placed;
+  const [a, b, , c, d, , e, f] = placed.matrix;
   const [left, top, right, bottom] = placed.inset;
-  const [cx, cy, w, h] = placed.fit;
-  const l = Math.max(0, cx),
-    t = Math.max(0, cy),
-    r = Math.min(placed.width, cx + w),
-    b = Math.min(placed.height, cy + h);
+  const bars: [number, number] = [
+    Math.max(0, placed.fit[0]),
+    Math.max(0, placed.fit[1]),
+  ];
+  const wide = width - 2 * bars[0];
+  const tall = height - 2 * bars[1];
+  const across = Math.abs(a) * wide + Math.abs(c) * tall;
+  const down = Math.abs(b) * wide + Math.abs(d) * tall;
+  const x = e + (a * width + c * height) / 2;
+  const y = f + (b * width + d * height) / 2;
   const box = {
-    x: x + l * sx,
-    y: y + t * sy,
-    width: (r - l) * sx,
-    height: (b - t) * sy,
+    x: x - across / 2,
+    y: y - down / 2,
+    width: across,
+    height: down,
+    plane: {
+      x,
+      y,
+      matrix: [a, b, c, d] satisfies PicturePlane["matrix"],
+      width,
+      height,
+      bars,
+    },
   };
   return {
     clipId,
     box,
     placed,
     hit(px: number, py: number) {
-      const u = (px - x) / sx,
-        v = (py - y) / sy;
+      const size = a * d - b * c;
+      const u = (d * (px - e) - c * (py - f)) / size;
+      const v = (a * (py - f) - b * (px - e)) / size;
       if (
-        u < Math.max(left, l) ||
-        v < Math.max(top, t) ||
-        u >= Math.min(right, r) ||
-        v >= Math.min(bottom, b)
+        u < Math.max(left, bars[0]) ||
+        v < Math.max(top, bars[1]) ||
+        u >= Math.min(right, width - bars[0]) ||
+        v >= Math.min(bottom, height - bars[1])
       )
         return null;
       return { clipId, box, painted: true };
