@@ -442,6 +442,17 @@ export async function sandboxCommand(
   return `sudo install -m 644 ${shellQuote(saved)} ${system.profile} && sudo apparmor_parser -r ${system.profile}`;
 }
 
+/** An open window keeps its version, and opening Cutroom again only brings that window forward. */
+export async function windowIsOpen(dataDir: string) {
+  const owner = await readlink(join(dataDir, "desktop", "SingletonLock")).catch(
+    () => undefined,
+  );
+  const pid = Number(owner?.split("-").at(-1));
+  if (!pid) return false;
+  const command = await readTextIfPresent(`/proc/${pid}/cmdline`);
+  return Boolean(command?.split("\0")[0]?.endsWith("/cutroom"));
+}
+
 async function main() {
   const argument = process.argv.indexOf("--from");
   const source = argument >= 0 ? process.argv[argument + 1] : undefined;
@@ -456,8 +467,13 @@ async function main() {
       source ??
       join(root, `release/cutroom-${manifest.version}-linux-${process.arch}`),
   });
+  const dataDir =
+    process.env.CUTROOM_DATA_DIR || join(homedir(), ".local/share/cutroom");
+  const next = (await windowIsOpen(dataDir))
+    ? "Close the open Cutroom window, then open Cutroom again to use it."
+    : "Find Cutroom in your application launcher.";
   console.log(
-    `Installed Cutroom ${installed.version}. Find Cutroom in your application launcher.\n${installed.executable}`,
+    `Installed Cutroom ${installed.version}. ${next}\n${installed.executable}`,
   );
   const command = await sandboxCommand(dirname(installed.installed));
   if (command)
