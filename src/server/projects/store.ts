@@ -733,7 +733,11 @@ export async function createProjectStore(options: {
           }),
         })),
       );
-      return current.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return current.sort(
+        (a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt) ||
+          b.createdAt.localeCompare(a.createdAt),
+      );
     },
     get,
     history,
