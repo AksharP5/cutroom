@@ -197,7 +197,7 @@ test("the clip menu acts on the selection through the same edits as the keys", a
     button: "right",
   });
   await expect(timeline.locator("[data-clip].selected")).toHaveCount(0);
-  await expect(row(clips, "editBackspace")).toBeDisabled();
+  await expect(row(clips, "editBackspace")).toHaveCount(0);
   await expect(row(clips, "editSelectClipsSelectTrackAfter")).toBeEnabled();
   await page.keyboard.press("Escape");
 
@@ -308,6 +308,39 @@ test("a group opens beside its row and stays open while the pointer crosses othe
   await row(clips, "editCut").hover();
   await expect(rows).toBeHidden();
   await expect(clips).toBeVisible();
+});
+
+test("the ruler's menu acts where it was opened, and a marker's edits or removes it", async ({
+  page,
+  request,
+}) => {
+  const { read } = await open(page, request);
+  const ruler = page.locator(".tl-ruler");
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  const marks = menu(page, "Ruler");
+  await expect(clock).toHaveText("00:00:00:00");
+  await ruler.click({ button: "right", position: { x: 120, y: 10 } });
+  await expect(marks).toBeVisible();
+  await expect(clock).not.toHaveText("00:00:00:00");
+  await expect(row(marks, "markResetInOut")).toBeDisabled();
+  await row(marks, "markMarkerAdd").click();
+  await expect.poll(async () => (await read()).markers.length).toBe(1);
+  expect((await read()).markers[0]!.frame).toBeGreaterThan(0);
+
+  const flag = page.locator(".tl-marker");
+  await flag.click({ button: "right" });
+  await menu(page, "Marker")
+    .getByRole("menuitem", { name: "Edit marker" })
+    .click();
+  await page.getByRole("textbox", { name: "Marker name" }).fill("Hook");
+  await page.keyboard.press("Enter");
+  await expect(flag).toHaveText("Hook");
+  await flag.focus();
+  await page.keyboard.press("Shift+F10");
+  await menu(page, "Marker")
+    .getByRole("menuitem", { name: "Remove marker" })
+    .click();
+  await expect.poll(async () => (await read()).markers.length).toBe(0);
 });
 
 test("the track menu presses the header's switches and returns focus to the header", async ({

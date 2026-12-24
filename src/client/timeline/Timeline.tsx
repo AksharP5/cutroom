@@ -223,6 +223,10 @@ export interface TimelineProps {
   onTrackMenu(event: MouseEvent, anchor: Element, row: Row | null): void;
   /** A right-click in the lanes, on a clip or on empty space. */
   onClipMenu(event: MouseEvent, anchor: Element, clip: Clip | null): void;
+  /** A right-click on a transition, or the clip it leads into. */
+  onTransitionMenu(event: MouseEvent, anchor: Element, clip: Clip): void;
+  /** A right-click on the ruler, once the playhead is there, or on one of its markers. */
+  onRulerMenu(event: MouseEvent, anchor: Element, marker: Marker | null): void;
   /** A double-clicked clip, which opens the composition it hosts. */
   onOpenClip?(clip: Clip): void;
   recording?: { track: Track; start: number } | null;
@@ -834,6 +838,7 @@ const Ruler = memo(function Ruler({
             <button
               key={marker.id}
               className={`tl-marker ${marker.color}`}
+              data-marker={marker.id}
               title={[marker.name, marker.note, "Double-click to edit"]
                 .filter(Boolean)
                 .join("\n")}
@@ -1230,6 +1235,8 @@ export function Timeline({
   onTrackFx,
   onTrackMenu,
   onClipMenu,
+  onTransitionMenu,
+  onRulerMenu,
   onOpenPin,
   onOpenMarker,
   onOpenClip,
@@ -2271,6 +2278,20 @@ export function Timeline({
             }}
             onPointerCancel={(event) => endScrub(event.pointerId)}
             onLostPointerCapture={(event) => endScrub(event.pointerId)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              if (scrubbing.current) return;
+              const flag =
+                event.target instanceof Element
+                  ? event.target.closest<HTMLElement>("[data-marker]")
+                  : null;
+              const marker = timeline.markers.find(
+                ({ id }) => id === flag?.dataset.marker,
+              );
+              const at = viewport.current?.frameAtClient(event.clientX);
+              if (!marker && at !== undefined && event.button >= 0) onSeek(at);
+              onRulerMenu(event, flag ?? event.currentTarget, marker ?? null);
+            }}
           >
             {(draggingMedia || trackDrag) && (
               <div
@@ -2562,6 +2583,13 @@ export function Timeline({
                                   anchor: null,
                                   transition: clip.id,
                                 })
+                              }
+                              onMenu={(event) =>
+                                onTransitionMenu(
+                                  event,
+                                  event.currentTarget,
+                                  clip,
+                                )
                               }
                               onGesture={onGesture}
                               onEdit={(commands, basis) =>
