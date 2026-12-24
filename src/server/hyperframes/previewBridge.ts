@@ -1551,6 +1551,11 @@ function installPreviewBridge(
     }
     return false;
   };
+  // After setting an inline property, Chromium's removeAttribute can leave style="" behind; toggleAttribute doesn't.
+  const restoreStyle = (element: Element, style: string | null) => {
+    if (style === null) element.toggleAttribute("style", false);
+    else element.setAttribute("style", style);
+  };
   /**
    * The clips under a point, topmost first, as the timeline names them: the outermost timed
    * element inside the root. `painted` is false where only a clip's empty box covers the point.
@@ -1614,9 +1619,7 @@ function installPreviewBridge(
           : [];
       });
     } finally {
-      for (const { element, style } of overrides)
-        if (style === null) element.removeAttribute("style");
-        else element.setAttribute("style", style);
+      for (const { element, style } of overrides) restoreStyle(element, style);
     }
   };
   let metering = false;
@@ -5933,8 +5936,7 @@ function installPreviewBridge(
                   ...(disabled.get(element) ?? []),
                 ])
                   animation.cancel();
-                if (style === null) element.removeAttribute("style");
-                else element.setAttribute("style", style);
+                restoreStyle(element, style);
               }
               // Flush the replacement animations before the runtime seeks them.
               document.documentElement.getBoundingClientRect();
