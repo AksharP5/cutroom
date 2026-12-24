@@ -1,4 +1,4 @@
-import { rename, utimes } from "node:fs/promises";
+import { rename, rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -424,4 +424,49 @@ test("a project whose folder could not be read recovers when Home is looked at a
   await page.unroute("**/summary");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(card).toHaveAttribute("data-poster", "ready");
+});
+
+test("a project whose folder moved asks where it went, and one that is gone comes off the list", async ({
+  page,
+  request,
+}) => {
+  const project = await create(request, { name: `Moved ${Date.now()}` });
+  const other = await create(request, { name: `Other ${Date.now()}` });
+  const away = `${project.path}-away`;
+  await rename(project.path, away);
+  await page.goto("/");
+  await tile(page, project.name).click();
+  const question = page.getByRole("dialog", {
+    name: `Where did ${project.name} go?`,
+  });
+  const choose = async (path: string) => {
+    await question.getByRole("button", { name: "Choose folder" }).click();
+    const open = page.getByRole("button", { name: "Open this folder" });
+    await expect(open).toBeEnabled();
+    await page.getByLabel("Folder path", { exact: true }).fill(path);
+    await page.getByLabel("Folder path", { exact: true }).press("Enter");
+    await open.click();
+  };
+
+  // A wrong folder says why and asks again.
+  await choose(other.path);
+  await expect(page.locator(".toast-slot")).toContainText(
+    `already on the list as "${other.name}"`,
+  );
+  await expect(question).toBeVisible();
+  await choose(away);
+  await expect(page).toHaveURL(new RegExp(project.id));
+  await expect(question).toHaveCount(0);
+  await expect(page.locator(".project-switcher")).toContainText(project.name);
+
+  // A link to a project whose folder was deleted leads to the same question.
+  await rm(away, { recursive: true });
+  await page.goto("/");
+  await page.goto(`/#project/${project.id}`);
+  await question.getByRole("button", { name: "Remove from list" }).click();
+  await expect(page.locator(".toast-slot")).toContainText(
+    "No files were deleted.",
+  );
+  await expect(tile(page, project.name)).toHaveCount(0);
+  await expect(tile(page, other.name)).toBeVisible();
 });
