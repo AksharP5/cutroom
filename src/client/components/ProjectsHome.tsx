@@ -354,7 +354,7 @@ function ProjectTile({
 
 /** Home once a project exists: one row per project, most recently edited first. */
 export function ProjectsHome({
-  projects,
+  projects: latest,
   initialProjectId,
   onOpen,
   onReopen,
@@ -383,6 +383,21 @@ export function ProjectsHome({
     const tick = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(tick);
   }, []);
+
+  // Clicking back into the window reads the list again. The tile pressed stays put until the click
+  // ends, so it opens that project.
+  const [pressed, setPressed] = useState<Project[] | null>(null);
+  const projects = pressed ?? latest;
+  useEffect(() => {
+    if (!pressed) return;
+    const release = () => requestAnimationFrame(() => setPressed(null));
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    return () => {
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+    };
+  }, [pressed]);
 
   // One row is in the tab order; arrow keys move between rows.
   const grid = useRef<HTMLUListElement>(null);
@@ -487,6 +502,7 @@ export function ProjectsHome({
         ref={grid}
         className="home-list"
         aria-label="Projects"
+        onPointerDown={() => setPressed(latest)}
         onKeyDown={(event) => {
           if (event.metaKey || event.ctrlKey || event.altKey) return;
           const tiles = [

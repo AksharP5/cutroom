@@ -1,5 +1,9 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test } from "./fixtures";
 import { createEmptyProject } from "./empty-project";
+import { startMediaDrag } from "./media-drag";
+import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 
 test("a new project opens on an empty V1 and A1, and its first clip sets the length", async ({
@@ -44,6 +48,53 @@ test("a new project opens on an empty V1 and A1, and its first clip sets the len
       await (await request.get(`${route}/timeline`)).json(),
     ).timeline.duration,
   ).toBe(60);
+});
+
+test("the first clip starts the video wherever it is dropped, unless snapping is off", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const project = await createEmptyProject(page, baseURL, {
+    name: "First drop",
+  });
+  await writeFile(
+    join(project.path, "opening.png"),
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const lanes = timeline.locator(".tl-lanes");
+  const clips = lanes.locator("[data-clip]");
+  await expect(lanes).toBeVisible();
+  const row = page.locator(".media-row", { hasText: "opening.png" });
+  const drop = async () => {
+    await startMediaDrag(page, row);
+    const box = (await lanes.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.4, box.y + 30, { steps: 4 });
+    await expect(page.locator(".tl-ghost")).toBeVisible();
+    await page.mouse.up();
+    await expect(clips).toHaveCount(1);
+  };
+  const start = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips[0]?.start;
+
+  await drop();
+  await expect.poll(start).toBe(0);
+  await page.keyboard.press("Control+z");
+  await expect(clips).toHaveCount(0);
+  await expect.poll(start).toBeUndefined();
+
+  await page.keyboard.press("Alt+c");
+  await drop();
+  await expect.poll(start).toBeGreaterThan(30);
 });
 
 for (const [name, width, height] of [
@@ -161,4 +212,61 @@ test("an empty project imports footage from its picture, or opens the agent", as
   await start.dispatchEvent("dragover", { dataTransfer: files });
   await start.dispatchEvent("drop", { dataTransfer: files });
   await expect(media.getByText("dropped.png")).toBeVisible();
+});
+
+test("a scene of animated parts with no clips shows its picture, and removing a project's last clip brings the start message back", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Orbit", duration: 12 },
+      })
+    ).json(),
+  );
+  await mkdir(join(project.path, "compositions"));
+  await writeFile(
+    join(project.path, "compositions", "orbit.html"),
+    `<template>
+  <div id="orbit-root" data-composition-id="orbit" data-width="1920" data-height="1080" data-duration="6" style="position:absolute;inset:0;background:#1b2a3a">
+    <div id="planet" style="position:absolute;left:760px;top:340px;width:400px;height:400px;border-radius:50%;background:#e0744f"></div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines.orbit = gsap.timeline({ paused: true }).fromTo("#planet", { x: -600 }, { x: 600, duration: 6, ease: "none" });
+    </script>
+  </div>
+</template>
+`,
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      /(<main[^>]*>)[\s\S]*<\/main>/,
+      `$1
+<div id="orbit" class="clip" data-composition-id="orbit" data-composition-src="compositions/orbit.html" data-start="0" data-duration="6" data-track-index="0" data-width="1920" data-height="1080"></div>
+</main>`,
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const live = page.locator(".edit-frame[data-live]");
+  const start = page.getByRole("region", { name: "Start", exact: true });
+  await timeline.locator('[data-clip="orbit"]').dblclick();
+  await expect(live).toHaveAttribute(
+    "src",
+    /composition=compositions%2Forbit\.html/,
+  );
+  await expect(timeline.locator("[data-clip]")).toHaveCount(0);
+  await expect(
+    live.contentFrame().locator('[id="planet"]').first(),
+  ).toBeVisible();
+  await expect(start).toHaveCount(0);
+
+  await page.keyboard.press("Escape");
+  await timeline.locator('[data-clip="orbit"]').click();
+  await page.keyboard.press("x");
+  await expect(timeline.locator("[data-clip]")).toHaveCount(0);
+  await expect(start.getByRole("heading")).toHaveText("Add your footage");
 });

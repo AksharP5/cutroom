@@ -16,11 +16,11 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 
 ## Install
 
-Download the [Linux release](https://github.com/AksharP5/cutroom/releases), extract it, and run `./install.sh` to add Cutroom to your app launcher. Use `./cutroom` to run the portable copy directly. Installed copies check for new Linux releases in the background, verify the SHA-256 checksum, and switch when you restart or close the window; toggle this in **Settings → Updates**. An update waits until nothing is running. The package includes Bun and Node.js. Install FFmpeg and a Chromium-compatible browser for local exports.
+Download the [Linux release](https://github.com/AksharP5/cutroom/releases), extract it, and run `./install.sh` to add Cutroom to your app launcher. Use `./cutroom` to run the portable copy directly. On Ubuntu 23.10 or later, install it and run the command `./install.sh` prints, which allows Cutroom's sandbox. Installed copies check for new Linux releases in the background, verify the SHA-256 checksum, and switch when you restart or close the window; toggle this in **Settings → Updates**. An update waits until nothing is running. The package includes Bun and Node.js. Install FFmpeg and a Chromium-compatible browser for local exports.
 
 ### From source
 
-Requires Bun 1.4.4 or newer, Node.js 22.19 or newer, Git, FFmpeg, and a Chromium-compatible browser. The first install builds the bundled HyperFrames packages.
+Requires Bun 1.4.4 or newer, Node.js 22.19 or newer, Git, FFmpeg, and Google Chrome or Chromium. The first install builds the bundled HyperFrames packages.
 
 ```sh
 bun install --frozen-lockfile
@@ -60,6 +60,18 @@ claude mcp add --scope user cutroom -- cutroom mcp
 If your shell can't find `cutroom`, use `~/.local/bin/cutroom`. **Settings → Agents → Copy command** gives the exact command, including for a portable copy or a source checkout.
 
 The window and your agents share one background server. It starts when either needs it, keeps working when you close the window, and stops ten minutes after the last one leaves. Run `cutroom server` to keep it up yourself. Set `CUTROOM_PORT` to change the port. See the [MCP guide](docs/mcp.md) for tool inputs and examples.
+
+### From a shell
+
+An agent without MCP, or a script, can run the same tools as commands. Nothing needs setting up.
+
+```sh
+cutroom help
+cutroom tools timeline_edit
+cutroom call projects_list '{}'
+```
+
+See [Run tools from a shell](docs/mcp.md#run-tools-from-a-shell).
 
 ## Develop
 

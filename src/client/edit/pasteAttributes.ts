@@ -9,6 +9,17 @@ import { gradeForPaste, takesGrade } from "../../shared/timeline/grade";
 import { takesSpeed } from "../../shared/timeline/speed";
 import { TimelineError } from "../../shared/timeline/errors";
 
+const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** The values that differ from the clip's own, so the edit is named by what it changes. */
+const changed = <T extends Partial<Clip>>(clip: Clip, values: T) => {
+  const changes = { ...values };
+  for (const field in changes)
+    if (same(changes[field], clip[field as keyof Clip])) delete changes[field];
+  return changes;
+};
+
 /** A clipboard snapshot supplies the main clip plus any linked picture and sound. */
 export function pasteAttributes(
   timeline: Timeline,
@@ -43,8 +54,10 @@ export function pasteAttributes(
     : group.find((clip) => !isAudioKind(clip.kind));
   const sound = source.hasAudio ? source : group.find((clip) => clip.hasAudio);
   const timing = new Set<string>();
+  const retimed = new Set<string>();
   const commands: CommandInput[] = [];
   let skippedSpeed = 0;
+  let compatible = false;
   for (const clip of timeline.clips) {
     if (!selected.has(clip.id)) continue;
     const video = picture && !isAudioKind(clip.kind) ? picture : undefined;
@@ -84,23 +97,25 @@ export function pasteAttributes(
         skippedSpeed++;
       else if (linked.some(({ playbackRate }) => playbackRate !== speed)) {
         // A composition linked to the clip would take the speed too, and refuses it.
-        if (linked.every(takesSpeed))
+        if (linked.every(takesSpeed)) {
           commands.push({ type: "setTiming", clipId, playbackRate: speed });
-        else skippedSpeed++;
+          retimed.add(key);
+        } else skippedSpeed++;
       }
     }
+    compatible ||= Boolean(grade || transform || region || audio);
+    const newGrade = grade && !same(copiedGrade, clip.grade);
+    const newEffects = effects && !same(audio.fx, clip.fx);
     // setClip merges grade and existing effect parameters, so clear the parts copied in full.
-    if (grade || effects)
+    if ((newGrade && clip.grade) || (newEffects && clip.fx.length))
       commands.push({
         type: "setClip",
         clipId,
-        ...(grade && { grade: null }),
-        ...(effects && { fx: [] }),
+        ...(newGrade && clip.grade && { grade: null }),
+        ...(newEffects && clip.fx.length && { fx: [] }),
       });
-    if (transform || region || copiedGrade || audio)
-      commands.push({
-        type: "setClip",
-        clipId,
+    const changes = {
+      ...changed(clip, {
         ...(transform && {
           x: video.x,
           y: video.y,
@@ -109,12 +124,22 @@ export function pasteAttributes(
           rotation: video.rotation,
           crop: video.crop,
           opacity: video.opacity,
-          keyframes: video.keyframes,
         }),
         ...(region && { region: video.region }),
-        ...(copiedGrade && { grade: copiedGrade }),
         ...(audio && { volume: audio.volume }),
-        ...(effects && {
+      }),
+      ...(transform &&
+        video.style.blend !== clip.style.blend && {
+          style: { blend: video.style.blend ?? null },
+        }),
+      // A pasted speed retimes the keyframes already here, so equal ones still go again.
+      ...(transform &&
+        (retimed.has(key) || !same(video.keyframes, clip.keyframes)) && {
+          keyframes: video.keyframes,
+        }),
+      ...(newGrade && copiedGrade && { grade: copiedGrade }),
+      ...(newEffects &&
+        audio.fx.length && {
           fx: audio.fx.map(({ id, type, enabled, label, params }) => ({
             id,
             type,
@@ -123,9 +148,11 @@ export function pasteAttributes(
             params,
           })),
         }),
-      });
+    };
+    if (Object.keys(changes).length)
+      commands.push({ type: "setClip", clipId, ...changes });
   }
-  if (!commands.length && !skippedSpeed)
+  if (!commands.length && !skippedSpeed && !compatible)
     throw new TimelineError(
       "unsupported",
       "The selected clips have no compatible attributes to paste.",

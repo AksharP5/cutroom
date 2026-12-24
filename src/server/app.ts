@@ -16,6 +16,7 @@ import { createMcpHttpHandler } from "./mcp/server";
 import { createReviewService } from "./projects/review";
 import { createProjectRoutes } from "./projects/routes";
 import { createMediaImportRoutes } from "./projects/mediaImportRoutes";
+import { createWebMediaRoutes } from "./projects/webMediaRoutes";
 import { sweepMediaImports } from "./projects/mediaImport";
 import { createDuplicateRoutes, sweepDuplicates } from "./projects/duplicate";
 import type { Project, RunningWork } from "../shared/project";
@@ -140,6 +141,18 @@ export async function createApp(
     if (error instanceof SyntaxError)
       return c.json({ error: "The request body is not valid JSON." }, 400);
     console.error(error);
+    if (
+      /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded/i.test(
+        error.message,
+      )
+    )
+      return c.json(
+        {
+          error:
+            "Not saved: the disk is full. Free some space, then try again.",
+        },
+        507,
+      );
     return c.json({ error: error.message }, 500);
   });
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -205,6 +218,7 @@ export async function createApp(
     matteService,
   );
   const variables = createVariableRoutes(projects, review);
+  const webMedia = createWebMediaRoutes(projects, review);
   const activeWork = async () => ({
     exporting: (await projects.list()).some(
       ({ id }) => !!editor.runningExport(id),
@@ -213,7 +227,7 @@ export async function createApp(
       .list()
       .some(({ status }) => status === "running" || status === "waiting"),
     transcribing: transcripts.running(),
-    importing: mediaImport.running(),
+    importing: mediaImport.running() || webMedia.running(),
     removingBackground: matteService.running(),
     duplicating: duplicates.running(),
   });
@@ -256,6 +270,7 @@ export async function createApp(
     } satisfies RunningWork);
   });
   app.route("/api/cutroom", duplicates.api);
+  app.route("/api/cutroom", webMedia.api);
   app.route("/api/cutroom", timeline);
   app.route("/api/cutroom", variables);
   app.route("/api/cutroom", createMotionRoutes(projects, review));
@@ -320,6 +335,7 @@ export async function createApp(
         const failures: unknown[] = [];
         for (const cleanup of [
           () => mediaImport.dispose(),
+          () => webMedia.dispose(),
           () => duplicates.dispose(),
           () => agents.dispose(),
           () => transcripts.dispose(),

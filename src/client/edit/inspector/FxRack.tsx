@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { CaretRight, Power, X } from "@phosphor-icons/react";
 import { HF_AUDIO_FX, getAudioFxDef } from "@hyperframes/core/audio-fx";
 import type { HfAudioFxParam } from "@hyperframes/core/audio-fx";
@@ -16,7 +16,7 @@ import type { HfAudioFxProfile } from "@hyperframes/core/audio-fx-profiles";
 import { HF_AUDIO_FX_JOBS } from "@hyperframes/core/audio-fx-jobs";
 import { fxInput } from "../../../shared/timeline/fx";
 import type { FxInput, FxNode } from "../../../shared/timeline/fx";
-import { openContextMenu } from "../../components/ContextMenu";
+import { openMenu } from "../../components/ContextMenu";
 import type { MenuItem } from "../../components/menu";
 import { SelectMenu } from "../../components/SelectMenu";
 import { GradeSlider } from "./ColorSection";
@@ -45,12 +45,15 @@ export function FxRack({
   disabled = false,
   open: initial,
   onChange,
+  onCancel,
 }: {
   fx: readonly FxNode[];
   disabled?: boolean;
   /** An effect to show open, or "add" to start with the Add effect menu open. */
   open?: string;
   onChange(label: string, next: FxInput[]): void;
+  /** Esc in the Add effect menu this rack started with, before anything was chosen. */
+  onCancel?(): void;
 }) {
   const [open, setOpen] = useState<string | null>(
     initial === "add" ? null : (initial ?? null),
@@ -82,39 +85,22 @@ export function FxRack({
       }),
     ),
   ];
-  // The menu hangs from its button, as the menu key opens a context menu.
   const menu = (
-    event: MouseEvent<HTMLButtonElement>,
+    anchor: HTMLElement,
     label: string,
+    search: string,
     items: MenuItem[],
+    onEscape?: () => void,
   ) =>
-    openContextMenu(
-      {
-        preventDefault: () => event.preventDefault(),
-        button: -1,
-        clientX: event.clientX,
-        clientY: event.clientY,
-      },
-      label,
-      items,
-      event.currentTarget,
-    );
+    openMenu(anchor, label, items, true, false, anchor, {
+      search,
+      onEscape,
+    });
   // Opened from an empty strip's Add effect: the menu hangs from this rack's own button.
   useEffect(() => {
     const button = adding.current;
     if (initial !== "add" || !button || button.disabled) return;
-    const box = button.getBoundingClientRect();
-    openContextMenu(
-      {
-        preventDefault() {},
-        button: -1,
-        clientX: box.left,
-        clientY: box.bottom,
-      },
-      "Add effect",
-      effects(),
-      button,
-    );
+    menu(button, "Add effect", "Search effects", effects(), onCancel);
     // Only when the rack opens.
   }, []);
   return (
@@ -211,7 +197,9 @@ export function FxRack({
         <button
           ref={adding}
           disabled={disabled}
-          onClick={(event) => menu(event, "Add effect", effects())}
+          onClick={(event) =>
+            menu(event.currentTarget, "Add effect", "Search effects", effects())
+          }
         >
           Add effect
         </button>
@@ -219,8 +207,9 @@ export function FxRack({
           disabled={disabled}
           onClick={(event) =>
             menu(
-              event,
+              event.currentTarget,
               "Add preset",
+              "Search presets",
               grouped(
                 HF_AUDIO_FX_PRESET_FAMILIES,
                 HF_AUDIO_FX_PRESETS,

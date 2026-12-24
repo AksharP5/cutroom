@@ -435,3 +435,45 @@ test("a project whose folder moved keeps its id, name and history, and a copy ne
     await fixture.close();
   }
 });
+
+test("a change refused by a full disk says so, and leaves the project as it was", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cutroom-full-disk-"));
+  const runtime = await createApp({
+    dataDir: join(directory, "data"),
+    projectsDir: join(directory, "projects"),
+    port: 4938,
+  });
+  try {
+    const project = await runtime.projects.create({ name: "Rough cut" });
+    const page = join(project.path, "index.html");
+    const before = await readFile(page, "utf8");
+    runtime.projects.writeFiles = () => {
+      throw new Error("backup failed: ENOSPC: no space left on device, write");
+    };
+    const url = `http://127.0.0.1:4938/api/cutroom/projects/${project.id}`;
+    const headers = {
+      Origin: "http://127.0.0.1:4938",
+      "Content-Type": "application/json",
+    };
+    const { version } = SourceSchema.parse(
+      await (await runtime.app.request(`${url}/source?path=index.html`)).json(),
+    );
+    const refused = await runtime.app.request(`${url}/source`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        path: "index.html",
+        expectedVersion: version,
+        content: before.replace("</body>", "<!-- note --></body>"),
+      }),
+    });
+    expect(refused.status).toBe(507);
+    expect(await refused.json()).toEqual({
+      error: "Not saved: the disk is full. Free some space, then try again.",
+    });
+    expect(await readFile(page, "utf8")).toBe(before);
+  } finally {
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
