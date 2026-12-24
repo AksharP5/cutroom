@@ -118,7 +118,7 @@ export function openClipMenu(
   anchor: Parameters<typeof openContextMenu>[3],
   clicked?: Clip,
 ) {
-  const { view, selection } = useTimeline.getState();
+  const { view, selection, keyframeRows } = useTimeline.getState();
   if (!view) return;
   const { gap } = selection;
   const row = mediaRow(
@@ -172,6 +172,7 @@ export function openClipMenu(
           },
         ),
       clicked,
+      keyframeRows,
       onAddVersion: addClipVersion,
       onBackground: (clips, remove) =>
         void (remove ? removeBackground : keepBackground)(projectId, clips),

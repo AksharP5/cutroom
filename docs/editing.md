@@ -143,6 +143,16 @@ The timeline marks a clip's keyframes with diamonds along the foot of its body, 
 - Drag it along the clip to retime the keyframes on that frame as one undo step; Esc during the drag puts it back. A keyframe cannot move onto another of the same property or off the clip.
 - Right-click it to set the ease of the keyframes on its frame (Linear, Ease in, Ease out, Ease in and out, or Hold, which keeps the value until the next keyframe) or to delete them. A held keyframe is drawn square. An ease shapes the motion from its keyframe to the next.
 
+To work on one property at a time, open the clip: press the arrow beside its name, or Shift+C with the clip selected. A row opens under its track for each property it animates, in place of the diamonds on the clip.
+
+- Click a keyframe to select it and move the playhead there. Shift- or Ctrl-click adds one, a drag from empty space selects what it crosses, and a property's name selects its whole row.
+- Drag a selected keyframe to move the selection together. It stops at the clip's ends and beside a keyframe that stays, and with snapping on it lands on the playhead or another keyframe.
+- Comma and period move the selection a frame, or five with Shift.
+- Ctrl+C and Ctrl+V paste the selection at the playhead with its spacing, on this clip or another selected one. Ctrl+X cuts it.
+- Delete removes it, and right-click sets its ease. While keyframes are selected these keys leave the clip alone; Esc goes back to the clip.
+
+Each change is one undo step. One clip is open at a time, and Shift+C or the arrow closes it.
+
 From the keyboard:
 
 - `[` and `]` move the playhead to the previous and next keyframe of the selected clips, or of every clip when none is selected.
