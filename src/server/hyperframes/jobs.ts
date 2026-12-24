@@ -22,7 +22,11 @@ import type { RenderRequestOptions } from "@hyperframes/producer";
 import { browserExecutable } from "./render";
 import { diagnostics, renderFailure } from "./renderFailure";
 import { checkExport } from "./exportCheck";
-import { planCaptureBrowsers, planTitleCapture } from "./exportMemory";
+import {
+  FRAME_CACHE_MB,
+  planCaptureBrowsers,
+  planTitleCapture,
+} from "./exportMemory";
 import { captureDocument, timedCaptureMedia } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
 import { frameTime } from "../../shared/timeline/time";
@@ -1217,6 +1221,9 @@ export function createRenderWorkers(configuration: {
               PUPPETEER_TMP_DIR: scratch,
               PRODUCER_TMP_PROJECT_DIR: scratch,
               HYPERFRAMES_EXTRACT_CACHE_DIR: join(scratch, "frames"),
+              PRODUCER_FRAME_DATA_URI_CACHE_BYTES_MB:
+                process.env.PRODUCER_FRAME_DATA_URI_CACHE_BYTES_MB ??
+                String(FRAME_CACHE_MB),
               ...(fallback && "browsers" in fallback
                 ? {
                     PRODUCER_MAX_WORKERS: String(fallback.browsers),

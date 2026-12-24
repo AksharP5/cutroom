@@ -30,15 +30,14 @@ const furtherBrowserShare = 2;
 const encoderBytes = (outputPixels: number, prores: boolean) =>
   Math.max(1, ((prores ? 0.55 : 0.4) * outputPixels) / 1e6) * GiB;
 /**
- * HyperFrames' cache of extracted frames, which stops at 256 of them or 1.5 GB. Heavily grained
- * footage took 1.1 bytes a pixel, so at 1080p 256 frames hold 0.6 GB however long the export is.
+ * HyperFrames' cache of extracted frames. A marked or partly captured export keeps them at the
+ * footage's own size, so 4K footage would fill the 1.5 GB it allows by default. Frames are drawn in
+ * order and rarely again, so a smaller cache costs no time.
  */
-const cacheBytes = (frames: number, pixels: number) =>
-  Math.min(
-    1.5 * GiB,
-    (frames / 1024) * GiB,
-    pixels ? 256 * 1.1 * pixels : Infinity,
-  );
+export const FRAME_CACHE_MB = 256;
+/** That cache, and as much again for the frames being read. */
+const cacheBytes = (frames: number) =>
+  Math.min((2 * FRAME_CACHE_MB) / 1024, frames / 1024) * GiB;
 /** Left free for the editor, the desktop and everything else running. */
 const reserveBytes = 2 * GiB;
 /**
@@ -75,7 +74,7 @@ export function planCaptureBrowsers({
   const capture =
     reserveBytes +
     encoderBytes(outputPixels, prores) +
-    cacheBytes(frames, outputPixels) +
+    cacheBytes(frames) +
     browserBytes;
   if (available < capture + encoder)
     return {
