@@ -598,7 +598,7 @@ test("edits, history and agent changes keep the timeline's zoom, and only Fit re
   await page.keyboard.press("Shift+Z");
   await expect(slider).toHaveAttribute("aria-valuenow", "0");
   const wide = await scale();
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.setViewportSize({ width: 1440, height: 800 });
   await expect.poll(scale).toBeLessThan(wide);
   await expect(slider).toHaveAttribute("aria-valuenow", "0");
 });
