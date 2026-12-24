@@ -10,7 +10,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { createPositionProject } from "./position-helpers";
-import { menuRow } from "./menus";
+import { menuRow, openMenuGroup } from "./menus";
 
 /** Picture on V1 with its linked sound on A1, and a title on V2, from a 12 second source. */
 async function open(page: Page, request: APIRequestContext) {
@@ -369,7 +369,11 @@ test("the track menu presses the header's switches and returns focus to the head
     await expect(
       audio.getByRole("menuitemcheckbox", { name, exact: true }),
     ).toBeVisible();
-  await audio.getByRole("menuitemradio", { name: "Compact" }).click();
+  await (
+    await openMenuGroup(page, "Height of all tracks")
+  )
+    .getByRole("menuitemradio", { name: "Compact" })
+    .click();
   await expect(await menuRow(page, "More", "Compact tracks")).toHaveAttribute(
     "aria-checked",
     "true",

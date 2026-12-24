@@ -8,7 +8,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
-import { historyStep, menuRow } from "./menus";
+import { historyStep, menuRow, openMenuGroup } from "./menus";
 
 const amplitude = 0.125;
 
@@ -152,8 +152,9 @@ test("a track strip goes by the name its timeline header shows, its role until i
     .getByRole("group", { name: "A1 Audio 1" })
     .locator(".mixer-name")
     .click({ button: "right" });
-  await page
-    .getByRole("menu")
+  await (
+    await openMenuGroup(page, "Role")
+  )
     .getByRole("menuitemradio", { name: "Dialogue", exact: true })
     .click();
   await expect(
