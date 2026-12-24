@@ -9,6 +9,7 @@ import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { waitForPreview } from "./preview-ready";
 
 test.use({ trace: "off" });
 
@@ -97,13 +98,12 @@ const videoTag = (
 const composition = (fps: Fps, frames: number, body: string) =>
   `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main id="main" data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="${seconds(frames, fps)}" data-fps="${fps.den === 1 ? fps.num : `${fps.num}/${fps.den}`}">${body}</main></body></html>`;
 
-/** Move clip `p` a frame later from the inspector, as the timing performance spec edits. */
+/** Move clip `p` a frame later from the inspector, once the document may update in place. */
 async function liveMove(
   page: Page,
   timed: (edit: () => Promise<void>) => Promise<void>,
 ) {
-  // Wait as that spec does, until the document may update in place.
-  await page.waitForTimeout(4500);
+  await waitForPreview(page, { timing: true });
   await page.locator('[data-clip="p"]').click({ force: true });
   const start = page.getByLabel("Start", { exact: true });
   await start.focus();
