@@ -148,6 +148,50 @@ test("Script follows sound cuts, places a split word once and times every replay
   expect(scriptLines(view, "Paragraphs").words).toEqual(words);
 });
 
+test("a removed sentence stays beside the kept one and never counts toward the edit", () => {
+  const view = transcriptView(
+    {
+      id: "take",
+      mediaPath: "take.wav",
+      sourceFile: "index.html",
+      language: "en",
+      createdAt: "",
+      files: new Map(),
+      words: ["Um.", "Wait.", "No.", "Go."].map((text, i) => ({
+        id: `w${i}`,
+        text,
+        start: i,
+        end: i + 0.9,
+      })),
+    },
+    makeTimeline(
+      60,
+      [1, 3].map((mediaStart, i) =>
+        makeClip({
+          id: `clip-${i}`,
+          track: 1,
+          kind: "audio",
+          src: "take.wav",
+          sourceDuration: 4,
+          start: i * 30,
+          duration: 30,
+          mediaStart,
+        }),
+      ),
+    ),
+  );
+  for (const layout of ["Cuts", "Paragraphs"] as const) {
+    const full = scriptLines(view, layout, true);
+    const edit = scriptLines(view, layout, false);
+    expect(full.playing).toBe(2);
+    expect(edit.playing).toBe(2);
+    expect(
+      full.lines.map((line) => line.words.map((word) => word.text)),
+    ).toEqual([["Um.", "Wait.", "No."], ["Go."]]);
+    expect(edit.words.map((word) => word.text)).toEqual(["Wait.", "Go."]);
+  }
+});
+
 test("tight, unpunctuated speech breaks at cuts, preferring pauses left out of the edit", () => {
   const clips = Array.from({ length: 17 }, (_, i) =>
     makeClip({
