@@ -506,6 +506,8 @@ Add a video or audio clip to the timeline, then choose its file in Script's Foot
 
 **Show cut words** keeps removed words in place, grey and struck through. Turn it off to read only what plays. The editor remembers this choice in both layouts. The count below the script shows how many words play, with cut words counted separately when shown.
 
+If a transcript covers only the edit, Script checks for sound between and beyond its words. [Local transcription](transcription.md) looks for missing speech in the background. **Cancel** stops the search without changing the script. If local transcription isn't available, expand **Audio without words** to see the times in the original recording, or dismiss it until the recording or transcript changes.
+
 Click a word to seek to it. Drag, Shift-click or press Shift+Left or Shift+Right to select a passage. **Cut** removes the selected words that play. **Restore** puts the struck words back. If the passage contains both, each button counts the words it will change. Hidden words leave the selection. Ctrl+C copies the selection without the times. The bar below also holds Ask agent and the Caption menu for captioned footage. Its X clears the selection.
 
 Word times refer to original media. Script follows the timeline and highlights the word under the playhead. A word that plays twice appears twice. Selecting it selects every copy for editing. A word whose middle plays nowhere counts as cut. Only pieces whose sound the mix lets through count, so a muted cutaway places no words. When no piece plays the file's sound, the pictures count. If a timeline can't open, Script shows the reason and refuses imports into that timeline until it is fixed.

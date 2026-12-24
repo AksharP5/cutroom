@@ -97,6 +97,21 @@ export const MediaTaskSchema = z.object({
     .optional(),
 });
 export type MediaTask = z.infer<typeof MediaTaskSchema>;
+export const FillTaskSchema = z.object({
+  source: z.string(),
+  directory: z.string(),
+  model: z.string(),
+  language: z.string(),
+  gaps: z.array(
+    z.object({
+      start: z.number(),
+      end: z.number(),
+      before: z.string().optional(),
+      after: z.string().optional(),
+    }),
+  ),
+});
+export type FillTask = z.infer<typeof FillTaskSchema>;
 export const MediaEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("progress"), progress: z.number().min(0).max(1) }),
   z.object({ type: z.literal("piece"), index: z.number().int().nonnegative() }),
