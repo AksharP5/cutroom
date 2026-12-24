@@ -15,7 +15,7 @@ export function createNativeRuntimeFactory(
 ): RuntimeFactory {
   let codex: CodexClient | undefined;
   const discoveries = new Set<AbortController>();
-  const bridge = resolve(import.meta.dir, "../mcp/stdio.ts");
+  const bridge = resolve(import.meta.dir, "../mcp/bridge.ts");
   const command = Bun.which("bun") ?? process.execPath;
   const bridgeEnv = {
     CUTROOM_URL: studioUrl,

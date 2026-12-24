@@ -31,8 +31,8 @@ contextBridge.exposeInMainWorld("cutroomDesktop", {
       ipcRenderer.removeListener("cutroom:import-progress", onProgress);
     }
   },
-  cancelMediaImport: (id: string): Promise<void> =>
-    ipcRenderer.invoke("cutroom:cancel-import", id),
+  cancelMediaImport: (projectId: string, id: string): Promise<void> =>
+    ipcRenderer.invoke("cutroom:cancel-import", { projectId, id }),
   exportFile: (path: string, action: "open" | "reveal"): Promise<void> =>
     ipcRenderer.invoke("cutroom:export-file", { path, action }),
   reveal: (path: string): Promise<void> =>

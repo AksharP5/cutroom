@@ -14,6 +14,8 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { ActiveWorkSchema, describeWork } from "../shared/activeWork";
+import type { ActiveWork } from "../shared/activeWork";
 import {
   activateInstallVersion,
   confirmInstallTrial,
@@ -74,12 +76,7 @@ const ReleaseResponseSchema = z.object({
   assets: z.array(ReleaseAssetSchema),
 });
 
-const ActiveWorkSchema = z.object({
-  activeWork: z.object({
-    exporting: z.boolean(),
-    agentRunning: z.boolean(),
-  }),
-});
+const StatusSchema = z.object({ activeWork: ActiveWorkSchema });
 
 export function parseBaseVersion(
   version: string,
@@ -132,39 +129,27 @@ export function parseSha256Checksum(
   throw new Error(`Checksum file does not contain ${expectedFilename}.`);
 }
 
-/**
- * Queries the local server's read-only status endpoint to verify no export or
- * agent turn is active. Fails closed on slow, failed, or unreadable responses.
- */
+/** Without an answer the server may be busy, so the update waits. */
+export const waitBeforeUpdating = (work?: ActiveWork) => {
+  const running = work && describeWork(work);
+  return running
+    ? `Wait for ${running} to finish before updating.`
+    : "Could not confirm Cutroom is idle. Wait a moment and try again.";
+};
+
+/** Why an update must wait, or null when the server is idle. */
 export async function checkServerBusy(
   baseUrl: string,
   options: { timeoutMs?: number } = {},
 ): Promise<string | null> {
-  const timeoutMs = options.timeoutMs ?? 1_500;
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/api/cutroom/status`, {
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch {
-    return "Could not confirm Cutroom is idle. Wait a moment and try again.";
-  }
-  if (!response.ok)
-    return "Could not confirm Cutroom is idle. Wait a moment and try again.";
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    return "Could not confirm Cutroom is idle. Wait a moment and try again.";
-  }
-  const parsed = ActiveWorkSchema.safeParse(body);
-  if (!parsed.success)
-    return "Could not confirm Cutroom is idle. Wait a moment and try again.";
-  if (parsed.data.activeWork.exporting)
-    return "Wait for the export to finish or cancel it before updating.";
-  if (parsed.data.activeWork.agentRunning)
-    return "Wait for the agent to finish before updating.";
-  return null;
+  const body: unknown = await fetch(`${baseUrl}/api/cutroom/status`, {
+    signal: AbortSignal.timeout(options.timeoutMs ?? 1_500),
+  })
+    .then((response) => (response.ok ? response.json() : undefined))
+    .catch(() => undefined);
+  const { data } = StatusSchema.safeParse(body);
+  if (data && !describeWork(data.activeWork)) return null;
+  return waitBeforeUpdating(data?.activeWork);
 }
 
 function assertAllowedDownloadUrl(rawUrl: string, allowLoopbackHttp: boolean) {
@@ -684,6 +669,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     const result = await confirmInstallTrial({
       installRoot,
       currentVersion: options.currentVersion,
+      binHome: options.binHome,
     });
     if (result.confirmed && persisted.lastRolledBackVersion) {
       persisted = { ...persisted, lastRolledBackVersion: null };

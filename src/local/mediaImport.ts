@@ -143,21 +143,23 @@ export async function requestMediaImport(
   paths: string[],
   options: {
     id?: string;
-    signal: AbortSignal;
+    signal?: AbortSignal;
+    /** Lets the import finish when the caller goes away. It is cancelled by its id. */
+    outlivesCaller?: boolean;
     headers?: Record<string, string>;
     progress?: (event: MediaImportProgress) => void;
   },
 ) {
   const sources: z.infer<typeof ImportSourcesSchema>["sources"] = [];
   for (const path of paths) {
-    options.signal.throwIfAborted();
+    options.signal?.throwIfAborted();
     const { file, identity } = await openImportSource(path);
     await file.close();
     sources.push({ path, identity });
   }
   const response = await postImportSocket(
     socket,
-    importEndpoint(projectId, options.id ?? randomUUID()),
+    `${importEndpoint(projectId, options.id ?? randomUUID())}${options.outlivesCaller ? "?outlives-caller" : ""}`,
     JSON.stringify({ sources }),
     options,
   );
@@ -175,7 +177,7 @@ export async function requestMediaImport(
   } finally {
     if (!response.complete) response.destroy();
   }
-  options.signal.throwIfAborted();
+  options.signal?.throwIfAborted();
   throw new Error("Cutroom stopped before the media import finished.");
 }
 
@@ -197,7 +199,7 @@ export async function cancelMediaImport(
     throw new Error("Cutroom could not cancel the import.");
 }
 
-async function postImportSocket(
+export async function postImportSocket(
   socket: string,
   path: string,
   body: string,

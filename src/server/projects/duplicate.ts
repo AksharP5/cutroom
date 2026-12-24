@@ -909,6 +909,10 @@ export function createDuplicateRoutes(
   });
   return {
     api,
+    running: () =>
+      [...jobs.values()].some(({ machine }) =>
+        ["queued", "running", "cancelling"].includes(machine.state.status),
+      ),
     async dispose() {
       lifetime.abort();
       await Promise.all([...jobs.values()].map(({ done }) => done));

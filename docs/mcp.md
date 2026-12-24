@@ -1,6 +1,10 @@
 # MCP tools
 
-In **Settings → Agents**, copy the **MCP address** for HTTP or choose **Copy command** for the stdio bridge. Use the bridge for `media_import`. Keep Cutroom running for either connection. The HTTP endpoint at `/mcp` accepts only loopback origins.
+Give your agent the command `cutroom mcp`. It works with the window open or closed, and every tool is available. In **Settings → Agents**, **Copy command** gives the same command for your copy of Cutroom.
+
+The first tool call starts Cutroom's background server if it isn't running. When Cutroom updates, the connection stays open and the agent gets the new version's tools.
+
+You can also connect over HTTP with the **MCP address** in Settings. Cutroom must already be running, and `media_import` is not available. Run `cutroom server` to keep it running without a window. The endpoint at `/mcp` accepts only loopback origins.
 
 | Tool                                                            | Behavior                                                                       |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------ |

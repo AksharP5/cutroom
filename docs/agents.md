@@ -33,7 +33,7 @@ For titles that stay editable on the timeline, see [Animated titles](mcp.md#anim
 
 Chat history is kept in Cutroom's data folder, and resumed chats reuse the provider's session. Unsent text and attachments are saved in browser storage for each project.
 
-If a run needs approval or an answer, the chat shows the request. Stopping a run cancels its pending questions. Closing Cutroom ends active runs; the chat is still there when you reopen it.
+If a run needs approval or an answer, the chat shows the request. Stopping a run cancels its pending questions. Closing the window leaves a run going, and the chat shows where it is when you reopen it. A run that needs an answer waits for you.
 
 ## Transcript
 
@@ -59,7 +59,7 @@ Sending a message sends the new review notes with it. Unfinished notes stay in c
 
 **Send now** in chat sends your draft with the notes; with an empty composer it sends "Work through my review notes." **Use N notes in chat** in Review focuses the composer. You can ask the agent to withdraw or replace a note, or answer a question it left on one. Unfinished claims return to the queue when a run ends. See the [review tools](mcp.md#review-queue).
 
-While the agent runs, its status and elapsed time sit above the composer. **Queue follow-up** saves your message for that chat; follow-ups run in order after the current turn, each with the current review queue. Remove one with the cross beside it. If you stop the agent, close Cutroom, or a turn fails, pending follow-ups wait until you choose **Resume queue**. Check any partial edits before resuming an interrupted one.
+While the agent runs, its status and elapsed time sit above the composer. **Queue follow-up** saves your message for that chat; follow-ups run in order after the current turn, each with the current review queue. Remove one with the cross beside it. If you stop the agent, Cutroom's server stops, or a turn fails, pending follow-ups wait until you choose **Resume queue**. Check any partial edits before resuming an interrupted one.
 
 Cutroom runs one chat at a time per project. Sending from a second chat while another works returns an error. Review actions by Cutroom's agent are credited to the running message; any other MCP client is recorded as an outside agent.
 

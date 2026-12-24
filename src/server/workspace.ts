@@ -25,6 +25,7 @@ import { isAtomicTempPath } from "@hyperframes/core/atomic-file";
 import { fileFingerprint } from "../shared/media";
 import { version } from "../shared/version";
 import { HttpError } from "../shared/errors";
+import type { ActiveWork } from "../shared/activeWork";
 import type { ProjectStore } from "./projects/store";
 import { isMissing, projectPath } from "./projects/store";
 import { REVIEW_LEDGER_PATH, REVIEW_STATE_PATH } from "../shared/review";
@@ -56,7 +57,7 @@ export function createWorkspaceRoutes(options: {
   >["subscribeExports"];
   subscribeVariables?: ReturnType<typeof createVariableRoutes>["subscribe"];
   subscribeMattes?: MatteService["subscribe"];
-  activeWork?: () => Promise<{ exporting: boolean; agentRunning: boolean }>;
+  activeWork?: () => Promise<Omit<ActiveWork, "changing">>;
   watch?: (
     path: string,
     options: { recursive: true },

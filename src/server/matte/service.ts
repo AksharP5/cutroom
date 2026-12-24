@@ -819,6 +819,12 @@ export function createMatteService(options: MatteServiceOptions = {}) {
       };
     },
 
+    /** Whether frames or the model are being made or are next in line. */
+    running: () =>
+      !!running ||
+      !!download ||
+      jobs.some(({ status }) => status === "waiting"),
+
     /** Stops the running job and waits for it; queued jobs are dropped. */
     async close() {
       closed = true;

@@ -22,6 +22,8 @@ export function createMediaImportRoutes(
     string,
     {
       projectId: string;
+      progress?: { copied: number; total: number };
+      outlivesCaller: boolean;
       cancel: AbortController;
       done: Promise<void>;
     }
@@ -53,22 +55,31 @@ export function createMediaImportRoutes(
     const completion = Promise.withResolvers<void>();
     c.header("Content-Type", "application/x-ndjson");
     c.header("Cache-Control", "no-store");
-    active.set(id, { projectId: project.id, cancel, done: completion.promise });
+    const outlivesCaller = c.req.query("outlives-caller") !== undefined;
+    const job: NonNullable<ReturnType<typeof active.get>> = {
+      projectId: project.id,
+      outlivesCaller,
+      cancel,
+      done: completion.promise,
+    };
+    active.set(id, job);
     return stream(c, async (output) => {
       const disconnected = new AbortController();
       output.onAbort(() => disconnected.abort());
       const signal = AbortSignal.any([
         lifetime.signal,
-        c.req.raw.signal,
-        disconnected.signal,
         cancel.signal,
+        ...(outlivesCaller ? [] : [c.req.raw.signal, disconnected.signal]),
       ]);
       const send = (event: MediaImportEvent) =>
         output.writeln(JSON.stringify(event));
       try {
         const result = await importMedia(store, reviews, project, input, {
           signal,
-          progress: send,
+          progress: ({ type, copied, total }) => {
+            job.progress = { copied, total };
+            return send({ type, copied, total });
+          },
           agentToken,
           who,
         });
@@ -94,6 +105,14 @@ export function createMediaImportRoutes(
   });
   return {
     fetch: api.fetch,
+    running: () => active.size > 0,
+    /** The import a window started in this project, for the window that opens after it closed. */
+    ofWindow(projectId: string) {
+      for (const [id, job] of active)
+        if (job.projectId === projectId && job.outlivesCaller)
+          return { id, ...job.progress };
+      return null;
+    },
     async dispose() {
       lifetime.abort();
       await Promise.all([...active.values()].map(({ done }) => done));

@@ -960,6 +960,7 @@ export function createMcpHttpHandler(
     }
   };
   return Object.assign(handler, {
+    sessions: () => sessions.size,
     dispose: () =>
       Promise.all([...sessions.values()].map(({ server }) => server.close())),
   });

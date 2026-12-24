@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { connectLocalServer } from "../src/desktop/runtime";
+import { connectLocalServer } from "../src/local/server";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { captureFixture } from "./capture-fixture";
 
