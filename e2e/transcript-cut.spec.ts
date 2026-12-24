@@ -425,6 +425,108 @@ test("cutting a take's first word keeps the Script panel on the take", async ({
   );
 });
 
+test("Script prefers the voice, counts the chosen ends and previews a dragged cut", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Quiet opening" },
+      })
+    ).json(),
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=s=64x36:r=30:d=12",
+    "-f",
+    "lavfi",
+    "-i",
+    "anullsrc=cl=mono:r=16000:d=12",
+    "-map",
+    "0:v",
+    "-c:v",
+    "libvpx",
+    join(project.path, "screen.webm"),
+    "-map",
+    "1:a",
+    join(project.path, "voice.wav"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main data-composition-id="main" data-duration="12" data-fps="30" data-width="640" data-height="360">
+    <video id="screen" class="clip" src="screen.webm" muted data-start="0" data-duration="12" data-track-index="0"></video>
+    <audio id="start" class="clip" src="voice.wav" data-start="0" data-duration="1" data-track-index="1"></audio>
+    <audio id="take" class="clip" src="voice.wav" data-start="1" data-duration="11" data-media-start="1" data-track-index="1"></audio></main>`,
+  );
+  for (const mediaPath of ["screen.webm", "voice.wav"]) {
+    const words =
+      "I took it out for lunch. But it rained all day. So we ate inside."
+        .split(" ")
+        .map((text, index) => ({
+          id: `w${index}`,
+          text,
+          start: 2 + index * 0.4 + Number(index >= 11),
+          end: 2 + (index + 1) * 0.4 + Number(index >= 11),
+        }));
+    expect(
+      (
+        await request.post(`${url}/transcripts/import`, {
+          data: { mediaPath, words },
+        })
+      ).ok(),
+    ).toBe(true);
+  }
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const footage = panel.getByLabel("Footage", { exact: true });
+  await expect(footage).toHaveText("voice.wav");
+  await footage.click();
+  await expect(page.getByRole("option", { name: "voice.wav" })).toContainText(
+    "Transcript",
+  );
+  await page.keyboard.press("Escape");
+  const opening = panel.getByRole("checkbox", { name: "Opening 2.0 s" });
+  const ending = panel.getByRole("checkbox", { name: "Ending 3.0 s" });
+  await expect(opening).not.toBeChecked();
+  await expect(ending).not.toBeChecked();
+  await expect(panel.getByText("Tighten 1 pause")).toBeVisible();
+  await opening.check();
+  await ending.check();
+  await panel.getByText("Tighten 3 pauses").click();
+  await expect(panel.getByText("Opening 0.3 s")).toBeVisible();
+  await expect(panel.getByText("Ending 0.3 s")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(opening).toBeVisible();
+  await expect(opening).not.toBeChecked();
+  await expect(ending).not.toBeChecked();
+  const first = await panel.locator('[data-word-id="w0"]').boundingBox();
+  const last = await panel.locator('[data-word-id="w5"]').boundingBox();
+  if (!first || !last) throw new Error("Missing script words.");
+  await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(last.x + last.width / 2, last.y + last.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await expect(panel.getByText("6 words, 2.4 s")).toBeVisible();
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+  await expect(page.locator(".edit-now")).toHaveText("00:00:01:15");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(panel.locator(".word-cut")).toHaveCount(0);
+  await panel.locator('[data-word-id="w8"]').click();
+  await panel.locator('[data-word-id="w14"]').click({ modifiers: ["Shift"] });
+  await expect(panel.getByText("7 words, 3.8 s")).toBeVisible();
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+  await expect(page.locator(".edit-now")).toHaveText("00:00:04:21");
+});
+
 test("Tighten pauses counts the pauses in scope, remembers its length, and tightens them in one edit", async ({
   page,
   request,
