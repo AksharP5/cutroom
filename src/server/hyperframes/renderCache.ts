@@ -7,20 +7,24 @@ import { DatabaseSync } from "node:sqlite";
 const MIB = 1024 ** 2;
 const DEFAULT_CACHE_MIB = 2048;
 
-export function renderCacheConfig(env = process.env) {
+export function cacheRoot(env = process.env) {
   const home = homedir();
+  if (process.platform === "darwin")
+    return join(home, "Library", "Caches", "Cutroom");
+  if (process.platform === "win32") {
+    const local = env.LOCALAPPDATA;
+    return join(
+      local && isAbsolute(local) ? local : join(home, "AppData", "Local"),
+      "Cutroom",
+      "Cache",
+    );
+  }
   const xdg = env.XDG_CACHE_HOME;
-  const local = env.LOCALAPPDATA;
-  const root =
-    process.platform === "darwin"
-      ? join(home, "Library", "Caches", "Cutroom")
-      : process.platform === "win32"
-        ? join(
-            local && isAbsolute(local) ? local : join(home, "AppData", "Local"),
-            "Cutroom",
-            "Cache",
-          )
-        : join(xdg && isAbsolute(xdg) ? xdg : join(home, ".cache"), "cutroom");
+  return join(xdg && isAbsolute(xdg) ? xdg : join(home, ".cache"), "cutroom");
+}
+
+export function renderCacheConfig(env = process.env) {
+  const root = cacheRoot(env);
   const configured = env.CUTROOM_EXPORT_CACHE_MB?.trim();
   const mib = configured ? Number(configured) : DEFAULT_CACHE_MIB;
   const bytes = mib * MIB;
