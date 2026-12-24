@@ -255,7 +255,7 @@ Ctrl+Z and Ctrl+Shift+Z step through your own edits, including Rename and Remove
 
 Shift+8 opens [Export](editing.md#export), set to the In to Out range when both are marked. Choose Chapters file or Captions file to save them beside the video. For sound alone, choose WAV and check Stems if you also want separate dialogue, music and effects files. Enter starts the export once it is ready. Closing the dialog keeps the job running, and the Export indicator opens it again.
 
-On home, the arrow keys, Home and End move between projects, Enter opens one, and F2 renames it in place. In the editor, Shift+1 opens the project list. Ctrl+N adds an empty timeline and opens it. A browser tab keeps Ctrl+N for a new window, so there use the + button in Compositions. The desktop app passes the key to Cutroom.
+On home, the arrow keys, Home and End move between projects, Enter opens one, and F2 renames it in place. In the editor, Shift+1 goes to Home. Ctrl+N adds an empty timeline and opens it. A browser tab keeps Ctrl+N for a new window, so there use the + button in Compositions. The desktop app passes the key to Cutroom.
 
 ## Panels
 

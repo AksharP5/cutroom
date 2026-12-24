@@ -21,7 +21,7 @@ When you drop the first video onto an empty main timeline, **Match** offers its 
 
 ## Editor
 
-The picture takes the top of the window between the project menu and Export. Use the project menu to open Code or Settings, or to see the edit Undo or Redo will act on.
+The picture takes the top of the window between the project menu and Export. Click the Cutroom logo to go to Home, with all your projects. Use the project menu to open Code or Settings, or to see the edit Undo or Redo will act on.
 
 The bar under the picture reads left to right:
 
