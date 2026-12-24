@@ -77,7 +77,10 @@ test("Fill covers a portrait frame with wide footage, a drag chooses what shows,
   await fill.click();
   // 16:9 in 9:16 has to grow by (16 / 9) squared.
   await expect.poll(placed).toEqual({ scale: 3.161, x: null, y: null });
-  await expect(fit).toBeVisible();
+  await expect(fit).toHaveCSS("opacity", "1");
+  // Off the picture, nothing covers the footage.
+  await page.mouse.move(5, 5);
+  await expect(fit).toHaveCSS("opacity", "0");
 
   const picture = (await page.locator(".edit-picture").boundingBox())!;
   const from = {
@@ -85,13 +88,19 @@ test("Fill covers a portrait frame with wide footage, a drag chooses what shows,
     y: picture.y + picture.height / 4,
   };
   await page.mouse.move(from.x, from.y);
+  await expect(fit).toHaveCSS("opacity", "1");
   await page.mouse.down();
   await page.mouse.move(from.x + 40, from.y, { steps: 5 });
+  await expect(fit).toHaveCount(0);
   await page.mouse.up();
   await expect.poll(async () => (await placed()).x).toBeGreaterThan(0);
   expect((await placed()).scale).toBe(3.161);
 
-  await fit.click();
+  await page.mouse.move(5, 5);
+  await page.keyboard.press("Tab");
+  await fit.focus();
+  await expect(fit).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Enter");
   await expect.poll(placed).toEqual({ scale: null, x: null, y: null });
   await historyStep(page, "Undo");
   await expect.poll(async () => (await placed()).scale).toBe(3.161);

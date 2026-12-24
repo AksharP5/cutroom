@@ -12,6 +12,8 @@ import {
   commitTransformPreview,
   previewPosition,
   previewTransform,
+  usePictureMove,
+  usePictureScale,
 } from "./preview";
 import { editTimeline, useTimeline } from "./timeline";
 import { useTransport } from "./transport";
@@ -109,7 +111,9 @@ export function FillFrame({
       clip.start <= frame &&
       frame < clipEnd(clip),
   );
-  if (!clip || !shape || !shown) return null;
+  const moving = usePictureMove((state) => state.move !== null);
+  const scaling = usePictureScale((state) => state.scale !== null);
+  if (!clip || !shape || !shown || moving || scaling) return null;
 
   const frameShape = frame.width / frame.height;
   // The bars are above and below a wide picture, or either side of a tall one.
@@ -148,6 +152,7 @@ export function FillFrame({
     <button
       type="button"
       className="edit-fill"
+      data-filled={filled || undefined}
       aria-label={filled ? "Fit in frame" : "Fill frame"}
       data-tip={
         filled

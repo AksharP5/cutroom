@@ -8,7 +8,16 @@
   color: var(--text-primary);
   font-size: var(--type-xs);
   translate: -50% -50%;
+  transition: opacity var(--duration-hover) var(--ease-fade);
 }
 .edit-fill:hover {
   background: var(--surface-active);
+}
+/* A filled clip leaves no bar for Fit to sit in, so it waits for the pointer or the keyboard. */
+.edit-fill[data-filled] {
+  opacity: 0;
+}
+.edit-select:hover ~ .edit-fill,
+.edit-fill:is(:hover, :focus-visible) {
+  opacity: 1;
 }
