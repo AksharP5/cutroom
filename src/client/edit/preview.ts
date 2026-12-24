@@ -961,6 +961,11 @@ export function connectPreview(
     async joinSounds(sounds: NonNullable<typeof beneath> | PreviewSounds) {
       const shown = state.mixSignature;
       if (!shown) return false;
+      // The edit changed no sound, so the page already plays it.
+      if (sounds.signature === shown) {
+        heard = sounds.version;
+        return true;
+      }
       const reply = await request("sounds", { ...sounds, shown });
       if (reply.mixApplied !== true) return false;
       const under = beneath ?? {

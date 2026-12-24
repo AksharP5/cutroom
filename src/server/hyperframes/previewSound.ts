@@ -215,6 +215,21 @@ const soundValues = (node: Node): PreviewSound["values"] =>
     SOUND_ATTRIBUTES.map((name) => [name, attribute(node, name) ?? null]),
   ) as PreviewSound["values"];
 
+/** Whether an edit left every sound as it was, such as a switch of camera angle. */
+export const sameSounds = (before: SoundRead, after: SoundRead) =>
+  before.rest === after.rest &&
+  before.sounds.length === after.sounds.length &&
+  before.sounds.every((sound, index) => {
+    const next = after.sounds[index]!;
+    return (
+      sound.id === next.id &&
+      sound.shape === next.shape &&
+      SOUND_ATTRIBUTES.every(
+        (name) => attribute(sound.node, name) === attribute(next.node, name),
+      )
+    );
+  });
+
 /**
  * The saved timeline's sounds for a page that loaded `before`, or null when anything heard changed
  * other than where its sounds start and end, their automation and fades. `compiled` is the page's
