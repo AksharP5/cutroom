@@ -542,6 +542,11 @@ test("an agent closes every gap in one Undo, with chapters, notes and a mark at 
     expect(after.agentMarks?.map(({ frame, label }) => [frame, label])).toEqual(
       [60, 120, 270].map((frame) => [frame, "Closed 3 gaps"]),
     );
+    const joined = await mcp.read({ from: 60, to: 120 });
+    expect(joined.agentMarks?.map(({ frame }) => frame)).toEqual([60]);
+    expect((await mcp.read({ tracks: [0] })).agentMarks).toEqual(
+      after.agentMarks,
+    );
     await mcp.result("history_undo", {});
     expect((await mcp.read()).timeline).toEqual(before.timeline);
   } finally {
@@ -661,6 +666,14 @@ test("timeline_read narrows to a frame range and tracks, and holds the edit ledg
     expect(narrowed.timeline.markers.map((marker) => marker.frame)).toEqual([
       10,
     ]);
+    expect(whole.agentChanges).toEqual(["caption"]);
+    const captionTrack = whole.timeline.clips.find(
+      ({ id }) => id === "caption",
+    )?.track;
+    for (const track of tracks)
+      expect((await mcp.read({ tracks: [track] })).agentChanges).toEqual(
+        track === captionTrack ? ["caption"] : [],
+      );
   } finally {
     await mcp.close();
   }
@@ -703,6 +716,8 @@ test("a 1,000-clip MCP read gives track spans and its ripple returns every affec
           { index: 2, clipCount: 0, from: null, to: null },
         ],
         guidance: expect.stringContaining("from, to"),
+        agentChangeCount: 0,
+        agentMarkCount: 0,
       },
       tracks: expect.arrayContaining([
         expect.objectContaining({ index: 2, name: "Empty" }),
@@ -766,6 +781,11 @@ test("a 1,000-clip MCP read gives track spans and its ripple returns every affec
     for (const clip of clips.slice(4))
       expect(saved.get(clip.id)?.start).toBe(clip.start - 30);
     expect(saved.get("shot-1")).toMatchObject({ start: 0, opacity: null });
+    const pending = view.parse(await mcp.result("timeline_read", {}));
+    expect(pending).not.toHaveProperty("agentChanges");
+    expect(pending.timeline).toMatchObject({
+      clipSummary: { agentChangeCount: 4, agentMarkCount: 2 },
+    });
     expect(saved.get("shot-3")).toMatchObject({ start: 61, duration: 29 });
     const full = TimelineViewSchema.parse(
       await mcp.result("timeline_edit", {
