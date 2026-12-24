@@ -125,7 +125,6 @@ jobs:
         if: matrix.browser
         env:
           SHARD: ${{ matrix.browser }}
-          CUTROOM_E2E_WORKERS: 2
         run: bun scripts/test-shard.ts "$SHARD" browser --reporter=list,./e2e/teardown-watchdog.ts --global-timeout=2520000
       - name: Run performance shard
         if: matrix.perf
