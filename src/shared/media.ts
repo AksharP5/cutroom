@@ -170,6 +170,15 @@ export const MediaRemoveSchema = z.object({
     ),
 });
 
+export const MediaImportResultSchema = z.object({
+  files: z.array(z.string()),
+  /** Files left out because they cannot be read, and why. */
+  invalid: z
+    .array(z.object({ name: z.string(), reason: z.string() }))
+    .optional(),
+});
+export type MediaImportResult = z.infer<typeof MediaImportResultSchema>;
+
 export const MediaImportSchema = z.object({
   paths: z
     .array(z.string().min(1).max(4096))
