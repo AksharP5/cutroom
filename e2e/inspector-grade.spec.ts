@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { serializeHfColorGrading } from "@hyperframes/core/color-grading";
 import { parseHTML } from "linkedom";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -920,6 +920,32 @@ test("Colour keeps the source target in view and identifies a clip with its own 
   await colour.getByRole("radio", { name: "This clip" }).click();
   await expect(reset).toBeDisabled();
   await page.close();
+});
+
+test("the open LUT picker follows the project's cube files", async ({
+  page,
+  request,
+}) => {
+  const { project } = await gradeProject(request);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  const colour = page.locator(".inspector-color");
+  await colour.locator("summary").click();
+  await colour.getByRole("combobox", { name: "LUT", exact: true }).click();
+  const first = page.getByRole("option", { name: "Camera A" });
+  const next = page.getByRole("option", { name: "Camera B" });
+  const path = join(project.path, "luts", "camera.cube");
+  await mkdir(join(project.path, "luts"), { recursive: true });
+  const cube = `TITLE "Camera A"\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n`;
+  await writeFile(path, cube);
+  await expect(first).toBeVisible();
+  await writeFile(path, cube.replace("Camera A", "Camera B"));
+  await expect(next).toBeVisible();
+  await expect(first).toHaveCount(0);
+  await unlink(path);
+  await expect(next).toHaveCount(0);
+  await expect(page.getByRole("option", { name: "None" })).toBeVisible();
 });
 
 test("Match grades every piece from a still and keeps earlier looks through undo and redo", async ({
