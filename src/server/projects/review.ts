@@ -64,6 +64,7 @@ import {
   pendingBaselines,
   sourceResolved,
   entryMarks,
+  projectedMarks,
 } from "./reviewLedger";
 import type { Entry, Ledger, Movement } from "./reviewLedger";
 import { shownLabel } from "../../shared/timeline/labels";
@@ -824,6 +825,7 @@ export function createReviewService(store: ProjectStore) {
       const agentMarks: AgentMark[] = [];
       const steps =
         movements?.filter((step) => step.composition === path) ?? [];
+      const projected = keys ? undefined : projectedMarks(entries, steps);
       const split = new Map<string, number>();
       for (let i = steps.length - 1; i >= 0; i--) {
         const step = steps[i]!;
@@ -876,9 +878,8 @@ export function createReviewService(store: ProjectStore) {
         const projectMarks =
           local && entry.by === "agent" && entry.accepted !== true;
         if (projectMarks) advance(entry.through ?? 0);
-        const cutMarks = projectMarks
-          ? entryMarks(entry, steps, position)
-          : entryMarks(entry);
+        const cutMarks =
+          (projectMarks && projected?.get(entry)) || entryMarks(entry);
         let marked = false;
         for (const member of members(ledger, entry)) {
           const { composition, clipId } = member.target;

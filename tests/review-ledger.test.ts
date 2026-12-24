@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import {
   acceptMembers,
   appendEdit,
-  entryMarks,
+  projectedMarks,
   memberId,
   members,
   pending,
@@ -104,11 +104,55 @@ test("a pending cut outlives 200 later rows without losing the ripples that move
   );
   expect(ledger.edits.some((row) => row.historyId === "head")).toBe(false);
   expect(ledger.movements?.[0]?.historyId).toBe("head");
-  expect(entryMarks(ledger.edits[0]!, ledger.movements)).toEqual([
-    { frame: 50 },
-  ]);
+  expect(
+    projectedMarks(ledger.edits, ledger.movements!).get(ledger.edits[0]!),
+  ).toEqual([{ frame: 50 }]);
   acceptMembers(ledger, new Map([[ledger.edits[0]!, new Set([0])]]));
   expect(ledger.movements).toBeUndefined();
+});
+
+test("a mark follows only later ranges and disappears inside a later cut", () => {
+  const ledger: Ledger = { targets: [], edits: [] };
+  const add = (frames: number[], ripples: { at: number; change: number }[]) => {
+    appendEdit(
+      ledger,
+      {
+        by: "agent",
+        label: "Cut",
+        at: "",
+        noteIds: [],
+        marks: frames.map((frame) => ({ frame })),
+      },
+      [{ composition: "index.html", clipId: "video", accepted: false }],
+      undefined,
+      { composition: "index.html", ripples, removed: [], splits: [] },
+    );
+  };
+  add([4, 5, 9, 10, 14, 15, 16, 20], []);
+  add(
+    [5, 8, 12],
+    [
+      { at: 15, change: -1 },
+      { at: 5, change: -5 },
+    ],
+  );
+  add(
+    [4],
+    [
+      { at: 5, change: 3 },
+      { at: 9, change: -2 },
+    ],
+  );
+  const projected = projectedMarks(ledger.edits, ledger.movements!);
+  const first = ledger.edits[0]!;
+  const second = ledger.edits[1]!;
+  expect(projected.get(first)?.map(({ frame }) => frame)).toEqual([
+    4, 8, 10, 11, 15,
+  ]);
+  expect(projected.get(second)?.map(({ frame }) => frame)).toEqual([8, 9, 13]);
+  expect(first.marks?.map(({ frame }) => frame)).toEqual([
+    4, 5, 9, 10, 14, 15, 16, 20,
+  ]);
 });
 
 test("a pending row keeps its id when compaction renumbers the clips before it", () => {

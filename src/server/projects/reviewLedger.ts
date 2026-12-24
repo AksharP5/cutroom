@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ClipEditSchema, CutMarkSchema } from "../../shared/timeline/schema";
-import { ripplePosition } from "../../shared/timeline/apply";
+import type { CutMark } from "../../shared/timeline/schema";
 import { missingSignature } from "./changes";
 
 export const LegacyEditSchema = ClipEditSchema.omit({
@@ -198,23 +198,65 @@ export function describeMember(member: Member, resolved: boolean): ClipEdit {
 }
 
 /** Where an entry's ripple closed, from its marks or, in an older ledger, its frames. */
-export function entryMarks(entry: Entry, steps: Movement[] = [], start = 0) {
-  const marks =
-    entry.marks ??
-    (entry.frames ?? (entry.frame === undefined ? [] : [entry.frame])).map(
-      (frame) => ({ frame }),
-    );
-  if (start === steps.length) return marks;
-  return marks.flatMap((mark) => {
-    let frame = mark.frame;
-    for (let i = start; i < steps.length; i++) {
-      const step = steps[i]!;
-      const moved = ripplePosition(frame, step.ripples);
-      if (moved.removed) return [];
-      frame = moved.frame;
+export const entryMarks = (entry: Entry) =>
+  entry.marks ??
+  (entry.frames ?? (entry.frame === undefined ? [] : [entry.frame])).map(
+    (frame) => ({ frame }),
+  );
+
+export function projectedMarks(
+  entries: Entry[],
+  steps: NonNullable<Ledger["movements"]>,
+) {
+  const projected = new Map<Entry, CutMark[]>();
+  if (!steps.length) return projected;
+  const spans: { from: number; current: number | null }[] = [
+    { from: 0, current: 0 },
+  ];
+  const spanAt = (frame: number) => {
+    let lo = 0;
+    let hi = spans.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (spans[mid]!.from <= frame) lo = mid + 1;
+      else hi = mid;
     }
-    return [{ ...mark, frame }];
-  });
+    return lo - 1;
+  };
+  const currentFrame = (frame: number) => {
+    const { from, current } = spans[spanAt(frame)]!;
+    return current === null ? null : current + frame - from;
+  };
+  let cursor = steps.length;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    if (entry.by !== "agent" || entry.accepted === true) continue;
+    const marks = entryMarks(entry);
+    if (!marks.length) continue;
+    while (cursor && steps[cursor - 1]!.number > (entry.through ?? 0)) {
+      const { ripples } = steps[--cursor]!;
+      for (let j = ripples.length - 1; j >= 0; j--) {
+        const { at, change } = ripples[j]!;
+        const after = at + Math.max(0, change);
+        const suffix = { from: after - change, current: currentFrame(after) };
+        const start = spanAt(at - 1) + 1;
+        const end = spanAt(after) + 1;
+        for (let k = end; k < spans.length; k++) spans[k]!.from -= change;
+        if (change < 0)
+          spans.splice(start, end - start, { from: at, current: null }, suffix);
+        else spans.splice(start, end - start, suffix);
+      }
+    }
+    if (cursor === steps.length) continue;
+    projected.set(
+      entry,
+      marks.flatMap((mark) => {
+        const frame = currentFrame(mark.frame);
+        return frame === null ? [] : [{ ...mark, frame }];
+      }),
+    );
+  }
+  return projected;
 }
 
 export function* activeEntries(ledger: Ledger, undone: ReadonlySet<string>) {
