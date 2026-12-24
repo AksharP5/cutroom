@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { scriptLines } from "../src/client/components/scriptLines";
+import { scriptLines, wordRuns } from "../src/client/components/scriptLines";
 import { CutWordsSchema } from "../src/shared/project";
 import { apply } from "../src/shared/timeline/apply";
 import {
@@ -147,6 +147,29 @@ test("Script follows sound cuts, places a split word once and times every replay
     [4, 4.2],
   ]);
   expect(scriptLines(view, "Paragraphs").words).toEqual(words);
+});
+
+test("a long uncut take breaks rows after sentences, or at its longest pauses", () => {
+  const take = (text: (index: number) => string) =>
+    Array.from({ length: 300 }, (_, index) => ({
+      id: `w${index}`,
+      index,
+      text: text(index),
+      start: index + (index % 50 === 0 ? 0.4 : 0),
+      end: index + 0.9,
+      cut: false,
+      timelineStart: index,
+      timelineEnd: index + 0.9,
+    }));
+  const spoken = take((index) => (index % 17 === 16 ? "end." : "word"));
+  const sentences = wordRuns(spoken);
+  expect(sentences.length).toBeGreaterThan(2);
+  for (const run of sentences.slice(0, -1))
+    expect(run.at(-1)!.text).toBe("end.");
+  expect(sentences.flat()).toEqual(spoken);
+
+  const unpunctuated = wordRuns(take(() => "word"));
+  expect(unpunctuated.map((run) => run[0]!.id)).toEqual(["w0", "w100", "w200"]);
 });
 
 test("a removed sentence stays beside the kept one and never counts toward the edit", () => {
