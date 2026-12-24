@@ -62,7 +62,7 @@ export const DuckRequestSchema = z.object({
     .max(MAX_CLIPS)
     .optional()
     .describe(
-      "The voice clips to duck under. Omit to use every other clip with sound that plays over the bed and is not named like music or effects",
+      "The voice clips to duck under. Omit to use every other clip with sound that plays over the bed, on a track whose role is dialogue or voiceover, or on a track without a role when it is not named like music or effects",
     ),
   depth: z
     .number()
@@ -630,7 +630,7 @@ export function duckPoints(
   );
 }
 
-/** The voices a bed is ducked under: those named, or every other clip with sound over it that is not a bed. */
+/** The voices a bed is ducked under: those named, or every other clip with sound over it that its track's role, or else its name, says is a voice. */
 function voicesFor(
   timeline: Timeline,
   bed: Clip,
@@ -649,6 +649,16 @@ function voicesFor(
         throw new HttpError(422, `${clipName(clip)} has no sound.`);
       return clip;
     });
+  const roles = new Map(
+    timeline.tracks.map(({ index, role }) => [index, role]),
+  );
+  const isVoice = (clip: Clip) => {
+    const role = roles.get(clip.track);
+    if (role) return role === "dialogue" || role === "voiceover";
+    return !/music|bgm|bed|score|song|sfx|whoosh|ambien/i.test(
+      `${clip.id} ${clip.label ?? ""} ${clip.src ?? ""}`,
+    );
+  };
   return timeline.clips.filter(
     (clip) =>
       clip.id !== bed.id &&
@@ -656,9 +666,7 @@ function voicesFor(
       clip.enabled &&
       clip.track !== bed.track &&
       overlaps(clip) &&
-      !/music|bgm|bed|score|song|sfx|whoosh|ambien/i.test(
-        `${clip.id} ${clip.label ?? ""} ${clip.src ?? ""}`,
-      ),
+      isVoice(clip),
   );
 }
 

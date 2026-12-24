@@ -469,6 +469,57 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a track's role decides whether its clips are voices, and names decide on tracks without one",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cutroom-duck-roles-"));
+    try {
+      const names = ["bed", "songwriter", "ding", "whoosh", "guest"];
+      for (const name of names)
+        expect(
+          Bun.spawnSync([
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=2:r=48000",
+            join(directory, `${name}.wav`),
+          ]).exitCode,
+        ).toBe(0);
+      const html = `<!doctype html>\n<html><head></head>\n<body><main id="main" data-composition-id="main" data-duration="2" data-fps="30">
+${names.map((name, track) => `<audio id="${name}" src="${name}.wav" data-start="0" data-duration="2" data-track-index="${track}"></audio>`).join("\n")}
+</main></body></html>\n`;
+      const { timeline } = parseComposition(html, emptyTimelineSettings(), {
+        mediaLengths: new Map(names.map((name) => [`${name}.wav`, 2])),
+      });
+      const voices = async (roles: CommandInput[]) =>
+        (
+          await duckPlan(
+            { path: directory },
+            "index.html",
+            applyAll(
+              timeline,
+              roles.map((role) => CommandSchema.parse(role)),
+              { newId: countingIds },
+            ),
+            DuckRequestSchema.parse({ bed: "bed" }),
+          )
+        ).voices.toSorted();
+      expect(await voices([])).toEqual(["ding", "guest"]);
+      expect(
+        await voices([
+          { type: "setTrack", index: 1, role: "dialogue" },
+          { type: "setTrack", index: 2, role: "effects" },
+        ]),
+      ).toEqual(["guest", "songwriter"]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 test("loudness is gain: a clip measured 4 LU quiet gets +4 dB, held at +12 dB", () => {
   expect(normalizedGain(-20, 1, -16)).toBeCloseTo(10 ** (4 / 20), 6);
   expect(normalizedGain(-40, 1, -16)).toBeCloseTo(10 ** (12 / 20), 6);
