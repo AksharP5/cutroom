@@ -41,6 +41,7 @@ import {
   mediaSettings,
   MediaFileDetailsSchema,
   MediaImportSchema,
+  MediaRelinkSchema,
   MediaRemoveSchema,
   MediaRenameSchema,
   isMediaItem,
@@ -634,6 +635,17 @@ export function createMcpServer(options: McpOptions = {}) {
     },
     ({ projectId, ...input }) =>
       request(`/projects/${id(projectId)}/media/rename`, "POST", input),
+  );
+  registry.registerTool(
+    "media_relink",
+    {
+      description:
+        "Bring clips whose media file is missing back online with another file from Media, as one undo step. The file moves to where the clips look for the missing one and takes its name; clips already playing that file follow it, and if the extension differs, so does every reference to the missing one. Import a file from outside the project with media_import first, then pass its returned path.",
+      inputSchema: MediaRelinkSchema.extend(project),
+      annotations: edit,
+    },
+    ({ projectId, ...input }) =>
+      request(`/projects/${id(projectId)}/media/relink`, "POST", input),
   );
   registry.registerTool(
     "timeline_duplicate",

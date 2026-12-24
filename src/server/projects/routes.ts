@@ -53,14 +53,18 @@ import {
   ExportDefaultsSchema,
   ExportDestinationSchema,
 } from "../../shared/export";
-import { MediaRemoveSchema, MediaRenameSchema } from "../../shared/media";
+import {
+  MediaRelinkSchema,
+  MediaRemoveSchema,
+  MediaRenameSchema,
+} from "../../shared/media";
 import type { JobState } from "../../shared/jobs";
 import type { MediaClip, Project } from "../../shared/project";
 import { nextExportName } from "../hyperframes/exportName";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { listMedia } from "./media";
-import { mediaUses, removeMedia, renameMedia } from "./mediaFiles";
+import { mediaUses, relinkMedia, removeMedia, renameMedia } from "./mediaFiles";
 import { ReviewFileError, addAnnotation, reviewPosition } from "./review";
 import type { ReviewService } from "./review";
 import { ProjectFolderChangedError, readSource } from "./store";
@@ -334,6 +338,21 @@ export function createProjectRoutes(
         project,
         c.req.header(AGENT_HEADER),
         () => renameMedia(store, project, input, agentWho(c, project)),
+        {
+          sources: true,
+          historyId: (result) => result.historyId,
+        },
+      ),
+    );
+  });
+  api.post("/projects/:id/media/relink", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const input = parseInput(MediaRelinkSchema, await c.req.json());
+    return c.json(
+      await reviews.editAssets(
+        project,
+        c.req.header(AGENT_HEADER),
+        () => relinkMedia(store, project, input, agentWho(c, project)),
         {
           sources: true,
           historyId: (result) => result.historyId,
