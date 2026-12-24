@@ -791,7 +791,11 @@ When a run has several claimed notes, pass `noteId` to `source_write`, `timeline
 
 `export_frame` takes `projectId`, a zero-based `frame` and optional `composition` (`index.html` by default). It saves a full-size PNG of the saved composition in `.cutroom/renders`, as Save Frame does in the editor, and returns its `path` and `filename`.
 
-`export_start` takes `projectId` and optional `composition`, `range`, `format`, `scene`, `includeOverlays`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `loudness`, `stems`, `chapters`, `captions`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
+`export_start` takes `projectId` and optional `composition`, `range`, `format`, `scene`, `angles`, `includeOverlays`, `quality`, `size`, `fps`, `gpu`, `maxBitrate`, `loudness`, `stems`, `chapters`, `captions`, `gifLoop`, `variables`, `copyMedia`, `filename` and `directory`, and returns a `jobId`.
+
+To render several versions of one edit, pass `"angles": ["cut", "camera", "screen"]` instead of `scene`. Choose two or three distinct angles. With `filename: "Walk.mp4"` the three files are `Walk.mp4`, `Walk camera.mp4` and `Walk screen.mp4`. `includeOverlays: false` removes overlays from the separate recordings only. The angles render in order from one snapshot. Later edits do not change the remaining files.
+
+Poll `export_status` with the one `jobId`. For multiple angles, `angles` lists each `angle`, `outputPath`, `status`, any `error` and the saved file's `checks` where applicable. `files` lists finished outputs. A failed angle does not stop the next one. A job that finishes with at least one saved angle is `complete`; check each angle for failures. If all fail the job is `failed`. `export_cancel` stops the remaining work and leaves finished files in place.
 
 - Omit `composition` to render `index.html`. Name a scene, such as `compositions/intro.html`, to render it alone at its own length, size and rate, named after the project and the scene (`Launch intro.mp4`). Another root timeline exports as `index.html` does.
 - Omit `range` to export In to Out when both are marked, otherwise the whole timeline. `"marks"` requires both marks, `"timeline"` exports everything, and `{ "start": 30, "end": 90 }` exports those frames, Out exclusive.
