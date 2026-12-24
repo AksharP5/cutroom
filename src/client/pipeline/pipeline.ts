@@ -105,6 +105,11 @@ const OPENING = 12;
 /** At rest, how far ahead the next clip to come into view is prepared: an edit often shows it. */
 const NEXT = 300;
 const PREPARED = 3;
+/**
+ * Without a GPU, how long a drag must rest before the footage follows it. Drawing every move there
+ * takes several frames each and holds back the clip's outline too.
+ */
+const REST_MS = 300;
 
 const mediaUrl = (projectId: string, path: string) =>
   `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/source?path=${encodeURIComponent(path)}`;
@@ -178,6 +183,8 @@ export function attachPipeline(
   /** Whether the canvas over the preview holds a picture to clear. */
   let aboveDrawn = false;
   let aboveContextLost = false;
+  /** The draw waiting for a drag to rest. */
+  let resting: number | undefined;
   const grades = acquireGrades(projectId);
   // A GPU under memory pressure can drop the context; HyperFrames draws until it comes back.
   canvas.addEventListener(
@@ -1696,7 +1703,15 @@ export function attachPipeline(
     }),
     usePreviewGrade.subscribe(() => void draw()),
     usePreviewRegion.subscribe(() => void draw()),
-    usePreviewPlacement.subscribe(() => void draw()),
+    usePreviewPlacement.subscribe((placing) => {
+      clearTimeout(resting);
+      const dragging = Object.values(placing).some(
+        (item) => item && !item.settled,
+      );
+      if (dragging && compositor.software)
+        resting = window.setTimeout(() => void draw(), REST_MS);
+      else void draw();
+    }),
     useMatteView.subscribe(() => void draw()),
     // A matte that becomes ready, or goes, changes the picture; progress alone does not.
     useMattes.subscribe((state, previous) => {
@@ -1942,6 +1957,7 @@ export function attachPipeline(
       aboveCanvas.hidden = true;
       grades.dispose();
       for (const stop of unsubscribe) stop();
+      clearTimeout(resting);
       usePipeline.setState({
         active: false,
         stopped: null,
