@@ -33,7 +33,7 @@ import {
   type TranscriptList,
   type TranscriptView,
 } from "../../shared/project";
-import { handEditsText } from "../../shared/captions";
+import { captionPaint, handEditsText } from "../../shared/captions";
 import type { CaptionLayout, CaptionsView } from "../../shared/captions";
 import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
 import { SelectMenu } from "./SelectMenu";
@@ -789,15 +789,16 @@ export const ScriptPanel = memo(function ScriptPanel({
 
   function saveLayout(change: CaptionLayout) {
     if (!activeCaptions) return;
-    const { transcriptId, layout } = activeCaptions;
+    const { transcriptId, layout, style } = activeCaptions;
     const draft = { transcriptId, change: { ...pendingChange, ...change } };
+    const next = { ...layout, ...draft.change };
+    const paint =
+      change.textColor || change.highlightColor
+        ? captionPaint(style, next)
+        : undefined;
     const settle =
-      change.bottom !== undefined || change.fontSize !== undefined
-        ? previewCaption(
-            transcriptId,
-            draft.change.bottom ?? layout.bottom,
-            draft.change.fontSize ?? layout.fontSize,
-          )
+      change.bottom !== undefined || change.fontSize !== undefined || paint
+        ? previewCaption(transcriptId, next.bottom, next.fontSize, paint)
         : undefined;
     setPendingLayout(draft);
     setError("");

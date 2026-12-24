@@ -388,9 +388,7 @@ function ownLines({ captions, frame }: PlacedCaptions, transcript: Transcript) {
     ...(frame.width >= frame.height ? [{ width: 16, height: 9 }] : []),
   ].some((size) => {
     const groups = groupWords(
-      captions.layout?.lines
-        ? timed
-        : wordsWhenBroken(timed, texts, breaks, size),
+      wordsWhenBroken(timed, texts, breaks, size, captions.layout),
       size,
       captions.layout,
     );
