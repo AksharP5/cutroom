@@ -3390,6 +3390,130 @@ test("closeGap refuses what Resolve refuses: a clip in the gap, a locked track, 
   );
 });
 
+const bed = (id: string, track: number, start: number, duration: number) =>
+  clip(id, track, start, duration, {
+    kind: "audio",
+    hasAudio: true,
+    src: `${id}.wav`,
+  });
+
+test("closeGaps closes every gap at once and keeps sound, titles and chapters with their footage", () => {
+  const state = run(
+    timeline(
+      [
+        ...talk("a", 15, 30, 0),
+        ...talk("b", 60, 30, 2),
+        ...talk("c", 120, 30, 3),
+        clip("over-b", 2, 70, 10, { mediaStart: null }),
+        clip("over-c", 2, 125, 10, { mediaStart: null }),
+      ],
+      [...avTracks, { index: 2, kind: "video" }],
+    ),
+    { type: "setMarker", id: "in-gap", frame: 100 },
+    { type: "setMarker", id: "over", frame: 70, duration: 60 },
+  );
+  const closed = run(state, { type: "closeGaps" });
+  expect(positions(closed)).toEqual({
+    a: [0, 0, 30],
+    "a-sound": [1, 0, 30],
+    b: [0, 30, 30],
+    "b-sound": [1, 30, 30],
+    c: [0, 60, 30],
+    "c-sound": [1, 60, 30],
+    "over-b": [2, 40, 10],
+    "over-c": [2, 65, 10],
+  });
+  expect(
+    closed.markers.map(({ id, frame, duration }) => [id, frame, duration]),
+  ).toEqual([
+    ["over", 40, 30],
+    ["in-gap", 60, 0],
+  ]);
+  const command = CommandSchema.parse({ type: "closeGaps" });
+  expect(editLabel([command], state, "")).toBe("Closed 3 gaps");
+  expect(() => run(closed, { type: "closeGaps" })).toThrow(
+    "There are no gaps to close.",
+  );
+});
+
+test("closeGaps keeps a gap that something plays across, takes only the empty part of one, and says so", () => {
+  const notices: string[] = [];
+  const state = timeline(
+    [
+      ...talk("a", 0, 30, 0),
+      ...talk("b", 60, 30, 2),
+      ...talk("c", 120, 30, 3),
+      bed("sting", 2, 20, 50),
+      // The next shot's sound starts 10 frames before its picture.
+      ...talk("d", 200, 30, 4).map((item) =>
+        item.track === 1 ? { ...item, start: 190, duration: 40 } : item,
+      ),
+    ],
+    [...avTracks, { index: 2, kind: "audio" }],
+  );
+  const closed = applyAll(state, [CommandSchema.parse({ type: "closeGaps" })], {
+    onNotice: (notice) => notices.push(notice),
+  });
+  expect(positions(closed)).toMatchObject({
+    b: [0, 60, 30],
+    sting: [2, 20, 50],
+    c: [0, 90, 30],
+    "d-sound": [1, 120, 40],
+    d: [0, 130, 30],
+  });
+  expect(notices).toEqual([
+    "Left 2 gaps with clips on A1, A2. Turn off sync lock on a track to close gaps without it.",
+  ]);
+
+  // A music bed under everything stays whole until its track is told not to ripple.
+  const clips = [
+    ...talk("a", 0, 30, 0),
+    ...talk("b", 60, 30, 2),
+    bed("music", 2, 0, 90),
+  ];
+  const music = (syncLock: boolean) =>
+    timeline(clips, [...avTracks, { index: 2, kind: "audio", syncLock }]);
+  expect(() => run(music(true), { type: "closeGaps" })).toThrow(
+    "Left 1 gap with clips on A2.",
+  );
+  expect(positions(run(music(false), { type: "closeGaps" }))).toMatchObject({
+    b: [0, 30, 30],
+    "b-sound": [1, 30, 30],
+    music: [2, 0, 90],
+  });
+});
+
+test("closeGaps leaves a gap that would pull linked sound off its picture, and refuses a locked picture", () => {
+  const clips = [
+    ...talk("a", 0, 30, 0),
+    ...talk("b", 60, 30, 2),
+    clip("card", 0, 120, 30, { mediaStart: null }),
+  ];
+  const stuck = timeline(clips, [
+    { index: 0, kind: "video" },
+    { index: 1, kind: "audio", syncLock: false },
+  ]);
+  expect(positions(run(stuck, { type: "closeGaps" }))).toMatchObject({
+    b: [0, 60, 30],
+    "b-sound": [1, 60, 30],
+    card: [0, 90, 30],
+  });
+  expect(() =>
+    run(
+      timeline(clips.slice(0, 4), [
+        { index: 0, kind: "video" },
+        { index: 1, kind: "audio", locked: true },
+      ]),
+      { type: "closeGaps" },
+    ),
+  ).toThrow("Left 1 gap that would put linked clips out of sync.");
+  expect(() =>
+    run(timeline(clips, [{ index: 0, kind: "video", locked: true }]), {
+      type: "closeGaps",
+    }),
+  ).toThrow("Track V1 is locked.");
+});
+
 test("a ripple moves a later clip whose source has since become shorter than it", () => {
   // talk.mp4 was replaced by a one-second file, under a two-second clip.
   const state = timeline([
