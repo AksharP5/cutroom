@@ -122,7 +122,6 @@ export async function importMedia(
     progress?: (event: MediaImportProgress) => Promise<unknown> | void;
     agentToken?: string;
     who?: HistoryWho;
-    /** The file types a web download brings. It has already checked each file. */
     accepts?: Parameters<typeof openImportSource>[2];
   },
 ): Promise<MediaImportResult> {
