@@ -122,6 +122,7 @@ export async function importMedia(
     progress?: (event: MediaImportProgress) => Promise<unknown> | void;
     agentToken?: string;
     who?: HistoryWho;
+    /** The file types a web download brings. It has already checked each file. */
     accepts?: Parameters<typeof openImportSource>[2];
   },
 ): Promise<MediaImportResult> {
@@ -132,9 +133,11 @@ export async function importMedia(
     const { file, name, canonical } = await openImportSource(
       source.path,
       source.identity,
+      options.accepts,
     );
     await file.close();
-    return { source, name, reason: await mediaRefusal(canonical) };
+    const reason = options.accepts ? undefined : await mediaRefusal(canonical);
+    return { source, name, reason };
   });
   const refused = checked.flatMap(({ name, reason }) =>
     reason ? { name, reason } : [],
