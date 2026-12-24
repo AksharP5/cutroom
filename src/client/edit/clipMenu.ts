@@ -1,5 +1,4 @@
 import { useSpeedShown } from "../timeline/ClipSpeed";
-import { useTimeline } from "./timeline";
 import { hasRamp } from "../../shared/timeline/speed";
 import { resettable, selectedScenes } from "./keys";
 import type { Scene } from "../../shared/timeline/scene";
@@ -56,6 +55,7 @@ export function clipMenuItems({
   onAddVersion,
   onBackground,
   clicked,
+  keyframeRows,
 }: {
   /** The selected gap, which takes the place of selected clips. */
   gap?: { close(): void; closeAll(): void };
@@ -93,6 +93,8 @@ export function clipMenuItems({
   onBackground(clips: Clip[], remove: boolean): void;
   /** The clip a right-click landed on, which Duck under voice lowers. */
   clicked?: Clip;
+  /** The clip whose keyframe rows show. */
+  keyframeRows?: string | null;
 }): MenuItem[] {
   const clips = timeline.clips.filter((clip) => selection.has(clip.id));
   const none = clips.length === 0;
@@ -283,9 +285,7 @@ export function clipMenuItems({
       ? [
           {
             action: "cutroomKeyframes" as const,
-            checked: clips.some(
-              ({ id }) => id === useTimeline.getState().keyframeRows,
-            ),
+            checked: clips.some(({ id }) => id === keyframeRows),
           },
         ]
       : []),
