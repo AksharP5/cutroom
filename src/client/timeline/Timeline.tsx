@@ -2789,6 +2789,7 @@ export function Timeline({
                           (item) =>
                             item.row === row &&
                             item.clip.keyframes !== null &&
+                            item.clip.id !== keyframed?.id &&
                             item.clip.duration * mounted.marksPpf >=
                               MARKS_MIN_WIDTH,
                         )
