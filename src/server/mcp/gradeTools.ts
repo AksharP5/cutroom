@@ -65,7 +65,7 @@ export function registerGradeTools(
     "grade_save_lut",
     {
       description:
-        "Bake a clip's whole grade into a .cube LUT in the project's luts folder, matching the preview: for the same look on other clips, or for DaVinci Resolve and other editors. Returns its project path.",
+        "Bake a clip's colour corrections into a .cube LUT in the project's luts folder for reuse on other clips. A LUT cannot reproduce a vignette or other spatial effects. Turn them off first. Returns its project path.",
       inputSchema: { projectId, ...GradeLutSaveSchema.shape },
       annotations: {
         readOnlyHint: false,

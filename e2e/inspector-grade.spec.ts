@@ -669,6 +669,55 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
   expect(await grade("b")).toEqual(await grade("a"));
 });
 
+test("a vignette darkens edges while dragging, then copies and resets as one grade", async ({
+  page,
+  request,
+}) => {
+  const { project, grade, steps } = await gradeProject(request, [], true);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const a = page.locator('.tl-lanes [data-clip="a"]');
+  const b = page.locator('.tl-lanes [data-clip="b"]');
+  await a.click();
+  const section = page.locator(".inspector-color");
+  await section.locator("summary").click();
+  await section.getByRole("radio", { name: "This clip" }).click();
+  const slider = section.getByRole("slider", { name: "Vignette", exact: true });
+  await slider.scrollIntoViewIfNeeded();
+  const edge = async () => {
+    const [side, centre] = await picturePixels(page, [0.08, 0.5]);
+    return centre!.red - side!.red;
+  };
+  await expect.poll(edge).toBeLessThan(5);
+  const before = await steps();
+  const { x, y, width, height } = (await slider.boundingBox())!;
+  await page.mouse.move(x + 4, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width * 0.8, y + height / 2, { steps: 6 });
+  await expect.poll(edge).toBeGreaterThan(55);
+  expect(await grade("a")).toBeNull();
+  await page.mouse.up();
+  await expect.poll(steps).toBe(before + 1);
+  const saved = await grade("a");
+  expect(saved).toMatchObject({ details: { vignette: expect.any(Number) } });
+  await historyStep(page, "Undo");
+  await expect.poll(edge).toBeLessThan(5);
+  await historyStep(page, "Redo");
+  await expect.poll(edge).toBeGreaterThan(55);
+  await a.click({ button: "right" });
+  await openMenuGroup(page, "Look");
+  await page.getByRole("menuitem", { name: "Copy grade" }).click();
+  await b.click({ button: "right" });
+  await openMenuGroup(page, "Look");
+  await page.getByRole("menuitem", { name: "Paste grade" }).click();
+  await expect.poll(() => grade("b")).toEqual(saved);
+  await b.click();
+  await section
+    .getByRole("button", { name: "Reset grade", exact: true })
+    .click();
+  await expect.poll(() => grade("b")).toBeNull();
+});
+
 test("a grade draft, paste, reset and history keep each shot's own effects", async ({
   page,
   request,
@@ -677,7 +726,7 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
   const path = join(project.path, "index.html");
   const a = serializeHfColorGrading({ effects: { scanlines: 0.6 } });
   const b = serializeHfColorGrading({
-    details: { vignette: 0.3 },
+    details: { grain: 0.3 },
     adjust: { tint: 0.25 },
   });
   await writeFile(
@@ -729,7 +778,7 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
   const copied = await grade("a");
   await expect.poll(() => grade("b")).toEqual(copied);
   expect(await saved("b")).toMatchObject({
-    details: { vignette: 0.3 },
+    details: { grain: 0.3 },
     effects: { scanlines: 0 },
   });
   await second.click();
@@ -737,12 +786,12 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
     .getByRole("button", { name: "Reset grade", exact: true })
     .click();
   await expect.poll(() => grade("b")).toBeNull();
-  expect((await saved("b")).details.vignette).toBe(0.3);
+  expect((await saved("b")).details.grain).toBe(0.3);
   await historyStep(page, "Undo");
   await expect.poll(() => grade("b")).toEqual(copied);
   await historyStep(page, "Redo");
   await expect.poll(() => grade("b")).toBeNull();
-  expect((await saved("b")).details.vignette).toBe(0.3);
+  expect((await saved("b")).details.grain).toBe(0.3);
 });
 
 test("a Colour preset writes its basic correction in one undo step, as timeline_edit does", async ({

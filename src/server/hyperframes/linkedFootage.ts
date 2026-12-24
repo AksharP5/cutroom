@@ -144,6 +144,7 @@ export async function linkedBoxes(
       clip.opacity !== null ||
       clip.sourceRestrictions?.grade ||
       needsGradeCapture(clip.gradeExtras) ||
+      clip.grade?.details?.vignette ||
       attrs["data-hf-id"] !== undefined
     )
       return;
