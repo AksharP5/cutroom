@@ -13,7 +13,7 @@ import {
   FxNodeSchema,
   MAX_FX_NODES,
 } from "./fx.ts";
-import { GradeEditSchema, GradeSchema } from "./grade.ts";
+import { GradeEditSchema, GradeExtrasSchema, GradeSchema } from "./grade.ts";
 import { BackgroundEditSchema, BackgroundSchema } from "./background.ts";
 import {
   ElementStyleEditSchema,
@@ -492,8 +492,11 @@ export const ClipSchema = z.object({
   grade: GradeSchema.nullable()
     .default(null)
     .describe(
-      "The colour grade on a video, image or adjustment layer, from HyperFrames' data-color-grading: adjust, wheels, curves, hueCurves, secondaries and a look lut, mixed by intensity. null is ungraded. Change it with setClip.grade; sourceRestrictions.grade says why it cannot be changed.",
+      "The editable colour grade on a video, image or adjustment layer. Change it with setClip.grade; sourceRestrictions.grade says why it cannot be changed.",
     ),
+  gradeExtras: GradeExtrasSchema.optional().describe(
+    "Additional settings kept in the clip's source through grade edits and resets. An effect or a source-only LUT uses frame capture. A source-only LUT cannot be replaced with setClip.",
+  ),
   gradeFrom: z
     .literal("source")
     .optional()
@@ -1311,7 +1314,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       grade: GradeEditSchema.nullable()
         .optional()
         .describe(
-          "Change a video, image or adjustment layer's colour grade: fields left out keep their values; null removes the whole grade. On a clip whose file has a source grade, an edit starts the clip's own grade from the source grade and null returns the clip to it. Check the picture with timeline_view.",
+          "Change a video, image or adjustment layer's colour grade: fields left out keep their values. null resets the grade, keeping additional source settings and their LUT on clips with gradeExtras. Use lut: null to remove an editable LUT. Otherwise null returns a clip to its file's source grade if present. Check the picture with timeline_view.",
         ),
       background: BackgroundEditSchema.nullable()
         .optional()

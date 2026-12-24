@@ -115,7 +115,7 @@ export function HslSecondaries({
       const edited = editGrade(clip.grade, {
         secondaries: replace(secondaries, change(stored(next))),
       });
-      if (drafts && "grade" in edited) previewGrade(clip.id, edited.grade);
+      if (drafts && "grade" in edited) previewGrade(clip, edited.grade);
       else cancelGradePreview(clip.id);
     },
     onCommit(next: number | null) {

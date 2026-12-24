@@ -26,7 +26,7 @@ The preview can draw scrub proxy frames while the playhead moves, then seek the 
 
 ### Colour grading
 
-Cutroom writes HyperFrames' `data-color-grading` attribute. Preview and browser capture use the HyperFrames shader; direct export uses a LUT baked from the same grading stages. Cutroom leaves authored grades it does not support as written.
+Cutroom edits the colour controls in HyperFrames' `data-color-grading` attribute and keeps the other settings on the original clip. Explicit basic values override preset defaults, including a reset to zero. Direct export bakes colour corrections into a LUT. Spatial effects such as scanlines, grain and vignettes need more than a colour lookup, so the viewer and export use the HyperFrames shader for those clips.
 
 ### Editing proxies
 
