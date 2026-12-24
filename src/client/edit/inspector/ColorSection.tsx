@@ -1,11 +1,12 @@
 import { ArrowCounterClockwise, CaretRight } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { isMediaItem, mediaKind, sourceUrl } from "../../../shared/media";
 import {
   adjustmentScale,
   editGrade,
   GRADE_PRESETS,
+  LUT_DIRECTORY,
   LutInfoSchema,
   needsGradeCapture,
   vignetteDefaults,
@@ -166,10 +167,21 @@ const NONE = "";
 const CUSTOM = "custom";
 const IMPORT = "\u0000import";
 
-/** The project's LUTs, read when the section opens and again after an import. */
-function useLuts(projectId: string, open: boolean, sourceLut?: string) {
+/** Read the project's LUTs when the section opens and when its .cube files change. */
+function useLuts(projectId: string, open: boolean) {
   const [luts, setLuts] = useState<LutInfo[] | null>(null);
-  const [version, setVersion] = useState(0);
+  const files = useWorkspace((state) => open && state.fileChanges);
+  const version = useMemo(
+    () =>
+      files &&
+      JSON.stringify(
+        Object.entries(files).filter(
+          ([path]) =>
+            path.startsWith(`${LUT_DIRECTORY}/`) && /\.cube$/i.test(path),
+        ),
+      ),
+    [files],
+  );
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
@@ -187,8 +199,8 @@ function useLuts(projectId: string, open: boolean, sourceLut?: string) {
       },
     );
     return () => controller.abort();
-  }, [projectId, open, version, sourceLut]);
-  return { luts, reload: () => setVersion((value) => value + 1) };
+  }, [projectId, open, version]);
+  return luts;
 }
 
 /**
@@ -507,7 +519,7 @@ export function ColorSection({
   const restriction = clip.sourceRestrictions?.grade;
   const locked = disabled || !!restriction;
   const bypass = useGradeBypass((state) => state.bypass);
-  const { luts, reload } = useLuts(projectId, open, sourceGrade?.lut?.src);
+  const luts = useLuts(projectId, open);
   const [channel, setChannel] = useState<CurveChannel>("master");
   const [wheel, setWheel] = useState<WheelRange>("midtones");
   const [hueCurve, setHueCurve] = useState<HueCurve>("hueVsHue");
@@ -604,7 +616,6 @@ export function ColorSection({
           `The LUT did not import (${response.status}).`,
       );
     const lut = LutInfoSchema.parse(value);
-    reload();
     await save("Set LUT", {
       lut: { src: sourceUrl(composition, lut.path), intensity: 1 },
     });
