@@ -2317,12 +2317,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
       hit,
       event.altKey || !linkedSelection,
     );
-    // A press on a selected clip keeps the selection, so several clips drag as one. A gain press
-    // keeps it too, since a mostly horizontal gain drag becomes that same move.
+    // A press on a selected clip keeps the selection, so several clips drag as one, their gain
+    // and fades included.
     const keep =
       hit !== null &&
       (intent?.kind === "move" ||
         intent?.kind === "gain" ||
+        intent?.kind === "fade" ||
         intent?.kind === "speedLine") &&
       !toggle &&
       (!event.shiftKey || fine(intent)) &&
