@@ -10,6 +10,7 @@ import {
   readdir,
   readFile,
   readlink,
+  realpath,
   rename,
   rm,
   symlink,
@@ -416,6 +417,27 @@ export async function installDesktop(options: {
   });
 }
 
+/**
+ * Ubuntu closes an app at launch when it sandboxes its pages and has no AppArmor profile. Saves one
+ * for every version installed here and returns the command that turns it on, when it is needed.
+ */
+export async function sandboxCommand(
+  installRoot: string,
+  system = {
+    restriction: "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+    profile: "/etc/apparmor.d/cutroom",
+  },
+) {
+  const restriction = await readTextIfPresent(system.restriction);
+  if (restriction?.trim() !== "1") return undefined;
+  const executables = join(await realpath(installRoot), "*/cutroom");
+  const profile = `abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile cutroom "${executables}" flags=(unconfined) {\n  userns,\n}\n`;
+  if ((await readTextIfPresent(system.profile)) === profile) return undefined;
+  const saved = join(installRoot, "apparmor-profile");
+  await writeInstalledFile(saved, profile);
+  return `sudo install -m 644 ${shellQuote(saved)} ${system.profile} && sudo apparmor_parser -r ${system.profile}`;
+}
+
 async function main() {
   const argument = process.argv.indexOf("--from");
   const source = argument >= 0 ? process.argv[argument + 1] : undefined;
@@ -433,6 +455,11 @@ async function main() {
   console.log(
     `Installed Cutroom ${installed.version}. Find Cutroom in your application launcher.\n${installed.executable}`,
   );
+  const command = await sandboxCommand(dirname(installed.installed));
+  if (command)
+    console.log(
+      `\nThis system blocks Cutroom's sandbox, so Cutroom cannot open yet. Run this once to allow it:\n\n${command}\n`,
+    );
 }
 
 if (import.meta.main) {
