@@ -20,7 +20,10 @@ import { resolveClip } from "../src/shared/timeline/clipTiming";
 import { encode, frames } from "../src/shared/timeline/piece";
 import { editLabel } from "../src/shared/timeline/labels";
 import { countingIds } from "./clip-ids";
-import { syncOffsets } from "../src/shared/timeline/sync";
+import {
+  silenceUnderRecording,
+  syncOffsets,
+} from "../src/shared/timeline/sync";
 import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
 import { volumePoints, withVolumePoints } from "../src/shared/timeline/mix";
 import { valueAt } from "../src/shared/timeline/keyframes";
@@ -5336,4 +5339,23 @@ test("a file starts on Camera when it becomes an angle, except pieces a scene ca
       style: { objectFit: "fill" },
     }),
   ).toThrow("camera.mp4 is placed by its scene.");
+});
+
+test("a separate recording silences only the camera sound it plays with", () => {
+  const audio = { kind: "audio", hasAudio: true } as const;
+  const state = timeline([
+    clip("camera", 0, 60, 200),
+    clip("scratch", 1, 60, 200, audio),
+    clip("tail", 1, 260, 40, audio),
+    clip("screen", 2, 60, 200, { src: "screen.mp4", hasAudio: true }),
+    clip("recorder", 3, 0, 260, { ...audio, src: "voice.wav" }),
+    clip("music", 4, 0, 300, { ...audio, src: "music.wav" }),
+  ]);
+  expect(
+    silenceUnderRecording(state, ["talk.mp4", "screen.mp4", "voice.wav"]),
+  ).toEqual([
+    { type: "setClip", clipId: "scratch", enabled: false },
+    { type: "setClip", clipId: "screen", audioMuted: true },
+  ]);
+  expect(silenceUnderRecording(state, ["talk.mp4", "screen.mp4"])).toEqual([]);
 });
