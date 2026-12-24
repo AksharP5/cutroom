@@ -3,15 +3,8 @@ import { isAudioKind } from "../../shared/timeline/schema";
 import { takesSpeed } from "../../shared/timeline/speed";
 import { watchMattes } from "./mattes";
 import { watchPreparation } from "./preparation";
-import {
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import type { CSSProperties } from "react";
-import { createPortal, flushSync } from "react-dom";
+import { useContext, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CaretDown, CornersIn, CornersOut } from "@phosphor-icons/react";
 import { z } from "zod";
 import type { EditorContext } from "../../shared/editor";
@@ -149,9 +142,6 @@ function edits({ clips, tracks }: Timeline) {
   ].sort((a, b) => a - b);
 }
 
-/** The viewer keeps this much above a fitted picture and on either side of it. */
-const PICTURE_INSET = 12;
-
 /** Cutroom's own editor: the header over the picture, the viewer, the bar, and the timeline. */
 export function EditPage({
   projectId,
@@ -216,29 +206,7 @@ export function EditPage({
   const fullscreenButton = useRef<HTMLButtonElement>(null);
   const refocusFullscreen = useRef(false);
   const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null);
-  // The notice shows in the widest free space: the bar's middle, the head row beside Export, or
-  // the head row over an open code panel. It covers neither the picture nor a control.
-  const [barNotice, setBarNotice] = useState<HTMLElement | null>(null);
-  const [headNotice, setHeadNotice] = useState<HTMLElement | null>(null);
-  const [codeNotice, setCodeNotice] = useState<HTMLElement | null>(null);
   const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    const slots = [barNotice, headNotice, codeNotice].filter(
-      (slot) => slot !== null,
-    );
-    const pick = () =>
-      setNoticeSlot(
-        slots.reduce<HTMLElement | null>(
-          (widest, slot) =>
-            widest && widest.clientWidth >= slot.clientWidth ? widest : slot,
-          null,
-        ),
-      );
-    pick();
-    const observer = new ResizeObserver(pick);
-    for (const slot of slots) observer.observe(slot);
-    return () => observer.disconnect();
-  }, [barNotice, headNotice, codeNotice]);
   const timelinePanel = useRef<HTMLElement>(null);
   const [previewChange, setPreviewChange] = useState<{
     revision: number;
@@ -264,88 +232,6 @@ export function EditPage({
   const sourceShown = useSource((state) => state.shown);
   /** The transport keys and bar drive what the viewer shows. */
   const player = sourceShown ? sourcePlayer : transport;
-  // With the inspector closed, the picture can rise into the head row with the stage narrowed on
-  // both sides by Export's width, so Export and its toggle sit in the free corner beside it. It
-  // rises only when that makes the fitted picture larger than keeping the row for Export. Both
-  // sizes come from the same measured stage, so the choice never flips back and forth.
-  const headTools = useRef<HTMLDivElement>(null);
-  const [beside, setBeside] = useState<{
-    start: number;
-    end: number;
-    covered: number;
-  } | null>(null);
-  useLayoutEffect(() => {
-    const area = viewer.current;
-    const tools = headTools.current;
-    if (
-      inspectorOpen ||
-      sourceShown ||
-      fullscreen ||
-      zoom !== "fit" ||
-      !area ||
-      !tools
-    )
-      return setBeside(null);
-    const decide = () => {
-      const stage = area.querySelector<HTMLElement>(".edit-stage");
-      const picture = area
-        .querySelector(".edit-picture")
-        ?.getBoundingClientRect();
-      if (!stage) return;
-      // Before its first size the picture is the viewer's 16:9 default.
-      const aspect = picture?.height ? picture.width / picture.height : 16 / 9;
-      // Measured as laid out now, risen or not, so the choice never feeds on itself.
-      const risen = page.current!.dataset.head === "beside";
-      const style = getComputedStyle(stage);
-      const full =
-        stage.clientWidth +
-        parseFloat(style.marginLeft) +
-        parseFloat(style.marginRight);
-      const [row = 0, gap = 0] = getComputedStyle(page.current!)
-        .gridTemplateRows.split(" ")
-        .map(parseFloat);
-      const low =
-        stage.clientHeight -
-        parseFloat(style.paddingBottom) -
-        (risen ? row + gap - PICTURE_INSET : 0);
-      // Matches the viewer's fit.
-      const fit = (w: number, h: number) =>
-        Math.floor(
-          Math.min(w - 2 * PICTURE_INSET, (h - PICTURE_INSET) * aspect),
-        );
-      // The project's cell covers the head row's start while the left column is closed.
-      const covered = Math.max(
-        0,
-        Math.ceil(
-          (document.querySelector(".shell-head-left")?.getBoundingClientRect()
-            .right ?? 0) - area.getBoundingClientRect().left,
-        ),
-      );
-      // Export's width on both sides keeps the picture centred; past the cell it centres between.
-      const end = Math.ceil(tools.offsetWidth + 2 * gap);
-      const start = Math.max(end, covered + Math.ceil(gap));
-      // Level with the side panel unless rising makes the picture clearly larger.
-      const rises =
-        fit(full - start - end, low - PICTURE_INSET + row + gap) >
-        fit(full, low) * 1.06;
-      setBeside((current) =>
-        !rises
-          ? null
-          : current?.start === start &&
-              current.end === end &&
-              current.covered === covered
-            ? current
-            : { start, end, covered },
-      );
-    };
-    decide();
-    // Settled within the frame that resized, so the picture never shows the old layout.
-    const observer = new ResizeObserver(() => flushSync(decide));
-    observer.observe(area);
-    const picture = area.querySelector(".edit-picture");
-    if (picture) observer.observe(picture);
-    return () => observer.disconnect();
-  }, [inspectorOpen, sourceShown, fullscreen, zoom, opened]);
   const shownPlayer = useRef(player);
   shownPlayer.current = player;
   const [jog] = useState(() => createJog(() => shownPlayer.current));
@@ -1067,7 +953,6 @@ export function EditPage({
       mode={mode}
       onMode={setMode}
       zoomSlot={setZoomSlot}
-      noticeSlot={setBarNotice}
       views={
         <>
           <div className="shell-views" role="group" aria-label="Viewer">
@@ -1161,32 +1046,12 @@ export function EditPage({
       className="edit-page"
       data-code={codeOpen}
       data-inspector={inspectorOpen}
-      data-head={beside === null ? undefined : "beside"}
-      data-level={
-        (beside === null &&
-          !inspectorOpen &&
-          !sourceShown &&
-          !fullscreen &&
-          zoom === "fit") ||
-        undefined
-      }
-      style={
-        beside === null
-          ? undefined
-          : ({
-              "--beside-start": `${beside.start}px`,
-              "--beside-end": `${beside.end}px`,
-              "--beside-covered": `${beside.covered}px`,
-            } as CSSProperties)
-      }
     >
-      {/* The project's own cell is over the left column; this one is over the inspector. The picture takes the stage's head. */}
-      <div ref={setCodeNotice} className="shell-notice shell-code-notice" />
+      {/* The project's own cell is over the left column; this row is over everything beside it. */}
       {noticeSlot && createPortal(<Toast />, noticeSlot)}
       <header className="shell-head" role="banner">
-        <div ref={setHeadNotice} className="shell-notice" />
+        <div ref={setNoticeSlot} className="shell-notice" />
         <div
-          ref={headTools}
           className="shell-head-end"
           role="toolbar"
           aria-label="Project"
@@ -1214,7 +1079,6 @@ export function EditPage({
             onZoom={setZoom}
             mode={mode}
             fullscreen={fullscreen}
-            inset={beside ? beside.start + beside.end : 0}
             notes={notes}
             onOpenNote={onOpenNote}
             onSaveNote={onSaveNote}
