@@ -1,0 +1,106 @@
+.monitor-volume {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.monitor-level {
+  position: absolute;
+  z-index: var(--z-popover);
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-float);
+  background: var(--surface-float);
+  box-shadow: var(--shadow-float);
+  white-space: nowrap;
+}
+.monitor-volume[data-open] .monitor-level {
+  display: flex;
+}
+.monitor-level::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 10px;
+}
+/* The line is lit up to the thumb, as a level is; the timeline's zoom beside it is a bare line. */
+.monitor-level input {
+  --thumb: 10px;
+  appearance: none;
+  width: 84px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+.monitor-level input::-webkit-slider-runnable-track {
+  --lit: calc(var(--thumb) / 2 + var(--level) * (100% - var(--thumb)));
+  height: 3px;
+  border-radius: 1.5px;
+  background: linear-gradient(
+    to right,
+    var(--text-secondary) var(--lit),
+    var(--line-strong) var(--lit)
+  );
+}
+.monitor-level input::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((3px - var(--thumb)) / 2);
+  border-radius: 50%;
+  background: var(--text-primary);
+}
+.monitor-level input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.monitor-level-readout {
+  min-width: 30px;
+  text-align: right;
+  font-family: var(--font-num);
+  font-size: var(--type-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+@container shell-bar-end (width >= 358px) {
+  .monitor-volume {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .monitor-volume .monitor-level {
+    position: static;
+    min-width: 0;
+    translate: none;
+    display: flex;
+    height: auto;
+    padding: 0 var(--space-1);
+    background: none;
+    box-shadow: none;
+  }
+  .monitor-level::after,
+  .monitor-level-readout {
+    display: none;
+  }
+  .monitor-level input {
+    width: 64px;
+    min-width: 32px;
+    height: var(--size-icon-button);
+  }
+}
+/* Muted is boxed, as a muted track is: a switch that costs you something. */
+.monitor-volume button[aria-pressed="true"] {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
