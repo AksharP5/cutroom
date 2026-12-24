@@ -36,6 +36,7 @@ import type {
   EditorMode,
   EditorReviewDraft,
 } from "../shared/editor";
+import type { DesktopUpdateState } from "../desktop/updater";
 import { api, json, subscribeProjectEvents } from "./api";
 import { toFrames } from "../shared/timeline/apply";
 import { version } from "../shared/version";
@@ -238,6 +239,28 @@ export function App() {
   const [dialog, setDialog] = useState<
     "projects" | "create" | "settings" | "shortcuts" | null
   >(null);
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateState | null>(
+    null,
+  );
+  const [restartingUpdate, setRestartingUpdate] = useState(false);
+  useEffect(() => {
+    const updates = window.cutroomDesktop?.updates;
+    if (!updates) return;
+    let active = true;
+    void updates
+      .getState()
+      .then((state) => {
+        if (active) setDesktopUpdate(state);
+      })
+      .catch(() => {});
+    const unsubscribe = updates.subscribe((state) => {
+      if (active) setDesktopUpdate(state);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
   useKeymap({
     resolveCustomizedActions: () => setDialog("shortcuts"),
     // Home is already the project list.
@@ -668,7 +691,39 @@ export function App() {
           <div className="toast-slot">
             <Toast />
           </div>
-          <div className="header-end">{settingsButton}</div>
+          <div className="header-end">
+            {desktopUpdate?.status === "ready" &&
+              desktopUpdate.availableVersion && (
+                <button
+                  type="button"
+                  className="home-update-button"
+                  title={`Cutroom ${desktopUpdate.availableVersion} is ready`}
+                  disabled={restartingUpdate}
+                  onClick={() => {
+                    setRestartingUpdate(true);
+                    void window.cutroomDesktop?.updates
+                      ?.restartToUpdate()
+                      .then((result) => {
+                        if (result && !result.ok) {
+                          setRestartingUpdate(false);
+                          showToast(result.reason);
+                        }
+                      })
+                      .catch((error: unknown) => {
+                        setRestartingUpdate(false);
+                        showToast(
+                          error instanceof Error
+                            ? error.message
+                            : String(error),
+                        );
+                      });
+                  }}
+                >
+                  {restartingUpdate ? "Restarting…" : "Restart to update"}
+                </button>
+              )}
+            {settingsButton}
+          </div>
         </header>
       )}
       {!project ? (
@@ -1245,6 +1300,38 @@ export function App() {
                 />
               </div>
             </section>
+            {desktopUpdate?.supported && (
+              <section className="settings-group">
+                <h3>Updates</h3>
+                <label className="settings-toggle">
+                  <span>Update automatically</span>
+                  <input
+                    type="checkbox"
+                    checked={desktopUpdate.enabled}
+                    onChange={(event) => {
+                      const nextEnabled = event.target.checked;
+                      const previous = desktopUpdate;
+                      setDesktopUpdate((current) =>
+                        current
+                          ? { ...current, enabled: nextEnabled }
+                          : current,
+                      );
+                      void window.cutroomDesktop?.updates
+                        ?.setEnabled(nextEnabled)
+                        .then(setDesktopUpdate)
+                        .catch((error: unknown) => {
+                          setDesktopUpdate(previous);
+                          showToast(
+                            error instanceof Error
+                              ? error.message
+                              : String(error),
+                          );
+                        });
+                    }}
+                  />
+                </label>
+              </section>
+            )}
             <section className="settings-group">
               <div className="settings-row">
                 <span>{keymap.resolveCustomizedActions.label}</span>
