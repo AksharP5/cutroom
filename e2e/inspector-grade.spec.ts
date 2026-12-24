@@ -699,6 +699,7 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
   await first.click();
   const colour = page.locator(".inspector-color");
   await colour.locator("summary").click();
+  await expect(colour.getByRole("radio", { name: "This clip" })).toBeChecked();
   const slider = colour.getByRole("slider", { name: "Exposure" });
   await slider.scrollIntoViewIfNeeded();
   const box = (await slider.boundingBox())!;
