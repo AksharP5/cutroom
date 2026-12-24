@@ -116,7 +116,10 @@ function exportFailure(raw: string) {
 
 /** The folder the last open suggested, shown greyed while a reopened dialog asks again. Never submitted. */
 let lastFolder: { projectId: string; directory: string } | null = null;
-const multipleByProject = new Map<string, ExportAngle[]>();
+const multipleByProject = new Map<
+  string,
+  { selected: ExportAngle[]; includeOverlays: boolean }
+>();
 
 function angleProgress(job: ExportJob | null) {
   const current = job?.angles?.find(({ status }) => status === "rendering");
@@ -301,6 +304,7 @@ export function ExportControl({
       </button>
       {dialog !== "closed" && (
         <ExportDialog
+          key={projectId}
           visible={dialog === "open"}
           projectId={projectId}
           projectName={projectName}
@@ -469,13 +473,21 @@ function ExportDialog({
   // A Resolve export links the media and renders its layers as MOV, so the file settings rest.
   const format: ExportFormat = forResolve ? "mov" : target;
   const video = !forResolve && format !== "wav";
-  const [scene, setScene] = useState<ExportScene | "cut" | "multiple">(() =>
-    multipleByProject.has(projectId) ? "multiple" : "cut",
+  const remembered = multipleByProject.get(projectId);
+  const [scene, setScene] = useState<ExportScene | "cut" | "multiple">(
+    remembered ? "multiple" : "cut",
   );
   const [selected, setSelected] = useState<ExportAngle[]>(
-    () => multipleByProject.get(projectId) ?? ["cut", "camera", "screen"],
+    () => remembered?.selected ?? ["cut", "camera", "screen"],
   );
-  const [includeOverlays, setIncludeOverlays] = useState(true);
+  const [includeOverlays, setIncludeOverlays] = useState(
+    remembered?.includeOverlays ?? true,
+  );
+  useEffect(() => {
+    if (scene === "multiple")
+      multipleByProject.set(projectId, { selected, includeOverlays });
+    else multipleByProject.delete(projectId);
+  }, [projectId, scene, selected, includeOverlays]);
   const hasScenes =
     video && timeline?.clips.some((clip) => clip.scene || clip.sceneSteps);
   const [copyMedia, setCopyMedia] = useState(false);
@@ -527,7 +539,6 @@ function ExportDialog({
       : undefined;
   const single = layout === "camera" || layout === "screen";
   const resetScene = () => {
-    multipleByProject.delete(projectId);
     setScene("cut");
     setSelected(["cut", "camera", "screen"]);
     setIncludeOverlays(true);
@@ -1012,12 +1023,7 @@ function ExportDialog({
                       <SelectMenu<ExportScene | "cut" | "multiple">
                         label="Scene"
                         value={multiple ? "multiple" : (layout ?? "cut")}
-                        onChange={(value) => {
-                          if (value === "multiple")
-                            multipleByProject.set(projectId, selected);
-                          else multipleByProject.delete(projectId);
-                          setScene(value);
-                        }}
+                        onChange={setScene}
                         options={[
                           { value: "cut", label: "As cut" },
                           ...ExportSceneSchema.options
@@ -1059,7 +1065,6 @@ function ExportDialog({
                                 ? [...selected, angle]
                                 : selected.filter((value) => value !== angle);
                               setSelected(next);
-                              multipleByProject.set(projectId, next);
                             }}
                           />
                           {angleNames[angle]}
@@ -1081,14 +1086,9 @@ function ExportDialog({
                           setIncludeOverlays(event.target.checked)
                         }
                       />
-                      Include B-roll, titles and captions
-                      {angles &&
-                        ` on ${
-                          angles
-                            .filter((angle) => angle !== "cut")
-                            .map((angle) => angleNames[angle])
-                            .join(" and ") || "separate angles"
-                        }`}
+                      {multiple
+                        ? "B-roll, titles and captions on separate angles"
+                        : "Include B-roll, titles and captions"}
                     </label>
                   )}
                   {forResolve && (
