@@ -30,8 +30,9 @@ export function meterSample(
   value: number,
   playing: boolean,
   now: number,
+  heightOf = meterHeight,
 ) {
-  const current = meterHeight(value);
+  const current = heightOf(value);
   const restarted = playing && !state.playing;
   const elapsed = Math.min(100, now - state.at);
   const fall = now > state.held ? elapsed / 2500 : 0;
@@ -59,13 +60,14 @@ export interface MeterChannel {
  * clicked or playback restarts. `slide` moves the lit segments by whole 3 px LEDs inside a
  * clipping bar and the peak by pixels, all transforms, which a bank of strips needs; `clip`
  * clips the lit segments in place. Nothing changes between samples, and unchanged bars are not
- * written.
+ * written. `heightOf` places a level on the bar, for a bar that shares another scale.
  */
 export function meterPainter(
   channels: readonly MeterChannel[],
-  { axis = "vertical", draw = "clip" } = {} as {
+  { axis = "vertical", draw = "clip", heightOf = meterHeight } = {} as {
     axis?: "vertical" | "horizontal";
     draw?: "clip" | "slide";
+    heightOf?: (level: number) => number;
   },
 ) {
   const items = channels.map((parts) => ({
@@ -101,8 +103,8 @@ export function meterPainter(
     paint(values: readonly number[], playing: boolean, now: number) {
       items.forEach((item, index) => {
         const value = values[index] ?? 0;
-        item.state = meterSample(item.state, value, playing, now);
-        const height = meterHeight(value);
+        item.state = meterSample(item.state, value, playing, now, heightOf);
+        const height = heightOf(value);
         if (draw === "slide") {
           const segments = Math.ceil(length / 3);
           const lit = Math.round(height * segments);

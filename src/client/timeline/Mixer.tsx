@@ -940,6 +940,7 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
           {TICKS.map((db) => (
             <span
               key={db}
+              className={db === 0 ? "zero" : undefined}
               style={{ top: `${faderAt(audioDbToGain(db)) * 100}%` }}
             >
               {db > 0 ? `+${db}` : db}
@@ -1090,7 +1091,11 @@ function useMeters(
         peak: element.querySelector<HTMLElement>("i > b")!,
         clip: element.querySelector<HTMLButtonElement>(".mixer-clip")!,
       }));
-      const painter = meterPainter(channels, { draw: "slide" });
+      const painter = meterPainter(channels, {
+        draw: "slide",
+        // The strip prints one scale, so the meter reads against it like the fader does.
+        heightOf: (level) => 1 - faderAt(level),
+      });
       const bar = channels[0]?.lit.parentElement;
       if (bar) byBar.set(bar, painter);
       const button = strip.querySelector<HTMLButtonElement>(".mixer-peak")!;

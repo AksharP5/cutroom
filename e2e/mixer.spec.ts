@@ -823,12 +823,12 @@ test("changing FX rows remeasures strip meters so silent bars stay unlit and pla
       };
     });
 
-  // At frame 60, A1 is silent while B plays at -18 dBFS (~0.70 of the -60..0 dBFS meter).
+  // At frame 60, A1 is silent while B plays at -18 dBFS (between the fader scale's -12 and -24).
   await seekFrame(page, 60);
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect
     .poll(async () => (await meterState("main")).litRatio)
-    .toBeCloseTo(0.7, 1);
+    .toBeCloseTo(0.38, 1);
   const shortMain = await meterState("main");
   expect((await meterState("track:1")).litRatio).toBeLessThanOrEqual(0.01);
 
@@ -844,10 +844,10 @@ test("changing FX rows remeasures strip meters so silent bars stay unlit and pla
     .toBeLessThanOrEqual(0.01);
   await expect
     .poll(async () => (await meterState("main")).litRatio)
-    .toBeCloseTo(0.7, 1);
+    .toBeCloseTo(0.38, 1);
   await expect
     .poll(async () => (await meterState("main")).peakRatio)
-    .toBeCloseTo(0.7, 1);
+    .toBeCloseTo(0.38, 1);
 
   await page.getByRole("button", { name: "Play", exact: true }).click();
 });
