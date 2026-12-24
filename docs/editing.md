@@ -531,6 +531,8 @@ If a transcript covers only the edit, Script checks for sound between and beyond
 
 Click a word to seek to it. Drag, Shift-click or press Shift+Left or Shift+Right to select a passage. **Cut** removes the selected words that play. **Restore** puts the struck words back. If the passage contains both, each button counts the words it will change. Hidden words leave the selection. Ctrl+C copies the selection without the times. The bar below also holds Ask agent and the Caption menu for captioned footage. Its X clears the selection.
 
+**Find in script**, the magnifying glass above the words or Ctrl+F with a word focused, underlines every place the script says a word or phrase. Enter goes to the next match and Shift+Enter to the one before, selecting it and moving the playhead there. Case, accents, punctuation and spacing don't matter, so `b roll` finds "B-roll". Whole words come first: `um` finds "Um," and not "umbrella". **Select all** selects every match, ready to cut in one undo step. Esc closes Find.
+
 Word times refer to original media. Script follows the timeline and highlights the word under the playhead. A word that plays twice appears twice. Selecting it selects every copy for editing. A word whose middle plays nowhere counts as cut. Only pieces whose sound the mix lets through count, so a muted cutaway places no words. When no piece plays the file's sound, the pictures count. If a timeline can't open, Script shows the reason and refuses imports into that timeline until it is fixed.
 
 The word count shows the length of a selection, including its pauses. A mixed selection times the words that play. For cut words alone, it shows the length in the recording.
