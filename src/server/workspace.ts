@@ -74,6 +74,8 @@ export function createWorkspaceRoutes(options: {
       dataDir: options.dataDir,
       projectsDir: options.projectsDir,
       mcpCommand: options.mcpCommand,
+      // Read on each request, so an install while Cutroom runs is found.
+      ffmpeg: Boolean(Bun.which("ffmpeg") && Bun.which("ffprobe")),
       ...(options.activeWork ? { activeWork: await options.activeWork() } : {}),
     }),
   );

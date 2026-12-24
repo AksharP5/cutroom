@@ -374,7 +374,7 @@ Cut a clip during its own zoom and the motion continues through the cut at the s
 
 ### Media files
 
-Drop video, audio, or image files into Media or use **Import media**. Files dragged onto the left column open Media to take them. The desktop app hard-links files on the same filesystem when possible. Files from other drives are copied with a progress readout and **Cancel import**. Cutroom records the completed batch in project history. Undoing a clip placement leaves the imported files in Media. Browser uploads are limited to 500 MB at a time.
+Drop video, audio, or image files into Media or use **Import media**. Files dragged onto the left column open Media to take them. The desktop app hard-links files on the same filesystem when possible. Files from other drives are copied with a progress readout and **Cancel import**. Cutroom records the completed batch in project history. Undoing a clip placement leaves the imported files in Media. Browser uploads are limited to 500 MB at a time. If FFmpeg is not installed, Media says so: video cannot be placed or exported without it. Install it, then press **Check again**; Cutroom does not need a restart.
 
 Use **Search media** to filter the project's files by name or folder path. Down Arrow goes to the first result. Escape clears the search.
 
