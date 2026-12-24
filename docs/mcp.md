@@ -60,7 +60,7 @@ Start with `projects_list` and keep the returned project ID. Before saving an ex
 
 If the file has Cutroom's `data-cutroom-track-stacking` stylesheet, `source_write` updates it for the picture tracks in the saved HTML. Authored `z-index` rules still win. A source edit also updates existing generated rules for title fonts, keyframes and regions. Use the returned `content` and `version` for your next edit.
 
-For edits outside Cutroom, `project_lint` reports `stale_track_stacking` with the affected `data-track-index` values. Save the file through `source_write` or edit that timeline to refresh the rules.
+For edits outside Cutroom, `project_lint` reports `stale_track_stacking` with the affected `data-track-index` values. Opening that timeline with `timeline_read` repairs the rules outside Undo. Read the source again before writing to get the updated version.
 
 Wait for saves to finish before moving a project folder. If `source_write` reports that the folder changed, reopen the original project and check its source and history before retrying. The write may already have landed. On Linux the save stays bound to the open folder. On macOS and Windows Cutroom checks for replacement but cannot prevent a move between a check and a file operation.
 

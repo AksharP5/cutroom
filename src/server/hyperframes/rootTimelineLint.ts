@@ -125,7 +125,7 @@ export function lintRootTimeline(
         ? `No stacking rule for data-track-index ${missing.join(", ")}. Clips on these tracks may appear behind lower tracks.`
         : `Stacking rules refer to unused data-track-index values: ${unused.join(", ")}.`,
       fixHint:
-        "Save this file in Cutroom or make a timeline edit to refresh the track order.",
+        "Open this timeline or save the file in Cutroom to refresh the track order.",
     }),
   );
   if (!isTimelinePath(file)) return findings;

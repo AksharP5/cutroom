@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { SourceSchema } from "../src/shared/project";
@@ -88,7 +88,44 @@ test("a source edit changes the rendered keyframes before another timeline read"
   }
 });
 
-test("reading an outside edit leaves the file alone and lint names missing tracks until a timeline edit", async () => {
+test("a scene still saves exactly as submitted when index.html is missing", async () => {
+  const fixture = await projectFixture();
+  const project = await fixture.store.create({ name: "Missing entry" });
+  const path = "compositions/scene.html";
+  const route = `/projects/${project.id}/source`;
+  const scene = `<template>${trackStackingStyle("scene", [0])}<style data-cutroom-titles="1"></style>
+<div data-composition-id="scene"><div data-start="0" data-duration="1" data-track-index="0">Title</div></div></template>`;
+  try {
+    const created = SourceSchema.parse(
+      await (
+        await fixture.request(route, "PUT", {
+          path,
+          content: scene,
+          expectedVersion: null,
+        })
+      ).json(),
+    );
+    await rename(
+      join(project.path, "index.html"),
+      join(project.path, "index.bak"),
+    );
+    const content = scene.replace(
+      'data-track-index="0">Title',
+      'data-track-index="5">New title',
+    );
+    const saved = await fixture.request(route, "PUT", {
+      path,
+      content,
+      expectedVersion: created.version,
+    });
+    expect(SourceSchema.parse(await saved.json()).content).toBe(content);
+    expect(await readFile(join(project.path, path), "utf8")).toBe(content);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("lint names missing tracks until opening the timeline repairs the outside edit", async () => {
   const fixture = await projectFixture();
   const linter = createLinter();
   fixture.app.route(
@@ -108,9 +145,6 @@ test("reading an outside edit leaves the file alone and lint names missing track
     );
   try {
     await writeFile(file, content);
-    const view = TimelineViewSchema.parse(
-      await (await fixture.request(`${route}/timeline`)).json(),
-    );
     const lint = await linter.project(project.path);
     expect(
       lint.results
@@ -124,21 +158,21 @@ test("reading an outside edit leaves the file alone and lint names missing track
         code: "stale_track_stacking",
         severity: "warning",
         message: expect.stringContaining("3, 5"),
-        fixHint: expect.stringContaining("timeline edit"),
+        fixHint: expect.stringContaining("Open this timeline"),
       },
     ]);
     expect(await readFile(file, "utf8")).toBe(content);
-    const response = await fixture.request(`${route}/commands`, "POST", {
-      expectedRevision: view.revision,
-      commands: [{ type: "setClip", clipId: "title", label: "Name" }],
-    });
-    expect(response.ok, await response.text()).toBe(true);
-    expect(await readFile(file, "utf8")).toContain(
-      trackStackingStyle("main", [3, 5]),
+    expect((await fixture.request(`${route}/timeline`)).ok).toBe(true);
+    expect(await readFile(file, "utf8")).toBe(
+      content.replace(stale, trackStackingStyle("main", [3, 5])),
     );
     expect((await linter.project(project.path)).totalWarnings).toBe(
       lint.totalWarnings - 1,
     );
+    const custom = content.replace("z-index:4", "z-index:40");
+    await writeFile(file, custom);
+    expect((await fixture.request(`${route}/timeline`)).ok).toBe(true);
+    expect(await readFile(file, "utf8")).toBe(custom);
   } finally {
     await linter.close();
     await fixture.close();

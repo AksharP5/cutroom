@@ -1,6 +1,5 @@
 import { fileContentVersion } from "@hyperframes/studio-server";
 import type { Project } from "../../shared/project";
-import { TimelineError } from "../../shared/timeline/apply";
 import {
   emptyTimelineSettings,
   TimelineSettingsSchema,
@@ -12,9 +11,9 @@ import type { ProjectStore } from "../projects/store";
 import {
   compositionMarkup,
   compositionScope,
+  existingStyleEdits,
   projectTimeline,
-  refreshGeneratedStyles,
-  refreshSourceStacking,
+  refreshSourceStyles,
 } from "./composition";
 import { generatedTimelineStyles } from "./joinSource";
 import { mediaFacts } from "./media";
@@ -28,29 +27,23 @@ export async function sourceWithCurrentStyles(
   before?: string,
 ) {
   if (!/\.html?$/i.test(path)) return html;
-  const content = refreshSourceStacking(html, path);
+  const scope = compositionScope(path);
   if (
     !before ||
-    !/<style data-cutroom-(titles|keyframe-style|region-style)=/.test(content)
+    !/<style data-cutroom-(titles|keyframe-style|region-style)=/.test(html)
   )
-    return content;
+    return refreshSourceStyles(html, scope) ?? html;
   const { timelines } = await store.document(project);
   const settings = timelines[path] ?? emptyTimelineSettings();
-  try {
-    const [original, edited] = await Promise.all([
-      readTimeline(project, path, before, settings),
-      readTimeline(project, path, content, settings),
-    ]);
-    return (
-      refreshGeneratedStyles(
-        edited.parsed,
-        generatedTimelineStyles(original.parsed),
-      ) ?? content
-    );
-  } catch (error) {
-    if (error instanceof TimelineError) return content;
-    throw error;
-  }
+  const edited = await readTimeline(project, path, html, settings);
+  const edits = existingStyleEdits(edited.parsed);
+  if (!edits.length) return refreshSourceStyles(html, scope) ?? html;
+  const original = await readTimeline(project, path, before, settings);
+  const known = generatedTimelineStyles(original.parsed);
+  const generated = edits.filter(({ start, end }) =>
+    known.has(html.slice(start, end).trimEnd().replaceAll("\r\n", "\n")),
+  );
+  return refreshSourceStyles(html, scope, generated) ?? html;
 }
 
 /** One revision covers both halves of the timeline: composition HTML and its sidecar settings. */

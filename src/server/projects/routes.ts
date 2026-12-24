@@ -467,18 +467,32 @@ export function createProjectRoutes(
                 409,
                 "The file changed outside this editor. Refresh before saving.",
               );
-            content = await sourceWithCurrentStyles(
-              store,
-              project,
-              body.path,
-              body.content,
-              source?.content,
-            );
-            if (Buffer.byteLength(content) > 10 * 1024 * 1024)
+            const maxBytes = 10 * 1024 * 1024;
+            if (Buffer.byteLength(body.content) > maxBytes)
               throw new HttpError(
                 422,
                 "Choose a text file smaller than 10 MB.",
               );
+            try {
+              const updated = await sourceWithCurrentStyles(
+                store,
+                project,
+                body.path,
+                body.content,
+                source?.content,
+              );
+              if (
+                updated !== body.content &&
+                Buffer.byteLength(updated) > maxBytes
+              )
+                throw new Error("The updated file would exceed 10 MB.");
+              content = updated;
+            } catch (error) {
+              console.warn(
+                `Cutroom could not update the generated styles in ${body.path}:`,
+                error instanceof Error ? error.message : String(error),
+              );
+            }
             if (!source) {
               checkFolder();
               await mkdir(dirname(absolute), { recursive: true });

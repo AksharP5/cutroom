@@ -3819,11 +3819,6 @@ export function sourceStackingEdits(html: string, scope: CompositionScope) {
   });
 }
 
-export function refreshSourceStacking(html: string, path: string) {
-  const edits = sourceStackingEdits(html, compositionScope(path));
-  return edits.length ? applyEdits(html, edits) : html;
-}
-
 /** Owns the defaults' scope and cascade order. */
 function stackingEdits(
   parsed: ParsedComposition,
@@ -4086,35 +4081,36 @@ function generatedStyleEdits(
   return edits;
 }
 
+export function existingStyleEdits(parsed: ParsedComposition) {
+  const size = compositionSize(parsed.root);
+  return generatedStyleEdits(
+    parsed,
+    storedTimeline(parsed.timeline, size),
+    regionStyle(parsed.timeline, size),
+  ).filter(({ start, end }) => start !== end);
+}
+
+export function refreshSourceStyles(
+  html: string,
+  scope: CompositionScope,
+  styles: Edit[] = [],
+) {
+  const edits = [...styles, ...sourceStackingEdits(html, scope)];
+  return edits.length ? applyEdits(html, edits) : null;
+}
+
 /**
  * The source with each generated stylesheet it has rewritten as this build writes it for the
  * document's own timeline, or null when every one already matches. A file saved by an earlier
  * build keeps its old sheets until something rewrites them, and the preview, the footage pipeline
  * and the export only trust a sheet this build would write. On read only the sheet text changes.
- * On a source save, a sheet generated for the previous version can also disappear with its effect.
  */
-export function refreshGeneratedStyles(
-  parsed: ParsedComposition,
-  known?: ReadonlySet<string | null>,
-) {
-  const size = compositionSize(parsed.root);
-  const edits = generatedStyleEdits(
-    parsed,
-    storedTimeline(parsed.timeline, size),
-    regionStyle(parsed.timeline, size),
-  ).filter(({ start, end, text }) => {
-    if (start === end) return false;
-    if (!known) return !!text;
-    return known.has(
-      parsed.html.slice(start, end).trimEnd().replaceAll("\r\n", "\n"),
-    );
-  });
-  if (
-    !edits.length ||
-    (!known && sourceStackingEdits(parsed.html, parsed.scope).length)
-  )
-    return null;
-  return applyEdits(parsed.html, edits);
+export function refreshGeneratedStyles(parsed: ParsedComposition) {
+  return refreshSourceStyles(
+    parsed.html,
+    parsed.scope,
+    existingStyleEdits(parsed).filter(({ text }) => text),
+  );
 }
 
 /**
