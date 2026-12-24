@@ -3005,7 +3005,8 @@ button.chat-steps[data-finished]:hover {
   background: var(--surface-panel);
   padding: 6px 0 12px;
 }
-.script-full {
+.script-full,
+.script-ends label {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3117,6 +3118,13 @@ button.chat-steps[data-finished]:hover {
 }
 .script-selection-bar .icon-button {
   --size-icon-button: 24px;
+}
+.script-ends {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  order: 1;
+  flex-basis: 100%;
 }
 .script-tighten {
   display: flex;
