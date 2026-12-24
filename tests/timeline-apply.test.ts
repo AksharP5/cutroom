@@ -4501,6 +4501,30 @@ test("Paste Attributes replaces the animation tracks and skips speed ramps on ei
   }
 });
 
+test("Paste Attributes changes, and names, only what differs", () => {
+  const source = clip("source", 0, 0, 90, { scaleX: 1.25, scaleY: 1.25 });
+  const state = timeline([clip("destination", 0, 90, 90)]);
+  const { commands } = pasteAttributes(
+    state,
+    [source],
+    source.id,
+    new Set(["destination"]),
+  );
+  const pasted = run(state, ...commands);
+  expect(pasted.clips[0]).toMatchObject({ scaleX: 1.25, scaleY: 1.25 });
+  expect(
+    editLabel(
+      commands.map((command) => CommandSchema.parse(command)),
+      state,
+      "Paste attributes",
+    ),
+  ).toBe("Set scale to 125%");
+  expect(
+    pasteAttributes(pasted, [source], source.id, new Set(["destination"]))
+      .commands,
+  ).toEqual([]);
+});
+
 test("Paste Attributes skips speed for a video linked to a composition and pastes the rest", () => {
   const source = clip("source", 0, 0, 90, {
     playbackRate: 2,

@@ -170,10 +170,23 @@ export function joinEditLabels(labels: string[], fallback: string) {
   );
 }
 
-/** Clearing the marks after a range delete says nothing the delete does not, so it goes unnamed. */
+/**
+ * A command that says nothing the rest of its batch does not, so it goes unnamed: clearing the
+ * marks after a range delete, or making the track a clip lands on.
+ */
 export const ridesAlong = (command: Command, commands: readonly Command[]) =>
-  command.type === "setRange" &&
-  commands.some((other) => other.type !== "setRange");
+  command.type === "setRange"
+    ? commands.some((other) => other.type !== "setRange")
+    : command.type === "setTrack" &&
+      command.kind !== undefined &&
+      Object.values(command).filter((value) => value !== undefined).length ===
+        3 &&
+      commands.some(
+        (other) =>
+          other.type === "insert" &&
+          (other.track === command.index ||
+            other.linkedAudio?.track === command.index),
+      );
 
 /**
  * Command sentences shared by history, the inspector, review and agent approvals. `past` reads
@@ -207,12 +220,13 @@ export function editLabel(
       ? `${names[0]} and ${names.length - 1} more clips`
       : names.join(" and ");
   };
-  /** A length as people say it: whole tenths of a second, or frames. */
+  /** A length as people say it: tenths of a second when exact or past ten seconds, or frames. */
   const span = (frames: number) => {
     const seconds = timeline
       ? (frames * timeline.fps.den) / timeline.fps.num
       : 0;
-    return seconds >= 1 && Number.isInteger(Number((seconds * 10).toFixed(6)))
+    return seconds >= 10 ||
+      (seconds >= 1 && Number.isInteger(Number((seconds * 10).toFixed(6))))
       ? `${Number(seconds.toFixed(1))} s`
       : `${frames} ${frames === 1 ? "frame" : "frames"}`;
   };
@@ -225,7 +239,11 @@ export function editLabel(
     );
   };
   const labels = commands
-    .filter((command) => !ridesAlong(command, commands))
+    .filter(
+      (command) =>
+        (pending && command.type === "setTrack") ||
+        !ridesAlong(command, commands),
+    )
     .map((command) => {
       switch (command.type) {
         case "move": {
@@ -379,8 +397,8 @@ export function editLabel(
             parts.push(
               scale.every((value) => value === null || value === 1)
                 ? "Reset scale"
-                : command.scale !== undefined && scale[0] === scale[1]
-                  ? `Set scale to ${formatPercent(command.scale ?? 1)}`
+                : scale[0] !== undefined && scale[0] === scale[1]
+                  ? `Set scale to ${formatPercent(scale[0] ?? 1)}`
                   : (["X", "Y"] as const)
                       .flatMap((axis, index) =>
                         scale[index] === undefined
