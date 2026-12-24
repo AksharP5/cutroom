@@ -207,7 +207,7 @@ Q and W ripple trim one clip, including its partners when Linked selection is on
 
 Other unlocked tracks follow the trim when **Sync lock** is on. To trim a shot without shortening a separate music bed, select the shot and turn off Sync lock on the music track. Turning off Auto-select alone won't protect the bed. The trim is refused if it would put protected linked clips out of sync or remove a whole clip on another track. A red bracket marks a clip that would be removed.
 
-Shift+[ and Shift+] trim the start or end of every clip under the playhead on unlocked auto-select tracks to the playhead. With Select they leave gaps. With Trim they close the time as Q and W do.
+Shift+[ and Shift+] trim the start or end of the selected clips under the playhead to the playhead, so B-roll or a title can end early without cutting the shot and voice below it. If none is selected there, they trim every clip under the playhead on unlocked auto-select tracks. With Select they leave gaps. With Trim they close the time as Q and W do.
 
 X and Backspace lift the selection and leave a gap. Shift+X and Delete ripple delete it. A ripple delete that would take an unselected whole clip off another track is refused, the clips in the way get a red bracket, and the viewer says what it would remove and, when one long selected clip such as a music bed causes it, which clip to deselect. With a gap selected, all four keys close it.
 
