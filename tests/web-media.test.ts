@@ -101,11 +101,15 @@ test("a download fetches each address once, points every use at its copy, and un
     join(project.path, "styles/own.css"),
     `.card{background:url("${site}/logo.png")}`,
   );
+  const font = await readFile("src/client/fonts/InstrumentSans-var.woff2");
   const asked = serve({
     [`${site}/take.mp4?v=1&w=2`]: () => new Response(video),
     [`${site}/logo.png`]: () => new Response(picture),
     [`${site}/kit/theme.css`]: () =>
-      new Response(`.bg{background:url(../img/bg.png)}`),
+      new Response(
+        `@font-face{font-family:Example;src:url(../fonts/regular.woff2)}.bg{background:url(../img/bg.png)}`,
+      ),
+    [`${site}/fonts/regular.woff2`]: () => new Response(font),
     [`${site}/img/bg.png`]: () => new Response(picture),
   });
 
@@ -124,6 +128,7 @@ test("a download fetches each address once, points every use at its copy, and un
     download: null,
   });
   expect(asked.toSorted()).toEqual([
+    `${site}/fonts/regular.woff2`,
     `${site}/img/bg.png`,
     `${site}/kit/theme.css`,
     `${site}/logo.png`,
@@ -137,7 +142,12 @@ test("a download fetches each address once, points every use at its copy, and un
   expect(after).toContain(`content="${site}/logo.png"`);
   expect(after).toContain("https://fonts.googleapis.com/css2?family=Inter");
   expect(await source("styles/own.css")).toContain(`url("../assets/logo.png")`);
-  expect(await source("assets/theme.css")).toContain("url(bg.png)");
+  const theme = await source("assets/theme.css");
+  expect(theme).toContain("url(bg.png)");
+  expect(theme).toContain("url(regular.woff2)");
+  expect(await readFile(join(project.path, "assets/regular.woff2"))).toEqual(
+    font,
+  );
 
   expect((await request("history/undo", "POST")).status).toBe(200);
   expect(await source("index.html")).toBe(before);

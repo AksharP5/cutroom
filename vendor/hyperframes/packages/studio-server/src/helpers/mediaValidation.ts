@@ -1,3 +1,4 @@
+// Modified by Cutroom to share actionable media errors with local imports.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
