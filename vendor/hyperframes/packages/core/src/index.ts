@@ -1,3 +1,4 @@
+// Modified by Cutroom to export filmFps for the producer.
 // Types
 export type {
   PlaybackHealthReport,
@@ -176,7 +177,7 @@ export {
   shouldClampResolvedMediaDuration,
   MEDIA_DURATION_CLAMP_EPSILON_SECONDS,
 } from "./compiler/timingCompiler";
-export { closeRoundedCuts } from "./compiler/roundedCuts";
+export { closeRoundedCuts, filmFps } from "./compiler/roundedCuts";
 
 export {
   AUDIO_GROUP_RENDER_ID_ATTR,

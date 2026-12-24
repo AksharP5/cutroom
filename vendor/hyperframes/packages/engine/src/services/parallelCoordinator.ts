@@ -575,7 +575,8 @@ async function captureFrameRange(
     let prev: { idx: number; encodeResult: Promise<Buffer> } | null = null;
     for (const i of taskFrameIndices(task)) {
       if (signal?.aborted) throw new Error("Parallel worker cancelled", { cause: signal?.reason });
-      const time = (i * captureOptions.fps.den) / captureOptions.fps.num;
+      const time =
+        ((renderHost().capturedFrame?.(i) ?? i) * captureOptions.fps.den) / captureOptions.fps.num;
       if (dbg && i < task.startFrame + dbgWin) {
         console.error(`[par:w${task.workerId}] +${Date.now() - dbgT0}ms produce ${i} start`);
       }
@@ -623,7 +624,8 @@ async function captureFrameRange(
   }
   for (const i of taskFrameIndices(task)) {
     if (signal?.aborted) throw new Error("Parallel worker cancelled", { cause: signal?.reason });
-    const time = (i * captureOptions.fps.den) / captureOptions.fps.num;
+    const time =
+      ((renderHost().capturedFrame?.(i) ?? i) * captureOptions.fps.den) / captureOptions.fps.num;
     const fileFrameIdx = i - outputOffset;
 
     let landedFrame: LandedFrame | undefined;

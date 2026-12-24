@@ -1,3 +1,4 @@
+// Modified by Cutroom so a cancelled media request, whose error Bun makes read-only, never stops the server.
 import { Readable } from "node:stream";
 import { terminalFailure, terminalLines, terminalText } from "./terminalText.js";
 
@@ -19,7 +20,7 @@ export function answerFailedRoute(error: Error, request: FailedRequest): Respons
 /** `stream` as a response body. The HTTP server prints a failed read's error itself, so its text is escaped first. */
 export function responseBody(stream: Readable): ReadableStream<Uint8Array> {
   stream.prependListener("error", (error: NodeJS.ErrnoException) => {
-    if (!(error instanceof Error) || Object.isFrozen(error)) return;
+    if (!(error instanceof Error) || error instanceof DOMException || Object.isFrozen(error)) return;
     const stack = terminalLines(error.stack ?? "");
     error.message = terminalText(error.message);
     error.stack = stack;

@@ -1,5 +1,6 @@
 {
   "name": "@hyperframes/studio-server",
+  "x-cutroom-modified": "Cutroom adds the history-host export.",
   "version": "0.10.67",
   "repository": {
     "type": "git",

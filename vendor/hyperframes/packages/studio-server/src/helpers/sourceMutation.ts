@@ -1,3 +1,4 @@
+// Modified by Cutroom to stamp ids into the source as written.
 import { terminalText } from "@hyperframes/core/terminal-text";
 import { replacementTimelineAssetId } from "@hyperframes/core/timeline-asset-id";
 import { parseHTML } from "@hyperframes/parsers/linkedom";

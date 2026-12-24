@@ -1,3 +1,4 @@
+// Modified by Cutroom to name the part of a history the routes call, so a host can bring its own.
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { type Stats, existsSync, statSync, mkdirSync, realpathSync, rmSync } from "node:fs";
@@ -131,7 +132,7 @@ export interface HistoryListItem extends HistoryEntry {
 
 export type HistoryResult =
   | { ok: true; entry: HistoryEntry | null }
-  | { ok: false; conflict: { files: string[]; newer: string[]; writers: HistoryWho[] } };
+  | { ok: false; conflict: { files: string[]; newer: string[]; writers?: HistoryWho[] } };
 
 export type ReleaseBlocker = "turn_open" | "first_copy";
 
@@ -193,6 +194,8 @@ export interface ProjectHistory {
   releaseBlocker(): ReleaseBlocker | null;
   close(): Promise<void>;
 }
+
+export type ServedHistory = Omit<ProjectHistory, "noteUnseen" | "undoNamed" | "releaseBlocker">;
 
 const OUTSIDE: HistoryWho = { kind: "outside", name: "Outside" };
 const OUTSIDE_LABEL = "Changed outside the app";

@@ -838,11 +838,10 @@ async function mountExternalCompositions(
         dropAuthoredCompositionFiles(doc);
         // Resolve parent-relative assets against the fetched composition before mounting.
         rewriteSubCompositionAssetPaths(doc, compositionUrl);
-        const content =
-          (authoredCompositionId ? mountTemplateContent(doc, authoredCompositionId) : null) ??
-          sceneOrFirstTemplateContent(doc);
+        // The compiler mounts a fetched scene's first template, whatever its id.
+        const template = doc.querySelector<HTMLTemplateElement>("template");
         host.setAttribute("data-composition-file", src);
-        const sourceNode = content ?? doc.body;
+        const sourceNode = template ? template.content : doc.body;
         return await mount({
           host,
           authoredCompositionId,

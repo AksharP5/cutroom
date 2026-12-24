@@ -55,7 +55,7 @@ import {
 import { isNonRelativeUrl } from "./assetPaths.js";
 import { rewriteSrcsetUrls } from "./srcset.js";
 import { compileHtml, type MediaDurationProber } from "./htmlCompiler";
-import { closeRoundedCuts } from "./roundedCuts";
+import { closeRoundedCuts, filmFps } from "./roundedCuts";
 import {
   addMissingDocumentTags,
   RUNTIME_BOOTSTRAP_ATTR,
@@ -1222,6 +1222,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
 
   const readSource = options?.stampHfIds ? ensureHfIds : (html: string) => html;
   const rawHtml = readSource(mountedShell ?? entryHtml);
+  const fps = filmFps(rawHtml);
   const compiled = await compileHtml(rawHtml, sourceDir, options?.probeMediaDuration);
 
   if (options?.staticGuard !== false && !mountedShell) {
@@ -1316,7 +1317,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
       if (source === undefined) {
         if (readAllowed(compPath)) assertCompositionFileSize(compPath, srcPath);
         const html = safeReadFile(compPath);
-        source = html === null ? null : closeRoundedCuts(readSource(html));
+        source = html === null ? null : closeRoundedCuts(readSource(html), fps);
         sceneSources.set(compPath, source);
       } else {
         noteRead(compPath);
@@ -1333,7 +1334,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
     // re-pointed at its own directory when its content moves to the root
     // document; project-root refs with no such sibling stay as authored.
     assetExists: (path: string) => {
-      const resolved = resolveEntryPath(path);
+      const resolved = resolveProjectPath(path);
       if (!resolved) return false;
       noteRead(resolved);
       const found = existingInAnyUnicodeForm(projectDir, resolved);

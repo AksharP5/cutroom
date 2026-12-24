@@ -1,3 +1,4 @@
+// Modified by Cutroom to let the preview route bundle another root entry and skip streaming bodies on HEAD.
 import { responseBody } from "@hyperframes/core/failed-response";
 import { terminalFailure, terminalText } from "@hyperframes/core/terminal-text";
 import { referencedFontResponse } from "@hyperframes/share/referencedFont.mjs";

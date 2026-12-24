@@ -1,3 +1,4 @@
+// Modified by Cutroom to release handoff protection once serveWhileOpen tracks the open stream.
 import { terminalText } from "@hyperframes/core/terminal-text";
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";

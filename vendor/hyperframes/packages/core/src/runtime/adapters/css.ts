@@ -16,6 +16,7 @@ export function createCssAdapter(params?: {
 } {
   let entries: Array<{
     el: HTMLElement | SVGGraphicsElement;
+    pseudo: PseudoElement;
     baseDelay: string;
     basePlayState: string;
     cycleSeconds: number;
@@ -159,7 +160,11 @@ export function createCssAdapter(params?: {
     }
   };
 
-  const addEntry = (el: HTMLElement, pseudo: PseudoElement, handles?: Animation[]) => {
+  const addEntry = (
+    el: HTMLElement | SVGGraphicsElement,
+    pseudo: PseudoElement,
+    handles?: Animation[],
+  ) => {
     const style = window.getComputedStyle(el, pseudo || null);
     if (!style.animationName || style.animationName === "none") return;
     const entry = {
@@ -180,7 +185,7 @@ export function createCssAdapter(params?: {
   // creates its animation after discovery; the page snapshot is the only place it shows up.
   const adoptLateAnimations = (live: Map<Element, Animation[]>) => {
     for (const [target, animations] of live) {
-      if (!isHtmlElement(target)) continue;
+      if (!isHtmlElement(target) && !isSvgGraphicsElement(target)) continue;
       for (const animation of animations) {
         const name = (animation.effect as KeyframeEffect).pseudoElement ?? "";
         const pseudo = PSEUDO_ELEMENTS.find((known) => known === name);
@@ -212,15 +217,10 @@ export function createCssAdapter(params?: {
       const all = document.querySelectorAll("*");
       for (const rawEl of all) {
         if (!isHtmlElement(rawEl) && !isSvgGraphicsElement(rawEl)) continue;
-        const style = window.getComputedStyle(rawEl);
-        if (!style.animationName || style.animationName === "none") continue;
-        entries.push({
-          el: rawEl,
-          baseDelay: rawEl.style.animationDelay || "",
-          basePlayState: rawEl.style.animationPlayState || "",
-          ...readAnimationTimes(style),
-          handles: known.get(rawEl),
-        });
+        // A pseudo-element animates only while its element shows; its computed style lasts.
+        for (const pseudo of PSEUDO_ELEMENTS) {
+          addEntry(rawEl, pseudo, known.get(rawEl)?.find((old) => old.pseudo === pseudo)?.handles);
+        }
       }
     },
     getAnimationCycleEndSeconds: () => {

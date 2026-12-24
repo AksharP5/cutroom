@@ -75,7 +75,7 @@ import {
 import { createScrubAudio } from "./scrubAudio";
 import { installEditingAgent } from "./editingAgent";
 import { instantTolerance } from "../clipFacts";
-import { isClipOnScreenAt, isInClipWindow } from "./clipWindow";
+import { isClipOnScreenAt, isClipVisibleAt, isInClipWindow } from "./clipWindow";
 import {
   freezesIfSoughtBeforeFirstPicture,
   isIOS,
@@ -2926,7 +2926,13 @@ export function initSandboxRuntimeModular(): void {
     }
   };
   const placeAtPausedPlayhead = (el: HTMLMediaElement) => {
-    if (state.tornDown || previewSeek?.time !== undefined || clock.isPlaying() || isRenderMode(el))
+    if (
+      state.tornDown ||
+      previewSeek?.time !== undefined ||
+      clock.isPlaying() ||
+      isRenderMode(el) ||
+      window.__cutroomEditMedia?.has(el)
+    )
       return;
     // No full sweep: a clip whose window this metadata moves changes the timing revision, which
     // reseeds the sweep, and one in the window is already visited. Neighbours preload while the
@@ -3078,11 +3084,6 @@ export function initSandboxRuntimeModular(): void {
       mediaEl.addEventListener("loadedmetadata", onMediaLoadedWhileFar);
       mediaEl.addEventListener("error", onMediaErrorForProxy);
 
-      // Proactive proxy-fallback trigger: swap BEFORE the eager load() below, so a
-      // known-hostile asset never error-flashes. No-op in render mode, for
-      // <audio>, or when the codec map is absent.
-      maybeProxyProactively(mediaEl);
-
       if (
         !loadsAhead &&
         remembersLength(mediaEl) &&
@@ -3102,7 +3103,13 @@ export function initSandboxRuntimeModular(): void {
       // Runs only when the timeline is already captured; elements bound before
       // the timeline is ready are re-probed the first time bindMediaMetadataListeners
       // fires after the timeline has been captured (every 30 transport ticks).
-      probeAndCacheVolumeKeyframes(mediaEl, bindMovers);
+      probeAndCacheVolumeKeyframes(
+        mediaEl,
+        bindMovers,
+        volumeKeyframeCache.has(mediaEl)
+          ? undefined
+          : (duration ??= getSafeTimelineDurationSeconds(state.capturedTimeline, 0)),
+      );
       // Compiled pages start the runtime after web fonts, which Chrome reports once the page's clips have loaded.
       const metadataEventHasPassed = mediaEl.readyState >= 1;
       if (metadataEventHasPassed) {
@@ -4008,13 +4015,15 @@ export function initSandboxRuntimeModular(): void {
     visibilityNodes: Element[] = queryForTransport("[data-start], [data-hidden]"),
     timingRevision?: number,
     playedFromSeconds?: number,
-  ) =>
+  ) => {
+    if (currentTime !== pausedPassSeconds) pausedPassSeconds = null;
     withTimingResolver(() => {
       revealedByPlayback = [];
       applyTimedElementVisibility(currentTime, visibilityNodes, timingRevision, playedFromSeconds);
       revealBacking.sync();
       if (revealedByPlayback.length > 0) backRevealedVideos(revealedByPlayback);
     });
+  };
 
   // Images a seek to `time` would reveal undecoded: skipped with their hidden clip, or still loading.
   const undecodedImagesShownAt = (time: number): HTMLImageElement[] =>
@@ -5770,7 +5779,7 @@ export function initSandboxRuntimeModular(): void {
     videosToHold: () => {
       pausedPictures.beginSeek();
       return withTimingResolver(() =>
-        (transportMovableClips(buildRuntimeMediaCache().mediaClips) ?? [])
+        (transportMovableClips(resolveMediaClipIndex().clips) ?? [])
           .map(({ el }) => el)
           .filter(isVideoElement),
       );

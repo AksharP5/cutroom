@@ -1,3 +1,7 @@
+// Modified by Cutroom to apply the monitor volume and silence hidden media without
+// either write being mistaken for an authored volume edit, and to leave held sound unloaded and
+// unseeked on a capture page. A joined audio source starts at its first kept sample. An element
+// the playhead follows can be left unsteered.
 import { isVolumeLocked, setRuntimeVolume, volumeChangedOutsideRuntime } from "./runtimeVolume";
 import { sourceLengthOf } from "./sourceLength";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
@@ -395,10 +399,6 @@ function clampVolume(volume: number): number {
   return Math.max(0, Math.min(1, volume));
 }
 
-function isSilencedByHidden(el: HTMLMediaElement): boolean {
-  return el.closest("[data-hidden]") !== null || isMemberGroupHidden(el.ownerDocument, el);
-}
-
 /**
  * Zero a media element silenced by `data-hidden` without losing its
  * unrecorded script-authored volume baseline or letting the next sync
@@ -573,7 +573,8 @@ function prepareUpcomingMedia(
     return;
   const target = mediaSourceTimeAt(clip, clip.start);
   if (!Number.isFinite(target) || target < 0 || Math.abs(el.currentTime - target) <= 0.001) return;
-  if (!isBufferedAt(el, mediaElementTime(target))) return;
+  // Safari can leave a seek past the buffer pending through the cut. Elsewhere the seek fetches the in-point in time.
+  if (isWebKit() && !isBufferedAt(el, mediaElementTime(target))) return;
   try {
     // A trimmed clip seeked as it opens shows no frame and plays late, then is seeked again while it sounds.
     // Hidden preparation must not hold the visible-frame seek barrier.
@@ -887,17 +888,29 @@ export function syncRuntimeMedia(params: {
       // A data-hidden ancestor is silent in the export (audioMixer.ts drops
       // it), so preview matches. Folded into the per-tick volume, not
       // el.muted (RULES trap: el.muted is the transport's ownership flag).
-      const hidden = isSilencedByHidden(el);
-      const effectiveVolume = hidden ? 0 : clampVolume(authorVolume * userVol);
+      // Two independent ways to be silent, and the second is not an ancestor
+      // question: membership lives on the MEMBER's `data-audio-group`, so a
+      // muted BUS is invisible to `closest()`. The render drops such members
+      // (`memberGroupHidden`), so without this the export was silent where the
+      // fallback played at full level.
+      const silencedByHidden = isSilencedByHidden(el);
+      const effectiveVolume = silencedByHidden ? 0 : clampVolume(authorVolume * userVol);
       const preserveProbeVolume =
         unfadedVolume !== authorVolume &&
         typeof window !== "undefined" &&
         (window as { __HF_EXPORT_RENDER_SEEK_CONFIG?: unknown }).__HF_EXPORT_RENDER_SEEK_CONFIG !=
           null;
-      if (!preserveProbeVolume) {
-        if (!volumeLocked && Math.abs(el.volume - effectiveVolume) > 1e-6)
-          setRuntimeVolume(el, effectiveVolume);
-        lastRuntimeAppliedVolume.set(el, effectiveVolume);
+      const mediaElementRouted =
+        params.isWebAudioMediaElement?.(el) ?? (routed && !params.isWebAudioOwned?.(el));
+      if (!routed) {
+        if (!preserveProbeVolume) {
+          if (!volumeLocked && Math.abs(el.volume - effectiveVolume) > 1e-6)
+            setRuntimeVolume(el, effectiveVolume);
+          lastRuntimeAppliedVolume.set(el, effectiveVolume);
+          lastRuntimeFadedVolume.set(el, authorVolume);
+        }
+      } else if (silencedByHidden && !mediaElementRouted) {
+        silenceRuntimeMedia(el);
       }
       if (unfadedVolume === authorVolume)
         params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain);
@@ -908,7 +921,8 @@ export function syncRuntimeMedia(params: {
       if (mutedElsewhere && !el.muted) el.muted = true;
       // Only a level that stays 0: without a tap, a fade or an envelope that passes through 0 would stay silent.
       const staysSilent =
-        volumeLocked && (hidden || userVol === 0 || (fallbackAuthorVolume === 0 && !tweened));
+        volumeLocked &&
+        (silencedByHidden || userVol === 0 || (fallbackAuthorVolume === 0 && !tweened));
       if (staysSilent) {
         if (!el.muted || (forceMuteAll && !el.defaultMuted)) markMutedForVolume(el, true);
         el.muted = true;

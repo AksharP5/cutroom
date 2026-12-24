@@ -1,12 +1,15 @@
+// Modified by Cutroom to keep a pause of one frame at the film's own rate.
 import { decodeAuthoredAttribute, scanHtmlOpeningTags } from "@hyperframes/parsers";
 import { parseStartExpression } from "@hyperframes/parsers/composition-contract";
 import { templateContent } from "@hyperframes/parsers/sub-composition-validity";
+import { fpsToNumber, parseFps } from "../fps";
 import { parseStrictFiniteTimingNumber } from "../runtime/playbackRate";
 import { MEDIA_START_BASIS_ATTR } from "../mediaTiming";
 import { parseHTMLContent } from "./htmlDocument";
 
-// Times rounded to hundredths end up to 0.01 s apart. A pause of one frame at 60 fps, 0.0167 s, stays.
+// Times rounded to hundredths end up to 0.01 s apart.
 const LONGEST_ROUNDING_SECONDS = 0.0105;
+const MILLISECOND = 0.001;
 const SAME_TIME_SECONDS = 1e-6;
 const MARK = "data-hf-cut-mark";
 const PICTURES = "video, img";
@@ -25,8 +28,10 @@ interface Timed {
  * Rounded times can leave a gap no one cut: 1.433 + 1.433 ends at 2.866, the next clip starts at 2.867, and the frame
  * at 2.86667 is black. The earlier clip then lasts until the next one in its scene, on any track, or the scene's end.
  * A scene keeps its times: held past its end it can be empty, and would cover a video that plays on below it.
+ * A pause of one frame at the film's rate stays, also with its two times rounded to milliseconds.
  */
-export function closeRoundedCuts(html: string): string {
+export function closeRoundedCuts(html: string, fps = filmFps(html)): string {
+  const longest = Math.min(LONGEST_ROUNDING_SECONDS, 1 / fps - MILLISECOND);
   const spans = scanHtmlOpeningTags(html).filter((span) => span.closed);
   const timed = spans.flatMap((span): Timed[] => {
     const start = parseStrictFiniteTimingNumber(read(span, "data-start"));
@@ -38,24 +43,34 @@ export function closeRoundedCuts(html: string): string {
   // Any time on the page a rounding past a clip's end; most pages have none and are never parsed.
   const times = spans.flatMap((span) => [read(span, "data-start"), read(span, "data-duration")]);
   const edges = times.map(parseStrictFiniteTimingNumber).filter((time) => time !== null);
-  if (gapsAfter(timed, edges, SAME_TIME_SECONDS).size === 0) return html;
+  if (gapsAfter(timed, edges, longest, SAME_TIME_SECONDS).size === 0) return html;
 
   const followed = referredNames(spans);
   // A clip that starts relative to this one would move along with its end.
   const isFollowed = ({ span }: Timed) => namesOf(span).some((name) => followed.has(name));
   const clipOf = clipsByElement(html, timed);
   const edits = picturesByScene(clipOf).flatMap((scene) =>
-    [...heldInScene(scene, clipOf, isFollowed)].flatMap(([clip, next]) => lastingUntil(clip, next)),
+    [...heldInScene(scene, clipOf, isFollowed, longest)].flatMap(([clip, next]) =>
+      lastingUntil(clip, next),
+    ),
   );
   return spliced(html, edits);
+}
+
+/** The rate the film's root names. Without one it plays at 30. */
+export function filmFps(html: string): number {
+  const root = scanHtmlOpeningTags(html).find((span) => read(span, "data-composition-id") !== null);
+  const declared = parseFps((root && read(root, "data-fps")) ?? "");
+  return declared.ok ? fpsToNumber(declared.value) : 30;
 }
 
 function heldInScene(
   { pictures, starts, end }: Scene,
   clipOf: ReadonlyMap<Element, Timed>,
   isFollowed: (clip: Timed) => boolean,
+  longest: number,
 ): Map<Timed, number> {
-  const held = gapsAfter([...pictures.values()], [...starts, end]);
+  const held = gapsAfter([...pictures.values()], [...starts, end], longest);
   // Inner ones first: a wrapper lasts longer only if what it shows does.
   for (const [element, clip] of [...pictures].reverse()) {
     const until = held.get(clip);
@@ -64,7 +79,8 @@ function heldInScene(
       const timed = clipOf.get(inner);
       return timed && { start: timed.start, end: held.get(timed) ?? endOf(timed) };
     };
-    const isFull = element.matches(PICTURES) || staysFull(element, endOf(clip), until, windowOf);
+    const isFull =
+      element.matches(PICTURES) || staysFull(element, endOf(clip), until, longest, windowOf);
     if (isFollowed(clip) || !isFull) held.delete(clip);
   }
   return held;
@@ -75,6 +91,7 @@ function staysFull(
   wrapper: Element,
   end: number,
   until: number,
+  longest: number,
   windowOf: (inner: Element) => { start: number; end: number } | undefined,
 ): boolean {
   if (wrapper.querySelector(SCENE)) return false;
@@ -83,7 +100,7 @@ function staysFull(
   for (const inner of timed) {
     const shown = windowOf(inner);
     if (!shown) return false;
-    if (shown.start >= end || shown.end <= end - LONGEST_ROUNDING_SECONDS) away.push(inner);
+    if (shown.start >= end || shown.end <= end - longest) away.push(inner);
     else if (shown.end < until - SAME_TIME_SECONDS) return false;
   }
   const pictures = [...wrapper.querySelectorAll(PICTURES)];
@@ -136,7 +153,8 @@ function spliced(html: string, edits: Edit[]): string {
 function gapsAfter(
   clips: readonly Timed[],
   edges: readonly number[],
-  from = -LONGEST_ROUNDING_SECONDS,
+  longest: number,
+  from = -longest,
 ): Map<Timed, number> {
   const gaps = new Map<Timed, number>();
   const sorted = [...edges].sort((a, b) => a - b);
@@ -145,7 +163,7 @@ function gapsAfter(
     const end = endOf(clip);
     while (i < sorted.length && sorted[i]! <= end + from) i++;
     const gap = (sorted[i] ?? Number.POSITIVE_INFINITY) - end;
-    if (gap > SAME_TIME_SECONDS && gap < LONGEST_ROUNDING_SECONDS) gaps.set(clip, sorted[i]!);
+    if (gap > SAME_TIME_SECONDS && gap < longest) gaps.set(clip, sorted[i]!);
   }
   return gaps;
 }

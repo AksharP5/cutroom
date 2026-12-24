@@ -275,8 +275,14 @@ export async function extractDeferredVideoFramesForChunk(input: {
       sourceOf: (video) => {
         const range = planned.get(video.videoId)!.deferredRange!;
         const remoteUrl = remoteSources.get(range.sourcePath)?.url;
-        const sourcePath = remoteUrl ?? join(input.planDir, ...range.sourcePath.split("/"));
-        if (remoteUrl === undefined && !existsSync(sourcePath)) {
+        if (remoteUrl !== undefined) return remoteUrl;
+        const inPlan = join(input.planDir, ...range.sourcePath.split("/"));
+        const inProject = range.sourcePath.match(/^compiled\/(.+)$/)?.[1];
+        const sourcePath =
+          input.projectDir && inProject && !existsSync(inPlan)
+            ? join(input.projectDir, ...inProject.split("/"))
+            : inPlan;
+        if (!existsSync(sourcePath)) {
           throw new RenderChunkValidationError(
             MISSING_PLAN_ARTIFACT,
             `[renderChunk] planDir is missing the source for video ${JSON.stringify(video.videoId)}: ${range.sourcePath}`,

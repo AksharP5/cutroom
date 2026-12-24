@@ -1,4 +1,3 @@
-// Modified by Cutroom so a video taken over by the footage pipeline finishes waiting on emptied.
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
 import { isUnplayable, mediaSourceTimeAt } from "./media";
 import { freezesIfSoughtBeforeFirstPicture, hasKeptSeek } from "./mediaClock";

@@ -1,10 +1,11 @@
-// Modified by Cutroom to let a host bundle another root composition as the preview entry.
+// Modified by Cutroom to let a host bundle another root composition as the preview entry
+// and bring its own history.
 import type { CanvasResolution } from "@hyperframes/parsers";
 import type { RegistryItem } from "@hyperframes/core";
 import type { BundleOptions } from "@hyperframes/core/compiler";
 import type { HistoryHeldElsewhere } from "./history/heldElsewhere.js";
 import type { HistoryState } from "./history/heldHistory.js";
-import type { ProjectHistory } from "./history/projectHistory.js";
+import type { ServedHistory } from "./history/projectHistory.js";
 
 /** Resolved info about a single project. */
 export interface ResolvedProject {
@@ -113,7 +114,7 @@ export interface StudioRefusal {
   why: StudioRefusalWhy;
 }
 
-type HostHistory = ProjectHistory | HistoryHeldElsewhere | null;
+type HostHistory = ServedHistory | HistoryHeldElsewhere | null;
 
 /**
  * Adapter interface — injected by each consumer to handle host-specific behavior.

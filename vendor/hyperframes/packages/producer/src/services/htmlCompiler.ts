@@ -48,6 +48,7 @@ import {
   COMPOSITION_SOURCE_URL,
   closeRoundedCuts,
   compileTimingAttrs,
+  filmFps,
   injectDurations,
   extractResolvedMedia,
   clampDurations,
@@ -856,6 +857,7 @@ const downloadAsset = (url: string, destDir: string, assets?: AssetDownloads) =>
 interface CompileRun {
   probes: SourceProbes;
   assets: AssetDownloads;
+  fps: number;
 }
 
 async function resolveMediaDuration(
@@ -1024,7 +1026,9 @@ async function compileHtmlFile(
   run?: CompileRun,
   assetRoot?: string,
 ): Promise<{ html: string; unresolvedCompositions: UnresolvedElement[] }> {
-  const { html: staticCompiled, unresolved } = compileTimingAttrs(closeRoundedCuts(html));
+  const { html: staticCompiled, unresolved } = compileTimingAttrs(
+    closeRoundedCuts(html, run?.fps),
+  );
 
   const mediaUnresolved = unresolved.filter(
     (el) => (el.tagName === "video" || el.tagName === "audio") && el.src,
@@ -2930,7 +2934,7 @@ async function compileWithAssets(
   // start.
   assertSubCompositionsUsable(rawHtml, projectDir, assetRoot, outsideFiles);
 
-  const run: CompileRun = { probes: new Map(), assets };
+  const run: CompileRun = { probes: new Map(), assets, fps: filmFps(rawHtml) };
   const { html: compiledHtml, unresolvedCompositions } = await compileHtmlFile(
     rawHtml,
     projectDir,

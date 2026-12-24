@@ -1,3 +1,4 @@
+// Modified by Cutroom to serve a history the host implements itself.
 import {
   newPreviewNonce,
   PREVIEW_NONCE_HEADER,
@@ -12,7 +13,7 @@ import {
   MAX_WINDOW_IDLE_MS,
   UNDO_MODES,
   type HistoryWindow,
-  type ProjectHistory,
+  type ServedHistory,
 } from "../history/projectHistory.js";
 import {
   stepPaths,
@@ -118,7 +119,7 @@ const isSelectorIndex = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 /** What Cmd+Z or Cmd+Shift+Z would revert next, so Studio can name it on its buttons. */
-function nextStep(history: ProjectHistory, direction: "back" | "forward") {
+function nextStep(history: ServedHistory, direction: "back" | "forward") {
   const target = history.next(direction, YOU);
   if (!target) return null;
   const paths = stepPaths(target);
@@ -137,7 +138,7 @@ function plainStep(entry: HistoryEntry | undefined) {
 }
 
 function stateOfHistory(
-  history: ProjectHistory | typeof HISTORY_HELD_ELSEWHERE | null | undefined,
+  history: ServedHistory | typeof HISTORY_HELD_ELSEWHERE | null | undefined,
 ): HistoryState | null {
   if (!history) return null;
   return history === HISTORY_HELD_ELSEWHERE ? { state: "held" } : { state: "open", history };
@@ -235,7 +236,7 @@ async function forward(c: Context, target: string): Promise<Response> {
 async function withHistory(
   adapter: StudioApiAdapter,
   c: Context,
-  task: (history: ProjectHistory, body: Record<string, unknown>) => Promise<unknown> | unknown,
+  task: (history: ServedHistory, body: Record<string, unknown>) => Promise<unknown> | unknown,
   // A 404 sends the CLI to the live owner's lock; a step the person asked for needs the reason.
   statusWhenHeld: 404 | 409 = 404,
 ) {
@@ -258,7 +259,7 @@ async function withHistory(
 /** Studio's history: list, Cmd+Z and Shift+Z, undo with the conflict choice, restore, peek, pin, edit windows. */
 export function registerHistoryRoutes(api: Hono, adapter: StudioApiAdapter): void {
   // ponytail: a window whose close never arrives ends itself when idle; its entry here stays until the server stops.
-  const windows = new Map<string, { history: ProjectHistory; window: HistoryWindow }>();
+  const windows = new Map<string, { history: ServedHistory; window: HistoryWindow }>();
   const base = "/projects/:id/history";
 
   api.get(base, (c) =>

@@ -832,6 +832,15 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
   ];
 
   const app = new Hono();
+  const { captureHeaders, resolveCaptureAsset } = renderHost();
+  if (captureHeaders) {
+    app.use("*", async (c, next) => {
+      await next();
+      for (const [name, value] of Object.entries(captureHeaders(c.req.url))) {
+        c.header(name, value);
+      }
+    });
+  }
   app.onError(answerFailedRoute);
   const htmlCache = new Map<string, { key: string; html: string }>();
   const warnLeftOut = (line: string) => console.warn(`[FileServer] ${terminalText(line)}`);
@@ -865,27 +874,37 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
     // compiledDir (the build's output) wins over projectDir. A candidate `..` pushes outside its root is
     // rejected: `path.join` does not enforce containment, so `GET /../etc/passwd` would be served.
     // compiledDir stays lexical: it links extracted frame directories in from the work directory.
-    const openUnder = (spell: (root: string, file: string) => string | null) => {
+    let file: ReturnType<typeof openRegularFile> = null;
+    if (resolveCaptureAsset) {
       for (const root of compiledDir ? [compiledDir, projectDir] : [projectDir]) {
-        const candidate = spell(root, join(root, relativePath));
-        if (candidate === null) continue;
-        const resolveSymlinks = !allowOutsideProjectAssets && root !== compiledDir;
-        if (!isPathInside(candidate, root, { resolveSymlinks })) continue;
-        if (isPrivateFileUnder(root, candidate, isStudioPrivatePath)) continue;
-        const checksLinks = allowOutsideProjectAssets && root !== compiledDir;
-        if (checksLinks && refusesOutsideLink(root, candidate, warnLeftOut, outsidePolicy))
-          continue;
-        const opened = openRegularFile(candidate);
-        if (opened) return opened;
+        const asset = await resolveCaptureAsset(root, relativePath);
+        if (asset instanceof Response) return asset;
+        if (asset !== null) file = openRegularFile(asset);
+        if (file) break;
       }
-      return null;
-    };
-    // The second pass opens only a name the disk spells in another form: the first already tried this one.
-    const otherForm = (root: string, exact: string) => {
-      const found = existingInAnyUnicodeForm(root, exact);
-      return found === exact ? null : found;
-    };
-    const file = openUnder((_root, exact) => exact) ?? openUnder(otherForm);
+    } else {
+      const openUnder = (spell: (root: string, file: string) => string | null) => {
+        for (const root of compiledDir ? [compiledDir, projectDir] : [projectDir]) {
+          const candidate = spell(root, join(root, relativePath));
+          if (candidate === null) continue;
+          const resolveSymlinks = !allowOutsideProjectAssets && root !== compiledDir;
+          if (!isPathInside(candidate, root, { resolveSymlinks })) continue;
+          if (isPrivateFileUnder(root, candidate, isStudioPrivatePath)) continue;
+          const checksLinks = allowOutsideProjectAssets && root !== compiledDir;
+          if (checksLinks && refusesOutsideLink(root, candidate, warnLeftOut, outsidePolicy))
+            continue;
+          const opened = openRegularFile(candidate);
+          if (opened) return opened;
+        }
+        return null;
+      };
+      // The second pass opens only a name the disk spells in another form: the first already tried this one.
+      const otherForm = (root: string, exact: string) => {
+        const found = existingInAnyUnicodeForm(root, exact);
+        return found === exact ? null : found;
+      };
+      file = openUnder((_root, exact) => exact) ?? openUnder(otherForm);
+    }
 
     if (!file) {
       const font = await referencedFontResponse(projectDir, new URL(c.req.url), c.req.raw.method);

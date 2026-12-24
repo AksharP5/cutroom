@@ -1455,6 +1455,17 @@ export class WebAudioTransport {
     return !this._paused && this._activeSources.some((source) => source.el === el);
   }
 
+  /** Whether this element's native audio output feeds a MediaElementAudioSourceNode
+   *  (where scaling el.volume would compound monitor gain upstream of the graph). */
+  routesMediaElement(el: HTMLMediaElement): boolean {
+    return (
+      !this._paused &&
+      this._activeSources.some(
+        (source) => source.el === el && source.sourceKind === "media-element",
+      )
+    );
+  }
+
   /** The graph this element's sound depends on, whether anything carries it to the output, and whether a decoded
    *  buffer plays it in the element's place. */
   graphFor(

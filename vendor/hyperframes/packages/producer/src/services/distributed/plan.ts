@@ -1343,9 +1343,8 @@ async function compilePlanComposition(
     recursive: true,
     dereference: true,
     filter: (src, dest) => {
-      // cpSync passes the absolute source path. Compare relative-to-projectDir
-      // so a parent directory of projectDir matching a skip name doesn't
-      // false-positive every descendant.
+      // Compare relative to the project so a parent directory matching a skip
+      // name does not exclude every descendant.
       const rel = relative(projectDir, src);
       if (rel === "") return true;
       if (leavesRoot(rel)) return false;
@@ -1358,9 +1357,6 @@ async function compilePlanComposition(
         const policy = { includeScripts: job.config.includeOutsideScripts };
         if (refusesOutsideLink(projectDir, src, warn, policy)) return false;
       } else if (!isSafePath(projectDir, src)) return false;
-      const firstSegment = rel.split(sep, 1)[0];
-      if (firstSegment !== undefined && PLAN_PROJECT_DIR_SKIP_SEGMENTS.has(firstSegment))
-        return false;
       return !(options.linkedMedia && placePlanMedia(src, dest, rel, options.linkedMedia));
     },
   });

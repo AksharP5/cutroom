@@ -1,3 +1,4 @@
+// Modified by Cutroom to report a history the host implements itself.
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { terminalText } from "@hyperframes/core/terminal-text";
@@ -11,6 +12,7 @@ import {
   readProjectHistory,
   type ProjectHistory,
   type ProjectHistoryView,
+  type ServedHistory,
 } from "./projectHistory.js";
 
 /** Between these, a holder is told from its pid alone: proving which process has that pid can start another one. */
@@ -20,7 +22,7 @@ const RELEASING_MS = 10_000;
 export type HistoryState =
   | { state: "held" }
   | { state: "free"; view: ProjectHistoryView }
-  | { state: "open"; history: ProjectHistory };
+  | { state: "open"; history: ServedHistory };
 
 export interface HeldHistoryOptions {
   projectDir: string;
