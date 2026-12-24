@@ -2378,7 +2378,11 @@ function installPreviewBridge(
    * nothing changed, when the page must keep its own. Going back to what the page played before may
    * restart the mix: an Undo behind the playhead changes what is heard now.
    */
-  const joinSounds = (sounds: readonly PreviewSound[], goesBack: boolean) => {
+  const joinSounds = (
+    sounds: readonly PreviewSound[],
+    goesBack: boolean,
+    loaded: ReadonlyMap<string, HTMLAudioElement>,
+  ) => {
     const root = document.querySelector(ROOT_COMPOSITION);
     const join = win.__hf?.joinSounds;
     const audio = [...rootMedia("audio")];
@@ -2486,7 +2490,9 @@ function installPreviewBridge(
           changed.push({ element, values: Object.fromEntries(differ) });
       } else {
         const made =
-          (goesBack && spareSounds.get(id)) || parseSound({ id, values, html });
+          loaded.get(id) ??
+          ((goesBack && spareSounds.get(id)) ||
+            parseSound({ id, values, html }));
         if (!made) return false;
         element = made;
         const before = previous;
@@ -2560,6 +2566,51 @@ function installPreviewBridge(
     } else for (const { element } of added) parked.delete(element);
     if (wasRecording) recordRuntime();
     return joined;
+  };
+  /** The newest request to take sounds, which an older one still loading gives way to. */
+  let soundRequest = 0;
+  /**
+   * Loads the new sounds playback is about to reach, away from the page: the runtime stops its
+   * clock at a sound that is not loaded. Null when playback gets there first or a newer request
+   * arrives, and the page keeps the sounds it has.
+   */
+  const loadNewSounds = async (sounds: readonly PreviewSound[]) => {
+    const request = soundRequest;
+    const loaded = new Map<string, HTMLAudioElement>();
+    if (!playRequested) return loaded;
+    const time = () => win.__player?.getTime() ?? 0;
+    const present = new Set([...rootMedia("audio")].map(clipId));
+    const from = time() + STEADY_SECONDS;
+    let first = Infinity;
+    for (const sound of sounds) {
+      const start = Number(sound.values["data-start"]);
+      if (present.has(sound.id) || start < from || start >= from + AUDIO_AHEAD)
+        continue;
+      const made = parseSound(sound);
+      if (!made) continue;
+      made.preload = "auto";
+      made.currentTime = Number(sound.values["data-media-start"] ?? 0);
+      loaded.set(sound.id, made);
+      first = Math.min(first, start);
+    }
+    const ready = (audio: HTMLAudioElement) =>
+      audio.error !== null ||
+      (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !audio.seeking);
+    while (playRequested && ![...loaded.values()].every(ready)) {
+      if (
+        retired ||
+        request !== soundRequest ||
+        time() + STEADY_SECONDS >= first
+      ) {
+        for (const audio of loaded.values()) {
+          audio.removeAttribute("src");
+          audio.load();
+        }
+        return null;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return request === soundRequest ? loaded : null;
   };
   /** Sound near the playhead stays loaded; the rest waits until the playhead comes near. */
   const AUDIO_BEHIND = 2;
@@ -4746,8 +4797,16 @@ function installPreviewBridge(
           return;
         }
         case "sounds": {
-          const shown = state().mixSignature;
+          soundRequest += 1;
           const signature = "signature" in data ? data.signature : null;
+          const loaded =
+            "sounds" in data &&
+            Array.isArray(data.sounds) &&
+            pipelineActive &&
+            signature !== undoneMix
+              ? await loadNewSounds(data.sounds as PreviewSound[])
+              : new Map<string, HTMLAudioElement>();
+          const shown = state().mixSignature;
           const sounds =
             "sounds" in data && Array.isArray(data.sounds)
               ? (data.sounds as PreviewSound[])
@@ -4762,6 +4821,7 @@ function installPreviewBridge(
               : null);
           const applied =
             !!sounds &&
+            !!loaded &&
             pipelineActive &&
             !updatingTiming &&
             !rampFiles.size &&
@@ -4773,6 +4833,7 @@ function installPreviewBridge(
             joinSounds(
               sounds,
               signature === soundsBeneath?.signature || signature === undoneMix,
+              loaded,
             );
           if (applied) {
             const wentBack = before?.signature === signature;

@@ -1017,6 +1017,8 @@ export function connectPreview(
       if (read === soundReads) savedSounds = sounds;
       return sounds;
     },
+    /** Drops a join whose sounds are still loading, as when an Undo comes right after its edit. */
+    dropLoadingSounds: () => void send("sounds"),
     /**
      * Plays saved sounds without stopping what plays, and says whether the page took them. A Play
      * sent after this call starts with them. The page still holds those `beneath`, so they need no
