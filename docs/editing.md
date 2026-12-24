@@ -193,7 +193,7 @@ Dragging a slider, scrubbing a label or holding an arrow key draws the grade in 
 
 **Copy grade** and **Paste grade** in the clip menu apply the editable grade to the selection in one undo step. Effects such as scanlines and grain stay on their original clips. When Colour notes additional source settings, pasting or resetting the grade keeps those settings and the clip's existing LUT. To remove an editable LUT, choose **LUT → None**. A LUT that Cutroom cannot edit stays in the source. You can still change exposure and the other colour controls.
 
-If a video or image appears more than once on the timeline, Colour starts on **Whole file** unless this clip already has its own grade. Choose **This clip** for just this shot. The target stays visible as you scroll. Hover over the source or focus it with the keyboard to read the full path.
+If a video or image appears more than once on the timeline, Colour starts on **Whole file** unless this clip already has its own grade or colour effects. Choose **This clip** for just this shot. The target stays visible as you scroll. Hover over the source or focus it with the keyboard to read the full path.
 
 **Whole file** edits the shared grade for that file, including pieces you split, paste or add later. Clips with their own grades keep them. If the selected shot says **Clip grade kept**, source edits won't change that shot. Choose **This clip → Reset to source** to make it follow the source grade again. Editing **This clip** starts from the clip's current grade and affects only that clip. Each change is one undo step. A clip in a hand-written colour group says so and is edited in the source code.
 
