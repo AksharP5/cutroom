@@ -141,7 +141,7 @@ The timeline marks a clip's keyframes with diamonds along the foot of its body, 
 
 - Click a diamond to move the playhead to it.
 - Drag it along the clip to retime the keyframes on that frame as one undo step; Esc during the drag puts it back. A keyframe cannot move onto another of the same property or off the clip.
-- Right-click it to set the ease of the keyframes on its frame (Linear, Ease in, Ease out, Ease in and out, or Hold, which keeps the value until the next keyframe) or to delete them. A held keyframe is drawn square. An ease shapes the motion from its keyframe to the next.
+- Right-click it to set the ease of the keyframes on its frame (Linear, Ease in, Ease out, Ease in and out, or Hold, which keeps the value until the next keyframe) or to delete them. A held keyframe is drawn square. An ease shapes the motion from its keyframe to the next. An agent can also give a keyframe a custom curve, which plays and exports the same way.
 
 To work on one property at a time, open the clip: press the arrow beside its name, or Shift+C with the clip selected. A row opens under its track for each property it animates, in place of the diamonds on the clip.
 

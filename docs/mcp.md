@@ -626,7 +626,7 @@ Position, Scale, Rotation, Crop and Opacity can be keyframed on a visual clip. `
 }
 ```
 
-A property holds its first value before its first keyframe and its last value after its last. `ease` shapes the motion to the next keyframe: `linear`, `ease-in`, `ease-out`, `ease-in-out`, or `hold`, which keeps the value until the next one. `position` and `scale` values are `{ x, y }`, `crop` is `{ top, right, bottom, left }`, and `rotation` and `opacity` are numbers.
+A property holds its first value before its first keyframe and its last value after its last. `ease` shapes the motion to the next keyframe: `linear`, `ease-in`, `ease-out`, `ease-in-out`, or `hold`, which keeps the value until the next one. For any other curve, give the four numbers of a CSS `cubic-bezier`: `[0.2, 0, 0, 1]` starts fast and lands softly, and `[0.34, 1.56, 0.64, 1]` passes the next value and settles back. The first and third numbers run from 0 to 1, the second and fourth from -1 to 2. `position` and `scale` values are `{ x, y }`, `crop` is `{ top, right, bottom, left }`, and `rotation` and `opacity` are numbers.
 
 Three commands edit single keyframes, each one undo step:
 
