@@ -59,7 +59,7 @@ import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { listMedia } from "./media";
 import { mediaUses, removeMedia, renameMedia } from "./mediaFiles";
-import { ReviewFileError, addAnnotation } from "./review";
+import { ReviewFileError, addAnnotation, reviewPosition } from "./review";
 import type { ReviewService } from "./review";
 import { ProjectFolderChangedError, readSource } from "./store";
 import {
@@ -196,7 +196,10 @@ export function createProjectRoutes(
     return c.json({
       ...document,
       annotations: document.annotations.map(
-        ({ status: _status, ...annotation }) => annotation,
+        ({ status: _status, position, ...annotation }) => ({
+          ...annotation,
+          ...reviewPosition(position),
+        }),
       ),
     });
   });
