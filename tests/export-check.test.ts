@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { renameSync } from "node:fs";
+import { mkdtemp, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkExport } from "../src/server/hyperframes/exportCheck";
@@ -70,7 +71,6 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     const root = await mkdtemp(join(tmpdir(), "cutroom-replaced-"));
     const workers = createRenderWorkers({
       scratchDir: join(root, "scratch"),
-      published: async (_, path) => rename(join(root, "source.mp4"), path),
     });
     try {
       await Bun.$`ffmpeg -v error -f lavfi -i color=red:s=320x240:r=30:d=1 -c:v libx264 ${join(root, "source.mp4")}`;
@@ -82,6 +82,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       );
       const events: string[] = [];
       workers.subscribe((job) => {
+        if (job.checks?.status === "checking")
+          renameSync(join(root, "source.mp4"), job.outputPath);
         if (job.status === "complete" && job.checks)
           events.push(job.checks.status);
       });

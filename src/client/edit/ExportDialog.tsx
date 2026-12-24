@@ -436,6 +436,7 @@ function ExportDialog({
   const format: ExportFormat = forResolve ? "mov" : target;
   const video = !forResolve && format !== "wav";
   const [scene, setScene] = useState<ExportScene | "cut">("cut");
+  const [includeOverlays, setIncludeOverlays] = useState(true);
   const hasScenes =
     video && timeline?.clips.some((clip) => clip.scene || clip.sceneSteps);
   const [copyMedia, setCopyMedia] = useState(false);
@@ -473,7 +474,9 @@ function ExportDialog({
       current = false;
     };
   }, [gpuAvailable]);
-  const baseFilename = exportFilename(name, format);
+  const layout = hasScenes && scene !== "cut" ? scene : undefined;
+  const single = layout === "camera" || layout === "screen";
+  const baseFilename = exportFilename(name, format, layout);
   const [filename, setFilename] = useState<{
     value: string;
     raw: boolean;
@@ -716,7 +719,8 @@ function ExportDialog({
       chapters: chapters || undefined,
       captions: captions ? "srt" : undefined,
       stems: stems || undefined,
-      scene: hasScenes && scene !== "cut" ? scene : undefined,
+      scene: layout,
+      includeOverlays: single ? includeOverlays : undefined,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0].message);
@@ -775,6 +779,12 @@ function ExportDialog({
     job.outputPath.split(/[\\/]/).at(-1) === renamed.to
       ? `Saved as ${renamed.to} because ${renamed.from} already exists.`
       : null;
+  useEffect(() => {
+    if (!visible || job?.status === "complete") {
+      setScene("cut");
+      setIncludeOverlays(true);
+    }
+  }, [visible, job?.status]);
   if (!visible) return null;
   return (
     <>
@@ -950,6 +960,18 @@ function ExportDialog({
                           })),
                         ]}
                       />
+                    </label>
+                  )}
+                  {single && (
+                    <label className="export-check">
+                      <input
+                        type="checkbox"
+                        checked={includeOverlays}
+                        onChange={(event) =>
+                          setIncludeOverlays(event.target.checked)
+                        }
+                      />
+                      Include B-roll, titles and captions
                     </label>
                   )}
                   {forResolve && (

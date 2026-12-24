@@ -168,11 +168,7 @@ export function createProjectRoutes(
     const project = await store.get(c.req.param("id"));
     if (query.directory && !isAbsolute(query.directory))
       throw new HttpError(400, "Enter an absolute output folder.");
-    const defaultDirectory = await projectStatePath(
-      project,
-      ".cutroom/renders",
-      true,
-    );
+    const defaultDirectory = await projectStatePath(project, "renders", true);
     const directory =
       !query.directory || query.directory === defaultDirectory
         ? defaultDirectory
