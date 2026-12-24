@@ -12,6 +12,7 @@ import { createStudioApi } from "@hyperframes/studio-server";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { createThumbnailRenderer } from "../src/server/hyperframes/thumbnails";
+import { LIBRARY_RELEASE } from "../src/server/library/registry";
 import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createReviewService } from "../src/server/projects/review";
 import { createProjectStore } from "../src/server/projects/store";
@@ -328,6 +329,33 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(differentVersion.status).toBe(204);
     } finally {
       await client.close();
+      await fixture.close();
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!browserExecutable())(
+  "a frame saved under one HyperFrames release is drawn again under the next",
+  async () => {
+    const fixture = await captureFixture();
+    const { version } = LIBRARY_RELEASE;
+    const frame = (saved = "") =>
+      fetch(
+        `${fixture.baseUrl}${frameCaptureUrl(fixture.project.id, {
+          time: 1.5,
+          compositionPath: "index.html",
+        })}${saved}`,
+      );
+    try {
+      expect((await frame()).status).toBe(200);
+      expect((await frame("&cached=1")).status).toBe(200);
+      Object.assign(LIBRARY_RELEASE, { version: `${version}-next` });
+      expect((await frame("&cached=1")).status).toBe(204);
+      expect((await frame()).status).toBe(200);
+      expect((await frame("&cached=1")).status).toBe(200);
+    } finally {
+      Object.assign(LIBRARY_RELEASE, { version });
       await fixture.close();
     }
   },

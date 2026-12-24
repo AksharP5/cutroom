@@ -111,6 +111,7 @@ import {
   createThumbnailRenderer,
   thumbnailRendererVersion,
 } from "./thumbnails";
+import { LIBRARY_RELEASE } from "../library/registry";
 import { STAGING_PREFIX, createRenderWorkers } from "./jobs";
 import { createRenderIndex, projectOutputs } from "./renders";
 import { renderCacheConfig } from "./renderCache";
@@ -269,6 +270,7 @@ export function createHyperframesApi(
       .update(
         JSON.stringify([
           thumbnailRendererVersion,
+          LIBRARY_RELEASE.version,
           url.searchParams.get("v") ?? "",
           Number.isFinite(time) ? time : 0.5,
         ]),
