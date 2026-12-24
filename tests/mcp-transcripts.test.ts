@@ -337,6 +337,26 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
       }),
     );
     const ids = layout.lines.flat();
+    const appearance = {
+      textColor: "#ffeedd",
+      highlightColor: "#123abc",
+      wordsPerLine: 1,
+    };
+    await call("captions_edit", {
+      edit: { action: "layout", transcriptId: transcript.id, ...appearance },
+    });
+    expect(await call("captions_list", {})).toMatchObject({
+      captions: [{ layout: appearance, stale: false, handEdits: [] }],
+    });
+    await call("captions_edit", {
+      edit: {
+        action: "layout",
+        transcriptId: transcript.id,
+        textColor: null,
+        highlightColor: null,
+        wordsPerLine: null,
+      },
+    });
     const chosen = {
       lines: [ids.slice(0, 2), ids.slice(2)],
       bottom: 45,

@@ -153,3 +153,78 @@ test("a running tool cannot expire, and its completion starts a fresh idle perio
     await handler.dispose();
   }
 });
+
+test("a cancelled call, or one whose session ends, stops counting as running", async () => {
+  const clock = manualClock();
+  const entered = [
+    Promise.withResolvers<void>(),
+    Promise.withResolvers<void>(),
+  ];
+  let calls = 0;
+  const handler = createMcpHttpHandler(
+    {
+      fetch: () => {
+        entered[calls++]!.resolve();
+        return new Promise(() => {});
+      },
+    },
+    clock,
+  );
+  let open = 0;
+  const client = new Client({ name: "Cancelled call", version: "1" });
+  const transport = new StreamableHTTPClientTransport(new URL(base), {
+    fetch: async (url, init) => {
+      open++;
+      return handler(new Request(url, init)).finally(() => open--);
+    },
+  });
+  await client.connect(transport);
+  try {
+    const cancel = new AbortController();
+    const create = (signal?: AbortSignal) =>
+      client
+        .callTool(
+          { name: "project_create", arguments: { name: "Cut" } },
+          undefined,
+          { signal },
+        )
+        .catch(() => "ended");
+    const cancelled = create(cancel.signal);
+    await entered[0]!.promise;
+    cancel.abort();
+    expect(await cancelled).toBe("ended");
+    await Bun.sleep(20);
+    expect(open).toBe(0);
+    expect(clock.pending()).toBe(1);
+
+    const cutOff = create();
+    await entered[1]!.promise;
+    await transport.terminateSession();
+    expect(await cutOff).toBe("ended");
+    expect(open).toBe(0);
+    expect(handler.sessions()).toBe(0);
+  } finally {
+    await client.close();
+    await handler.dispose();
+  }
+});
+
+test("a write cut off midway says it may have been made", async () => {
+  const handler = createMcpHttpHandler({
+    fetch: async (_url, init) => {
+      throw new Error(`${init?.method} cut off.`);
+    },
+  });
+  const { client } = await connect(handler);
+  const text = async (name: string, args: Record<string, unknown>) =>
+    JSON.stringify((await client.callTool({ name, arguments: args })).content);
+  try {
+    expect(await text("project_create", { name: "Cut" })).toContain(
+      "POST cut off. The change may have been made. Read the project before trying again.",
+    );
+    expect(await text("projects_list", {})).not.toContain("may have been made");
+  } finally {
+    await client.close();
+    await handler.dispose();
+  }
+});

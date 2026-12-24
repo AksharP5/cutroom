@@ -159,6 +159,7 @@ import { undeclaredFontReason } from "./titles";
 import {
   GradeLutSaveSchema,
   GradeMatchSchema,
+  needsGradeCapture,
 } from "../../shared/timeline/grade";
 import { matchGrade } from "../grade/match";
 import { addLut, bakeGrade, readCube } from "../grade/luts";
@@ -1617,6 +1618,11 @@ export function createTimelineRoutes(
     const { parsed } = await read(project, composition);
     const clip = parsed.timeline.clips.find((each) => each.id === input.clipId);
     if (!clip) throw new HttpError(404, `There is no clip ${input.clipId}.`);
+    if (needsGradeCapture(clip.gradeExtras))
+      throw new HttpError(
+        422,
+        "A LUT can't reproduce this clip's source effects or external LUT.",
+      );
     if (!clip.grade)
       throw new HttpError(
         409,

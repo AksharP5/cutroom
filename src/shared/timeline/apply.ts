@@ -1302,6 +1302,7 @@ function run(
         carve: null,
         // The still is the source's frame, so the same grade draws it as the clip showed it.
         grade: video.grade,
+        ...(video.gradeExtras && { gradeExtras: video.gradeExtras }),
         background: null,
         enabled: video.enabled,
         startRef: replace ? video.startRef : null,
@@ -2678,6 +2679,11 @@ function run(
             "unsupported",
             target.sourceRestrictions.grade,
           );
+        if (target.gradeExtras === "lut" && command.grade?.lut !== undefined)
+          throw new TimelineError(
+            "unsupported",
+            "Edit this LUT in the source.",
+          );
       }
       const graded = command.grade && editGrade(target.grade, command.grade);
       if (graded && "refusal" in graded)
@@ -2793,7 +2799,11 @@ function run(
               style: editStyle(clip.style, command.style),
             }),
             ...(command.grade !== undefined && {
-              grade: graded ? graded.grade : null,
+              grade: graded
+                ? graded.grade
+                : target.gradeExtras && target.grade?.lut
+                  ? { lut: target.grade.lut }
+                  : null,
               gradeFrom: undefined,
             }),
             ...(command.background !== undefined && {
@@ -3810,7 +3820,7 @@ function followSourceGrade(clip: Clip, grades: Timeline["sourceGrades"]): Clip {
     const { gradeFrom: _, ...own } = clip;
     return { ...own, grade: null };
   }
-  return source && clip.grade === null
+  return source && clip.grade === null && !clip.gradeExtras
     ? { ...clip, grade: source, gradeFrom: "source" }
     : clip;
 }

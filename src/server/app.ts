@@ -1,13 +1,14 @@
-import { existsSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { z } from "zod";
+import { installedLauncher, managedInstall } from "../../scripts/install";
 import { formatValidationError } from "../shared/validationError";
 import { HttpError } from "../shared/errors";
+import { NO_ENV_FILE } from "../local/server";
 import { version } from "../shared/version";
 import { createAgentRoutes, createAgentService } from "./agents";
 import { createHyperframesApi } from "./hyperframes/api";
@@ -17,7 +18,7 @@ import { createProjectRoutes } from "./projects/routes";
 import { createMediaImportRoutes } from "./projects/mediaImportRoutes";
 import { sweepMediaImports } from "./projects/mediaImport";
 import { createDuplicateRoutes, sweepDuplicates } from "./projects/duplicate";
-import type { Project } from "../shared/project";
+import type { Project, RunningWork } from "../shared/project";
 import { createProjectStore, trackEditReceipt } from "./projects/store";
 import {
   EDIT_HISTORY_HEADER,
@@ -55,15 +56,15 @@ export async function createApp(
 ) {
   process.env.HYPERFRAMES_NO_TELEMETRY = "1";
   process.env.DO_NOT_TRACK = "1";
+  const defaultDataDir = join(homedir(), ".local", "share", "cutroom");
+  const defaultProjectsDir = join(homedir(), "Videos", "Cutroom");
   const dataDir = resolve(
-    options.dataDir ??
-      process.env.CUTROOM_DATA_DIR ??
-      join(homedir(), ".local", "share", "cutroom"),
+    options.dataDir ?? process.env.CUTROOM_DATA_DIR ?? defaultDataDir,
   );
   const projectsDir = resolve(
     options.projectsDir ??
       process.env.CUTROOM_PROJECTS_DIR ??
-      join(homedir(), "Videos", "Cutroom"),
+      defaultProjectsDir,
   );
   const port = options.port ?? Number(process.env.CUTROOM_PORT || 4317);
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -142,16 +143,33 @@ export async function createApp(
     return c.json({ error: error.message }, 500);
   });
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-  const mcpPaths = resolveManagedMcpPaths(root, process.execPath);
-  const mcpCommand = [
-    "env",
-    `CUTROOM_DATA_DIR=${dataDir}`,
-    ...(port === 4317 ? [] : [`CUTROOM_URL=${baseUrl}`]),
-    mcpPaths.execPath,
-    join(mcpPaths.root, "src/server/mcp/stdio.ts"),
-  ]
-    .map((argument) => `'${argument.replaceAll("'", "'\\''")}'`)
-    .join(" ");
+  const install = managedInstall(root);
+  const mcpCommand = () => {
+    const launcher = install && installedLauncher(install.installRoot);
+    const settings = [
+      ...(dataDir === defaultDataDir ? [] : [`CUTROOM_DATA_DIR=${dataDir}`]),
+      ...(projectsDir === defaultProjectsDir
+        ? []
+        : [`CUTROOM_PROJECTS_DIR=${projectsDir}`]),
+      ...(port === 4317 ? [] : [`CUTROOM_PORT=${port}`]),
+    ];
+    return [
+      ...(settings.length ? ["env", ...settings] : []),
+      ...(launcher
+        ? [Bun.which("cutroom") === launcher ? "cutroom" : launcher, "mcp"]
+        : [
+            install ? join(install.runtimeBin, "bun") : process.execPath,
+            NO_ENV_FILE,
+            join(install?.root ?? root, "src/server/mcp/stdio.ts"),
+          ]),
+    ]
+      .map((argument) =>
+        /^[\w@%+=:,./-]+$/.test(argument)
+          ? argument
+          : `'${argument.replaceAll("'", "'\\''")}'`,
+      )
+      .join(" ");
+  };
   /** Work in a project that must finish before it can leave the list or be copied. */
   const busy = (project: Project, then: string, caller?: "agent") => {
     if (editor.runningExport(project.id))
@@ -187,6 +205,18 @@ export async function createApp(
     matteService,
   );
   const variables = createVariableRoutes(projects, review);
+  const activeWork = async () => ({
+    exporting: (await projects.list()).some(
+      ({ id }) => !!editor.runningExport(id),
+    ),
+    agentRunning: agents
+      .list()
+      .some(({ status }) => status === "running" || status === "waiting"),
+    transcribing: transcripts.running(),
+    importing: mediaImport.running(),
+    removingBackground: matteService.running(),
+    duplicating: duplicates.running(),
+  });
   app.route(
     "/api/cutroom",
     createWorkspaceRoutes({
@@ -194,25 +224,15 @@ export async function createApp(
       review,
       dataDir,
       projectsDir,
-      mcpCommand,
+      get mcpCommand() {
+        return mcpCommand();
+      },
       subscribePreview: editor.subscribe,
       subscribeAnimationFeedback: timeline.subscribeAnimationFeedback,
       subscribeExports: editor.subscribeExports,
       subscribeVariables: variables.subscribe,
       subscribeMattes: mattes.mattes.subscribe,
-      activeWork: async () => {
-        const list = await projects.list();
-        const exporting = list.some((project) =>
-          Boolean(editor.runningExport(project.id)),
-        );
-        const agentRunning = agents
-          .list()
-          .some(
-            (session) =>
-              session.status === "running" || session.status === "waiting",
-          );
-        return { exporting, agentRunning };
-      },
+      activeWork,
     }),
   );
   app.route(
@@ -228,6 +248,13 @@ export async function createApp(
       media.media.filmstripState,
     ),
   );
+  app.get("/api/cutroom/projects/:id/running", async (c) => {
+    const { id } = await projects.get(c.req.param("id"));
+    return c.json({
+      transcription: transcripts.runningJob(id),
+      mediaImport: mediaImport.ofWindow(id),
+    } satisfies RunningWork);
+  });
   app.route("/api/cutroom", duplicates.api);
   app.route("/api/cutroom", timeline);
   app.route("/api/cutroom", variables);
@@ -285,6 +312,8 @@ export async function createApp(
     review,
     editor,
     mediaImport,
+    activeWork,
+    mcpSessions: mcp.sessions,
     dispose() {
       closing = true;
       return (shutdown ??= (async () => {
@@ -313,39 +342,5 @@ export async function createApp(
           );
       })());
     },
-  };
-}
-
-/**
- * When running from a managed desktop install (`<installRoot>/<version>/resources/app`),
- * point external MCP commands through `<installRoot>/current` so saved commands keep working
- * after auto-updates prune older versions.
- */
-export function resolveManagedMcpPaths(
-  root: string,
-  execPath: string,
-): { root: string; execPath: string } {
-  const resolvedRoot = resolve(root);
-  if (
-    basename(resolvedRoot) !== "app" ||
-    basename(dirname(resolvedRoot)) !== "resources"
-  )
-    return { root: resolvedRoot, execPath };
-  const versionDir = resolve(resolvedRoot, "../..");
-  if (!existsSync(join(versionDir, ".cutroom-install.json")))
-    return { root: resolvedRoot, execPath };
-  const currentLink = join(dirname(versionDir), "current");
-  try {
-    if (!lstatSync(currentLink).isSymbolicLink())
-      return { root: resolvedRoot, execPath };
-  } catch {
-    return { root: resolvedRoot, execPath };
-  }
-  const versionPrefix = `${versionDir}/`;
-  return {
-    root: join(currentLink, "resources", "app"),
-    execPath: execPath.startsWith(versionPrefix)
-      ? join(currentLink, execPath.slice(versionPrefix.length))
-      : execPath,
   };
 }

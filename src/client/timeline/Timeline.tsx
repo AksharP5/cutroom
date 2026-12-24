@@ -732,7 +732,7 @@ const Ruler = memo(function Ruler({
   const [revealed, setRevealed] = useState(reveal);
   if (reveal !== revealed) {
     setRevealed(reveal);
-    setFlash(reveal);
+    setFlash(reveal?.quiet ? null : reveal);
   }
   // Ticks closer than their own width draw as one. Clustered before the view is cut, so a cut
   // keeps its company as the ruler scrolls.
@@ -1363,6 +1363,9 @@ export function Timeline({
   const frames = timelineFrames(timeline);
   const totalFramesRef = useRef(frames);
   totalFramesRef.current = frames;
+  const footage = timeline.clips.some(
+    (clip) => !clip.title && !clip.adjustment,
+  );
   const reviewEntries = useTimeline((state) => state.view?.reviewEntries);
   const agentChangeIds = useMemo(
     () => (agentChanges?.size ? [...agentChanges] : undefined),
@@ -1962,7 +1965,11 @@ export function Timeline({
     if (!view || left === source.composition) return;
     if (left !== null) leavePlace(source.projectId, left, view.placement());
     shownComposition.current = source.composition;
-    view.measure({ frames, fps: { num: fps.num, den: fps.den } });
+    view.measure({
+      frames,
+      fps: { num: fps.num, den: fps.den },
+      footage,
+    });
     view.place(
       placeOf(source.projectId, source.composition) ?? null,
       clock.frame(),
@@ -1972,8 +1979,9 @@ export function Timeline({
     viewport.current?.measure({
       frames,
       fps: { num: fps.num, den: fps.den },
+      footage,
     });
-  }, [frames, fps.num, fps.den]);
+  }, [frames, fps.num, fps.den, footage]);
   useEffect(
     () =>
       useTimeline.subscribe(({ reveal }, prior) => {
