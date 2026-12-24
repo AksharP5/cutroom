@@ -1233,6 +1233,7 @@ export function createTimelineRoutes(
     return {
       label,
       before: current.parsed,
+      shifts,
       history: {
         category: markers
           ? ("marker" as const)
@@ -1391,6 +1392,8 @@ export function createTimelineRoutes(
     ripples: boolean,
     /** Clips a ripple range may take whole from a track that only follows through sync lock. */
     rippleTakes?: ReadonlySet<string>,
+    /** Throws to stop the edit, given the seconds each clip's content moves. */
+    check?: (timeline: Timeline, shifts: ReadonlyMap<string, number>) => void,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1405,6 +1408,7 @@ export function createTimelineRoutes(
       current,
       rippleTakes,
     );
+    check?.(current.parsed.timeline, prepared.shifts);
     return {
       ...(await prepared.save()),
       shiftedClipIds: prepared.shiftedClipIds,

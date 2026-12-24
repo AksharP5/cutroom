@@ -31,7 +31,7 @@ import {
   parseComposition,
   scopeElements,
 } from "../timeline/composition";
-import { scriptUses, withoutNestedTimelines } from "../timeline/splitScript";
+import { withoutNestedTimelines } from "../timeline/splitScript";
 import { projectMutationGuard } from "./authorization";
 import { lockedCompositionTracks } from "./lockedCompositionTracks";
 import { projectWritePath, resolveProjectPath } from "./path";
@@ -478,9 +478,7 @@ function inspect(
       continue;
     }
     scripts.push(parsed);
-    carriedOn ||= !!scriptUses(code)
-      ?.tweens.get(element.attrs.id ?? "")
-      ?.some(({ clock }) => clock.nested);
+    carriedOn ||= withoutNestedTimelines(code).ids.has(element.attrs.id ?? "");
   }
   if (carriedOn)
     snapshot.notices.push("Motion carried on from a cut stays in Source.");

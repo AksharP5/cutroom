@@ -743,6 +743,16 @@ function scriptRanges(
     }
   }
   const tracks = rangeTracks(timeline, true);
+  for (const clip of timeline.clips)
+    if (
+      clip.sourceRestrictions?.words &&
+      tracks.has(clip.track) &&
+      ranges.some(({ from, to }) => clip.start < from && clipEnd(clip) > to)
+    )
+      throw new HttpError(
+        422,
+        splitRefused(clip, clip.sourceRestrictions.words),
+      );
   const shortenThrough = timeline.clips
     .filter(
       (clip) =>
@@ -1393,6 +1403,27 @@ export function cutEdges(
       }),
     }))
     .filter(({ edges }) => edges.length);
+}
+
+/** Refuses an edit that would move one piece of a clip the page animates away from the one before it. */
+export function keepAnimatedPieces(
+  { clips }: Timeline,
+  shifts: ReadonlyMap<string, number>,
+) {
+  for (const clip of clips) {
+    if (!clip.sourceRestrictions?.words) continue;
+    const before = clips.find(
+      (other) =>
+        other.track === clip.track &&
+        other.src === clip.src &&
+        clipEnd(other) === clip.start,
+    );
+    if (before && (shifts.get(before.id) ?? 0) !== (shifts.get(clip.id) ?? 0))
+      throw new HttpError(
+        422,
+        `Script can't change the words at a cut in ${clipName(clip)}. The page animates it, so the piece after the cut would fall out of step. Edit it in the timeline instead.`,
+      );
+  }
 }
 
 /**

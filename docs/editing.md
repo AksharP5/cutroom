@@ -544,21 +544,31 @@ After the edit, Cutroom looks for root-script tweens on the affected clips. When
 A page's styles and scripts often name a clip by its ID. When a razor, a range delete or a ripple cuts such a clip in two, both pieces keep its look and motion:
 
 - The second piece's ID joins each style rule that names the clip, as in `#talk, #talk-k7q2xa { … }`.
-- GSAP calls that name it, such as `tl.to("#talk", { x: 100 }, 2)`, get a copy for the second piece. If the cut moves that piece, its copies move with it. Animation that has to begin partway through goes in a small timeline of its own inside yours, which stays in Source in the Motion section. Callbacks such as `onComplete` stay on the original, so each runs once.
+- GSAP calls that name it, such as `tl.to("#talk", { x: 100 }, 2)`, get a copy for the second piece. If the cut moves that piece, its copies move with it. Animation that has to begin partway through goes in a small timeline of its own inside yours, which stays in Source in the Motion section.
 - A CSS animation carries on through the cut with an `animation-delay`.
 - IDs inside the clip are renamed in the second piece, along with what points at them.
 
 Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pieces back together, and moving a piece later leaves its animation where it was, like any other clip.
 
-Cutroom won't split a clip when it can't be sure the second piece would play the same, and names the reason:
+Cutroom only does this when it can follow everything on the page that might reach the clip. Otherwise it refuses the cut, names the reason and leaves the file as it was. These clips can be cut:
 
-- a script finds the clip with `getElementById` or a variable, or animates it from a loop, condition or function
-- its tweens have no start time, or start from a label or another tween, as `"<"` and `"+=1"` do
-- a tween uses random or function-based values
-- a style rule picks it by its place or excludes it, as in `#title + #talk` and `:not(#talk)`
-- a stylesheet or script file in your project names it
-- several rules set its CSS animation
-- it is a scene written in the page whose script reaches outside it
+- the page's script creates a timeline, then calls `to`, `from`, `fromTo` or `set` on it, or `gsap.set`. Values are plain numbers and text, or constants that hold them, and each start time is a number of seconds
+- one animation at a time moves any one property of the clip
+- styles pick the clip by its ID, class or tag
+
+These are refused:
+
+- pages whose script has a loop, condition, function or callback, and linked script files Cutroom can't follow
+- a class or other selector that animates the clip as well as its ID
+- tweens with staggers, keyframes, random values, or a start from a label or another tween, as `"<"` and `"+=1"` do
+- style rules that pick the clip or its neighbours by place or attribute, as in `#title + #talk`, `:nth-child(2)` and `[data-start="0"]`
+- `url(#…)` in a stylesheet that points inside the clip, and `@import` of anything but web fonts
+- a stylesheet or script file in your project that names the clip
+- a CSS animation set by several rules or marked `!important`
+- inline event handlers inside the clip
+- a scene written in the page whose script reaches outside it
+
+A split and a speed change in the same edit are refused for a clip the page animates. Script doesn't cut these clips either, because restored words would no longer line up with the animation. Cut them in the timeline instead. After that, Script won't bring words back at the cut.
 
 Put motion like that in a [scene file](mcp.md#animated-titles), which can always be cut.
 

@@ -13,8 +13,8 @@ import {
 } from "./composition";
 import type { CompositionMarkup } from "./composition";
 import { mediaFacts } from "./media";
-import { linkedFile } from "./splitPage";
-import type { AnimatedRule, LinkedUses } from "./splitPage";
+import { linkedAddress, linkedFile, linkedIds } from "./splitPage";
+import type { LinkedFile, LinkedUses } from "./splitPage";
 import { declaredFonts } from "./titles";
 
 /** One revision covers both halves of the timeline: composition HTML and its sidecar settings. */
@@ -63,24 +63,34 @@ async function linkedUses(
   composition: string,
   markup: CompositionMarkup,
 ): Promise<LinkedUses | undefined> {
-  const paths = markup
-    .linkedCode()
-    .flatMap((src) => localMediaPath(composition, src) ?? []);
-  if (!paths.length) return;
-  const files = await Promise.all(
-    paths.map((path) => readSource(project, path).catch(() => null)),
-  );
+  const sources = markup.linkedCode();
+  if (!sources.length) return;
   const own = new Set(markup.all.flatMap(({ attrs }) => attrs.id ?? []));
+  const files: LinkedFile[] = [];
   const ids = new Map<string, string>();
-  const animated: AnimatedRule[] = [];
-  for (const file of files) {
-    if (!file || isPinnedGsap(file.content)) continue;
-    const uses = linkedFile(file.path, file.content);
-    animated.push(...uses.animated);
-    for (const id of uses.ids)
-      if (own.has(id) && !ids.has(id)) ids.set(id, file.path);
+  const texts = await Promise.all(
+    sources.map(async (src) => {
+      const path = localMediaPath(composition, src);
+      if (path === null) return { src, path };
+      const file = await readSource(project, path).catch(() => null);
+      return { src, path, text: file?.content };
+    }),
+  );
+  for (const { src, path, text } of texts) {
+    if (path === null) files.push(...linkedAddress(src));
+    if (path === null || text === undefined || isPinnedGsap(text)) continue;
+    const file = linkedFile(path, text);
+    files.push(file);
+    for (const id of linkedIds(file, text, own))
+      if (!ids.has(id)) ids.set(id, path);
   }
-  return { ids, animated };
+  return {
+    files,
+    ids,
+    version: texts
+      .map(({ src, text = "" }) => `${src} ${fileContentVersion(text)}`)
+      .join(),
+  };
 }
 
 /** Families a composition can use: its own `@font-face` rules and those of index.html. */

@@ -11,6 +11,7 @@ import { browserExecutable } from "../src/server/hyperframes/render";
 import { createMotionRoutes } from "../src/server/projects/motion";
 import { createReviewService } from "../src/server/projects/review";
 import { createProjectStore } from "../src/server/projects/store";
+import { createTranscriptService } from "../src/server/transcript/service";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
 
@@ -105,7 +106,7 @@ test("a razor gives the second piece the clip's styles and animation, and undo r
     style: `      #card, .plain { color: red; }
       #card #word { color: blue; }`,
     script: `      gsap.set("#card", { y: 5 });
-      tl.to("#card", { x: 100, duration: 4, onComplete: () => done() }, 1); // slide in
+      tl.to("#card", { x: 100, duration: 4 }, 1); // slide in
       tl.from("#card #word, .plain", { opacity: 0, duration: 1 }, 2);`,
   });
   const f = await fixture(html);
@@ -204,7 +205,13 @@ window.__timelines["scene"] = inner;
   );
   try {
     expect((await f.edit(razor)).status).toBe(200);
-    const second = (await f.source()).split('id="second"')[1]!;
+    const after = await f.source();
+    const scripts = [...after.matchAll(/<script>([^]*?)<\/script>/g)];
+    expect(scripts).toHaveLength(3);
+    expect(
+      () => new Function(scripts.map(([, code]) => code).join(";")),
+    ).not.toThrow();
+    const second = after.split('id="second"')[1]!;
     const name = /data-composition-id="(scene-[\w-]+)"/.exec(second)![1]!;
     const line = /<p id="(line-[\w-]+)"/.exec(second)![1]!;
     expect(second).toContain(`window.__timelines["${name}"] = inner;`);
@@ -222,33 +229,50 @@ const refusals: [
 ][] = [
   [
     "a script that finds it by id",
-    { script: 'document.getElementById("card").textContent = "x";' },
+    { script: 'const card = document.getElementById("card");' },
     "A script finds it by its ID.",
   ],
   [
     "a loop",
     { script: 'for (const x of [1]) tl.to("#card", { x }, 1);' },
-    "Its animation runs from a loop, condition or function.",
+    "A script on this page uses code Cutroom can't follow, such as a loop or a function.",
   ],
   [
-    "a position beside another animation",
-    { script: 'tl.to("#card", { x: 1 }, "<");' },
-    "Its animation is timed from a label or another animation.",
+    "a value that can change",
+    {
+      script:
+        'const far = { x: 100 }; tl.to("#card", { x: far.x, duration: 2 }, 1);',
+    },
+    "Its animation uses more than plain numbers and text.",
   ],
   [
-    "a random value",
-    { script: 'tl.to("#card", { x: "random(0, 9)" }, 1);' },
-    "Its animation uses random, function-based or changing values.",
+    "a class that moves it too",
+    {
+      script:
+        'tl.to("#card", { x: 100, duration: 4 }, 1); tl.to(".clip", { x: 20, duration: 4 }, 1);',
+    },
+    "A script also finds it by something other than its ID.",
   ],
   [
-    "a rule for what stands beside it",
-    { style: "#other + #card { color: red; }" },
-    "A style rule or animation picks it by its place beside other elements.",
+    "two animations of one property at once",
+    {
+      script:
+        'tl.to("#card", { x: 100, duration: 4 }, 1); tl.to("#card", { x: 20, duration: 4 }, 2);',
+    },
+    "Two animations move the same part of it at once.",
   ],
   [
-    "a rule that excludes it",
-    { style: ".clip:not(#card) { color: red; }" },
-    "A style rule or animation names its ID inside another condition, such as :not().",
+    "a rule for the clip after it",
+    { style: "#card + .clip { color: red; }" },
+    "A style rule or animation picks it, or a clip beside it, by its place or attributes.",
+  ],
+  [
+    "a drawing filled by id",
+    {
+      body: clip('<svg><linearGradient id="dye"/><rect id="box"/></svg>'),
+      style: "#box { fill: url(#dye); }",
+    },
+    "A style draws it with an element inside it, by url(#…).",
   ],
   [
     "a linked stylesheet that names it",
@@ -257,10 +281,13 @@ const refusals: [
     { "look.css": "#card { color: red; }" },
   ],
   [
-    "a linked script that names it",
-    { head: '<script src="draw.js"></script>' },
-    "draw.js names its ID.",
-    { "draw.js": 'document.querySelector("#card").remove();' },
+    "a linked script that puts its id together",
+    {
+      head: '<script src="draw.js"></script>',
+      style: "#card { color: red; }",
+    },
+    "draw.js uses code Cutroom can't follow, so it might change it.",
+    { "draw.js": 'document.getElementById("ca" + "rd").remove();' },
   ],
 ];
 for (const [name, parts, reason, files] of refusals)
@@ -281,6 +308,76 @@ for (const [name, parts, reason, files] of refusals)
       await f.close();
     }
   });
+
+test("a split and a speed change in one edit are refused when the page animates the clip", async () => {
+  const html = page({
+    body: `<video id="card" class="clip" src="talk.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>`,
+    script: 'tl.to("#card", { x: 100, duration: 6 }, 0);',
+  });
+  const f = await fixture(html);
+  try {
+    const response = await f.edit(razor, {
+      type: "setTiming",
+      clipId: "second",
+      playbackRate: 2,
+    });
+    expect(response.status).toBe(422);
+    expect(await f.source()).toBe(html);
+  } finally {
+    await f.close();
+  }
+});
+
+test("Script leaves a clip the page animates alone, and still cuts one that is only styled", async () => {
+  const html = (look: { style?: string; script?: string }) =>
+    page({
+      body: `<video id="card" class="clip" src="talk.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>`,
+      ...look,
+    });
+  const animated = html({
+    script: 'tl.to("#card", { x: 100, duration: 6 }, 0);',
+  });
+  const f = await fixture(animated, { "talk.mp4": "media" });
+  const service = createTranscriptService(f.store, f.editInWindow);
+  try {
+    const transcript = await service.importTranscript(f.project, {
+      sourceFile: "index.html",
+      mediaPath: "talk.mp4",
+      language: "en",
+      words: [
+        { id: "one", text: "One", start: 1, end: 2 },
+        { id: "two", text: "Two", start: 3, end: 4 },
+        { id: "three", text: "Three", start: 5, end: 6 },
+      ],
+    });
+    const change = (action: "cut" | "restore") =>
+      service.cutWords(f.project, transcript.id, { wordIds: ["two"], action });
+    await expect(change("cut")).rejects.toThrow("The page animates it");
+    expect(await f.source()).toBe(animated);
+    const ripple: CommandInput = {
+      type: "removeRange",
+      from: 75,
+      to: 135,
+      ripple: true,
+    };
+    expect((await f.edit(ripple)).status).toBe(200);
+    const cut = await f.source();
+    await expect(change("restore")).rejects.toThrow("fall out of step");
+    expect(await f.source()).toBe(cut);
+
+    await writeFile(
+      join(f.project.path, "index.html"),
+      html({ style: "#card { color: red; }" }),
+    );
+    await change("cut");
+    expect((await f.read()).timeline.clips).toHaveLength(3);
+    await change("restore");
+    expect(await f.source()).toContain("color: red");
+  } finally {
+    await service.dispose();
+    await f.close();
+  }
+});
 
 test("a split says nothing about animation it copied, and a later move still does", async () => {
   const f = await fixture(

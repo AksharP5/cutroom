@@ -153,8 +153,15 @@ import {
   localWindows,
 } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
-import { pageUses, splitEdits, splitPiece, splitRefusal } from "./splitPage";
+import {
+  pageNames,
+  pageUses,
+  splitCheck,
+  splitEdits,
+  splitPiece,
+} from "./splitPage";
 import type { LinkedUses, PageUses, SplitPiece } from "./splitPage";
+import { hasRamp } from "../../shared/timeline/speed";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
 import type { TrackMix } from "../../shared/timeline/tracks";
@@ -1323,7 +1330,7 @@ export function projectTimeline(
     sorted(options.silentMedia),
     sorted(options.mediaFiles),
     sorted(options.footageScenes),
-    options.linked && [[...options.linked.ids], options.linked.animated],
+    options.linked?.version,
     Boolean(options.stripAssetRevision),
   ]);
   const kept = projections.get(markup);
@@ -1890,6 +1897,8 @@ function projectMarkup(
           element.openEnd,
           nodes[element.index]!.own[1]?.[0] ?? element.end,
         ),
+      all,
+      root,
       linked,
     ),
     fonts,
@@ -3300,11 +3309,10 @@ function cutAndTextRestrictions(
       }),
     };
   }
-  const split = splitRefusal(parsed.page, element);
   const authoredId = element.attrs.id;
-  const linked = authoredId && parsed.page.linked.ids.get(authoredId);
-  if (authoredId && (parsed.scriptsAndStyles.length || linked)) {
-    let referenced: boolean;
+  const linked = !!authoredId && parsed.page.linked.ids.has(authoredId);
+  let referenced = linked;
+  if (authoredId && !linked && parsed.scriptsAndStyles.length) {
     if (SIMPLE_ID.test(authoredId)) {
       referenced = referencedIds.has(authoredId);
     } else {
@@ -3314,19 +3322,21 @@ function cutAndTextRestrictions(
       );
       referenced = parsed.scriptsAndStyles.some((item) => reference.test(item));
     }
-    if (referenced || linked)
-      return {
-        ...(split && { split }),
-        copy: `Clip ${clip.id} is styled or animated by its id, so a pasted copy would lose that. Edit it in the source instead.`,
-        ...(text && { text }),
-      };
   }
-  if (hasDescendantId(element))
+  if (referenced || hasDescendantId(element)) {
+    const { refusal, animated } = splitCheck(parsed.page, element);
     return {
-      ...(split && { split }),
-      copy: `Clip ${clip.id} contains elements with ids, which a pasted copy would duplicate. Edit it in the source instead.`,
+      ...(refusal && { split: refusal }),
+      ...(animated && {
+        words:
+          "The page animates it, and words brought back later would no longer line up with that. Cut it in the timeline instead.",
+      }),
+      copy: referenced
+        ? `Clip ${clip.id} is styled or animated by its id, so a pasted copy would lose that. Edit it in the source instead.`
+        : `Clip ${clip.id} contains elements with ids, which a pasted copy would duplicate. Edit it in the source instead.`,
       ...(text && { text }),
     };
+  }
   return text ? { text } : undefined;
 }
 
@@ -3387,9 +3397,8 @@ function copyMarkup(
       ),
     ]);
   const own = piece.attributes(
-    element.tag,
     applyAttributeChangesToRecord(element.attrs, changes),
-    true,
+    element.start,
   );
   const replaced = new Set(own.map(([name]) => name));
   return applyEdits(source, [
@@ -3407,7 +3416,7 @@ function copyMarkup(
       );
       const edits = attributeEdits(span, source, [
         ["data-hf-id", null],
-        ...piece.attributes(tag, attrs, false),
+        ...piece.attributes(attrs, element.start + span.start),
       ]);
       if (tag !== "script" && tag !== "style") return edits;
       const length = source.slice(span.end).search(new RegExp(`</${tag}`, "i"));
@@ -4907,6 +4916,11 @@ export function patchComposition(
   }
 
   const inserts = new Map<number, string[]>();
+  const takenIds = new Set([
+    ...parsed.ids,
+    ...parsed.elements.keys(),
+    ...after.clips.map(({ id }) => id),
+  ]);
   let computedLastClip: [string, SourceElement] | undefined | null = null;
   const getLastClip = (): [string, SourceElement] | undefined => {
     if (computedLastClip !== null) return computedLastClip;
@@ -5052,14 +5066,35 @@ export function patchComposition(
         );
       const element = parsed.elements.get(template.id)!;
       const shift = shifts.get(clip.id) ?? 0;
-      const piece = splitPiece(parsed, element, clip.id, {
-        elapsed:
-          toSeconds(clip.start, fps) -
-          shift -
-          (parseNumeric(element.attrs["data-start"]) ??
-            toSeconds(template.start, before.fps)),
-        shift,
-      });
+      const named = !!template.sourceRestrictions?.copy;
+      if (named && pageNames(parsed.page, clip.id))
+        throw new TimelineError(
+          "unsupported",
+          `The page's code already names ${clip.id}. Give the new piece another ID.`,
+        );
+      if (
+        template.sourceRestrictions?.words &&
+        (clip.playbackRate !== template.playbackRate ||
+          hasRamp(clip) ||
+          hasRamp(template))
+      )
+        throw new TimelineError(
+          "unsupported",
+          splitRefused(
+            template,
+            "The page animates it, so its speed can't change in the same edit or along the clip.",
+          ),
+        );
+      const piece = named
+        ? splitPiece(parsed.page, element, clip.id, takenIds, {
+            elapsed:
+              toSeconds(clip.start, fps) -
+              shift -
+              (parseNumeric(element.attrs["data-start"]) ??
+                toSeconds(template.start, before.fps)),
+            shift,
+          })
+        : null;
       if (piece) pieces.push(piece);
       at = elementEnd(parsed, element, template.id);
       anchor = element;
