@@ -146,6 +146,34 @@
   padding-inline: var(--space-1);
   opacity: 1;
 }
+.inspector-parts .inspector-markers li {
+  display: block;
+}
+.inspector-parts .inspector-markers li > button {
+  width: 100%;
+}
+.inspector-parts .inspector-markers li > button::before {
+  content: none;
+}
+.inspector-parts .inspector-markers li > button > svg {
+  flex: none;
+  color: var(--glyph);
+}
+.inspector-parts .inspector-markers li > button[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.inspector-parts .inspector-markers li > button > small {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
+}
+.inspector-motion .inspector-parts-coded {
+  margin-inline: 0;
+  text-align: left;
+}
+.inspector-parts .inspector-motion-tween {
+  margin-left: var(--space-3);
+}
 .inspector-clip {
   display: grid;
   grid-template-columns: var(--space-3) minmax(0, 1fr);
@@ -324,7 +352,7 @@ details.inspector-section:not([open]) {
   background: var(--agent-dash-y) left / var(--stroke-rail) 100% no-repeat;
 }
 :is(.clip-inspector, .review-panel)
-  :is(.inspector-change, .inspector-markers button) {
+  :is(.inspector-change, .inspector-markers li > button) {
   flex: 1;
   min-width: 0;
   min-height: var(--size-ledger-row);
@@ -338,7 +366,7 @@ details.inspector-section:not([open]) {
 }
 .edit-page
   .clip-inspector
-  :is(.inspector-change, .inspector-markers button):focus-visible {
+  :is(.inspector-change, .inspector-markers li > button):focus-visible {
   outline-offset: calc(-1 * var(--focus-ring-width));
 }
 .inspector-change-text {
@@ -376,7 +404,7 @@ details.inspector-section:not([open]) {
 .inspector-change-detail strong {
   font-weight: inherit;
 }
-:is(.inspector-change, .inspector-markers button) time {
+:is(.inspector-change, .inspector-markers li > button) time {
   flex: none;
   color: var(--text-tertiary);
   font: var(--weight-regular) var(--type-2xs) var(--font-num);
@@ -807,7 +835,7 @@ details.inspector-section:not([open]) {
   font-weight: var(--weight-regular);
 }
 /* The flag the ruler draws, in the marker's own colour (see .tl-marker). */
-.inspector-markers button::before {
+.inspector-markers li > button::before {
   content: "";
   flex: none;
   width: var(--size-marker-w);
@@ -815,7 +843,7 @@ details.inspector-section:not([open]) {
   background: var(--marker, var(--marker-grey));
   clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
 }
-.inspector-markers button > span {
+.inspector-markers li > button > span {
   flex: 1;
   min-width: 0;
   overflow: hidden;

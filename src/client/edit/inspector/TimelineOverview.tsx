@@ -11,6 +11,7 @@ import { ChangeList } from "./ChangeList";
 import type { InspectorChange } from "../../../shared/timeline/reviewChanges";
 import { VariablesSection } from "./VariablesSection";
 import { ColorSection } from "./ColorSection";
+import { MotionParts } from "./MotionParts";
 import { lookClip } from "../../../shared/timeline/look";
 import { useWorkspace } from "../../workspace";
 
@@ -93,6 +94,13 @@ export function TimelineOverview({
           )}
         </dl>
       </section>
+      <MotionParts
+        key={`${projectId}:${view.composition}`}
+        projectId={projectId}
+        composition={view.composition}
+        revision={view.revision}
+        fps={fps}
+      />
       <ColorSection
         projectId={projectId}
         composition={view.composition}

@@ -884,9 +884,9 @@ To stop a job:
 
 ## Authored GSAP motion
 
-`motion_read` takes `projectId`, `clipId` and an HTML `composition` (`index.html` by default), including an external scene's file. It returns the clip's inline GSAP animations, each with an `id`, the source `version`, the elements each animation `targets`, and `reason`, `notices` and `sourceOnly` explaining limits. Read again after any conflict.
+`motion_read` takes `projectId`, `clipId` and an HTML `composition` (`index.html` by default), including an external scene's file. Leave out `clipId` to read every animation in the file, including a scene's parts that aren't clips. `name` is then the part's own words or its id, `onClip` says whether it moves a clip, and `startsAt` is when it begins in seconds. It returns the inline GSAP animations, each with an `id`, the source `version`, the elements each animation `targets`, and `reason`, `notices` and `sourceOnly` explaining limits. Read again after any conflict.
 
-`motion_update` takes the same fields with `expectedVersion`, `animationId` and one `change`:
+`motion_update` takes the same fields, with or without `clipId` as you read them, and `expectedVersion`, `animationId` and one `change`:
 
 ```json
 { "kind": "property", "side": "to", "name": "x", "value": 320 }

@@ -2,7 +2,13 @@ import { z } from "zod";
 
 export const MotionReadSchema = z.object({
   composition: z.string().default("index.html"),
-  clipId: z.string().min(1),
+  clipId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "A clip on the composition's timeline. Leave it out for every animation in the file, including parts that aren't clips.",
+    ),
 });
 
 export const MotionChangeSchema = z.discriminatedUnion("kind", [
@@ -36,6 +42,7 @@ export const MotionUpdateSchema = MotionVersionSchema.extend({
 
 export const MotionAddFadeSchema = MotionVersionSchema.extend({
   composition: z.string().min(1),
+  clipId: z.string().min(1),
   frame: z
     .number()
     .int()
@@ -59,6 +66,10 @@ export const MotionSnapshotSchema = MotionReadSchema.extend({
     z.object({
       id: z.string(),
       selector: z.string(),
+      /** The target's own words when it has a few, otherwise its id or class. */
+      name: z.string(),
+      /** It moves a clip on the timeline, whose own Motion shows it too. */
+      onClip: z.boolean(),
       method: z.enum(["to", "from", "fromTo", "set"]),
       targets: z.array(z.string()),
       reason: z.string().nullable(),
@@ -66,6 +77,8 @@ export const MotionSnapshotSchema = MotionReadSchema.extend({
       to: z.record(z.string(), z.number()),
       position: z.number().nullable(),
       startReason: z.string().nullable(),
+      /** Seconds on this composition's timeline, also when `position` is a label or computed. */
+      startsAt: z.number().nullable(),
       duration: z.number().nullable(),
       ease: z.string().nullable(),
       sourceOnly: z.array(z.string()),
