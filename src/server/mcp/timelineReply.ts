@@ -699,6 +699,9 @@ export function editReply(
     ...(!jsonEqual(before.timeline.look, after.timeline.look) && {
       look: after.timeline.look ?? null,
     }),
+    ...(before.timeline.motionBlur !== after.timeline.motionBlur && {
+      motionBlur: after.timeline.motionBlur ?? null,
+    }),
     ...(!jsonEqual(
       before.timeline.sourceGrades,
       after.timeline.sourceGrades,

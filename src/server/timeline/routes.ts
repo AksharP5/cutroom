@@ -607,6 +607,14 @@ export function createTimelineRoutes(
         "unsupported",
         "Change the project format from its main composition.",
       );
+    if (
+      !isTimelinePath(composition) &&
+      batch.commands.some(({ type }) => type === "setMotionBlur")
+    )
+      throw new TimelineError(
+        "unsupported",
+        "Set motion blur on a timeline. A scene takes it from the timeline it plays in.",
+      );
     if (format && batch.commands.length !== 1)
       throw new TimelineError(
         "unsupported",

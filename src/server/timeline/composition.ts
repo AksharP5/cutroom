@@ -8,6 +8,10 @@ import { z } from "zod";
 import { isCompositionVariable } from "@hyperframes/core/variables";
 import { withoutAssetRevision } from "@hyperframes/core/preview-quality";
 import {
+  motionBlurAttributeEdits,
+  readMotionBlurSettings,
+} from "@hyperframes/core/motion-blur-settings";
+import {
   CSS_URL_RE,
   rewriteSrcsetUrls,
 } from "@hyperframes/parsers/asset-paths";
@@ -43,6 +47,7 @@ import {
   firstTextLine,
   isAudioKind,
   KeyframesSchema,
+  MOTION_BLUR_PRESETS,
   SceneStepsSchema,
 } from "../../shared/timeline/schema";
 import { fpsToFfmpegArg, parseFpsWithDefault } from "@hyperframes/core";
@@ -1768,6 +1773,7 @@ function projectMarkup(
     (element) => element.attrs[LOOK_ATTRIBUTE] !== undefined,
   );
   const look = lookElement && readableGrade(lookElement.attrs[GRADE_ATTRIBUTE]);
+  const motionBlur = readMotionBlur(root.attrs);
   const main = readMain(
     root.attrs["data-fx-chain"],
     root.attrs[MAIN_GAIN_ATTRIBUTE],
@@ -1804,6 +1810,7 @@ function projectMarkup(
     ...(authoredAudioGroups.length && { authoredAudioGroups }),
     ...(main && { main }),
     ...(look && { look }),
+    ...(motionBlur && { motionBlur }),
     ...(sourceGradeGroups.size && {
       sourceGrades: Object.fromEntries(
         [...sourceGradeGroups].flatMap(([src, element]) => {
@@ -2238,6 +2245,24 @@ function adoptLayouts(
   });
 }
 const MAIN_GAIN_ATTRIBUTE = "data-cutroom-main-gain";
+
+const noMotionBlur = readMotionBlurSettings(() => null);
+const subtleMotionBlur = { ...noMotionBlur, enabled: true, events: true };
+const motionBlurPresets = {
+  subtle: subtleMotionBlur,
+  strong: { ...subtleMotionBlur, shutterDeg: 720, samples: 64 },
+};
+
+function readMotionBlur(attrs: SourceElement["attrs"]): Timeline["motionBlur"] {
+  const settings = readMotionBlurSettings((name) => attrs[name] ?? null);
+  if (!settings.enabled) return undefined;
+  return (
+    MOTION_BLUR_PRESETS.find((preset) =>
+      Bun.deepEquals(settings, motionBlurPresets[preset]),
+    ) ?? "custom"
+  );
+}
+
 const COLOR_GROUP_ATTRIBUTE = "data-color-group";
 /** Marks Cutroom's `<hf-color-group>` for one source file and names the file. */
 const SOURCE_GRADE_ATTRIBUTE = "data-cutroom-grade-source";
@@ -5210,6 +5235,14 @@ export function patchComposition(
       ],
     );
   }
+  if (before.motionBlur !== after.motionBlur && after.motionBlur !== "custom")
+    rootChanges.push(
+      ...Object.entries(
+        motionBlurAttributeEdits(
+          after.motionBlur ? motionBlurPresets[after.motionBlur] : noMotionBlur,
+        ),
+      ),
+    );
   if (rootChanges.length) {
     recordPass1Attrs(parsed.root, rootChanges);
     edits.push(...openingTagEdits(html, parsed.root, "root", rootChanges));
