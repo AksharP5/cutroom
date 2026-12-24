@@ -17,7 +17,12 @@ export function createPreviewFontFetch({
       unanswered.abort(new Error("Google Fonts did not answer."));
     }, answerMs);
     try {
-      return await fetch(url, { ...init, signal: unanswered.signal });
+      return await fetch(url, {
+        ...init,
+        signal: init?.signal
+          ? AbortSignal.any([init.signal, unanswered.signal])
+          : unanswered.signal,
+      });
     } finally {
       clearTimeout(timer);
     }

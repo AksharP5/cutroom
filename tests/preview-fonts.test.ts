@@ -15,6 +15,8 @@ test("a font server that never answers holds the preview once, and is asked agai
   try {
     const fetchFont = createPreviewFontFetch({ answerMs: 100, restMs: 400 });
     const url = server.url.href;
+    const signal = AbortSignal.abort(new Error("cancelled"));
+    await expect(fetchFont(url, { signal })).rejects.toThrow("cancelled");
     expect(fetchFont(url)).rejects.toThrow("did not answer");
     await Bun.sleep(200);
     answers = true;
