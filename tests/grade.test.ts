@@ -347,6 +347,97 @@ test("grades are refused on sound, out of range, and on authored grades Cutroom 
 const authoredShot = (attribute: string) =>
   page(shot.replace("<video", `<video data-color-grading='${attribute}'`));
 
+test("a vignette edits and resets independently of grain and preset defaults", () => {
+  const original = authoredShot(
+    JSON.stringify({
+      preset: "vintage-wash",
+      details: { grain: 0.1256789, vignetteFeather: 0.25 },
+    }),
+  );
+  const changed = edit(original, [
+    {
+      type: "setClip",
+      clipId: "shot",
+      grade: { details: { vignette: 0.9, vignetteRoundness: -0.4 } },
+    },
+    {
+      type: "setClip",
+      clipId: "shot",
+      grade: { details: { vignetteMidpoint: 0.7 } },
+    },
+  ]);
+  expect(clip(changed, "shot").grade?.details).toEqual({
+    vignette: 0.9,
+    vignetteRoundness: -0.4,
+    vignetteMidpoint: 0.7,
+    vignetteFeather: 0.25,
+  });
+  const reset = edit(changed, [
+    { type: "setClip", clipId: "shot", grade: null },
+  ]);
+  const value = parse(reset).elements.get("shot")!.attrs["data-color-grading"]!;
+  expect(JSON.parse(value).details).toMatchObject({
+    grain: 0.1256789,
+    vignette: 0,
+    vignetteFeather: 0.65,
+  });
+  expect(clip(reset, "shot").grade).toBeNull();
+});
+
+test("a final vignette uses the direct mask, but not before another grade or a crop", () => {
+  const fps = { num: 30, den: 1 };
+  const details = { vignette: 0.6, vignetteRoundness: 1 };
+  const graded = edit(page(shot), [
+    { type: "setClip", clipId: "shot", grade: { details, intensity: 0 } },
+  ]);
+  expect(planDirectExport(graded, fps, null)).toMatchObject({
+    segments: [{ kind: "source", vignette: details }],
+  });
+  expect(planPreviewPipeline(graded, fps)).toMatchObject({
+    drawable: { shot: "contain" },
+  });
+  expect(
+    planDirectExport(
+      graded.replace("object-fit:contain", "object-fit:fill"),
+      fps,
+      null,
+      undefined,
+      undefined,
+      undefined,
+      new Map([["shot.mp4", { width: 480, height: 360 }]]),
+    ),
+  ).toMatchObject({ captures: [{ kind: "capture", start: 0, end: 300 }] });
+  const whole = edit(page(shot), [{ type: "setLook", grade: { details } }]);
+  expect(planDirectExport(whole, fps, null)).toMatchObject({
+    segments: [{ kind: "source", vignette: details }],
+  });
+  const above = edit(graded, [
+    { type: "setLook", grade: { adjust: { contrast: 0.2 } } },
+  ]);
+  for (const html of [
+    above,
+    graded.replace(
+      "object-fit:contain",
+      "object-fit:contain;clip-path:inset(10px 0px 0px 0px)",
+    ),
+  ])
+    expect(planDirectExport(html, fps, null)).toMatchObject({
+      captures: [{ kind: "capture", start: 0, end: 300 }],
+    });
+});
+
+test("a whole-video look with grain stays in HyperFrames rather than silently losing its grade", () => {
+  const html = page(
+    `${shot}<div id="film" class="clip" data-cutroom-look data-cutroom-adjustment data-start="0" data-duration="10" data-track-index="1" data-color-grading='{"details":{"grain":0.7}}'></div>`,
+  );
+  expect(planPreviewPipeline(html, { num: 30, den: 1 })).toMatchObject({
+    reason: "The grade on film needs HyperFrames",
+  });
+  expect(() =>
+    edit(html, [{ type: "setLook", grade: { details: { vignette: 0.5 } } }]),
+  ).toThrow("Edit it in the source");
+});
+
 test("editing, splitting and resetting a full grade keep the clip's effects and LUT", () => {
   const original = {
     ...JSON.parse(

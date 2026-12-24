@@ -1616,6 +1616,11 @@ export function createTimelineRoutes(
     const { parsed } = await read(project, composition);
     const clip = parsed.timeline.clips.find((each) => each.id === input.clipId);
     if (!clip) throw new HttpError(404, `There is no clip ${input.clipId}.`);
+    if (clip.grade?.details?.vignette)
+      throw new HttpError(
+        422,
+        "A LUT can't reproduce a vignette. Turn it off before saving the LUT.",
+      );
     if (needsGradeCapture(clip.gradeExtras))
       throw new HttpError(
         422,

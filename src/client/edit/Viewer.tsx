@@ -33,6 +33,7 @@ import type { ScriptRevision } from "./noteStore";
 import { POPOVER_WIDTH } from "./notes";
 import { NoteLayer } from "./NoteLayer";
 import { RegionLayer } from "./RegionLayer";
+import { FillFrame } from "./FillFrame";
 import { PictureSelect } from "./PictureSelect";
 import { ProgrammeRail } from "./ProgrammeRail";
 import { ViewerGuides } from "./ViewerGuides";
@@ -2357,6 +2358,9 @@ export function Viewer({
           active={mode === "select"}
           onToggleFullscreen={onToggleFullscreen}
         />
+      )}
+      {live && width > 0 && !fullscreen && mode === "select" && (
+        <FillFrame projectId={projectId} box={box} frame={live} />
       )}
       {live && width > 0 && !fullscreen && mode === "region" && (
         <RegionLayer projectId={projectId} box={box} frame={live} />

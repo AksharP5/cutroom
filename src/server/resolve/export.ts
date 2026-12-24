@@ -330,6 +330,7 @@ export async function exportResolve(
         return (
           !clip?.background &&
           !needsGradeCapture(clip?.gradeExtras) &&
+          !clip?.grade?.details?.vignette &&
           !(clip?.kind === "video" && ramped.has(id))
         );
       }),

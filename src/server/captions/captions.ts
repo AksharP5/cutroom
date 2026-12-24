@@ -45,9 +45,6 @@ const HOLD = 0.6;
 const SENTENCE_END = /[.!?…]["'”’)\]]*$/;
 const CLAUSE_END = /[,;:–—]["'”’)\]]*$/;
 
-const length = (words: readonly TimedWord[]) =>
-  words.reduce((sum, word) => sum + word.text.length, words.length - 1);
-
 /** Words split before each word for which `breaks` is true. */
 const runs = (
   words: readonly TimedWord[],
@@ -69,9 +66,14 @@ function breakLines(
   maxChars: number,
   maxWords: number,
 ) {
+  // Where each word starts in the phrase, so any run's length is one subtraction.
+  const offsets = [0];
+  for (const { text } of phrase)
+    offsets.push(offsets.at(-1)! + text.length + 1);
+  const length = (from: number, to: number) =>
+    offsets[to]! - offsets[from]! - 1;
   const fits = (from: number, to: number) =>
-    to - from === 1 ||
-    (to - from <= maxWords && length(phrase.slice(from, to)) <= maxChars);
+    to - from === 1 || (to - from <= maxWords && length(from, to) <= maxChars);
   // The fewest lines, as filling each line in turn finds them.
   let count = 0;
   for (let from = 0; from < phrase.length; count++) {
@@ -80,7 +82,7 @@ function breakLines(
     from = to;
   }
   if (count <= 1) return [[...phrase]];
-  const average = length(phrase) / count;
+  const average = length(0, phrase.length) / count;
   const clauseBonus = (maxChars / 3) ** 2;
   // cost[to] is the best layout of the words before `to`; an extra line outweighs any balance.
   const cost = [0, ...phrase.map(() => Infinity)];
@@ -90,7 +92,7 @@ function breakLines(
       const value =
         cost[from]! +
         1e6 +
-        (length(phrase.slice(from, to)) - average) ** 2 -
+        (length(from, to) - average) ** 2 -
         (to < phrase.length && CLAUSE_END.test(phrase[to - 1]!.text)
           ? clauseBonus
           : 0);

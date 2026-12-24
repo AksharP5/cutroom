@@ -96,7 +96,7 @@ Wait for saves to finish before moving a project folder. If `source_write` repor
 
 `media_list` returns one row per local audio or video file a clip uses, ordered by `mediaPath`, with its use count: 25 by default, up to 100 with `limit`. Pass `nextOffset` as `offset` for the next page. A video the browser cannot decode, such as HEVC, ProRes or DNxHR, has a `proxy` field with the state of its editing proxy: `queued`, `running` with `progress` from 0 to 1, `done`, or `failed` with `error`. Asking starts it. A video Cutroom is still checking can show `proxy` too, until it knows the browser can play the file. `timeline_view` and exports always read the original file ([details](architecture.md#editing-proxies)). Every video also has a `filmstrip` field in the same shape for its timeline thumbnails.
 
-`media_files` finds the project's files by name or relative path, 100 to a page, including files no timeline uses. Use the returned `path` for file tools such as `source_marks`. For a `timeline_edit` insert, pass the destination `composition` and use the returned `kind` and `src`; naming a video as `image`, or an image as `video`, is refused with `unsupported`. Each file has `bytes`; video and audio add `duration` in seconds and `audio` (whether it has sound), and video adds `width`, `height` and `fps`.
+`media_files` finds the project's files by name or relative path, 100 to a page, including files no timeline uses. Use the returned `path` for file tools such as `source_marks`. For a `timeline_edit` insert, pass the destination `composition` and use the returned `kind` and `src`; naming a video as `image`, or an image as `video`, is refused with `unsupported`. Each file has `bytes`; video and audio add `duration` in seconds and `audio` (whether it has sound), and video adds `width`, `height` and `fps`, with the size as it plays: a vertical phone recording is taller than it is wide.
 
 `media_view` takes a video's `path` from `media_files` and `time` for one picture or `times` for up to eight, in source seconds. It returns a 90-pixel-high JPEG per time, each followed by its time. It works before the video is placed and changes nothing.
 
@@ -130,7 +130,7 @@ A timeline approval lists the commands in order, with clip names and timecodes w
 
 ## Project format
 
-`project_create` requires `name`. The optional `width`, `height` and `fps` default to 1920 × 1080 at 30 fps. Width and height are even, 240 to 7680 pixels, up to 7680 × 4320 in total. Pass FPS as integers, such as `{"num":60000,"den":1001}` for 59.94 fps. The new timeline is empty; its first clips set its length unless you pass `duration` in seconds.
+`project_create` requires `name`. The optional `width`, `height` and `fps` default to 1920 × 1080 at 30 fps. Width and height are even, 240 to 7680 pixels, up to 7680 × 4320 in total. Pass FPS as integers, such as `{"num":60000,"den":1001}` for 59.94 fps. The new timeline is empty; its clips set its length unless you pass `duration` in seconds. With a `duration`, clips fill that time, and the timeline gets longer once one ends after it. Whatever they leave empty at the end stays black.
 
 To change an existing project's format, read `revision` from `timeline_read`, then pass it as `expectedRevision` to `timeline_format_preview` with `format: {width, height, fps}`. The preview writes nothing and returns `movedEdges` and `maxShiftMs`, or names the timing that cannot fit. Apply it with one `timeline_edit` command such as `{"type":"setFormat","width":1080,"height":1920,"fps":{"num":60000,"den":1001}}`. Clip edges snap to the nearest new frame, ties to the later one, and inward where the source would run out. Media keeps its source timing. The reply carries the full timeline, and the change is one undo step.
 
@@ -487,7 +487,7 @@ Paint order is track order: a clip on a higher track draws over a lower one. Mov
 
 ### Colour grade
 
-`setClip.grade` grades a video or image clip. Fields left out keep their values, `0` resets a basic control, and `null` resets a curve or removes an editable LUT. `grade: null` resets the grade. On a clip with `gradeExtras`, it keeps the additional settings and any LUT:
+`setClip.grade` grades a video, image or adjustment layer. Fields left out keep their values, `0` resets a basic control, and `null` resets a curve or removes an editable LUT. `grade: null` resets the grade. On a clip with `gradeExtras`, it keeps the additional settings and any LUT:
 
 ```json
 {
@@ -520,16 +520,21 @@ Paint order is track order: a clip on a higher track draws over a lower one. Mov
 | `curves`      | `master`, `red`, `green`, `blue`: 2 to 16 points `[input, output]` from 0 to 1, through a smooth monotone curve                                     |
 | `hueCurves`   | `hueVsHue` (degrees, ±180), `hueVsSaturation`, `hueVsLuma` (±1): 3 to 16 points `[hue, change]` around the wheel                                    |
 | `secondaries` | Up to four `{key: {hue, saturation, luma}, correction: {hueShift, saturation, luma, temperature, tint}}`, each changing only what its key selects   |
-| `lut`         | `{src, intensity}`: a project `.cube`, applied after every other stage                                                                              |
-| `intensity`   | The whole grade mixed with the ungraded picture, 0 to 1                                                                                             |
+| `lut`         | `{src, intensity}`: a project `.cube` applied after the other colour corrections                                                                    |
+| `intensity`   | The colour correction mixed with the ungraded picture, 0 to 1                                                                                       |
+| `details`     | `vignette` (off at 0), `vignetteMidpoint` (0.5), `vignetteFeather` (0.65): 0 to 1. `vignetteRoundness`: −1 to 1, default 0                          |
 
 The stages run in that order on display-referred BT.709 RGB ([details](architecture.md#colour-grading)). To make a clip warmer, read its `grade` and raise `adjust.temperature`, then check with `timeline_view` and its `levels`. `grade` includes the basic values inherited from a preset. Effects and other source settings stay with the clip. If `gradeExtras` is `lut`, leave the LUT in the source and edit the other controls as usual. `sourceRestrictions.grade` explains when a grade cannot be changed, for example when a variable sets the exposure. Razor cuts and copies keep the grade.
 
-`lut_import` copies a `.cube` 3D LUT from a full path on this computer into `luts/` and returns its path for `grade.lut.src`. It takes up to 65 points per axis and 16 MB, every value a finite number within ±4. `luts_list` lists the LUTs in `luts/`. `grade_save_lut` bakes a clip's grade into a new LUT there, at `size` 33 or 65, to reuse the look on other clips. It refuses grades that need frame capture, such as scanlines or a source-only LUT. History records the new file as the caller's import, so undo leaves it in `luts/`, as it leaves imported media.
+For a soft vignette over the whole edit, use `{"type":"setLook","grade":{"details":{"vignette":0.4,"vignetteFeather":0.8}}}`. Set `vignette` to 0 to turn it off and keep the shape.
+
+`lut_import` copies a `.cube` 3D LUT from a full path on this computer into `luts/` and returns its path for `grade.lut.src`. It takes up to 65 points per axis and 16 MB, every value a finite number within ±4. `luts_list` lists the LUTs in `luts/`. `grade_save_lut` bakes a clip's grade into a new LUT there, at `size` 33 or 65, to reuse the look on other clips. It refuses spatial effects such as a vignette or scanlines, and source-only LUTs. History records the new file as the caller's import, so undo leaves it in `luts/`, as it leaves imported media.
 
 `grade_match` takes `projectId`, `src` as in `clip.src`, a project-relative still path in `reference`, and optionally `composition` (default `index.html`). It compares the ungraded middle frame of the first clip of that source with the still and replaces the source grade in one undo step. Clip overrides stay in place. The reply gives the new `revision`, `path` of the 33-point LUT (`luts/match-camera.cube` for `camera.mkv`, numbered if taken), and Lab `anchors`. Each of `skin` and `rest` gives `before` (source) and `after` (target): `L` at the 5th, 50th and 95th percentiles and mean `a` and `b`. If either group covers less than 2% of either picture, `whole` replaces both.
 
 To grade the whole timeline, titles included, set its look: `{ "type": "setLook", "grade": { "adjust": { "temperature": 0.2 } } }`. `setLook.grade` changes `timeline.look` as `setClip.grade` changes a clip, and `null` removes it. The look runs after every clip and track and always covers every frame, whatever you cut. It is not listed as a clip or track. To turn an adjustment layer into the look, send `setLook` with its grade, `remove` the layer and `removeTrack` its emptied track in one call, as the layer menu's **Make this the look** does. A DaVinci Resolve export leaves the look out and says so in its notes.
+
+To replace several grades in one undo step, use `{"type":"pasteGrade","clipIds":["wide","close"],"grade":{"adjust":{"exposure":0.5}}}`. Pass a clip's `grade` from `timeline_read` to copy it, or `null` to reset the selection. Unlike `setClip`, this replaces the whole editable grade. Each clip keeps its additional source settings and their LUT.
 
 To grade several clips together, or part of the timeline, insert a clip with `kind: "adjustment"` and no `region`, and set its grade with `setClip.grade`. Each lower clip's own grade runs first.
 
@@ -621,7 +626,7 @@ Position, Scale, Rotation, Crop and Opacity can be keyframed on a visual clip. `
 }
 ```
 
-A property holds its first value before its first keyframe and its last value after its last. `ease` shapes the motion to the next keyframe: `linear`, `ease-in`, `ease-out`, `ease-in-out`, or `hold`, which keeps the value until the next one. `position` and `scale` values are `{ x, y }`, `crop` is `{ top, right, bottom, left }`, and `rotation` and `opacity` are numbers.
+A property holds its first value before its first keyframe and its last value after its last. `ease` shapes the motion to the next keyframe: `linear`, `ease-in`, `ease-out`, `ease-in-out`, or `hold`, which keeps the value until the next one. For any other curve, give the four numbers of a CSS `cubic-bezier`: `[0.2, 0, 0, 1]` starts fast and lands softly, and `[0.34, 1.56, 0.64, 1]` passes the next value and settles back. The first and third numbers run from 0 to 1, the second and fourth from -1 to 2. `position` and `scale` values are `{ x, y }`, `crop` is `{ top, right, bottom, left }`, and `rotation` and `opacity` are numbers.
 
 Three commands edit single keyframes, each one undo step:
 
@@ -632,6 +637,8 @@ Three commands edit single keyframes, each one undo step:
 ```
 
 `setKeyframe` adds a keyframe or changes the one at that frame. What it leaves out of `value` keeps what the clip shows there, so `{ "property": "position", "frame": 30, "value": { "x": 80 } }` moves only X. The first keyframe replaces the static value, and `setClip` refuses a keyframed property. Removing the last keyframe leaves its value as the static value. `moveKeyframe` keeps the value and ease. Keyframes must lie inside the clip, one per frame per property. `setClip.keyframes` replaces all of a clip's tracks at once, and `null` clears them. Keyframing Scale or Rotation on a clip with a static Position keyframes Position too, at the same frame.
+
+To move, copy or delete several keyframes as one undo step, send their commands in one batch. Commands apply in order, so when a group moves later send its last keyframe first, and when it moves earlier its first.
 
 Keyframes stay on the content they animate: moves and ripples carry them, a head trim shifts them so each stays on its frame of footage, and a razor gives both pieces the keyframes. A clip whose own stylesheet animates it keeps that animation instead.
 

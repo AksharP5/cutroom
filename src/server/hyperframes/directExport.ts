@@ -1,4 +1,5 @@
-import { mkdir, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   buildEncoderArgs,
@@ -37,6 +38,7 @@ import type { CubeLut3D } from "@hyperframes/core/color-luts";
 import type { BlendMode } from "../../shared/timeline/elementStyle.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
+import { vignetteMask } from "./vignette.ts";
 import { NVENC, NvencError, nvencReason } from "./nvenc.ts";
 import {
   restoreSourcePart,
@@ -96,6 +98,7 @@ type Piece = Picture &
     foregrounds?: (TitleLayer | Piece)[];
     adjustmentCubes: string[];
     overTitleCubes: string[];
+    mask?: { path: string; digest: string };
     /** The pictures beneath this one that still show, bottom-up. */
     under?: Piece[];
   };
@@ -381,10 +384,29 @@ export async function prepareDirectExport(
     }
     return paths;
   };
+  const masks = new Map<string, NonNullable<Piece["mask"]>>();
   const piece = async (segment: Picture): Promise<Piece> => {
     const { cubes, adjustmentCubes, overTitleCubes } = stacksOf(segment);
+    let mask;
+    if (segment.vignette) {
+      const key = JSON.stringify(segment.vignette);
+      mask = masks.get(key);
+      if (!mask) {
+        const data = vignetteMask(plan.width, plan.height, segment.vignette);
+        const path = join(workDir, "grades", `${masks.size}.yuv`);
+        if (!masks.size)
+          await mkdir(join(workDir, "grades"), { recursive: true });
+        await writeFile(path, data);
+        mask = {
+          path,
+          digest: createHash("sha256").update(data).digest("hex"),
+        };
+        masks.set(key, mask);
+      }
+    }
     return {
       ...segment,
+      ...(mask && { mask }),
       ...sources.get(segment.src)!,
       cubes: await lookups(cubes),
       adjustmentCubes: await lookups(adjustmentCubes),
@@ -899,6 +921,7 @@ async function encodePartAttempt(
   const inputs: string[][] = [];
   const sources: string[] = [];
   const chains: string[] = [];
+  const maskInputs = new Map<string, { index: number; digest: string }>();
   const checks = new Map<number, ReturnType<typeof ordinalDecode>>();
   const rate = `${fps.num}/${fps.den}`;
   const frame = { width, height };
@@ -1170,6 +1193,36 @@ async function encodePartAttempt(
       rgb,
       page ? `clear${index}` : undefined,
     );
+    if (piece.mask) {
+      const { path, digest } = piece.mask;
+      let mask = maskInputs.get(path);
+      if (!mask) {
+        mask = { index: opened++, digest };
+        inputs[mask.index] = [
+          "-f",
+          "rawvideo",
+          "-pixel_format",
+          "yuv420p",
+          "-colorspace",
+          "bt709",
+          "-color_range",
+          "tv",
+          "-video_size",
+          `${width}x${height}`,
+          "-framerate",
+          rate,
+          "-i",
+          path,
+        ];
+        maskInputs.set(path, mask);
+      }
+      chains.push(
+        `${base}[lit${index}]`,
+        `color=black:s=${width}x${height}:r=${rate},format=yuv420p,trim=end_frame=1[black${index}]`,
+        `[lit${index}][black${index}][${mask.index}:v]maskedmerge,${deliveryTags}[p${index}]`,
+      );
+      continue;
+    }
     if (!piece.foregrounds) {
       chains.push(`${base}[p${index}]`);
       continue;
@@ -1244,7 +1297,7 @@ async function encodePartAttempt(
         clipStart,
         mediaStart,
       ]),
-      args.slice(0, -1),
+      args.slice(0, -1).map((arg) => maskInputs.get(arg)?.digest ?? arg),
     ]);
   const fresh = async () => {
     if (input.signal.aborted) return false;

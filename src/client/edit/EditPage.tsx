@@ -58,7 +58,12 @@ import {
   useTimingEdit,
 } from "./inspector/Inspector";
 import { matchFrame, stepWithHud } from "./keys";
-import { keyAt, keyframeFrames, removeAt } from "./keyframeKeys";
+import {
+  keyAt,
+  keyframeFrames,
+  removeAt,
+  toggleKeyframeRows,
+} from "./keyframeKeys";
 import { inspectorSubject } from "./inspector/fields";
 import { editorContext, publishSelection } from "./agentContext";
 import { ExportControl } from "./ExportDialog";
@@ -804,6 +809,23 @@ export function EditPage({
         (frames, frame) => frames.find((at) => at > frame),
         "No keyframe after the playhead.",
       ),
+    cutroomKeyframes: () => {
+      const { view, selection, keyframeRows } = useTimeline.getState();
+      if (!view) return;
+      const clip = view.timeline.clips.find(
+        ({ id, keyframes }) => keyframes && selection.ids.has(id),
+      );
+      const open = clip?.id ?? keyframeRows;
+      if (open !== null) return toggleKeyframeRows(open);
+      showKeyRefusal(
+        projectId,
+        view.composition,
+        selection.ids.size
+          ? "No keyframes yet."
+          : "Select a clip with keyframes.",
+        { timeline: view.timeline, target: { selection: selection.ids } },
+      );
+    },
     markKeyframeMakeDynamic: () => addKeyframe("linear"),
     markKeyframeMakeStatic: () => addKeyframe("hold"),
     markKeyframeDelete: () => {

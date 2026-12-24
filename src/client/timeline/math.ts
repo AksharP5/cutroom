@@ -395,6 +395,8 @@ export interface RowSizes {
   heights?: Readonly<Record<string, number>>;
   /** Normal density shares this height between the lanes that have none of their own. */
   fill?: { height: number; compact: number };
+  /** Room kept under one track's lane, for its open clip's keyframe rows. */
+  under?: { track: number; height: number };
 }
 export interface RowLayout {
   rows: Row[];
@@ -416,7 +418,7 @@ export function trackRows(
   const video = all.filter((track) => track.kind === "video");
   const audio = all.filter((track) => track.kind === "audio");
   const nextIndex = nextTrackIndex(all);
-  const { fill, heights } = sizes;
+  const { fill, heights, under } = sizes;
   const videoHeight = heights?.[nextIndex] ?? fill?.compact ?? sizes.video;
   const audioHeight = heights?.[nextIndex] ?? fill?.compact ?? sizes.audio;
   const mainVideo = video[0]!;
@@ -436,7 +438,12 @@ export function trackRows(
             ? lanes.dialogue
             : lanes[track.kind],
       ),
-      fill.height - all.length * sizes.seam - sizes.divider - saved - DROP_ROOM,
+      fill.height -
+        all.length * sizes.seam -
+        sizes.divider -
+        saved -
+        DROP_ROOM -
+        (under?.height ?? 0),
     );
     for (const [index, track] of free.entries())
       shared.set(track, shares[index]!);
@@ -445,6 +452,10 @@ export function trackRows(
     heights?.[track.index] ??
     shared.get(track) ??
     (track.kind === "video" ? sizes.video : sizes.audio);
+  const spanOf = (track: Track) =>
+    height(track) +
+    sizes.seam +
+    (track.index === under?.track ? under.height : 0);
   const rows: Row[] = [];
   // The upper drop target overlays the ruler. Its preview occupies the future top row.
   let top = 0;
@@ -455,7 +466,7 @@ export function trackRows(
       top,
       height: height(track),
     });
-    top += rows.at(-1)!.height + sizes.seam;
+    top += spanOf(track);
   }
   const dividerTop = top;
   top += sizes.divider;
@@ -466,7 +477,7 @@ export function trackRows(
       top,
       height: height(track),
     });
-    top += rows.at(-1)!.height + sizes.seam;
+    top += spanOf(track);
   }
   return {
     rows,

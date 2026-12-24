@@ -55,6 +55,7 @@ export function clipMenuItems({
   onAddVersion,
   onBackground,
   clicked,
+  keyframeRows,
 }: {
   /** The selected gap, which takes the place of selected clips. */
   gap?: { close(): void; closeAll(): void };
@@ -92,6 +93,8 @@ export function clipMenuItems({
   onBackground(clips: Clip[], remove: boolean): void;
   /** The clip a right-click landed on, which Duck under voice lowers. */
   clicked?: Clip;
+  /** The clip whose keyframe rows show. */
+  keyframeRows?: string | null;
 }): MenuItem[] {
   const clips = timeline.clips.filter((clip) => selection.has(clip.id));
   const none = clips.length === 0;
@@ -288,6 +291,14 @@ export function clipMenuItems({
     ...(new Set(clips.map((clip) => clip.track)).size > 1 &&
     new Set(clips.flatMap((clip) => clip.src ?? [])).size > 1
       ? [{ label: "Sync by sound", run: () => onSync(clips) }]
+      : []),
+    ...(clips.some((clip) => clip.keyframes)
+      ? [
+          {
+            action: "cutroomKeyframes" as const,
+            checked: clips.some(({ id }) => id === keyframeRows),
+          },
+        ]
       : []),
     ...(versionClip && mediaVersions(versionClip.kind)
       ? [

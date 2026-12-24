@@ -1,6 +1,12 @@
 import type { z } from "zod";
 import { KEYFRAME_PROPERTIES, KeyframeValueSchemas } from "./schema";
-import type { Clip, KeyframeEase, KeyframeProperty, Keyframes } from "./schema";
+import type {
+  Clip,
+  KeyframeEase,
+  KeyframeProperty,
+  Keyframes,
+  NamedEase,
+} from "./schema";
 import { transformStyle } from "./transform";
 
 export type KeyframeValues = {
@@ -53,17 +59,18 @@ const PROPERTIES: { [P in KeyframeProperty]: Property<KeyframeValues[P]> } = {
     write: (crop) => ({
       crop: Object.values(crop).some(Boolean) ? crop : null,
     }),
+    // A curve that overshoots stops at the picture's edge, and opacity at 0 and 1, as they draw.
     mix: (a, b, t) => ({
-      top: lerp(a.top, b.top, t),
-      right: lerp(a.right, b.right, t),
-      bottom: lerp(a.bottom, b.bottom, t),
-      left: lerp(a.left, b.left, t),
+      top: Math.max(0, lerp(a.top, b.top, t)),
+      right: Math.max(0, lerp(a.right, b.right, t)),
+      bottom: Math.max(0, lerp(a.bottom, b.bottom, t)),
+      left: Math.max(0, lerp(a.left, b.left, t)),
     }),
   },
   opacity: {
     read: (clip) => clip.opacity ?? 1,
     write: (opacity) => ({ opacity }),
-    mix: lerp,
+    mix: (a, b, t) => Math.max(0, Math.min(1, lerp(a, b, t))),
   },
 };
 
@@ -93,14 +100,14 @@ const CLEARED = {
   opacity: { opacity: null },
 } satisfies Record<KeyframeProperty, Partial<Clip>>;
 
-/** CSS easing for each ease, applied from a keyframe to the next. */
+/** CSS easing for each named ease, applied from a keyframe to the next. */
 const EASE_CURVES = {
   linear: [0, 0, 1, 1],
   "ease-in": [0.42, 0, 1, 1],
   "ease-out": [0, 0, 0.58, 1],
   "ease-in-out": [0.42, 0, 0.58, 1],
 } as const satisfies Record<
-  Exclude<KeyframeEase, "hold">,
+  Exclude<NamedEase, "hold">,
   readonly [number, number, number, number]
 >;
 
@@ -142,7 +149,12 @@ export function cubicBezier(
 }
 
 const easeProgress = (ease: KeyframeEase, progress: number) =>
-  ease === "hold" ? 0 : cubicBezier(EASE_CURVES[ease], progress);
+  ease === "hold"
+    ? 0
+    : cubicBezier(
+        typeof ease === "string" ? EASE_CURVES[ease] : ease,
+        progress,
+      );
 
 export const tracksOf = (clip: Pick<Clip, "keyframes">): Tracks =>
   clip.keyframes ?? {};

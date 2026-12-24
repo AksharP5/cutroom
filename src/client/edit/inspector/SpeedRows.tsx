@@ -17,10 +17,7 @@ import {
 import type { SpeedInput, SpeedPoint } from "../../../shared/timeline/speed";
 import { CaretDown } from "@phosphor-icons/react";
 import { KEYFRAME_EASES } from "../../../shared/timeline/schema";
-import type {
-  CommandInput,
-  KeyframeEase,
-} from "../../../shared/timeline/schema";
+import type { CommandInput, NamedEase } from "../../../shared/timeline/schema";
 import { openContextMenu } from "../../components/ContextMenu";
 import { useTimeline, editTimeline } from "../timeline";
 import { resettable } from "../keys";
@@ -58,14 +55,14 @@ const EASE_NAMES = {
   "ease-out": "Ease out",
   "ease-in-out": "Ease in and out",
   hold: "Hold",
-} satisfies Record<KeyframeEase, string>;
+} satisfies Record<NamedEase, string>;
 const EASE_ICONS = {
   linear: "M2 12 12 2",
   "ease-in": "M2 12C9 12 12 7 12 2",
   "ease-out": "M2 12C2 7 5 2 12 2",
   "ease-in-out": "M2 12C8 12 6 2 12 2",
   hold: "M2 12H10V2",
-} satisfies Record<KeyframeEase, string>;
+} satisfies Record<NamedEase, string>;
 
 /** Points as an edit sends them back: a custom shape is kept by leaving its ease out. */
 const inputs = (points: readonly SpeedPoint[]): SpeedInput[] =>
