@@ -11,8 +11,11 @@ import {
 } from "react";
 import {
   ArrowClockwise,
+  CaretDown,
+  CaretUp,
   ClosedCaptioning,
   FileArrowUp,
+  MagnifyingGlass,
   Waveform,
   X,
 } from "@phosphor-icons/react";
@@ -68,6 +71,7 @@ import {
 } from "./scriptLines";
 import { ValueCell } from "../edit/inspector/ValueField";
 import { useFps, useWorkspace } from "../workspace";
+import { findInScript } from "./scriptFind";
 
 function readJob(projectId: string) {
   try {
@@ -615,15 +619,21 @@ export const ScriptPanel = memo(function ScriptPanel({
   const kept = selectedWords.filter((word) => !word.cut).length;
   const removed = selectedWords.length - kept;
   const count = selectedWords.length || playing;
-  const length = selectedWords.reduce(
-    (range, word) => {
-      if (kept && word.cut) return range;
-      range.start = Math.min(range.start, word.timelineStart ?? word.start);
-      range.end = Math.max(range.end, word.timelineEnd ?? word.end);
-      return range;
-    },
-    { start: Infinity, end: 0 },
-  );
+  let length = 0;
+  let passage: { start: number; end: number } | undefined;
+  for (const [at, word] of selectedWords.entries()) {
+    if (at && word.index !== selectedWords[at - 1]!.index + 1)
+      passage = undefined;
+    if (kept && word.cut) continue;
+    const start = word.timelineStart ?? word.start;
+    const end = word.timelineEnd ?? word.end;
+    if (passage) length -= passage.end - passage.start;
+    passage = {
+      start: Math.min(passage?.start ?? start, start),
+      end: Math.max(passage?.end ?? end, end),
+    };
+    length += passage.end - passage.start;
+  }
   const timeWidth = useMemo(
     () =>
       lines.reduce((width, line) => Math.max(width, lineTime(line).length), 0),
@@ -749,6 +759,68 @@ export const ScriptPanel = memo(function ScriptPanel({
     mark(true);
     return () => mark(false);
   }, [selected, byId]);
+  const [query, setQuery] = useState<string | null>(null);
+  const findInput = useRef<HTMLInputElement>(null);
+  const findButton = useRef<HTMLButtonElement>(null);
+  const lastFound = useRef<ScriptWord | null>(null);
+  const matches = useMemo(
+    () => (query === null ? [] : findInScript(words, query)),
+    [words, query],
+  );
+  const foundAt = matches.findIndex(
+    (match) =>
+      match.length === selectedWords.length &&
+      match.every((word, at) => word.index === selectedWords[at]!.index),
+  );
+  const showWord = (word: ScriptWord) =>
+    buttons.current?.[word.index]?.scrollIntoView({ block: "center" });
+  function find(text: string) {
+    setQuery(text);
+    lastFound.current = null;
+    const first = findInScript(words, text)[0]?.[0];
+    if (first) showWord(first);
+  }
+  function closeFind() {
+    setQuery(null);
+    findButton.current?.focus();
+  }
+  function stepFound(step: 1 | -1) {
+    const last = lastFound.current;
+    const after = (word: ScriptWord) =>
+      !last ||
+      word.index > last.index ||
+      (word.index === last.index && word.id !== last.id);
+    const next =
+      step > 0
+        ? (matches.find(([word]) => after(word!)) ?? matches[0])
+        : (matches.findLast(([word]) => last && word!.index < last.index) ??
+          matches.at(-1));
+    if (!next) return;
+    const word = next[0]!;
+    lastFound.current = anchor.current = word;
+    focus.current = next.at(-1)!;
+    setSelected(next);
+    showWord(word);
+    seekTo(word);
+  }
+  function selectFound() {
+    const found = matches.flat();
+    anchor.current = found[0]!;
+    focus.current = found.at(-1)!;
+    setSelected([...new Map(found.map((word) => [word.id, word])).values()]);
+  }
+  useEffect(() => {
+    if (query !== null) findInput.current?.focus();
+  }, [query === null]);
+  useLayoutEffect(() => {
+    const found = matches.flatMap((match) =>
+      match.flatMap((word) => buttons.current?.[word.index] ?? []),
+    );
+    for (const button of found) button.classList.add("word-found");
+    return () => {
+      for (const button of found) button.classList.remove("word-found");
+    };
+  }, [matches]);
   // The word under the playhead is marked on the page directly: the playhead moves every frame
   // of playback, and only a change of word touches the page.
   useEffect(() => {
@@ -1171,6 +1243,19 @@ export const ScriptPanel = memo(function ScriptPanel({
       className="script-panel"
       aria-label="Script editor"
       onKeyDown={(event) => {
+        if (
+          active &&
+          (event.ctrlKey || event.metaKey) &&
+          !event.shiftKey &&
+          !event.altKey &&
+          event.key.toLowerCase() === "f"
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          setQuery((current) => current ?? "");
+          findInput.current?.select();
+          return;
+        }
         const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
         if (
           step &&
@@ -1407,6 +1492,71 @@ export const ScriptPanel = memo(function ScriptPanel({
               />
               Show cut words
             </label>
+            <button
+              ref={findButton}
+              className="icon-button"
+              aria-label="Find in script"
+              aria-keyshortcuts="Control+F"
+              data-tip="Find in script"
+              aria-expanded={query !== null}
+              aria-pressed={query !== null}
+              onClick={() => (query === null ? setQuery("") : closeFind())}
+            >
+              <MagnifyingGlass />
+            </button>
+            {query !== null && (
+              <div className="script-find" role="search">
+                <input
+                  ref={findInput}
+                  type="search"
+                  aria-label="Find in script"
+                  placeholder="Find"
+                  spellCheck={false}
+                  autoComplete="off"
+                  value={query}
+                  onChange={(event) => find(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== "Escape") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.key === "Escape") closeFind();
+                    else stepFound(event.shiftKey ? -1 : 1);
+                  }}
+                />
+                {query.trim() && (
+                  <span role="status">
+                    {foundAt >= 0
+                      ? `${foundAt + 1} of ${matches.length}`
+                      : matches.length || "None"}
+                  </span>
+                )}
+                <button
+                  className="icon-button"
+                  aria-label="Previous match"
+                  data-tip="Previous match (Shift+Enter)"
+                  disabled={!matches.length}
+                  onClick={() => stepFound(-1)}
+                >
+                  <CaretUp size={14} />
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label="Next match"
+                  data-tip="Next match (Enter)"
+                  disabled={!matches.length}
+                  onClick={() => stepFound(1)}
+                >
+                  <CaretDown size={14} />
+                </button>
+                <button
+                  className="text-button"
+                  disabled={!matches.length}
+                  onClick={selectFound}
+                >
+                  Select all
+                </button>
+              </div>
+            )}
           </div>
           <div
             ref={wordList}
@@ -1497,8 +1647,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         <div className="script-selection-bar">
           <span>
             {count} {count === 1 ? "word" : "words"}
-            {selected.length > 0 &&
-              `, ${(length.end - length.start).toFixed(1)} s`}
+            {selected.length > 0 && `, ${length.toFixed(1)} s`}
             {!selected.length &&
               words.length > playing &&
               `, ${words.length - playing} cut`}
