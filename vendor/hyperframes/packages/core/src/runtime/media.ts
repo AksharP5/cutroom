@@ -2,13 +2,22 @@
 // either write being mistaken for an authored volume edit, and to leave held sound unloaded and
 // unseeked on a capture page. A joined audio source starts at its first kept sample. An element
 // the playhead follows can be left unsteered.
-import { setRuntimeVolume, volumeChangedOutsideRuntime } from "./runtimeVolume";
+import { isVolumeLocked, setRuntimeVolume, volumeChangedOutsideRuntime } from "./runtimeVolume";
 import { sourceLengthOf } from "./sourceLength";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { runtimeLoad } from "./runtimeLoad";
 import { swallow } from "./diagnostics";
 import { isClipVisibleAt, isInClipWindow } from "./clipWindow";
-import { isWebKit, mediaElementTime, startsSoundOnlyInsideATap } from "./mediaClock";
+import {
+  playInPage,
+  hasKeptSeek,
+  isMutedForVolume,
+  isWebKit,
+  markMutedForVolume,
+  mediaElementTime,
+  seekMediaElement,
+  startsSoundOnlyInsideATap,
+} from "./mediaClock";
 import { sameInstant } from "../clipFacts";
 import { interpolateVolumeGain } from "./mediaVolumeEnvelope.js";
 import { elementVolumeLaneGain } from "./audioAutomationVolume.js";
@@ -22,7 +31,7 @@ import {
 import { rateAt, sourceTimeAt, timeAtSourceTime } from "../speedRamp.js";
 import type { RuntimeMediaClip } from "./types.js";
 import { clampAudioGain, clipGain, gainTimesLane } from "../audioGain.js";
-import { isMemberGroupHidden } from "../audioGroups.js";
+import { isSilencedByHidden } from "../audioGroups.js";
 import { findInjectedRenderFrame } from "./renderFrameSibling.js";
 import { ownsPausedVideoTime } from "./pausedVideoFrames";
 import { isHeldSound, isRenderFrameVideo } from "./preloadMedia.js";
@@ -248,7 +257,7 @@ export function primeMediaForLaterStarts(els: Iterable<HTMLMediaElement>): void 
   if (!startsSoundOnlyInsideATap()) return;
   for (const el of els) {
     if (el.defaultMuted || !el.paused || playRequested.has(el) || isUnplayable(el)) continue;
-    el.play().catch(() => {});
+    playInPage(el).catch(() => {});
     el.pause();
   }
 }
@@ -277,6 +286,25 @@ function noteFirstPlayAsk(el: HTMLMediaElement): void {
   if (!firstPlayAskedAt.has(el)) {
     firstPlayAskedAt.set(el, el.readyState > MEDIA_HAVE_METADATA ? null : performance.now());
   }
+}
+
+const fileOf = (el: HTMLMediaElement): string => el.src || el.currentSrc;
+const refusals = new WeakMap<HTMLMediaElement, { file: string; stopped: boolean }>();
+
+function noteRefusal(el: HTMLMediaElement): void {
+  firstPlayAskedAt.delete(el);
+  if (!startsSoundOnlyInsideATap() || refusals.get(el)?.file === fileOf(el)) return;
+  if (!refusals.has(el)) el.addEventListener("playing", () => refusals.delete(el), { once: true });
+  refusals.set(el, { file: fileOf(el), stopped: false });
+}
+
+// iOS loads no more of a clip it refused to start, so a film held for its data waits for nothing. Once true it
+// stays true until the clip plays: holding again as it loads would pause the player's copy, and iOS refuses again.
+export function stoppedByRefusal(el: HTMLMediaElement): boolean {
+  const refusal = refusals.get(el);
+  if (!refusal || refusal.file !== fileOf(el)) return false;
+  refusal.stopped ||= el.networkState === MEDIA_NETWORK_IDLE;
+  return refusal.stopped;
 }
 
 type Stall = "after its header" | "never started";
@@ -318,6 +346,44 @@ const lastRuntimeAppliedVolume = new WeakMap<HTMLMediaElement, number>();
 const lastRuntimeScriptVolume = new WeakMap<HTMLMediaElement, number>();
 const lastRuntimeFadedVolume = new WeakMap<HTMLMediaElement, number>();
 
+let tapIsActive = false;
+let taps = 0;
+function countTaps(playing: boolean): void {
+  const active = navigator.userActivation?.isActive === true;
+  if (active && !tapIsActive) taps++;
+  // Nothing looks while the film is paused, so the next tap must count without this one seen to end.
+  tapIsActive = active && playing;
+}
+
+/** Clips the browser stopped for sounding without a tap, with the last tap that did not help. */
+const stoppedForSounding = new WeakMap<HTMLMediaElement, number>();
+const unmutedHere = new WeakSet<HTMLMediaElement>();
+
+/** Once for each tap: asking on every tick would stop the clip on every tick. */
+const maySoundAgain = (el: HTMLMediaElement): boolean =>
+  !stoppedForSounding.has(el) || (tapIsActive && stoppedForSounding.get(el) !== taps);
+
+function silenceUntilTap(el: HTMLMediaElement): void {
+  stoppedForSounding.set(el, tapIsActive ? taps : 0);
+  markMutedForVolume(el, true);
+  el.muted = true;
+}
+
+/** An iPhone stops a clip that starts to sound without a tap, at once. Then it plays on without its sound. */
+function soundsAgain(el: HTMLMediaElement): boolean {
+  const played = !el.paused;
+  markMutedForVolume(el, false);
+  el.muted = false;
+  if (played && el.paused) {
+    silenceUntilTap(el);
+    playInPage(el).catch(() => {});
+    return false;
+  }
+  stoppedForSounding.delete(el);
+  unmutedHere.add(el);
+  return true;
+}
+
 const warnedScriptVolume = new WeakSet<HTMLMediaElement>();
 function warnScriptVolume(el: HTMLMediaElement): void {
   if (warnedScriptVolume.has(el)) return;
@@ -331,10 +397,6 @@ function warnScriptVolume(el: HTMLMediaElement): void {
 function clampVolume(volume: number): number {
   if (!Number.isFinite(volume)) return 1;
   return Math.max(0, Math.min(1, volume));
-}
-
-function isSilencedByHidden(el: HTMLMediaElement): boolean {
-  return el.closest("[data-hidden]") !== null || isMemberGroupHidden(el.ownerDocument, el);
 }
 
 /**
@@ -472,6 +534,14 @@ export function hasMediaSyncStateForTest(el: HTMLMediaElement): boolean {
 
 export const MEDIA_PRESEEK_SECONDS = 1.5;
 
+function isBufferedAt(el: HTMLMediaElement, time: number): boolean {
+  const buffered = el.buffered;
+  for (let i = 0; i < buffered.length; i++) {
+    if (time >= buffered.start(i) && time <= buffered.end(i)) return true;
+  }
+  return false;
+}
+
 export function mediaSourceTimeAt(clip: RuntimeMediaClip, timeSeconds: number): number {
   const elapsed = Math.max(0, Math.min(timeSeconds, clip.end) - (clip.origin ?? clip.start));
   const target = clip.mediaStart + sourceTimeAt(clip.rate ?? clip.playbackRate, elapsed);
@@ -503,10 +573,12 @@ function prepareUpcomingMedia(
     return;
   const target = mediaSourceTimeAt(clip, clip.start);
   if (!Number.isFinite(target) || target < 0 || Math.abs(el.currentTime - target) <= 0.001) return;
+  // Safari can leave a seek past the buffer pending through the cut. Elsewhere the seek fetches the in-point in time.
+  if (isWebKit() && !isBufferedAt(el, mediaElementTime(target))) return;
   try {
     // A trimmed clip seeked as it opens shows no frame and plays late, then is seeked again while it sounds.
     // Hidden preparation must not hold the visible-frame seek barrier.
-    el.currentTime = mediaElementTime(target);
+    seekMediaElement(el, target);
   } catch (err) {
     swallow("runtime.media.preseek", err);
   }
@@ -665,6 +737,7 @@ export function syncRuntimeMedia(params: {
   getCompositionDuration: () => number;
 }): void {
   const forceMuteAll = !!(params.outputMuted || params.userMuted);
+  countTaps(params.playing);
   lastPlayheadSeconds = params.timeSeconds;
   const startWeight = playheadWasRunning ? 1 : 0.5;
   playheadWasRunning = params.playing && params.clockAdvancing !== false;
@@ -725,6 +798,7 @@ export function syncRuntimeMedia(params: {
       (!el.ended || clip.loop || isHeldVideoTail || canSeekEndedMediaBackward);
     if (isActive) {
       lastRelativeTime.set(el, relTime);
+      if (hasKeptSeek(el)) seekMediaElement(el, relTime);
       const userVol = clampVolume(params.userVolume ?? 1);
       const fallbackAuthorVolume = clampAudioGain(clip.volume ?? 1);
       const previousRuntimeVolume = lastRuntimeAppliedVolume.get(el);
@@ -745,6 +819,7 @@ export function syncRuntimeMedia(params: {
       const laneGain = elementVolumeLaneGain(el, params.timeSeconds - origin);
       const routed = params.isWebAudioRouted?.(el) === true;
       const tweened = laneGain === null && (clip.volumeKeyframes?.length ?? 0) > 0;
+      const volumeLocked = !routed && isVolumeLocked(el);
       const preFxGain = routed ? clipGain(fallbackAuthorVolume, tweened) : 1;
       if (laneGain !== null) {
         authorVolume = routed ? 1 : gainTimesLane(fallbackAuthorVolume, laneGain);
@@ -761,6 +836,9 @@ export function syncRuntimeMedia(params: {
       } else if (routed) {
         if (volumeChangedOutsideRuntime(el)) warnScriptVolume(el);
         authorVolume = 1;
+      } else if (volumeLocked) {
+        // The element always reads 1, which says nothing about what the author or a script wants.
+        authorVolume = fallbackAuthorVolume;
       } else if (previousRuntimeVolume === undefined) {
         // First tick this clip is active. The transport has already seeked GSAP
         // to the current time (seekTimelineAndAdapters runs before syncRuntimeMedia),
@@ -817,12 +895,20 @@ export function syncRuntimeMedia(params: {
       // fallback played at full level.
       const silencedByHidden = isSilencedByHidden(el);
       const effectiveVolume = silencedByHidden ? 0 : clampVolume(authorVolume * userVol);
+      const preserveProbeVolume =
+        unfadedVolume !== authorVolume &&
+        typeof window !== "undefined" &&
+        (window as { __HF_EXPORT_RENDER_SEEK_CONFIG?: unknown }).__HF_EXPORT_RENDER_SEEK_CONFIG !=
+          null;
       const mediaElementRouted =
         params.isWebAudioMediaElement?.(el) ?? (routed && !params.isWebAudioOwned?.(el));
       if (!routed) {
-        if (Math.abs(el.volume - effectiveVolume) > 1e-6) setRuntimeVolume(el, effectiveVolume);
-        lastRuntimeAppliedVolume.set(el, effectiveVolume);
-        lastRuntimeFadedVolume.set(el, authorVolume);
+        if (!preserveProbeVolume) {
+          if (!volumeLocked && Math.abs(el.volume - effectiveVolume) > 1e-6)
+            setRuntimeVolume(el, effectiveVolume);
+          lastRuntimeAppliedVolume.set(el, effectiveVolume);
+          lastRuntimeFadedVolume.set(el, authorVolume);
+        }
       } else if (silencedByHidden && !mediaElementRouted) {
         silenceRuntimeMedia(el);
       }
@@ -831,7 +917,18 @@ export function syncRuntimeMedia(params: {
       else params.onElementVolume?.(el, effectiveVolume, authorVolume, preFxGain, unfadedVolume);
       // Mute only when force-muted or the transport owns this element; an unclaimed
       // track stays audible via the HTMLMedia fallback.
-      if ((forceMuteAll || params.isWebAudioOwned?.(el)) && !el.muted) el.muted = true;
+      const mutedElsewhere = forceMuteAll || params.isWebAudioOwned?.(el) === true;
+      if (mutedElsewhere && !el.muted) el.muted = true;
+      // Only a level that stays 0: without a tap, a fade or an envelope that passes through 0 would stay silent.
+      const staysSilent =
+        volumeLocked &&
+        (silencedByHidden || userVol === 0 || (fallbackAuthorVolume === 0 && !tweened));
+      if (staysSilent) {
+        if (!el.muted || (forceMuteAll && !el.defaultMuted)) markMutedForVolume(el, true);
+        el.muted = true;
+      } else if (!mutedElsewhere && isMutedForVolume(el) && maySoundAgain(el)) {
+        if (!soundsAgain(el)) params.onAutoplayBlocked?.();
+      }
       // Ensure full preload for every active media element. Streaming
       // formats (MP3) may arrive with preload="metadata", which only
       // buffers the first few seconds and causes seeks to silently fail
@@ -998,19 +1095,20 @@ export function syncRuntimeMedia(params: {
         // only exists during render).
         const skipForInjectedVideo = el.tagName === "VIDEO" && !!findInjectedRenderFrame(el);
         if (!skipForInjectedVideo) {
+          let moved = true;
           try {
-            el.currentTime = mediaElementTime(relTime);
+            moved = seekMediaElement(el, relTime);
           } catch (err) {
             swallow("runtime.media.site2", err);
           }
           if (isHeldVideoTail)
             heldTailSeekedTo.set(el, { target: relTime, landed: el.currentTime });
           else heldTailSeekedTo.delete(el);
-          if (Math.abs(el.currentTime - relTime) > 0.5 && !seekLoadRetried.has(el)) {
+          if (moved && Math.abs(el.currentTime - relTime) > 0.5 && !seekLoadRetried.has(el)) {
             seekLoadRetried.add(el);
             runtimeLoad(el);
             try {
-              el.currentTime = mediaElementTime(relTime);
+              seekMediaElement(el, relTime);
             } catch (err) {
               swallow("runtime.media.site3", err);
             }
@@ -1055,7 +1153,7 @@ export function syncRuntimeMedia(params: {
             lead: Math.max(0, clip.start - params.timeSeconds) / params.playbackRate,
             at: Math.max(params.timeSeconds, clip.start) + 0.25 * params.playbackRate,
           });
-        void el.play().catch((err: unknown) => {
+        void playInPage(el).catch((err: unknown) => {
           // If play() rejects — e.g. autoplay blocked, element removed
           // mid-flight — drop the in-flight flag so a future sync tick can
           // retry rather than getting stuck waiting for `playing`/`pause`.
@@ -1069,7 +1167,9 @@ export function syncRuntimeMedia(params: {
               ? String((err as { name?: unknown }).name ?? "")
               : "";
           if (name === "NotAllowedError") {
-            firstPlayAskedAt.delete(el);
+            // The picture can still play on, without the sound given back here.
+            if (unmutedHere.delete(el) && !el.muted) silenceUntilTap(el);
+            else noteRefusal(el);
             params.onAutoplayBlocked?.();
           }
         });

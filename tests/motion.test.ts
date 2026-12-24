@@ -253,17 +253,13 @@ window.__timelines ??= {}; window.__timelines['main'] = tl;`);
   }
 });
 
-test("computed, helper, loop and multiple timeline forms preserve source with an honest reason", async () => {
+test("computed, helper and loop forms preserve source with an honest reason", async () => {
   const cases = [
-    `const tl=gsap.timeline(); const target='#card'; tl.to(target,{x:20},0);`,
     `const tl=gsap.timeline(); for(let i=0;i<2;i++){tl.to('#card',{x:20},0)}`,
     `const tl=gsap.timeline(); function move(){tl.to('#card',{x:20},0)} move();`,
-    `const tl=gsap.timeline(); const other=gsap.timeline(); tl.to('#card',{x:20},0);`,
     `const tl=gsap.timeline(); tl.to('#card',{...vars,x:20},0);`,
     `const tl=gsap.timeline(); tl.to('#card',{x:20,x:30},0);`,
     `const tl=gsap.timeline(); tl.to('#card',{keyframes:{'0%':{x:0},'100%':{x:20}}},0);`,
-    `const tl=gsap.timeline(); const alias=tl; tl.to('#card',{x:20},0);`,
-    `const key='main'; const tl=gsap.timeline(); tl.to('#card',{x:20},0); window.__timelines[key]=tl;`,
     `gsap.to('#card',{x:20});`,
   ];
   for (const code of cases) {
@@ -288,6 +284,158 @@ test("computed, helper, loop and multiple timeline forms preserve source with an
           ).status,
         ).toBe(422);
       expect(await f.source()).toBe(before);
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+const setX = { kind: "property", side: "to", name: "x", value: 99 } as const;
+
+test("an animation beside a loop, on a named element or on one of several timelines changes only its own value", async () => {
+  const loop = `['#card','#other'].forEach((id) => tl.from(id, { x: 5, duration: 1 }, 3));`;
+  const cases = [
+    `const tl=gsap.timeline(); ${loop} tl.to('#card',{x:20},0); for(let i=0;i<2;i++){tl.to('#other',{x:7},i)}`,
+    `const tl=gsap.timeline(); const target='#card'; tl.to(target,{x:20},0);`,
+    `(function(){ const tl=gsap.timeline(); const card=document.getElementById('card'); tl.to(card,{x:20},0); })();`,
+    `(() => { const tl=gsap.timeline(); const page=document.querySelector('#root'); let card=page.querySelector('.shape'); tl.to(card,{x:20},0); })();`,
+    `const tl=gsap.timeline(); function grow(card, tl){ card = other; tl.to(card,{x:1},0); } const card=document.querySelector('#card'); tl.to([card],{x:20},0);`,
+    `const tl=gsap.timeline(); const other=gsap.timeline(); other.to('#other',{x:7},0); tl.to('#card',{x:20},0);`,
+    `const tl=gsap.timeline(); const card=document.getElementById('card'); gsap.set(card,{x:20});`,
+  ];
+  for (const code of cases) {
+    const f = await fixture(code);
+    try {
+      const before = await f.source();
+      const snapshot = await f.read();
+      const index = snapshot.animations.findIndex(
+        (entry) => entry.to.x === 20 && !entry.reason,
+      );
+      expect(snapshot.animations[index]?.targets, code).toEqual(["#card"]);
+      expect((await f.update(snapshot, setX, index)).status, code).toBe(200);
+      expect(await f.source()).toBe(before.replace("x:20", "x:99"));
+      expect((await f.request(`${f.base}/history/undo`, "POST")).ok).toBe(true);
+      expect(await f.source()).toBe(before);
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("two scripts with their own timelines each edit their own animation", async () => {
+  const owner = (name: string, to: string) =>
+    `(function () { const tl = gsap.timeline({ paused: true }); const el = document.getElementById("${name}"); tl.to(el, { ${to}, duration: 1 }, 1); window.__timelines["${name}"] = tl; })();`;
+  const f = await fixture(
+    `${owner("card", "x: 20")}</script><script>${owner("other", "x: 30")}`,
+  );
+  try {
+    const before = await f.source();
+    const card = await f.read();
+    const other = await f.read("index.html", "other");
+    expect(card.animations).toHaveLength(1);
+    expect(card.animations[0]).toMatchObject({ reason: null, to: { x: 20 } });
+    expect(other.animations).toHaveLength(1);
+    expect((await f.update(other, setX)).status).toBe(200);
+    expect(await f.source()).toBe(before.replace("x: 30", "x: 99"));
+    expect(
+      (await f.update(await f.read(), { kind: "position", value: 2 })).status,
+    ).toBe(200);
+    expect(await f.source()).toBe(
+      before.replace("x: 30", "x: 99").replace("}, 1);", "}, 2);"),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("an uncertain target or timeline stays locked and names the cause", async () => {
+  const card = "let card=document.getElementById('card');";
+  for (const [code, cause] of [
+    [
+      `const tl=gsap.timeline(); ${card} card=document.getElementById('other'); tl.to(card,{x:20},0);`,
+      "set card again",
+    ],
+    [
+      `const tl=gsap.timeline(); ${card} tl.to(card,{x:20},0);</script><script>card=null;`,
+      "set card again",
+    ],
+    [
+      `const tl=gsap.timeline(); const cards=['#card']; tl.to(cards,{x:20},0);`,
+      "Computed targets",
+    ],
+    [`const tl=gsap.timeline(); tl.to(pick(),{x:20},0);`, "Computed targets"],
+    [
+      `let tl=gsap.timeline(); tl=gsap.timeline(); tl.to('#card',{x:20},0);`,
+      "sets tl again",
+    ],
+    [
+      `function build(tl){ tl.to('#card',{x:20},0); }`,
+      "A function makes this animation",
+    ],
+    [
+      `const gsap=fake(); const tl=gsap.timeline(); tl.to('#card',{x:20},0);`,
+      "which timeline",
+    ],
+    [
+      `const tl=gsap.timeline(); for(const id of ids){tl.to('#card',{x:20},0)}`,
+      "A loop makes this animation",
+    ],
+    [
+      `const tl=gsap.timeline(); if(wide) tl.to('#card',{x:20},0);`,
+      "under a condition",
+    ],
+  ] as const) {
+    const f = await fixture(code);
+    try {
+      const before = await f.source();
+      const snapshot = await f.read();
+      expect(snapshot.animations[0]?.reason, code).toContain(cause);
+      const refused = await f.update(snapshot, setX);
+      expect(refused.status).toBe(422);
+      expect(await refused.text()).toContain(cause);
+      expect(await f.source()).toBe(before);
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("Start stays locked when the timeline's speed or start can change elsewhere, and the rest stays editable", async () => {
+  const tween = "tl.to('#card',{x:20,duration:1},1);";
+  const locked = [
+    `const tl=gsap.timeline(); ${tween} tl.timeScale(2);`,
+    `const tl=gsap.timeline(); ${tween} tl.seek(0).shiftChildren(1);`,
+    `const tl=gsap.timeline({delay:1}); ${tween}`,
+    `const tl=gsap.timeline().timeScale(2); ${tween}`,
+    `const tl=gsap.timeline(); const alias=tl; ${tween}`,
+    `const tl=gsap.timeline(); const main=gsap.timeline(); ${tween} main.add(tl,2);`,
+    `const key='main'; const tl=gsap.timeline(); ${tween} window.__timelines[key]=tl;`,
+    `const tl=gsap.timeline(); ${tween} window.__timelines.main=tl;</script><script>window.__timelines.main.timeScale(2);`,
+    `const tl=gsap.timeline(); ${tween} gsap.globalTimeline.timeScale(2);`,
+    `const tl=gsap.timeline(); ${tween} window.__timelines.late=tl;</script><b data-composition-id="late" data-start="1.5"></b><script>`,
+  ];
+  const free = [
+    `const tl=gsap.timeline({paused:true,onUpdate(){}}); tl.addLabel('in',0); ${tween} tl.add(()=>{},2); const end=tl.duration(); window.__timelines=window.__timelines||{}; window.__timelines.main=tl; tl.seek(0);`,
+  ];
+  for (const code of [...locked, ...free]) {
+    const f = await fixture(code);
+    try {
+      const before = await f.source();
+      const snapshot = await f.read();
+      const start = await f.update(snapshot, { kind: "position", value: 2 });
+      if (free.includes(code)) {
+        expect(snapshot.animations[0]).toMatchObject({
+          position: 1,
+          startReason: null,
+        });
+        expect(start.status).toBe(200);
+        continue;
+      }
+      expect(snapshot.animations[0]?.position, code).toBeNull();
+      expect(start.status).toBe(422);
+      expect(await start.text()).toContain("Start stays in Source because");
+      expect((await f.update(snapshot, setX)).status, code).toBe(200);
+      expect(await f.source()).toBe(before.replace("x:20", "x:99"));
     } finally {
       await f.close();
     }
@@ -675,7 +823,7 @@ window.__timelines.intro = tl;
           "</script>",
           `tl.to("#other", { x: 10, duration: 1 }, +1e309);\n</script>`,
         ),
-        "could not be inspected",
+        "nonnegative",
       ],
       [
         source.replace(

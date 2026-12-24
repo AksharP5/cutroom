@@ -30,12 +30,12 @@
   display: grid;
   grid-template-rows:
     var(--size-ruler)
-    24px
+    26px
     calc(var(--mixer-fx-rows) * 18px + var(--space-2))
     var(--mixer-members)
     minmax(0, 1fr)
     16px
-    22px;
+    26px;
   flex: none;
   width: 88px;
   border-right: var(--stroke-hair) solid var(--line-subtle);
@@ -70,7 +70,7 @@
   padding: 0 var(--space-2);
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
   color: var(--text-primary);
-  font-size: var(--type-2xs);
+  font-size: var(--type-sm);
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
@@ -162,7 +162,14 @@ input.mixer-rename {
   display: flex;
   gap: var(--space-1);
   align-items: center;
-  justify-content: center;
+  padding: 0 var(--space-2);
+}
+.mixer-switches .tl-track-button {
+  flex: 1;
+  height: var(--size-field);
+}
+.mixer-switches .tl-track-button:not(.exception) {
+  background-color: var(--surface-raised);
 }
 
 /* Fader: scale left, track and cap centre, stereo meter right. */
@@ -186,19 +193,24 @@ input.mixer-rename {
   right: 0;
   margin-top: -0.5em;
 }
+.mixer-scale .zero {
+  color: var(--text-primary);
+}
 .mixer-track {
   position: absolute;
-  inset: 0 auto 0 34px;
-  width: 2px;
-  background: var(--line);
+  inset: 0 auto 0 35px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--surface-ground);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
 }
 .mixer-cap {
   position: absolute;
-  left: 25px;
-  width: 20px;
-  height: 10px;
+  left: 26px;
+  width: 22px;
+  height: 14px;
   translate: 0 -50%;
-  border-radius: 2px;
+  border-radius: 3px;
   outline-offset: 2px;
   background: var(--text-secondary);
 }
@@ -208,7 +220,7 @@ input.mixer-rename {
 .mixer-cap::after {
   content: "";
   position: absolute;
-  inset: 4.5px 0 auto;
+  inset: 6.5px 4px auto;
   height: var(--stroke-hair);
   background: var(--surface-panel);
 }
@@ -221,19 +233,13 @@ input.mixer-rename {
 }
 .mixer-meter {
   position: absolute;
-  inset: 0 6px 0 auto;
+  inset: 0 var(--space-2) 0 auto;
   display: flex;
   gap: 2px;
   pointer-events: none;
 }
-.main .mixer-meter {
-  right: 8px;
-}
 .mixer-channel {
   position: relative;
-  width: 4px;
-}
-.main .mixer-channel {
   width: 6px;
 }
 .mixer-meter i {
@@ -290,15 +296,12 @@ input.mixer-rename {
 /* The highest sample since playback started, at the meter's foot. */
 .mixer-peak {
   min-height: 0;
-  padding: 0 6px 0 0;
+  padding: 0 var(--space-2) 0 0;
   border: 0;
   background: none;
   color: var(--text-secondary);
   font: var(--weight-medium) var(--type-2xs) / 1 var(--font-num);
   text-align: right;
-}
-.main .mixer-peak {
-  padding-right: 8px;
 }
 .mixer-peak[data-silent] {
   color: var(--text-tertiary);
@@ -309,8 +312,8 @@ input.mixer-rename {
 
 .mixer-value {
   display: grid;
-  place-items: center;
-  border-top: var(--stroke-hair) solid var(--line-subtle);
+  place-items: start stretch;
+  padding: 0 var(--space-2);
   color: var(--text-primary);
   font: var(--weight-medium) var(--type-2xs) / 1 var(--font-num);
 }
@@ -318,9 +321,21 @@ input.mixer-rename {
 .mixer-strip[data-muted] .mixer-value {
   color: var(--text-tertiary);
 }
+/* The gain a drag is setting is the number to watch. */
+.mixer-fader:active ~ .mixer-value {
+  color: var(--text-primary);
+}
+/* A well, as every value you can type is. */
+.mixer-value > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: 22px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
 .mixer-value small {
-  display: block;
-  margin-top: 2px;
   color: var(--text-tertiary);
   font: var(--weight-regular) var(--type-2xs) / 1 var(--font-sans);
 }
@@ -328,12 +343,11 @@ input.mixer-rename {
 .mixer-loudness {
   display: grid;
   align-content: center;
-  justify-items: end;
+  justify-items: start;
   align-self: stretch;
-  gap: 2px;
   width: 100%;
   min-height: 0;
-  padding: 0 8px 0 0;
+  padding: 0;
   border: 0;
   background: none;
   color: var(--text-primary);
@@ -343,8 +357,8 @@ input.mixer-rename {
   color: var(--text-tertiary);
 }
 .mixer-value input {
-  width: calc(100% - var(--space-2));
-  height: var(--size-field);
+  width: 100%;
+  height: 22px;
   padding: 0 var(--space-1);
   border: 0;
   border-radius: var(--radius-control);
@@ -408,6 +422,10 @@ input.mixer-rename {
   margin: 0 0 var(--space-1);
   font-size: var(--type-sm);
   font-weight: var(--weight-semibold);
+}
+/* The rack's float is as dark as a well, so its buttons are lifted instead. */
+.mixer-rack .inspector-fx-add button {
+  background: var(--overlay-hover);
 }
 .mixer-rack .inspector-field {
   grid-template-columns: var(--size-inspector-label) 1fr;

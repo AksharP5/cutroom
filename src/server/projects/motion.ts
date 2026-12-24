@@ -1,14 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { fullAncestor } from "acorn-walk";
 import { parseHTML } from "linkedom";
-import { parseGsapScript } from "@hyperframes/parsers/gsap-parser";
-import type { GsapAnimation } from "@hyperframes/parsers/gsap-parser";
-import { parseGsapScriptAcornForWrite } from "@hyperframes/parsers/gsap-parser-acorn";
-import {
-  addAnimationToScript,
-  updateAnimationInScript,
-} from "@hyperframes/parsers/gsap-writer-acorn";
+import type { Expression } from "acorn";
+import { isTweenConfigKey } from "@hyperframes/parsers/gsap-constants";
+import { addAnimationToScript } from "@hyperframes/parsers/gsap-writer-acorn";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { AGENT_HEADER } from "../../shared/review";
@@ -33,357 +28,48 @@ import {
 } from "../timeline/composition";
 import { projectMutationGuard } from "./authorization";
 import { lockedCompositionTracks } from "./lockedCompositionTracks";
+import {
+  fields,
+  numberValue,
+  readMotionScript,
+  simpleTimelineOptions,
+  stringValue,
+} from "./motionScript";
+import type { MotionScript, MotionTween } from "./motionScript";
 import { projectWritePath, resolveProjectPath } from "./path";
 import { historyWho, parseInput } from "./routes";
 import { readSource } from "./store";
 import type { ProjectStore } from "./store";
 import type { ReviewService } from "./review";
 
-// A typed projection of the public parser's AST. No parser reaches the browser.
-const SyntaxSchema = z.object({
-  type: z.string(),
-  start: z.number(),
-  end: z.number(),
-  name: z.string().optional(),
-  kind: z.string().optional(),
-  operator: z.string().optional(),
-  computed: z.boolean().optional(),
-  method: z.boolean().optional(),
-  shorthand: z.boolean().optional(),
-  get value() {
-    return z
-      .union([z.string(), z.number(), z.boolean(), z.null(), SyntaxSchema])
-      .optional();
-  },
-  get body() {
-    return z.union([z.array(SyntaxSchema), SyntaxSchema]).optional();
-  },
-  get declarations() {
-    return z.array(SyntaxSchema).optional();
-  },
-  get arguments() {
-    return z.array(SyntaxSchema).optional();
-  },
-  get properties() {
-    return z.array(SyntaxSchema).optional();
-  },
-  get id() {
-    return SyntaxSchema.nullish();
-  },
-  get init() {
-    return SyntaxSchema.optional();
-  },
-  get callee() {
-    return SyntaxSchema.optional();
-  },
-  get object() {
-    return SyntaxSchema.optional();
-  },
-  get property() {
-    return SyntaxSchema.optional();
-  },
-  get key() {
-    return SyntaxSchema.optional();
-  },
-  get expression() {
-    return z.union([SyntaxSchema, z.boolean()]).optional();
-  },
-  get argument() {
-    return SyntaxSchema.optional();
-  },
-  get left() {
-    return SyntaxSchema.optional();
-  },
-  get right() {
-    return SyntaxSchema.optional();
-  },
-});
-type Syntax = z.infer<typeof SyntaxSchema>;
-
-const identifier = (node: Syntax | null | undefined, name: string) =>
-  node?.type === "Identifier" && node.name === name;
-const member = (node: Syntax | undefined, object: string, property: string) =>
-  node?.type === "MemberExpression" &&
-  !node.computed &&
-  identifier(node.object, object) &&
-  identifier(node.property, property);
-const number = (node: Syntax | undefined): number | null => {
-  if (
-    node?.type === "Literal" &&
-    typeof node.value === "number" &&
-    Number.isFinite(node.value)
-  )
-    return node.value;
-  if (
-    node?.type === "UnaryExpression" &&
-    (node.operator === "-" || node.operator === "+") &&
-    node.argument?.type === "Literal" &&
-    typeof node.argument.value === "number" &&
-    Number.isFinite(node.argument.value)
-  )
-    return node.operator === "-" ? -node.argument.value : node.argument.value;
-  return null;
-};
-const string = (node: Syntax | undefined) =>
-  node?.type === "Literal" && typeof node.value === "string"
-    ? node.value
-    : null;
-
-/** Only ordinary own keys: spreads, accessors and duplicate/computed keys have no single field to edit. */
-function fields(node: Syntax | undefined): Map<string, Syntax> | null {
-  if (node?.type !== "ObjectExpression") return null;
-  const result = new Map<string, Syntax>();
-  for (const property of node.properties ?? []) {
-    const key = property.key?.name ?? string(property.key);
-    const value = property.value;
-    if (
-      property.type !== "Property" ||
-      property.computed ||
-      property.method ||
-      property.shorthand ||
-      property.kind !== "init" ||
-      !key ||
-      !value ||
-      typeof value !== "object" ||
-      result.has(key)
-    )
-      return null;
-    result.set(key, value);
-  }
-  return result;
-}
-
-const SOURCE_ONLY =
-  "Only direct literal calls on one top-level GSAP timeline are editable. Helpers, loops, aliases and other timeline uses stay in Source.";
+const FADE_SOURCE_ONLY =
+  "Only direct literal calls on one top-level GSAP timeline can take a new fade. Use Source.";
 const FADE_FILE_LINK =
   "Open the original scene file to add a fade. This path is a file link.";
 
-function registersTimeline(node: Syntax, timeline: string, rootId: string) {
-  return (
-    node.type === "AssignmentExpression" &&
-    node.operator === "=" &&
-    identifier(node.right, timeline) &&
-    node.left?.type === "MemberExpression" &&
-    member(node.left.object, "window", "__timelines") &&
-    (node.left.computed
-      ? string(node.left.property) === rootId
-      : identifier(node.left.property, rootId))
-  );
-}
+type Entry = { script: MotionScript; tween: MotionTween };
 
-/** Timeline options must leave its clock alone. The new tween writes its own ease and duration. */
-function simpleTimelineOptions(args: Syntax[] = []) {
-  if (args.length === 0) return true;
-  if (args.length !== 1) return false;
-  const options = fields(args[0]);
-  if (!options) return false;
-  return [...options].every(([key, option]) => {
-    if (key === "paused") return typeof option.value === "boolean";
-    if (key !== "defaults") return false;
-    const defaults = fields(option);
-    return (
-      defaults &&
-      [...defaults.keys()].every((key) => key === "duration" || key === "ease")
-    );
-  });
-}
-
-/** Prove ownership with a positive grammar, rather than trusting the parser's computed expansion. */
-function timelineOwnership(
-  raw: NonNullable<ReturnType<typeof parseGsapScriptAcornForWrite>>,
-  ast: Syntax,
-  rootId: string,
-) {
-  if (!raw.hasTimeline)
-    return {
-      reason: raw.located.some((entry) => !entry.animation.global)
-        ? SOURCE_ONLY
-        : null,
-      sceneTimeline: false,
-    };
-  if (!Array.isArray(ast.body))
-    return { reason: SOURCE_ONLY, sceneTimeline: false };
-  const allowed = new Set<number>();
-  let declarations = 0;
-  let registrations = 0;
-  let simpleClock = false;
-  for (const statement of ast.body) {
-    if (
-      statement.type === "VariableDeclaration" &&
-      statement.declarations?.length === 1
-    ) {
-      const declaration = statement.declarations[0]!;
-      if (
-        identifier(declaration.id, raw.timelineVar) &&
-        declaration.init?.type === "CallExpression" &&
-        member(declaration.init.callee, "gsap", "timeline")
-      ) {
-        declarations++;
-        allowed.add(declaration.id!.start);
-        simpleClock = simpleTimelineOptions(declaration.init.arguments);
-      }
-    }
-    if (statement.type !== "ExpressionStatement") continue;
-    if (!statement.expression || typeof statement.expression !== "object")
-      continue;
-    let call: Syntax | undefined = statement.expression;
-    // Registration is the only non-tween use supported by this slice.
-    if (registersTimeline(call, raw.timelineVar, rootId)) {
-      allowed.add(call.right!.start);
-      registrations++;
-      continue;
-    }
-    while (
-      call?.type === "CallExpression" &&
-      call.callee?.type === "MemberExpression" &&
-      !call.callee.computed &&
-      ["to", "from", "fromTo", "set"].includes(call.callee.property?.name ?? "")
-    ) {
-      const receiver: Syntax | undefined = call.callee.object;
-      if (identifier(receiver, raw.timelineVar)) allowed.add(receiver!.start);
-      call = receiver;
-    }
-  }
-  if (declarations !== 1) return { reason: SOURCE_ONLY, sceneTimeline: false };
-  let unsafe = false;
-  fullAncestor(raw.ast, (node) => {
-    if (node.type === "Identifier") {
-      const id = z.object({ name: z.string() }).parse(node);
-      if (id.name === raw.timelineVar && !allowed.has(node.start))
-        unsafe = true;
-    }
-  });
-  return {
-    reason: unsafe ? SOURCE_ONLY : null,
-    sceneTimeline: !unsafe && simpleClock && registrations === 1,
-  };
-}
-
-function parseScript(code: string, start: number, rootId: string) {
-  const raw = parseGsapScriptAcornForWrite(code);
-  if (!raw) return null;
-  const parsed = parseGsapScript(code);
-  const ast = SyntaxSchema.safeParse(raw.ast);
-  if (!ast.success) return null;
-  const ownership = timelineOwnership(raw, ast.data, rootId);
-  let reason =
-    parsed.multipleTimelines || parsed.unsupportedTimelinePattern
-      ? "Multiple or unresolved GSAP timelines stay in Source."
-      : ownership.reason;
-  const gsapReferences = new Set<number>();
-  const references = new Set<string>();
-  fullAncestor(raw.ast, (node) => {
-    if (node.type !== "CallExpression") return;
-    const call = SyntaxSchema.parse(node);
-    if (
-      member(call.callee, "gsap", "timeline") ||
-      member(call.callee, "gsap", "set")
-    )
-      gsapReferences.add(call.callee!.object!.start);
-    if (
-      ["to", "from", "fromTo"].some((method) =>
-        member(call.callee, "gsap", method),
-      )
-    )
-      reason ??=
-        "Standalone gsap.to/from/fromTo calls stay in Source. Use a named timeline for editable motion.";
-    if (member(call.callee, "gsap", "timeline") && !raw.hasTimeline)
-      reason ??= SOURCE_ONLY;
-  });
-  fullAncestor(raw.ast, (node) => {
-    if (node.type !== "Identifier") return;
-    const { name } = z.object({ name: z.string() }).parse(node);
-    references.add(name);
-    if (name === "gsap" && !gsapReferences.has(node.start))
-      reason ??=
-        "GSAP aliases, shadowed bindings and other GSAP uses stay in Source.";
-  });
-  const located = raw.located.map((entry) => ({
-    ...entry,
-    node: SyntaxSchema.parse(entry.call.node),
-    ancestors: z
-      .array(z.object({ type: z.string() }))
-      .parse(entry.call.ancestors),
-  }));
-  return {
-    code,
-    start,
-    raw,
-    parsed,
-    ...ownership,
-    reason,
-    located,
-    references,
-  };
-}
-
-type Script = NonNullable<ReturnType<typeof parseScript>>;
-type Entry = Script["located"][number];
-
-function tweenFields(entry: Entry) {
-  const args = entry.node.arguments ?? [];
+function tweenFields({ method, args }: MotionTween) {
+  const vars = fields(args[method === "fromTo" ? 2 : 1]);
   return {
     from:
-      entry.animation.method === "fromTo"
+      method === "fromTo"
         ? fields(args[1])
-        : entry.animation.method === "from"
-          ? fields(args[1])
-          : new Map<string, Syntax>(),
-    to:
-      entry.animation.method === "from"
-        ? new Map<string, Syntax>()
-        : fields(args[entry.animation.method === "fromTo" ? 2 : 1]),
-    vars: fields(args[entry.animation.method === "fromTo" ? 2 : 1]),
-    position: args[entry.animation.method === "fromTo" ? 3 : 2],
+        : method === "from"
+          ? vars
+          : new Map<string, Expression>(),
+    to: method === "from" ? new Map<string, Expression>() : vars,
+    vars,
+    position: args[method === "fromTo" ? 3 : 2],
   };
 }
 
-function entryReason(script: Script, entry: Entry) {
-  if (script.reason) return script.reason;
-  if (
-    entry.ancestors.some(
-      (node) =>
-        ![
-          "Program",
-          "ExpressionStatement",
-          "CallExpression",
-          "MemberExpression",
-        ].includes(node.type),
-    )
-  )
-    return SOURCE_ONLY;
-  if (string(entry.node.arguments?.[0]) === null)
-    return "Computed targets stay in Source.";
-  const parsed = script.parsed.animations.find((item) => item.id === entry.id);
-  if (
-    !parsed ||
-    (parsed.provenance && parsed.provenance.kind !== "literal") ||
-    parsed.targetSelector !== entry.animation.targetSelector
-  )
-    return SOURCE_ONLY;
-  const props = tweenFields(entry);
+function fieldsReason(tween: MotionTween) {
+  const props = tweenFields(tween);
   if (!props.from || !props.to || !props.vars)
     return "Spread, computed, duplicate or indirect vars stay in Source.";
   if (props.vars.has("keyframes") || props.vars.has("motionPath"))
     return "Keyframe and path tweens stay in Source.";
-  return null;
-}
-
-function fadeTimelineReason(script: Script) {
-  if (script.parsed.animations.length !== script.located.length)
-    return SOURCE_ONLY;
-  for (const entry of script.located) {
-    // The writer can insert after a standalone set, so its location must be safe too.
-    const reason = entryReason(script, entry);
-    if (reason) return reason;
-    if (entry.animation.global) continue;
-    const { position, vars } = tweenFields(entry);
-    const start = number(position);
-    const delay = vars?.has("delay") ? number(vars.get("delay")) : 0;
-    // A negative child start moves GSAP's time zero.
-    if (start === null || start < 0 || delay === null || delay < 0)
-      return "Existing tweens need explicit, nonnegative start times and delays to add a fade. Use Source.";
-  }
   return null;
 }
 
@@ -443,7 +129,7 @@ function inspect(
   if (!element.attrs.id || selected.length !== 1)
     snapshot.reason =
       "Motion needs a unique authored element id in this composition. Use Source for this clip.";
-  const scripts: Script[] = [];
+  const scripts: MotionScript[] = [];
   for (const script of all.filter((node) => node.tag === "script")) {
     if (script.attrs.src) {
       snapshot.notices.push("External JavaScript stays in Source.");
@@ -460,11 +146,7 @@ function inspect(
     if (end === undefined || end < script.openEnd) continue;
     const code = content.slice(script.openEnd, end);
     if (!code.trim()) continue;
-    const parsed = parseScript(
-      code,
-      script.openEnd,
-      projection.root.attrs["data-composition-id"]!,
-    );
+    const parsed = readMotionScript(code, script.openEnd);
     if (!parsed) {
       snapshot.notices.push(
         "An inline script could not be inspected. Its motion stays in Source.",
@@ -475,53 +157,68 @@ function inspect(
     }
     scripts.push(parsed);
   }
-  if (scripts.filter((script) => script.raw.hasTimeline).length > 1)
-    snapshot.reason ??=
-      "Multiple GSAP timelines in this composition stay in Source.";
-  for (const owner of scripts.filter((script) => script.raw.hasTimeline)) {
-    if (
-      scripts.some(
-        (script) =>
-          script !== owner && script.references.has(owner.raw.timelineVar),
-      )
-    )
-      snapshot.reason ??=
-        "Timeline references span multiple scripts. Edit this motion in Source.";
-  }
-  const entries = new Map<string, { script: Script; entry: Entry }>();
+  const rootId = projection.root.attrs["data-composition-id"]!;
+  const usedElsewhere = (script: MotionScript, name: string) =>
+    scripts.some((other) => other !== script && other.references.has(name));
+  const pageReason = scripts.find((script) => script.pageReason)?.pageReason;
+  const startReason = ({ timeline }: MotionTween) => {
+    if (!timeline || timeline === "gsap") return null;
+    const late = timeline.registrations.find((id) => {
+      if (id === rootId) return false;
+      const start = [...queryRoot.querySelectorAll("[data-composition-id]")]
+        .find((node) => node.getAttribute("data-composition-id") === id)
+        ?.getAttribute("data-start");
+      return Number(start ?? 0) !== 0;
+    });
+    return (
+      timeline.startReason ??
+      pageReason ??
+      (late
+        ? `Start stays in Source because the ${late} composition doesn't begin at 0.`
+        : null)
+    );
+  };
+  const entries = new Map<string, Entry>();
   for (const script of scripts) {
-    if (script.reason) snapshot.notices.push(script.reason);
-    snapshot.reason ??= script.reason;
-    if (script.parsed.animations.length !== script.located.length)
-      snapshot.notices.push("Computed/helper motion stays in Source.");
-    for (const entry of script.located) {
-      const animation = entry.animation;
-      let targets: Element[] = [];
-      let reason = entryReason(script, entry);
-      try {
-        targets = [...queryRoot.querySelectorAll(animation.targetSelector)];
-      } catch {
-        reason ??= "This selector cannot be resolved statically. Use Source.";
-      }
-      const unresolved = string(entry.node.arguments?.[0]) === null;
-      if (!targets.includes(selected[0]!) && !unresolved) continue;
-      if (targets.some((target) => target.closest(`[${lockAttribute}]`)))
-        reason ??= "This motion targets a locked track.";
-      const id = `${script.start}:${entry.id}`;
-      const props = tweenFields(entry);
+    for (const tween of script.tweens) {
+      const target = script.resolveTarget(tween, queryRoot, (name) =>
+        usedElsewhere(script, name),
+      );
+      const targets = target.reason === null ? target.elements : [];
+      if (
+        !targets.includes(selected[0]!) &&
+        (target.reason === null || !tween.timeline)
+      )
+        continue;
+      if (
+        tween.timeline &&
+        tween.timeline !== "gsap" &&
+        tween.timeline.topLevel &&
+        usedElsewhere(script, tween.timeline.name)
+      )
+        snapshot.reason ??=
+          "Timeline references span multiple scripts. Edit this motion in Source.";
+      const reason =
+        tween.reason ??
+        target.reason ??
+        fieldsReason(tween) ??
+        (targets.some((target) => target.closest(`[${lockAttribute}]`))
+          ? "This motion targets a locked track."
+          : null);
+      const id = `${script.start}:${tween.id}`;
+      const { method } = tween;
+      const props = tweenFields(tween);
+      const position = numberValue(props.position);
+      const fixedStart = position === null ? null : startReason(tween);
       const sourceOnly: string[] = [];
-      const numeric = (values: Map<string, Syntax> | null, side: string) =>
+      const numeric = (values: Map<string, Expression> | null, side: string) =>
         Object.fromEntries(
           [...(values ?? [])].flatMap(([name, node]) => {
-            const parsed = number(node);
-            if (
-              parsed !== null &&
-              name in
-                (side === "from" && animation.method === "fromTo"
-                  ? (animation.fromProperties ?? {})
-                  : animation.properties)
-            )
-              return [[name, parsed]];
+            const parsed = numberValue(node);
+            const animated =
+              !isTweenConfigKey(name) ||
+              (side === "from" && method === "fromTo");
+            if (parsed !== null && animated) return [[name, parsed]];
             sourceOnly.push(`${side}.${name}`);
             return [];
           }),
@@ -534,27 +231,37 @@ function inspect(
       );
       snapshot.animations.push({
         id,
-        selector: unresolved ? "Unresolved target" : animation.targetSelector,
-        method: animation.method,
+        selector:
+          target.reason === null ? target.selector : "Unresolved target",
+        method,
         targets: targets.map((node) =>
           node.id ? `#${node.id}` : `${node.localName} (no id)`,
         ),
         reason,
         from,
         to,
-        position: animation.global ? null : number(props.position),
+        position: tween.timeline === "gsap" || fixedStart ? null : position,
+        startReason: fixedStart,
         duration:
-          animation.method === "set"
-            ? null
-            : number(props.vars?.get("duration")),
-        ease: string(props.vars?.get("ease")),
+          method === "set" ? null : numberValue(props.vars?.get("duration")),
+        ease: stringValue(props.vars?.get("ease")),
         sourceOnly: sourceFields,
       });
-      entries.set(id, { script, entry });
+      entries.set(id, { script, tween });
     }
   }
   snapshot.notices = [...new Set(snapshot.notices)];
-  const fadeTimeline = scripts.find((script) => script.sceneTimeline);
+  const fadeScript = scripts.find((script) =>
+    script.timelines.some(
+      (timeline) =>
+        timeline.plain &&
+        !timeline.startReason &&
+        !usedElsewhere(script, timeline.name) &&
+        simpleTimelineOptions(timeline.root.arguments) &&
+        timeline.registrations.length === 1 &&
+        timeline.registrations[0] === rootId,
+    ),
+  );
   const elementId = element.attrs.id;
   return {
     snapshot: { ...snapshot, fadeReason: fadeRestriction(clip, elementId) },
@@ -562,7 +269,7 @@ function inspect(
     projection,
     lockedTracks,
     clip,
-    fadeTimeline,
+    fadeScript,
     elementId,
   };
 
@@ -570,7 +277,7 @@ function inspect(
     if (projection.scope !== "sub-composition")
       return "Add fades inside a scene so the motion moves with it.";
     if (snapshot.reason) return snapshot.reason;
-    if (!fadeTimeline)
+    if (!fadeScript)
       return "Adding a fade needs a registered inline GSAP timeline with standard timing. Use Source.";
     if (!elementId || !/^[a-zA-Z_][\w-]*$/.test(elementId))
       return "Adding a fade needs an element id that can be used as a simple GSAP selector. Use Source.";
@@ -590,7 +297,39 @@ function inspect(
       )
     )
       return "Adding a fade to a scene with nested compositions stays in Source.";
-    return fadeTimelineReason(fadeTimeline);
+    if (
+      pageReason ||
+      scripts.reduce((count, script) => count + script.timelineCalls, 0) !== 1
+    )
+      return FADE_SOURCE_ONLY;
+    for (const tween of scripts.flatMap((script) => script.tweens)) {
+      // The writer inserts after the last call it finds, so every call's place must be safe.
+      if (
+        tween.reason ||
+        !tween.timeline ||
+        (tween.timeline !== "gsap" && stringValue(tween.args[0]) === null) ||
+        tween.path.some(
+          ({ type }) =>
+            ![
+              "Program",
+              "ExpressionStatement",
+              "CallExpression",
+              "MemberExpression",
+            ].includes(type),
+        )
+      )
+        return FADE_SOURCE_ONLY;
+      const reason = fieldsReason(tween);
+      if (reason) return reason;
+      if (tween.timeline === "gsap") continue;
+      const { position, vars } = tweenFields(tween);
+      const start = numberValue(position);
+      const delay = vars?.has("delay") ? numberValue(vars.get("delay")) : 0;
+      // A negative child start moves GSAP's time zero.
+      if (start === null || start < 0 || delay === null || delay < 0)
+        return "Existing tweens need explicit, nonnegative start times and delays to add a fade. Use Source.";
+    }
+    return null;
   }
 }
 
@@ -600,9 +339,9 @@ function addFade(
   input: MotionAddFade,
   settings: TimelineSettings,
 ) {
-  const { snapshot, clip, projection, fadeTimeline, elementId, lockedTracks } =
+  const { snapshot, clip, projection, fadeScript, elementId, lockedTracks } =
     inspected;
-  if (snapshot.fadeReason || !fadeTimeline || !elementId)
+  if (snapshot.fadeReason || !fadeScript || !elementId)
     throw new HttpError(
       422,
       snapshot.fadeReason ?? "No writable GSAP timeline was found.",
@@ -615,7 +354,7 @@ function addFade(
   const position = frameTime(input.frame, fps);
   const duration = Math.min(0.5, frameTime(remaining, fps));
   const selector = `#${elementId}`;
-  const { script, id } = addAnimationToScript(fadeTimeline.code, {
+  const { script } = addAnimationToScript(fadeScript.code, {
     method: "from",
     targetSelector: selector,
     position,
@@ -625,9 +364,9 @@ function addFade(
     extras: { immediateRender: position === 0 },
   });
   const after =
-    content.slice(0, fadeTimeline.start) +
+    content.slice(0, fadeScript.start) +
     script +
-    content.slice(fadeTimeline.start + fadeTimeline.code.length);
+    content.slice(fadeScript.start + fadeScript.code.length);
   const written = inspect(
     after,
     fileContentVersion(after),
@@ -637,15 +376,13 @@ function addFade(
     lockedTracks,
   );
   const [added] = written.snapshot.animations;
-  const insertedId = `${fadeTimeline.start}:${id}`;
-  const entry = written.entries.get(insertedId)?.entry;
+  const tween = added && written.entries.get(added.id)?.tween;
   const immediateRender =
-    entry && tweenFields(entry).vars?.get("immediateRender");
+    tween && tweenFields(tween).vars?.get("immediateRender");
   if (
     written.snapshot.reason ||
     written.snapshot.animations.length !== 1 ||
     !added ||
-    added.id !== insertedId ||
     added.reason ||
     added.method !== "from" ||
     added.selector !== selector ||
@@ -655,10 +392,9 @@ function addFade(
     added.position !== position ||
     added.duration !== duration ||
     added.ease !== "none" ||
-    !entry ||
-    !member(entry.node.callee, fadeTimeline.raw.timelineVar, "from") ||
-    entry.ancestors.length !== 3 ||
-    entry.ancestors[1]?.type !== "ExpressionStatement" ||
+    !tween ||
+    tween.path.length !== 3 ||
+    tween.path[1]?.type !== "ExpressionStatement" ||
     immediateRender?.type !== "Literal" ||
     immediateRender.value !== (position === 0)
   )
@@ -682,11 +418,10 @@ function changeSource(
   if (reason) throw new HttpError(422, reason);
   if (!shown || !found)
     throw new HttpError(404, "That motion no longer exists. Inspect it again.");
-  const { script, entry } = found;
-  const props = tweenFields(entry);
+  const { script, tween } = found;
+  const props = tweenFields(tween);
   const change = input.change;
-  let original: Syntax | undefined;
-  let updates: Partial<GsapAnimation>;
+  let original;
   if (change.kind === "property") {
     if (!(change.name in shown[change.side]))
       throw new HttpError(
@@ -694,27 +429,13 @@ function changeSource(
         "Only existing numeric motion properties are editable.",
       );
     original = props[change.side]?.get(change.name);
-    const from = entry.animation.method === "fromTo" && change.side === "from";
-    updates = from
-      ? {
-          fromProperties: {
-            ...entry.animation.fromProperties,
-            [change.name]: change.value,
-          },
-        }
-      : {
-          properties: {
-            ...entry.animation.properties,
-            [change.name]: change.value,
-          },
-        };
   } else {
     if (shown[change.kind] === null)
       throw new HttpError(
         422,
-        "This motion field is not an authored literal. Use Source.",
+        (change.kind === "position" && shown.startReason) ||
+          "This motion field is not an authored literal. Use Source.",
       );
-    // The writer supports __raw internally; an ease here is always a string, never code.
     if (change.kind === "ease" && change.value.startsWith("__raw:"))
       throw new HttpError(422, "Use a literal GSAP ease name.");
     if (change.kind === "ease" && /<\/script/i.test(change.value))
@@ -723,59 +444,13 @@ function changeSource(
       change.kind === "position"
         ? props.position
         : props.vars?.get(change.kind);
-    updates = { [change.kind]: change.value };
   }
   if (!original)
     throw new HttpError(
       422,
       "This motion field cannot be located. Use Source.",
     );
-  // A standalone set is passed alone so the public writer cannot relocate it around a timeline.
-  const writerSource = entry.animation.global
-    ? script.code.slice(entry.node.start, entry.node.end)
-    : script.code;
-  const writerEntries = entry.animation.global
-    ? parseGsapScriptAcornForWrite(writerSource)?.located
-    : script.located;
-  const ordinal = entry.animation.global ? 0 : script.located.indexOf(entry);
-  const writerId = writerEntries?.[ordinal]?.id;
-  if (!writerId)
-    throw new HttpError(
-      422,
-      "This motion cannot be located by the public writer. Use Source.",
-    );
-  const rewritten = updateAnimationInScript(writerSource, writerId, updates);
-  const written = parseScript(
-    rewritten,
-    script.start,
-    inspected.projection.root.attrs["data-composition-id"]!,
-  );
-  // Position is part of a parser ID. The writer edits exactly one call without adding calls.
-  const changed =
-    written?.located.length === writerEntries?.length
-      ? written?.located[ordinal]
-      : undefined;
-  const nextProps = changed && tweenFields(changed);
-  const literal =
-    change.kind === "property"
-      ? nextProps?.[change.side]?.get(change.name)
-      : change.kind === "position"
-        ? nextProps?.position
-        : nextProps?.vars?.get(change.kind);
-  if (
-    !literal ||
-    (change.kind === "ease" ? string(literal) : number(literal)) !==
-      change.value
-  )
-    throw new HttpError(
-      422,
-      "The public GSAP writer could not preserve this edit. Use Source.",
-    );
-  // The public writer rebuilds vars objects (and can move global sets). Copy only the requested
-  // literal back, leaving every other byte, including callbacks, comments and quotes, untouched.
-  const replacement = rewritten.slice(literal.start, literal.end);
-  if (/<\/script/i.test(replacement))
-    throw new HttpError(422, "An ease cannot close its script element.");
+  const replacement = JSON.stringify(change.value);
   return (
     content.slice(0, script.start + original.start) +
     replacement +

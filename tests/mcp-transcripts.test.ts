@@ -366,6 +366,13 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
       ).notices;
     expect((await cutAgain("w12"))?.join(" ")).toContain(file);
     expect(await cutAgain("w14")).toBeUndefined();
+    const edited = await read();
+    expect(edited.agentMarks?.find((mark) => mark.words === "word20")).toEqual({
+      frame: at - 54,
+      label: "Cut a filler",
+      length: 27,
+      words: "word20",
+    });
     expect(await readFile(path, "utf8")).toBe(styled);
   } finally {
     await client.close();

@@ -1029,6 +1029,52 @@ test("captions follow a ripple delete on the timeline in the same undo step, unl
   }
 });
 
+test("closing a gap under captions moves the captions with their words", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    });
+    const edit = async (command: unknown) =>
+      json("/commands", "POST", {
+        expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+          .revision,
+        commands: [command],
+      });
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: false });
+    for (const command of [
+      { type: "closeGap", track: 0, at: 130 },
+      { type: "closeGaps" },
+    ]) {
+      await edit(command);
+      expect(
+        z
+          .object({ captions: z.array(CaptionsViewSchema) })
+          .parse(await json("/captions")).captions[0],
+      ).toMatchObject({
+        stale: false,
+        cues: [
+          { start: 1, end: 3.2, text: "Make room now." },
+          { start: 5.5, end: 7.1, text: "Keep going" },
+        ],
+      });
+      expect(
+        (await fixture.request(`/projects/${project.id}/history/undo`, "POST"))
+          .status,
+      ).toBe(200);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("a ripple leaves captions alone while any of their pieces sits on a locked track", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {

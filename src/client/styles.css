@@ -51,6 +51,10 @@ button:disabled {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
+/* Pressed with the pointer: a shortcut that follows leaves no ring on it (pointerFocus.ts). */
+[data-pointer-focus]:focus-visible {
+  outline: none !important;
+}
 .chat-tool-caret,
 .export-error-details summary svg {
   color: var(--text-tertiary);

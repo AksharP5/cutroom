@@ -32,6 +32,7 @@ const sceneRows: [Action, Scene | null][] = [
  * Everyday edits sit at the top; speed, scenes, sound and look open beside their group's row.
  */
 export function clipMenuItems({
+  gap,
   timeline,
   selection,
   frame,
@@ -55,6 +56,8 @@ export function clipMenuItems({
   onBackground,
   clicked,
 }: {
+  /** The selected gap, which takes the place of selected clips. */
+  gap?: { close(): void; closeAll(): void };
   timeline: Timeline;
   selection: ReadonlySet<string>;
   /** The frame under the playhead. */
@@ -244,6 +247,13 @@ export function clipMenuItems({
   // On empty space, only what needs no clip.
   if (none)
     return [
+      ...(gap
+        ? [
+            { label: "Close gap", run: gap.close },
+            { label: "Close all gaps", run: gap.closeAll },
+            "separator" as const,
+          ]
+        : []),
       { action: "editPaste", disabled: !clipboard },
       { action: "editPasteInsert", disabled: !clipboard },
       "separator",

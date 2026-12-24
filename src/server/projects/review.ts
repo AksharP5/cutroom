@@ -64,8 +64,9 @@ import {
   pendingBaselines,
   sourceResolved,
   entryMarks,
+  projectedMarks,
 } from "./reviewLedger";
-import type { Entry, Ledger } from "./reviewLedger";
+import type { Entry, Ledger, Movement } from "./reviewLedger";
 import { shownLabel } from "../../shared/timeline/labels";
 import type { AgentMark, CutMark } from "../../shared/timeline/schema";
 import { fileContentVersion } from "@hyperframes/studio-server";
@@ -132,13 +133,14 @@ export function reviewNotesOnly(raw: string) {
   return notes && `${JSON.stringify({ schemaVersion: 1, items: notes })}\n`;
 }
 
-function writableLedger({ targets, edits }: Ledger): Ledger {
+function writableLedger({ targets, edits, movements }: Ledger): Ledger {
   return {
     targets: targets.map((target) => ({
       ...target,
       baselines: [...target.baselines],
     })),
     edits: [...edits],
+    movements,
   };
 }
 
@@ -599,6 +601,9 @@ export function createReviewService(store: ProjectStore) {
         history,
         // Only show rows we can verify without knowing which entries were undone.
         entries: ledger.edits.filter((entry) => entry.historyId === undefined),
+        movements: ledger.movements?.filter(
+          (step) => step.historyId === undefined,
+        ),
       };
     const undone = new Set(
       history
@@ -606,7 +611,13 @@ export function createReviewService(store: ProjectStore) {
         .filter((entry) => entry.undone)
         .map((entry) => entry.id),
     );
-    return { history, entries: [...activeEntries(ledger, undone)] };
+    return {
+      history,
+      entries: [...activeEntries(ledger, undone)],
+      movements: ledger.movements?.filter(
+        (step) => !step.historyId || !undone.has(step.historyId),
+      ),
+    };
   };
 
   type ChangedComposition = {
@@ -629,6 +640,7 @@ export function createReviewService(store: ProjectStore) {
     frame?: number,
     marks?: CutMark[],
     cut: string[] = [],
+    movement?: Movement,
   ) => {
     const ledger = writableLedger(state.ledger);
     const entryMarks = marks?.length ? marks : undefined;
@@ -664,6 +676,7 @@ export function createReviewService(store: ProjectStore) {
         })),
       ),
       batchLabels,
+      movement && { ...movement, composition: changes[0]!.composition },
     );
     await writeState(project, { ...state, ledger }, origin);
   };
@@ -799,7 +812,7 @@ export function createReviewService(store: ProjectStore) {
         state: { ledger },
       } = await reconcileState(project);
       const path = posix.normalize(composition.replaceAll("\\", "/"));
-      const { entries } = await readLedger(project, ledger);
+      const { entries, movements } = await readLedger(project, ledger);
       const paths = new Set<string>();
       // The timeline only needs source signatures from its own composition.
       for (const entry of entries) {
@@ -810,6 +823,28 @@ export function createReviewService(store: ProjectStore) {
       const versions = await versionsFor(project, paths);
       const agentChanges = new Set<string>();
       const agentMarks: AgentMark[] = [];
+      const steps =
+        movements?.filter((step) => step.composition === path) ?? [];
+      const projected = keys ? undefined : projectedMarks(entries, steps);
+      const split = new Map<string, number>();
+      for (let i = steps.length - 1; i >= 0; i--) {
+        const step = steps[i]!;
+        for (const [parent, child] of step.splits)
+          if (
+            !split.has(parent) &&
+            (split.has(child) || versions.get(path)?.has(child))
+          )
+            split.set(parent, step.number);
+      }
+      let position = 0;
+      const advance = (through: number) => {
+        while (position < steps.length && steps[position]!.number <= through) {
+          const step = steps[position++]!;
+          for (const [original, child] of step.splits)
+            if (agentChanges.has(original)) agentChanges.add(child);
+          for (const id of step.removed) agentChanges.delete(id);
+        }
+      };
       const reviewEntries: string[] = [];
       const humanCuts: { clipIds: string[]; marks: CutMark[] }[] = [];
       const clipEdits: ReturnType<typeof describeMember>[] = [];
@@ -840,7 +875,11 @@ export function createReviewService(store: ProjectStore) {
           (!local || entry.by !== "agent" || entry.accepted === true)
         )
           continue;
-        const cutMarks = entryMarks(entry);
+        const projectMarks =
+          local && entry.by === "agent" && entry.accepted !== true;
+        if (projectMarks) advance(entry.through ?? 0);
+        const cutMarks =
+          (projectMarks && projected?.get(entry)) || entryMarks(entry);
         let marked = false;
         for (const member of members(ledger, entry)) {
           const { composition, clipId } = member.target;
@@ -853,12 +892,19 @@ export function createReviewService(store: ProjectStore) {
             !detail &&
             (composition !== path ||
               (clipId === null && cutMarks.length === 0) ||
-              (clipId !== null && agentChanges.has(clipId)))
+              (clipId !== null &&
+                agentChanges.has(clipId) &&
+                (marked || !cutMarks.length)))
           )
             continue;
           const unresolved = pending(member);
           const resolved =
             unresolved &&
+            !(
+              composition === path &&
+              clipId !== null &&
+              (split.get(clipId) ?? 0) > (entry.through ?? 0)
+            ) &&
             sourceResolved(member, versions.get(composition)?.get(clipId));
           if (composition === path) {
             if (unresolved && !resolved) {
@@ -872,7 +918,12 @@ export function createReviewService(store: ProjectStore) {
                   agentMarks.push({ ...mark, label });
               }
             }
-            if (detail) clipEdits.push(describeMember(member, resolved));
+            if (detail) {
+              const row = describeMember(member, resolved);
+              if (projectMarks && row.frame !== undefined)
+                row.frame = cutMarks[0]?.frame;
+              clipEdits.push(row);
+            }
             continue;
           }
           if (
@@ -895,6 +946,7 @@ export function createReviewService(store: ProjectStore) {
             });
         }
       }
+      advance(Infinity);
       return {
         agentChanges: [...agentChanges],
         agentMarks: agentMarks.toSorted((a, b) => a.frame - b.frame),
@@ -946,6 +998,9 @@ export function createReviewService(store: ProjectStore) {
           })),
           // New entries, since what each one touched is cached by entry.
           edits: state.ledger.edits.map((edit) => ({ ...edit })),
+          movements: state.ledger.movements?.map((step) =>
+            step.composition === from ? { ...step, composition: to } : step,
+          ),
         }
       : state.ledger;
     if (ledger !== state.ledger || !sameContent(items, state.items))
@@ -1022,6 +1077,7 @@ export function createReviewService(store: ProjectStore) {
         batchLabels?: (result: T) => string[] | undefined;
         frame?: (result: T) => number | undefined;
         marks?: (result: T) => CutMark[] | undefined;
+        movement?: (result: T) => Movement | undefined;
         shiftedClipIds?: (result: T) => ReadonlySet<string> | undefined;
         cutClipIds?: (result: T) => ReadonlySet<string>;
         origin?: string;
@@ -1087,7 +1143,15 @@ export function createReviewService(store: ProjectStore) {
           for (const id of before.keys()) if (!after.has(id)) changed.add(id);
           const shifted = options.shiftedClipIds?.(value);
           for (const id of shifted ?? []) changed.delete(id);
-          if (!changed.size) return value;
+          const movement = options.movement?.(value);
+          if (
+            !changed.size &&
+            (!movement ||
+              !state.ledger.edits.some(
+                (edit) => edit.by === "agent" && edit.accepted !== true,
+              ))
+          )
+            return value;
           const cutClipIds = options.cutClipIds?.(value);
           const cut = [...changed].filter(
             (id): id is string => id !== null && !!cutClipIds?.has(id),
@@ -1110,6 +1174,7 @@ export function createReviewService(store: ProjectStore) {
             options.frame?.(value),
             marks,
             cut,
+            movement,
           );
         } catch (error) {
           reportEditWarning(
