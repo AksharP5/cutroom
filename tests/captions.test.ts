@@ -10,7 +10,11 @@ import {
   TranscriptViewSchema,
 } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import { groupWords } from "../src/server/captions/captions";
+import {
+  groupWords,
+  readCaptions,
+  renderCaptions,
+} from "../src/server/captions/captions";
 import { createCaptionRoutes } from "../src/server/captions/routes";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
@@ -1272,7 +1276,7 @@ test("a format change lays captions out for the new picture in the same undo ste
     expect(notices?.join(" ")).toContain("Update captions");
     expect(await readFile(captionsPath, "utf8")).toBe(edited);
     expect((await read()).stale).toBe(true);
-    await caption({ action: "generate" });
+    await caption({ action: "generate", replaceHandEdits: true });
     expect((await saved())[1]).toBe(vertical);
     expect(await host()).toContain('data-width="1080" data-height="1920"');
     expect((await read()).stale).toBe(false);
@@ -1314,5 +1318,310 @@ test("locked captions keep their lines but fit a new format", async () => {
     expect(lines(await captions())).toEqual(before);
   } finally {
     await fixture.close();
+  }
+});
+
+/** Captions on a portrait picture, their file rewritten by hand as `change` says. */
+async function handEditedCaptions(change: (html: string) => string) {
+  const { fixture, project, json } = await captionsFixture();
+  const page = join(project.path, "index.html");
+  await writeFile(
+    page,
+    source
+      .replace(
+        'data-width="1920" data-height="1080"',
+        'data-width="1080" data-height="1920"',
+      )
+      .replace(
+        "</video>",
+        '</video><audio id="bed" src="bed.mp3" data-start="0" data-duration="12" data-track-index="1"></audio>',
+      ),
+  );
+  const { id: transcriptId } = TranscriptSchema.parse(
+    await json("/transcripts/import", "POST", {
+      mediaPath: "talk.mp4",
+      words,
+    }),
+  );
+  await writeFile(join(project.path, "bed.mp3"), "not decoded in this test");
+  const { clipId, file } = CaptionsViewSchema.parse(
+    await json("/captions", "POST", { action: "generate", transcriptId }),
+  );
+  const path = join(project.path, file);
+  const edited = change(await readFile(path, "utf8"));
+  await writeFile(path, edited);
+  const timeline = async () =>
+    TimelineViewSchema.parse(await json("/timeline"));
+  return {
+    fixture,
+    project,
+    json,
+    transcriptId,
+    clipId,
+    edited,
+    timeline,
+    captions: () => readFile(path, "utf8"),
+    page: () => readFile(page, "utf8"),
+    read: async () =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json("/captions")).captions[0]!,
+    edit: async (...commands: unknown[]) =>
+      TimelineViewSchema.parse(
+        await json("/commands", "POST", {
+          expectedRevision: (await timeline()).revision,
+          commands,
+        }),
+      ).notices ?? [],
+  };
+}
+
+/** One word to a line, in the bytes Cutroom would write for such lines. */
+const wordPerLine = (html: string) => {
+  const { captions, frame, fileDuration } = readCaptions(html)!;
+  const groups = captions.groups.flatMap((group) =>
+    group.words.map((word, index) => ({
+      start: word.start,
+      end: group.words[index + 1]?.start ?? group.end,
+      words: [word],
+    })),
+  );
+  return renderCaptions({ ...captions, groups }, frame, fileDuration, "");
+};
+const raised = (html: string) => html.replace("bottom:28%", "bottom:51.7%");
+
+const edits = [
+  ["line breaks", wordPerLine, ["lines"]],
+  ["a raised baseline", raised, ["styling"]],
+  ["both", (html: string) => raised(wordPerLine(html)), ["lines", "styling"]],
+] as const;
+
+test.each(edits)(
+  "captions with %s set by hand stay through edits that leave the speech alone, and nothing is said",
+  async (_, change, handEdits) => {
+    const f = await handEditedCaptions(change);
+    try {
+      const { track } = (await f.timeline()).timeline.clips.find(
+        ({ id }) => id === f.clipId,
+      )!;
+      for (const commands of [
+        [
+          { type: "setTrack", index: 0, name: "Talk" },
+          { type: "setTrack", index: 1, name: "Music", role: "music" },
+          { type: "setTrack", index: track, name: "Words" },
+        ],
+        [{ type: "setTrack", index: 1, muted: true }],
+        [{ type: "setTrack", index: 0, locked: true }],
+        [{ type: "setTrack", index: 0, locked: false }],
+        [{ type: "split", clipIds: ["talk"], at: 100 }],
+      ])
+        expect(await f.edit(...commands), JSON.stringify(commands)).toEqual([]);
+      expect(await f.captions()).toBe(f.edited);
+      expect(await f.read()).toMatchObject({ stale: false, handEdits });
+    } finally {
+      await f.fixture.close();
+    }
+  },
+);
+
+test.each(edits)(
+  "captions with %s set by hand stay when the speech moves, and the reply says they no longer match",
+  async (_, change) => {
+    const f = await handEditedCaptions(change);
+    try {
+      const before = [await f.page(), await f.captions()];
+      const undo = async () => {
+        await f.json("/history/undo", "POST");
+        expect([await f.page(), await f.captions()]).toEqual(before);
+        expect((await f.read()).stale).toBe(false);
+      };
+      for (const command of [
+        { type: "move", clipIds: ["talk"], by: 20 },
+        { type: "trim", clipId: "talk", edge: "end", to: 200 },
+        { type: "setTiming", clipId: "talk", playbackRate: 2 },
+        { type: "setTrack", index: 0, enabled: false },
+        { type: "removeRange", from: 45, to: 60, ripple: true },
+      ]) {
+        const said = JSON.stringify(command);
+        const [notice, ...rest] = await f.edit(command);
+        expect(notice, said).toContain("compositions/captions.html");
+        expect(notice, said).toContain("Update captions");
+        expect(rest, said).toEqual([]);
+        expect(await f.captions(), said).toBe(f.edited);
+        expect((await f.read()).stale, said).toBe(true);
+        await undo();
+      }
+      const cut = async (action: string) =>
+        z.object({ notices: z.array(z.string()).optional() }).parse(
+          await f.json(`/transcripts/${f.transcriptId}/cuts`, "POST", {
+            wordIds: ["w2"],
+            action,
+          }),
+        ).notices;
+      expect((await cut("cut"))?.join(" ")).toContain("Update captions");
+      expect(await f.captions()).toBe(f.edited);
+      expect((await f.read()).stale).toBe(true);
+      await cut("restore");
+      expect(await f.captions()).toBe(f.edited);
+    } finally {
+      await f.fixture.close();
+    }
+  },
+);
+
+test.each(edits)(
+  "updating captions with %s set by hand asks first, and one Undo brings the file back",
+  async (_, change) => {
+    const f = await handEditedCaptions(change);
+    try {
+      const before = [await f.page(), await f.captions()];
+      const generate = {
+        action: "generate",
+        transcriptId: f.transcriptId,
+      };
+      const refused = await f.fixture.request(
+        `/projects/${f.project.id}/captions`,
+        "POST",
+        generate,
+      );
+      expect(refused.status).toBe(409);
+      expect(await refused.text()).toContain("replaceHandEdits");
+      expect([await f.page(), await f.captions()]).toEqual(before);
+      await f.json("/captions", "POST", {
+        ...generate,
+        replaceHandEdits: true,
+      });
+      expect(await f.read()).toMatchObject({ stale: false, handEdits: [] });
+      expect(await f.captions()).toContain("bottom:28%");
+      await f.json("/history/undo", "POST");
+      expect([await f.page(), await f.captions()]).toEqual(before);
+    } finally {
+      await f.fixture.close();
+    }
+  },
+);
+
+test("lines broken by hand keep their breaks in a new format", async () => {
+  const f = await handEditedCaptions(wordPerLine);
+  try {
+    const { fps } = (await f.timeline()).timeline;
+    const before = lines(f.edited);
+    expect(
+      await f.edit({ type: "setFormat", width: 1080, height: 1080, fps }),
+    ).toEqual([]);
+    expect(lines(await f.captions())).toEqual(before);
+    expect(await f.read()).toMatchObject({
+      stale: false,
+      handEdits: ["lines"],
+    });
+  } finally {
+    await f.fixture.close();
+  }
+});
+
+test("a style, font, word or move changes captions edited by hand without losing the edits, or is refused", async () => {
+  const f = await handEditedCaptions((html) => raised(wordPerLine(html)));
+  const caption = (edit: object) =>
+    f.json("/captions", "POST", { ...edit, transcriptId: f.transcriptId });
+  try {
+    await caption({ action: "style", style: "plain" });
+    await caption({ action: "style", style: "highlight" });
+    await caption({ action: "word", wordId: "w2", text: "space" });
+    await caption({
+      action: "transform",
+      wordIds: ["w1"],
+      transform: { y: -20 },
+    });
+    expect(await f.captions()).toContain("bottom:51.7%");
+    expect(await f.read()).toMatchObject({
+      style: "highlight",
+      edits: { w2: "space" },
+      wordTransforms: { w1: { y: -20 } },
+      handEdits: ["lines", "styling"],
+    });
+    expect(lines(await f.captions()).map(({ text }) => text)).toEqual([
+      "Make",
+      "space",
+      "now.",
+      "Cut",
+      "this",
+      "Keep",
+      "going",
+    ]);
+
+    const path = join(f.project.path, "compositions/captions.html");
+    const own = (await f.captions()).replace(
+      /font-weight:\d+/,
+      "font-weight:900",
+    );
+    await writeFile(path, own);
+    const refused = await f.fixture.request(
+      `/projects/${f.project.id}/captions`,
+      "POST",
+      { action: "style", style: "plain", transcriptId: f.transcriptId },
+    );
+    expect(refused.status).toBe(409);
+    expect(await f.captions()).toBe(own);
+  } finally {
+    await f.fixture.close();
+  }
+});
+
+test("captions Cutroom laid out still follow every edit, after word corrections too", async () => {
+  const f = await handEditedCaptions((html) => html);
+  try {
+    // Correcting a word keeps its line, though these would each break the lines elsewhere.
+    for (const [wordId, text, command] of [
+      [
+        "w2",
+        "considerably more room",
+        { type: "move", clipIds: ["talk"], by: 20 },
+      ],
+      [
+        "w3",
+        "now, whatever the reason",
+        { type: "removeRange", from: 60, to: 64, ripple: true },
+      ],
+      [
+        "w4",
+        "Stop.",
+        { type: "setTiming", clipId: "talk", playbackRate: 1.25 },
+      ],
+      ["w6", "Keep.", { type: "setTrack", index: 0, name: "Talk" }],
+    ] as const) {
+      await f.json("/captions", "POST", {
+        action: "word",
+        transcriptId: f.transcriptId,
+        wordId,
+        text,
+      });
+      expect((await f.read()).handEdits, text).toEqual([]);
+      expect(await f.edit(command), text).toEqual([]);
+      expect(await f.read(), text).toMatchObject({
+        stale: false,
+        handEdits: [],
+        edits: { [wordId]: text },
+      });
+    }
+  } finally {
+    await f.fixture.close();
+  }
+});
+
+test("importing a script again says when it replaced captions edited by hand", async () => {
+  const f = await handEditedCaptions(raised);
+  const again = async () =>
+    TranscriptImportedSchema.parse(
+      await f.json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    ).captionHandEditsReplaced;
+  try {
+    expect(await again()).toEqual(["styling"]);
+    await f.json("/history/undo", "POST");
+    expect(await f.captions()).toBe(f.edited);
+  } finally {
+    await f.fixture.close();
   }
 });

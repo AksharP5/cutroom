@@ -13,6 +13,7 @@ import { join, relative, sep } from "node:path";
 import { hyperframesCacheDir } from "@hyperframes/core/cache-dir";
 import { z } from "zod";
 import type { TranscribeOptions, TranscribeResult } from "hyperframes/api";
+import type { CaptionHandEdit } from "../../shared/captions";
 import { WordSchema } from "../../shared/project";
 import type {
   CutWords,
@@ -218,13 +219,20 @@ export function createTranscriptService(
         "Transcript words must be ordered by their source timestamps.",
       );
     let cleared = 0;
+    let handEdits: CaptionHandEdit[] = [];
     let replaced = false;
     const label = () =>
       !replaced
         ? "Import transcript"
-        : cleared
-          ? `Replace transcript, clearing ${cleared} caption ${cleared === 1 ? "correction" : "corrections"}`
-          : "Replace transcript";
+        : [
+            "Replace transcript",
+            ...(cleared
+              ? [
+                  `clearing ${cleared} caption ${cleared === 1 ? "correction" : "corrections"}`,
+                ]
+              : []),
+            ...(handEdits.length ? ["replacing edited captions"] : []),
+          ].join(", ");
     const { value } = await store.mutateWithEntry(
       project,
       label(),
@@ -284,6 +292,7 @@ export function createTranscriptService(
         );
         replaced = true;
         cleared = captions?.cleared ?? 0;
+        handEdits = captions?.handEdits ?? [];
         // New words may reuse the old ones' ids, so the old words' cut notes go.
         const notes = await readCutNotes(project);
         if (notes[transcript.id]) {
@@ -315,7 +324,12 @@ export function createTranscriptService(
       who,
       { relabel: label },
     );
-    return { ...value, replaced, captionCorrectionsCleared: cleared };
+    return {
+      ...value,
+      replaced,
+      captionCorrectionsCleared: cleared,
+      captionHandEditsReplaced: handEdits,
+    };
   };
   const cutWords = async (
     project: Project,
@@ -407,8 +421,13 @@ export function createTranscriptService(
                 ),
                 removed: [],
               });
-        const result = (after: Timeline, revision: string) => ({
+        const result = (
+          after: Timeline,
+          revision: string,
+          notices?: string[],
+        ) => ({
           revision,
+          ...(notices && { notices }),
           ...transcriptView(transcript, after),
           removed: removed.map(({ from, to, also }) => ({
             start: toSeconds(from, timeline.fps),
@@ -476,7 +495,7 @@ export function createTranscriptService(
               [transcript.id]: [...kept, ...added],
             });
         }
-        return result(edited.timeline, edited.revision);
+        return result(edited.timeline, edited.revision, edited.notices);
       },
       who,
       { relabel: label },
@@ -602,7 +621,7 @@ export function createTranscriptService(
             { signal: controller.signal, who },
           );
           job.transcriptId = transcript.id;
-          job.message = `Transcribed ${words.length} words`;
+          job.message = `Transcribed ${words.length} words${transcript.captionHandEditsReplaced.length ? ". Its captions had been edited by hand and were laid out again" : ""}`;
         } catch (error) {
           // A completed history write wins a late abort; only an interrupted operation cancels.
           if (controller.signal.aborted)

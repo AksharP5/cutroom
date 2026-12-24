@@ -118,7 +118,7 @@ export async function duplicateTimeline(
           store,
           project,
           source,
-          (id) => copyCaptions(captions, id, transcriptId, content)!,
+          (id) => copyCaptions(captions, id, transcriptId)!,
         );
         hosts.set(placed.clipId, sourceUrl(source, file));
       }

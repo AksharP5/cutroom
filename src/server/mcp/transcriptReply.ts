@@ -153,7 +153,16 @@ export const transcriptChange = (result: unknown) =>
 
 /** An import's counts, and whether it replaced the file's words and cleared caption corrections. */
 export const transcriptImported = (result: unknown) => {
-  const { replaced, captionCorrectionsCleared, ...view } =
-    TranscriptImportedSchema.parse(result);
-  return { ...summary(view), replaced, captionCorrectionsCleared };
+  const {
+    replaced,
+    captionCorrectionsCleared,
+    captionHandEditsReplaced,
+    ...view
+  } = TranscriptImportedSchema.parse(result);
+  return {
+    ...summary(view),
+    replaced,
+    captionCorrectionsCleared,
+    ...(captionHandEditsReplaced.length && { captionHandEditsReplaced }),
+  };
 };
