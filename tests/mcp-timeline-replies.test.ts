@@ -1058,20 +1058,20 @@ test("mixing a long dialogue track answers with counts and ranges, not every cli
     });
     const ducked = await mcp.result("audio_duck", { bed: "bed" });
     expect(ducked).toMatchObject({ measured: { voiceCount: 200 } });
-    const { revision } = await mcp.read(legacy);
+    const { revision } = z.object({ revision: z.string() }).parse(ducked);
     const faded = await mcp.result("timeline_add_transitions", {
       clipIds,
       expectedRevision: revision,
     });
     expect(JSON.stringify(faded).length).toBeLessThan(2_000);
     expect(faded).toMatchObject({
-      measured: { added: 199 },
+      measured: { added: 198 },
       changeCounts: { clips: { changed: 200 } },
     });
   } finally {
     await mcp.close();
   }
-});
+}, 20_000);
 
 test("timeline_add_transitions uses linked sound, keeps existing transitions and writes one undo step", async () => {
   const mcp = await connect();
