@@ -627,6 +627,77 @@ test("a cross dissolve blends the cut it reveals from the source, each side grad
   ).toEqual([53, 68, "a shows what lies beneath it"]);
 });
 
+test("a blended clip draws from the source over the footage beneath it, except where something else must draw first", () => {
+  const clip = (id: string, track: number, start: number, seconds: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="${seconds}" data-media-start="1" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const runs = (commands: CommandInput[]) => {
+    const html = page({
+      body: clip("a", 0, 0, 2) + clip("b", 0, 2, 2) + clip("leak", 1, 1, 2),
+    }).replace('data-duration="2" class', 'data-duration="4" class');
+    const plan = planDirectExport(
+      edit(html, [
+        { type: "setClip", clipId: "leak", style: { blend: "screen" } },
+        ...commands,
+      ]),
+      fps,
+      null,
+    );
+    if ("reason" in plan) throw new Error(plan.reason);
+    return plan.segments.map((run) =>
+      run.kind === "source"
+        ? [
+            run.start,
+            run.end,
+            ...(run.under ?? []).map(({ src }) => src),
+            run.src,
+            run.blend ?? null,
+          ]
+        : [run.start, run.end, run.reason],
+    );
+  };
+  const blended = [
+    [0, 30, "a.mp4", null],
+    [30, 60, "a.mp4", "leak.mp4", "screen"],
+    [60, 90, "b.mp4", "leak.mp4", "screen"],
+    [90, 120, "b.mp4", null],
+  ];
+  expect(runs([])).toEqual(blended);
+  expect(runs([{ type: "setClip", clipId: "leak", opacity: 0.4 }])).toEqual(
+    blended,
+  );
+  // Its vignette darkens before it mixes, which only the browser draws.
+  expect(
+    runs([
+      {
+        type: "setClip",
+        clipId: "leak",
+        grade: { details: { vignette: 0.8 } },
+      },
+    ]),
+  ).toEqual([
+    [0, 30, "a.mp4", null],
+    [30, 90, "The vignette needs the composited picture"],
+    [90, 120, "b.mp4", null],
+  ]);
+  // The page colour is the only thing beneath it.
+  expect(runs([{ type: "setClip", clipId: "a", enabled: false }])[1]).toEqual([
+    30,
+    60,
+    "leak blends with the picture beneath it",
+  ]);
+  // The dissolve has to finish before the leak mixes with it.
+  expect(
+    runs([
+      {
+        type: "setTransition",
+        from: "a",
+        to: "b",
+        transition: { duration: 10 },
+      },
+    ]),
+  ).toContainEqual([55, 65, "leak blends with the picture beneath it"]);
+});
+
 test("a dissolve into or out of a still plans the still for the server to size", () => {
   const video = (id: string, start: number) =>
     `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="2" data-media-start="1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
