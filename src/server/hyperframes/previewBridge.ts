@@ -5133,6 +5133,14 @@ function installPreviewBridge(
               await paint();
             }
           }
+          let unkeyed = false;
+          for (const element of [...keyframeOriginals.keys()]) {
+            const clipId = element.getAttribute("data-hf-cutroom-clip-id");
+            if (!clipId || clipId === data.positionDraftClipId) continue;
+            writeKeyframe(clipId, null);
+            unkeyed = true;
+          }
+          if (unkeyed) await paint();
           if (positions.size) {
             if (positionDraft?.clipId !== data.positionDraftClipId) {
               cancelAnimationFrame(positionFrame);
