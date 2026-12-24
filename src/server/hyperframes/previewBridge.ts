@@ -297,8 +297,8 @@ function installPreviewBridge(
   /** The colours of the editor's offline sign, from its design tokens. */
   offlineSign: typeof OFFLINE_SIGN,
 ) {
-  // A page given its own process also gains shared memory, which project code must not see on
-  // some previews and not others, nor in an export. A Permissions-Policy does not withhold it.
+  // A page given its own process also gains shared memory. Removing the constructor keeps feature
+  // checks answering alike on every preview; WebAssembly and nested frames can still reach it.
   if (crossOriginIsolated) {
     Object.defineProperty(globalThis, "crossOriginIsolated", { value: false });
     Reflect.deleteProperty(globalThis, "SharedArrayBuffer");
