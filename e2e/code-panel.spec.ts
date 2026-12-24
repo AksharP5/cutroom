@@ -138,6 +138,39 @@ test("an unreadable history log leaves the editor open and source saves working"
   ).toHaveCount(0);
 });
 
+test("saving a new picture track updates its layer in the viewer and the clean source buffer", async ({
+  page,
+  request,
+}) => {
+  const { project, index } = await cardsProject(request);
+  const route = `/api/cutroom/projects/${project.id}`;
+  const view = TimelineViewSchema.parse(
+    await (await request.get(`${route}/timeline`)).json(),
+  );
+  const trim = await request.post(`${route}/commands`, {
+    data: {
+      expectedRevision: view.revision,
+      commands: [{ type: "trim", clipId: "card-1", edge: "end", to: 59 }],
+    },
+  });
+  expect(trim.ok(), await trim.text()).toBe(true);
+  const before = await readFile(index, "utf8");
+  await page.goto(`/#project/${project.id}`);
+  const code = await openCode(page);
+  await find(page, code, 'data-track-index="0">Card one');
+  await page.keyboard.insertText('data-track-index="5">Card one');
+  await expect(code.getByText("Edited", { exact: true })).toBeVisible();
+  await page.keyboard.press("Control+s");
+  await expect(code.getByText("Edited", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Control+Home");
+  await expect(code.locator(".cm-content")).toContainText("z-index:5");
+  await expect(
+    page.frameLocator("iframe[data-live]").locator("#card-1"),
+  ).toHaveCSS("z-index", "5");
+  await historyStep(page, "Undo");
+  await expect.poll(() => readFile(index, "utf8")).toBe(before);
+});
+
 test("the code panel saves an edit as one undo step, and the preview and buffer follow it", async ({
   page,
   request,

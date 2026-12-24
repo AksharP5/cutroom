@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { captionPaint } from "../../shared/captions";
 import type { pictureLayer } from "../pipeline/compositor";
 import { ZOOMS_ASIDE } from "../../shared/timeline/regionStyle";
 import { reportEditorError, showToast } from "../workspace";
@@ -53,6 +54,7 @@ import type { EditPicture } from "./editFrame";
 import { seekQueue } from "./seekQueue";
 import { writeGrade } from "../../shared/timeline/grade";
 import type { Grade } from "../../shared/timeline/grade";
+import type { Clip } from "../../shared/timeline/schema";
 
 export const usePositionWarning = create<{
   warning: {
@@ -179,6 +181,7 @@ let pictureTarget: {
     transcriptId: string,
     bottom: number | null,
     fontSize: number | null,
+    paint?: ReturnType<typeof captionPaint>,
   ): (saved: boolean) => void;
   captionBoxes(transcriptId: string): Promise<ShownClip[] | undefined>;
   audition(version: number, listed: boolean): void;
@@ -222,8 +225,9 @@ export function previewCaption(
   transcriptId: string,
   bottom: number | null,
   fontSize: number | null,
+  paint?: ReturnType<typeof captionPaint>,
 ) {
-  return pictureTarget?.caption(transcriptId, bottom, fontSize);
+  return pictureTarget?.caption(transcriptId, bottom, fontSize, paint);
 }
 
 export async function captionBounds(transcriptId: string) {
@@ -372,6 +376,7 @@ export function previewRegion(
 type GradeDraft = {
   clipId: string;
   grade: Grade | null;
+  extras?: Clip["gradeExtras"];
   restore: boolean;
 };
 const gradeTargets = new Set<(draft: GradeDraft) => void>();
@@ -381,8 +386,13 @@ export const usePreviewGrade = create<{ draft: GradeDraft | null }>(() => ({
 const updateGradeDraft = (draft: GradeDraft | null) =>
   usePreviewGrade.setState({ draft });
 /** Like Position, a grade draft goes only to preview documents, never through the timeline. */
-export function previewGrade(clipId: string, grade: Grade | null) {
-  const draft = { clipId, grade, restore: false };
+export function previewGrade(clip: Clip, grade: Grade | null) {
+  const draft = {
+    clipId: clip.id,
+    grade,
+    extras: clip.gradeExtras,
+    restore: false,
+  };
   updateGradeDraft(draft);
   for (const target of gradeTargets) target(draft);
 }
@@ -835,10 +845,11 @@ export function connectPreview(
       transcriptId: string,
       bottom: number | null,
       fontSize: number | null,
+      paint?: ReturnType<typeof captionPaint>,
     ) => {
       const draft = { pending: bottom !== null || fontSize !== null };
       captionDraft = draft;
-      send("caption-layout", { transcriptId, bottom, fontSize });
+      send("caption-layout", { transcriptId, bottom, fontSize, ...paint });
       return (saved: boolean) => {
         draft.pending = false;
         if (!saved && draft === captionDraft)
@@ -1375,6 +1386,7 @@ export function connectPreview(
         {
           timing: snapshot.timing,
           scenes: snapshot.scenes,
+          keepCaptionDraft: savedDraft !== captionDraft,
           pictures: snapshot.pictures,
           mixSignature: snapshot.mix.signature,
           gains: snapshot.mix.gains,
