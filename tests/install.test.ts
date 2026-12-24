@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import {
-  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -115,9 +114,14 @@ test("installation tells an open window from the lock a crashed one left behind"
   const lock = join(root, "desktop/SingletonLock");
   const executable = join(root, "cutroom");
   await mkdir(join(root, "desktop"));
-  await copyFile("/bin/sleep", executable);
-  const window = Bun.spawn([executable, "60"]);
+  await symlink(process.execPath, executable);
+  const window = Bun.spawn(
+    [executable, "-e", 'console.log("open"); setInterval(() => {}, 1000)'],
+    { stdout: "pipe" },
+  );
   try {
+    // Like the app, it is running its own code by the time the lock names it.
+    await window.stdout.getReader().read();
     expect(await windowIsOpen(root)).toBe(false);
     await symlink(`my-laptop-${window.pid}`, lock);
     expect(await windowIsOpen(root)).toBe(true);
