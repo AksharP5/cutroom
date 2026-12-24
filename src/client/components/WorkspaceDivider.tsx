@@ -77,7 +77,7 @@ export function MediaDivider() {
           limits() {
             // The search field above two whole rows and the list's padding.
             const min =
-              token("--space-2") +
+              token("--space-1") +
               token("--size-row") +
               token("--size-media-row") * 2 +
               8;

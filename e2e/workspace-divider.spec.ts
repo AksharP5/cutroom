@@ -71,8 +71,8 @@ test("the media divider shows more files, keeps room for the agent, and remember
   await page.goto(`/#project/${project.id}`);
   const divider = page.getByRole("separator", { name: "Resize media panel" });
   const work = page.getByRole("region", { name: "Project workspace" });
-  // Eight 30 px rows and the list's padding.
-  await expect(divider).toHaveAttribute("aria-valuenow", "248");
+  // Seven 36 px rows and the list's padding.
+  await expect(divider).toHaveAttribute("aria-valuenow", "260");
 
   const seam = (await divider.boundingBox())!;
   const x = seam.x + seam.width / 2;
@@ -81,7 +81,7 @@ test("the media divider shows more files, keeps room for the agent, and remember
   await page.mouse.down();
   await page.mouse.move(x, y + 120, { steps: 5 });
   await page.mouse.up();
-  await expect(divider).toHaveAttribute("aria-valuenow", "368");
+  await expect(divider).toHaveAttribute("aria-valuenow", "380");
   // Dragged as far as it goes, the agent keeps its composer.
   await page.mouse.move(x, y + 120);
   await page.mouse.down();
@@ -91,10 +91,10 @@ test("the media divider shows more files, keeps room for the agent, and remember
 
   // At its smallest, the search field and two whole rows still show.
   await divider.press("Home");
-  await expect(divider).toHaveAttribute("aria-valuenow", "104");
+  await expect(divider).toHaveAttribute("aria-valuenow", "112");
   await divider.press("Enter");
-  await expect(divider).toHaveAttribute("aria-valuenow", "248");
+  await expect(divider).toHaveAttribute("aria-valuenow", "260");
   await divider.press("ArrowDown");
   await page.reload();
-  await expect(divider).toHaveAttribute("aria-valuenow", "264");
+  await expect(divider).toHaveAttribute("aria-valuenow", "276");
 });

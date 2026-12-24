@@ -562,26 +562,6 @@ export function ReviewPanel({
           <p className="review-row-body" title={item.body}>
             {item.body}
           </p>
-          {status === "done" && (
-            <div className="review-row-decide">
-              <button
-                className="text-button"
-                onClick={() => void run(() => onAct(item, { type: "accept" }))}
-              >
-                Accept
-              </button>
-              <button className="text-button quiet" onClick={open("reject")}>
-                Reject
-              </button>
-            </div>
-          )}
-          {status === "blocked" && (
-            <div className="review-row-decide">
-              <button className="text-button" onClick={open("reply")}>
-                Answer
-              </button>
-            </div>
-          )}
         </div>
         <button
           className="note-thumb"
@@ -596,6 +576,26 @@ export function ReviewPanel({
           />
         </button>
         {result && <ReviewOutcome text={result} />}
+        {status === "done" && (
+          <div className="review-row-decide">
+            <button
+              className="text-button"
+              onClick={() => void run(() => onAct(item, { type: "accept" }))}
+            >
+              Accept
+            </button>
+            <button className="text-button quiet" onClick={open("reject")}>
+              Reject
+            </button>
+          </div>
+        )}
+        {status === "blocked" && (
+          <div className="review-row-decide">
+            <button className="text-button" onClick={open("reply")}>
+              Answer
+            </button>
+          </div>
+        )}
         {answering && (
           <form
             className="review-answer"
