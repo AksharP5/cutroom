@@ -106,7 +106,7 @@ declare global {
     __hfDiscoverAdapters?: () => void;
     __hfApplyPositionEdit?: (element: HTMLVideoElement) => void;
     /** Media Cutroom's footage pipeline draws itself: the runtime neither proxies nor releases it. */
-    __cutroomParkedMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
+    __cutroomParkedMedia?: ReadonlyMap<Element, unknown>;
     /** Far videos Cutroom is temporarily loading to show trim/roll/slip/slide edge frames. */
     __cutroomEditMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
     /** Gates of Cutroom's auditioned media versions, after their effects. */

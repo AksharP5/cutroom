@@ -7,7 +7,7 @@ import { sourceLengthOf } from "./sourceLength";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { runtimeLoad } from "./runtimeLoad";
 import { swallow } from "./diagnostics";
-import { isClipVisibleAt, isInClipWindow } from "./clipWindow";
+import { isClipOnScreenAt, isInClipWindow } from "./clipWindow";
 import {
   playInPage,
   hasKeptSeek,
@@ -34,7 +34,7 @@ import { clampAudioGain, clipGain, gainTimesLane } from "../audioGain.js";
 import { isSilencedByHidden } from "../audioGroups.js";
 import { findInjectedRenderFrame } from "./renderFrameSibling.js";
 import { ownsPausedVideoTime } from "./pausedVideoFrames";
-import { isHeldSound, isRenderFrameVideo } from "./preloadMedia.js";
+import { isHeldSound, isRenderFrameVideo, waitsForHidingToPaint } from "./preloadMedia.js";
 import { registerSeekCompletion } from "./adapters/seek-dispatch.js";
 import { cutToHostSlots, type HostSlot, wrapLoopedSourceTime } from "../mediaTiming.js";
 import {
@@ -329,10 +329,13 @@ const SKIP_REASON: Record<Stall, string> = {
   "never started": "the browser never started loading it",
 };
 
+export const failedToLoad = (el: HTMLMediaElement): boolean =>
+  el.error != null || el.networkState === MEDIA_NETWORK_NO_SOURCE;
+
 // Errored, sourceless, or stalled since first asked to play: it can't play, and re-issuing play()
 // every tick just floods rejections. Skip it until its state changes (src reload).
 export function isUnplayable(el: HTMLMediaElement): boolean {
-  if (el.error != null || el.networkState === MEDIA_NETWORK_NO_SOURCE) return true;
+  if (failedToLoad(el)) return true;
   const stall = stallSinceFirstAsk(el);
   if (!stall) return false;
   if (!warnedSkipped.has(el)) {
@@ -566,6 +569,7 @@ function prepareUpcomingMedia(
     dueIn > MEDIA_PRESEEK_SECONDS * rate ||
     !el.paused ||
     el.seeking ||
+    waitsForHidingToPaint(el) ||
     el.readyState < el.HAVE_METADATA ||
     findInjectedRenderFrame(el) ||
     ("__HF_EXPORT_RENDER_SEEK_CONFIG" in window && window.__HF_EXPORT_RENDER_SEEK_CONFIG)
@@ -735,6 +739,8 @@ export function syncRuntimeMedia(params: {
   /** Lets a video clip that runs to the composition end hold its last frame at the terminal time.
    *  A thunk, because deriving the duration is only worth it for a clip past its own end. */
   getCompositionDuration: () => number;
+  /** The film's frame grid, for the on-screen rule; 30 without it. */
+  canonicalFps?: number;
 }): void {
   const forceMuteAll = !!(params.outputMuted || params.userMuted);
   countTaps(params.playing);
@@ -771,7 +777,13 @@ export function syncRuntimeMedia(params: {
       isNonLoopVideo &&
       !inWindow &&
       (params.timeSeconds >= clip.end || sameInstant(params.timeSeconds, clip.end)) &&
-      isClipVisibleAt(params.timeSeconds, clip.start, clip.end, params.getCompositionDuration());
+      isClipOnScreenAt(
+        params.timeSeconds,
+        clip.start,
+        clip.end,
+        params.canonicalFps ?? Number.NaN,
+        params.getCompositionDuration(),
+      );
     const relTime = mediaSourceTimeAt(clip, params.timeSeconds - (params.clockAhead?.(el) ?? 0));
     const isHeldVideoTail =
       isTerminalVideo ||
