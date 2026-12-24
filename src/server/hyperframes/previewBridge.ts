@@ -3132,7 +3132,7 @@ function installPreviewBridge(
       const named =
         video.hasAttribute("data-hf-cutroom-clip-id") &&
         video.parentElement?.closest("[data-composition-id]") === root;
-      if (web && capturePage)
+      if (web && capturePage && !named)
         throw new Error(
           `${failure(video.getAttribute("src"))} It is on the web, which the preview never loads. Download it into the project first.`,
         );
