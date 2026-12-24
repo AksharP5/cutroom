@@ -9,6 +9,7 @@ import type { FootageColour } from "../../shared/pipeline";
 import type { Project } from "../../shared/project";
 import {
   fileFingerprint,
+  isWebAddress,
   localMediaPath,
   makesProxy,
   mediaKind,
@@ -337,10 +338,11 @@ export async function missingMediaPaths(
 }
 
 /**
- * The missing files of these enabled clips. A clip bound to an image variable shows its value
- * in `values`, or else its default.
+ * The files of these enabled clips the preview draws nothing for: `missing` from the project, or
+ * still on the `web`. A clip bound to an image variable shows its value in `values`, or else its
+ * default.
  */
-export function offlineClipFiles(
+export async function undrawnClipFiles(
   project: Project,
   composition: string,
   clips: readonly Clip[],
@@ -354,16 +356,16 @@ export function offlineClipFiles(
       const value = values?.[variable.id] ?? variableDefaultValue(variable);
       if (typeof value === "string" && value) images.set(variable.id, value);
     }
-  return missingMediaPaths(
-    project,
-    composition,
-    clips.flatMap((clip) => {
-      if (!clip.enabled || clip.kind === "composition") return [];
-      const image = clip.variableBindings?.image;
-      const src = (image ? images.get(image) : undefined) ?? clip.src;
-      return src ? [src] : [];
-    }),
-  );
+  const sources = clips.flatMap((clip) => {
+    if (!clip.enabled || clip.kind === "composition") return [];
+    const image = clip.variableBindings?.image;
+    const src = (image ? images.get(image) : undefined) ?? clip.src;
+    return src ? [src] : [];
+  });
+  return {
+    missing: await missingMediaPaths(project, composition, sources),
+    web: [...new Set(sources.filter(isWebAddress))].sort(),
+  };
 }
 
 /** The enabled picture clips drawn at `frame`, transition handles included. */

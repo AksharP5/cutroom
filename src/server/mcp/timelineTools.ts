@@ -769,9 +769,11 @@ export function registerTimelineTools(
                 },
               ]
             : []),
-          ...missing.map(({ track, path }) => ({
+          ...missing.map(({ track, path, web }) => ({
             type: "text" as const,
-            text: `Media offline on ${track}: ${path} is missing and draws nothing in this frame.`,
+            text: web
+              ? `Not downloaded on ${track}: ${path} is on the web and draws nothing in this frame. Get it with web_media_download.`
+              : `Media offline on ${track}: ${path} is missing and draws nothing in this frame.`,
           })),
         );
       }

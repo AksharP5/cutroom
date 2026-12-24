@@ -192,6 +192,8 @@ export function fileFingerprint(
  * media and malformed escapes. A `src` is always taken relative to its file's folder, leading
  * slash or not, and a path that climbs out of the project keeps its `..` for the caller to refuse.
  */
+export const isWebAddress = (src: string) => /^(?:https?:)?\/\//i.test(src);
+
 export function localMediaPath(sourceFile: string, src: string): string | null {
   if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith("//")) return null;
   let path: string;
