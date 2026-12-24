@@ -136,6 +136,7 @@ interface PreviewWindow extends DiagnosticWindow {
       ): boolean;
       refresh(clip?: Element): number;
       redraw(): void;
+      waitForActiveLuts(): Promise<number>;
     };
   };
   __cutroomParkedMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
@@ -4360,6 +4361,8 @@ function installPreviewBridge(
     for (const video of holds.keys()) {
       if (!captureFromSource(video)) removeHold(video);
     }
+    if (await win.__hf?.colorGrading?.waitForActiveLuts())
+      await adjustment?.render(time);
     // A visible video with no decoded picture and no held one would screenshot as empty.
     const blank = visibleVideos(true).find(
       (video) =>

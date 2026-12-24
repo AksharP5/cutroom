@@ -247,7 +247,7 @@ Safe zones (Alt+Shift+S) and Grid (Shift+G), in the Fit menu over the picture, d
 
 When anything the preview uses changes on disk (HTML, CSS, scripts, or media), the viewer keeps showing its last frame while the new version loads, then shows the new version at the same frame. If the new version does not load, the last frame stays and the notice says why until it loads or you dismiss it. If GPU playback stops after showing a cut, the viewer keeps the cut in view while HyperFrames takes over. If neither can show the edit, the viewer says **Preview unavailable** rather than showing deleted footage. When the open file lacks a composition root, the timeline explains how to add it and offers Open source. Undo appears there if the project has an undo step.
 
-Ctrl+Alt+G, or Save frame as PNG in the Export dialog, saves the frame at the playhead as a PNG at the composition's size. It goes in `.cutroom/renders`, named after the project and the timecode, such as `Launch 00-00-03-12.png`, with a number added when that name is taken. A toast names the file, and the desktop app can reveal it.
+Ctrl+Alt+G, or Save frame as PNG in the Export dialog, saves the frame at the playhead as a PNG at the composition's size. Cutroom waits for the frame's LUTs to load before saving it. The file goes in `.cutroom/renders`, named after the project and the timecode, such as `Launch 00-00-03-12.png`, with a number added when that name is taken. A toast names the file, and the desktop app can reveal it.
 
 ### Playback and marks
 
