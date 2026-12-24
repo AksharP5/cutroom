@@ -1,4 +1,5 @@
-// Modified by Cutroom to declare continuous audio runs and live mixer controls on window.__hf.
+// Modified by Cutroom to declare continuous audio runs, live mixer controls and saved sounds that
+// join a playing mix on window.__hf.
 import type { RuntimeColorGradingApi } from "./colorGradingApi";
 import type { CompositionLengthSource } from "./compositionLength";
 import type { PausedVideoFrameProvider } from "./pausedVideoFrames";
@@ -8,6 +9,18 @@ export type AudioRun = {
   owner: HTMLAudioElement;
   followers: ReadonlySet<HTMLMediaElement>;
   end: number;
+};
+
+/** Saved sounds for a page that may be playing. Null values remove an attribute. */
+export type SoundUpdate = {
+  removed: HTMLAudioElement[];
+  /** `place` puts the element on the page. */
+  added: { element: HTMLAudioElement; place(): void }[];
+  changed: { element: HTMLAudioElement; values: Record<string, string | null> }[];
+  /** Saved pieces that a playing element goes on through, cut from it with nothing else changed. */
+  covered: { element: HTMLAudioElement; values: Record<string, string | null> }[];
+  /** The audio run once these apply, when one plays. */
+  run: AudioRun | null;
 };
 
 /** Media the engine pre-extracts (BeginFrame Chrome cannot play it). Times in seconds; volume 0-1. */
@@ -48,6 +61,12 @@ export interface HfProtocol {
   /** A clip's span on the composition clock, as the renderer resolves it; end is Infinity for the root. */
   clipWindow?: (el: Element) => { start: number; end: number } | null;
   setAudioRun?: (run: AudioRun | null) => void;
+  /**
+   * Cutroom: takes saved sounds in one step. What plays now is neither stopped nor seeked, so while
+   * playing it refuses, changing nothing, unless all of it stays the same for `steadySeconds`. With
+   * null it takes them whatever plays, restarting the mix where the playhead is.
+   */
+  joinSounds?: (update: SoundUpdate, steadySeconds: number | null) => boolean;
   /** Lets media play while the transport is paused, out of the runtime's reach; always release. */
   leasePausedMedia?: (el: HTMLMediaElement) => void;
   releasePausedMedia?: (el: HTMLMediaElement) => void;

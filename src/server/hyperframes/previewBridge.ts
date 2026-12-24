@@ -22,7 +22,7 @@ import { TimelineError } from "../../shared/timeline/apply";
 import { canonicalText } from "../../shared/timeline/schema";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
-import type { PreviewTiming } from "../../shared/preview";
+import type { PreviewSound, PreviewTiming } from "../../shared/preview";
 import type { PcmPlan } from "./pcmPreview";
 import { safeMediaStyles } from "./rampPreview";
 import { KEYFRAMES_ATTRIBUTE, keyframeStyle } from "../timeline/keyframes";
@@ -88,6 +88,22 @@ interface PreviewWindow extends DiagnosticWindow {
     /** The runtime's resolved window of a clip, in composition seconds. */
     clipWindow?: (element: Element) => { start: number; end: number } | null;
     setAudioRun?: (run: AudioRun | null) => void;
+    joinSounds?: (
+      update: {
+        removed: HTMLAudioElement[];
+        added: { element: HTMLAudioElement; place(): void }[];
+        changed: {
+          element: HTMLAudioElement;
+          values: Record<string, string | null>;
+        }[];
+        covered: {
+          element: HTMLAudioElement;
+          values: Record<string, string | null>;
+        }[];
+        run: AudioRun | null;
+      },
+      steadySeconds: number | null,
+    ) => boolean;
     audioMeter?: {
       start(): void;
       stop(): void;
@@ -281,6 +297,16 @@ function installPreviewBridge(
   /** The colours of the editor's offline sign, from its design tokens. */
   offlineSign: typeof OFFLINE_SIGN,
 ) {
+  // A page given its own process also gains shared memory, which project code must not see on
+  // some previews and not others, nor in an export. A Permissions-Policy does not withhold it.
+  if (crossOriginIsolated) {
+    Object.defineProperty(globalThis, "crossOriginIsolated", { value: false });
+    Reflect.deleteProperty(globalThis, "SharedArrayBuffer");
+    Reflect.deleteProperty(
+      Performance.prototype,
+      "measureUserAgentSpecificMemory",
+    );
+  }
   const adjustment = createAdjustmentCapture?.();
   const adjustmentState = adjustment && { adjustment: true };
   const rampFiles = new Map(rampWindows);
@@ -335,6 +361,7 @@ function installPreviewBridge(
           (name === "data-cutroom-held" ||
             name === "data-cutroom-flow" ||
             name === "data-cutroom-offline")) ||
+        name === "data-hf-upcoming" ||
         (element instanceof HTMLMediaElement && name === "preload") ||
         element.matches(
           "[data-cutroom-video-hold], [data-cutroom-edit-frame]",
@@ -470,10 +497,20 @@ function installPreviewBridge(
         if (element.getAttribute(name) !== after)
           throw new Error(`The live preview attribute ${name} changed.`);
     }
+    // The runtime marks clips it loads ahead whenever it likes; a mark is never an edit.
+    const seeks = new Map(seekAttributes);
+    for (const marked of document.querySelectorAll("[data-hf-upcoming]"))
+      seeks.set(
+        marked,
+        new Map(seeks.get(marked)).set("data-hf-upcoming", {
+          before: null,
+          after: null,
+        }),
+      );
     return structure(document.documentElement, {
       omit: lookStandIn,
       grades: gradeSaved,
-      seeks: seekAttributes,
+      seeks,
       gradeAttribute: GRADE_ATTRIBUTE,
       maxGain,
     });
@@ -2299,12 +2336,298 @@ function installPreviewBridge(
       return;
     }
   };
+  /** What followed each sound this page let go, so an Undo puts it back in its place. */
+  const soundPlaces = new Map<string, ChildNode | null>();
+  /** What this page played before it took newer sounds, for an Undo. */
+  let soundsBeneath: { signature: string; sounds: PreviewSound[] } | null =
+    null;
+  /** The mix an Undo took this page back from, which a refused Undo returns to. */
+  let undoneMix: string | null = null;
+  /** Those of them this page no longer has, loaded where an Undo would play them. */
+  const spareSounds = new Map<string, HTMLAudioElement>();
+  const parseSound = ({ id, values, html }: PreviewSound) => {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const parsed = template.content.firstElementChild;
+    const made = parsed && document.importNode(parsed, true);
+    if (
+      !(made instanceof HTMLAudioElement) ||
+      template.content.childNodes.length !== 1 ||
+      clipId(made) !== id
+    )
+      return null;
+    for (const [name, value] of Object.entries(values))
+      if (value !== null) made.setAttribute(name, value);
+    return made;
+  };
+  const playedSounds = (names: readonly string[]): PreviewSound[] =>
+    [...rootMedia("audio")].map((element) => ({
+      id: clipId(element)!,
+      values: Object.fromEntries(
+        names.map((name) => [name, element.getAttribute(name)]),
+      ) as PreviewSound["values"],
+      html: element.outerHTML,
+    }));
+  /** How long after now a playing page must sound the same with an edit as without it. */
+  const STEADY_SECONDS = 0.5;
+  /**
+   * Plays the saved timeline's sounds from here on, without stopping what plays. False, with
+   * nothing changed, when the page must keep its own. Going back to what the page played before may
+   * restart the mix: an Undo behind the playhead changes what is heard now.
+   */
+  const joinSounds = (sounds: readonly PreviewSound[], goesBack: boolean) => {
+    const root = document.querySelector(ROOT_COMPOSITION);
+    const join = win.__hf?.joinSounds;
+    const audio = [...rootMedia("audio")];
+    const current = new Map(audio.map((element) => [clipId(element), element]));
+    if (
+      !root ||
+      !join ||
+      current.has(null) ||
+      current.size !== audio.length ||
+      audio.some((element) =>
+        element.hasAttribute("data-cutroom-version-owner"),
+      )
+    )
+      return false;
+    const time = win.__player?.getTime() ?? 0;
+    const endOf = (values: PreviewSound["values"]) =>
+      Number(values["data-start"]) + Number(values["data-duration"]);
+    // A cut at or behind the playhead leaves its later piece to the element already playing it.
+    const covered: {
+      element: HTMLAudioElement;
+      values: PreviewSound["values"];
+    }[] = [];
+    const coveredIds = new Set<string>();
+    const joinedValues = new Map<string, PreviewSound["values"]>();
+    for (const { id, values } of sounds) {
+      const element = current.get(id);
+      if (!element) continue;
+      const start = Number(element.dataset.start);
+      let end = endOf(values);
+      if (
+        element.dataset.start !== values["data-start"] ||
+        (element.dataset.mediaStart ?? null) !== values["data-media-start"] ||
+        element.hasAttribute("data-playback-rate") ||
+        time < start ||
+        time >= start + Number(element.dataset.duration) ||
+        end >= time + STEADY_SECONDS
+      )
+        continue;
+      let last: PreviewSound["values"] | undefined;
+      while (end < time + STEADY_SECONDS) {
+        const piece = sounds.find((sound) => {
+          if (
+            current.has(sound.id) ||
+            coveredIds.has(sound.id) ||
+            Math.abs(Number(sound.values["data-start"]) - end) > 0.0001 ||
+            Math.abs(
+              Number(sound.values["data-media-start"] ?? 0) -
+                Number(values["data-media-start"] ?? 0) -
+                (Number(sound.values["data-start"]) - start),
+            ) > 0.0001 ||
+            sound.values["data-fade-in"]
+          )
+            return false;
+          const template = document.createElement("template");
+          template.innerHTML = sound.html;
+          const markup = template.content.firstElementChild;
+          return (
+            !!markup &&
+            [
+              "src",
+              "data-track-index",
+              "data-audio-group",
+              "data-volume",
+              "data-fx-chain",
+              "data-playback-rate",
+              "data-hidden",
+            ].every(
+              (name) =>
+                markup.getAttribute(name) === element.getAttribute(name),
+            )
+          );
+        });
+        if (!piece) break;
+        coveredIds.add(piece.id);
+        covered.push({ element, values: piece.values });
+        last = piece.values;
+        end = endOf(last);
+      }
+      if (last)
+        joinedValues.set(id, {
+          ...values,
+          "data-duration": String(end - start),
+          "data-end": String(end),
+          "data-automation": element.getAttribute("data-automation"),
+          "data-fade-out": last["data-fade-out"],
+        });
+    }
+    const changed: {
+      element: HTMLAudioElement;
+      values: Record<string, string | null>;
+    }[] = [];
+    const added: { element: HTMLAudioElement; place(): void }[] = [];
+    const next = new Map<HTMLAudioElement, PreviewSound["values"]>();
+    let previous: HTMLAudioElement | undefined;
+    for (const { id, values: saved, html } of sounds) {
+      if (coveredIds.has(id)) continue;
+      const values = joinedValues.get(id) ?? saved;
+      let element = current.get(id);
+      if (element) {
+        const old = element;
+        const differ = Object.entries(values).filter(
+          ([name, value]) => old.getAttribute(name) !== value,
+        );
+        if (differ.length)
+          changed.push({ element, values: Object.fromEntries(differ) });
+      } else {
+        const made =
+          (goesBack && spareSounds.get(id)) || parseSound({ id, values, html });
+        if (!made) return false;
+        element = made;
+        const before = previous;
+        added.push({
+          element: made,
+          place() {
+            const place = soundPlaces.get(id);
+            if (place?.parentNode === root) place.before(made);
+            else if (before) before.after(made);
+            else root.append(made);
+          },
+        });
+      }
+      next.set(element, values);
+      previous = element;
+    }
+    const removed = audio.filter((element) => !next.has(element));
+    // A run plays its clips as one file, which holds only while each keeps its place in it.
+    let run = audioRun;
+    if (run) {
+      const kept: HTMLMediaElement[] = [];
+      let end = 0;
+      for (const element of [run.owner, ...run.followers]) {
+        const values = next.get(element as HTMLAudioElement);
+        if (
+          !values ||
+          element.dataset.start !== values["data-start"] ||
+          (element.dataset.mediaStart ?? null) !== values["data-media-start"]
+        )
+          break;
+        kept.push(element);
+        const window = win.__hf?.clipWindow?.(element);
+        if (!window) return false;
+        const cut = Number(values["data-duration"]);
+        const same = element.dataset.duration === values["data-duration"];
+        end = same ? window.end : Math.min(window.end, window.start + cut);
+        if (!same) break;
+      }
+      if (!kept.length) return false;
+      run = { ...run, followers: new Set(kept.slice(1)), end };
+    }
+    const wasRecording = recording;
+    if (wasRecording) stopRecording();
+    // A new sound the playhead is near loads now; the runtime takes a parked one as loaded.
+    for (const { element } of added)
+      if (Number(element.dataset.start) >= time + AUDIO_AHEAD) park(element);
+      else element.preload = "auto";
+    const places = removed.map(
+      (element) => [clipId(element)!, element.nextSibling] as const,
+    );
+    const update = { removed, added, changed, covered, run };
+    const joined =
+      join(update, STEADY_SECONDS) || (goesBack && join(update, null));
+    if (joined) {
+      audioRun = run;
+      for (const [id, place] of places) soundPlaces.set(id, place);
+      for (const { element } of added) spareSounds.delete(clipId(element)!);
+      residentAudio(false);
+      // Media near the playhead rests where its clip will start, so its cut never waits for a seek.
+      for (const { element } of [...changed, ...added]) {
+        const time = expectedMediaTime(element);
+        if (
+          element.paused &&
+          !parked.has(element) &&
+          time !== null &&
+          Math.abs(element.currentTime - time) > 0.001
+        )
+          element.currentTime = time;
+      }
+      for (const element of removed) parked.delete(element);
+    } else for (const { element } of added) parked.delete(element);
+    if (wasRecording) recordRuntime();
+    return joined;
+  };
   /** Sound near the playhead stays loaded; the rest waits until the playhead comes near. */
   const AUDIO_BEHIND = 2;
   const AUDIO_AHEAD = 8;
+  const nearPlayhead = (start: number, end: number, time: number) =>
+    end > time - AUDIO_BEHIND && start < time + AUDIO_AHEAD;
+  /** The sounds an Undo would play near the playhead, by clip. */
+  const nearBeneath = (time: number) =>
+    new Map(
+      soundsBeneath?.sounds
+        .filter(({ values }) => {
+          const start = Number(values["data-start"]);
+          return nearPlayhead(
+            start,
+            start + Number(values["data-duration"]),
+            time,
+          );
+        })
+        .map((sound) => [sound.id, sound]),
+    );
+  /** Rests a sound where an Undo now would play it from, which also loads what follows. */
+  const restBeneath = (
+    element: HTMLAudioElement,
+    { values }: PreviewSound,
+    time: number,
+  ) => {
+    const at =
+      Number(values["data-media-start"] ?? 0) +
+      Math.max(0, time - Number(values["data-start"])) *
+        Number(element.getAttribute("data-playback-rate") ?? 1);
+    const loading =
+      element.seeking ||
+      (element.networkState === HTMLMediaElement.NETWORK_LOADING &&
+        element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA);
+    if (!loading && Math.abs(element.currentTime - at) > 0.001)
+      element.currentTime = at;
+  };
+  /**
+   * Keeps the sounds an Undo brings back loaded. The server is busy with the edit's new page then,
+   * so a sound that had to load would stay silent for as long as that takes.
+   */
+  const keepSpareSounds = (
+    beneath: ReturnType<typeof nearBeneath>,
+    time: number,
+  ) => {
+    for (const [id, spare] of spareSounds)
+      if (!beneath.has(id)) {
+        spare.removeAttribute("src");
+        spare.load();
+        spareSounds.delete(id);
+      }
+    if (!beneath.size) return;
+    const present = new Set([...rootMedia("audio")].map(clipId));
+    for (const [id, sound] of beneath) {
+      if (present.has(id)) continue;
+      let spare = spareSounds.get(id);
+      if (!spare) {
+        const made = parseSound(sound);
+        if (!made) continue;
+        made.preload = "auto";
+        spareSounds.set(id, made);
+        spare = made;
+      }
+      restBeneath(spare, sound, time);
+    }
+  };
   const residentAudio = (moving: boolean) => {
     if (!pipelineActive) return;
     const time = win.__player?.getTime() ?? 0;
+    const beneath = nearBeneath(time);
+    if (!moving) keepSpareSounds(beneath, time);
     for (const audio of rootMedia("audio")) {
       if (
         audioRun &&
@@ -2313,12 +2636,15 @@ function installPreviewBridge(
         continue;
       if (audio.hasAttribute("data-cutroom-version-owner")) continue;
       const clip = win.__hf?.clipWindow?.(audio);
-      const near =
-        !clip ||
-        (clip.end > time - AUDIO_BEHIND && clip.start < time + AUDIO_AHEAD);
+      const under = beneath.get(clipId(audio)!);
+      const near = !clip || nearPlayhead(clip.start, clip.end, time) || !!under;
       if (!near) park(audio);
       // A moving playhead loads nothing new; it rests or plays soon enough.
-      else if (!moving) unpark(audio, true);
+      else if (!moving) {
+        unpark(audio, true);
+        if (under && clip && clip.end <= time && audio.paused)
+          restBeneath(audio, under, time);
+      }
     }
   };
   let residency: number | undefined;
@@ -4374,6 +4700,47 @@ function installPreviewBridge(
             .querySelector('meta[name="cutroom-mix-signature"]')
             ?.setAttribute("content", data.mixSignature);
           reply(id, undefined, { mixApplied: true });
+          return;
+        }
+        case "sounds": {
+          const shown = state().mixSignature;
+          const signature = "signature" in data ? data.signature : null;
+          const sounds =
+            "sounds" in data && Array.isArray(data.sounds)
+              ? (data.sounds as PreviewSound[])
+              : signature === soundsBeneath?.signature
+                ? soundsBeneath?.sounds
+                : undefined;
+          const names = Object.keys(sounds?.[0]?.values ?? {});
+          const before =
+            soundsBeneath ??
+            (typeof shown === "string" && names.length
+              ? { signature: shown, sounds: playedSounds(names) }
+              : null);
+          const applied =
+            !!sounds &&
+            pipelineActive &&
+            !updatingTiming &&
+            !rampFiles.size &&
+            !audioFailed &&
+            confirmedStructure !== null &&
+            "shown" in data &&
+            data.shown === shown &&
+            typeof signature === "string" &&
+            joinSounds(
+              sounds,
+              signature === soundsBeneath?.signature || signature === undoneMix,
+            );
+          if (applied) {
+            const wentBack = before?.signature === signature;
+            soundsBeneath = wentBack ? null : before;
+            undoneMix = wentBack && typeof shown === "string" ? shown : null;
+            residentAudio(false);
+            document
+              .querySelector('meta[name="cutroom-mix-signature"]')
+              ?.setAttribute("content", String(signature));
+          }
+          reply(id, undefined, { mixApplied: applied });
           return;
         }
         case "track-gains": {

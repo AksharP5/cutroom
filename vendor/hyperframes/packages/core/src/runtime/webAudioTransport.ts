@@ -1,5 +1,6 @@
 // Modified by Cutroom to gate auditioned media versions after their effects, and to let its mixer
-// move faders live, meter what each track sends into a bus and route clips before playback.
+// move faders live, meter what each track sends into a bus, route clips before playback and take a
+// saved edit of clips still to come without restarting the mix.
 import { setRuntimeVolume } from "./runtimeVolume.js";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import {
@@ -105,7 +106,10 @@ function startBoundedSource(
   return true;
 }
 
-type BookedFades = { node: GainNode; rebook(timing: AutomationTiming): void };
+type BookedFades = {
+  node: GainNode;
+  rebook(timing: AutomationTiming, clipDuration?: number): void;
+};
 
 /**
  * The clip's `data-fade-in` / `data-fade-out` booked on their own gain on the audio clock, from where the clip starts
@@ -120,7 +124,7 @@ function bookedFades(
   from: number,
   clipDuration: number,
 ): BookedFades | null {
-  const fades = clampFadesToDuration(readElementFades(el), clipDuration);
+  let fades = clampFadesToDuration(readElementFades(el), clipDuration);
   if (fades.fadeIn <= 0 && fades.fadeOut <= 0) return null;
   if (fades.fadeOut > 0 && !Number.isFinite(clipDuration)) return null;
   const node = ctx.createGain();
@@ -142,7 +146,11 @@ function bookedFades(
   book(timing);
   return {
     node,
-    rebook: (t) => {
+    rebook: (t, nextDuration) => {
+      if (nextDuration !== undefined) {
+        clipDuration = nextDuration;
+        fades = clampFadesToDuration(readElementFades(el), clipDuration);
+      }
       gain.cancelScheduledValues(0);
       book(t);
     },
@@ -1314,6 +1322,38 @@ export class WebAudioTransport {
   releaseDetached(): void {
     this._activeSources = this._activeSources.filter((source) => {
       if (source.el.isConnected) return true;
+      this.dispose(source, false);
+      return false;
+    });
+  }
+
+  /** Whether a sounding clip's new end and fades fit the graph it already plays through. */
+  canRetimeEnd(el: HTMLMediaElement): boolean {
+    const source = this._activeSources.find((s) => s.el === el);
+    if (!source) return true;
+    if (isBufferSource(source)) return false;
+    const { fadeIn, fadeOut } = readElementFades(el);
+    return !!source.fades || (fadeIn <= 0 && fadeOut <= 0);
+  }
+
+  /** Moves a sounding clip's end and the fades booked against it, leaving its source alone. */
+  retimeEnd(el: HTMLMediaElement, clipDuration: number, compositionTime: number): void {
+    const source = this._activeSources.find((s) => s.el === el);
+    if (!this._ctx || !source?.fades) return;
+    source.fades.rebook(
+      {
+        scheduledAt: this._ctx.currentTime,
+        elapsed: compositionTime - source.compositionStart,
+        rate: this._rate,
+      },
+      clipDuration,
+    );
+  }
+
+  /** Drops what was scheduled for clips that do not sound yet, so they can be scheduled again. */
+  releaseScheduled(els: ReadonlySet<HTMLMediaElement>): void {
+    this._activeSources = this._activeSources.filter((source) => {
+      if (!els.has(source.el)) return true;
       this.dispose(source, false);
       return false;
     });
