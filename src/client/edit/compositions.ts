@@ -20,7 +20,7 @@ import {
   useTimeline,
 } from "./timeline";
 import { transport, useTransport } from "./transport";
-import { keepPlace, placeOf, rememberPlaces } from "../timeline/places";
+import { keepPlace, placeOf, readPlaces } from "../timeline/places";
 
 /** Each composition's selection when it was last left, by project. */
 const levels = new Map<string, Selection>();
@@ -101,16 +101,16 @@ const TimelineOpenSchema = TimelinePathSchema.extend({
  * index.html. Where each timeline was left comes with it, so the timeline opens there.
  */
 export const lastTimeline = (projectId: string, signal: AbortSignal) =>
-  api(
-    `/projects/${encodeURIComponent(projectId)}/timeline-open`,
-    TimelineOpenSchema,
-    { signal },
+  readPlaces(
+    projectId,
+    api(
+      `/projects/${encodeURIComponent(projectId)}/timeline-open`,
+      TimelineOpenSchema,
+      { signal },
+    ),
   )
     .then(
-      ({ composition, places }) => {
-        rememberPlaces(projectId, places);
-        return composition;
-      },
+      ({ composition }) => composition,
       (error: unknown) => {
         if (!signal.aborted) console.warn("Open timeline", error);
         return ROOT_COMPOSITION;

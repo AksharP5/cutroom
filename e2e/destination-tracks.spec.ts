@@ -144,6 +144,9 @@ test("Place on top from Media keeps the interview and its sound intact, and the 
   await seek("00000200");
   await place("still.png", "Place on top");
   await expect.poll(clips).toEqual([...interview, ["image", 2, 60, 150]]);
+  const selected = page.locator(".tl-clip.selected");
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toHaveAccessibleName(/^still-/);
   await expect(clock).toHaveText("00:00:02:00");
   await page.keyboard.press("Control+z");
   await expect.poll(clips).toEqual(interview);
@@ -157,6 +160,9 @@ test("Place on a free track puts music beside the voice and leaves the playhead 
   await seek("00000200");
   await place("music.wav", "Place on a free track");
   await expect.poll(clips).toEqual([...interview, ["audio", 3, 60, 90]]);
+  const selected = page.locator(".tl-clip.selected");
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toHaveAccessibleName(/^music-/);
   await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
     "00:00:02:00",
   );

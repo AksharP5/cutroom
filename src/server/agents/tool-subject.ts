@@ -190,6 +190,12 @@ export async function toolSubject(
       if (paths?.length) return `${paths.length} media files`;
       return undefined;
     }
+    case "web_media_download": {
+      const count = z.array(z.string()).safeParse(args.urls).data?.length;
+      return count
+        ? `${count} ${count === 1 ? "file" : "files"} from the web`
+        : undefined;
+    }
     case "timeline_duplicate":
     case "timeline_rename":
       return fileName(text("composition") ?? "index.html");
@@ -199,6 +205,10 @@ export async function toolSubject(
     case "media_remove": {
       const media = text("path");
       return media && fileName(media);
+    }
+    case "media_relink": {
+      const missing = text("missing");
+      return missing && fileName(missing);
     }
     case "project_create":
     case "project_rename": {

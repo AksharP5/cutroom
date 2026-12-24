@@ -1481,6 +1481,69 @@ test("a horizontal drag from the gain line moves the whole selection, as a body 
   expect(moved.voice).toBe(moved.music);
 });
 
+test("levels and fades of several selected clips move together and keep their balance", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Shared levels", duration: 9 },
+      })
+    ).json(),
+  );
+  await exec("ffmpeg", [
+    ..."-v error -f lavfi -i sine=frequency=220:duration=9".split(" "),
+    join(project.path, "Voice.wav"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="9" data-fps="30"><audio id="loud" src="Voice.wav" data-start="0" data-duration="3" data-track-index="0"></audio><audio id="quiet" src="Voice.wav" data-start="3" data-duration="3" data-track-index="0" data-volume="0.5"></audio><audio id="last" src="Voice.wav" data-start="6" data-duration="3" data-track-index="0"></audio></main></body></html>',
+  );
+  const clips = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips;
+  const decibels = async () =>
+    (await clips()).map(({ volume }) => 20 * Math.log10(volume ?? 1));
+  const levels = (values: number[]) =>
+    values.map((value) => value.toFixed(1)).join(" ");
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  await page.locator('[data-clip="loud"]').click({ position: { x: 25, y: 5 } });
+  await page
+    .locator('[data-clip="quiet"]')
+    .click({ position: { x: 25, y: 5 }, modifiers: ["Control"] });
+  await drag(page, '[data-clip-mix="loud"] [data-mix="gain"]', 0, 6);
+  await expect.poll(async () => (await decibels())[0]).toBeLessThan(-3);
+  const [loud, quiet, last] = await decibels();
+  expect(quiet! - loud!).toBeCloseTo(20 * Math.log10(0.5), 1);
+  expect(last).toBe(0);
+  await page.keyboard.press("Control+9");
+  const gain = page
+    .locator(".inspector-audio")
+    .getByRole("textbox", { name: "Gain", exact: true });
+  await expect(gain).toHaveValue("Mixed");
+  await gain.press("ArrowUp");
+  await gain.press("ArrowUp");
+  await expect(gain).toHaveValue("+2.0 dB");
+  await gain.press("Enter");
+  await expect
+    .poll(async () => levels(await decibels()))
+    .toBe(levels([loud! + 2, quiet! + 2, 0]));
+  await drag(page, '[data-clip-mix="loud"] [data-mix="fadeIn"]', 40, 0);
+  await expect.poll(async () => (await clips())[0]!.fadeIn).toBeGreaterThan(0);
+  const fades = (await clips()).map(({ fadeIn }) => fadeIn);
+  expect(fades).toEqual([fades[0], fades[0], 0]);
+  for (let step = 0; step < 3; step++) await historyStep(page, "Undo");
+  await expect
+    .poll(async () => levels(await decibels()))
+    .toBe(levels([0, 20 * Math.log10(0.5), 0]));
+  expect((await clips()).map(({ fadeIn }) => fadeIn)).toEqual([0, 0, 0]);
+});
+
 for (const density of ["compact", "normal", "tall"] as const)
   test(`a vertical drag from the middle of an audio clip moves it to another track, at unity and at bed levels, on ${density} tracks`, async ({
     page,

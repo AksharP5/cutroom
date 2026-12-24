@@ -4,6 +4,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  rm,
   stat,
   symlink,
   unlink,
@@ -33,7 +34,7 @@ const present = (path: string) =>
     () => true,
     () => false,
   );
-const post = (action: "rename" | "remove", body: unknown) =>
+const post = (action: "rename" | "remove" | "relink", body: unknown) =>
   fixture.request(`/projects/${project.id}/media/${action}`, "POST", body);
 const step = (direction: "undo" | "redo") =>
   fixture.request(`/projects/${project.id}/history/${direction}`, "POST");
@@ -1280,4 +1281,105 @@ test("an agent renames, removes, and restores media through MCP as the owner doe
     await client.close();
     await server.stop(true);
   }
+});
+
+test("relink puts another file where the clips look for a missing one, and Undo and Redo step it", async () => {
+  const before = await readFile(at("index.html"), "utf8");
+  await unlink(at("assets/my clip.mp4"));
+  await writeFile(at("assets/found.mp4"), Buffer.alloc(1024, 9));
+  await (await fixture.store.history(project)).checkpoint();
+  const relink = { missing: "assets/my clip.mp4", path: "assets/found.mp4" };
+  expect((await post("relink", relink)).status).toBe(200);
+  expect(await readFile(at("assets/my clip.mp4"))).toEqual(
+    Buffer.alloc(1024, 9),
+  );
+  expect(await present("assets/found.mp4")).toBe(false);
+  expect(await readFile(at("index.html"), "utf8")).toBe(before);
+
+  expect((await step("undo")).status).toBe(200);
+  expect(await present("assets/my clip.mp4")).toBe(false);
+  expect(await present("assets/found.mp4")).toBe(true);
+  expect((await step("redo")).status).toBe(200);
+  expect(await present("assets/my clip.mp4")).toBe(true);
+
+  const again = await post("relink", { ...relink, path: "assets/unused.mp3" });
+  expect(again.status).toBe(400);
+  expect(await again.text()).toContain("my clip.mp4 was a video");
+  await writeFile(at("assets/other.mp4"), VIDEO);
+  const refused = await post("relink", {
+    ...relink,
+    path: "assets/other.mp4",
+  });
+  expect(refused.status).toBe(409);
+  expect(await present("assets/other.mp4")).toBe(true);
+});
+
+test("relink to another extension points every reference at the new file in its missing folder", async () => {
+  await mkdir(at("footage"));
+  await writeFile(at("footage/talk.mp4"), VIDEO);
+  const page = at("index.html");
+  await writeFile(
+    page,
+    (await readFile(page, "utf8")).replaceAll(
+      /(?:\.\/)?assets\/my(?:%20| )clip\.mp4/g,
+      "footage/talk.mp4",
+    ),
+  );
+  await writeFile(
+    at("compositions/look.css"),
+    "a{background:url(../footage/talk.mp4)}",
+  );
+  await rm(at("footage"), { recursive: true });
+  await writeFile(at("assets/found.mov"), VIDEO);
+  await (await fixture.store.history(project)).checkpoint();
+  const before = await readFile(page, "utf8");
+  const response = await post("relink", {
+    missing: "footage/talk.mp4",
+    path: "assets/found.mov",
+  });
+  expect(response.status).toBe(200);
+  expect(await present("footage/talk.mov")).toBe(true);
+  expect(await readFile(page, "utf8")).toBe(
+    before.replaceAll("footage/talk.mp4", "footage/talk.mov"),
+  );
+  expect(await readFile(at("compositions/look.css"), "utf8")).toContain(
+    "../footage/talk.mov",
+  );
+  expect((await step("undo")).status).toBe(200);
+  expect(await readFile(page, "utf8")).toBe(before);
+  expect(await present("assets/found.mov")).toBe(true);
+});
+
+test("relink to a file another clip plays keeps both clips playing, and one Undo puts both back", async () => {
+  const page = at("index.html");
+  await writeFile(at("assets/other take.mp4"), Buffer.alloc(1024, 9));
+  await writeFile(
+    page,
+    (await readFile(page, "utf8")).replace(
+      './assets/my clip.mp4" muted id="again"',
+      './assets/other%20take.mp4" muted id="again"',
+    ),
+  );
+  await unlink(at("assets/my clip.mp4"));
+  await (await fixture.store.history(project)).checkpoint();
+  const before = await readFile(page, "utf8");
+  expect(before).toContain('other%20take.mp4" muted id="again"');
+  const response = await post("relink", {
+    missing: "assets/my clip.mp4",
+    path: "assets/other take.mp4",
+  });
+  expect(response.status).toBe(200);
+  expect(await present("assets/other take.mp4")).toBe(false);
+  expect(await readFile(at("assets/my clip.mp4"))).toEqual(
+    Buffer.alloc(1024, 9),
+  );
+  const after = await readFile(page, "utf8");
+  expect(after).not.toContain("other%20take.mp4");
+  expect(after).toMatch(/assets\/my(?:%20| )clip\.mp4" muted id="again"/);
+  expect(after).toContain('src="assets/my%20clip.mp4" muted id="picture"');
+
+  expect((await step("undo")).status).toBe(200);
+  expect(await readFile(page, "utf8")).toBe(before);
+  expect(await present("assets/other take.mp4")).toBe(true);
+  expect(await present("assets/my clip.mp4")).toBe(false);
 });

@@ -17,6 +17,7 @@ import type {
 } from "../../shared/review";
 import { unfinishedStatuses } from "../../shared/review";
 import { FpsSchema } from "../../shared/timeline/schema";
+import type { Timeline } from "../../shared/timeline/schema";
 import { clipName } from "../../shared/timeline/labels";
 import { api, frameTimecode } from "../api";
 import {
@@ -26,9 +27,12 @@ import {
 } from "../review";
 import { loadTimeline, useTimeline } from "../edit/timeline";
 import { acceptChangeRow } from "../edit/reviewChanges";
+import { showSource } from "../edit/source";
+import { transport } from "../edit/transport";
+import { passStops } from "../../shared/timeline/reviewChanges";
 import type {
-  InspectorChange,
   ReviewChanges,
+  ReviewPass,
 } from "../../shared/timeline/reviewChanges";
 import { ChangeRow, revealClip } from "../edit/inspector/ChangeList";
 import {
@@ -281,6 +285,21 @@ function noteTimecode(item: ReviewItem, rate: number | Error | undefined) {
   return typeof rate === "number" ? frameTimecode(item.time, rate) : "";
 }
 
+/** Moves to the pass's next place after the playhead, and from its last back to its first. */
+function showNextStop(timeline: Timeline, stops: ReturnType<typeof passStops>) {
+  const { frame: playhead, duration } = transport.use.getState();
+  // A cut at the very end marks the frame after the last one, so the playhead stops on the last.
+  const places = stops.map((stop) => ({
+    ...stop,
+    frame: Math.min(stop.frame, Math.max(0, duration - 1)),
+  }));
+  const next = places.find(({ frame }) => frame > playhead) ?? places[0]!;
+  if (next.clipId) return revealClip(timeline, next.clipId, next.frame);
+  showSource(false);
+  transport.seek(next.frame);
+  useTimeline.setState({ reveal: { from: next.frame, to: next.frame } });
+}
+
 export function ReviewPanel({
   projectId,
   visible,
@@ -320,7 +339,7 @@ export function ReviewPanel({
   const [pointerInside, setPointerInside] = useState(false);
   const [focusInside, setFocusInside] = useState(false);
   const hold = pointerInside || focusInside;
-  const [held, setHeld] = useState<InspectorChange[] | null>(null);
+  const [held, setHeld] = useState<ReviewPass[] | null>(null);
   const [outcomes, setOutcomes] = useState(new Map<string, string>());
   if (hold && !held && reviewChanges) setHeld(changes);
   if (!hold && held) {
@@ -753,21 +772,20 @@ export function ReviewPanel({
                 {passes.map((row) => {
                   const pass = live.get(row.groupId);
                   const edit = pass ?? row;
+                  // What the pass removed has nothing to show, nor has a pass on another timeline.
+                  const stops =
+                    view?.composition === edit.composition
+                      ? passStops(edit, view.timeline.clips)
+                      : [];
                   return (
                     <ChangeRow
                       key={row.groupId}
                       projectId={projectId}
                       edit={edit}
-                      // Only a clip still in the open timeline; a removed one has nothing to show.
-                      clip={
-                        view?.composition === edit.composition
-                          ? view.timeline.clips.find(
-                              ({ id }) => id === edit.revealClipId,
-                            )
+                      onReveal={
+                        view && stops.length
+                          ? () => showNextStop(view.timeline, stops)
                           : undefined
-                      }
-                      onReveal={(clipId, frame) =>
-                        view && revealClip(view.timeline, clipId, frame)
                       }
                       // Accepted shows at once; Undo can be refused, so it shows once the row is gone.
                       settled={

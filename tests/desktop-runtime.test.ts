@@ -85,6 +85,7 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
       CUTROOM_PORT: String(port),
       CUTROOM_DATA_DIR: join(data, "data"),
       CUTROOM_PROJECTS_DIR: join(data, "projects"),
+      CUTROOM_QUIET_MS: "0",
     });
     delete launchEnv.CUTROOM_NO_SANDBOX;
     delete launchEnv.CUTROOM_ROOT;

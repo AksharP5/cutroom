@@ -167,6 +167,8 @@ function ProjectSwitcher({
 export function App() {
   // Null until the first list arrives, so home never shows the first-run hero to someone with projects.
   const [projects, setProjects] = useState<Project[] | null>(null);
+  // Home waits for the list it opens with: tiles sorted a moment later would move under the pointer.
+  const [homeListed, setHomeListed] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(projectFromHash);
   const [documentState, setDocumentState] = useState<{
     projectId: string;
@@ -209,6 +211,35 @@ export function App() {
       document.removeEventListener("dragstart", start);
       document.removeEventListener("dragend", end);
       document.removeEventListener("drop", end, true);
+    };
+  }, []);
+  // Files dropped where nothing takes them go to Media. A browser would open them in place of the app.
+  useEffect(() => {
+    const takes = (event: DragEvent) =>
+      !event.defaultPrevented &&
+      !pageDrag.current &&
+      !!event.dataTransfer?.types.includes("Files");
+    const over = (event: DragEvent) => {
+      if (!takes(event)) return;
+      event.preventDefault();
+      event.dataTransfer!.dropEffect = useWorkspace.getState().importMedia
+        ? "copy"
+        : "none";
+    };
+    const drop = (event: DragEvent) => {
+      if (!takes(event)) return;
+      event.preventDefault();
+      const { importMedia, leftLayout } = useWorkspace.getState();
+      if (!importMedia) return;
+      if (leftLayout === "focus") showPanel("media");
+      else useWorkspace.setState({ left: true });
+      importMedia(event.dataTransfer!.files);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
     };
   }, []);
   const chatVisible = leftOpen && leftPanel === "agent";
@@ -349,16 +380,27 @@ export function App() {
   // names a project it lacks and each time Home opens.
   const known = project !== undefined;
   useEffect(() => {
-    if (known) return;
+    if (known) {
+      setHomeListed(false);
+      return;
+    }
+    let showing = true;
     const load = () =>
-      void loadProjects().catch((error: unknown) => {
-        setProjects((current) => current ?? []);
-        showToast(error instanceof Error ? error.message : String(error));
-      });
+      void loadProjects()
+        .catch((error: unknown) => {
+          setProjects((current) => current ?? []);
+          showToast(error instanceof Error ? error.message : String(error));
+        })
+        .finally(() => {
+          if (showing) setHomeListed(true);
+        });
     load();
     // Home also catches up on outside work when the window is looked at again.
     window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
+    return () => {
+      showing = false;
+      window.removeEventListener("focus", load);
+    };
   }, [projectId, known, loadProjects]);
 
   useEffect(() => {
@@ -737,6 +779,7 @@ export function App() {
       )}
       {!project ? (
         projects &&
+        homeListed &&
         (projects.length ? (
           <ProjectsHome
             projects={projects}
@@ -983,7 +1026,8 @@ export function App() {
                   <ScriptPanel
                     key={project.id}
                     projectId={project.id}
-                    revision={`${projectDocument.transcriptVersion}:${sourceRevision}`}
+                    transcriptVersion={projectDocument.transcriptVersion}
+                    revision={sourceRevision}
                     visible={leftOpen && leftPanel === "script"}
                     onChange={refreshDocument}
                     onSeek={seek}

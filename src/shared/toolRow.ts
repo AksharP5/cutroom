@@ -128,8 +128,28 @@ const cutroomTools: Record<
     kind: "edit",
     object: (target) => target ?? "media files",
   },
+  web_media_list: {
+    verb: ["Listed", "Listing", "List"],
+    kind: "project",
+    object: () => "files from the web",
+  },
+  web_media_download: {
+    verb: ["Downloaded", "Downloading", "Download"],
+    kind: "edit",
+    object: (target) => target ?? "files from the web",
+  },
+  web_media_cancel: {
+    verb: ["Stopped", "Stopping", "Stop"],
+    kind: "edit",
+    object: () => "the download from the web",
+  },
   media_rename: {
     verb: ["Renamed", "Renaming", "Rename"],
+    kind: "edit",
+    object: (target) => target ?? "a media file",
+  },
+  media_relink: {
+    verb: ["Relinked", "Relinking", "Relink"],
     kind: "edit",
     object: (target) => target ?? "a media file",
   },

@@ -41,6 +41,7 @@ import {
   mediaSettings,
   MediaFileDetailsSchema,
   MediaImportSchema,
+  MediaRelinkSchema,
   MediaRemoveSchema,
   MediaRenameSchema,
   isMediaItem,
@@ -54,7 +55,7 @@ import {
   EDIT_SUMMARY_HEADER,
 } from "../../shared/timeline/schema";
 import type { AnimationFeedback } from "../../shared/timeline/schema";
-import type { MediaFileDetails } from "../../shared/media";
+import type { MediaFileDetails, MediaImportResult } from "../../shared/media";
 import { animationEvents } from "./animationFollowup";
 import { registerTimelineTools } from "./timelineTools";
 import { registerJoinTools } from "./joinTools";
@@ -65,6 +66,7 @@ import { registerMotionTools } from "./motionTools";
 import { registerLayerTextTools } from "./layerTextTools";
 import { registerFontTools } from "./fontTools";
 import { registerLibraryTools } from "./libraryTools";
+import { registerWebMediaTools } from "./webMediaTools";
 import { registerGradeTools } from "./gradeTools";
 import { registerMatteTools } from "./matteTools";
 import {
@@ -101,7 +103,7 @@ interface McpOptions {
     signal: AbortSignal,
     agentName: string,
     progress: (copied: number, total: number) => void,
-  ) => Promise<{ files: string[] } | null>;
+  ) => Promise<MediaImportResult | null>;
 }
 const project = {
   projectId: z.string().describe("Project ID returned by projects_list"),
@@ -405,7 +407,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_import",
     {
       description:
-        "Import video, audio, or images by absolute path through the local stdio bridge. Same-filesystem files are hard linked; other files are copied. Returns project-relative paths in assets/. Imported files stay in Media when you undo timeline edits. This reads outside the project and always asks in Cutroom.",
+        "Import video, audio, or images by absolute path through the local stdio bridge. Same-filesystem files are hard linked; other files are copied. Returns project-relative paths in assets/, and under `invalid` any file left out because it cannot be read, with the reason. Imported files stay in Media when you undo timeline edits. This reads outside the project and always asks in Cutroom.",
       inputSchema: { ...project, ...MediaImportSchema.shape },
       annotations: edit,
     },
@@ -635,6 +637,17 @@ export function createMcpServer(options: McpOptions = {}) {
       request(`/projects/${id(projectId)}/media/rename`, "POST", input),
   );
   registry.registerTool(
+    "media_relink",
+    {
+      description:
+        "Bring clips whose media file is missing back online with another file from Media, as one undo step. The file moves to where the clips look for the missing one and takes its name; clips already playing that file follow it, and if the extension differs, so does every reference to the missing one. Import a file from outside the project with media_import first, then pass its returned path.",
+      inputSchema: MediaRelinkSchema.extend(project),
+      annotations: edit,
+    },
+    ({ projectId, ...input }) =>
+      request(`/projects/${id(projectId)}/media/relink`, "POST", input),
+  );
+  registry.registerTool(
     "timeline_duplicate",
     {
       description:
@@ -775,7 +788,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_import",
     {
       description:
-        "Attach a word-timed transcript to a media file a timeline plays. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their line breaks, word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word count and duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
+        "Import the whole recording in source seconds, including rejected takes, not just the words left in the edit. Use transcript_edit to cut or restore words. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their line breaks, word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word and cut counts, duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
       inputSchema: TranscriptImportSchema.extend(project),
       annotations: edit,
     },
@@ -850,6 +863,7 @@ export function createMcpServer(options: McpOptions = {}) {
   registerVariableTools(registry, request);
   registerMotionTools(registry, request);
   registerLayerTextTools(registry, request);
+  registerWebMediaTools(registry, request);
   registerFontTools(registry, request);
   registerGradeTools(registry, request);
   registerJoinTools(registry, request);
@@ -972,10 +986,15 @@ export function createMcpHttpHandler(
               .catch(() => undefined)
           : undefined;
       const messages = [parsedBody].flat();
-      for (const message of messages) {
-        if (!isJSONRPCRequest(message)) continue;
-        ids.push(message.id);
-        current.calls.set(message.id, ended.resolve);
+      const requested = messages.filter(isJSONRPCRequest);
+      // The library would answer only the newer of two calls that share an id.
+      if (requested.some(({ id }) => current.calls.has(id)))
+        return new Response("A call with this id is still running.", {
+          status: 400,
+        });
+      for (const { id } of requested) {
+        ids.push(id);
+        current.calls.set(id, ended.resolve);
       }
       const response = await Promise.race([
         current.transport.handleRequest(request, { parsedBody }),

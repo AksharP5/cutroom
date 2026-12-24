@@ -84,6 +84,9 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
       text: srt,
     });
     const transcript = counts.parse(imported.result);
+    expect(imported.result).toMatchObject({
+      next: expect.stringContaining("transcript_edit"),
+    });
     expect(transcript).toMatchObject({ wordCount: 2400, cutCount: 0 });
     expect(imported.bytes).toBeLessThan(1024);
 

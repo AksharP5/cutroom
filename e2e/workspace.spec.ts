@@ -63,7 +63,7 @@ test("media panel follows project media and imports files into assets", async ({
     .locator('input[type="file"]')
     .setInputFiles(join(outside, "notes.txt"));
   await expect(media.getByRole("alert")).toContainText(
-    "notes.txt is not a supported",
+    "notes.txt is in a format Cutroom cannot use",
   );
 
   // Moving a whole folder out reports only the folder, even when its name has a dot.
