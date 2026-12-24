@@ -209,6 +209,7 @@ import {
   proxySamplesPreview,
   scrubPreview,
 } from "../media/routes";
+import { convertHeicUploads } from "../media/heic";
 import type { MediaService, OriginalSounds, RampPins } from "../media/service";
 
 export interface FileChange {
@@ -288,6 +289,7 @@ export function createHyperframesApi(
     const project = await store.get(c.req.param("id"));
     await resolveProject(project.id);
     const token = c.req.header(AGENT_HEADER);
+    const refused = await convertHeicUploads(await c.req.formData());
     await reviews.editAssets(project, token, () => {
       const paths = new Set<string>();
       return store
@@ -298,9 +300,17 @@ export function createHyperframesApi(
             await next();
             if (!c.res.ok) return;
             const result = z
-              .object({ files: z.array(z.string()) })
+              .looseObject({
+                files: z.array(z.string()),
+                invalid: z.array(z.unknown()),
+              })
               .parse(await c.res.clone().json());
             for (const path of result.files) paths.add(path);
+            if (refused.length)
+              c.res = c.json(
+                { ...result, invalid: [...result.invalid, ...refused] },
+                201,
+              );
           },
           historyActor(reviews, c, project).who,
           { moves: paths, category: "import" },

@@ -66,6 +66,13 @@ test("media panel follows project media and imports files into assets", async ({
     "notes.txt is in a format Cutroom cannot use",
   );
 
+  await media
+    .locator('input[type="file"]')
+    .setInputFiles("tests/fixtures/iphone-photo.heic");
+  await expect(
+    media.getByRole("listitem").filter({ hasText: "iphone-photo.jpg" }),
+  ).toBeVisible();
+
   // Moving a whole folder out reports only the folder, even when its name has a dot.
   const moved = `${project.path}-sound`;
   await rename(join(project.path, "sound.v2"), moved);
