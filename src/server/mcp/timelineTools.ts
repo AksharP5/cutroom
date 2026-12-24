@@ -11,9 +11,12 @@ import { frameTime, planBatchTransitions } from "../../shared/timeline/apply";
 import { TimelineDestinationsSchema } from "../../shared/timeline/view";
 import { OfflinePicturesSchema } from "../../shared/preview";
 import type { RequestOptions } from "./server";
+import type { Measure } from "./timelineReply";
 import {
+  MeasureSchema,
   TimelineReplyFormatSchema,
-  editReply,
+  agentEditReply,
+  boundedMeasure,
   readTimelineReply,
 } from "./timelineReply";
 import {
@@ -404,7 +407,7 @@ export function registerTimelineTools(
     before: TimelineView,
     label: string,
     commands: CommandInput[],
-    measured: object,
+    measured: Measure,
     noteId?: string,
   ) =>
     request(
@@ -419,8 +422,14 @@ export function registerTimelineTools(
       },
       {
         reply: (result) => ({
-          measured,
-          ...editReply(before, TimelineViewSchema.parse(result), false),
+          measured: boundedMeasure(measured),
+          ...agentEditReply(
+            before,
+            TimelineViewSchema.parse(result),
+            "auto",
+            false,
+            false,
+          ),
         }),
       },
     );
@@ -442,9 +451,15 @@ export function registerTimelineTools(
       },
     );
     if (!planned.ok) return failedResponse(planned);
-    const { label, commands, ...measured } = z
-      .looseObject({ label: z.string(), commands: z.array(CommandSchema) })
-      .parse(await planned.json());
+    const {
+      label,
+      commands,
+      revision: _,
+      ...measured
+    } = MeasureSchema.extend({
+      label: z.string(),
+      commands: z.array(CommandSchema),
+    }).parse(await planned.json());
     return commit(projectId, before.view, label, commands, measured);
   };
   registerVersionTools(server, readView, request);
@@ -570,7 +585,7 @@ export function registerTimelineTools(
     "audio_duck",
     {
       description:
-        "Duck a clip, such as a music bed, under the voice: its volume comes down by depth dB while any voice speaks, over attack seconds before speech and back over release seconds after, staying down through pauses too short to come back up in. Speech is found in what each voice clip plays. The result is the bed's volume points (timeline_read automation.volume), multiplied into any it had, as one undo step; the owner can drag them. Reply: measured.voices (the clips listened to), measured.speech (spans found), and the edit's changes. Run it again after moving the voice, or undo it first, since it multiplies into the points that are there.",
+        "Duck a clip, such as a music bed, under the voice: its volume comes down by depth dB while any voice speaks, over attack seconds before speech and back over release seconds after, staying down through pauses too short to come back up in. Speech is found in what each voice clip plays. The result is the bed's volume points (timeline_read automation.volume), multiplied into any it had, as one undo step; the owner can drag them. Reply: measured.voices (the clips listened to, or voiceCount when there are many), measured.speech (spans found), and the edit's changes. Run it again after moving the voice, or undo it first, since it multiplies into the points that are there.",
       inputSchema: { ...input, ...DuckRequestSchema.shape },
       annotations: edits,
     },
@@ -581,7 +596,7 @@ export function registerTimelineTools(
     "audio_carve",
     {
       description:
-        "Carve a clip, such as a music bed, under the voice: cut the bed only in the frequency bands the voices speak in, so it keeps its low end and air instead of dropping whole. The bands are measured from what each voice clip plays and written as peaking effects on the bed (timeline_read fx entries marked carve), replacing any an earlier carve wrote, with the settings in HyperFrames' data-fx-carve. They are static, so they hold when the voice moves. One undo step. Reply: measured.voices (the clips listened to), measured.bands (each cut's freq, gainDb and q), and the edit's changes.",
+        "Carve a clip, such as a music bed, under the voice: cut the bed only in the frequency bands the voices speak in, so it keeps its low end and air instead of dropping whole. The bands are measured from what each voice clip plays and written as peaking effects on the bed (timeline_read fx entries marked carve), replacing any an earlier carve wrote, with the settings in HyperFrames' data-fx-carve. They are static, so they hold when the voice moves. One undo step. Reply: measured.voices (the clips listened to, or voiceCount when there are many), measured.bands (each cut's freq, gainDb and q), and the edit's changes.",
       inputSchema: { ...input, ...CarveRequestSchema.shape },
       annotations: edits,
     },
@@ -592,7 +607,7 @@ export function registerTimelineTools(
     "audio_loudness",
     {
       description:
-        "Measure loudness with an EBU R128 meter (FFmpeg ebur128). With clipIds, set clip gains from source levels in one undo step, up to +12 dB. By default, normalize each clip to target LUFS (default -16); measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With mode 'even', halve loudness differences instead and hold sample peaks at or below -2 dBFS. Short clips follow the nearest measurable clip on their track. measured.clips includes gainDb and linear volume; measured.spread gives the standard deviation of clip LUFS before and after. With jobId, measure a finished export's file and change nothing: lufs (integrated) and truePeak (dBTP). To deliver a mix at a loudness, pass loudness to export_start. With neither, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is measured before the AAC export peak guard at -1 dBTP. Cutroom caches the sound before the bus faders; after a bus fader or Main change, it reuses that sound and measures the new mix. Scans run in the background and can take longer during playback or export.",
+        "Measure loudness with an EBU R128 meter (FFmpeg ebur128). With clipIds, set clip gains from source levels in one undo step, up to +12 dB. By default, normalize each clip to target LUFS (default -16); measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With mode 'even', halve loudness differences instead and hold sample peaks at or below -2 dBFS. Short clips follow the nearest measurable clip on their track. measured.clips includes gainDb and linear volume; measured.spread gives the standard deviation of clip LUFS before and after. For many clips, measured gives clipCount and the min and max of measured, reaches and volume instead of clips. With jobId, measure a finished export's file and change nothing: lufs (integrated) and truePeak (dBTP). To deliver a mix at a loudness, pass loudness to export_start. With neither, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is measured before the AAC export peak guard at -1 dBTP. Cutroom caches the sound before the bus faders; after a bus fader or Main change, it reuses that sound and measures the new mix. Scans run in the background and can take longer during playback or export.",
       inputSchema: {
         ...input,
         mode: LoudnessRequestSchema.shape.mode,
