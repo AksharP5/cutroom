@@ -13,7 +13,7 @@ import {
   truncate,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -155,6 +155,73 @@ test("broken recordings stay out of the project and say why, and the rest of the
   expect(await mediaNames()).toEqual(["fonts", "good.wav", "vendor"]);
   expect(await send([cutOff, soundOnly])).toEqual({ files: [], invalid });
   expect((await runtime.projects.history(project)).list()).toHaveLength(1);
+});
+
+test("an iPhone photo becomes an upright JPEG with its own colour profile, from a path or an upload", async () => {
+  const photo = await readFile(
+    join(import.meta.dir, "fixtures/iphone-photo.heic"),
+  );
+  const whole = join(root, "IMG_0412.HEIC");
+  const cutOff = join(root, "IMG_0413.heic");
+  await writeFile(whole, photo);
+  await writeFile(cutOff, photo.subarray(0, 1000));
+  const invalid = [
+    {
+      name: "IMG_0413.heic",
+      reason: expect.stringContaining("Export it as a JPEG"),
+    },
+  ];
+  expect(await send([cutOff, whole])).toEqual({
+    files: ["assets/IMG_0412.jpg"],
+    invalid,
+  });
+  expect(await send([cutOff])).toEqual({ files: [], invalid });
+
+  const form = new FormData();
+  for (const path of [cutOff, whole])
+    form.append("file", new File([await readFile(path)], basename(path)));
+  const body = await new Response(form).blob();
+  const uploaded = await runtime.app.request(
+    `${baseUrl}/api/projects/${project.id}/upload?dir=assets`,
+    {
+      method: "POST",
+      headers: {
+        Origin: baseUrl,
+        "Content-Type": body.type,
+        "Content-Length": String(body.size),
+      },
+      body,
+    },
+  );
+  expect(await uploaded.json()).toMatchObject({
+    files: ["assets/IMG_0412 (2).jpg"],
+    invalid,
+  });
+
+  const jpeg = await readFile(assets("IMG_0412.jpg"));
+  expect(await readFile(assets("IMG_0412 (2).jpg"))).toEqual(jpeg);
+  expect(jpeg.includes("ICC_PROFILE")).toBe(true);
+  // The camera held this 200x300 picture on its side, in six tiles.
+  const corners = Bun.spawnSync(
+    [
+      ...["ffmpeg", "-v", "error", "-i", "pipe:0"],
+      ...[
+        "-vf",
+        "crop=200:300,format=rgb24,scale=2:2:flags=area",
+        "-pix_fmt",
+        "rgb24",
+      ],
+      ...["-f", "rawvideo", "pipe:1"],
+    ],
+    { stdin: jpeg },
+  ).stdout;
+  const expected = [
+    ...[220, 30, 30, 30, 180, 60],
+    ...[40, 60, 220, 240, 240, 240],
+  ];
+  expect(corners).toHaveLength(expected.length);
+  for (const [index, value] of expected.entries())
+    expect(Math.abs(corners[index]! - value)).toBeLessThan(8);
 });
 
 test("a different filesystem copies the complete file and reports progress", async () => {
