@@ -59,6 +59,18 @@ If your shell can't find `cutroom`, use `~/.local/bin/cutroom`. **Settings → A
 
 The window and your agents share one background server. It starts when either needs it, keeps working when you close the window, and stops ten minutes after the last one leaves. Run `cutroom server` to keep it up yourself. Set `CUTROOM_PORT` to change the port. See the [MCP guide](docs/mcp.md) for tool inputs and examples.
 
+### From a shell
+
+An agent without MCP, or a script, can run the same tools as commands. Nothing needs setting up.
+
+```sh
+cutroom help
+cutroom tools timeline_edit
+cutroom call projects_list '{}'
+```
+
+See [Run tools from a shell](docs/mcp.md#run-tools-from-a-shell).
+
 ## Develop
 
 ```sh

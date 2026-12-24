@@ -228,3 +228,45 @@ test("a write cut off midway says it may have been made", async () => {
     await handler.dispose();
   }
 });
+
+test("a call that reuses a running call's id is refused, and cancelling ends the first", async () => {
+  const clock = manualClock();
+  const entered = Promise.withResolvers<void>();
+  const handler = createMcpHttpHandler(
+    {
+      fetch: () => {
+        entered.resolve();
+        return new Promise(() => {});
+      },
+    },
+    clock,
+  );
+  const { client, id } = await connect(handler);
+  const post = (message: object) =>
+    handler(
+      new Request(request(id), {
+        body: JSON.stringify({ jsonrpc: "2.0", ...message }),
+      }),
+    );
+  const create = {
+    id: 7,
+    method: "tools/call",
+    params: { name: "project_create", arguments: { name: "Cut" } },
+  };
+  try {
+    const first = post(create);
+    await entered.promise;
+    expect((await post(create)).status).toBe(400);
+    await post({
+      method: "notifications/cancelled",
+      params: { requestId: create.id },
+    });
+    expect((await first).status).toBe(202);
+    await client.close();
+    clock.advance(idle);
+    expect(handler.sessions()).toBe(0);
+  } finally {
+    await client.close();
+    await handler.dispose();
+  }
+});

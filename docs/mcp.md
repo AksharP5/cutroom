@@ -6,6 +6,29 @@ The first tool call starts Cutroom's background server if it isn't running. When
 
 You can also connect over HTTP with the **MCP address** in Settings. Cutroom must already be running, and `media_import` is not available. Run `cutroom server` to keep it running without a window. The endpoint at `/mcp` accepts only loopback origins.
 
+## Run tools from a shell
+
+An installed copy of Cutroom also runs every tool as a command, with no MCP setup and no window. `cutroom help` explains all of it.
+
+```sh
+cutroom tools                      # every tool, one line each
+cutroom tools timeline_edit        # what it does and the input it takes
+cutroom call projects_list '{}'
+cutroom call timeline_edit - < edit.json
+cutroom status                     # whether the server runs and what it is working on
+cutroom stop
+```
+
+`cutroom call` starts the server if it isn't running and prints one line of JSON, `{"result": ...}`. An edit's line also has the `historyId` that `history_undo` takes. Tools that return pictures save them in Cutroom's data folder and print their paths, and Cutroom deletes them after a day. Errors go to stderr. The exit code is 1 when a tool fails and 2 when the command or its JSON is wrong.
+
+Exports and transcriptions carry on after the command returns. Read `export_status` or `transcription_status` until they finish.
+
+History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use another name. Each name can undo its own edits, so give two agents working at once different names.
+
+`cutroom stop` refuses while the window is open or anything is running, and says which.
+
+## Tools
+
 | Tool                                                            | Behavior                                                                       |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `projects_list`                                                 | List registered project folders.                                               |
@@ -17,7 +40,7 @@ You can also connect over HTTP with the **MCP address** in Settings. Cutroom mus
 | `media_list`                                                    | List source files used by video and audio clips.                               |
 | `media_files`                                                   | Find stills, video, and audio in the project, with length, size and rate.      |
 | `media_view`                                                    | Look at up to eight pictures from a video in Media.                            |
-| `media_import`                                                  | Import files by absolute path through the local stdio bridge.                  |
+| `media_import`                                                  | Import files by absolute path. Not available over HTTP.                        |
 | `media_rename`, `media_remove`                                  | Rename a media file with its references, or move it to the trash.              |
 | `source_marks`                                                  | Read a media file's saved In and Out marks.                                    |
 | `source_read`, `source_write`                                   | Read source and save with its exact expected version.                          |
