@@ -1556,6 +1556,7 @@ export function planDirectExport(
           !drawn.cutout &&
           !drawn.still &&
           !drawn.blend &&
+          !drawn.clipMask &&
           (!placement ||
             coversFrame(
               placement,
@@ -1575,7 +1576,10 @@ export function planDirectExport(
         for (const layer of layers) {
           if (layer.placement?.rotation)
             return { reason: `${id(layer)} is rotated over another picture` };
-          if ((layer.placement?.opacity ?? 1) < 1 && !layer.blend)
+          const { opacity = 1 } = layer.placement ?? {};
+          // A fade, or a grade that skips the page colour, would have to be drawn before it.
+          const mixes = !faded.length && (covered || !activeAdjustments.length);
+          if (layer.clipMask ? !mixes : opacity < 1 && !layer.blend)
             return { reason: `${id(layer)} shows what lies beneath it` };
         }
       // A blend reads finished pictures: a fade in the stack, or a grade that skips the page
@@ -1997,7 +2001,7 @@ export function pageColour(
 
 type PlacedPicture = Pick<
   SourceSegment,
-  "still" | "shape" | "placement" | "grade" | "cutout" | "blend"
+  "still" | "shape" | "placement" | "grade" | "cutout" | "blend" | "clipMask"
 >;
 
 /**
@@ -2058,11 +2062,16 @@ export function placedClip(
     return { reason: `${id} is not a file in the project` };
   if (seconds(attrs["data-media-start"] ?? "0") === null)
     return { reason: `${id} has an unreadable media start` };
-  const { blend } = readElementStyle(attrs["style"]);
+  const { blend, mask } = readElementStyle(attrs["style"]);
   if (blend && cutout) return { reason: `${id} is a blended cutout` };
-  const styleAttr = blend
-    ? (writeClipStyle(attrs["style"], { "mix-blend-mode": null }) ?? undefined)
-    : attrs["style"];
+  if (mask && cutout) return { reason: `${id} is a masked cutout` };
+  const styleAttr =
+    blend || mask
+      ? (writeClipStyle(attrs["style"], {
+          ...(blend && { "mix-blend-mode": null }),
+          ...(mask && { mask: null }),
+        }) ?? undefined)
+      : attrs["style"];
   let validated: ClipStyleValidation;
   try {
     validated = validateClipStyle(
@@ -2126,7 +2135,10 @@ export function placedClip(
   const fitted = shape && fit !== "fill" ? shape : undefined;
   if (fitted && shown && !cropSize(content, shown, fitted, placement))
     return { reason: `${id} crops part of a pixel` };
-  const mixed = blend && { blend };
+  const mixed = {
+    ...(blend && { blend }),
+    ...(mask && { clipMask: mask }),
+  };
   if (image) return { still: { fit }, placement, ...mixed, ...grade };
   const plain =
     placement.x === 0 &&
@@ -2137,7 +2149,7 @@ export function placedClip(
     Object.values(crop).every((edge) => edge === 0) &&
     placement.opacity === 1;
   const drawn = { ...(shape && { shape }), ...mixed, ...grade };
-  if (plain && !cutout && !fitted && !blend) return drawn;
+  if (plain && !cutout && !fitted && !blend && !mask) return drawn;
   if (!shown && !frame.previewBox) return { reason: `${id} is cropped away` };
   if (cutout) {
     if (placement.rotation || placement.opacity < 1)

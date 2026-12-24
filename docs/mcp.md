@@ -464,6 +464,7 @@ A title is one text element marked `data-cutroom-title`. It must hold non-empty 
 | `width`, `height` | composition pixels                                        | `width: 480px`                                                                    |
 | `objectFit`       | `contain`, `cover`, `fill`, `none`, `scale-down`          | `object-fit: cover`                                                               |
 | `blend`           | a [blend mode](#blend-modes)                              | `mix-blend-mode: screen`                                                          |
+| `mask`            | `{shape, box, feather}`, a [mask](#masks)                 | `mask:` and its gradients                                                         |
 
 Text fields need a text element and `objectFit` a video or image; other clips and audio are refused with `unsupported`, as is an undeclared font. A title takes only `blend`; the rest of its look is `setClip.title`. Each field is written into the clip's own `style` attribute, leaving every other declaration, stylesheet and script alone. Inline style beats the composition's stylesheets but not its animation of the same property, so check with `timeline_view`. `timeline_read` returns `style` with the fields set inline in this form; a value written another way, such as `color: var(--accent)`, is left out and kept until you set that field. Shadow and blur share `filter`, and a dip transition hides them while it runs.
 
@@ -483,6 +484,33 @@ Text fields need a text element and `objectFit` a video or image; other clips an
 ```
 
 Lower the clip's `opacity` to weaken the effect.
+
+#### Masks
+
+`mask` shows only a rectangle or ellipse of the clip. Send all three parts each time; `null` shows the whole clip. Titles do not take one.
+
+- `shape`: `rectangle` or `ellipse`, which fills the box.
+- `box`: `{x, y, width, height}` in fractions of the clip's own box from its top left, before its scale and position. It must lie inside the clip.
+- `feather`: how far the edge fades, in pixels, inward from the box. 0 is a hard edge.
+
+For a circle, make the box square in pixels. On 1920x1080 footage, this is a round camera in the bottom right corner:
+
+```json
+{
+  "type": "setClip",
+  "clipId": "camera",
+  "scale": 0.4,
+  "x": 640,
+  "y": 324,
+  "style": {
+    "mask": {
+      "shape": "ellipse",
+      "box": { "x": 0.275, "y": 0.1, "width": 0.45, "height": 0.8 },
+      "feather": 54
+    }
+  }
+}
+```
 
 Paint order is track order: a clip on a higher track draws over a lower one. Move a clip to another track to bring it forward or send it back.
 

@@ -2472,3 +2472,70 @@ ${[0, 1, 2, 3]
   ]);
   await parity(browser, created, 30, [10, 40, 70, 88, 92, 110]);
 });
+
+test("the footage pipeline masks footage as HyperFrames does: soft, hard, faded, turned, cropped, blended and beneath a clip", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    () =>
+      `<video id="a" src="a.mp4" muted data-start="0" data-duration="4" data-track-index="0" style="${fill}"></video>
+${[0, 1, 2, 3]
+  .map(
+    (start) =>
+      `<video id="over${start}" src="b.mp4" muted data-start="${start}" data-duration="1" data-media-start="${start}" data-track-index="1" style="${fill}"></video>`,
+  )
+  .join("\n")}
+<video id="top" src="b.mp4" muted data-start="3" data-duration="1" data-track-index="2" style="${fill}"></video>`,
+    "",
+    120,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-y", "-f", "lavfi", "-i"],
+    `gradients=s=${WIDTH}x${HEIGHT}:r=30:d=5:c0=0xffe0c0:c1=0xff7a20:x0=0:y0=0:x1=${WIDTH}:y1=${HEIGHT}:speed=0.02`,
+    ...["-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "8"],
+    join(created.path, "b.mp4"),
+  ]);
+  const circle = {
+    shape: "ellipse",
+    box: { x: 0.25, y: 0.3, width: 0.45, height: 0.6 },
+  } as const;
+  const card = {
+    shape: "rectangle",
+    box: { x: 0.1, y: 0.35, width: 0.7, height: 0.5 },
+  } as const;
+  await edit(request, created, [
+    {
+      type: "setClip",
+      clipId: "over0",
+      style: { mask: { ...circle, feather: 60 } },
+    },
+    {
+      type: "setClip",
+      clipId: "over1",
+      style: { mask: { ...card, feather: 40 } },
+      opacity: 0.6,
+      scale: 0.6,
+      rotation: 12,
+      y: 60,
+    },
+    {
+      type: "setClip",
+      clipId: "over2",
+      style: { mask: { ...circle, feather: 0 }, blend: "multiply" },
+      crop: { top: 200, right: 0, bottom: 0, left: 0 },
+    },
+    {
+      type: "setClip",
+      clipId: "over3",
+      style: { mask: { ...card, feather: 20 } },
+      grade: { adjust: { saturation: -1 } },
+    },
+    { type: "setClip", clipId: "top", scale: 0.25, x: 300, y: 150 },
+  ]);
+  await parity(browser, created, 30, [10, 40, 70, 110]);
+});

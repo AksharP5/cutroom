@@ -402,7 +402,7 @@ export function shownAt(timeline: Timeline, plan: Plan, frame: number) {
   );
 }
 
-/** An opaque, unblended picture with no exposed edges or removed background covers everything beneath it. */
+/** An opaque, unblended, unmasked picture with no exposed edges or removed background covers everything beneath it. */
 export function coversFrame({ clip, fit, opacity, brightness }: Shown) {
   return (
     opacity === 1 &&
@@ -410,6 +410,7 @@ export function coversFrame({ clip, fit, opacity, brightness }: Shown) {
     // A cutout or a blend shows what lies beneath it.
     !clip.background &&
     !clip.style.blend &&
+    !clip.style.mask &&
     fit !== "contain" &&
     !clip.x &&
     !clip.y &&

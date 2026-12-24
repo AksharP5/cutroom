@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MaskSchema, maskCss } from "./mask.ts";
 import type { ClipKind } from "./schema.ts";
 
 /**
@@ -118,6 +119,9 @@ const fields = {
     .describe(
       "How the clip mixes with the picture on the tracks beneath it: screen or add for light leaks, flares and sparks shot on black, multiply for ink and paper on white, overlay or soft-light for texture and contrast. null draws it normally. Titles take it too",
     ),
+  mask: MaskSchema.describe(
+    "Shows only a rectangle or ellipse of the clip, with a soft edge: {shape, box, feather}, all three each time. Use it for a round camera over a screen recording. null shows the whole clip",
+  ),
 };
 
 export const ElementStyleSchema = z.object(fields).partial();
@@ -141,6 +145,7 @@ export const ElementStyleEditSchema = z
     height: fields.height.nullable(),
     objectFit: fields.objectFit.nullable(),
     blend: fields.blend.nullable(),
+    mask: fields.mask.nullable(),
   })
   .partial();
 
@@ -220,6 +225,7 @@ export function styleDeclarations(style: ElementStyle) {
     height: px(style.height),
     "object-fit": style.objectFit ?? null,
     "mix-blend-mode": style.blend ? BLEND_MODES[style.blend].css : null,
+    mask: style.mask ? maskCss(style.mask) : null,
   };
 }
 export type StyleProperty = keyof ReturnType<typeof styleDeclarations>;

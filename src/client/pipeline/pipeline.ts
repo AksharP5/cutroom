@@ -939,6 +939,7 @@ export function attachPipeline(
       zoom: usePreviewRegion.getState().zoomsAside ? null : layer.zoom,
       opacity: layer.opacity,
       blend: clip.style.blend ?? null,
+      mask: clip.style.mask ?? null,
       brightness: layer.brightness,
       grade,
       matte: matte && clip.background ? matteLayer(clip, matte) : null,

@@ -293,8 +293,10 @@ export function StyleSection({
   const media = clip.kind === "video" || clip.kind === "image";
   const { fill, shadow } = style;
   const gradient = typeof fill === "object" ? fill : null;
-  // Composite holds the blend mode.
-  const fields = Object.keys(style).filter((field) => field !== "blend");
+  // Composite holds the blend mode and mask.
+  const fields = Object.keys(style).filter(
+    (field) => field !== "blend" && field !== "mask",
+  );
   return (
     <details
       open={open}

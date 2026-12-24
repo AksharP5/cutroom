@@ -142,6 +142,7 @@ export async function linkedBoxes(
       clip.transitionOut ||
       clip.rotation ||
       clip.opacity !== null ||
+      clip.style.mask ||
       clip.sourceRestrictions?.grade ||
       needsGradeCapture(clip.gradeExtras) ||
       clip.grade?.details?.vignette ||

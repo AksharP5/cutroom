@@ -129,8 +129,12 @@ export function pasteAttributes(
         ...(audio && { volume: audio.volume }),
       }),
       ...(transform &&
-        video.style.blend !== clip.style.blend && {
-          style: { blend: video.style.blend ?? null },
+        (video.style.blend !== clip.style.blend ||
+          !same(video.style.mask, clip.style.mask)) && {
+          style: {
+            blend: video.style.blend ?? null,
+            mask: video.style.mask ?? null,
+          },
         }),
       // A pasted speed retimes the keyframes already here, so equal ones still go again.
       ...(transform &&

@@ -692,6 +692,7 @@ const UNSUPPORTED_STYLES = [
   ["blur", "blur"],
   ["width", "box width"],
   ["height", "box height"],
+  ["mask", "mask"],
 ] as const;
 
 /** The crop, conform, transform and opacity adjustments that place a picture as Cutroom does. */
