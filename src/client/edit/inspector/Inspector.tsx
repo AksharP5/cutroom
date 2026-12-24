@@ -18,7 +18,7 @@ import {
   Warning,
 } from "@phosphor-icons/react";
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
-import { clearAudioAutomation, clipFades } from "../../../shared/timeline/mix";
+import { clearAudioAutomation } from "../../../shared/timeline/mix";
 import { z } from "zod";
 import { toFrames } from "../../../shared/timeline/apply";
 import { api, json } from "../../api";
@@ -46,9 +46,10 @@ import { hasRamp, takesSpeed } from "../../../shared/timeline/speed";
 import { FieldRow, ValueCell, ValueField } from "./ValueField";
 import { FxRack } from "./FxRack";
 import { AudioGroupRouting } from "./AudioGroupRouting";
+import { FadeRow, MuteRow } from "./SoundRows";
 import { TextField } from "./TextField";
 import { LayerTextFields } from "./LayerTextFields";
-import { Row, TitleSection } from "./TitleSection";
+import { TitleSection } from "./TitleSection";
 import { isTitle } from "../../../shared/timeline/title";
 import { clipName } from "../../../shared/timeline/labels";
 import { StyleSection } from "./StyleSection";
@@ -426,7 +427,7 @@ export function Inspector({
     timeline?.clips.filter(
       (item) => selection.ids.has(item.id) && item.hasAudio,
     ) ?? [];
-  // Several clips that are not one linked subject still share a gain field.
+  // Several clips that are not one linked subject still share gain, mute and fade fields.
   const sound =
     !subject && selection.ids.size > 1
       ? selectedSound.filter(
@@ -689,6 +690,13 @@ export function Inspector({
                       })),
                   );
                 }}
+              />
+              <MuteRow projectId={projectId} clips={sound} />
+              <FadeRow
+                key={`${selection.anchor}:fades`}
+                projectId={projectId}
+                clips={sound}
+                fps={timeline.fps}
               />
             </details>
           )}
@@ -1026,12 +1034,6 @@ export function Inspector({
             />
           )}
           {subject?.audio.map((audio, index) => {
-            const fades = clipFades(audio);
-            const { transitionIn, transitionOut } = audio;
-            const transitions = {
-              fadeIn: transitionIn,
-              fadeOut: transitionOut,
-            };
             const locked = timeline.tracks.find(
               (track) => track.index === audio.track,
             )?.locked;
@@ -1093,74 +1095,17 @@ export function Inspector({
                     ]);
                   }}
                 />
-                {audio.kind === "video" && (
-                  <Row label="Mute">
-                    <input
-                      type="checkbox"
-                      aria-label="Mute clip audio"
-                      checked={audio.audioMuted === true}
-                      disabled={locked}
-                      onChange={(event) => {
-                        const audioMuted = event.target.checked;
-                        void editTimeline(
-                          projectId,
-                          audioMuted ? "Mute clip audio" : "Unmute clip audio",
-                          () => [
-                            { type: "setClip", clipId: audio.id, audioMuted },
-                          ],
-                        );
-                      }}
-                      onKeyDown={(event) => event.stopPropagation()}
-                    />
-                  </Row>
-                )}
-                <FieldRow
-                  label="Fade"
-                  disabled={locked || !!(transitionIn && transitionOut)}
-                  onReset={() =>
-                    void editTimeline(projectId, "Reset fades", () => [
-                      {
-                        type: "setClip",
-                        clipId: audio.id,
-                        ...(!transitionIn && { fadeIn: 0 }),
-                        ...(!transitionOut && { fadeOut: 0 }),
-                      },
-                    ])
-                  }
-                >
-                  {(["fadeIn", "fadeOut"] as const).map((field) => (
-                    <ValueCell
-                      key={`${audio.id}:${field}`}
-                      axis={field === "fadeIn" ? "In" : "Out"}
-                      label={field === "fadeIn" ? "Fade in" : "Fade out"}
-                      value={transitions[field]?.duration ?? audio[field]}
-                      initial={0}
-                      unit="frames"
-                      fps={timeline.fps}
-                      disabled={locked || !!transitions[field]}
-                      hint={
-                        !transitions[field] && fades[field] !== audio[field]
-                          ? `${field === "fadeIn" ? "In" : "Out"} plays as ${Math.round(fades[field])} f (scaled to fit)`
-                          : undefined
-                      }
-                      onCommit={(value) => {
-                        if (value === null) return;
-                        void editTimeline(projectId, "Edit fade", () => [
-                          { type: "setClip", clipId: audio.id, [field]: value },
-                        ]);
-                      }}
-                    />
-                  ))}
-                  {(transitionIn || transitionOut) && (
-                    <small className="inspector-field-hint">
-                      {transitionIn && transitionOut
-                        ? "Transitions set both fades."
-                        : transitionIn
-                          ? "The transition sets Fade in."
-                          : "The transition sets Fade out."}
-                    </small>
-                  )}
-                </FieldRow>
+                <MuteRow
+                  projectId={projectId}
+                  clips={[audio]}
+                  disabled={locked}
+                />
+                <FadeRow
+                  projectId={projectId}
+                  clips={[audio]}
+                  fps={timeline.fps}
+                  disabled={locked}
+                />
                 {audio.sourceRestrictions?.fx && (
                   <p className="inspector-warning" role="note">
                     {audio.sourceRestrictions.fx}
