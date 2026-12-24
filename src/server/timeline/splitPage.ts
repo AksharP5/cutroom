@@ -399,12 +399,14 @@ function delaysOf(
 
 /** What a clip's second piece has to take over, or null when nothing depends on its ids. */
 function dependentIds(page: PageUses, clip: SourceElement) {
+  const own = clip.attrs.id;
+  const named = !!own && page.named.has(own);
+  if (!named && !clip.children.length && !clip.content.length) return null;
   const elements = within(clip);
   const inner = elements
     .slice(1)
     .flatMap(({ attrs }) => (attrs.id ? [attrs.id] : []));
-  const own = clip.attrs.id;
-  if (!inner.length && !(own && page.named.has(own))) return null;
+  if (!named && !inner.length) return null;
   return { elements, ids: [...(own ? [own] : []), ...inner] };
 }
 

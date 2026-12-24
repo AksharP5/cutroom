@@ -487,14 +487,14 @@ test("compositions that cannot be edited exactly are refused", () => {
   );
   expect(() =>
     edit(animated, [{ type: "split", at: 200, clipIds: ["title"] }]),
-  ).toThrow("animated by its id");
+  ).toThrow("A script finds it by its ID.");
   const lookedUp = source.replace(
     "</script>",
     `document.getElementById("title");</script>`,
   );
   expect(() =>
     edit(lookedUp, [{ type: "split", at: 200, clipIds: ["title"] }]),
-  ).toThrow("animated by its id");
+  ).toThrow("A script finds it by its ID.");
 });
 
 test("frame rates HyperFrames ignores are refused instead of read as 30 fps", () => {

@@ -2093,7 +2093,7 @@ test("words that come back apart from their piece play a copy of it, with its se
   }
 });
 
-test("Script refuses a locked track, a clip styled by its id, and a ramp it would lengthen", async () => {
+test("Script refuses a locked track, a clip styled by its place, and a ramp it would lengthen", async () => {
   const { service, fixture, index, commands, edit } =
     await wordsProject("Refusals");
   try {
@@ -2102,11 +2102,11 @@ test("Script refuses a locked track, a clip styled by its id, and a ramp it woul
       "is locked, or has auto-select and sync lock off",
     );
     await commands([{ type: "setTrack", index: 0, locked: false }]);
-    // A stylesheet rule on the take's id would no longer reach a piece split off it.
+    // A rule for the take's place beside other elements would not reach a piece split off it.
     const html = await readFile(index, "utf8");
     const styled = html.replace(
       "<head>",
-      "<head><style>#take{opacity:0.9}</style>",
+      "<head><style>#take:first-child{opacity:0.9}</style>",
     );
     await writeFile(index, styled);
     await expect(edit("cut", "w3")).rejects.toThrow(/take/);
@@ -2132,7 +2132,7 @@ test("Script refuses a locked track, a clip styled by its id, and a ramp it woul
   }
 });
 
-test("a clip styled by its id takes a Script cut at its head, as a range delete does, but not inside it", async () => {
+test("a clip styled by its place takes a Script cut at its head, and one inside it once only its id is styled", async () => {
   const { service, fixture, index, edit, track } =
     await wordsProject("Styled head");
   try {
@@ -2140,12 +2140,21 @@ test("a clip styled by its id takes a Script cut at its head, as a range delete 
       index,
       (await readFile(index, "utf8")).replace(
         "<head>",
-        "<head><style>#take{opacity:0.9}</style>",
+        "<head><style>#take:first-child{opacity:0.9}</style>",
       ),
     );
     await edit("cut", "w0");
     expect(await track(0)).toEqual([[0, 873, 27]]);
     await expect(edit("cut", "w5")).rejects.toThrow(/take/);
+    await writeFile(
+      index,
+      (await readFile(index, "utf8")).replace(":first-child", ""),
+    );
+    await edit("cut", "w5");
+    expect(await track(0)).toHaveLength(2);
+    expect(await readFile(index, "utf8")).toMatch(
+      /#take,\s*#take-[\w-]+\{opacity:0\.9\}/,
+    );
   } finally {
     await service.dispose();
     await fixture.close();

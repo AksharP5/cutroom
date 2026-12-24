@@ -185,7 +185,7 @@ test("Paste Insert explains how to leave a restricted clip out of the ripple", a
   );
   await writeFile(
     join(project.path, "index.html"),
-    `<!doctype html><html><head><style>#shot + #lower{color:white}</style></head><body><main data-composition-id="main" data-duration="12" data-width="1920" data-height="1080" data-fps="30">
+    `<!doctype html><html><head><style>#lower:last-child{color:white}</style></head><body><main data-composition-id="main" data-duration="12" data-width="1920" data-height="1080" data-fps="30">
     <div id="shot" class="clip" data-start="0" data-duration="2" data-track-index="0">Shot</div>
     <div id="lower" class="clip" data-label="Lower third" data-start="0" data-duration="12" data-track-index="1">Lower third</div>
   </main></body></html>`,
