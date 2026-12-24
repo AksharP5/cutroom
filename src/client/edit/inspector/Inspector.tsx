@@ -299,15 +299,22 @@ function CombinedGain({
   );
 }
 
-/** A section opened near the panel's foot moves up to show what it holds. */
-function showOpenedSection({ target }: MouseEvent) {
+/**
+ * A section opened near the panel's foot moves up to show what it holds. A key pressed before it
+ * has can already have brought a field into view, and that field stays there.
+ */
+function showOpenedSection({ target, currentTarget }: MouseEvent) {
   if (!(target instanceof Element)) return;
   const section = target.closest("summary")?.parentElement;
   if (!(section instanceof HTMLDetailsElement) || section.open) return;
   section.addEventListener(
     "toggle",
     () =>
-      requestAnimationFrame(() => section.scrollIntoView({ block: "nearest" })),
+      requestAnimationFrame(() => {
+        const focused = document.activeElement;
+        if (currentTarget.contains(focused) && isField(focused)) return;
+        section.scrollIntoView({ block: "nearest" });
+      }),
     { once: true },
   );
 }
