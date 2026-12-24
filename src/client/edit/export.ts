@@ -20,6 +20,7 @@ import { subscribeProjectEvents } from "../api";
 import type { VariableValues } from "../../shared/variables";
 
 export interface ExportJob {
+  angles?: z.infer<typeof ExportJobSchema>["angles"];
   projectId: string;
   composition?: string;
   checks?: z.infer<typeof ExportJobSchema>["checks"];
@@ -63,6 +64,9 @@ export const useExport = create(() => ({
 }));
 export const exportActive = (job: ExportJob | null) =>
   job !== null && ["starting", "rendering", "cancelling"].includes(job.status);
+export const checkingExport = (job: ExportJob) =>
+  job.checks?.status === "checking" ||
+  job.angles?.some((angle) => angle.checks?.status === "checking");
 
 async function renderApi<T>(
   path: string,
@@ -95,7 +99,7 @@ function receiveExport(job: z.infer<typeof ExportJobSchema>) {
   if (
     sameJob &&
     current.status === "complete" &&
-    (job.status === "rendering" || current.checks?.status !== "checking")
+    (job.status === "rendering" || !checkingExport(current))
   )
     return;
   const open = useTimeline.getState();
@@ -162,7 +166,7 @@ export function observeExports(projectId: string) {
     if (
       current?.projectId === projectId &&
       current.jobId &&
-      (exportActive(current) || current.checks?.status === "checking")
+      (exportActive(current) || checkingExport(current))
     ) {
       observe(
         await renderApi(

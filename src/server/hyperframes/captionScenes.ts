@@ -203,9 +203,14 @@ export async function captionDataUpdate(
       !seconds(newDuration)
     )
       return;
+    const head = content.slice(0, fileStart);
+    const layout = / data-caption-layout="[^"]*"/;
+    const oldLayout = layout.exec(innerTag)?.[0];
+    const newLayout = layout.exec(head)?.[0];
+    if (!!oldLayout !== !!newLayout) return;
     const before =
-      content
-        .slice(0, fileStart)
+      head
+        .replace(layout, () => oldLayout ?? "")
         .replace(
           / data-duration="[^"]*"( data-cutroom-captions=)/,
           ` data-duration="${oldDuration}"$1`,
@@ -248,7 +253,9 @@ export async function captionDataUpdate(
         ` data-hf-id="${servedId}"`,
         ` data-hf-id="${nextId}"`,
       ) +
-      innerTag.replace(` data-hf-id="${innerId}"`, ` data-hf-id="${rootId}"`) +
+      innerTag
+        .replace(layout, () => newLayout ?? "")
+        .replace(` data-hf-id="${innerId}"`, ` data-hf-id="${rootId}"`) +
       stage +
       HOST_END;
     const served = serve(next);
