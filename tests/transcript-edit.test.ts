@@ -4,6 +4,7 @@ import {
   chmod,
   mkdir,
   readFile,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -450,7 +451,14 @@ const installedWhisper = {
   model: "small.en",
 };
 
-for (const finish of ["fill", "cancel", "replace", "swap media"] as const) {
+for (const finish of [
+  "fill",
+  "cancel",
+  "none",
+  "dismiss",
+  "replace",
+  "swap media",
+] as const) {
   test(`missing speech in a partial script: ${finish} while the local engine runs`, async () => {
     const fixture = await projectFixture();
     const media = createMediaService();
@@ -458,13 +466,9 @@ for (const finish of ["fill", "cancel", "replace", "swap media"] as const) {
     const levels = new Int16Array(peakSampleRate * 10);
     levels.fill(8000, peakSampleRate * 7);
     await writeFile(peaks, await encodePeaks(new Response(levels).body!));
-    const engine = gate();
-    const entered = gate();
     let available = false;
-    const service = createTranscriptService(
-      fixture.store,
-      fixture.editInWindow,
-      {
+    const open = () =>
+      createTranscriptService(fixture.store, fixture.editInWindow, {
         media: {
           ...media,
           request: async () => ({
@@ -474,30 +478,9 @@ for (const finish of ["fill", "cancel", "replace", "swap media"] as const) {
           }),
         },
         availability: async () => ({ ...installedWhisper, available }),
-        transcribe: async (options) => {
-          const transcriptPath = join(options.dir!, "transcript.json");
-          const heard = [
-            { id: "one", text: "wrong", start: 0, end: 1 },
-            { id: "two", text: "um", start: 1.1, end: 1.9 },
-            { id: "three", text: "overlap", start: 1.9, end: 2.4 },
-            { id: "four", text: "now", start: 3.1, end: 3.4 },
-          ];
-          await writeFile(transcriptPath, JSON.stringify(heard));
-          entered.release();
-          await engine.waiting;
-          return {
-            kind: "transcribed",
-            engine: "whisper",
-            model: "small.en",
-            detectedLanguage: "en",
-            wordCount: heard.length,
-            durationSeconds: 4,
-            speechOnsetSeconds: 0,
-            transcriptPath,
-          };
-        },
-      },
-    );
+        fillWorkerUrl: new URL("./fixtures/fill-worker.ts", import.meta.url),
+      });
+    let service = open();
     try {
       const project = await fixture.store.create({ name: "Missing words" });
       const path = join(project.path, "index.html");
@@ -527,13 +510,31 @@ for (const finish of ["fill", "cancel", "replace", "swap media"] as const) {
         ],
       };
       const { id } = await service.importTranscript(project, input);
-      expect(await service.fill(project, id)).toMatchObject({
+      const notice = await service.fill(project, id);
+      expect(notice).toMatchObject({
         status: "unavailable",
         gaps: [
           { start: 6.9, end: 7.8 },
           { start: 9, end: 9.5 },
         ],
       });
+      if (finish === "dismiss") {
+        if (notice.status !== "unavailable")
+          throw new Error("Expected a notice");
+        await service.fill(project, id, undefined, notice.check);
+        await service.dispose();
+        service = open();
+        expect(await service.fill(project, id)).toEqual({ status: "done" });
+        await service.importTranscript(project, {
+          ...input,
+          words: [{ ...input.words[0]!, text: "New" }],
+        });
+        expect((await service.fill(project, id)).status).toBe("unavailable");
+        await expect(
+          service.fill(project, id, undefined, notice.check),
+        ).rejects.toThrow("changed");
+        return;
+      }
       const captions = join(project.path, "compositions/captions.html");
       if (finish === "fill") {
         fixture.app.route(
@@ -569,8 +570,16 @@ for (const finish of ["fill", "cancel", "replace", "swap media"] as const) {
       const task = await service.fill(project, id);
       if (task.status !== "started")
         throw new Error("Missing words never started");
-      await Promise.race([entered.waiting, Bun.sleep(1500)]);
+      const listening = Bun.file(join(project.path, "listening"));
+      const readyBy = Date.now() + 3000;
+      while (
+        !(await listening.exists()) &&
+        task.job.status === "running" &&
+        Date.now() < readyBy
+      )
+        await Bun.sleep(10);
       expect(task.job.status, task.job.error).toBe("running");
+      expect(await listening.exists()).toBe(true);
       expect(await service.fill(project, id)).toMatchObject({
         status: "started",
         job: { id: task.job.id },
@@ -592,7 +601,23 @@ for (const finish of ["fill", "cancel", "replace", "swap media"] as const) {
           "anullsrc=r=48000:cl=mono:d=10",
           join(project.path, "voice.wav"),
         ]);
-      engine.release();
+      const heard = [
+        { id: "one", text: "wrong", start: 0, end: 1.05 },
+        { id: "before", text: "COME,", start: 0.92, end: 1.2 },
+        { id: "two", text: "um", start: 0.95, end: 1.9 },
+        { id: "after", text: "Here", start: 1.6, end: 1.99 },
+        { id: "three", text: "overlap", start: 1.85, end: 2.4 },
+        { id: "repeat", text: "here", start: 3.1, end: 3.35 },
+        { id: "four", text: "now", start: 3.35, end: 3.65 },
+      ];
+      await writeFile(
+        join(project.path, "heard.tmp"),
+        JSON.stringify(finish === "none" ? [] : heard),
+      );
+      await rename(
+        join(project.path, "heard.tmp"),
+        join(project.path, "heard.json"),
+      );
       const deadline = Date.now() + 2000;
       while (task.job.status === "running" && Date.now() < deadline)
         await Bun.sleep(10);
@@ -616,13 +641,19 @@ for (const finish of ["fill", "cancel", "replace", "swap media"] as const) {
           ["Come", false],
           ["um", true],
           ["here", false],
+          ["here", false],
           ["now", false],
           ["please.", false],
         ]);
-        expect(new Set(view.words.map((word) => word.id)).size).toBe(5);
-        expect(view.words[1]!.end).toBe(7.8);
+        expect(new Set(view.words.map((word) => word.id)).size).toBe(6);
+        expect(view.words[1]).toMatchObject({ start: 6.9, end: 7.8 });
+        expect(view.words[3]).toMatchObject({ start: 9, end: 9.25 });
+        expect(view.words[4]).toMatchObject({ start: 9.25, end: 9.5 });
         expect(await readFile(captions, "utf8")).toBe(edited);
         expect(await readFile(path, "utf8")).toBe(before);
+        await service.dispose();
+        service = open();
+        expect(await service.fill(project, id)).toEqual({ status: "done" });
         expect(
           (
             await fixture.request(
@@ -631,13 +662,17 @@ for (const finish of ["fill", "cancel", "replace", "swap media"] as const) {
             )
           ).ok,
         ).toBe(true);
+      } else if (finish === "none") {
+        expect(task.job.status, task.job.error).toBe("complete");
+        expect(task.job.message).toBe("No more words found");
       } else expect(task.job.status).toBe("cancelled");
+      await service.dispose();
+      service = open();
       expect(
         (await fixture.store.document(project)).transcripts[0]!.words,
       ).toEqual(input.words);
       expect(await service.fill(project, id)).toEqual({ status: "done" });
     } finally {
-      engine.release();
       await service.dispose();
       await media.dispose();
       await fixture.close();

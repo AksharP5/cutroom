@@ -64,7 +64,6 @@ export const TranscriptSchema = z.object({
   sourceFile: z.string(),
   language: z.string(),
   words: z.array(WordSchema),
-  transcribedSource: z.string().optional(),
   createdAt: z.string(),
 });
 export const TranscriptViewSchema = TranscriptSchema.extend({
@@ -380,6 +379,7 @@ export const TranscriptFillSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("started"), job: TranscriptJobSchema }),
   z.object({
     status: z.literal("unavailable"),
+    check: z.string(),
     gaps: z.array(z.object({ start: z.number(), end: z.number() })).min(1),
     reason: z.string(),
   }),

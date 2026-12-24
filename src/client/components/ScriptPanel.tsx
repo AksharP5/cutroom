@@ -1221,26 +1221,46 @@ export const ScriptPanel = memo(function ScriptPanel({
         </div>
       )}
       {offline && <p className="script-empty">{offline.reason}</p>}
-      {missing && (
-        <details className="script-notice script-gaps">
-          <summary>
-            Audio without words at{" "}
-            {durationLabel(Math.floor(missing.gaps[0]!.start))}
-            {missing.gaps.length > 1
-              ? ` and ${missing.gaps.length - 1} more ${missing.gaps.length === 2 ? "spot" : "spots"}`
-              : ""}
-          </summary>
-          <p>{missing.reason}</p>
-          <p>
-            In the recording:{" "}
-            {missing.gaps
-              .map(
-                ({ start, end }) =>
-                  `${timecode(start)}\u2060–\u2060${timecode(end)}`,
-              )
-              .join(", ")}
-          </p>
-        </details>
+      {missing && activeId && (
+        <div className="script-notice script-gaps">
+          <details>
+            <summary>
+              Audio without words at{" "}
+              {durationLabel(Math.floor(missing.gaps[0]!.start))}
+              {missing.gaps.length > 1
+                ? ` and ${missing.gaps.length - 1} more ${missing.gaps.length === 2 ? "spot" : "spots"}`
+                : ""}
+            </summary>
+            <p>{missing.reason}</p>
+            <p>
+              In the recording:{" "}
+              {missing.gaps
+                .map(
+                  ({ start, end }) =>
+                    `${timecode(start)}\u2060–\u2060${timecode(end)}`,
+                )
+                .join(", ")}
+            </p>
+          </details>
+          <button
+            className="icon-button"
+            aria-label="Dismiss audio without words"
+            title="Dismiss until the recording or script changes"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                await api(
+                  `/projects/${projectId}/transcripts/${activeId}/fill?dismiss=${missing.check}`,
+                  TranscriptFillSchema,
+                  json("POST"),
+                );
+                setMissing((current) => (current === missing ? null : current));
+              }, false)
+            }
+          >
+            <X size={14} />
+          </button>
+        </div>
       )}
       {shownNotice && (
         <p className="script-notice" role="status">

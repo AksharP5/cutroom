@@ -4,25 +4,33 @@ import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
 import type { TranscriptWord } from "../../shared/project";
 import { localMediaInputOptions } from "../media/input";
 import type { Levels } from "../media/levels";
+import type { FillTask } from "../media/protocol";
 
-type Gap = { start: number; end: number };
+type Gap = FillTask["gaps"][number];
 
 export function audibleGaps(words: TranscriptWord[], levels: Levels) {
   const gaps: Gap[] = [];
   let start = 0;
-  const check = (end: number) => {
+  let before: string | undefined;
+  const check = (end: number, after?: string) => {
     if (end - start < 0.25) return;
     const from = start + 0.08;
     const to = end - 0.08;
-    if (levels.peak(from, to) > -45) gaps.push({ start, end });
+    if (levels.peak(from, to) > -45) gaps.push({ start, end, before, after });
   };
   for (const word of words) {
-    check(Math.min(word.start, levels.duration));
-    start = Math.max(start, word.end);
+    check(Math.min(word.start, levels.duration), word.text);
+    if (word.end > start) {
+      start = word.end;
+      before = word.text;
+    }
   }
   check(levels.duration);
   return gaps;
 }
+
+const spelling = (text: string) =>
+  text.toLowerCase().replace(/[\p{P}\s]/gu, "");
 
 export async function missingWords(
   path: string,
@@ -105,11 +113,26 @@ export async function missingWords(
     for (const word of heard) {
       const start = sourceTime(word.start);
       const end = sourceTime(word.end);
-      while (window.gaps[i] && window.gaps[i]!.end <= start) i++;
+      const middle = (start + end) / 2;
+      while (window.gaps[i] && window.gaps[i]!.end <= middle) i++;
       const gap = window.gaps[i];
       if (!gap) break;
-      if (start < gap.start || end > gap.end || end <= start) continue;
-      added.push({ id: randomUUID(), text: word.text, start, end });
+      if (middle <= gap.start || end <= start) continue;
+      if (
+        (start < gap.start &&
+          gap.before &&
+          spelling(gap.before) === spelling(word.text)) ||
+        (end > gap.end &&
+          gap.after &&
+          spelling(gap.after) === spelling(word.text))
+      )
+        continue;
+      added.push({
+        id: randomUUID(),
+        text: word.text,
+        start: Math.max(start, gap.start),
+        end: Math.min(end, gap.end),
+      });
     }
   }
   return added;

@@ -3172,7 +3172,14 @@ button.chat-steps[data-finished]:hover {
   background: var(--text-primary);
 }
 .script-gaps {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
   padding-top: 8px;
+}
+.script-gaps details {
+  min-width: 0;
 }
 .script-gaps summary {
   cursor: pointer;

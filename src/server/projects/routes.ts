@@ -712,6 +712,7 @@ export function createProjectRoutes(
         project,
         c.req.param("transcriptId"),
         agentWho(c, project),
+        c.req.query("dismiss"),
       ),
     );
   });
