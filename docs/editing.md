@@ -327,7 +327,7 @@ Net in the inspector's Audio section reads clip gain times track gain, without f
 
 In **Audio → Fade**, an edge with a [transition](#transitions) shows the full transition length in frames. Select the transition on the timeline to edit it. Double-clicking **Fade** resets only the edges without a transition.
 
-Right-click a file in Media and choose **Place on top** to cover the shot without cutting it. Cutroom finds space above the destination or adds a track. A sound file has **Place on a free track** instead, which puts music or an effect beside the voice without cutting it. Both leave the playhead and the timeline's view where they are. **Insert at playhead** and **Overwrite at playhead** show the destination codes, such as V1 + A1. Overwrite replaces what is there, even if another track covers it. Dragging onto an occupied lane also overwrites the covered frames.
+Right-click a file in Media and choose **Place on top** to cover the shot without cutting it. Cutroom finds space above the destination or adds a track. A sound file has **Place on a free track** instead, which puts music or an effect beside the voice without cutting it. Both select the new clip and leave the playhead and the timeline's view where they are. **Insert at playhead** and **Overwrite at playhead** show the destination codes, such as V1 + A1. Overwrite replaces what is there, even if another track covers it. Dragging onto an occupied lane also overwrites the covered frames.
 
 Insert and Overwrite use the destination tracks, whose codes are filled in their headers. Click a track's code to choose it, or click a lit code to turn that kind off. A kind remembers its track while off. [Keyboard](keyboard.md) lists the keys.
 
