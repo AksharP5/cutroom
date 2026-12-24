@@ -26,6 +26,8 @@ const QUIET_MS = 10 * 60 * 1000;
 const START_MS = 20_000;
 const SETTLE_MS = 1_500;
 const LOG_BYTES = 2 * 1024 * 1024;
+/** Bun would load the .env of the folder it starts in, which may be an agent's project. */
+export const NO_ENV_FILE = "--no-env-file";
 /** The server's exit code when another process already has the port. */
 export const PORT_TAKEN = 3;
 
@@ -117,7 +119,7 @@ export const refusalMessage = (
   const running = describeWork(work);
   if (running) return `${name} is still running ${running}.`;
   return windowOpen
-    ? `The ${name} window is open.`
+    ? `The ${name} window is open. Close it first.`
     : `${name} is still working.`;
 };
 
@@ -248,7 +250,7 @@ async function startServer(
     truncateSync(log);
   const output = openSync(log, "a", 0o600);
   const from = fstatSync(output).size;
-  const child = spawn(bun, [join(root, "src/server/index.ts")], {
+  const child = spawn(bun, [NO_ENV_FILE, join(root, "src/server/index.ts")], {
     cwd: root,
     detached: shared,
     stdio: shared
@@ -331,18 +333,13 @@ export async function connectLocalServer(
   let started: Awaited<ReturnType<typeof startServer>> | undefined;
   let deadline = Date.now() + START_MS;
   let blockedSince: number | undefined;
-  /** A server on its way out may still hold the port for a moment. */
-  const refuse = (message: string) => {
-    blockedSince ??= Date.now();
-    if (Date.now() - blockedSince > SETTLE_MS)
-      throw new PortConflictError(message);
-  };
   let busy: string | undefined;
   try {
     for (;;) {
       signal?.throwIfAborted();
       const live = await health(baseUrl, signal);
       const starting = await started?.starting();
+      let blocked: string | undefined;
       if (live.status === "ok") {
         const { version } = live;
         if (!expectedVersion || !version || version === expectedVersion) {
@@ -370,14 +367,12 @@ export async function connectLocalServer(
         } else {
           const answer = await requestStop(socket, client);
           if (!answer)
-            refuse(
-              `Cutroom ${version} is already running on port ${port}. Quit it before opening Cutroom ${expectedVersion}.`,
-            );
+            blocked = `Cutroom ${version} is already running on port ${port}. Quit it before opening Cutroom ${expectedVersion}.`;
           else if (answer !== "stopping") {
             const message = refusalMessage(answer, version);
             if (!options.onBusy)
               throw new PortConflictError(
-                `${message} Cutroom ${expectedVersion} takes over when it is done.`,
+                `${message} Cutroom ${expectedVersion} takes over after that.`,
               );
             if (message !== busy) options.onBusy(message);
             busy = message;
@@ -389,15 +384,23 @@ export async function connectLocalServer(
       if (live.status === "free" && !starting)
         started = await startServer(options, dataDir, client);
       if (live.status === "unresponsive" && !starting)
-        refuse(
-          `Port ${port} is already in use and did not answer Cutroom's health check. Quit the other Cutroom or application on that port before opening Cutroom.`,
-        );
+        blocked = `Port ${port} is already in use and did not answer Cutroom's health check. Quit the other Cutroom or application on that port before opening Cutroom.`;
+      // A server on its way out may still hold the port for a moment.
+      if (!blocked) blockedSince = undefined;
+      else if (Date.now() - (blockedSince ??= Date.now()) > SETTLE_MS)
+        throw new PortConflictError(blocked);
       if (Date.now() > deadline)
         throw new Error("The local editor did not start within 20 seconds.");
       await delay(80, signal);
     }
   } catch (error) {
-    await started?.stop();
+    // Once a shared server is ready, others may have joined it. It stops itself if nobody has.
+    const ready =
+      started &&
+      !started.owned &&
+      (await health(baseUrl).catch(() => undefined))?.status === "ok";
+    if (ready) started?.detach();
+    else await started?.stop();
     throw error;
   }
 }

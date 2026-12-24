@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   activateInstallVersion,
   confirmInstallTrial,
@@ -149,8 +149,48 @@ test("the server stops itself once nobody is connected, and only the local socke
   // Longer than a silent connection lasts by default.
   await Bun.sleep(14_000);
   expect(await answers(baseUrl)).toBe(true);
+  const home = await fetch(`${baseUrl}/api/cutroom/events`);
   await window.stop();
+  await Bun.sleep(1_500);
+  expect(await answers(baseUrl)).toBe(true);
+  await home.body?.cancel();
   expect(await gone(baseUrl)).toBe(true);
+}, 30_000);
+
+test("slow answers far apart do not end the wait for another version's work", async () => {
+  const { baseUrl, env, socket } = await workspace();
+  await mkdir(dirname(socket), { recursive: true, mode: 0o700 });
+  let checks = 0;
+  const other = Bun.serve({
+    hostname: "127.0.0.1",
+    port: env.CUTROOM_PORT,
+    async fetch() {
+      if ([1, 4].includes(++checks)) await Bun.sleep(900);
+      return Response.json({ app: "cutroom", ok: true, version: "0.1.2" });
+    },
+  });
+  const stops = Bun.serve({
+    unix: socket,
+    fetch: () =>
+      Response.json(
+        { work: { ...idle, exporting: true }, windowOpen: false },
+        { status: 409 },
+      ),
+  });
+  const waited = new AbortController();
+  const joining = connectLocalServer({
+    root: repository,
+    baseUrl,
+    env,
+    client: "window",
+    expectedVersion: "0.1.3",
+    signal: waited.signal,
+    onBusy: () => {},
+  }).catch((error: unknown) => error);
+  while (checks < 6 && !(await Promise.race([joining, Bun.sleep(50)])));
+  waited.abort("still waiting");
+  expect(await joining).toBe("still waiting");
+  await Promise.all([other.stop(true), stops.stop(true)]);
 }, 30_000);
 
 /** What Claude and Codex are run with once a window is open on a server that `starter` began. */
@@ -400,7 +440,18 @@ async function packaged(home: string, version: string) {
 test.skipIf(process.platform !== "linux")(
   "cutroom mcp starts the server without a window and carries on through an update",
   async () => {
-    const { home, baseUrl, env, socket } = await workspace();
+    const {
+      home,
+      baseUrl,
+      env: { CUTROOM_PROJECTS_DIR: elsewhere, ...env },
+      socket,
+    } = await workspace();
+    const agentFolder = join(home, "agent-folder");
+    await mkdir(agentFolder);
+    await writeFile(
+      join(agentFolder, ".env"),
+      `CUTROOM_PROJECTS_DIR=${elsewhere}\n`,
+    );
     const dataHome = join(home, "share");
     const binHome = env.CUTROOM_BIN_HOME;
     const installRoot = join(dataHome, "cutroom/app");
@@ -432,6 +483,7 @@ ${await readFile(bridge, "utf8")}`,
     const transport = new StdioClientTransport({
       command: executable,
       args: ["mcp"],
+      cwd: agentFolder,
       env,
       stderr: "pipe",
     });
@@ -451,6 +503,8 @@ ${await readFile(bridge, "utf8")}`,
       JSON.stringify(await (await fetch(`${baseUrl}/health`)).json());
     const created = await call("project_create", { name: "Kept project" });
     const projectId = /"id":"([^"]+)"/.exec(created)?.[1];
+    expect(created).toContain(home);
+    expect(created).not.toContain(elsewhere);
     expect(await version()).toContain('"0.1.2"');
     await call("source_write", {
       projectId,

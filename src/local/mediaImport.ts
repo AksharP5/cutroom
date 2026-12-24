@@ -162,24 +162,37 @@ export async function requestMediaImport(
     `${importEndpoint(projectId, options.id ?? randomUUID())}${options.outlivesCaller ? "?outlives-caller" : ""}`,
     JSON.stringify({ sources }),
     options,
-  );
+  ).catch((error: unknown) => {
+    throw hasCode(error, "ECONNRESET") ? importCutOff(error) : error;
+  });
+  let failure: Error | undefined;
+  let dropped: unknown;
   try {
     for await (const line of createInterface({
       input: response,
       crlfDelay: Infinity,
     })) {
       const event = MediaImportEventSchema.parse(JSON.parse(line));
-      if (event.type === "error") throw new Error(event.error);
+      if (event.type === "error") throw (failure = new Error(event.error));
       if (event.type === "cancelled") return null;
       if (event.type === "result") return { files: event.files };
       options.progress?.(event);
     }
+  } catch (error) {
+    if (failure) throw failure;
+    dropped = error;
   } finally {
     if (!response.complete) response.destroy();
   }
   options.signal?.throwIfAborted();
-  throw new Error("Cutroom stopped before the media import finished.");
+  throw importCutOff(dropped);
 }
+
+const importCutOff = (cause: unknown) =>
+  new Error(
+    "Cutroom stopped before the media import finished. Some files may have been copied. Check the project's media before trying again.",
+    { cause },
+  );
 
 const importEndpoint = (projectId: string, id: string) =>
   `/projects/${encodeURIComponent(projectId)}/media/import/${encodeURIComponent(id)}`;

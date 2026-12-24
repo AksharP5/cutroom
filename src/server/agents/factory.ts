@@ -2,6 +2,7 @@ import type { Options } from "@anthropic-ai/claude-agent-sdk/core";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AgentCapabilities, AgentProvider } from "../../shared/agent";
+import { NO_ENV_FILE } from "../../local/server";
 import { ClaudeRuntime, claudeCapabilities } from "./claude";
 import { CodexClient } from "./codex-client";
 import { CodexRuntime, codexCapabilities } from "./codex";
@@ -17,6 +18,7 @@ export function createNativeRuntimeFactory(
   let codex: CodexClient | undefined;
   const discoveries = new Set<AbortController>();
   const bridge = resolve(import.meta.dir, "../mcp/bridge.ts");
+  const bridgeArguments = [NO_ENV_FILE, bridge];
   const command = Bun.which("bun") ?? process.execPath;
   const bridgeEnv = {
     CUTROOM_URL: studioUrl,
@@ -31,7 +33,7 @@ export function createNativeRuntimeFactory(
           cutroom_studio: {
             type: "stdio" as const,
             command,
-            args: [bridge],
+            args: bridgeArguments,
             env: {
               ...bridgeEnv,
               ...(agentToken && { CUTROOM_AGENT_TOKEN: agentToken }),
@@ -61,7 +63,7 @@ export function createNativeRuntimeFactory(
               "-c",
               `mcp_servers.cutroom_studio.command=${JSON.stringify(command)}`,
               "-c",
-              `mcp_servers.cutroom_studio.args=${JSON.stringify([bridge])}`,
+              `mcp_servers.cutroom_studio.args=${JSON.stringify(bridgeArguments)}`,
               ...Object.entries(bridgeEnv).flatMap(([name, value]) => [
                 "-c",
                 `mcp_servers.cutroom_studio.env.${name}=${JSON.stringify(value)}`,

@@ -4,7 +4,11 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { managedInstall } from "../../../scripts/install";
-import { connectLocalServer, localServerUrl } from "../../local/server";
+import {
+  connectLocalServer,
+  localServerUrl,
+  NO_ENV_FILE,
+} from "../../local/server";
 import type { LocalServer } from "../../local/server";
 import { externalHistoryCredential } from "../projects/historyActor";
 import { localApiBase } from "./server";
@@ -76,7 +80,7 @@ function startBridge({
 }: Awaited<ReturnType<typeof installed>>) {
   const child = spawn(
     runtimeBin ? join(runtimeBin, "bun") : process.execPath,
-    [join(root, "src/server/mcp/bridge.ts")],
+    [NO_ENV_FILE, join(root, "src/server/mcp/bridge.ts")],
     {
       stdio: ["pipe", "pipe", "inherit"],
       env: {

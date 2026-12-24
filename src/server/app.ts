@@ -8,6 +8,7 @@ import { z } from "zod";
 import { installedLauncher, managedInstall } from "../../scripts/install";
 import { formatValidationError } from "../shared/validationError";
 import { HttpError } from "../shared/errors";
+import { NO_ENV_FILE } from "../local/server";
 import { version } from "../shared/version";
 import { createAgentRoutes, createAgentService } from "./agents";
 import { createHyperframesApi } from "./hyperframes/api";
@@ -158,6 +159,7 @@ export async function createApp(
         ? [Bun.which("cutroom") === launcher ? "cutroom" : launcher, "mcp"]
         : [
             install ? join(install.runtimeBin, "bun") : process.execPath,
+            NO_ENV_FILE,
             join(install?.root ?? root, "src/server/mcp/stdio.ts"),
           ]),
     ]

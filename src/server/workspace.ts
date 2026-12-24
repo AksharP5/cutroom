@@ -201,6 +201,19 @@ export function createWorkspaceRoutes(options: {
       },
     });
   });
+  /** Home has nothing to follow, but an open page keeps the server up. */
+  app.get("/events", (c) =>
+    streamSSE(c, async (stream) => {
+      const closed = Promise.withResolvers<void>();
+      stream.onAbort(() => closed.resolve());
+      const heartbeat = setInterval(() => {
+        void stream.writeSSE({ event: "ping", data: "" }).catch(() => {});
+      }, 20_000);
+      await stream.writeSSE({ event: "ready", data: "{}" });
+      await closed.promise;
+      clearInterval(heartbeat);
+    }),
+  );
   app.get("/projects/:id/events", async (c) => {
     const project = await options.projects.get(c.req.param("id"));
     const origin = TabOriginSchema.optional().parse(c.req.query("origin"));

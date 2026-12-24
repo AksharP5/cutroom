@@ -152,7 +152,7 @@ function launcherScript(installRoot: string) {
     `app_dir=${quotedRoot}`,
     'case "${1-}" in',
     "  mcp|server)",
-    '    exec "$app_dir/current/resources/runtime/bin/bun" "$app_dir/current/resources/app/src/server/cli.ts" "$@" ;;',
+    '    exec "$app_dir/current/resources/runtime/bin/bun" --no-env-file "$app_dir/current/resources/app/src/server/cli.ts" "$@" ;;',
     "esac",
     `if [ ! -f "$app_dir/${TRIAL_MARKER}" ]; then`,
     '  exec "$app_dir/current/cutroom" "$@"',
