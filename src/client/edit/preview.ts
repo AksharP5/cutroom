@@ -180,7 +180,7 @@ let pictureTarget: {
     bottom: number | null,
     fontSize: number | null,
   ): void;
-  captionBoxes(transcriptId: string): Promise<ShownClip[]>;
+  captionBoxes(transcriptId: string): Promise<ShownClip[] | undefined>;
   audition(version: number, listed: boolean): void;
 } | null = null;
 /** The clips under a point of the shown picture, topmost first, in composition pixels. */
@@ -229,7 +229,8 @@ export function previewCaption(
 export async function captionBounds(transcriptId: string) {
   const target = pictureTarget;
   const words = await target?.captionBoxes(transcriptId);
-  if (target !== pictureTarget || !words?.length) return null;
+  if (target !== pictureTarget || !words) return;
+  if (!words.length) return null;
   const x = Math.min(...words.map(({ box }) => box.x));
   const y = Math.min(...words.map(({ box }) => box.y));
   return {
@@ -481,6 +482,10 @@ export function connectPreview(
   let buffering = false;
   /** Runtime messages queued before this command must not undo the local playback intent. */
   let playbackRequest: string | null = null;
+  const captionFrame = () => {
+    if (pictureTarget === picture && !state.playing)
+      for (const listener of captionFrameListeners) listener();
+  };
   const abandonedStarts = new Set<string>();
   type Reply = z.infer<typeof PreviewReplySchema>;
   const pending = new Map<
@@ -630,8 +635,7 @@ export function connectPreview(
       if (transportReply) {
         frame.toggleAttribute("data-seek-pending", Boolean(reply.error));
         if (reply.error) reportFrameError(reply.error);
-        else if (pictureTarget === picture && !state.playing)
-          for (const listener of captionFrameListeners) listener();
+        else captionFrame();
       }
       playbackRequest = null;
     }
@@ -833,7 +837,7 @@ export function connectPreview(
     ) => send("caption-layout", { transcriptId, bottom, fontSize }),
     captionBoxes: async (transcriptId: string) =>
       frame.hasAttribute("data-seek-pending")
-        ? []
+        ? undefined
         : ((await request("caption-box", { transcriptId })).boxes ?? []),
     audition: (version: number, listed: boolean) =>
       frame.contentWindow?.postMessage(
@@ -1098,7 +1102,7 @@ export function connectPreview(
         reportEditorError("previewFrame", frameError);
       warningSource = frame;
       pictureTarget = picture;
-      for (const listener of captionFrameListeners) listener();
+      captionFrame();
       observers.add(observe);
       observe(observedClip);
       unwatchStripMetering();
@@ -1327,6 +1331,7 @@ export function connectPreview(
         );
         if (reply.timingScenes?.[caption.name] !== caption.hash)
           throw new Error("The preview did not accept the caption style.");
+        captionFrame();
         return true;
       }
       if (!snapshot.live) timingAllowed = false;
@@ -1358,6 +1363,7 @@ export function connectPreview(
           "The preview did not acknowledge the saved timing revision.",
         );
       heard = snapshot.version;
+      captionFrame();
       return true;
     },
     dispose,

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import {
   CaretDown,
   ClosedCaptioning,
@@ -79,6 +79,8 @@ export function CaptionControls({
   onSeek,
   visible,
   busy,
+  pendingLayout,
+  onLayout,
   run,
 }: {
   projectId: string;
@@ -88,6 +90,8 @@ export function CaptionControls({
   onSeek: (word: TranscriptView["words"][number]) => void;
   visible: boolean;
   busy: boolean;
+  pendingLayout: CaptionLayout | undefined;
+  onLayout: (change: CaptionLayout) => void;
   /** Runs an action with the panel's busy state and error line. */
   run: (action: () => Promise<unknown>, changesProject?: boolean) => void;
 }) {
@@ -95,13 +99,6 @@ export function CaptionControls({
     () => localStorage.getItem("cutroom:caption-layout") === "true",
   );
   const [position, setPosition] = useState<number | null>(null);
-  const [saving, setSaving] = useState<CaptionLayout>();
-  useEffect(() => {
-    if (busy || !saving) return;
-    if (saving.bottom !== undefined || saving.fontSize !== undefined)
-      previewCaption(transcriptId, null, null);
-    setSaving(undefined);
-  }, [busy, saving, transcriptId]);
   if (!captions)
     return (
       <div className="script-captions">
@@ -119,23 +116,20 @@ export function CaptionControls({
         </button>
       </div>
     );
-  const layout = captions.layout;
-  const disabled = busy || captions.handEdits.length > 0;
+  const layout = { ...captions.layout, ...pendingLayout };
+  const disabled = (busy && !pendingLayout) || captions.handEdits.length > 0;
   const cancel = () => {
     setPosition(null);
     previewCaption(transcriptId, null, null);
   };
   const update = (change: CaptionLayout) => {
-    setSaving(change);
     if (change.bottom !== undefined || change.fontSize !== undefined)
       previewCaption(
         transcriptId,
-        change.bottom ?? null,
-        change.fontSize ?? null,
+        change.bottom ?? layout.bottom,
+        change.fontSize ?? layout.fontSize,
       );
-    run(() =>
-      editCaptions(projectId, { action: "layout", transcriptId, ...change }),
-    );
+    onLayout(change);
   };
   const { fps } = useTransport.getState();
   return (
@@ -203,14 +197,14 @@ export function CaptionControls({
               label="Caption position"
               tip="Distance from the bottom of the picture. Drag Position or the caption to move it."
               value={layout.bottom / 100}
-              live={(position ?? saving?.bottom ?? layout.bottom) / 100}
+              live={(position ?? layout.bottom) / 100}
               unit="percent"
               fps={fps}
               max={0.95}
               step={0.1}
               disabled={disabled}
               onPreview={(value) =>
-                previewCaption(transcriptId, value * 100, null)
+                previewCaption(transcriptId, value * 100, layout.fontSize)
               }
               onCancel={cancel}
               onCommit={(value) =>
@@ -223,13 +217,14 @@ export function CaptionControls({
               label="Caption font size"
               tip="Font size in picture pixels. Drag Size or use Up and Down."
               value={layout.fontSize}
-              live={saving?.fontSize ?? layout.fontSize}
               unit="pixels"
               fps={fps}
               min={1}
               max={1000}
               disabled={disabled}
-              onPreview={(value) => previewCaption(transcriptId, null, value)}
+              onPreview={(value) =>
+                previewCaption(transcriptId, layout.bottom, value)
+              }
               onCancel={cancel}
               onCommit={(value) =>
                 value !== null && update({ fontSize: value })
@@ -237,7 +232,7 @@ export function CaptionControls({
             />
             <button
               className="text-button"
-              aria-pressed={saving?.hold ?? layout.hold}
+              aria-pressed={layout.hold}
               data-tip="Hold each line until the next starts"
               disabled={disabled}
               onClick={() => update({ hold: !layout.hold })}
@@ -246,7 +241,8 @@ export function CaptionControls({
             </button>
           </div>
           <CaptionLines
-            captions={captions}
+            lines={layout.lines}
+            edits={captions.edits}
             words={words}
             onSeek={onSeek}
             disabled={disabled}
@@ -254,7 +250,9 @@ export function CaptionControls({
           />
           {!disabled && (
             <CaptionDrag
-              captions={captions}
+              transcriptId={transcriptId}
+              sourceFile={captions.sourceFile}
+              layout={layout}
               onMove={setPosition}
               onCommit={(bottom) => update({ bottom })}
             />
@@ -288,19 +286,20 @@ export function CaptionControls({
 }
 
 function CaptionLines({
-  captions,
+  lines,
+  edits,
   words,
   onSeek,
   disabled,
   update,
 }: {
-  captions: CaptionsView;
+  lines: CaptionsView["layout"]["lines"];
+  edits: CaptionsView["edits"];
   words: TranscriptView["words"];
   onSeek: (word: TranscriptView["words"][number]) => void;
   disabled: boolean;
   update: (change: CaptionLayout) => void;
 }) {
-  const { lines } = captions.layout;
   const byId = useMemo(
     () => new Map(words.map((word) => [word.id, word])),
     [words],
@@ -353,7 +352,7 @@ function CaptionLines({
     <div className="caption-lines">
       <div className="caption-line">
         {selected.placed.map(({ word, at }, index) => {
-          const text = captions.edits[word.id] ?? word.text;
+          const text = edits[word.id] ?? word.text;
           return (
             <Fragment key={word.id}>
               {index > 0 && (
@@ -380,7 +379,7 @@ function CaptionLines({
         className="text-button"
         data-tip={
           previous
-            ? `Join with “${previous.placed.map(({ word }) => captions.edits[word.id] ?? word.text).join(" ")}”`
+            ? `Join with “${previous.placed.map(({ word }) => edits[word.id] ?? word.text).join(" ")}”`
             : "First caption"
         }
         disabled={

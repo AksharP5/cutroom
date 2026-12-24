@@ -4631,11 +4631,12 @@ function installPreviewBridge(
           if (!document.adoptedStyleSheets.includes(captionDraft))
             document.adoptedStyleSheets.push(captionDraft);
           captionDraft.replaceSync(
-            typeof data.bottom === "number"
+            (typeof data.bottom === "number"
               ? `${selector} .caption-stage{bottom:${data.bottom}%!important}`
-              : typeof data.fontSize === "number"
+              : "") +
+              (typeof data.fontSize === "number"
                 ? `${selector} .caption-group{font-size:${data.fontSize}px!important}`
-                : "",
+                : ""),
           );
           return;
         }

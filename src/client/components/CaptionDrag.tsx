@@ -13,15 +13,18 @@ import { useTransport } from "../edit/transport";
 import { useWorkspace } from "../workspace";
 
 export function CaptionDrag({
-  captions,
+  transcriptId,
+  sourceFile,
+  layout,
   onMove,
   onCommit,
 }: {
-  captions: CaptionsView;
+  transcriptId: string;
+  sourceFile: string;
+  layout: CaptionsView["layout"];
   onMove: (bottom: number | null) => void;
   onCommit: (bottom: number) => void;
 }) {
-  const { transcriptId, sourceFile, layout } = captions;
   const size = useTimeline((state) =>
     state.composition === sourceFile ? state.view?.size : null,
   );
@@ -35,14 +38,17 @@ export function CaptionDrag({
     value: number;
     release: () => void;
   } | null>(null);
+  const width = size?.width;
+  const height = size?.height;
   useEffect(() => {
-    if (!size || frame === null) return;
+    if (!width || !height || frame === null) return;
     let current = 0;
     const measure = () => {
       const id = ++current;
       void captionBounds(transcriptId)
         .then((bounds) => {
-          if (id === current && !drag.current) setBox(bounds);
+          if (id === current && !drag.current && bounds !== undefined)
+            setBox(bounds);
         })
         .catch(() => {
           if (id === current) setBox(null);
@@ -61,7 +67,15 @@ export function CaptionDrag({
         previewCaption(transcriptId, null, null);
       }
     };
-  }, [size, frame, captions, onMove, transcriptId]);
+  }, [
+    width,
+    height,
+    frame,
+    layout.bottom,
+    layout.fontSize,
+    onMove,
+    transcriptId,
+  ]);
   const picture = document.querySelector<HTMLElement>(
     ".edit-picture:not([data-fullscreen],[data-empty])",
   );
@@ -128,7 +142,7 @@ export function CaptionDrag({
             layout.bottom + ((draft.y - event.clientY) * 100) / draft.height;
           draft.value = Math.min(95, Math.max(0, Number(value.toFixed(1))));
           onMove(draft.value);
-          previewCaption(transcriptId, draft.value, null);
+          previewCaption(transcriptId, draft.value, layout.fontSize);
         }}
         onPointerUp={(event) => event.isPrimary && end(true)}
         onLostPointerCapture={() => end(false)}
@@ -136,12 +150,9 @@ export function CaptionDrag({
           if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             event.preventDefault();
             event.stopPropagation();
-            onCommit(
-              Math.min(
-                95,
-                Math.max(0, layout.bottom + (event.key === "ArrowUp" ? 1 : -1)),
-              ),
-            );
+            const step = event.key === "ArrowUp" ? 1 : -1;
+            const next = Math.min(95, Math.max(0, layout.bottom + step));
+            if (next !== layout.bottom) onCommit(Number(next.toFixed(4)));
           }
         }}
       />

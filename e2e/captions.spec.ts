@@ -6,7 +6,10 @@ import type { APIRequestContext, FrameLocator, Page } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
-import { CaptionsViewSchema } from "../src/shared/captions";
+import {
+  CaptionLayoutSchema,
+  CaptionsViewSchema,
+} from "../src/shared/captions";
 import { ExportJobSchema } from "../src/shared/export";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -468,10 +471,10 @@ test("caption layout follows a drag, cancels with Escape and splits and joins at
   const stage = preview.locator(".caption-stage");
   const loaded = await stage.evaluate(() => performance.timeOrigin);
   const position = page.getByRole("textbox", { name: "Caption position" });
+  const handle = page.getByRole("button", {
+    name: "Move all captions vertically",
+  });
   const drag = async () => {
-    const handle = page.getByRole("button", {
-      name: "Move all captions vertically",
-    });
     await handle.hover();
     const { x, y, width, height } = (await handle.boundingBox())!;
     await page.mouse.down();
@@ -504,13 +507,45 @@ test("caption layout follows a drag, cancels with Escape and splits and joins at
   );
   expect(await stage.evaluate(() => performance.timeOrigin)).toBe(loaded);
   const moved = await read();
+  const bottom = Number.parseFloat(await position.inputValue());
+  const at = (steps: number) => Number((bottom + steps).toFixed(1));
+  await handle.focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+  await expect
+    .poll(async () => {
+      const layout = await preview
+        .locator("[data-caption-layout]")
+        .getAttribute("data-caption-layout");
+      return CaptionLayoutSchema.parse(JSON.parse(layout ?? "{}")).bottom;
+    })
+    .toBe(at(3));
+  await expect(handle).toBeFocused();
+  for (const steps of [2, 1, 0]) {
+    await page.keyboard.press("Control+z");
+    await expect(position).toHaveValue(`${at(steps)}%`);
+  }
+  expect(await read()).toBe(moved);
   const split = page.getByRole("button", { name: "Split before for" });
-  await split.click();
+  const release = Promise.withResolvers<void>();
+  await page.route(`**${path}/captions`, async (route) => {
+    if (route.request().method() === "POST") await release.promise;
+    await route.continue();
+  });
+  try {
+    await page.getByRole("button", { name: "Split before this" }).click();
+    await split.click();
+    await expect(page.locator(".caption-seek")).toHaveText(["Make", "room"]);
+  } finally {
+    release.resolve();
+  }
   await expect.poll(() => shownLines(preview)).toBe("Make room");
-  await shownAt(page, preview, 52, "for this");
+  await shownAt(page, preview, 52, "this");
   await page.getByRole("button", { name: "Join previous" }).press("Enter");
-  await expect.poll(() => shownLines(preview)).toBe("Make room for this");
-  for (const expected of ["for this", "Make room for this"]) {
+  await expect.poll(() => shownLines(preview)).toBe("for this");
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => shownLines(preview)).toBe("this");
+  await shownAt(page, preview, 42, "for");
+  for (const expected of ["Make room for", "Make room for this"]) {
     await page.keyboard.press("Control+z");
     await expect.poll(() => shownLines(preview)).toBe(expected);
   }
