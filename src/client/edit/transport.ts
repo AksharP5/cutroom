@@ -463,7 +463,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       }
       if (around && around.end > duration) around.end = duration;
       set({ fps, duration, range });
-      if (get().frame >= duration) transport.seek(duration - 1);
+      if (get().frame >= duration) {
+        if (before.held === "saving") set({ frame: clamp(duration - 1) });
+        else transport.seek(duration - 1);
+      }
     },
     /** The document is gone. Keep the latest playback intent until its replacement attaches. */
     suspend() {

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { scriptLines } from "../src/client/components/scriptLines";
+import { CutWordsSchema } from "../src/shared/project";
 import { apply } from "../src/shared/timeline/apply";
 import {
   ClipSchema,
@@ -146,6 +147,50 @@ test("Script follows sound cuts, places a split word once and times every replay
     [4, 4.2],
   ]);
   expect(scriptLines(view, "Paragraphs").words).toEqual(words);
+});
+
+test("a removed sentence stays beside the kept one and never counts toward the edit", () => {
+  const view = transcriptView(
+    {
+      id: "take",
+      mediaPath: "take.wav",
+      sourceFile: "index.html",
+      language: "en",
+      createdAt: "",
+      files: new Map(),
+      words: ["Um.", "Wait.", "No.", "Go."].map((text, i) => ({
+        id: `w${i}`,
+        text,
+        start: i,
+        end: i + 0.9,
+      })),
+    },
+    makeTimeline(
+      60,
+      [1, 3].map((mediaStart, i) =>
+        makeClip({
+          id: `clip-${i}`,
+          track: 1,
+          kind: "audio",
+          src: "take.wav",
+          sourceDuration: 4,
+          start: i * 30,
+          duration: 30,
+          mediaStart,
+        }),
+      ),
+    ),
+  );
+  for (const layout of ["Cuts", "Paragraphs"] as const) {
+    const full = scriptLines(view, layout, true);
+    const edit = scriptLines(view, layout, false);
+    expect(full.playing).toBe(2);
+    expect(edit.playing).toBe(2);
+    expect(
+      full.lines.map((line) => line.words.map((word) => word.text)),
+    ).toEqual([["Um.", "Wait.", "No."], ["Go."]]);
+    expect(edit.words.map((word) => word.text)).toEqual(["Wait.", "Go."]);
+  }
 });
 
 test("tight, unpunctuated speech breaks at cuts, preferring pauses left out of the edit", () => {
@@ -443,6 +488,62 @@ test("cutEdges matches touching ranges, razored joins, and unsorted direct input
     new Set(),
   );
   expect(reversedEdges).toEqual([...sortedEdges].reverse());
+});
+
+test("tightening the ends is opt-in and keeps a title and every play of a word", () => {
+  const transcript: PlayedTranscript = {
+    id: "take",
+    mediaPath: "speech.wav",
+    sourceFile: "index.html",
+    language: "en",
+    words: [{ id: "w", text: "Hello", start: 1, end: 1.5 }],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([["speech.wav", "speech.wav"]]),
+  };
+  const title = makeClip({
+    id: "title",
+    kind: "element",
+    track: 0,
+    start: 0,
+    duration: 30,
+  });
+  const voice = makeClip({
+    id: "voice",
+    kind: "audio",
+    track: 1,
+    start: 30,
+    duration: 120,
+    src: "speech.wav",
+    mediaStart: 0,
+    sourceDuration: 4,
+  });
+  const clips = [title, voice, { ...voice, id: "repeat", start: 150 }];
+  const original = makeTimeline(270, clips);
+  expect(tightenCommands(transcript, original, 0.2).removed).toEqual([]);
+  const shorten = (timeline: Timeline) =>
+    tightenCommands(transcript, timeline, 0.2, undefined, undefined, [
+      "opening",
+      "ending",
+    ]);
+  const { commands, removed } = shorten(original);
+  expect(removed).toEqual([
+    { from: 30, to: 54, also: false },
+    { from: 201, to: 270, also: false },
+  ]);
+  const edited = applyAll(original, commands);
+  expect(edited.clips.find((clip) => clip.id === "title")).toEqual(title);
+  expect(shorten(edited).removed).toEqual([]);
+  expect(() => shorten(makeTimeline(270, clips, [1]))).toThrow(
+    "tighten these pauses",
+  );
+  expect(
+    CutWordsSchema.safeParse({
+      action: "tighten",
+      leave: 0.2,
+      edges: ["opening"],
+      wordIds: ["w"],
+    }).success,
+  ).toBe(false);
 });
 
 test("cutCommands and tightenCommands enforce locked linked tracks and sourceRestrictions", () => {

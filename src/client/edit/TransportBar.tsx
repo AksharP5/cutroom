@@ -303,7 +303,6 @@ export function TransportBar({
   zoomSlot,
   views,
   picture,
-  noticeSlot,
 }: {
   player: Transport;
   /** Recording belongs to the timeline, so the source's bar has none. */
@@ -316,8 +315,6 @@ export function TransportBar({
   views: ReactNode;
   /** The picture's own controls, beside Play under the picture. */
   picture: ReactNode;
-  /** Receives the bar's free middle, where the notice can show without covering anything. */
-  noticeSlot(element: HTMLElement | null): void;
 }) {
   // Everything but the frame, so playback does not re-render the bar.
   const { state, range, fps, loop, muted } = player.use(
@@ -460,7 +457,6 @@ export function TransportBar({
         >
           {picture}
         </div>
-        <div ref={noticeSlot} className="shell-notice" />
         {marks && (
           <span className="edit-range">
             {range.in !== null && (

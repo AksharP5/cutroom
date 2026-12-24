@@ -2995,7 +2995,21 @@ button.chat-steps[data-finished]:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-panel);
+  padding: 6px 0 12px;
+}
+.script-full,
+.script-ends label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+  height: var(--size-row);
+  white-space: nowrap;
 }
 .transcript-sentence {
   display: grid;
@@ -3071,10 +3085,13 @@ button.chat-steps[data-finished]:hover {
     -0.2em 0 var(--surface-active),
     0.2em 0 var(--surface-active);
 }
+.transcript-words button.word-cut:not(.word-selected) {
+  color: var(--text-tertiary);
+}
 .transcript-words button.word-cut {
-  color: var(--text-secondary);
   text-decoration: line-through;
-  text-decoration-color: var(--text-tertiary);
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 1px;
 }
 .script-selection-bar {
   position: sticky;
@@ -3097,6 +3114,13 @@ button.chat-steps[data-finished]:hover {
 }
 .script-selection-bar .icon-button {
   --size-icon-button: 24px;
+}
+.script-ends {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  order: 1;
+  flex-basis: 100%;
 }
 .script-tighten {
   display: flex;

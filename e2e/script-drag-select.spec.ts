@@ -246,6 +246,95 @@ test("Shift+Left and Shift+Right extend the selection one word from the anchor",
   ]);
 });
 
+test("Undo keeps both ends of a selection when earlier words reappear", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (index) => NAMES[index]!,
+    12,
+    0.5,
+  );
+  const word = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const show = panel.getByRole("checkbox", { name: "Show cut words" });
+  await expect(show).toBeChecked();
+  await word("bravo").click();
+  await word("Cut").click();
+  await expect(word("bravo")).toHaveClass(/word-cut/);
+  await show.uncheck();
+  await word("golf").click();
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(word("bravo")).toBeVisible();
+  await page.keyboard.press("Shift+ArrowLeft");
+  expect(await selectedWords(page)).toEqual(["echo", "foxtrot", "golf"]);
+  await word("hotel").click({ modifiers: ["Shift"] });
+  expect(await selectedWords(page)).toEqual(["golf", "hotel"]);
+});
+
+test("Cut and Restore name and edit only their part of the visible selection", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (index) => NAMES[index]!,
+    12,
+    0.5,
+  );
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const show = panel.getByRole("checkbox", { name: "Show cut words" });
+  const edit = async (name: string) => {
+    const sent = page.waitForRequest(
+      (req) => req.url().endsWith("/cuts") && req.method() === "POST",
+    );
+    await button(name).click();
+    return (await sent).postDataJSON();
+  };
+  await button("Paragraphs").click();
+  await button("bravo").click();
+  await button("Cut").click();
+  await expect(panel.getByText("11 words, 1 cut")).toBeVisible();
+  await button("alpha").click();
+  await button("charlie").click({ modifiers: ["Shift"] });
+  await expect(button("Cut 2")).toBeVisible();
+  expect(await edit("Restore 1")).toMatchObject({
+    action: "restore",
+    wordIds: ["w1"],
+  });
+  await expect(button("bravo")).not.toHaveClass(/word-cut/);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(button("bravo")).toHaveClass(/word-cut/);
+  await button("alpha").click();
+  await button("charlie").click({ modifiers: ["Shift"] });
+  expect(await edit("Cut 2")).toMatchObject({
+    action: "cut",
+    wordIds: ["w0", "w2"],
+  });
+  await expect(panel.getByText("9 words, 3 cut")).toBeVisible();
+  await button("charlie").click();
+  await button("echo").click({ modifiers: ["Shift"] });
+  await show.uncheck();
+  expect(await selectedWords(page)).toEqual(["delta", "echo"]);
+  await expect(button("Restore")).toHaveCount(0);
+  expect(await edit("Cut")).toMatchObject({ wordIds: ["w3", "w4"] });
+  await expect(panel.getByRole("status")).toContainText(
+    "Undo or turn on Show cut words",
+  );
+  await expect(panel.getByText("7 words")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(show).not.toBeChecked();
+  await expect(button("echo")).toHaveCount(0);
+  await show.check();
+  await expect(button("echo")).toHaveClass(/word-cut/);
+});
+
 test(
   "a drag across 24 words of a 10,000-word script stays under one frame per pointer move",
   { tag: "@performance" },

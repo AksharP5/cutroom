@@ -28,6 +28,7 @@ import {
   WordSchema,
   tightenFrames,
   type MediaClip,
+  type TightenEdges,
   type TranscriptJob,
   type TranscriptList,
   type TranscriptView,
@@ -100,39 +101,50 @@ const lineTime = (line: ScriptLine) =>
     ? ""
     : durationLabel(line.clip ? Math.floor(line.start) : line.start);
 
-function WordRun({ words }: { words: ScriptWord[] }) {
-  return (
-    <span
-      className="script-run"
-      style={{
-        "--characters": words.reduce(
-          (sum, word) => sum + word.text.length + 1,
-          0,
-        ),
-      }}
-    >
-      {/* The space between words is text, outside the buttons, so copying keeps it. */}
-      {words.map((word) => (
-        <Fragment key={word.index}>
-          <button
-            className={word.cut ? "word-cut" : ""}
-            title={
-              word.timelineStart === null
-                ? "Cut from the timeline"
-                : timecode(word.timelineStart)
-            }
-            aria-pressed={false}
-            aria-label={word.replay ? `${word.text} (repeated)` : undefined}
-            data-word-id={word.id}
-            data-word-index={word.index}
-          >
-            {word.text}
-          </button>{" "}
-        </Fragment>
-      ))}
-    </span>
-  );
-}
+const WordRun = memo(
+  function WordRun({ words }: { words: ScriptWord[] }) {
+    return (
+      <span
+        className="script-run"
+        style={{
+          "--characters": words.reduce(
+            (sum, word) => sum + word.text.length + 1,
+            0,
+          ),
+        }}
+      >
+        {/* The space between words is text, outside the buttons, so copying keeps it. */}
+        {words.map((word) => (
+          <Fragment key={`${word.clipId}:${word.id}`}>
+            <button
+              className={word.cut ? "word-cut" : ""}
+              aria-description={word.cut ? "Cut from the timeline" : undefined}
+              aria-pressed={false}
+              aria-label={word.replay ? `${word.text} (repeated)` : undefined}
+              data-word-id={word.id}
+              data-word-index={word.index}
+            >
+              {word.text}
+            </button>{" "}
+          </Fragment>
+        ))}
+      </span>
+    );
+  },
+  (before, after) =>
+    before.words.length === after.words.length &&
+    before.words.every((word, index) => {
+      const next = after.words[index]!;
+      return (
+        word.index === next.index &&
+        word.id === next.id &&
+        word.text === next.text &&
+        word.cut === next.cut &&
+        word.replay === next.replay &&
+        word.clipId === next.clipId
+      );
+    }),
+);
 
 const TranscriptLine = memo(function TranscriptLine({
   line,
@@ -177,29 +189,52 @@ const TranscriptLine = memo(function TranscriptLine({
 /** Tightens the pauses between the selected words, or the whole script's, to one length. */
 function TightenPauses({
   words,
+  script,
   selectedIds,
   busy,
   onTighten,
 }: {
-  words: TranscriptWord[];
+  words: ScriptWord[];
+  script: TranscriptView;
   selectedIds: ReadonlySet<string> | null;
   busy: boolean;
-  onTighten: (leave: number) => void;
+  onTighten: (leave: number, edges: TightenEdges) => void;
 }) {
   const saved = useWorkspace((state) => state.tightenLeave);
   const [draft, setDraft] = useState<number | null>(null);
   const leave = draft ?? saved;
   const rate = useFps();
+  const [included, setIncluded] = useState({ opening: false, ending: false });
+  const ends = useMemo(() => {
+    let first = Infinity;
+    let last = -Infinity;
+    for (const word of words) {
+      if (word.timelineStart === null || word.timelineEnd === null) continue;
+      first = Math.min(first, word.timelineStart);
+      last = Math.max(last, word.timelineEnd);
+    }
+    if (!Number.isFinite(first) || script.start === null || script.end == null)
+      return [];
+    return [
+      { edge: "opening" as const, label: "Opening", gap: first - script.start },
+      { edge: "ending" as const, label: "Ending", gap: script.end - last },
+    ].filter(({ gap }) => tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0);
+  }, [words, script, rate]);
+  const offered = selectedIds ? [] : ends;
+  const edges = offered
+    .filter(
+      ({ edge, gap }) => included[edge] && tightenFrames(gap, leave, rate) > 0,
+    )
+    .map(({ edge }) => edge);
   const pauses = useMemo(() => {
-    const placed = words.flatMap(
-      ({ id, timelineStart: start, timelineEnd: end }) =>
-        start === null || end === null ? [] : [{ id, start, end }],
-    );
+    const placed = words.filter((word) => !word.cut);
     return placed.flatMap((word, index) => {
       const next = placed[index + 1];
-      return next &&
-        tightenFrames(next.start - word.end, TIGHTEN_LEAVE.min, rate) > 0
-        ? [{ left: word.id, right: next.id, gap: next.start - word.end }]
+      if (!next || word.replay || next.replay || next.start < word.start)
+        return [];
+      const gap = next.timelineStart! - word.timelineEnd!;
+      return tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0
+        ? [{ left: word.id, right: next.id, gap }]
         : [];
     });
   }, [words, rate]);
@@ -208,40 +243,62 @@ function TightenPauses({
         ({ left, right }) => selectedIds.has(left) && selectedIds.has(right),
       )
     : pauses;
-  const count = gaps.filter(
-    ({ gap }) => tightenFrames(gap, leave, rate) > 0,
-  ).length;
+  const count =
+    gaps.filter(({ gap }) => tightenFrames(gap, leave, rate) > 0).length +
+    edges.length;
   const round = (value: number) => Math.round(value * 100) / 100;
-  if (!gaps.length) return null;
+  if (!gaps.length && !offered.length) return null;
   return (
-    <div className="script-tighten">
-      <ValueCell
-        axis="Leave"
-        label="Pause length"
-        value={saved}
-        unit="seconds"
-        fps={{ num: Math.round(rate), den: 1 }}
-        min={TIGHTEN_LEAVE.min}
-        max={TIGHTEN_LEAVE.max}
-        disabled={busy}
-        onPreview={(value) => setDraft(round(value))}
-        onCancel={() => setDraft(null)}
-        onCommit={(value) => {
-          setDraft(null);
-          if (value !== null)
-            useWorkspace.setState({ tightenLeave: round(value) });
-        }}
-      />
-      {count > 0 && (
-        <button
-          className="text-button"
-          disabled={busy}
-          onClick={() => onTighten(leave)}
-        >
-          Tighten {count} {count === 1 ? "pause" : "pauses"}
-        </button>
+    <>
+      {offered.length > 0 && (
+        <div className="script-ends">
+          {offered.map(({ edge, gap, label }) => (
+            <label key={edge}>
+              <input
+                type="checkbox"
+                checked={included[edge]}
+                disabled={busy || tightenFrames(gap, leave, rate) <= 0}
+                onChange={(event) =>
+                  setIncluded({ ...included, [edge]: event.target.checked })
+                }
+              />
+              {label} {gap.toFixed(1)} s
+            </label>
+          ))}
+        </div>
       )}
-    </div>
+      <div className="script-tighten">
+        <ValueCell
+          axis="Leave"
+          label="Pause length"
+          value={saved}
+          unit="seconds"
+          fps={{ num: Math.round(rate), den: 1 }}
+          min={TIGHTEN_LEAVE.min}
+          max={TIGHTEN_LEAVE.max}
+          disabled={busy}
+          onPreview={(value) => setDraft(round(value))}
+          onCancel={() => setDraft(null)}
+          onCommit={(value) => {
+            setDraft(null);
+            if (value !== null)
+              useWorkspace.setState({ tightenLeave: round(value) });
+          }}
+        />
+        {count > 0 && (
+          <button
+            className="text-button"
+            disabled={busy}
+            onClick={() => {
+              onTighten(leave, edges);
+              setIncluded({ opening: false, ending: false });
+            }}
+          >
+            Tighten {count} {count === 1 ? "pause" : "pauses"}
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -263,8 +320,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   const [media, setMedia] = useState<MediaClip[] | null>(null);
   const [views, setViews] = useState<TranscriptView[]>([]);
   const [notice, setNotice] = useState("");
-  /** Where else a cut took its words, shown while those words stay cut, so an undo clears it. */
-  const [alsoCut, setAlsoCut] = useState<{
+  const [lastCut, setLastCut] = useState<{
     at: string[];
     wordIds: string[];
   } | null>(null);
@@ -278,7 +334,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     | null
   >(null);
   const [selectedClipKey, setSelectedClipKey] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<ScriptWord[]>([]);
   const [job, setJob] = useState<TranscriptJob | null>(() =>
     readJob(projectId),
   );
@@ -286,9 +342,10 @@ export const ScriptPanel = memo(function ScriptPanel({
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
-  const anchor = useRef<number | null>(null);
+  const anchor = useRef<ScriptWord | null>(null);
   /** The end of the selection that Shift-click, a drag, and Shift+Left/Right move. */
-  const focus = useRef<number | null>(null);
+  const focus = useRef<ScriptWord | null>(null);
+  const focusedButton = useRef<HTMLElement | null>(null);
   /** Set as a drag ends, so the click the browser sends after it changes nothing. */
   const dragged = useRef(false);
   const pendingTranscript = useRef<string | null>(null);
@@ -420,7 +477,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     setSelected([]);
     setError("");
     setNotice("");
-    setAlsoCut(null);
+    setLastCut(null);
   };
   const asked = useWorkspace((state) => state.scriptTranscript);
   const askedTranscript = views.find(({ id }) => id === asked);
@@ -429,41 +486,84 @@ export const ScriptPanel = memo(function ScriptPanel({
     choose(clipKey(askedTranscript));
     useWorkspace.setState({ scriptTranscript: null });
   }, [askedTranscript]);
-  const selectedIds = useMemo(() => new Set(selected), [selected]);
-  const selectedClip =
-    clips.find((clip) => clipKey(clip) === selectedClipKey) ?? clips[0];
-  // Showing the first clip chooses it, so the picker stays on it when an edit moves it down
-  // the list, as cutting a take's first word does.
-  if (!selectedClipKey && selectedClip)
-    setSelectedClipKey(clipKey(selectedClip));
-  const active = views.find(
-    (transcript) =>
-      selectedClip && clipKey(transcript) === clipKey(selectedClip),
+  const selectedIds = useMemo(
+    () => new Set(selected.map((word) => word.id)),
+    [selected],
   );
+  const scripts = useMemo(
+    () => new Map(views.map((view) => [clipKey(view), view])),
+    [views],
+  );
+  const preferred =
+    views.find((view) => view.audible) ??
+    views.find((view) => view.start !== null) ??
+    views[0];
+  const selectedClip =
+    clips.find((clip) => clipKey(clip) === selectedClipKey) ??
+    (preferred && clips.find((clip) => clipKey(clip) === clipKey(preferred))) ??
+    clips[0];
+  // Media can arrive first. Keep the first script chosen, not the first file to load.
+  if (!selectedClipKey && selectedClip && preferred)
+    setSelectedClipKey(clipKey(selectedClip));
+  const active = selectedClip && scripts.get(clipKey(selectedClip));
   // Its scripts are left out while its timeline can't be read, so transcribing it again would fail.
   const offline = unreadable.find(
     ({ sourceFile }) => sourceFile === selectedClip?.sourceFile,
   );
-  const stillCut =
-    alsoCut &&
-    active &&
-    alsoCut.wordIds.every(
-      (id) => active.words.find((word) => word.id === id)?.cut,
-    );
-  const shownNotice = stillCut
-    ? `Also cut at ${alsoCut.at.join(", ")}.`
-    : notice;
+  const stillCut = useMemo(() => {
+    if (!active || !lastCut) return false;
+    const ids = new Set(lastCut.wordIds);
+    for (const word of active.words) if (word.cut) ids.delete(word.id);
+    return ids.size === 0;
+  }, [active, lastCut]);
+  const shownNotice =
+    stillCut && lastCut?.at.length
+      ? `Also cut at ${lastCut.at.join(", ")}. ${notice}`.trim()
+      : notice;
   const activeCaptions = captions.find(
     (item) => item.transcriptId === active?.id,
   );
-  const selectedWords = useMemo(
-    () => active?.words.filter((word) => selectedIds.has(word.id)) ?? [],
-    [active, selectedIds],
-  );
   const layout = useWorkspace((state) => state.scriptLayout);
-  const { lines, words } = useMemo(
-    () => (active ? scriptLines(active, layout) : { lines: [], words: [] }),
-    [active, layout],
+  const showCutWords = useWorkspace((state) => state.showCutWords);
+  const { lines, words, playing } = useMemo(
+    () =>
+      active
+        ? scriptLines(active, layout, showCutWords)
+        : { lines: [], words: [], playing: 0 },
+    [active, layout, showCutWords],
+  );
+  const byId = useMemo(() => {
+    const groups = new Map<string, ScriptWord[]>();
+    for (const word of words) {
+      const group = groups.get(word.id);
+      if (group) group.push(word);
+      else groups.set(word.id, [word]);
+    }
+    return groups;
+  }, [words]);
+  const locate = useCallback(
+    (point: ScriptWord) => {
+      const plays = byId.get(point.id);
+      return plays?.find((word) => word.clipId === point.clipId) ?? plays?.[0];
+    },
+    [byId],
+  );
+  const selectedWords = useMemo(
+    () => selected.flatMap((word) => locate(word) ?? []),
+    [locate, selected],
+  );
+  if (selectedWords.length !== selected.length) setSelected(selectedWords);
+  const kept = selectedWords.filter((word) => !word.cut).length;
+  const removed = selectedWords.length - kept;
+  const count = selectedWords.length || playing;
+  const length = selectedWords.reduce(
+    (range, word) => {
+      if (kept && word.cut) return range;
+      range.start = Math.min(range.start, word.timelineStart ?? word.start);
+      range.end = Math.max(range.end, word.timelineEnd ?? word.end);
+      return range;
+    },
+    { start: Infinity, end: 0 },
   );
   const timeWidth = useMemo(
     () =>
@@ -492,31 +592,104 @@ export const ScriptPanel = memo(function ScriptPanel({
     },
     [active, onSeek],
   );
+  const rows = useMemo(
+    () =>
+      lines.map((line) => (
+        <TranscriptLine
+          key={line.clip?.id ?? line.words[0]?.index}
+          line={line}
+          onTimeClick={onTimeClick}
+        />
+      )),
+    [lines, onTimeClick],
+  );
   const wordList = useRef<HTMLDivElement>(null);
-  const buttons = useRef(new Map<string, HTMLElement[]>());
-  useLayoutEffect(() => {
-    const byId = new Map<string, HTMLElement[]>();
-    for (const button of wordList.current?.querySelectorAll<HTMLElement>(
-      "[data-word-id]",
-    ) ?? []) {
-      const id = button.dataset.wordId!;
-      const group = byId.get(id);
-      if (group) group.push(button);
-      else byId.set(id, [button]);
+  const buttons = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
+  const reading = useRef<{ word: ScriptWord; top: number } | null>(null);
+  const rememberPosition = (hideCuts = false) => {
+    const list = wordList.current;
+    const pane = list?.closest(".notebook-content");
+    if (!list || !pane?.scrollTop || !buttons.current) return;
+    const header = list.previousElementSibling!.getBoundingClientRect();
+    const point = focus.current;
+    if (point && !(hideCuts && point.cut)) {
+      const { top, bottom } =
+        buttons.current[point.index]!.getBoundingClientRect();
+      if (
+        top >= header.bottom &&
+        bottom <= list.nextElementSibling!.getBoundingClientRect().top
+      ) {
+        reading.current = { word: point, top };
+        return;
+      }
     }
-    buttons.current = byId;
+    let low = 0;
+    let high = words.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (buttons.current[mid]!.getBoundingClientRect().top < header.bottom)
+        low = mid + 1;
+      else high = mid;
+    }
+    while (words[low]?.cut && hideCuts) low++;
+    if (words[low])
+      reading.current = {
+        word: words[low],
+        top: buttons.current[low]!.getBoundingClientRect().top,
+      };
+  };
+  useLayoutEffect(() => {
+    const list = wordList.current;
+    buttons.current = list?.querySelectorAll<HTMLElement>("[data-word-id]");
   }, [words]);
   useLayoutEffect(() => {
-    const marked = selected.flatMap((id) => buttons.current.get(id) ?? []);
+    let frame: number | undefined;
+    if (reading.current) {
+      const { word, top } = reading.current;
+      const found = locate(word);
+      const pane = wordList.current?.closest(".notebook-content");
+      const button = found && buttons.current?.[found.index];
+      if (pane && button) {
+        const align = () => {
+          pane.scrollTop += button.getBoundingClientRect().top - top;
+        };
+        align();
+        frame = requestAnimationFrame(align);
+      }
+      reading.current = null;
+    }
+    if (!selectedWords.length) {
+      anchor.current = focus.current = null;
+    } else if (anchor.current && focus.current) {
+      const reverse = anchor.current.index > focus.current.index;
+      anchor.current =
+        locate(anchor.current) ?? selectedWords.at(reverse ? -1 : 0)!;
+      focus.current =
+        locate(focus.current) ?? selectedWords.at(reverse ? 0 : -1)!;
+      if (
+        focusedButton.current &&
+        !focusedButton.current.isConnected &&
+        document.activeElement === document.body
+      )
+        buttons.current?.[focus.current.index]?.focus({ preventScroll: true });
+    }
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [locate, selectedWords]);
+  useLayoutEffect(() => {
+    const marked = selected.flatMap(({ id }) => byId.get(id) ?? []);
     const mark = (pressed: boolean) => {
-      for (const button of marked) {
+      for (const word of marked) {
+        const button = buttons.current?.[word.index];
+        if (!button) continue;
         button.classList.toggle("word-selected", pressed);
         button.setAttribute("aria-pressed", String(pressed));
       }
     };
     mark(true);
     return () => mark(false);
-  }, [selected, words]);
+  }, [selected, byId]);
   // The word under the playhead is marked on the page directly: the playhead moves every frame
   // of playback, and only a change of word touches the page.
   useEffect(() => {
@@ -548,9 +721,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           : undefined;
       if (word?.index === markedId && (!marked || marked.isConnected)) return;
       markedId = word?.index;
-      const current = word
-        ? list.querySelector(`[data-word-index="${word.index}"]`)
-        : null;
+      const current = word ? (buttons.current?.[word.index] ?? null) : null;
       marked?.removeAttribute("data-current");
       current?.setAttribute("data-current", "");
       marked = current;
@@ -571,16 +742,11 @@ export const ScriptPanel = memo(function ScriptPanel({
   /** Selects from the anchor through `to`, which becomes the moving end. */
   const extendTo = useCallback(
     (to: number) => {
-      const from = anchor.current;
-      if (from === null || !words[from] || !words[to]) return;
-      focus.current = to;
-      setSelected([
-        ...new Set(
-          words
-            .slice(Math.min(from, to), Math.max(from, to) + 1)
-            .map((item) => item.id),
-        ),
-      ]);
+      const from = anchor.current?.index;
+      if (from === undefined || !words[from] || !words[to]) return;
+      focus.current = words[to];
+      const range = words.slice(Math.min(from, to), Math.max(from, to) + 1);
+      setSelected([...new Map(range.map((word) => [word.id, word])).values()]);
     },
     [words],
   );
@@ -599,9 +765,8 @@ export const ScriptPanel = memo(function ScriptPanel({
         extendTo(word.index);
         return;
       }
-      anchor.current = word.index;
-      focus.current = word.index;
-      setSelected([word.id]);
+      anchor.current = focus.current = word;
+      setSelected([word]);
     },
     [seekTo, extendTo],
   );
@@ -692,14 +857,23 @@ export const ScriptPanel = memo(function ScriptPanel({
   }
 
   async function cut(
-    input: { action: "cut" | "restore" } | { action: "tighten"; leave: number },
+    input:
+      | { action: "cut" | "restore" }
+      | { action: "tighten"; leave: number; edges: TightenEdges },
   ) {
-    if (!active || busy || (input.action !== "tighten" && !selected.length))
+    const wordIds = selectedWords
+      .filter((word) => word.cut === (input.action === "restore"))
+      .map((word) => word.id);
+    if (
+      !active ||
+      busy ||
+      (!wordIds.length && (input.action !== "tighten" || selected.length))
+    )
       return;
     setBusy(true);
     setError("");
     setNotice("");
-    setAlsoCut(null);
+    setLastCut(null);
     try {
       const word =
         input.action === "cut"
@@ -717,7 +891,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           TranscriptEditSchema,
           json("POST", {
             ...input,
-            ...(selected.length && { wordIds: selected }),
+            ...(wordIds.length && { wordIds }),
             expectedVersion: source.version,
           }),
           (headers) => {
@@ -737,11 +911,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           const at = range.start - closed;
           closed += range.end - range.start;
           if (range.also) also.push(timecode(at));
-          else if (
-            middle !== null &&
-            range.start <= middle &&
-            middle < range.end
-          )
+          if (middle !== null && range.start <= middle && middle < range.end)
             splice = at;
         }
         const saved =
@@ -753,7 +923,8 @@ export const ScriptPanel = memo(function ScriptPanel({
       scriptEdits.setState({
         projectId,
         composition: active.sourceFile,
-        cutAt: word?.timelineStart,
+        cutAt:
+          word && selectedWords.length > 1 ? "selection" : word?.timelineStart,
         saved: edit.then(
           ({ saved }) => saved,
           (error: unknown) =>
@@ -771,12 +942,16 @@ export const ScriptPanel = memo(function ScriptPanel({
       setViews((current) =>
         current.map((item) => (item.id === view.id ? view : item)),
       );
-      const wordIds = selected;
       setSelected((current) => (current === selected ? [] : current));
+      if (input.action === "cut") setLastCut({ at: also, wordIds });
       if (input.action === "tighten" && !saved)
         setNotice(`No pause is longer than ${input.leave} s.`);
-      else if (notices) setNotice(notices.join(" "));
-      if (also.length) setAlsoCut({ at: also, wordIds });
+      else if (notices?.length)
+        setNotice(
+          input.action === "restore"
+            ? `Words restored. ${notices.join(" ")}`
+            : notices.join(" "),
+        );
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -860,6 +1035,12 @@ export const ScriptPanel = memo(function ScriptPanel({
     [importScript],
   );
 
+  const showTime = (target: EventTarget) => {
+    const index = wordAt(target);
+    if (index === null || !(target instanceof HTMLElement)) return;
+    const time = words[index]!.timelineStart;
+    target.title = time === null ? "Cut from the timeline" : timecode(time);
+  };
   return (
     <section
       className="script-panel"
@@ -878,13 +1059,11 @@ export const ScriptPanel = memo(function ScriptPanel({
         ) {
           event.preventDefault();
           if (focus.current === null) return;
-          const word = words[focus.current + step];
+          const word = words[focus.current.index + step];
           if (!word) return;
           extendTo(word.index);
           seekTo(word);
-          event.currentTarget
-            .querySelector<HTMLElement>(`[data-word-index="${word.index}"]`)
-            ?.focus();
+          buttons.current?.[word.index]?.focus();
           return;
         }
         if (
@@ -896,7 +1075,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           return;
         event.preventDefault();
         event.stopPropagation();
-        void cut({ action: "cut" });
+        if (kept) void cut({ action: "cut" });
       }}
     >
       <div className="script-controls" hidden={!selectedClip}>
@@ -911,6 +1090,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 ? clips.map((clip) => ({
                     value: clipKey(clip),
                     label: clip.label,
+                    hint: scripts.has(clipKey(clip)) ? "Transcript" : undefined,
                   }))
                 : [{ value: "", label: "No audio or video clips" }]
             }
@@ -1035,20 +1215,41 @@ export const ScriptPanel = memo(function ScriptPanel({
                   key={choice}
                   className="panel-view"
                   aria-pressed={layout === choice}
-                  onClick={() =>
-                    useWorkspace.setState({ scriptLayout: choice })
-                  }
+                  onClick={() => {
+                    if (layout === choice) return;
+                    rememberPosition();
+                    useWorkspace.setState({ scriptLayout: choice });
+                  }}
                 >
                   {choice}
                 </button>
               ))}
             </div>
+            <label className="script-full">
+              <input
+                type="checkbox"
+                checked={showCutWords}
+                onChange={(event) => {
+                  rememberPosition(!event.target.checked);
+                  useWorkspace.setState({ showCutWords: event.target.checked });
+                }}
+              />
+              Show cut words
+            </label>
           </div>
           <div
             ref={wordList}
             className="transcript-words"
             style={{ "--time-width": `${timeWidth}ch` }}
             aria-label="Transcript words"
+            onMouseOver={(event) => showTime(event.target)}
+            onFocus={(event) => {
+              focusedButton.current = event.target;
+              showTime(event.target);
+            }}
+            onBlur={(event) => {
+              if (event.relatedTarget) focusedButton.current = null;
+            }}
             onClick={(event) => {
               const index = wordAt(event.target);
               if (index !== null) onWordClick(words[index]!, event.shiftKey);
@@ -1095,7 +1296,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                   return;
                 const word = wordAt(moved.target) ?? over ?? start;
                 if (word === over) return;
-                if (over === null && !extend) anchor.current = start;
+                if (over === null && !extend) anchor.current = words[start]!;
                 over = word;
                 extendTo(word);
               };
@@ -1117,24 +1318,25 @@ export const ScriptPanel = memo(function ScriptPanel({
               window.addEventListener("blur", stop);
             }}
           >
-            {lines.map((line) => (
-              <TranscriptLine
-                key={line.clip?.id ?? line.words[0]?.index}
-                line={line}
-                onTimeClick={onTimeClick}
-              />
-            ))}
+            {rows}
           </div>
         </>
       )}
       {active && (
         <div className="script-selection-bar">
           <span>
-            {selectedWords.length || active.words.length}{" "}
-            {(selectedWords.length || active.words.length) === 1
-              ? "word"
-              : "words"}
+            {count} {count === 1 ? "word" : "words"}
+            {selected.length > 0 &&
+              `, ${(length.end - length.start).toFixed(1)} s`}
+            {!selected.length &&
+              words.length > playing &&
+              `, ${words.length - playing} cut`}
           </span>
+          {!showCutWords && !selected.length && stillCut && (
+            <span role="status">
+              Undo or turn on Show cut words to restore.
+            </span>
+          )}
           {selectedWords.length > 0 && (
             <>
               <button
@@ -1145,20 +1347,24 @@ export const ScriptPanel = memo(function ScriptPanel({
               >
                 <X size={14} />
               </button>
-              <button
-                className="text-button"
-                disabled={busy}
-                onClick={() => void cut({ action: "cut" })}
-              >
-                Cut
-              </button>
-              <button
-                className="text-button"
-                disabled={busy}
-                onClick={() => void cut({ action: "restore" })}
-              >
-                Restore
-              </button>
+              {kept > 0 && (
+                <button
+                  className="text-button"
+                  disabled={busy}
+                  onClick={() => void cut({ action: "cut" })}
+                >
+                  Cut{removed > 0 ? ` ${kept}` : ""}
+                </button>
+              )}
+              {removed > 0 && (
+                <button
+                  className="text-button"
+                  disabled={busy}
+                  onClick={() => void cut({ action: "restore" })}
+                >
+                  Restore{kept > 0 ? ` ${removed}` : ""}
+                </button>
+              )}
               <button className="text-button" onClick={askAboutSelection}>
                 Ask agent
               </button>
@@ -1199,10 +1405,14 @@ export const ScriptPanel = memo(function ScriptPanel({
             </>
           )}
           <TightenPauses
+            key={active.id}
+            script={active}
             words={words}
             selectedIds={selected.length ? selectedIds : null}
             busy={busy}
-            onTighten={(leave) => void cut({ action: "tighten", leave })}
+            onTighten={(leave, edges) =>
+              void cut({ action: "tighten", leave, edges })
+            }
           />
           {captionEdit?.kind === "text" && active && (
             <form
@@ -1246,22 +1456,19 @@ export const ScriptPanel = memo(function ScriptPanel({
           {captionEdit?.kind === "transform" && active && activeCaptions && (
             <CaptionTransformFields
               captions={activeCaptions}
-              wordIds={selected}
+              wordIds={[...selectedIds]}
               busy={busy}
               onCancel={() => {
                 setCaptionEdit(null);
-                wordList.current
-                  ?.querySelector<HTMLElement>(
-                    `[data-word-index="${focus.current}"]`,
-                  )
-                  ?.focus();
+                if (focus.current)
+                  buttons.current?.[focus.current.index]?.focus();
               }}
               onApply={(transform) =>
                 run(() =>
                   editCaptions(projectId, {
                     action: "transform",
                     transcriptId: active.id,
-                    wordIds: selected,
+                    wordIds: [...selectedIds],
                     transform,
                   }).then(() => setCaptionEdit(null)),
                 )
