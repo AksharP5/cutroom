@@ -38,7 +38,10 @@ import type {
   ReviewTurn,
 } from "../../shared/review";
 import { pendingEdit } from "../../shared/timeline/reviewChanges";
-import type { AcceptRowSchema } from "../../shared/timeline/reviewChanges";
+import type {
+  AcceptRowSchema,
+  PlacedEdit,
+} from "../../shared/timeline/reviewChanges";
 import { HttpError } from "../../shared/errors";
 import { ProjectDocumentError, isMissing, reportEditWarning } from "./store";
 import type { ProjectStore } from "./store";
@@ -847,12 +850,9 @@ export function createReviewService(store: ProjectStore) {
       };
       const reviewEntries: string[] = [];
       const humanCuts: { clipIds: string[]; marks: CutMark[] }[] = [];
-      const clipEdits: ReturnType<typeof describeMember>[] = [];
-      const latest = new Map<
-        string | null,
-        ReturnType<typeof describeMember>
-      >();
-      const compositions = new Map<string, ReturnType<typeof describeMember>>();
+      const clipEdits: PlacedEdit[] = [];
+      const latest = new Map<string | null, PlacedEdit>();
+      const compositions = new Map<string, PlacedEdit>();
       // Another timeline is an equal, so its edits are listed only where this one plays it.
       let played: Promise<Set<string>> | undefined;
       for (const entry of entries) {
@@ -919,9 +919,11 @@ export function createReviewService(store: ProjectStore) {
               }
             }
             if (detail) {
-              const row = describeMember(member, resolved);
-              if (projectMarks && row.frame !== undefined)
+              const row: PlacedEdit = describeMember(member, resolved);
+              if (projectMarks && row.frame !== undefined) {
                 row.frame = cutMarks[0]?.frame;
+                row.frames = cutMarks.map(({ frame }) => frame);
+              }
               clipEdits.push(row);
             }
             continue;
