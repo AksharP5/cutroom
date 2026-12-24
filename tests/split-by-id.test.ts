@@ -286,8 +286,32 @@ const refusals: [
       head: '<script src="draw.js"></script>',
       style: "#card { color: red; }",
     },
-    "draw.js uses code Cutroom can't follow, so it might change it.",
+    "Cutroom can't follow draw.js, which might change it.",
     { "draw.js": 'document.getElementById("ca" + "rd").remove();' },
+  ],
+  [
+    "sound inside it",
+    {
+      body: clip(
+        '<audio src="talk.mp4" data-start="0" data-duration="8"></audio>',
+      ),
+      style: "#card { border-radius: 8px; }",
+    },
+    "It holds video, sound or an element with a start time of its own.",
+  ],
+  [
+    "an element inside it that appears later",
+    { body: clip('<p id="late" data-start="4" data-duration="2"></p>') },
+    "It holds video, sound or an element with a start time of its own.",
+  ],
+  [
+    "a CSS animation and a script that move it together",
+    {
+      style: `@keyframes rise { from { transform: translateY(40px); } }
+      #card { animation: rise 0.8s ease-out; }`,
+      script: 'tl.to("#card", { scale: 1.5, duration: 8 }, 0);',
+    },
+    "A CSS animation and the script both move the same part of it.",
   ],
 ];
 for (const [name, parts, reason, files] of refusals)
@@ -309,6 +333,85 @@ for (const [name, parts, reason, files] of refusals)
     }
   });
 
+for (const [name, host, link] of [
+  ["the page that plays it", '<link rel="stylesheet" href="styles.css">', ""],
+  ["the project folder", "", '<link rel="stylesheet" href="styles.css">'],
+] as const)
+  test(`a clip in a scene file is not split when a stylesheet linked from ${name} names it`, async () => {
+    const scene = `<template><div data-composition-id="scene" data-width="320" data-height="180" data-fps="30" data-duration="8">${link}
+<div id="headline" class="clip" data-start="0" data-duration="8" data-track-index="0"></div>
+<script>window.__timelines = window.__timelines || {};
+const st = gsap.timeline({ paused: true });
+st.from("#headline", { y: 40, duration: 1 }, 0);
+window.__timelines["scene"] = st;</script></div></template>`;
+    const f = await fixture(
+      scene,
+      {
+        "index.html": page({
+          head: host,
+          body: '<div id="host" data-composition-id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="8" data-track-index="0"></div>',
+        }),
+        "styles.css": "#headline { background: cyan; }",
+      },
+      "compositions/scene.html",
+    );
+    try {
+      const refused = await f.edit({
+        type: "split",
+        clipIds: ["headline"],
+        at: 90,
+      });
+      expect(refused.status).toBe(422);
+      expect(await refused.json()).toMatchObject({
+        error:
+          "Command 1 (split): headline can't be split. styles.css names its ID.",
+      });
+      expect(await f.source()).toBe(scene);
+    } finally {
+      await f.close();
+    }
+  });
+
+test("a clip under a zoom is not split when a style rule could set its CSS animation", async () => {
+  const f = await fixture(
+    page({
+      body: `<video id="card" class="clip v" data-label="Card" src="talk.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>`,
+      style: `      #card { width: 320px; }
+      @media (prefers-reduced-motion: reduce) { .v { animation: none; } }`,
+    }),
+  );
+  try {
+    const zoom: CommandInput = {
+      type: "insert",
+      mode: "overwrite",
+      track: 2,
+      at: 60,
+      clip: {
+        kind: "adjustment",
+        duration: 120,
+        region: {
+          effect: "zoom",
+          box: { x: 0.3, y: 0.3, width: 0.4, height: 0.4 },
+          in: 30,
+          out: 30,
+        },
+      },
+    };
+    expect((await f.edit(zoom)).status).toBe(200);
+    const zoomed = await f.source();
+    const refused = await f.edit(razor);
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      error: expect.stringContaining(
+        "Cutroom and a CSS rule both set its animation",
+      ),
+    });
+    expect(await f.source()).toBe(zoomed);
+  } finally {
+    await f.close();
+  }
+});
+
 test("a split and a speed change in one edit are refused when the page animates the clip", async () => {
   const html = page({
     body: `<video id="card" class="clip" src="talk.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>`,
@@ -324,6 +427,43 @@ test("a split and a speed change in one edit are refused when the page animates 
     expect(response.status).toBe(422);
     expect(await f.source()).toBe(html);
   } finally {
+    await f.close();
+  }
+});
+
+test("Script won't restore a word into a gap between pieces of an animated clip", async () => {
+  const f = await fixture(
+    page({
+      body: `<video id="talk" class="clip" src="mute.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>`,
+      script: 'tl.to("#talk", { x: 120, duration: 6, ease: "none" }, 0);',
+    }),
+    { "mute.mp4": "media" },
+  );
+  const service = createTranscriptService(f.store, f.editInWindow);
+  try {
+    const transcript = await service.importTranscript(f.project, {
+      sourceFile: "index.html",
+      mediaPath: "mute.mp4",
+      language: "en",
+      words: [{ id: "one", text: "One", start: 2, end: 2.9 }],
+    });
+    const lift = await f.edit({
+      type: "removeRange",
+      from: 60,
+      to: 87,
+      ripple: false,
+    });
+    expect(lift.status).toBe(200);
+    const cut = await f.source();
+    await expect(
+      service.cutWords(f.project, transcript.id, {
+        wordIds: ["one"],
+        action: "restore",
+      }),
+    ).rejects.toThrow("fall out of step");
+    expect(await f.source()).toBe(cut);
+  } finally {
+    await service.dispose();
     await f.close();
   }
 });
@@ -364,6 +504,26 @@ test("Script leaves a clip the page animates alone, and still cuts one that is o
     const cut = await f.source();
     await expect(change("restore")).rejects.toThrow("fall out of step");
     expect(await f.source()).toBe(cut);
+
+    const cards = [0, 4].map(
+      (start) =>
+        `<div id="title-${start}" class="clip" data-start="${start}" data-duration="4" data-track-index="2">Title</div>`,
+    );
+    await writeFile(
+      join(f.project.path, "index.html"),
+      page({
+        body: `<video id="talk" class="clip" src="talk.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>${cards.join("")}`,
+        script: `tl.from("#title-0", { y: 40, duration: 1 }, 0);
+      tl.from("#title-4", { y: 40, duration: 1 }, 4);`,
+      }),
+    );
+    await change("cut");
+    const title = async (id: string) =>
+      (await f.read()).timeline.clips.find((item) => item.id === id);
+    expect(await title("title-0")).toMatchObject({ start: 0, duration: 90 });
+    expect(await title("title-4")).toMatchObject({ start: 90, duration: 120 });
+    await change("restore");
+    expect(await title("title-4")).toMatchObject({ start: 120, duration: 120 });
 
     await writeFile(
       join(f.project.path, "index.html"),

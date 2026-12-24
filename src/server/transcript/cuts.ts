@@ -44,6 +44,8 @@ import { hasRamp } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
 import type { Levels } from "../media/levels";
+import { CUT_FROM_ATTRIBUTE } from "../timeline/composition";
+import type { ParsedComposition } from "../timeline/composition";
 import type { CutEdge, CutNote } from "./cutNotes";
 
 const round = (number: number) => Math.round(number * 1_000_000) / 1_000_000;
@@ -743,16 +745,6 @@ function scriptRanges(
     }
   }
   const tracks = rangeTracks(timeline, true);
-  for (const clip of timeline.clips)
-    if (
-      clip.sourceRestrictions?.words &&
-      tracks.has(clip.track) &&
-      ranges.some(({ from, to }) => clip.start < from && clipEnd(clip) > to)
-    )
-      throw new HttpError(
-        422,
-        splitRefused(clip, clip.sourceRestrictions.words),
-      );
   const shortenThrough = timeline.clips
     .filter(
       (clip) =>
@@ -1405,24 +1397,31 @@ export function cutEdges(
     .filter(({ edges }) => edges.length);
 }
 
-/** Refuses an edit that would move one piece of a clip the page animates away from the one before it. */
+/**
+ * Refuses an edit that would cut a clip the page animates, or move one piece of it away from
+ * another: the animation stays where it was.
+ */
 export function keepAnimatedPieces(
-  { clips }: Timeline,
+  { timeline, elements }: ParsedComposition,
   shifts: ReadonlyMap<string, number>,
+  splitClipIds: ReadonlySet<string>,
 ) {
-  for (const clip of clips) {
+  const moved = new Map<string, number>();
+  for (const clip of timeline.clips) {
     if (!clip.sourceRestrictions?.words) continue;
-    const before = clips.find(
-      (other) =>
-        other.track === clip.track &&
-        other.src === clip.src &&
-        clipEnd(other) === clip.start,
-    );
-    if (before && (shifts.get(before.id) ?? 0) !== (shifts.get(clip.id) ?? 0))
+    if (splitClipIds.has(clip.id))
+      throw new HttpError(
+        422,
+        splitRefused(clip, clip.sourceRestrictions.words),
+      );
+    const whole = elements.get(clip.id)?.attrs[CUT_FROM_ATTRIBUTE] ?? clip.id;
+    const shift = shifts.get(clip.id) ?? 0;
+    if (shift !== (moved.get(whole) ?? shift))
       throw new HttpError(
         422,
         `Script can't change the words at a cut in ${clipName(clip)}. The page animates it, so the piece after the cut would fall out of step. Edit it in the timeline instead.`,
       );
+    moved.set(whole, shift);
   }
 }
 

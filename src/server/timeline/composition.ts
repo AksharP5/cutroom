@@ -73,6 +73,7 @@ import {
   REGION_ATTRIBUTE,
   REGION_STYLE_ATTRIBUTE,
   regionStyle,
+  regionZooms,
 } from "../../shared/timeline/regionStyle";
 import { LOOK_ATTRIBUTE, LOOK_ID, lookTrack } from "../../shared/timeline/look";
 import { SCENES, sceneRuns } from "../../shared/timeline/scene";
@@ -161,6 +162,7 @@ import {
 } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
 import {
+  hasAnimationRule,
   pageNames,
   pageUses,
   splitCheck,
@@ -694,6 +696,28 @@ function readMarkup(html: string, scope: CompositionScope) {
     linkedCode,
   };
 }
+
+/** The page's own scripts and stylesheets, without the ones Cutroom writes. */
+export const authoredCode = ({ all, html, nodes }: CompositionMarkup) =>
+  all.flatMap((element) =>
+    element.tag === "script" ||
+    (element.tag === "style" &&
+      element.attrs["data-cutroom-track-stacking"] === undefined &&
+      element.attrs["data-cutroom-titles"] === undefined &&
+      element.attrs[TRANSITION_STYLE_ATTRIBUTE] === undefined &&
+      element.attrs[KEYFRAME_STYLE_ATTRIBUTE] === undefined &&
+      element.attrs[REGION_STYLE_ATTRIBUTE] === undefined)
+      ? [
+          {
+            element,
+            text: html.slice(
+              element.openEnd,
+              nodes[element.index]!.own[1]?.[0] ?? element.end,
+            ),
+          },
+        ]
+      : [],
+  );
 
 /** Local or remote media references, as authored `src` values. */
 export function mediaSources(
@@ -1867,16 +1891,7 @@ function projectMarkup(
     }),
     ...(settings.sources && { sources: settings.sources }),
   });
-  const authored = all.filter(
-    (element) =>
-      element.tag === "script" ||
-      (element.tag === "style" &&
-        element.attrs["data-cutroom-track-stacking"] === undefined &&
-        element.attrs["data-cutroom-titles"] === undefined &&
-        element.attrs[TRANSITION_STYLE_ATTRIBUTE] === undefined &&
-        element.attrs[KEYFRAME_STYLE_ATTRIBUTE] === undefined &&
-        element.attrs[REGION_STYLE_ATTRIBUTE] === undefined),
-  );
+  const authored = authoredCode(markup);
   const parsed: ParsedComposition = {
     parseError: markup.parseError,
     html,
@@ -1900,20 +1915,10 @@ function projectMarkup(
     scripts: all
       .filter((element) => element.tag === "script")
       .map((element) => html.slice(element.openEnd, element.end)),
-    scriptsAndStyles: authored.map((element) =>
+    scriptsAndStyles: authored.map(({ element }) =>
       html.slice(element.openEnd, element.end),
     ),
-    page: pageUses(
-      authored,
-      (element) =>
-        html.slice(
-          element.openEnd,
-          nodes[element.index]!.own[1]?.[0] ?? element.end,
-        ),
-      all,
-      root,
-      linked,
-    ),
+    page: pageUses(authored, all, root, linked),
     fonts,
     mediaLengths: lengths,
   };
@@ -2193,6 +2198,8 @@ const isManagedAudioGroup = (element: SourceElement) =>
   element.attrs["data-cutroom-track"] !== undefined;
 const ROUTED_AUDIO_GROUP = "data-cutroom-audio-group";
 export const SCENE_ATTRIBUTE = "data-cutroom-scene";
+/** On a piece cut from a clip the page animates: the id of that clip. */
+export const CUT_FROM_ATTRIBUTE = "data-cutroom-cut-from";
 export const STEPS = "data-cutroom-scene-steps";
 
 function readSteps(text?: string): Clip["sceneSteps"] {
@@ -3330,6 +3337,23 @@ function sourceRestrictions(
   return Object.keys(all).length ? all : undefined;
 }
 
+const BOTH_ANIMATE =
+  "Cutroom and a CSS rule both set its animation. Splitting it could change the timing of a zoom or other motion.";
+
+/** Whether Cutroom's stylesheets animate a clip: a zoom or other region, a title, a transition or keyframes. */
+const ownAnimation = (
+  clip: Clip,
+  timeline: Timeline,
+  size: { width: number; height: number },
+) =>
+  !!(
+    clip.title ||
+    clip.keyframes ||
+    clip.region ||
+    clip.transitionIn ||
+    clip.transitionOut
+  ) || regionZooms(timeline, size).has(clip);
+
 function cutAndTextRestrictions(
   parsed: ParsedComposition,
   clip: Clip,
@@ -3365,7 +3389,14 @@ function cutAndTextRestrictions(
     }
   }
   if (referenced || hasDescendantId(element)) {
-    const { refusal, animated } = splitCheck(parsed.page, element);
+    const check = splitCheck(parsed.page, element);
+    const { animated } = check;
+    const refusal =
+      check.refusal ??
+      (hasAnimationRule(parsed.page, element) &&
+      ownAnimation(clip, parsed.timeline, compositionSize(parsed.root))
+        ? BOTH_ANIMATE
+        : undefined);
     return {
       ...(refusal && { split: refusal }),
       ...(animated && {
@@ -3428,6 +3459,14 @@ function copyMarkup(
       : []),
     ...(colorGroup !== element.attrs[COLOR_GROUP_ATTRIBUTE]
       ? [[COLOR_GROUP_ATTRIBUTE, colorGroup ?? null] as const]
+      : []),
+    ...(piece && template.sourceRestrictions?.words
+      ? [
+          [
+            CUT_FROM_ATTRIBUTE,
+            element.attrs[CUT_FROM_ATTRIBUTE] ?? template.id,
+          ] as const,
+        ]
       : []),
   ];
   if (!piece)
@@ -5214,6 +5253,19 @@ export function patchComposition(
             template,
             "The page animates it, so its speed can't change in the same edit or along the clip.",
           ),
+        );
+      if (
+        named &&
+        hasAnimationRule(parsed.page, element) &&
+        after.clips.some(
+          (item) =>
+            (item.id === clip.id || item.id === template.id) &&
+            ownAnimation(item, after, compositionSize(parsed.root)),
+        )
+      )
+        throw new TimelineError(
+          "unsupported",
+          splitRefused(template, BOTH_ANIMATE),
         );
       const piece = named
         ? splitPiece(parsed.page, element, clip.id, takenIds, {

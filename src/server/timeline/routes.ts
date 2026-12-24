@@ -923,6 +923,7 @@ export function createTimelineRoutes(
     );
     // How far each new piece's content moved, so its own animation can move with it.
     const pieceShifts = new Map<string, number>();
+    const splitClipIds = new Set<string>();
     if (origins.size) {
       const sources = new Map(
         timelineBefore.clips.map((clip) => [clip.id, clip]),
@@ -931,19 +932,20 @@ export function createTimelineRoutes(
         const origin = origins.get(clip.id);
         const source =
           origin && "copyOf" in origin && sources.get(origin.copyOf);
-        if (source)
-          pieceShifts.set(
-            clip.id,
-            frameTime(
-              Math.round(
-                ((animationOrigin(clip, last.fps) -
-                  animationOrigin(source, timelineBefore.fps)) *
-                  last.fps.num) /
-                  last.fps.den,
-              ),
-              last.fps,
+        if (!source) continue;
+        splitClipIds.add(source.id);
+        pieceShifts.set(
+          clip.id,
+          frameTime(
+            Math.round(
+              ((animationOrigin(clip, last.fps) -
+                animationOrigin(source, timelineBefore.fps)) *
+                last.fps.num) /
+                last.fps.den,
             ),
-          );
+            last.fps,
+          ),
+        );
       }
     }
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
@@ -1245,6 +1247,7 @@ export function createTimelineRoutes(
       label,
       before: current.parsed,
       shifts,
+      splitClipIds,
       history: {
         category: markers
           ? ("marker" as const)
@@ -1405,8 +1408,16 @@ export function createTimelineRoutes(
     ripples: boolean,
     /** Clips a ripple range may take whole from a track that only follows through sync lock. */
     rippleTakes?: ReadonlySet<string>,
-    /** Throws to stop the edit, given the seconds each clip's content moves. */
-    check?: (timeline: Timeline, shifts: ReadonlyMap<string, number>) => void,
+    /** Throws to stop the edit. */
+    check?: (
+      before: ParsedComposition,
+      edit: {
+        /** The seconds each clip's content moves. */
+        shifts: ReadonlyMap<string, number>;
+        /** The clips it cuts in two. */
+        splitClipIds: ReadonlySet<string>;
+      },
+    ) => void,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1421,7 +1432,7 @@ export function createTimelineRoutes(
       current,
       rippleTakes,
     );
-    check?.(current.parsed.timeline, prepared.shifts);
+    check?.(current.parsed, prepared);
     return {
       ...(await prepared.save()),
       shiftedClipIds: prepared.shiftedClipIds,

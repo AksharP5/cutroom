@@ -502,7 +502,8 @@ export function createTranscriptService(
           () => commands,
           true,
           captionIds,
-          keepAnimatedPieces,
+          (before, { shifts, splitClipIds }) =>
+            keepAnimatedPieces(before, shifts, cut ? splitClipIds : new Set()),
         ).catch((error: unknown) => {
           throw error instanceof TimelineError
             ? new HttpError(422, error.message)

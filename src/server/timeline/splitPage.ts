@@ -46,7 +46,11 @@ const HANDLER = "It has an inline event handler.";
 const HOLDS = "It holds an element Cutroom can't copy with its behaviour.";
 const REACHES_OUT =
   "It is a scene written in this page, and its script does more than animate it.";
-const NESTED_SCENE = "It holds another scene written in this page.";
+const NESTED_SCENE = "It holds another scene.";
+const TIMED_INSIDE =
+  "It holds video, sound or an element with a start time of its own.";
+const CSS_AND_SCRIPT =
+  "A CSS animation and the script both move the same part of it.";
 
 /** One element's part of a selector, such as `.card:hover`. */
 interface Compound {
@@ -73,6 +77,8 @@ interface AnimatedSelector extends NamedSelector {
   pseudo: boolean;
   /** Each animation's delay in seconds, or null when a second piece can't set its own. */
   delays: number[] | null;
+  /** The words of its animations, their names among them. Empty when it only turns animation off. */
+  words: string[];
 }
 
 interface StyleUses {
@@ -84,6 +90,8 @@ interface StyleUses {
   /** Selectors whose rules set something that depends on the elements around. */
   relative: NamedSelector[];
   animated: AnimatedSelector[];
+  /** What each `@keyframes` changes, written as scripts write it. */
+  keyframes: Map<string, string[]>;
   /** Ids drawn with, as in `fill: url(#dots)`. */
   urls: Set<string>;
   /** Whether it imports a stylesheet other than web fonts. */
@@ -268,6 +276,18 @@ const animationDelays = (value: string): number[] | null =>
           return Number.parseFloat(delay) / (/ms$/i.test(delay) ? 1000 : 1);
         });
 
+const unquoted = (text: string) => text.trim().replace(/^(["'])(.*)\1$/, "$2");
+/** A CSS property as a script names it. */
+const scriptName = (property: string) => {
+  const name = property
+    .toLowerCase()
+    .replace(/^-(?:webkit|moz)-/, "")
+    .replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
+  return /^(?:translate|rotate|scale|offset\w*)$/.test(name)
+    ? "transform"
+    : name;
+};
+
 const WEB_FONTS = /^https:\/\/fonts\.googleapis\.com\//;
 /** Properties whose effect depends on which other elements there are, or on when the element appears. */
 const RELATIVE =
@@ -280,6 +300,7 @@ function readStyle(css: string): StyleUses | null {
     placed: [],
     relative: [],
     animated: [],
+    keyframes: new Map(),
     urls: new Set(
       [...css.matchAll(/url\(\s*["']?#([^"')\s]+)/gi)].map(([, id]) => id!),
     ),
@@ -303,6 +324,10 @@ function readStyle(css: string): StyleUses | null {
         if (!WEB_FONTS.test(from ?? "")) uses.imports = true;
       }
       if (/^scope$/i.test(rule.name)) read = false;
+      if (/keyframes$/i.test(rule.name))
+        rule.walkDecls(({ prop }) =>
+          add(uses.keyframes, unquoted(rule.params), scriptName(prop)),
+        );
     });
     root.walkRules((rule) => {
       const { parent } = rule;
@@ -318,6 +343,7 @@ function readStyle(css: string): StyleUses | null {
       let relative = false;
       let delays: number[] | null | undefined;
       let fixed = false;
+      const words: string[] = [];
       rule.each((node) => {
         if (node.type !== "decl") return;
         const property = node.prop.toLowerCase().replace(/^-webkit-/, "");
@@ -326,6 +352,12 @@ function readStyle(css: string): StyleUses | null {
         if (!property.startsWith("animation")) return;
         if (node.important || /^animation-(?:timeline|range)/.test(property))
           fixed = true;
+        if (/^animation(?:-name)?$/.test(property))
+          words.push(
+            ...(node.value.match(/"[^"]*"|'[^']*'|[^\s,]+/g) ?? [])
+              .filter((word) => !/^none$/i.test(word))
+              .map(unquoted),
+          );
         if (property === "animation") delays = animationDelays(node.value);
         else if (property === "animation-delay")
           delays = animationDelays(
@@ -336,6 +368,10 @@ function readStyle(css: string): StyleUses | null {
           );
         else delays ??= delays === null ? null : [0];
       });
+      if (words.length)
+        for (let at = rule.parent; at?.type === "atrule"; at = at.parent)
+          if ("name" in at && /^(media|supports|container)$/i.test(at.name))
+            fixed = true;
       for (const selector of selectorsOf(rule.selector)) {
         const parts = partsOf(selector);
         const entry = { selector, parts, end };
@@ -351,6 +387,7 @@ function readStyle(css: string): StyleUses | null {
             ...entry,
             pseudo: /:(?:before|after)\b/i.test(selector),
             delays: fixed ? null : delays,
+            words,
           });
       }
     });
@@ -376,6 +413,11 @@ export const linkedFile = (path: string, text: string): LinkedFile =>
   /\.css$/i.test(path)
     ? { path, style: styleUses(text) }
     : { path, script: plainScript(text) };
+
+const isData = ({ type = "" }: SourceElement["attrs"]) =>
+  /json|importmap/i.test(type);
+const scriptUses = ({ type }: SourceElement["attrs"], text: string) =>
+  type === "module" ? null : plainScript(text);
 
 /** What the page links to from the web, where only GSAP and web fonts are known. */
 export const linkedAddress = (url: string): LinkedFile[] =>
@@ -412,27 +454,39 @@ export function linkedIds(
   );
 }
 
+type PageCode = readonly { element: SourceElement; text: string }[];
+
+/** Reads the scripts and stylesheets written in a page that hosts this one. */
+export const hostCode = (path: string, code: PageCode): LinkedFile[] =>
+  code.flatMap(({ element: { tag, attrs }, text }): LinkedFile[] =>
+    attrs.src !== undefined || !text.trim()
+      ? []
+      : tag === "style"
+        ? [{ path, style: styleUses(text) }]
+        : isData(attrs)
+          ? []
+          : [{ path, script: scriptUses(attrs, text) }],
+  );
+
 /** Reads the page's authored script and style elements. */
 export function pageUses(
-  authored: readonly SourceElement[],
-  textOf: (element: SourceElement) => string,
+  authored: PageCode,
   elements: readonly SourceElement[],
   root: SourceElement,
   linked: LinkedUses = { files: [], ids: new Map(), version: "" },
 ): PageUses {
   const page: PageUses = { scripts: [], styles: [], linked, root, elements };
-  for (const element of authored) {
+  for (const { element, text } of authored) {
     const { tag, attrs } = element;
-    const text = textOf(element);
     if (attrs.src !== undefined || !text.trim()) continue;
     if (tag === "style")
       page.styles.push({ element, text, path: null, uses: styleUses(text) });
-    else if (!/json|importmap/i.test(attrs.type ?? ""))
+    else if (!isData(attrs))
       page.scripts.push({
         element,
         text,
         path: null,
-        uses: attrs.type === "module" ? null : plainScript(text),
+        uses: scriptUses(attrs, text),
       });
   }
   for (const { path, style, script } of linked.files) {
@@ -601,6 +655,16 @@ function tweensOf(page: PageUses, clip: SourceElement, ids: readonly string[]) {
   return [...found];
 }
 
+const animationsOf = (page: PageUses, element: SourceElement) =>
+  page.styles.flatMap(({ uses }) =>
+    (uses?.animated ?? []).filter((rule) => picks(rule, element)),
+  );
+
+export const hasAnimationRule = (page: PageUses, element: SourceElement) =>
+  page.styles.some(({ uses }) =>
+    uses?.animated.some((rule) => picks(rule, element)),
+  );
+
 const idsIn = (elements: readonly SourceElement[]) =>
   elements.flatMap(({ attrs }) => (attrs.id ? [attrs.id] : []));
 
@@ -609,9 +673,7 @@ function delaysOf(
   page: PageUses,
   element: SourceElement,
 ): number[] | string | null {
-  const rules = page.styles.flatMap(({ uses }) =>
-    (uses?.animated ?? []).filter((rule) => picks(rule, element)),
-  );
+  const rules = animationsOf(page, element);
   const style = element.attrs.style ?? "";
   const own =
     /^(?:(?!animation)[^])*animation-delay\s*:([^;]*)(?:(?!animation)[^])*$/i.exec(
@@ -621,6 +683,7 @@ function delaysOf(
   const [rule] = rules;
   if (!rule) return null;
   if (rules.length > 1 || rule.pseudo) return CSS_ANIMATION;
+  if (rule.delays && !rule.words.length) return null;
   return (
     (own && rule.delays
       ? animationDelays(
@@ -636,11 +699,13 @@ function delaysOf(
 const TRANSFORM = /^(?:[xyz]$|[xy]Percent|scale|rotat|skew|transform$)/;
 const SIDES = /^(?:left|top|right|bottom)$/;
 /** Whether what one tween moves is part of what another does, as margin is of marginTop. */
-function sharesProperty(a: ScriptTween, b: ScriptTween) {
-  // GSAP keeps every transform of an element in one value, which a from tween starts by writing.
-  const starts = [a, b].some(({ method }) => method.startsWith("from"));
-  return a.properties.some((one) =>
-    b.properties.some((other) => {
+function sharesProperty(
+  a: readonly string[],
+  b: readonly string[],
+  starts = false,
+) {
+  return a.some((one) =>
+    b.some((other) => {
       const [x, y] = [one, other].map((name) =>
         name.startsWith("rotat") ? "rotation" : name,
       ) as [string, string];
@@ -666,7 +731,12 @@ const overlap = (
     one !== other &&
     one.position! < other.position! + other.length &&
     other.position! < one.position! + one.length &&
-    sharesProperty(one, other) &&
+    // GSAP keeps every transform of an element in one value, which a from tween starts by writing.
+    sharesProperty(
+      one.properties,
+      other.properties,
+      [one, other].some(({ method }) => method.startsWith("from")),
+    ) &&
     elements.some((element) => picks(a, element) && picks(b, element))
   );
 };
@@ -681,7 +751,7 @@ function scriptRefusal(
   for (const { element, path, uses } of page.scripts)
     if (!uses && !inside(element, clip))
       return path
-        ? `${path} uses code Cutroom can't follow, so it might change it.`
+        ? `Cutroom can't follow ${path}, which might change it.`
         : UNREAD_SCRIPT;
   const { loose } = indexOf(page);
   if (
@@ -714,6 +784,21 @@ function scriptRefusal(
     clock = tween.clock;
     if (tween.method.startsWith("from"))
       started = Math.min(started ?? Infinity, lookup.start);
+  }
+  for (const element of elements) {
+    const words = animationsOf(page, element).flatMap((rule) => rule.words);
+    const moved = page.styles.flatMap(({ uses }) =>
+      words.flatMap((word) => uses?.keyframes.get(word) ?? []),
+    );
+    if (
+      moved.length &&
+      found.some(
+        (entry) =>
+          picks(entry, element) &&
+          sharesProperty(entry.lookup.tween!.properties, moved),
+      )
+    )
+      return CSS_AND_SCRIPT;
   }
   const timed = found
     .filter(({ lookup }) => !lookup.tween!.global)
@@ -801,16 +886,26 @@ function markupRefusal(
         return HOLDS;
     }
     if (element === clip) continue;
-    if (isScene(element)) return NESTED_SCENE;
+    if (isScene(element) || attrs["data-composition-src"] !== undefined)
+      return NESTED_SCENE;
+    if (
+      !isScene(clip) &&
+      (tag === "video" || tag === "audio" || attrs["data-start"] !== undefined)
+    )
+      return TIMED_INSIDE;
     if (tag === "script" && !isScene(clip)) return HOLDS;
   }
 }
 
-/** What stops a clip the page's code names from being split, and whether the page animates it. */
+/** What stops a clip the page's code names from being split, and what animates it. */
 export function splitCheck(
   page: PageUses,
   clip: SourceElement,
-): { refusal?: string; animated: boolean } {
+): {
+  refusal?: string;
+  /** Whether the page moves it or anything in it. */
+  animated: boolean;
+} {
   const elements = within(clip);
   const ids = idsIn(elements);
   const linked = ids.find((id) => page.linked.ids.has(id));

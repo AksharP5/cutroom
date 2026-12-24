@@ -591,6 +591,7 @@ A page's styles and scripts often name a clip by its ID. When a razor, a range d
 - GSAP calls that name it, such as `tl.to("#talk", { x: 100 }, 2)`, get a copy for the second piece. If the cut moves that piece, its copies move with it. Animation that has to begin partway through goes in a small timeline of its own inside yours, which stays in Source in the Motion section.
 - A CSS animation carries on through the cut with an `animation-delay`.
 - IDs inside the clip are renamed in the second piece, along with what points at them.
+- If the page animates the clip, the second piece gets a `data-cutroom-cut-from` attribute with the first one's ID, so Script knows they belong together.
 
 Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pieces back together, and moving a piece later leaves its animation where it was, like any other clip.
 
@@ -608,11 +609,14 @@ These are refused:
 - style rules that pick the clip or its neighbours by place or attribute, as in `#title + #talk`, `:nth-child(2)` and `[data-start="0"]`
 - `url(#…)` in a stylesheet that points inside the clip, and `@import` of anything but web fonts
 - a stylesheet or script file in your project that names the clip
-- a CSS animation set by several rules or marked `!important`
+- a clip in a scene file, when a page that plays the scene names the clip in its own styles or scripts, or in a file it links to
+- a clip that holds video, sound, a scene file or an element with a `data-start` of its own. A scene written in the page may hold video, sound and timed elements
+- a CSS animation set by several rules, marked `!important` or conditional on `@media`, `@supports` or `@container`, or one that moves the same property as a tween
+- a clip that Cutroom animates too, with a zoom, keyframes or a transition, when a style rule sets its CSS animation, even to `none`
 - inline event handlers inside the clip
 - a scene written in the page whose script reaches outside it
 
-A split and a speed change in the same edit are refused for a clip the page animates. Script doesn't cut these clips either, because restored words would no longer line up with the animation. Cut them in the timeline instead. After that, Script won't bring words back at the cut.
+A split and a speed change in the same edit are refused for a clip the page animates. Script doesn't cut an animated clip in two either, because restored words would no longer line up with the animation. Cut it in the timeline instead. After that, Script refuses any change that would move one piece without the other, such as bringing the words back.
 
 Put motion like that in a [scene file](mcp.md#animated-titles), which can always be cut.
 
