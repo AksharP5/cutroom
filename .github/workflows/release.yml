@@ -38,6 +38,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          filter: blob:none
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -166,6 +167,7 @@ jobs:
           path: |
             release/${{ steps.package.outputs.archive }}
             release/${{ steps.package.outputs.checksum }}
+          compression-level: 0
           retention-days: 7
       - name: Write summary
         env:
