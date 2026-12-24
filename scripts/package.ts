@@ -165,7 +165,15 @@ try {
   await rm(output, { recursive: true, force: true });
   await rename(stage, output);
   const archive = `${output}.tar.gz`;
-  await run(["tar", "-czf", archive, "-C", release, basename(output)]);
+  await run([
+    "tar",
+    Bun.which("pigz") ? "-Ipigz" : "-z",
+    "-cf",
+    archive,
+    "-C",
+    release,
+    basename(output),
+  ]);
   const hash = createHash("sha256");
   for await (const chunk of Bun.file(archive).stream()) hash.update(chunk);
   await writeFile(
