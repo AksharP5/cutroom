@@ -413,9 +413,19 @@ export const clipEnd = (clip: Clip) => clip.start + clip.duration;
 
 /**
  * The root's length once an edit moves where its clips end: the authored tail after the last clip
- * is kept. A root kept shorter than its content never grows on its own, and an empty root is space
- * to fill, not a tail.
+ * is kept. A root kept shorter than its content never grows on its own. An empty root, and the
+ * tail when an edit `fills` it with a new clip, is space to fill.
  */
+function rootLength(
+  length: number,
+  beforeEnd: number,
+  afterEnd: number,
+  fills: boolean,
+) {
+  if (length < beforeEnd) return Math.min(length, afterEnd);
+  return fills ? Math.max(length, afterEnd) : afterEnd + length - beforeEnd;
+}
+
 export function durationAfter(
   before: Timeline,
   clips: readonly Clip[],
@@ -425,10 +435,8 @@ export function durationAfter(
     list.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
   const beforeEnd = contentEnd(before.clips);
   const afterEnd = contentEnd(clips);
-  const tail = before.duration - beforeEnd;
   if (afterEnd === beforeEnd) return unmoved;
-  if (!before.clips.length) return Math.max(before.duration, afterEnd);
-  return tail >= 0 ? afterEnd + tail : Math.min(before.duration, afterEnd);
+  return rootLength(before.duration, beforeEnd, afterEnd, !before.clips.length);
 }
 
 // Plain clips have no persisted source in-point. Track their window only while observing a batch.
@@ -675,7 +683,11 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
     });
     next = { ...next, markers };
   }
-  const settled = settle(timeline, next, state);
+  // A clip added after the last one, or without making room for it, shifts nothing.
+  const fills =
+    (command.type === "insert" || command.type === "paste") &&
+    (command.mode !== "insert" || command.at >= state.contentEnd);
+  const settled = settle(timeline, next, state, fills);
   if (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
     return settled;
   const placed = placeScenes(
@@ -3618,6 +3630,7 @@ function settle(
   before: Timeline,
   edited: Timeline,
   state?: BatchState,
+  fills = false,
 ): Timeline {
   const locked =
     state && edited.tracks === state.tracks
@@ -3727,14 +3740,13 @@ function settle(
         else if (maxOldMovedEnd >= beforeEnd) afterEnd = maxClipEnd(afterClips);
       }
       let duration = edited.duration;
-      if (afterEnd !== beforeEnd) {
-        if (!beforeLen) duration = Math.max(before.duration, afterEnd);
-        else {
-          const tail = before.duration - beforeEnd;
-          duration =
-            tail >= 0 ? afterEnd + tail : Math.min(before.duration, afterEnd);
-        }
-      }
+      if (afterEnd !== beforeEnd)
+        duration = rootLength(
+          before.duration,
+          beforeEnd,
+          afterEnd,
+          fills || !beforeLen,
+        );
       state.contentEnd = afterEnd;
       let finalClips = afterClips;
       if (state.hasStartRef || updated.some((clip) => clip.startRef !== null)) {
@@ -3817,14 +3829,13 @@ function settle(
   const afterEnd = maxClipEnd(gradedClips);
   const beforeEnd = state ? state.contentEnd : maxClipEnd(before.clips);
   let duration = edited.duration;
-  if (afterEnd !== beforeEnd) {
-    if (!before.clips.length) duration = Math.max(before.duration, afterEnd);
-    else {
-      const tail = before.duration - beforeEnd;
-      duration =
-        tail >= 0 ? afterEnd + tail : Math.min(before.duration, afterEnd);
-    }
-  }
+  if (afterEnd !== beforeEnd)
+    duration = rootLength(
+      before.duration,
+      beforeEnd,
+      afterEnd,
+      fills || !before.clips.length,
+    );
   const settled = normalizeTimeline({
     ...edited,
     duration,

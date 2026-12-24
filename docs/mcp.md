@@ -130,7 +130,7 @@ A timeline approval lists the commands in order, with clip names and timecodes w
 
 ## Project format
 
-`project_create` requires `name`. The optional `width`, `height` and `fps` default to 1920 × 1080 at 30 fps. Width and height are even, 240 to 7680 pixels, up to 7680 × 4320 in total. Pass FPS as integers, such as `{"num":60000,"den":1001}` for 59.94 fps. The new timeline is empty; its first clips set its length unless you pass `duration` in seconds.
+`project_create` requires `name`. The optional `width`, `height` and `fps` default to 1920 × 1080 at 30 fps. Width and height are even, 240 to 7680 pixels, up to 7680 × 4320 in total. Pass FPS as integers, such as `{"num":60000,"den":1001}` for 59.94 fps. The new timeline is empty; its clips set its length unless you pass `duration` in seconds. With a `duration`, clips fill that time, and the timeline gets longer once one ends after it. Whatever they leave empty at the end stays black.
 
 To change an existing project's format, read `revision` from `timeline_read`, then pass it as `expectedRevision` to `timeline_format_preview` with `format: {width, height, fps}`. The preview writes nothing and returns `movedEdges` and `maxShiftMs`, or names the timing that cannot fit. Apply it with one `timeline_edit` command such as `{"type":"setFormat","width":1080,"height":1920,"fps":{"num":60000,"den":1001}}`. Clip edges snap to the nearest new frame, ties to the later one, and inward where the source would run out. Media keeps its source timing. The reply carries the full timeline, and the change is one undo step.
 
