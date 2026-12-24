@@ -6,8 +6,8 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 
 - Cut and mix footage, [grade a clip or its source](docs/editing.md#colour), match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions. Select a video or audio clip and press Ctrl+D for Duration or R for Speed in the inspector.
 - Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Click a scene above the video tracks to select its clips, or either angle in the viewer to inspect it. [Export](docs/editing.md#export) one view throughout without changing the cut.
-- Draw on the viewer or pin a timed comment, then send your notes to an agent. Saving source in Code or through an agent keeps Cutroom's picture track order up to date.
-- Transcribe footage locally, cut and restore words in the script, and add [captions](docs/editing.md#captions) that adapt to the frame's width. Correct a caption in place without losing your spot. Press Play right after a cut to hear the edited timeline.
+- Draw on the viewer or pin a timed comment, then send your notes to an agent.
+- Transcribe footage locally and read the [script](docs/editing.md#script) by clip or in paragraphs. Cut and restore words, then press Play to hear the edit. Add [captions](docs/editing.md#captions) that fit the frame and correct a caption in place.
 - Even out dialogue levels across selected clips. Use Shift+T to [crossfade sound](docs/editing.md#transitions) and adjust the length without adding a picture dissolve. Export at -16 or -14 LUFS without changing the timeline mix.
 - Save the finished mix as a 48 kHz, 24-bit stereo WAV, with optional dialogue, music and effects stems.
 - Save chapters and SRT captions beside the video.
@@ -37,6 +37,8 @@ Create a project or open a HyperFrames folder containing `index.html`. New proje
 If playback stutters, check `logs/playback.jsonl` in the application data folder. About every five seconds during playback and when you stop, Cutroom records the project ID, frame counts and the longest gap between frames. The log stays on your computer. Cutroom rotates it at 2 MiB and keeps one backup, `playback.1.jsonl`.
 
 You can play and seek through new footage while the timeline filmstrips are still filling in. On Linux and macOS, those background jobs pause while the GPU viewer is playing or seeking.
+
+Right-click a file in Media and choose **Place on top** to add B-roll without cutting the shot underneath. If a song runs past the picture, **Trim to picture** ends it there without changing the source file.
 
 Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
 

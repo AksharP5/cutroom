@@ -749,7 +749,7 @@ option {
   padding: 0 calc(var(--panel-edge) - 6px) 0 var(--panel-edge);
   border-bottom: 0;
 }
-.panel-header .panel-views {
+:is(.panel-header, .script-layout) .panel-views {
   display: flex;
   height: var(--size-row);
   padding: 2px;
@@ -2991,6 +2991,12 @@ button.chat-steps[data-finished]:hover {
   grid-column: 1 / -1;
 }
 /* Each sentence starts on its own line, after the time it plays from. */
+.script-layout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 12px;
+}
 .transcript-sentence {
   display: grid;
   grid-template-columns: var(--time-width) minmax(0, 1fr);
@@ -3001,15 +3007,33 @@ button.chat-steps[data-finished]:hover {
   contain-intrinsic-size: auto
     calc(round(up, var(--characters) / 27, 1) * 24px + 10px);
 }
-.transcript-sentence::before {
-  content: attr(data-time);
+.transcript-words .script-time {
+  align-self: start;
   color: var(--text-tertiary);
   font-family: var(--font-num);
   font-size: var(--type-2xs);
   font-variant-numeric: tabular-nums;
+  line-height: 24px;
+  padding: 1px 0;
+}
+.script-time::after {
+  content: attr(data-time);
+}
+.transcript-words button.script-time:hover {
+  color: var(--text-primary);
+}
+.script-no-words {
+  color: var(--text-tertiary);
+  font-size: var(--type-sm);
 }
 .transcript-sentence p {
   margin: 0;
+}
+.script-run:not(:only-child) {
+  display: block;
+  content-visibility: auto;
+  contain-intrinsic-height: auto
+    calc(round(up, var(--characters) / 27, 1) * 26px);
 }
 .transcript-words {
   flex: 1 0 auto;

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { scriptLines } from "../src/client/components/scriptLines";
 import { apply } from "../src/shared/timeline/apply";
 import {
   ClipSchema,
@@ -85,6 +86,117 @@ function applyAll(
   }
   return state;
 }
+
+test("Script follows sound cuts, places a split word once and times every replay", () => {
+  const take = {
+    src: "take.mp4",
+    track: 1,
+    kind: "audio",
+    sourceDuration: 10,
+  } as const;
+  const timeline = makeTimeline(150, [
+    makeClip({
+      ...take,
+      id: "picture",
+      track: 0,
+      kind: "video",
+      hasAudio: false,
+      start: 0,
+      duration: 120,
+      mediaStart: 0,
+    }),
+    makeClip({ ...take, id: "tag", start: 120, duration: 30, mediaStart: 1 }),
+    makeClip({ ...take, id: "start", start: 0, duration: 30, mediaStart: 0 }),
+    makeClip({ ...take, id: "middle", start: 30, duration: 60, mediaStart: 1 }),
+    makeClip({ ...take, id: "quiet", start: 90, duration: 30, mediaStart: 3 }),
+  ]);
+  const view = transcriptView(
+    {
+      id: "take",
+      language: "en",
+      createdAt: "",
+      mediaPath: take.src,
+      files: new Map(),
+      sourceFile: "index.html",
+      words: [
+        { id: "one", text: "one", start: 0.1, end: 0.6 },
+        { id: "two", text: "two", start: 0.8, end: 1.2 },
+        { id: "three", text: "three", start: 2.1, end: 2.6 },
+      ],
+    },
+    timeline,
+  );
+  const { lines, words } = scriptLines(view, "Cuts");
+  expect(
+    lines.map((line) => [
+      line.clip?.id,
+      line.start,
+      line.words.map((word) => word.text),
+    ]),
+  ).toEqual([
+    ["start", 0, ["one"]],
+    ["middle", 1, ["two", "three"]],
+    ["quiet", 3, []],
+    ["tag", 4, ["two"]],
+  ]);
+  expect(words.map((word) => [word.timelineStart, word.timelineEnd])).toEqual([
+    [0.1, 0.6],
+    [0.8, 1.2],
+    [2.1, 2.6],
+    [4, 4.2],
+  ]);
+  expect(scriptLines(view, "Paragraphs").words).toEqual(words);
+});
+
+test("tight, unpunctuated speech breaks at cuts, preferring pauses left out of the edit", () => {
+  const clips = Array.from({ length: 17 }, (_, i) =>
+    makeClip({
+      id: `take-${i}`,
+      track: 1,
+      kind: "audio",
+      src: "take.wav",
+      sourceDuration: 60,
+      start: i * 72,
+      duration: 72,
+      mediaStart: i * 2.4 + (i >= 3 ? 2 : 0),
+    }),
+  );
+  const view = transcriptView(
+    {
+      id: "take",
+      language: "en",
+      createdAt: "",
+      mediaPath: "take.wav",
+      files: new Map(),
+      sourceFile: "index.html",
+      words: clips.flatMap((clip, i) =>
+        Array.from({ length: 12 }, (_, j) => ({
+          id: `${i}:${j}`,
+          text: "word",
+          start: clip.mediaStart! + j * 0.2,
+          end: clip.mediaStart! + j * 0.2 + 0.15,
+        })),
+      ),
+    },
+    makeTimeline(17 * 72, clips),
+  );
+  const { lines } = scriptLines(view, "Paragraphs");
+  expect(lines.length).toBeGreaterThan(2);
+  expect(lines.length).toBeLessThan(17);
+  expect(lines[1]!.words[0]!.id).toBe("3:0");
+  for (const line of lines) expect(line.words[0]!.id).toMatch(/:0$/);
+  const uncut = transcriptView(
+    {
+      ...view,
+      files: new Map(),
+      words: view.words
+        .slice(0, 120)
+        .map((word, i) => ({ ...word, start: i * 0.2, end: i * 0.2 + 0.15 })),
+    },
+    makeTimeline(720, [{ ...clips[0]!, duration: 720 }]),
+  );
+  expect(scriptLines(uncut, "Paragraphs").lines).toHaveLength(1);
+});
 
 test("cutCommands and restoreCommands handle overlapping pieces, razors in pauses, and unsorted words", () => {
   const words = [

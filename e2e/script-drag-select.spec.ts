@@ -285,7 +285,9 @@ test(
           new Promise<void>((resolve) =>
             requestAnimationFrame(() => resolve()),
           );
-        const words = document.querySelectorAll(".transcript-words button");
+        const words = document.querySelectorAll(
+          ".transcript-words [data-word-id]",
+        );
         const times: number[] = [];
         for (let index = first + 1; index <= first + 24; index++) {
           const word = words[index]!;
@@ -347,6 +349,11 @@ test("the script reads in timed sentences and marks the word under the playhead"
     panel.locator(".transcript-sentence", {
       has: page.getByRole("button", { name, exact: true }),
     });
+  await expect(
+    panel.getByRole("button", { name: "Cuts", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.locator(".transcript-sentence")).toHaveCount(1);
+  await panel.getByRole("button", { name: "Paragraphs" }).click();
   await expect(sentence("w79")).toContainText("w75 w76 w77 w78 w79 w80");
   await expect(sentence("w79")).toHaveAttribute("data-time", "0:38");
   await expect(panel.locator(".transcript-sentence")).toHaveCount(11);
@@ -355,4 +362,60 @@ test("the script reads in timed sentences and marks the word under the playhead"
   await expect(panel.locator("[data-current]")).toHaveText("w12");
   await panel.getByRole("button", { name: "w30", exact: true }).click();
   await expect(panel.locator("[data-current]")).toHaveText("w30");
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(panel.locator(".transcript-sentence")).toHaveCount(11);
+});
+
+test("a razor starts a new timed line, even for one word, until Undo", async ({
+  page,
+  request,
+  context,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (index) => NAMES[index]!,
+    12,
+    0.5,
+  );
+  await waitForPreview(page);
+  const lines = panel.locator(".transcript-sentence");
+  await expect(lines).toHaveCount(1);
+  await expect(panel.getByText("Tighten 0 pauses")).toHaveCount(0);
+  await panel.getByRole("button", { name: "bravo", exact: true }).click();
+  await page.locator(".edit-timeline").focus();
+  await page.keyboard.press("Control+\\");
+  await expect(lines).toHaveCount(2);
+  await expect(lines.first()).toHaveText("alpha");
+  await expect(lines.last()).toContainText("bravo charlie");
+  await lines
+    .first()
+    .getByRole("button", { name: "Select clip at 00:00:00:00" })
+    .click();
+  const clock = page.getByRole("button", {
+    name: "Current time. Click to type a time.",
+  });
+  await expect(clock).toHaveText("00:00:00:00");
+  await lines
+    .last()
+    .getByRole("button", { name: "Select clip at 00:00:00:15" })
+    .click();
+  await expect(clock).toHaveText("00:00:00:15");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  for (const layout of ["Cuts", "Paragraphs"]) {
+    await panel.getByRole("button", { name: layout, exact: true }).click();
+    await panel.getByRole("button", { name: "alpha", exact: true }).click();
+    await page.keyboard.press("Shift+ArrowRight");
+    expect(await selectedWords(page)).toEqual(["alpha", "bravo"]);
+    await page.keyboard.press("Control+c");
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe("alpha bravo");
+    await expect(panel.locator("[data-current]")).toHaveText("bravo");
+  }
+  await panel.getByRole("button", { name: "Cuts", exact: true }).click();
+  await expect(lines).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(lines).toHaveCount(1);
 });

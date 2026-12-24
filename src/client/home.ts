@@ -29,16 +29,7 @@ export const homePath = (path: string) =>
     "~",
   );
 
-/** `0:12`, `21:05`, `1:02:34`: whole seconds, hours only when there are any. */
-export function durationLabel(seconds: number): string {
-  const total = Math.round(seconds);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const minutes = Math.floor(total / 60) % 60;
-  const hours = Math.floor(total / 3600);
-  return hours
-    ? `${hours}:${pad(minutes)}:${pad(total % 60)}`
-    : `${minutes}:${pad(total % 60)}`;
-}
+export { durationLabel } from "../shared/timeline/timecode";
 
 /**
  * The frame a third of the way in, past a cold open's black or title, from the server's cached
