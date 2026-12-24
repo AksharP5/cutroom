@@ -12,7 +12,7 @@ The window and outside agents use one server for each user and port. Whoever nee
 
 The window and each `cutroom mcp` keep a request open on a Unix socket in the data folder that only your account can use. The server [stops itself](../src/server/lifetime.ts) after ten minutes with no window, page or agent connected and nothing running. Exports, agent runs, transcriptions, media imports, background removal and project copies count as running. Editing proxies and filmstrips do not, because Cutroom can build them again.
 
-Chats run in the environment of the window that connected last, so they use the account you chose for them even when an outside agent started the server.
+Chats run in the environment of the window that connected last, so they use the account you chose for them even when an outside agent started the server. All Codex chats share one process. If a Codex turn is running when a window opens with a different environment, Codex chats keep the earlier window's environment until no Codex turn is running.
 
 A request to stop goes over the same socket. The public port has no way to stop the server, so pages, previews and MCP tools cannot. The server refuses while anything is running and says what it is. When you open a version that differs from the server's, the window replaces the server, or waits for its work to finish first.
 
