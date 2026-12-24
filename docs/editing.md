@@ -36,7 +36,9 @@ Press `P` or `Ctrl+F`, double-click the picture, or use the Fullscreen button be
 
 ### Export
 
-Select **Export** to render the open timeline or scene, either in full or from In to Out. Pick a format, size, frame rate, file name and destination. New exports go to `renders` in the project. Older exports stay in `.cutroom/renders` and still appear in the list. Cutroom leaves its exports out of Media and project copies. Cutroom suggests a free name instead of replacing an existing file.
+Select **Export** to render the open timeline or scene, either in full or from In to Out. Pick a format, size, frame rate, file name and destination. New exports go to `renders` in the project. Older exports stay in `.cutroom/renders` and still appear in the list. Cutroom suggests a free name instead of replacing an existing file.
+
+You can rename the project folder or move it on the same disk. Cutroom keeps its exports in the list and leaves them out of Media and duplicates. If you replace a file in `renders` or copy the project to another disk, Cutroom treats the new files as yours. They appear in Media and can't be deleted from the export list.
 
 On a timeline with scenes, **Scene** defaults to **As cut**. Choose **Camera**, **Screen**, **Side by side** or **Inset** to use one layout throughout the exported video. The choice applies to every camera and screen piece, including locked tracks. Pieces you placed by hand follow it too: the export leaves out their position, scale and crop keyframes and any box or fit of their own, and refuses a piece that rotates with keyframes. Choose **As cut** to keep any of these. Where only one angle is available, it fills the frame. For Camera and Screen the suggested name ends in `camera` or `screen`. Clear **Include B-roll, titles and captions** to show only that angle, with black where it is absent. Sound stays as cut. Each new export starts at **As cut**. The timeline and its history don't change.
 

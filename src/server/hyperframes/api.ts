@@ -613,8 +613,8 @@ export function createHyperframesApi(
           : undefined,
       };
     },
-    published: async (id, path) =>
-      renderIndex.record(await store.get(id), path),
+    indexOutput: async (id, path, staged) =>
+      renderIndex.record(await store.get(id), path, staged),
     sourceOverrides: async (id, sources) => {
       const mixed = await readTrackMix(store, await store.get(id), sources);
       return {
@@ -894,16 +894,10 @@ export function createHyperframesApi(
                     `The ${output.filename} layer did not render: ${job.error ?? job.status}.`,
                   );
                 },
+                indexOutput: (path, staged) =>
+                  renderIndex.record(project, path, staged),
               },
             ).finally(() => pins?.release());
-            await renderIndex
-              .record(project, result.timeline)
-              .catch((error: unknown) =>
-                console.warn(
-                  `Could not add ${result.outputPath} to the project's renders:`,
-                  error instanceof Error ? error.message : error,
-                ),
-              );
             return result;
           }),
       );

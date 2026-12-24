@@ -132,11 +132,11 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         join(p.path, "renders", "Demo camera.mp4"),
       );
       expect(camera.audio).toBe(cut.audio);
-      const first = (
-        await Bun.$`ffmpeg -v error -i ${camera.outputPath} -frames:v 1 -vf scale=1:1 -pix_fmt rgb24 -f rawvideo -`.quiet()
-      ).stdout;
-      expect(first[0]).toBeGreaterThan(220);
-      expect(first[1]).toBeLessThan(25);
+      const frames = (output: string) =>
+        Bun.$`ffmpeg -v error -i ${output} -map 0:v -f hash -hash sha256 -`.text();
+      expect(await frames(camera.outputPath)).toBe(
+        await frames(cut.outputPath),
+      );
     } finally {
       await f.close();
     }

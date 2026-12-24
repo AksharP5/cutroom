@@ -3,9 +3,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   appendFile,
+  cp,
+  link,
   mkdir,
   mkdtemp,
   readdir,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -16,7 +19,10 @@ import { z } from "zod";
 import { ExportJobSchema, RendersSchema } from "../src/shared/export";
 import { AGENT_HEADER } from "../src/shared/review";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
-import { createRenderIndex } from "../src/server/hyperframes/renders";
+import {
+  createRenderIndex,
+  projectOutputs,
+} from "../src/server/hyperframes/renders";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { createMcpServer } from "../src/server/mcp/server";
 import { projectFixture } from "./project-fixture";
@@ -79,6 +85,45 @@ test("the renders list holds only files Cutroom wrote, and delete refuses everyt
 
     await index.remove(project, join(renders, "Cut.mp4"));
     expect(await readdir(renders)).not.toContain("Cut.mp4");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a staged delivery follows a project rename but neither a new file nor a copy inherits deletion rights", async () => {
+  const root = await mkdtemp(join(tmpdir(), "moved-renders-"));
+  try {
+    const project = { path: join(root, "original") };
+    const dir = join(project.path, "renders");
+    await mkdir(dir, { recursive: true });
+    const index = createRenderIndex();
+    const staged = join(dir, ".staged.mp4");
+    const movie = join(dir, "moving.mp4");
+    const cancelled = join(dir, "cancelled.mp4");
+    await writeFile(staged, "finished");
+    await index.record(project, movie, staged);
+    await index.record(project, cancelled, staged);
+    expect(await index.list(project)).toEqual([]);
+    await writeFile(cancelled, "personal");
+    await link(staged, movie);
+    expect(await projectOutputs(project, "renders/moving.mp4")).toEqual(
+      new Set(["renders/moving.mp4"]),
+    );
+    const moved = { path: join(root, "moved") };
+    await rename(project.path, moved.path);
+    const output = join(moved.path, "renders/moving.mp4");
+    expect((await index.list(moved)).map(({ path }) => path)).toEqual([output]);
+    expect(await projectOutputs(moved)).toEqual(
+      new Set(["renders/moving.mp4"]),
+    );
+    const copied = { path: join(root, "copy") };
+    await cp(moved.path, copied.path, { recursive: true });
+    expect(await index.list(copied)).toEqual([]);
+    await expect(
+      index.remove(copied, join(copied.path, "renders/moving.mp4")),
+    ).rejects.toThrow();
+    await index.remove(moved, output);
+    expect(await index.list(moved)).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

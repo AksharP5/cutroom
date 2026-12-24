@@ -314,6 +314,8 @@ export function createWorkspaceRoutes(options: {
                         throw error;
                       });
                   const file = await resolveFile(path);
+                  if (path.startsWith("renders/") && file?.info.isDirectory())
+                    return;
                   // A temp sibling is an echo only when its published file still
                   // matches the tracked write from this tab.
                   const published =

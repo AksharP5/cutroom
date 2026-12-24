@@ -428,8 +428,12 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       });
       const directory = join(project.path, "renders");
       await mkdir(directory, { recursive: true });
-      const movie = join(directory, "preview.mp4");
+      const legacy = join(project.path, ".cutroom", "renders");
+      await mkdir(legacy, { recursive: true });
+      const movie = join(legacy, "preview.mp4");
       await clip(movie, "blue");
+      const personal = join(directory, "preview.mp4");
+      await clip(personal, "red");
       await writeFile(
         join(project.path, "index.html"),
         `<!doctype html><html><head></head><body>
@@ -497,6 +501,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           body: JSON.stringify({ path }),
         });
       expect((await remove(join(layers, names[0]!))).status).toBe(404);
+      expect((await remove(personal)).status).toBe(404);
       expect((await remove(outputPath)).status).toBe(409);
       expect(
         (

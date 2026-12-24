@@ -8,7 +8,15 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  sep,
+} from "node:path";
 import type { Stats } from "node:fs";
 import { z } from "zod";
 import { isMissing, projectStatePath } from "../projects/path";
@@ -56,16 +64,28 @@ const fileAt = (path: string) =>
     },
   );
 
+function storedPath(root: string, path: string) {
+  const name = relative(root, path);
+  return isAbsolute(name) || name === ".." || name.startsWith(`..${sep}`)
+    ? path
+    : name.split(sep).join("/");
+}
+
 const readIndex = async (project: Pick<Project, "path">) => {
   const path = await projectStatePath(project, INDEX, true);
   const raw = await readFile(path, "utf8").catch((error: unknown) => {
     if (isMissing(error)) return undefined;
     throw error;
   });
-  return {
-    path,
-    renders: raw ? IndexSchema.parse(JSON.parse(raw)).renders : [],
-  };
+  const renders = raw ? IndexSchema.parse(JSON.parse(raw)).renders : [];
+  for (const render of renders) {
+    if (isAbsolute(render.path)) continue;
+    const absolute = join(project.path, render.path);
+    if (storedPath(project.path, absolute) !== render.path)
+      throw new Error("Invalid project export path.");
+    render.path = absolute;
+  }
+  return { path, renders };
 };
 
 export async function projectOutputs(
@@ -79,7 +99,7 @@ export async function projectOutputs(
   const outputs = new Set<string>();
   await Promise.all(
     renders.map(async (render) => {
-      const path = relative(project.path, render.path).split(sep).join("/");
+      const path = storedPath(project.path, render.path);
       if (!path.startsWith("renders/") || (only && path !== only)) return;
       const info = await fileAt(render.path);
       if (info && sameRender(info, render)) outputs.add(path);
@@ -125,7 +145,15 @@ export function createRenderIndex() {
     );
     return next;
   };
-  const writeIndex = async (path: string, renders: Identity[]) => {
+  const writeIndex = async (
+    root: string,
+    path: string,
+    entries: Identity[],
+  ) => {
+    const renders = entries.map((render) => ({
+      ...render,
+      path: storedPath(root, render.path),
+    }));
     await mkdir(dirname(path), { recursive: true });
     const temporary = `${path}.${randomUUID()}.tmp`;
     await writeFile(temporary, `${JSON.stringify({ renders }, null, 2)}\n`, {
@@ -198,32 +226,34 @@ export function createRenderIndex() {
 
   return {
     list,
-    /** Called once an export is published at `path`. */
-    record: (project: Pick<Project, "path">, path: string) =>
+    record: (project: Pick<Project, "path">, path: string, staged = path) =>
       queued(project, async () => {
-        const info = await fileAt(path);
+        const info = await fileAt(staged);
         if (!info) return;
         const index = await readIndex(project);
         const main = identity(path, info);
         const additions: Identity[] = [main];
         if (extname(path) === ".fcpxml") {
-          const folder = dirname(path);
+          const folder = dirname(staged);
           for (const file of await readdir(folder, {
             recursive: true,
             withFileTypes: true,
           })) {
             if (!file.isFile()) continue;
             const name = join(file.parentPath, file.name);
-            if (name === path) continue;
+            if (name === staged) continue;
             const stats = await fileAt(name);
             if (stats)
-              additions.push({ ...identity(name, stats), companion: true });
+              additions.push({
+                ...identity(join(dirname(path), relative(folder, name)), stats),
+                companion: true,
+              });
           }
         } else if (!RENDER.test(path)) {
           main.companion = true;
         }
         const replaced = new Set(additions.map(({ path }) => path));
-        await writeIndex(index.path, [
+        await writeIndex(project.path, index.path, [
           ...index.renders.filter((render) => !replaced.has(render.path)),
           ...additions,
         ]);
@@ -243,7 +273,7 @@ export function createRenderIndex() {
         const index = await readIndex(project);
         const kept = index.renders.filter((render) => render.path !== path);
         if (kept.length !== index.renders.length)
-          await writeIndex(index.path, kept);
+          await writeIndex(project.path, index.path, kept);
       }),
   };
 }

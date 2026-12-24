@@ -176,6 +176,8 @@ async function snapshot(root: string) {
   let outputs: Set<string> | undefined;
   const skip = (path: string, parent: string, name: string) =>
     LEFT_BEHIND.has(path) ||
+    (path.startsWith("renders/") &&
+      /^\.cutroom-render-[\da-z]{6}$/i.test(name)) ||
     stagedName.test(name) ||
     // Atomic writes in progress.
     (parent === ".cutroom" && name.endsWith(".tmp"));

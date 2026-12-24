@@ -413,6 +413,11 @@ export function createRenderWorkers(configuration: {
     signal: AbortSignal;
     onWait: (progress: number) => void;
   }) => Promise<{ runs: Record<string, string>; release: () => void } | null>;
+  indexOutput?: (
+    projectId: string,
+    path: string,
+    staged: string,
+  ) => Promise<void>;
   /** Told about each export once its file is in place. */
   published?: (projectId: string, path: string) => Promise<void>;
   /**
@@ -651,19 +656,14 @@ export function createRenderWorkers(configuration: {
         if (isCancelling()) return;
         publishing = true;
         published = await stat(delivery);
-        await publishFiles([...files, { staged: delivery, path: outputPath }]);
+        const outputs = [...files, { staged: delivery, path: outputPath }];
+        if (!packageLayer && configuration.indexOutput)
+          for (const { path, staged } of outputs)
+            await configuration.indexOutput(options.project.id, path, staged);
+        await publishFiles(outputs);
         state.sizeBytes = published.size;
         if (!packageLayer) {
-          // The file is already the person's; a failed record only drops it from the renders list.
-          for (const path of [outputPath, ...files.map(({ path }) => path)])
-            await configuration
-              .published?.(options.project.id, path)
-              .catch((error: unknown) =>
-                console.warn(
-                  `Could not add ${basename(path)} to the project's renders:`,
-                  error instanceof Error ? error.message : error,
-                ),
-              );
+          await configuration.published?.(options.project.id, outputPath);
           if (metadataPath)
             await writeFile(
               metadataPath,
