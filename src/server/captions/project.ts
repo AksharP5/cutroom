@@ -615,10 +615,10 @@ export function captionsView(
   [placed, ...rest]: readonly [PlacedCaptions, ...PlacedCaptions[]],
   transcript: PlayedTranscript,
   sourceFile: string,
-  html: string,
-  timeline: Timeline,
+  parsed: ParsedComposition,
 ): CaptionsView {
-  const composition = compositionFrame(html);
+  const { html, timeline } = parsed;
+  const composition = { fps: timeline.fps, ...captionsFrame(parsed, timeline) };
   const edits = captionEdits(placed.captions, transcript);
   const pieces = [placed, ...rest];
   let stale = true;
