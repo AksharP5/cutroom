@@ -26,6 +26,7 @@
 .tl-time,
 .tl-ruler > [data-unscaled],
 .tl-lanes > [data-unscaled],
+.tl-marker,
 .tl-marker span {
   --ppf: inherit;
 }
@@ -312,10 +313,15 @@
   background: var(--range-line);
   pointer-events: none;
 }
-.tl-marker {
+.tl-marker-group {
   position: absolute;
   top: var(--ruler-flag-top);
   left: calc(var(--f) * var(--ppf) * 1px - var(--size-marker-w) / 2);
+  display: flex;
+  gap: var(--space-2);
+}
+.tl-marker {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -326,7 +332,7 @@
   white-space: nowrap;
 }
 /* A name cut short by the next marker shows whole while its marker is hovered or focused. */
-.tl-marker:is(:hover, :focus-visible) {
+.tl-marker-group:is(:hover, :focus-within) {
   z-index: 2;
 }
 .tl-marker:is(:hover, :focus-visible) span {
@@ -337,7 +343,8 @@
 /* The name gives way to the next marker or in/out bracket, and hides when under 16px is left. */
 .tl-marker span {
   --room: calc(
-    (var(--next) - var(--f)) * var(--ppf) * 1px - var(--size-marker-w) - 6px
+    (var(--next) - var(--f)) * var(--ppf) * 1px / var(--count) -
+      var(--size-marker-w) - 6px
   );
   max-width: clamp(0px, (var(--room) - 16px) * 9999, var(--room));
   overflow: hidden;
@@ -378,6 +385,9 @@
   height: var(--size-marker-h);
   background: var(--marker);
   clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
+}
+.tl-marker + .tl-marker::before {
+  clip-path: circle(2px);
 }
 .tl-marker.blue,
 .tl-marker.cyan {

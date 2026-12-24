@@ -748,6 +748,13 @@ const Ruler = memo(function Ruler({
   const shown = (frame: number) => frame >= frames.from && frame < frames.to;
   const marked = range.in !== null || range.out !== null;
   const from = range.in ?? 0;
+  const flags = new Map<number, Marker[]>();
+  for (const marker of markers) {
+    if (!shown(marker.frame)) continue;
+    const group = flags.get(marker.frame);
+    if (group) group.push(marker);
+    else flags.set(marker.frame, [marker]);
+  }
   // A marker's name ends before the next thing on the ruler's bottom band.
   const stops = [
     ...markers.map((marker) => marker.frame),
@@ -812,36 +819,42 @@ const Ruler = memo(function Ruler({
           timecode={formatTimecode(range.out - range.in, fps)}
         />
       )}
-      {markers
-        .filter((marker) => shown(marker.frame))
-        .map((marker) => (
-          <button
-            key={marker.id}
-            className={`tl-marker ${marker.color}`}
-            data-unscaled
-            style={{
-              "--f": marker.frame,
-              "--next": stops.find((frame) => frame > marker.frame) ?? end * 2,
-            }}
-            title={[marker.name, marker.note, "Double-click to edit"]
-              .filter(Boolean)
-              .join("\n")}
-            aria-label={`Marker ${marker.name || formatTimecode(marker.frame, fps)}`}
-            onClick={() => onSeek(marker.frame)}
-            onDoubleClick={(event) => {
-              const box = event.currentTarget.getBoundingClientRect();
-              onOpenMarker?.(marker, { x: box.left, y: box.bottom });
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return;
-              event.preventDefault();
-              const box = event.currentTarget.getBoundingClientRect();
-              onOpenMarker?.(marker, { x: box.left, y: box.bottom });
-            }}
-          >
-            {marker.name && <span>{marker.name}</span>}
-          </button>
-        ))}
+      {[...flags].map(([frame, group]) => (
+        <div
+          key={frame}
+          className="tl-marker-group"
+          data-unscaled
+          style={{
+            "--f": frame,
+            "--next": stops.find((stop) => stop > frame) ?? end * 2,
+            "--count": group.length,
+          }}
+        >
+          {group.map((marker) => (
+            <button
+              key={marker.id}
+              className={`tl-marker ${marker.color}`}
+              title={[marker.name, marker.note, "Double-click to edit"]
+                .filter(Boolean)
+                .join("\n")}
+              aria-label={`Marker ${marker.name || formatTimecode(marker.frame, fps)}`}
+              onClick={() => onSeek(marker.frame)}
+              onDoubleClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                onOpenMarker?.(marker, { x: box.left, y: box.bottom });
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                const box = event.currentTarget.getBoundingClientRect();
+                onOpenMarker?.(marker, { x: box.left, y: box.bottom });
+              }}
+            >
+              {marker.name && <span>{marker.name}</span>}
+            </button>
+          ))}
+        </div>
+      ))}
       {inView
         .filter((span) => !wide(span))
         .map((span) => spanButton(span, true))}

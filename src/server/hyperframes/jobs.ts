@@ -76,7 +76,7 @@ export type ExportRequest = Omit<
   ExportOptions,
   "gpu" | "chapters" | "captions" | "stems"
 > & {
-  sidecars?: { filename: string; text: string }[];
+  sidecars?: { filename: string; text: string; notes?: string[] }[];
   sourceSnapshot?: Record<string, string>;
   wav?: {
     mix: Pick<MixInput, "cacheDir" | "durationFrames" | "clips">;
@@ -413,8 +413,11 @@ export function createRenderWorkers(configuration: {
     signal: AbortSignal;
     onWait: (progress: number) => void;
   }) => Promise<{ runs: Record<string, string>; release: () => void } | null>;
-  /** Told about each export once its file is in place. */
-  published?: (projectId: string, path: string) => Promise<void>;
+  indexOutput?: (
+    projectId: string,
+    path: string,
+    staged: string,
+  ) => Promise<void>;
   /**
    * Sizes the export's capture browsers to the memory free when it starts, from the document they
    * render. Without `sound` they are refused sound, which the export mixes itself.
@@ -633,6 +636,7 @@ export function createRenderWorkers(configuration: {
           return job.state.status === "failed" ? job.state.error : undefined;
         },
         outputPath,
+        notes: output?.sidecars?.flatMap(({ notes }) => notes ?? []),
         files:
           sidecars.length || options.format === "wav"
             ? [
@@ -651,28 +655,27 @@ export function createRenderWorkers(configuration: {
         if (isCancelling()) return;
         publishing = true;
         published = await stat(delivery);
-        await publishFiles([...files, { staged: delivery, path: outputPath }]);
-        state.sizeBytes = published.size;
-        if (!packageLayer) {
-          // The file is already the person's; a failed record only drops it from the renders list.
-          for (const path of [...stems.map(({ path }) => path), outputPath])
+        const outputs = [...files, { staged: delivery, path: outputPath }];
+        if (!packageLayer && configuration.indexOutput)
+          for (const { path, staged } of outputs)
             await configuration
-              .published?.(options.project.id, path)
+              .indexOutput(options.project.id, path, staged)
               .catch((error: unknown) =>
                 console.warn(
                   `Could not add ${basename(path)} to the project's renders:`,
-                  error instanceof Error ? error.message : error,
+                  error,
                 ),
               );
-          if (metadataPath)
-            await writeFile(
-              metadataPath,
-              JSON.stringify({
-                status: "complete",
-                durationMs: Math.round(performance.now() - started),
-              }),
-            );
-        }
+        await publishFiles(outputs);
+        state.sizeBytes = published.size;
+        if (metadataPath)
+          await writeFile(
+            metadataPath,
+            JSON.stringify({
+              status: "complete",
+              durationMs: Math.round(performance.now() - started),
+            }),
+          );
         state.stage = "Finished";
       };
       task = (async () => {
