@@ -222,7 +222,12 @@ export interface TimelineProps {
    */
   onTrackMenu(event: MouseEvent, anchor: Element, row: Row | null): void;
   /** A right-click in the lanes, on a clip or on empty space. */
-  onClipMenu(event: MouseEvent, anchor: Element, clip: Clip | null): void;
+  onClipMenu(
+    event: MouseEvent,
+    anchor: Element,
+    clip: Clip | null,
+    gap: Selection | null,
+  ): void;
   /** A double-clicked clip, which opens the composition it hosts. */
   onOpenClip?(clip: Clip): void;
   recording?: { track: Track; start: number } | null;
@@ -2400,10 +2405,12 @@ export function Timeline({
             }}
             onContextMenu={(event) => {
               if (event.button < 0) return;
+              const clip = gestures.menuHitAt(event)?.clip ?? null;
               onClipMenu(
                 event,
                 event.currentTarget,
-                gestures.menuHitAt(event)?.clip ?? null,
+                clip,
+                clip ? null : gestures.gapAtPointer(event),
               );
             }}
           >

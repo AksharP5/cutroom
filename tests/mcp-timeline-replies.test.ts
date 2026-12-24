@@ -500,6 +500,55 @@ test("a cut moves chapters and queued notes without changing the saved request, 
   }
 });
 
+test("an agent closes every gap in one Undo, with chapters, notes and a mark at each join", async () => {
+  const mcp = await connect();
+  try {
+    const card = (id: string, track: number, start: number, seconds: number) =>
+      `<div id="${id}" class="clip" data-start="${start}" data-duration="${seconds}" data-track-index="${track}">${id}</div>`;
+    await writeFile(
+      join(mcp.project.path, "index.html"),
+      `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-duration="16">${[
+        card("a", 0, 0, 2),
+        card("b", 0, 4, 2),
+        card("c", 0, 8, 2),
+        card("bridge", 1, 9, 3),
+        card("d", 0, 11, 2),
+        card("e", 0, 15, 1),
+      ].join("")}</main></body></html>`,
+    );
+    const edit = async (commands: unknown[]) =>
+      mcp.result("timeline_edit", {
+        expectedRevision: (await mcp.read()).revision,
+        commands,
+      });
+    await edit([{ type: "setMarker", frame: 270, name: "Third shot" }]);
+    await mcp.result("review_add", { body: "On the last shot", time: 15.5 });
+    const before = await mcp.read();
+    expect(await edit([{ type: "closeGaps" }])).toMatchObject({
+      notices: [
+        "Left 1 gap with clips on V2. Turn off sync lock on a track to close gaps without it.",
+      ],
+    });
+    const after = await mcp.read();
+    expect(
+      Object.fromEntries(
+        after.timeline.clips.map(({ id, start }) => [id, start]),
+      ),
+    ).toEqual({ a: 0, b: 60, c: 120, bridge: 150, d: 210, e: 270 });
+    expect(after.timeline.markers[0]?.frame).toBe(150);
+    expect(await mcp.result("review_list", {})).toMatchObject({
+      items: [{ time: 9.5 }],
+    });
+    expect(after.agentMarks?.map(({ frame, label }) => [frame, label])).toEqual(
+      [60, 120, 270].map((frame) => [frame, "Closed 3 gaps"]),
+    );
+    await mcp.result("history_undo", {});
+    expect((await mcp.read()).timeline).toEqual(before.timeline);
+  } finally {
+    await mcp.close();
+  }
+});
+
 test("timeline_edit answers with the next revision and only what changed", async () => {
   const mcp = await connect();
   try {

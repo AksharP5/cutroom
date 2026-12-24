@@ -1616,10 +1616,7 @@ function run(
       const tracks = rippleTracks(timeline, [track.index]);
       // Closing a gap requires that the time is empty on every track it ripples.
       const blocking = clips.find(
-        (clip) =>
-          tracks.has(clip.track) &&
-          clip.start < gap.to &&
-          clipEnd(clip) > gap.from,
+        (clip) => tracks.has(clip.track) && fillsGap(clip, gap.from, gap.to),
       );
       if (blocking) {
         const other = trackLabel(timeline, blocking.track);
@@ -1655,6 +1652,21 @@ function run(
           `Linked clips of ${clipName(clip)} on ${other} do not ripple, so closing the gap would put them out of sync. Turn on sync lock on ${other}, or unlink them.`,
         );
       }
+      return { ...timeline, clips: next };
+    }
+    case "closeGaps": {
+      const { lane, tracks, ranges } = closableGaps(timeline);
+      const next = removeTimes(clips, tracks, ranges, timeline, mint);
+      const left = laneGaps(next, lane.index);
+      const held = left.length ? gapHolders(timeline, next, tracks, left) : "";
+      if (!ranges.length)
+        throw new TimelineError(
+          left.length ? "unsupported" : "out_of_bounds",
+          left.length ? held : "There are no gaps to close.",
+        );
+      if (held) batch.onNotice(held);
+      for (const [from, to] of ranges.toReversed())
+        batch.ripples.push({ at: from, change: from - to });
       return { ...timeline, clips: next };
     }
     case "slip": {
@@ -4493,6 +4505,100 @@ export function gapAt(
     else to = Math.min(to, clip.start);
   }
   return to === Infinity ? null : { from, to };
+}
+
+/**
+ * Whether a clip keeps a gap open. Captions run over the whole video and follow the words, so they
+ * only do when the gap holds all of them.
+ */
+const fillsGap = (clip: Clip, from: number, to: number) =>
+  clip.start < to &&
+  clipEnd(clip) > from &&
+  (!clip.captions || (clip.start >= from && clipEnd(clip) <= to));
+
+/** The empty time before and between `clips`, in order. */
+function emptyRanges(clips: readonly Clip[]) {
+  const ranges: (readonly [number, number])[] = [];
+  let end = 0;
+  for (const clip of clips.toSorted((a, b) => a.start - b.start)) {
+    if (clip.start > end) ranges.push([end, clip.start]);
+    end = Math.max(end, clipEnd(clip));
+  }
+  return ranges;
+}
+
+const laneGaps = (clips: readonly Clip[], track: number) =>
+  emptyRanges(clips.filter((clip) => clip.track === track));
+
+/**
+ * The time `closeGaps` takes out: where nothing plays on the lowest picture track, or the lowest
+ * sound track without one, nor on any track that ripples with it. A gap stays when closing it
+ * would move linked clips by different amounts.
+ */
+export function closableGaps(timeline: Timeline) {
+  const { clips } = timeline;
+  const used = new Set(clips.map((clip) => clip.track));
+  const lane = timeline.tracks
+    .filter((track) => used.has(track.index))
+    .sort(
+      (a, b) =>
+        Number(a.kind === "audio") - Number(b.kind === "audio") ||
+        a.index - b.index,
+    )[0];
+  if (!lane)
+    throw new TimelineError("out_of_bounds", "There are no gaps to close.");
+  if (lane.locked)
+    throw new TimelineError(
+      "locked",
+      `Track ${trackLabel(timeline, lane.index)} is locked.`,
+    );
+  const tracks = rippleTracks(timeline, [lane.index]);
+  const moving = clips.filter((clip) => tracks.has(clip.track));
+  const captions = moving.filter((clip) => clip.captions);
+  const links = new Map<string, { first: number; last: number }>();
+  for (const { link, start } of moving) {
+    if (!link) continue;
+    const group = links.get(link);
+    links.set(link, {
+      first: Math.min(group?.first ?? start, start),
+      last: Math.max(group?.last ?? start, start),
+    });
+  }
+  for (const { link, track } of clips) {
+    const group = link && !tracks.has(track) && links.get(link);
+    if (group) group.first = 0;
+  }
+  const apart = [...links.values()].filter(({ first, last }) => first < last);
+  const ranges = emptyRanges(moving.filter((clip) => !clip.captions)).filter(
+    ([from, to]) =>
+      !captions.some((clip) => fillsGap(clip, from, to)) &&
+      !apart.some(({ first, last }) => first < to && to <= last),
+  );
+  return { lane, tracks, ranges };
+}
+
+/** Says which tracks keep the gaps left in `clips` open. */
+function gapHolders(
+  timeline: Timeline,
+  clips: readonly Clip[],
+  tracks: ReadonlySet<number>,
+  left: readonly (readonly [number, number])[],
+) {
+  const holding = new Set<number>();
+  for (const clip of clips)
+    if (
+      tracks.has(clip.track) &&
+      left.some(([from, to]) => fillsGap(clip, from, to))
+    )
+      holding.add(clip.track);
+  const gaps = `${left.length} gap${left.length === 1 ? "" : "s"}`;
+  if (!holding.size)
+    return `Left ${gaps} that would put linked clips out of sync.`;
+  const names = [...holding]
+    .sort((a, b) => a - b)
+    .map((track) => trackLabel(timeline, track))
+    .join(", ");
+  return `Left ${gaps} with clips on ${names}. Turn off sync lock on a track to close gaps without it.`;
 }
 
 interface OneParamEdit {
