@@ -278,6 +278,7 @@ export function createSyncRoutes(
         files,
         synced.map(({ offset }) => offset),
       ),
+      camera: files.camera.src,
       synced,
       notice: `Synced. ${synced
         .map(({ src, offset }) => {
