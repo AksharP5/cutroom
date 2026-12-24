@@ -277,7 +277,7 @@ test("a right-click on a gap closes that gap or every gap, each in one Undo", as
       { button: "right" },
     );
     await expect(timeline.locator("[data-gap]")).toHaveCount(1);
-    return menu(page, "Gap");
+    return menu(page, "Clip");
   };
 
   await (

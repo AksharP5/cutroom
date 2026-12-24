@@ -94,7 +94,7 @@ export function openClipMenu(
   );
   openContextMenu(
     event,
-    gap ? "Gap" : "Clip",
+    "Clip",
     clipMenuItems({
       gap: gap && {
         close: () =>
