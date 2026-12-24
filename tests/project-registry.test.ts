@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
 } from "node:fs/promises";
@@ -251,6 +252,44 @@ for (const failure of [
     },
   );
 }
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a project folder that cannot be opened says why and leaves the other projects listed",
+  async () => {
+    const fixture = await projectFixture();
+    const locked = join(fixture.directory, "locked");
+    try {
+      const readable = await fixture.store.create({ name: "Readable" });
+      const source = await fixture.store.create({ name: "Source" });
+      await mkdir(locked);
+      const path = join(locked, "footage");
+      await rename(source.path, path);
+      const project = await fixture.store.importProject({ path });
+      const opened = async (id: string) => {
+        const response = await fixture.request(`/projects/${id}`);
+        return { status: response.status, body: await response.text() };
+      };
+
+      await chmod(locked, 0o000);
+      expect((await fixture.store.list()).map(({ id }) => id).sort()).toEqual(
+        [readable.id, source.id, project.id].sort(),
+      );
+      const refused = await opened(project.id);
+      expect(refused.status).toBe(500);
+      expect(refused.body).toContain("could not be opened");
+      expect(refused.body).toContain("permission denied");
+      const gone = await opened(source.id);
+      expect(gone.status).toBe(404);
+      expect(gone.body).toContain("was not found");
+
+      await chmod(locked, 0o755);
+      expect((await opened(project.id)).status).toBe(200);
+    } finally {
+      await chmod(locked, 0o755).catch(() => {});
+      await fixture.close();
+    }
+  },
+);
 
 test("agents cannot remove a project", async () => {
   const fixture = await projectFixture();
