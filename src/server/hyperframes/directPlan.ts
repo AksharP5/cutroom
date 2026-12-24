@@ -13,6 +13,7 @@ import { toSeconds } from "../../shared/timeline/apply.ts";
 import { BACKGROUND_ATTRIBUTE } from "../../shared/timeline/background.ts";
 import { EXPORT_FOLDER } from "../matte/export.ts";
 import {
+  colourOnly,
   GRADE_ATTRIBUTE,
   needsGradeCapture,
   readGrade,
@@ -916,6 +917,9 @@ export function regionFrames(
   }
 }
 
+const activeGrade = (grade: Grade | null) =>
+  grade?.details && !grade.details.vignette ? colourOnly(grade) : grade;
+
 /** The empty markup Cutroom writes for a colour-only adjustment, the timeline's look included. */
 const ADJUSTMENT_ATTRIBUTES = new Set([
   "id",
@@ -1220,13 +1224,15 @@ export function planDirectExport(
           end: last,
           reason: `Adjustment "${id ?? "unnamed"}" affects underlying footage`,
         });
-      } else if (grade.grade) {
+      } else {
+        const active = activeGrade(grade.grade);
+        if (!active) continue;
         pictures.push(element);
         adjustments.push({
           start: first,
           end: last,
           track,
-          grade: grade.grade,
+          grade: active,
         });
       }
       continue;
@@ -1662,12 +1668,15 @@ export function planDirectExport(
       drawn = {
         reason: `The zoom on "${unzoomable.name}" needs the browser`,
       };
-    const previous = segments.at(-1);
-    if ("reason" in drawn) {
-      reason ??= drawn.reason;
-      if (previous?.kind === "capture" && previous.reason === drawn.reason)
+    const capture = (why: string) => {
+      const previous = segments.at(-1);
+      reason ??= why;
+      if (previous?.kind === "capture" && previous.reason === why)
         previous.end = end;
-      else segments.push({ kind: "capture", start, end, reason: drawn.reason });
+      else segments.push({ kind: "capture", start, end, reason: why });
+    };
+    if ("reason" in drawn) {
+      capture(drawn.reason);
       continue;
     }
     const { clip: picture, ...layer } = drawn.at(-1)!;
@@ -1693,11 +1702,44 @@ export function planDirectExport(
       overlays ? Math.min(...overlayTracks) : Infinity,
     );
     const overTitle = overlays ? gradesBetween(track, Infinity) : [];
+    const last = grades.at(-1) ?? layer.grade;
+    const vignette = last?.details?.vignette ? last.details : undefined;
+    if (
+      drawn.some(({ grade }) => grade?.details?.vignette && grade !== last) ||
+      grades.some((grade) => grade.details?.vignette && grade !== last) ||
+      overTitle.some((grade) => grade.details?.vignette) ||
+      overlays?.some(
+        (item) => typeof item !== "string" && item.grade?.details?.vignette,
+      ) ||
+      (vignette &&
+        (under.length ||
+          overlays ||
+          layer.placement ||
+          layer.shape ||
+          layer.zoom ||
+          layer.dissolve ||
+          layer.still ||
+          layer.cutout))
+    ) {
+      capture("The vignette needs the composited picture");
+      continue;
+    }
+    if (vignette && last) {
+      const colour = colourOnly(last);
+      if (layer.grade === last) {
+        if (colour) layer.grade = colour;
+        else delete layer.grade;
+      } else {
+        grades.pop();
+        if (colour) grades.push(colour);
+      }
+    }
     segments.push({
       kind: "source",
       start,
       end,
       ...layer,
+      ...(vignette && { vignette }),
       ...(picture.origin !== start && { clipStart: picture.origin }),
       ...(under.length && { under }),
       ...(overlays && { overlays }),
@@ -1904,7 +1946,6 @@ export function placedClip(
       !(entry.name === "data-color-group" && colorGroups.has(entry.value)),
   );
   if (extra) return { reason: `${id} has ${extra.name}` };
-  // FFmpeg draws the grade as a 3D LUT baked from the same stages the runtime's shader runs.
   const group = attrs["data-color-group"];
   const read = readGrade(
     attrs[GRADE_ATTRIBUTE] ??
@@ -1912,7 +1953,8 @@ export function placedClip(
   );
   if ("restriction" in read || needsGradeCapture(read.extras))
     return { reason: `${id} has a grade Cutroom cannot bake` };
-  const grade = read.grade ? { grade: read.grade } : {};
+  const active = activeGrade(read.grade);
+  const grade = active ? { grade: active } : {};
   if (image && attrs["class"] !== "clip")
     return { reason: `${id} has a class of its own` };
   if (element.childNodes.some(defaultTreeAdapter.isElementNode))

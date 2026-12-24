@@ -1,5 +1,6 @@
 import { BACKGROUND_ATTRIBUTE } from "../../shared/timeline/background.ts";
-import { GRADE_ATTRIBUTE } from "../../shared/timeline/grade.ts";
+import { GRADE_ATTRIBUTE, readGrade } from "../../shared/timeline/grade.ts";
+import { LOOK_ATTRIBUTE } from "../../shared/timeline/look.ts";
 import {
   REGION_ATTRIBUTE,
   REGION_STYLE_ATTRIBUTE,
@@ -261,6 +262,11 @@ export function planPreviewPipeline(
         reason: `${id ?? element.tagName} has no fixed start, duration and id`,
       };
     const video = element.tagName === "video";
+    if (
+      attribute(element, LOOK_ATTRIBUTE) !== undefined &&
+      "restriction" in readGrade(attribute(element, GRADE_ATTRIBUTE), "layer")
+    )
+      return { reason: `The grade on ${id} needs HyperFrames` };
     if (
       attribute(element, KEYFRAMES_ATTRIBUTE) !== undefined &&
       !(video && held.has(id))

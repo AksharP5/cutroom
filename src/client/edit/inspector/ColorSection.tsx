@@ -8,9 +8,15 @@ import {
   GRADE_PRESETS,
   LutInfoSchema,
   needsGradeCapture,
+  vignetteDefaults,
   writeGrade,
 } from "../../../shared/timeline/grade";
-import type { Grade, GradeEdit, LutInfo } from "../../../shared/timeline/grade";
+import type {
+  Grade,
+  GradeEdit,
+  LutInfo,
+  Vignette,
+} from "../../../shared/timeline/grade";
 import type { Clip, Fps } from "../../../shared/timeline/schema";
 import {
   LOOK_ID,
@@ -59,11 +65,12 @@ const NEUTRAL_HUE: CurvePoint[] = [
 
 type AdjustKey = keyof NonNullable<Grade["adjust"]>;
 
-const BASIC: readonly {
-  key: AdjustKey;
+type Control<Key> = {
+  key: Key;
   label: string;
   tip: string;
-}[] = [
+};
+const BASIC: readonly Control<AdjustKey>[] = [
   {
     key: "temperature",
     label: "Temperature",
@@ -114,6 +121,33 @@ const BASIC: readonly {
     label: "Vibrance",
     tip: "Saturation that spares skin and colour already strong.",
   },
+];
+
+const VIGNETTE: readonly Control<keyof Vignette>[] = [
+  {
+    key: "vignette",
+    label: "Vignette",
+    tip: "Darken the edges of the picture.",
+  },
+  {
+    key: "vignetteMidpoint",
+    label: "Midpoint",
+    tip: "Size of the clear centre.",
+  },
+  {
+    key: "vignetteRoundness",
+    label: "Roundness",
+    tip: "Move from square corners to a round edge.",
+  },
+  {
+    key: "vignetteFeather",
+    label: "Feather",
+    tip: "Soften the edge of the vignette.",
+  },
+];
+const controls = [
+  ...BASIC.map((control) => ({ ...control, section: "adjust" as const })),
+  ...VIGNETTE.map((control) => ({ ...control, section: "details" as const })),
 ];
 
 const SLIDER_KEYS = new Set([
@@ -767,24 +801,34 @@ export function ColorSection({
           }}
         />
       )}
-      {BASIC.map(({ key, label, tip }) => {
+      {controls.map(({ key, label, tip, section }) => {
         const { neutral, scale, limit, shown } = adjustmentScale(key);
         const step = scale === 1 ? 0.01 : 1;
-        const stored = grade?.adjust?.[key] ?? 0;
+        const initial = section === "details" ? vignetteDefaults[key] : 0;
+        const min =
+          section === "details" && key !== "vignetteRoundness" ? 0 : -limit;
+        const valueOf = (grade: Grade | null) =>
+          shown(
+            (section === "details"
+              ? grade?.details?.[key]
+              : grade?.adjust?.[key]) ?? initial,
+          );
         const stores = (value: number) =>
-          Math.min(limit, Math.max(-limit, (value - neutral) / scale));
+          Math.min(limit, Math.max(min, (value - neutral) / scale));
         const change = (value: number): GradeEdit => ({
-          adjust: { [key]: stores(value) },
+          [section]: { [key]: stores(value) },
         });
+        const reset = () =>
+          void save(`Reset ${label.toLowerCase()}`, change(shown(initial)));
         return (
           <ValueField
             key={`${clip.id}:${scope}:${key}`}
             label={label}
-            value={shown(stored)}
-            live={shown(live?.adjust?.[key] ?? 0)}
-            initial={neutral}
+            value={valueOf(grade)}
+            live={valueOf(live)}
+            initial={shown(initial)}
             unit="number"
-            min={shown(-limit)}
+            min={shown(min)}
             max={shown(limit)}
             step={step}
             fps={fps}
@@ -794,10 +838,10 @@ export function ColorSection({
               <GradeSlider
                 key={`${clip.id}:${scope}:${key}`}
                 label={label}
-                value={shown(stored)}
-                min={shown(-limit)}
+                value={valueOf(grade)}
+                min={shown(min)}
                 max={shown(limit)}
-                neutral={shown(0)}
+                neutral={shown(initial)}
                 step={step}
                 disabled={locked}
                 onPreview={(value) => draft(change(value))}
@@ -805,18 +849,10 @@ export function ColorSection({
                 onCommit={(value) =>
                   commit(`Set ${label.toLowerCase()}`, change(value))
                 }
-                onReset={() =>
-                  void save(`Reset ${label.toLowerCase()}`, {
-                    adjust: { [key]: 0 },
-                  })
-                }
+                onReset={reset}
               />
             }
-            onReset={() =>
-              void save(`Reset ${label.toLowerCase()}`, {
-                adjust: { [key]: 0 },
-              })
-            }
+            onReset={reset}
             onPreview={(value) => draft(change(value))}
             onCancel={() => cancelGradePreview(clip.id)}
             onCommit={(value) => {

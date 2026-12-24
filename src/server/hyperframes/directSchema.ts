@@ -3,7 +3,7 @@ import {
   ExportCaptureNoteSchema,
   ExportRangeSchema,
 } from "../../shared/export.ts";
-import { GradeSchema } from "../../shared/timeline/grade.ts";
+import { GradeSchema, VignetteSchema } from "../../shared/timeline/grade.ts";
 
 const frame = z.number().int().nonnegative();
 const edge = z.number().nonnegative();
@@ -99,6 +99,7 @@ const SourceSegmentSchema = SourceLayerSchema.extend({
   kind: z.literal("source"),
   start: frame,
   end: frame,
+  vignette: VignetteSchema.optional(),
   /** Captured overlay ids and prepared cutouts in paint order. */
   overlays: z
     .array(

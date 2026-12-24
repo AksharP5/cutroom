@@ -274,30 +274,32 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       // The grade moves the picture a long way; the checks below are far tighter.
       expect(difference(graded, ungraded).mean).toBeGreaterThan(15);
 
-      const exported = z.object({ jobId: z.string() }).parse(
-        await (
-          await fetch(
-            `${server.url.origin}/api/projects/${project.id}/export`,
-            {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({
-                range: { start: 0, end: 60 },
-                quality: "high",
-                directory: project.path,
-                filename: "graded.mp4",
-              }),
-            },
-          )
-        ).json(),
-      );
-      const progress = await fetch(
-        `${server.url.origin}/api/render/${exported.jobId}/progress`,
-      );
-      expect(await progress.text()).toContain('"status":"complete"');
-      const video = await Bun.file(join(project.path, "graded.mp4")).bytes();
+      const render = async (filename: string) => {
+        const exported = z.object({ jobId: z.string() }).parse(
+          await (
+            await fetch(
+              `${server.url.origin}/api/projects/${project.id}/export`,
+              {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  range: { start: 0, end: 60 },
+                  quality: "high",
+                  directory: project.path,
+                  filename,
+                }),
+              },
+            )
+          ).json(),
+        );
+        const progress = await fetch(
+          `${server.url.origin}/api/render/${exported.jobId}/progress`,
+        );
+        expect(await progress.text()).toContain('"status":"complete"');
+        return pixels(await Bun.file(join(project.path, filename)).bytes(), 15);
+      };
       // FFmpeg's LUT against the browser's shader, through two 4:2:0 encodes.
-      const drawn = difference(graded, await pixels(video, 15));
+      const drawn = difference(graded, await render("graded.mp4"));
       expect(drawn.mean).toBeLessThan(2);
       expect(drawn.max).toBeLessThan(20);
 
@@ -318,6 +320,33 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const again = difference(graded, await view());
       expect(again.mean).toBeLessThan(1);
       expect(again.max).toBeLessThan(12);
+      await edit([
+        {
+          type: "setLook",
+          grade: {
+            details: {
+              vignette: 0.83,
+              vignetteMidpoint: 0.26,
+              vignetteFeather: 0.4,
+              vignetteRoundness: -0.65,
+            },
+          },
+        },
+      ]);
+      const vignette = await view();
+      expect(difference(vignette, graded).mean).toBeGreaterThan(15);
+      expect(
+        planDirectExport(
+          await readFile(join(project.path, "index.html"), "utf8"),
+          { num: 30, den: 1 },
+          null,
+        ),
+      ).toMatchObject({
+        segments: [{ kind: "source", vignette: { vignette: 0.83 } }],
+      });
+      const edges = difference(vignette, await render("vignette.mp4"));
+      expect(edges.mean).toBeLessThan(2);
+      expect(edges.max).toBeLessThan(20);
     } finally {
       await client.close();
       await api.dispose();

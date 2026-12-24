@@ -3509,6 +3509,11 @@ function lookEdits(
     if (before.look && element) onRemove?.(element);
     return before.look ? lookRemoval(parsed) : [];
   }
+  if (element && !before.look) {
+    const existing = readGrade(element.attrs[GRADE_ATTRIBUTE], "layer");
+    if ("restriction" in existing)
+      throw new TimelineError("unsupported", existing.restriction);
+  }
   const placement = [
     ["data-start", "0"],
     ["data-duration", duration],
