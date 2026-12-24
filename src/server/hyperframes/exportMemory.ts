@@ -29,8 +29,15 @@ const furtherBrowserShare = 2;
  */
 const encoderBytes = (outputPixels: number, prores: boolean) =>
   Math.max(1, ((prores ? 0.55 : 0.4) * outputPixels) / 1e6) * GiB;
-/** HyperFrames' captured-frame cache, which grows to 1.5 GB. */
-const cacheBytes = (frames: number) => Math.min(1.5, frames / 1024) * GiB;
+/**
+ * HyperFrames' cache of extracted frames. A marked or partly captured export keeps them at the
+ * footage's own size, so 4K footage would fill the 1.5 GB it allows by default. Frames are drawn in
+ * order and rarely again, so a smaller cache costs no time.
+ */
+export const FRAME_CACHE_MB = 256;
+/** That cache, and as much again for the frames being read. */
+const cacheBytes = (frames: number) =>
+  Math.min((2 * FRAME_CACHE_MB) / 1024, frames / 1024) * GiB;
 /** Left free for the editor, the desktop and everything else running. */
 const reserveBytes = 2 * GiB;
 /**
