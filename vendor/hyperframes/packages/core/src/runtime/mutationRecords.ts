@@ -1,3 +1,5 @@
+// Modified by Cutroom to keep canvases the runtime adds to graded clips from counting as edits to the
+// composition.
 import { HF_AUDIO_GROUP_TAG } from "../audioGroups";
 
 // Read for timing beyond their attributes; scripts can register timelines.
