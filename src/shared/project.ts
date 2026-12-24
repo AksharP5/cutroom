@@ -108,6 +108,8 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
       timelineStart: z.number().nullable(),
       /** Where the word stops on the timeline; null with `timelineStart`. */
       timelineEnd: z.number().nullable(),
+      /** Another clip, such as a title, plays between the word before and this one, so they have no pause to tighten. */
+      afterInsert: z.boolean().optional(),
     }),
   ),
   duration: z.number().nonnegative(),
