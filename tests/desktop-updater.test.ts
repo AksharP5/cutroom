@@ -18,11 +18,12 @@ import {
   confirmInstallTrial,
   FAILED_MARKER,
   installDesktop,
+  managedInstall,
   ROLLBACK_MARKER,
   stageInstallVersion,
   TRIAL_MARKER,
 } from "../scripts/install";
-import { connectLocalServer, PortConflictError } from "../src/desktop/runtime";
+import { connectLocalServer, PortConflictError } from "../src/local/server";
 import {
   checkServerBusy,
   createDesktopUpdater,
@@ -31,7 +32,6 @@ import {
   sweepStaleInstallTemps,
   validateArchiveEntries,
 } from "../src/desktop/updater";
-import { resolveManagedMcpPaths } from "../src/server/app";
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 const tempDirs: string[] = [];
@@ -315,7 +315,7 @@ test("updater sweeps stale temp folders at startup without touching active ones"
   ).toBe(true);
 });
 
-test("resolveManagedMcpPaths uses app/current for managed installs and leaves source checkouts alone", async () => {
+test("managedInstall uses app/current for managed installs and leaves source checkouts alone", async () => {
   const root = await makeTempDir("cutroom-mcp-paths-");
   const dataHome = join(root, "share");
   const binHome = join(root, "bin");
@@ -326,18 +326,17 @@ test("resolveManagedMcpPaths uses app/current for managed installs and leaves so
   );
   const installed = await installDesktop({ source: pkg, dataHome, binHome });
   const appRoot = join(installed.installed, "resources/app");
-  const bunExec = join(installed.installed, "resources/runtime/bin/bun");
 
-  expect(resolveManagedMcpPaths(appRoot, bunExec)).toEqual({
-    root: join(dataHome, "cutroom/app/current/resources/app"),
-    execPath: join(dataHome, "cutroom/app/current/resources/runtime/bin/bun"),
+  const current = join(dataHome, "cutroom/app/current");
+  expect(managedInstall(appRoot)).toEqual({
+    installRoot: join(dataHome, "cutroom/app"),
+    current,
+    root: join(current, "resources/app"),
+    runtimeBin: join(current, "resources/runtime/bin"),
   });
 
   // Unmanaged source checkout stays untouched.
-  expect(resolveManagedMcpPaths(process.cwd(), process.execPath)).toEqual({
-    root: process.cwd(),
-    execPath: process.execPath,
-  });
+  expect(managedInstall(process.cwd())).toBeUndefined();
 });
 
 test("updater downloads, verifies SHA-256, stages without switching yet, activates with trial markers, keeps previous version, and survives failing update-desktop-database", async () => {

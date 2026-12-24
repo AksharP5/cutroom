@@ -11,7 +11,7 @@ import { ProjectDocumentSchema, ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { positionField, scrubHandle } from "./position-helpers";
-import { historyStep } from "./menus";
+import { historyStep, openMenuGroup } from "./menus";
 
 const exec = promisify(execFile);
 const db = (level: number) => 10 ** (level / 20);
@@ -624,7 +624,9 @@ test("track membership follows splits, moves, clipboard snapshots and history; c
   await page.goto(`/#project/${project.id}`);
   const head = page.getByRole("group", { name: "A2: Audio 2", exact: true });
   await head.click({ button: "right" });
-  await page
+  await (
+    await openMenuGroup(page, "Height of all tracks")
+  )
     .getByRole("menuitemradio", { name: "Compact", exact: true })
     .click();
   await head.click({ button: "right" });

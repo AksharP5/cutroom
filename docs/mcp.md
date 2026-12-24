@@ -1,6 +1,10 @@
 # MCP tools
 
-In **Settings → Agents**, copy the **MCP address** for HTTP or choose **Copy command** for the stdio bridge. Use the bridge for `media_import`. Keep Cutroom running for either connection. The HTTP endpoint at `/mcp` accepts only loopback origins.
+Give your agent the command `cutroom mcp`. It works with the window open or closed, and every tool is available. In **Settings → Agents**, **Copy command** gives the same command for your copy of Cutroom.
+
+The first tool call starts Cutroom's background server if it isn't running. When Cutroom updates, the connection stays open and the agent gets the new version's tools.
+
+You can also connect over HTTP with the **MCP address** in Settings. Cutroom must already be running, and `media_import` is not available. Run `cutroom server` to keep it running without a window. The endpoint at `/mcp` accepts only loopback origins.
 
 | Tool                                                            | Behavior                                                                       |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -103,6 +107,8 @@ A timeline approval lists the commands in order, with clip names and timecodes w
 `project_create` requires `name`. The optional `width`, `height` and `fps` default to 1920 × 1080 at 30 fps. Width and height are even, 240 to 7680 pixels, up to 7680 × 4320 in total. Pass FPS as integers, such as `{"num":60000,"den":1001}` for 59.94 fps. The new timeline is empty; its first clips set its length unless you pass `duration` in seconds.
 
 To change an existing project's format, read `revision` from `timeline_read`, then pass it as `expectedRevision` to `timeline_format_preview` with `format: {width, height, fps}`. The preview writes nothing and returns `movedEdges` and `maxShiftMs`, or names the timing that cannot fit. Apply it with one `timeline_edit` command such as `{"type":"setFormat","width":1080,"height":1920,"fps":{"num":60000,"den":1001}}`. Clip edges snap to the nearest new frame, ties to the later one, and inward where the source would run out. Media keeps its source timing. The reply carries the full timeline, and the change is one undo step.
+
+`{"type":"setMotionBlur","motionBlur":"subtle"}` blurs fast-moving elements along their path over a whole timeline, in playback and export. `motionBlur` is `"off"`, `"subtle"` or `"strong"`. `timeline_read` returns `timeline.motionBlur`, left out when it is off, or `"custom"` for settings written by hand in the source; the command replaces those. A paused frame stays sharp in the viewer, and so do `timeline_view` and saved frames. Exports take longer while it is on. Scenes refuse the command, because they take motion blur from the timeline they play in.
 
 ## Timeline
 

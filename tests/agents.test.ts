@@ -27,6 +27,10 @@ import type {
   RuntimeOptions,
 } from "../src/server/agents/runtime";
 import { toolCalls } from "../src/server/agents/runtime";
+import {
+  adoptEnvironment,
+  environmentVersion,
+} from "../src/server/agents/environment";
 import { createProjectStore } from "../src/server/projects/store";
 import { createReviewService } from "../src/server/projects/review";
 
@@ -776,6 +780,46 @@ describe("agent conversations", () => {
         attachments: [],
       }),
     ).rejects.toThrow("closed");
+  });
+
+  test("a chat's next turn starts again in the environment of a window that has since opened", async () => {
+    const before = { ...process.env };
+    cleanup.push(() =>
+      adoptEnvironment(
+        Object.fromEntries(
+          Object.entries(before).flatMap(([name, value]) =>
+            value === undefined ? [] : [[name, value]],
+          ),
+        ),
+      ),
+    );
+    const started: Array<string | undefined> = [];
+    const { project, service } = await setup({
+      ...factory(async () => {}),
+      create: () => {
+        started.push(process.env.CLAUDE_CONFIG_DIR);
+        return {
+          environment: environmentVersion,
+          send: async () => {},
+          interrupt: async () => {},
+          dispose: () => {},
+        };
+      },
+    });
+    const { id } = await service.create({
+      projectId: project.id,
+      provider: "claude",
+    });
+    const turn = async () => {
+      await service.send(id, { text: "Go on", skills: [], attachments: [] });
+      await idle(service, id);
+    };
+    adoptEnvironment({ PATH: before.PATH ?? "", CLAUDE_CONFIG_DIR: "/first" });
+    await turn();
+    await turn();
+    adoptEnvironment({ PATH: before.PATH ?? "", CLAUDE_CONFIG_DIR: "/second" });
+    await turn();
+    expect(started).toEqual(["/first", "/second"]);
   });
 
   test("disposed native runtimes cannot change or interrupt the next conversation turn", async () => {

@@ -25,6 +25,9 @@ test("source creation is exclusive, undoable, and uses the existing source path 
     expect(created.status).toBe(200);
     const source = SourceSchema.parse(await created.json());
     expect(source.content).toBe(content);
+    expect(
+      await (await fixture.request(`/projects/${project.id}/history`)).json(),
+    ).toMatchObject({ nextUndo: { label: `Create ${path}` } });
     expect((await write(path)).status).toBe(409);
     expect(await readFile(join(project.path, path), "utf8")).toBe(content);
     expect((await write(path, "stale")).status).toBe(409);

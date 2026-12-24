@@ -362,3 +362,88 @@ test("a missing composition root offers the source and undo from the timeline", 
   await timeline.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(timeline.locator("[data-clip]")).toHaveCount(3);
 });
+
+test("New file and New folder make source files by the project's path rules, each one undo step", async ({
+  page,
+  request,
+}) => {
+  const { project } = await cardsProject(request);
+  await page.goto(`/#project/${project.id}`);
+  const code = await openCode(page);
+  const files = code.getByRole("navigation", { name: "Project files" });
+  const exists = (path: string) =>
+    readFile(join(project.path, path), "utf8").then(
+      () => true,
+      () => false,
+    );
+
+  // A refused name keeps the field open to correct it.
+  await files.getByRole("button", { name: "New file" }).click();
+  const fileName = files.getByRole("textbox", { name: "New file name" });
+  await expect(fileName).toBeFocused();
+  await page.keyboard.type("package.json");
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByText("tool configuration are protected"),
+  ).toBeVisible();
+  await fileName.fill("index.html");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("index.html already exists.")).toBeVisible();
+  await fileName.fill("look.css");
+  await page.keyboard.press("Enter");
+  await expect(fileName).toHaveCount(0);
+  await expect(files.getByRole("button", { name: "look.css" })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+
+  // The new file has the keyboard, so typing goes into it and Save writes it.
+  await expect(code.locator(".cm-content")).toBeFocused();
+  await page.keyboard.type("main ");
+  await page.keyboard.press("Control+s");
+  await expect
+    .poll(() => readFile(join(project.path, "look.css"), "utf8"))
+    .toBe("main ");
+
+  // A folder comes with its first file, and naming neither leaves nothing behind.
+  await files.getByRole("button", { name: "New folder" }).click();
+  await page.keyboard.type("scenes");
+  await page.keyboard.press("Enter");
+  await expect(files.getByText("scenes", { exact: true })).toBeVisible();
+  await expect(fileName).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(files.getByText("scenes", { exact: true })).toHaveCount(0);
+  await expect(files.getByRole("button", { name: "New file" })).toBeFocused();
+  await files.getByRole("button", { name: "New folder" }).click();
+  await page.keyboard.type("scenes");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("orbit.js");
+  await page.keyboard.press("Enter");
+  await expect(files.getByRole("button", { name: "orbit.js" })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  expect(await exists("scenes/orbit.js")).toBe(true);
+
+  await files.getByText("scenes", { exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New file", exact: true }).click();
+  await expect(fileName).toBeFocused();
+  await page.keyboard.type("moon.js");
+  // Clicking away makes the file too, and leaves what was clicked open.
+  await files.getByRole("button", { name: "look.css" }).click();
+  await expect(files.getByRole("button", { name: "moon.js" })).toBeVisible();
+  await expect(files.getByRole("button", { name: "look.css" })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  expect(await exists("scenes/moon.js")).toBe(true);
+
+  await historyStep(page, "Undo");
+  await expect(files.getByRole("button", { name: "moon.js" })).toHaveCount(0);
+  await historyStep(page, "Undo");
+  await expect(files.getByText("scenes", { exact: true })).toHaveCount(0);
+  expect(await exists("scenes/orbit.js")).toBe(false);
+  await historyStep(page, "Redo");
+  await expect.poll(() => exists("scenes/orbit.js")).toBe(true);
+  expect(await exists("look.css")).toBe(true);
+});
