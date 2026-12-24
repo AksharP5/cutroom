@@ -4692,6 +4692,24 @@ function installPreviewBridge(
                 ? `${selector} .caption-group{font-size:${data.fontSize}px!important}`
                 : ""),
           );
+          if ("color" in data && typeof data.color === "string") {
+            const index = captionDraft.insertRule(
+              `${selector} .caption-word{}`,
+            );
+            const rule = captionDraft.cssRules[index];
+            if (rule instanceof CSSStyleRule) {
+              rule.style.setProperty("color", data.color, "important");
+              if (
+                "backgroundColor" in data &&
+                typeof data.backgroundColor === "string"
+              )
+                rule.style.setProperty(
+                  "background-color",
+                  data.backgroundColor,
+                  "important",
+                );
+            }
+          }
           return;
         }
         case "caption-font": {
@@ -5350,6 +5368,7 @@ function installPreviewBridge(
               throw new Error("The preview document changed.");
             nextScenes[name] = hash;
           }
+          const draft = captionDraft.cssRules[0];
           const sceneSwaps = shownNames.flatMap((name) => {
             if (nextScenes[name] === timingScenes[name]) return [];
             const parts: unknown = Reflect.get(sceneParts, name);
@@ -6082,6 +6101,13 @@ function installPreviewBridge(
               await swapScenes(
                 `<!doctype html><html><head><meta name="hf-scene-parts" content="${manifest}"></head><body>${sceneSwaps.join("")}</body></html>`,
               );
+              if (
+                draft &&
+                draft === captionDraft.cssRules[0] &&
+                "keepCaptionDraft" in data &&
+                data.keepCaptionDraft === false
+              )
+                captionDraft.replaceSync("");
             }
             // The table of the timing just written; without one, the runtime's times stand.
             pictureTable = pictures.readPictureTable(

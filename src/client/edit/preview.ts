@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { captionPaint } from "../../shared/captions";
 import type { pictureLayer } from "../pipeline/compositor";
 import { ZOOMS_ASIDE } from "../../shared/timeline/regionStyle";
 import { reportEditorError, showToast } from "../workspace";
@@ -179,6 +180,7 @@ let pictureTarget: {
     transcriptId: string,
     bottom: number | null,
     fontSize: number | null,
+    paint?: ReturnType<typeof captionPaint>,
   ): (saved: boolean) => void;
   captionBoxes(transcriptId: string): Promise<ShownClip[] | undefined>;
   audition(version: number, listed: boolean): void;
@@ -222,8 +224,9 @@ export function previewCaption(
   transcriptId: string,
   bottom: number | null,
   fontSize: number | null,
+  paint?: ReturnType<typeof captionPaint>,
 ) {
-  return pictureTarget?.caption(transcriptId, bottom, fontSize);
+  return pictureTarget?.caption(transcriptId, bottom, fontSize, paint);
 }
 
 export async function captionBounds(transcriptId: string) {
@@ -835,10 +838,11 @@ export function connectPreview(
       transcriptId: string,
       bottom: number | null,
       fontSize: number | null,
+      paint?: ReturnType<typeof captionPaint>,
     ) => {
       const draft = { pending: bottom !== null || fontSize !== null };
       captionDraft = draft;
-      send("caption-layout", { transcriptId, bottom, fontSize });
+      send("caption-layout", { transcriptId, bottom, fontSize, ...paint });
       return (saved: boolean) => {
         draft.pending = false;
         if (!saved && draft === captionDraft)
@@ -1375,6 +1379,7 @@ export function connectPreview(
         {
           timing: snapshot.timing,
           scenes: snapshot.scenes,
+          keepCaptionDraft: savedDraft !== captionDraft,
           pictures: snapshot.pictures,
           mixSignature: snapshot.mix.signature,
           gains: snapshot.mix.gains,
