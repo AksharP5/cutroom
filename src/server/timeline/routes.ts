@@ -324,6 +324,7 @@ function rippleDiff(
   origins: ReadonlyMap<string, ClipOrigin>,
   cutTracks: ReadonlySet<number>,
   ripples: Ripple[],
+  allRipples: Ripple[],
 ) {
   const afterById = new Map(after.clips.map((clip) => [clip.id, clip]));
   const beforeById = new Map(before.clips.map((clip) => [clip.id, clip]));
@@ -357,10 +358,6 @@ function rippleDiff(
   );
   const shiftedClipIds = new Set<string>();
   const shiftedByDelta = new Map<number, number>();
-  const survivingByTrack = new Map<
-    number,
-    Array<{ beforeStart: number; delta: number }>
-  >();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
   const movement: Movement = { ripples, splits: [], removed: [] };
   const parents = new Map<string, string>();
@@ -382,11 +379,6 @@ function rippleDiff(
       continue;
     }
     const delta = next.start - prev.start;
-    if (next.track === prev.track) {
-      const list = survivingByTrack.get(prev.track) ?? [];
-      list.push({ beforeStart: prev.start, delta });
-      survivingByTrack.set(prev.track, list);
-    }
     if (
       delta !== 0 &&
       !namedClipIds.has(prev.id) &&
@@ -400,7 +392,7 @@ function rippleDiff(
   }
 
   const cutFrames = new Set<number>(shiftedByDelta.values());
-  for (const [track, spans] of removedByTrack) {
+  for (const spans of removedByTrack.values()) {
     spans.sort((a, b) => a.from - b.from || a.to - b.to);
     const merged: Array<{ from: number; to: number }> = [];
     for (const span of spans) {
@@ -408,17 +400,8 @@ function rippleDiff(
       if (last && span.from <= last.to) last.to = Math.max(last.to, span.to);
       else merged.push({ ...span });
     }
-    const surviving = (survivingByTrack.get(track) ?? []).sort(
-      (a, b) => a.beforeStart - b.beforeStart,
-    );
-    for (const { from } of merged) {
-      let delta = 0;
-      for (const clip of surviving) {
-        if (clip.beforeStart >= from) break;
-        delta = clip.delta;
-      }
-      cutFrames.add(Math.max(0, from + delta));
-    }
+    for (const { from } of merged)
+      cutFrames.add(ripplePosition(from, allRipples, true).frame);
   }
 
   return {
@@ -782,6 +765,7 @@ export function createTimelineRoutes(
           lengths.set(clip.src, clip.sourceDuration);
     const origins = new Map<string, ClipOrigin>();
     const ripples: Ripple[] = [];
+    const allRipples: Ripple[] = [];
     const shifts = new Map<string, number>();
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
@@ -825,6 +809,7 @@ export function createTimelineRoutes(
       (plan && format && placeScenes(plan.timeline, format, sizes)) ??
         applyAll(timelineBefore, batch.commands, {
           ripples,
+          allRipples,
           composition,
           joinSourceRefusal,
           rippleTakes,
@@ -1226,6 +1211,7 @@ export function createTimelineRoutes(
       origins,
       new Set(cuts.keys()),
       ripples,
+      allRipples,
     );
     return {
       label,
