@@ -22,6 +22,7 @@ import type { MediaInfo } from "../../shared/media";
 import type { TimelineView } from "../../shared/timeline/schema";
 import { trackLabel } from "../../shared/timeline/apply";
 import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
+import { RunningWorkSchema } from "../../shared/project";
 import { api, json, mediaUrl, reportCommittedEntry } from "../api";
 import {
   fetchMediaReady,
@@ -724,6 +725,26 @@ export function MediaPanel({
   );
   const cutroomUrl = `/projects/${encodeURIComponent(projectId)}`;
 
+  const [ffmpeg, setFfmpeg] = useState<"ready" | "missing" | "checking">(
+    "ready",
+  );
+  const readFfmpeg = () =>
+    api("/status", z.object({ ffmpeg: z.boolean() })).then(
+      (status) => status.ffmpeg,
+    );
+  useEffect(() => {
+    void readFfmpeg()
+      .then((found) => setFfmpeg(found ? "ready" : "missing"))
+      .catch((error: unknown) => console.warn("Status failed", error));
+  }, []);
+  const checkFfmpeg = async () => {
+    setFfmpeg("checking");
+    const found = await readFfmpeg().catch(() => false);
+    // Lengths, pictures and waveforms that failed without FFmpeg are all read again.
+    if (found) window.location.reload();
+    else setFfmpeg("missing");
+  };
+
   const latestLoad = useRef(0);
   const active = useRef(false);
   useEffect(() => {
@@ -1025,6 +1046,47 @@ export function MediaPanel({
     }
   }
 
+  // An import goes on when its window closes; the next window shows it until it ends.
+  useEffect(() => {
+    if (!desktop) return;
+    const request = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let found = false;
+    async function follow() {
+      const { mediaImport } = await api(
+        `${cutroomUrl}/running`,
+        RunningWorkSchema,
+        { signal: request.signal },
+      );
+      if (request.signal.aborted) return;
+      if (mediaImport && (found || !nativeImport.current)) {
+        found = true;
+        nativeImport.current = mediaImport.id;
+        setImporting(true);
+        const { copied, total } = mediaImport;
+        if (copied !== undefined && total)
+          setCopyProgress(Math.floor((100 * copied) / total));
+        timer = setTimeout(() => void follow().catch(end), 500);
+        return;
+      }
+      if (found) end();
+    }
+    function end() {
+      if (!found) return;
+      found = false;
+      nativeImport.current = undefined;
+      setCopyProgress(undefined);
+      setCancelling(false);
+      setImporting(false);
+    }
+    void follow().catch(end);
+    return () => {
+      request.abort();
+      clearTimeout(timer);
+      end();
+    };
+  }, [desktop, cutroomUrl]);
+
   const takeFiles = useRef(importFiles);
   takeFiles.current = importFiles;
   useEffect(() => {
@@ -1181,15 +1243,32 @@ export function MediaPanel({
                 const id = nativeImport.current;
                 if (!id) return;
                 setCancelling(true);
-                void desktop.cancelMediaImport(id).catch((error: unknown) => {
-                  setCancelling(false);
-                  failed(error);
-                });
+                void desktop
+                  .cancelMediaImport(projectId, id)
+                  .catch((error: unknown) => {
+                    setCancelling(false);
+                    failed(error);
+                  });
               }}
             >
               Cancel import
             </button>
           )}
+        </div>
+      )}
+      {ffmpeg !== "ready" && (
+        <div className="media-import-status" role="status">
+          <span>
+            Cutroom needs FFmpeg to read video and export. Install it with your
+            package manager.
+          </span>
+          <button
+            className="text-button"
+            disabled={ffmpeg === "checking"}
+            onClick={() => void checkFfmpeg()}
+          >
+            Check again
+          </button>
         </div>
       )}
       {message && (

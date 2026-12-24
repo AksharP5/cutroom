@@ -33,6 +33,7 @@ import {
   unavailableProjectFile,
 } from "../projects/path";
 import { isScene, layerTracks } from "./layers";
+import { needsGradeCapture } from "../../shared/timeline/grade";
 import type { LayerTrack, TransitionEdge } from "./layers";
 import { isSound, isSpeedRamped, label, planResolveTimeline } from "./plan";
 import { writeResolveImporter } from "./importer";
@@ -326,7 +327,11 @@ export async function exportResolve(
     new Set(
       [...found.media.keys(), ...found.unreachable].filter((id) => {
         const clip = clips.find((entry) => entry.id === id);
-        return !clip?.background && !(clip?.kind === "video" && ramped.has(id));
+        return (
+          !clip?.background &&
+          !needsGradeCapture(clip?.gradeExtras) &&
+          !(clip?.kind === "video" && ramped.has(id))
+        );
       }),
     ),
   );
@@ -552,7 +557,8 @@ const rendered = (
   keyframes: null,
   region: null,
   adjustment: false,
-  style: {},
+  // Resolve still has to mix the finished layer with the tracks beneath it.
+  style: clip.style.blend ? { blend: clip.style.blend } : {},
   fadeIn: 0,
   fadeOut: 0,
   transitionIn: handles.includes("in") ? clip.transitionIn : null,

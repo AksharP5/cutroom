@@ -19,6 +19,7 @@ import {
 import type { CompositionScope } from "../timeline/composition";
 import { previewTransitionCss } from "../timeline/transitions";
 import { TimelineError } from "../../shared/timeline/apply";
+import { gradeDefaults, mergeGrade } from "../../shared/timeline/grade";
 import { canonicalText } from "../../shared/timeline/schema";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
@@ -259,6 +260,8 @@ export const OFFLINE_SIGN = {
 /** Runs inside the opaque preview. The only commands affect its own picture and playback. */
 function installPreviewBridge(
   plan: typeof liveUpdatePlan,
+  merge: typeof mergeGrade,
+  gradeFields: typeof gradeDefaults,
   structure: typeof structureMarkup,
   /** Export's picture rule, from the bundled `pictureSource` module. */
   pictures: typeof viewerPictures,
@@ -358,9 +361,8 @@ function installPreviewBridge(
           (name === "data-hf-preview-seek-hold" ||
             name === "data-cutroom-media-corrections")) ||
         (element.tagName === "VIDEO" &&
-          (name === "data-cutroom-held" ||
-            name === "data-cutroom-flow" ||
-            name === "data-cutroom-offline")) ||
+          (name === "data-cutroom-held" || name === "data-cutroom-flow")) ||
+        name === "data-cutroom-offline" ||
         name === "data-hf-upcoming" ||
         (element instanceof HTMLMediaElement && name === "preload") ||
         element.matches(
@@ -843,6 +845,7 @@ function installPreviewBridge(
     clipId: string,
     attribute: string | null,
     restore: boolean,
+    extras: unknown,
   ) => {
     const element = gradeElement(clipId, !restore);
     if (!element) return;
@@ -856,7 +859,13 @@ function installPreviewBridge(
       if (restore) return;
       gradeSaved.set(element, element.getAttribute(GRADE_ATTRIBUTE));
     }
-    const value = restore ? gradeSaved.get(element)! : attribute;
+    const original = gradeSaved.get(element);
+    const value = restore
+      ? original!
+      : original &&
+          (extras === "settings" || extras === "effect" || extras === "lut")
+        ? merge(original, attribute, extras, gradeFields)
+        : attribute;
     if (restore) gradeSaved.delete(element);
     if (element.getAttribute(GRADE_ATTRIBUTE) === value) return;
     if (value === null) element.removeAttribute(GRADE_ATTRIBUTE);
@@ -1231,6 +1240,44 @@ function installPreviewBridge(
     }, 350);
   };
   type Box = { x: number; y: number; width: number; height: number };
+  /** The part of a fitted video or image that its picture fills, without the bars beside it. */
+  const pictureIn = (
+    element: Element,
+    { left, top, right, bottom }: Omit<DOMRect, "toJSON">,
+  ) => {
+    const drawn =
+      element instanceof HTMLVideoElement
+        ? pipelineActive && drawnByPipeline(element)
+          ? { width: pipelineShapes.get(clipId(element) ?? ""), height: 1 }
+          : { width: element.videoWidth, height: element.videoHeight }
+        : element instanceof HTMLImageElement
+          ? { width: element.naturalWidth, height: element.naturalHeight }
+          : element instanceof HTMLCanvasElement
+            ? element
+            : null;
+    if (!drawn?.width || !drawn.height || !(element instanceof HTMLElement))
+      return { left, top, right, bottom };
+    const style = getComputedStyle(element);
+    const { offsetWidth: width, offsetHeight: height } = element;
+    if (
+      style.objectFit !== "contain" ||
+      style.objectPosition !== "50% 50%" ||
+      style.rotate !== "none" ||
+      /^matrix\([^,]+, (?!0,)|^matrix3d/.test(style.transform) ||
+      !width ||
+      !height
+    )
+      return { left, top, right, bottom };
+    const scale = Math.min(width / drawn.width, height / drawn.height);
+    const across = ((1 - (drawn.width * scale) / width) / 2) * (right - left);
+    const down = ((1 - (drawn.height * scale) / height) / 2) * (bottom - top);
+    return {
+      left: left + across,
+      top: top + down,
+      right: right - across,
+      bottom: bottom - down,
+    };
+  };
   /** A clip's box in composition pixels: the iframe's viewport is the composition's frame. */
   const boxOf = (element: Element, opaque = false): Box | null => {
     const picture =
@@ -1244,7 +1291,10 @@ function installPreviewBridge(
       })
     )
       return null;
-    let { left, top, right, bottom } = picture.getBoundingClientRect();
+    let { left, top, right, bottom } = pictureIn(
+      picture,
+      picture.getBoundingClientRect(),
+    );
     if (right <= left || bottom <= top) {
       // A clip that only positions its children has no box of its own.
       left = top = Infinity;
@@ -1608,7 +1658,16 @@ function installPreviewBridge(
       }
       return [...hits].flatMap(([clip, painted]) => {
         const box = boxOf(clip);
-        return box
+        // The bars beside a fitted picture are not part of it, so what lies under them is hit.
+        const media =
+          clip instanceof HTMLVideoElement || clip instanceof HTMLImageElement;
+        const inside =
+          box &&
+          x >= box.x &&
+          x < box.x + box.width &&
+          y >= box.y &&
+          y < box.y + box.height;
+        return box && (inside || !media)
           ? [
               {
                 clipId: clip.getAttribute("data-hf-cutroom-clip-id")!,
@@ -1993,6 +2052,8 @@ function installPreviewBridge(
   let liveLayoutBase = "";
   let pipelineActive = false;
   let pipelineDrawn = new Set<string>();
+  /** Width over height of the videos the pipeline draws, whose elements here are empty. */
+  let pipelineShapes = new Map<string, number>();
   /** A video's timeline id: its id, or HyperFrames' own when it has none. */
   const clipId = (media: HTMLMediaElement) =>
     media.getAttribute("data-cutroom-version-owner") ??
@@ -2992,29 +3053,38 @@ function installPreviewBridge(
   /** Videos whose file the preview server no longer has. The picture goes ahead without them. */
   const offline = new WeakSet<HTMLVideoElement>();
   let offlineStyle: HTMLStyleElement | null = null;
+  const onTheWeb = (media: HTMLVideoElement | HTMLImageElement) =>
+    /^(?:https?:)?\/\//i.test(media.getAttribute("src") ?? "") &&
+    new URL(media.src).origin !== new URL(document.baseURI).origin;
   /**
-   * Draws the editor's offline sign on the video itself, at its own layer, so the clips above it
-   * still composite over it and its timing, opacity and transform still apply.
+   * Draws the editor's offline sign on the video or picture itself, at its own layer, so the clips
+   * above it still composite over it and its timing, opacity and transform still apply.
    */
-  const signOffline = (video: HTMLVideoElement) => {
+  const signOffline = (media: HTMLVideoElement | HTMLImageElement) => {
     const root =
       document.querySelector('[data-composition-id][data-root="true"]') ??
       document.querySelector("[data-composition-id]");
     const width = Number(root?.getAttribute("data-width")) || 1920;
+    const height = Number(root?.getAttribute("data-height")) || 1080;
     if (!offlineStyle) {
       offlineStyle = document.createElement("style");
-      offlineStyle.textContent = `video[data-cutroom-offline]{background-color:${offlineSign.body}!important;box-shadow:inset 0 0 0 ${Math.max(1, Math.round(width / 960))}px ${offlineSign.edge}!important;}`;
+      offlineStyle.textContent = `[data-cutroom-offline]{background-color:${offlineSign.body}!important;box-shadow:inset 0 0 0 ${Math.max(1, Math.round(width / 960))}px ${offlineSign.edge}!important;}img[data-cutroom-offline]{content:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E")!important;}`;
       document.head.append(offlineStyle);
     }
     const id = String(offlineStyle.childNodes.length);
-    video.setAttribute("data-cutroom-offline", id);
-    const name = (video.getAttribute("src") ?? "").split("/").at(-1) ?? "";
+    media.setAttribute("data-cutroom-offline", id);
+    let name = (media.getAttribute("src") ?? "").split("/").at(-1) ?? "";
+    try {
+      name = decodeURIComponent(name);
+    } catch {
+      // A name with a bare % shows as written.
+    }
     const shown =
       name.length > 40 ? `${name.slice(0, 19)}\u2026${name.slice(-19)}` : name;
     const text = shown.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" font-weight="600" fill="${offlineSign.words}">Media offline</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 64"><g font-family="Inter, system-ui, sans-serif" text-anchor="middle"><text x="240" y="26" font-size="24" font-weight="600" fill="${offlineSign.words}">${onTheWeb(media) ? "Not downloaded" : "Media offline"}</text><text x="240" y="54" font-size="20" fill="${offlineSign.name}">${text}</text></g></svg>`;
     offlineStyle.append(
-      `video[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${width / 2}px) auto no-repeat ${offlineSign.body}!important;}`,
+      `[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${Math.max(width, height) / 2}px) auto no-repeat ${offlineSign.body}!important;}`,
     );
   };
   /**
@@ -3027,33 +3097,59 @@ function installPreviewBridge(
     failure: (src: string | null) => string,
   ) => {
     for (const video of videos) {
-      const response = await fetch(video.currentSrc, { method: "HEAD" }).catch(
-        () => null,
-      );
+      const web = onTheWeb(video);
+      const response = web
+        ? null
+        : await fetch(video.currentSrc, { method: "HEAD" }).catch(() => null);
       const root =
         document.querySelector('[data-composition-id][data-root="true"]') ??
         document.querySelector("[data-composition-id]");
       const named =
         video.hasAttribute("data-hf-cutroom-clip-id") &&
         video.parentElement?.closest("[data-composition-id]") === root;
-      if (response?.status !== 404 || (capturePage && !named))
+      if (web && capturePage)
+        throw new Error(
+          `${failure(video.getAttribute("src"))} It is on the web, which the preview never loads. Download it into the project first.`,
+        );
+      if (!web && (response?.status !== 404 || (capturePage && !named)))
         throw new Error(failure(video.getAttribute("src")));
       offline.add(video);
       if (!capturePage) signOffline(video);
     }
   };
+  /** A picture on the web is signed whatever stopped it; a project's own only when its file is gone. */
+  const signPicture = async (picture: HTMLImageElement) => {
+    const url = URL.parse(picture.currentSrc || picture.src, location.href);
+    if (!url || !/^https?:$/.test(url.protocol)) return;
+    if (url.origin === location.origin) {
+      const response = await fetch(url, { method: "HEAD" }).catch(() => null);
+      if (response?.status !== 404) return;
+    }
+    if (picture.isConnected && picture.complete && !picture.naturalWidth)
+      signOffline(picture);
+  };
   // A clip that fails while it is hidden or during playback is signed as soon as it fails, not at
   // the next paused picture, which reports any failure other than a missing file.
-  if (!capturePage)
+  if (!capturePage) {
     document.addEventListener(
       "error",
       (event) => {
-        const video = event.target;
-        if (!(video instanceof HTMLVideoElement) || offline.has(video)) return;
-        void setAsideOffline([video], () => "").catch(() => {});
+        const media = event.target;
+        if (media instanceof HTMLImageElement) return void signPicture(media);
+        if (!(media instanceof HTMLVideoElement) || offline.has(media)) return;
+        void setAsideOffline([media], () => "").catch(() => {});
       },
       true,
     );
+    document.addEventListener(
+      "load",
+      ({ target }) => {
+        if (target instanceof HTMLImageElement)
+          target.removeAttribute("data-cutroom-offline");
+      },
+      true,
+    );
+  }
   const runtimeHold = () =>
     document.documentElement.hasAttribute("data-hf-preview-seek-hold");
   const hasPendingFootage = (visible?: HTMLVideoElement[]) =>
@@ -4692,6 +4788,24 @@ function installPreviewBridge(
                 ? `${selector} .caption-group{font-size:${data.fontSize}px!important}`
                 : ""),
           );
+          if ("color" in data && typeof data.color === "string") {
+            const index = captionDraft.insertRule(
+              `${selector} .caption-word{}`,
+            );
+            const rule = captionDraft.cssRules[index];
+            if (rule instanceof CSSStyleRule) {
+              rule.style.setProperty("color", data.color, "important");
+              if (
+                "backgroundColor" in data &&
+                typeof data.backgroundColor === "string"
+              )
+                rule.style.setProperty(
+                  "background-color",
+                  data.backgroundColor,
+                  "important",
+                );
+            }
+          }
           return;
         }
         case "caption-font": {
@@ -5102,7 +5216,12 @@ function installPreviewBridge(
           )
             return;
           const target = gradeElement(data.clipId);
-          writeGradeDraft(data.clipId, data.attribute, data.restore);
+          writeGradeDraft(
+            data.clipId,
+            data.attribute,
+            data.restore,
+            "extras" in data && data.extras,
+          );
           if (
             adjustment &&
             (target ?? gradeElement(data.clipId))?.hasAttribute(
@@ -5350,6 +5469,7 @@ function installPreviewBridge(
               throw new Error("The preview document changed.");
             nextScenes[name] = hash;
           }
+          const draft = captionDraft.cssRules[0];
           const sceneSwaps = shownNames.flatMap((name) => {
             if (nextScenes[name] === timingScenes[name]) return [];
             const parts: unknown = Reflect.get(sceneParts, name);
@@ -6082,6 +6202,13 @@ function installPreviewBridge(
               await swapScenes(
                 `<!doctype html><html><head><meta name="hf-scene-parts" content="${manifest}"></head><body>${sceneSwaps.join("")}</body></html>`,
               );
+              if (
+                draft &&
+                draft === captionDraft.cssRules[0] &&
+                "keepCaptionDraft" in data &&
+                data.keepCaptionDraft === false
+              )
+                captionDraft.replaceSync("");
             }
             // The table of the timing just written; without one, the runtime's times stand.
             pictureTable = pictures.readPictureTable(
@@ -6155,6 +6282,11 @@ function installPreviewBridge(
         case "inspect":
           rememberTitleAnimations();
           break;
+        case "picture-shapes":
+          if (!("shapes" in data) || !data.shapes) return;
+          pipelineShapes = new Map(Object.entries(data.shapes));
+          scheduleBox();
+          return;
         case "pipeline": {
           const nativeIds = "native" in data ? data.native : undefined;
           if (
@@ -6897,7 +7029,7 @@ export function previewDocument(
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
-  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
+  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${mergeGrade.toString()}, ${JSON.stringify(gradeDefaults)}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;
   return {

@@ -1,24 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import {
-  mkdtemp,
-  readFile,
-  readdir,
-  realpath,
-  rm,
-  stat,
-} from "node:fs/promises";
+import { mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { hyperframesCacheDir } from "@hyperframes/core/cache-dir";
 import { z } from "zod";
-import type { TranscribeOptions, TranscribeResult } from "hyperframes/api";
 import type { CaptionHandEdit } from "../../shared/captions";
 import { WordSchema } from "../../shared/project";
 import type {
   CutWords,
   Project,
   ProjectDocument,
+  Transcript,
+  TranscriptFill,
   TranscriptImport,
   TranscriptJob,
   TranscriptList,
@@ -51,12 +45,30 @@ import {
   transcriptView,
 } from "./cuts";
 import { playedTranscript } from "./played";
+import { audibleGaps } from "./gaps";
+import { recognize, type Recognizer } from "./recognize";
+import { startMediaWorker } from "../media/process";
 import { readCutNotes, writeCutNotes } from "./cutNotes";
 import { fileLevels } from "../media/levels";
+import { mediaFingerprint } from "../media/cacheKeys";
 import type { MediaService } from "../media/service";
 
 const NormalizedWordsSchema = z.array(WordSchema);
 export type TranscriptionJob = TranscriptJob;
+
+const recordingVersion = async (path: string) =>
+  Bun.hash(mediaFingerprint(path, await stat(path, { bigint: true }))).toString(
+    36,
+  );
+const scriptVersion = (transcript: Transcript, recording: string) =>
+  Bun.hash(recording + JSON.stringify(transcript)).toString(36);
+type Fill = {
+  media: MediaService;
+  transcript: Transcript;
+  gaps: ReturnType<typeof audibleGaps>;
+  version: string;
+  check: string;
+};
 
 export async function transcriptionAvailability() {
   const home = homedir();
@@ -112,7 +124,8 @@ export function createTranscriptService(
   editInWindow: ReturnType<typeof createTimelineRoutes>["editInWindow"],
   dependencies: {
     availability?: typeof transcriptionAvailability;
-    transcribe?: (options: TranscribeOptions) => Promise<TranscribeResult>;
+    transcribe?: Recognizer;
+    fillWorkerUrl?: URL;
     /** Where peaks come from, so a Script cut's edges land in quiet; without it they keep word times. */
     media?: MediaService;
   } = {},
@@ -121,6 +134,9 @@ export function createTranscriptService(
   const controllers = new Map<string, AbortController>();
   const running = new Set<Promise<void>>();
   const admitting = new Set<string>();
+  const attempted = new Set<string>();
+  const outcome = (check: string) =>
+    Bun.file(join(store.dataDir, "script-checks", check));
   let disposed = false;
   const availability = dependencies.availability ?? transcriptionAvailability;
   /** The file's levels if its peaks are made; a cut never waits for them. */
@@ -204,7 +220,15 @@ export function createTranscriptService(
   const importTranscript = async (
     project: Project,
     input: TranscriptImport,
-    { signal, who }: { signal?: AbortSignal; who?: HistoryWho } = {},
+    {
+      signal,
+      who,
+      transcribedSource,
+    }: {
+      signal?: AbortSignal;
+      who?: HistoryWho;
+      transcribedSource?: string;
+    } = {},
   ) => {
     if (new Set(input.words.map((word) => word.id)).size !== input.words.length)
       throw new HttpError(400, "Transcript word IDs must be unique.");
@@ -262,12 +286,17 @@ export function createTranscriptService(
         ).find((transcript) => transcript !== null);
         const transcript = {
           id: existing?.id ?? randomUUID(),
-          sourceFile,
           mediaPath,
+          sourceFile,
           language: input.language,
           words: input.words,
           createdAt: existing?.createdAt ?? new Date().toISOString(),
         };
+        if (transcribedSource)
+          await Bun.write(
+            outcome(scriptVersion(transcript, transcribedSource)),
+            "transcribed",
+          );
         if (!existing) {
           document.transcripts.push(transcript);
           signal?.throwIfAborted();
@@ -512,10 +541,49 @@ export function createTranscriptService(
     return { ...result, review, label: label() };
   };
 
+  const addWords = async (
+    project: Project,
+    fill: Fill,
+    words: Transcript["words"],
+    signal: AbortSignal,
+    who?: HistoryWho,
+  ) => {
+    signal.throwIfAborted();
+    if (!words.length) return;
+    await store.mutate(
+      project,
+      "Fill missing words",
+      async () => {
+        const document = await store.document(project);
+        const current = document.transcripts.find(
+          ({ id }) => id === fill.transcript.id,
+        );
+        const path = await projectPath(project, fill.transcript.mediaPath);
+        if (
+          !current ||
+          scriptVersion(current, await recordingVersion(path)) !== fill.check
+        )
+          throw new Error(
+            "The recording or transcript changed. No words were added.",
+          );
+        current.words = current.words
+          .concat(words)
+          .sort((a, b) => a.start - b.start);
+        await Bun.write(
+          outcome(scriptVersion(current, fill.version)),
+          "filled",
+        );
+        signal.throwIfAborted();
+        await store.writeDocument(project, document);
+      },
+      who,
+    );
+  };
   const start = async (
     project: Project,
     input: Omit<TranscriptImport, "words">,
     who?: HistoryWho,
+    fill?: Fill,
   ) => {
     if (disposed)
       throw new HttpError(503, "The transcription service is shutting down.");
@@ -532,7 +600,9 @@ export function createTranscriptService(
       if (!installed.available || !installed.model)
         throw new HttpError(
           503,
-          "Local transcription needs whisper-cli and a complete local Whisper model. Set HYPERFRAMES_WHISPER_PATH and HYPERFRAMES_CACHE_DIR, or import a transcript.",
+          fill
+            ? "Install whisper-cli and a local Whisper model, then reopen Script to find missing words."
+            : "Local transcription needs whisper-cli and a complete local Whisper model. Set HYPERFRAMES_WHISPER_PATH and HYPERFRAMES_CACHE_DIR, or import a transcript.",
         );
       const nonEnglish =
         input.language !== "en" && input.language !== "english";
@@ -545,12 +615,12 @@ export function createTranscriptService(
           "This language needs an installed multilingual Whisper model.",
         );
       const model = modelName.replace(/^ggml-/, "").replace(/\.bin$/, "");
-      const { mediaPath } = await readTarget(
-        project,
-        input,
-        await store.document(project),
-      );
+      const { mediaPath } =
+        fill?.transcript ??
+        (await readTarget(project, input, await store.document(project)));
       const inputPath = await projectPath(project, mediaPath);
+      const transcribedSource =
+        fill?.version ?? (await recordingVersion(inputPath));
       if (disposed)
         throw new HttpError(503, "The transcription service is shutting down.");
       const machine = createJobMachine();
@@ -558,6 +628,7 @@ export function createTranscriptService(
       const job: TranscriptJob = {
         id: randomUUID(),
         projectId: project.id,
+        ...(fill && { filling: fill.transcript.id }),
         get status() {
           switch (machine.state.status) {
             case "done":
@@ -570,7 +641,7 @@ export function createTranscriptService(
               return "running";
           }
         },
-        message: "Preparing audio",
+        message: fill ? "Finding missing words" : "Preparing audio",
         get progress() {
           return machine.state.progress;
         },
@@ -585,49 +656,63 @@ export function createTranscriptService(
         try {
           scratch = await mkdtemp(join(tmpdir(), "cutroom-transcribe-"));
           controller.signal.throwIfAborted();
-          const transcribe =
-            dependencies.transcribe ??
-            (await import("hyperframes/api")).transcribe;
-          controller.signal.throwIfAborted();
-          const result = await transcribe({
-            input: inputPath,
-            dir: scratch,
-            engine: "whisper",
-            model,
-            language: input.language,
-            installRuntime: false,
-            signal: controller.signal,
-            onStatus: (message) => {
+          const report = (progress: number) => {
+            if (machine.state.status === "running")
+              machine.transition({
+                status: "running",
+                progress: Math.min(0.95, progress),
+              });
+          };
+          if (fill) {
+            const worker = startMediaWorker(
+              {
+                source: inputPath,
+                directory: scratch,
+                gaps: fill.gaps,
+                model,
+                language: input.language,
+              },
+              dependencies.fillWorkerUrl ??
+                new URL("./fillWorker.ts", import.meta.url),
+              1000,
+              (event) => {
+                if (event.type === "progress") report(event.progress);
+              },
+            );
+            controller.signal.addEventListener("abort", worker.cancel);
+            try {
+              await fill.media.yieldToViewer(worker);
+            } finally {
+              controller.signal.removeEventListener("abort", worker.cancel);
+            }
+            controller.signal.throwIfAborted();
+            const added = NormalizedWordsSchema.parse(
+              await Bun.file(join(scratch, "added.json")).json(),
+            );
+            await addWords(project, fill, added, controller.signal, who);
+            await Bun.write(
+              outcome(fill.check),
+              added.length ? "added" : "none",
+            );
+            job.transcriptId = fill.transcript.id;
+            job.message = added.length
+              ? `Added ${added.length} words`
+              : "No more words found";
+            return;
+          }
+          const words = await recognize(
+            { input: inputPath, dir: scratch, model, language: input.language },
+            controller,
+            (through) => report(through / Math.max(through + 5, 1)),
+            (message) => {
               job.message = message;
             },
-            onProgress: (event) => {
-              if (event.type === "progress" && event.phase === "download")
-                controller.abort(
-                  new Error(
-                    "The installed model changed while transcription was starting.",
-                  ),
-                );
-              if (event.type === "words" && machine.state.status === "running")
-                machine.transition({
-                  status: "running",
-                  progress: Math.min(
-                    0.95,
-                    event.through / Math.max(event.through + 5, 1),
-                  ),
-                });
-            },
-          });
-          controller.signal.throwIfAborted();
-          if (result.kind !== "transcribed")
-            throw new Error("The transcription engine returned no transcript.");
-          const raw: unknown = JSON.parse(
-            await readFile(result.transcriptPath, "utf8"),
+            dependencies.transcribe,
           );
-          const words = NormalizedWordsSchema.parse(raw);
           const transcript = await importTranscript(
             project,
             { ...input, words },
-            { signal: controller.signal, who },
+            { signal: controller.signal, who, transcribedSource },
           );
           job.transcriptId = transcript.id;
           job.message = `Transcribed ${words.length} words${transcript.captionHandEditsReplaced.length ? ". Its captions had been edited by hand and were laid out again" : ""}`;
@@ -646,6 +731,12 @@ export function createTranscriptService(
         } finally {
           try {
             if (scratch) await rm(scratch, { recursive: true, force: true });
+            if (
+              fill &&
+              machine.state.status === "cancelling" &&
+              controller.signal.reason === "cancelled"
+            )
+              await Bun.write(outcome(fill.check), "cancelled");
           } catch (error) {
             cleanupFailure =
               error instanceof Error ? error.message : String(error);
@@ -684,6 +775,75 @@ export function createTranscriptService(
     importTranscript,
     cutWords,
     start,
+    async fill(
+      project: Project,
+      id: string,
+      who?: HistoryWho,
+      dismiss?: string,
+    ): Promise<TranscriptFill> {
+      const running = [...jobs.values()].find(
+        (job) => job.projectId === project.id && job.status === "running",
+      );
+      if (running?.filling === id) return { status: "started", job: running };
+      if (running || admitting.has(project.id)) return { status: "checking" };
+      const transcript = (await store.document(project)).transcripts.find(
+        (item) => item.id === id,
+      );
+      if (!transcript || !dependencies.media) return { status: "done" };
+      const path = await projectPath(project, transcript.mediaPath).catch(
+        (error: unknown) => {
+          if (error instanceof HttpError && error.status === 404) return null;
+          throw error;
+        },
+      );
+      if (!path) return { status: "done" };
+      const version = await recordingVersion(path);
+      const check = scriptVersion(transcript, version);
+      if (dismiss !== undefined) {
+        if (dismiss !== check)
+          throw new HttpError(409, "The recording or transcript changed.");
+        await Bun.write(outcome(check), "dismissed");
+        return { status: "done" };
+      }
+      if (attempted.has(check) || (await outcome(check).exists()))
+        return { status: "done" };
+      const sound = await fileLevels(
+        dependencies.media,
+        project,
+        transcript.mediaPath,
+      );
+      if ("missing" in sound)
+        return {
+          status: sound.missing === "peaks building" ? "checking" : "done",
+        };
+      const gaps = audibleGaps(transcript.words, sound.levels);
+      if (!gaps.length) {
+        await Bun.write(outcome(check), "quiet");
+        return { status: "done" };
+      }
+      try {
+        const job = await start(project, transcript, who, {
+          media: dependencies.media,
+          transcript,
+          gaps,
+          version,
+          check,
+        });
+        attempted.add(check);
+        return { status: "started", job };
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 409)
+          return { status: "checking" };
+        if (error instanceof HttpError && error.status === 503)
+          return {
+            status: "unavailable",
+            check,
+            gaps: gaps.map(({ start, end }) => ({ start, end })),
+            reason: error.message,
+          };
+        throw error;
+      }
+    },
     availability,
     getJob(id: string) {
       const job = jobs.get(id);
@@ -694,9 +854,14 @@ export function createTranscriptService(
       const controller = controllers.get(id);
       if (!controller)
         throw new HttpError(404, "Running transcription not found.");
-      controller.abort();
+      controller.abort("cancelled");
       return this.getJob(id);
     },
+    running: () => running.size + admitting.size > 0,
+    runningJob: (projectId: string) =>
+      [...jobs.values()].find(
+        (job) => job.projectId === projectId && job.status === "running",
+      ) ?? null,
     async dispose() {
       disposed = true;
       for (const controller of controllers.values()) controller.abort();

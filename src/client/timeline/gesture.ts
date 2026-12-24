@@ -13,7 +13,7 @@ import {
   trackLabel,
 } from "../../shared/timeline/apply";
 import { CommandSchema } from "../../shared/timeline/schema";
-import { clipFades, volumePoints } from "../../shared/timeline/mix";
+import { clipFades, shiftGain, volumePoints } from "../../shared/timeline/mix";
 import {
   limitSpeedPoint,
   speedLevel,
@@ -765,11 +765,26 @@ export interface Drag {
    * carries the clip and its partners.
    */
   carried: readonly Clip[];
-  /** The selected clips a move names. */
+  /** The selected clips, which a move names and a gain or fade drag sets together. */
   named: readonly Clip[];
   /** How far a slip or slide can go each way, in frames. */
   range?: { min: number; max: number };
   targets: readonly SnapTarget[];
+}
+
+/**
+ * The other selected clips a gain or fade drag on `held` also sets. One clip and its linked
+ * partners are one selection, and there the drag is the held clip's alone.
+ */
+function selectedSound({ named, timeline }: Drag, held: Clip) {
+  if (named.every((clip) => clip.link !== null && clip.link === held.link))
+    return [];
+  const locked = new Set(
+    timeline.tracks.flatMap((track) => (track.locked ? [track.index] : [])),
+  );
+  return named.filter(
+    (clip) => clip.id !== held.id && clip.hasAudio && !locked.has(clip.track),
+  );
 }
 
 /** Starts a drag from a press at frame `origin` with `selection` as it stands after the press. */
@@ -980,13 +995,23 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
   switch (intent.kind) {
     case "gain": {
       const clip = findPrimary(intent.clipId);
-      const volume = input.gain ? gainFromDrag(input.gain) : (clip.volume ?? 1);
+      const from = clip.volume ?? 1;
+      const volume = input.gain ? gainFromDrag(input.gain) : from;
       return cachedEdit(
         `gain:${volume}`,
         "Clip gain",
-        volume === (clip.volume ?? 1)
+        volume === from
           ? []
-          : [{ type: "setClip", clipId: clip.id, volume }],
+          : [
+              { type: "setClip", clipId: clip.id, volume },
+              ...(from > 0
+                ? selectedSound(drag, clip).map((other): CommandInput => ({
+                    type: "setClip",
+                    clipId: other.id,
+                    volume: shiftGain(other.volume, volume / from),
+                  }))
+                : []),
+            ],
         volume > 0 ? audioGainToDb(volume) : -60,
         null,
       );
@@ -1240,6 +1265,21 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
                 [intent.edge]: length,
                 ...(overlong && { [other]: kept }),
               },
+              ...selectedSound(drag, clip)
+                .filter(
+                  (each) =>
+                    !(intent.edge === "fadeIn"
+                      ? each.transitionIn
+                      : each.transitionOut),
+                )
+                .map((each): CommandInput => ({
+                  type: "setClip",
+                  clipId: each.id,
+                  [intent.edge]: Math.min(
+                    length,
+                    Math.max(0, each.duration - each[other]),
+                  ),
+                })),
             ],
         length,
         null,
@@ -1601,10 +1641,6 @@ export interface DraggedMedia {
   hasAudio?: boolean;
 }
 
-/**
- * Dragged media as the timeline places it: its length in whole frames at the timeline's rate.
- * A marked range is a whole number of frames turned into seconds, which must not round down.
- */
 /** The nearest snap target within `reach` of a drop whose length is not known yet. */
 export const snapDrop = (
   timeline: Timeline,
@@ -1620,6 +1656,10 @@ export const snapDrop = (
     ),
   );
 
+/**
+ * Dragged media as the timeline places it: its length in whole frames at the timeline's rate.
+ * A marked range is a whole number of frames turned into seconds, which must not round down.
+ */
 export const placedMedia = (
   media: MediaDrag,
   { num, den }: Timeline["fps"],

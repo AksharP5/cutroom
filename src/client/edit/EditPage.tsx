@@ -2,6 +2,7 @@ import { toggleSpeedLines } from "../timeline/ClipSpeed";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { takesSpeed } from "../../shared/timeline/speed";
 import { watchMattes } from "./mattes";
+import { WebMediaBar, watchWebMedia } from "./WebMedia";
 import { watchPreparation } from "./preparation";
 import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -88,7 +89,6 @@ import {
   sourcePlayer,
   useSource,
 } from "./source";
-import { EmptyProject } from "./EmptyProject";
 import { SourceViewer } from "./SourceViewer";
 import { CompositionPath } from "./CompositionPath";
 import { Divider } from "../components/Divider";
@@ -359,6 +359,7 @@ export function EditPage({
       if (frame && !closing.signal.aborted) transport.seek(frame);
     });
     watchMattes(projectId, closing.signal);
+    watchWebMedia(projectId, closing.signal);
     watchPreparation(projectId, closing.signal);
     // Any project change can move the timeline or the undo history.
     const stopProject = subscribeProjectEvents(
@@ -1084,6 +1085,9 @@ export function EditPage({
         aria-label="Viewer"
         onPointerDownCapture={clearBrowserSelection}
       >
+        {opened && !sourceShown && !fullscreen && (
+          <WebMediaBar projectId={projectId} />
+        )}
         {opened && (
           <Viewer
             key={projectId}
@@ -1101,7 +1105,6 @@ export function EditPage({
             onToggleFullscreen={toggleFullscreen}
           />
         )}
-        {opened && !sourceShown && !fullscreen && <EmptyProject />}
         <SourceViewer
           projectId={projectId}
           onToggleFullscreen={toggleFullscreen}

@@ -229,6 +229,10 @@ export interface TimelineProps {
     clip: Clip | null,
     gap: Selection | null,
   ): void;
+  /** A right-click on a transition, or the clip it leads into. */
+  onTransitionMenu(event: MouseEvent, anchor: Element, clip: Clip): void;
+  /** A right-click on the ruler, once the playhead is there, or on one of its markers. */
+  onRulerMenu(event: MouseEvent, anchor: Element, marker: Marker | null): void;
   /** A double-clicked clip, which opens the composition it hosts. */
   onOpenClip?(clip: Clip): void;
   recording?: { track: Track; start: number } | null;
@@ -703,7 +707,7 @@ const Ruler = memo(function Ruler({
   const [revealed, setRevealed] = useState(reveal);
   if (reveal !== revealed) {
     setRevealed(reveal);
-    setFlash(reveal);
+    setFlash(reveal?.quiet ? null : reveal);
   }
   // Ticks closer than their own width draw as one. Clustered before the view is cut, so a cut
   // keeps its company as the ruler scrolls.
@@ -840,6 +844,7 @@ const Ruler = memo(function Ruler({
             <button
               key={marker.id}
               className={`tl-marker ${marker.color}`}
+              data-marker={marker.id}
               title={[marker.name, marker.note, "Double-click to edit"]
                 .filter(Boolean)
                 .join("\n")}
@@ -1237,6 +1242,8 @@ export function Timeline({
   onTrackFx,
   onTrackMenu,
   onClipMenu,
+  onTransitionMenu,
+  onRulerMenu,
   onOpenPin,
   onOpenMarker,
   onOpenClip,
@@ -1335,6 +1342,9 @@ export function Timeline({
   const frames = timelineFrames(timeline);
   const totalFramesRef = useRef(frames);
   totalFramesRef.current = frames;
+  const footage = timeline.clips.some(
+    (clip) => !clip.title && !clip.adjustment,
+  );
   const reviewEntries = useTimeline((state) => state.view?.reviewEntries);
   const agentChangeIds = useMemo(
     () => (agentChanges?.size ? [...agentChanges] : undefined),
@@ -1918,7 +1928,11 @@ export function Timeline({
     if (!view || left === source.composition) return;
     if (left !== null) leavePlace(source.projectId, left, view.placement());
     shownComposition.current = source.composition;
-    view.measure({ frames, fps: { num: fps.num, den: fps.den } });
+    view.measure({
+      frames,
+      fps: { num: fps.num, den: fps.den },
+      footage,
+    });
     view.place(
       placeOf(source.projectId, source.composition) ?? null,
       clock.frame(),
@@ -1928,8 +1942,9 @@ export function Timeline({
     viewport.current?.measure({
       frames,
       fps: { num: fps.num, den: fps.den },
+      footage,
     });
-  }, [frames, fps.num, fps.den]);
+  }, [frames, fps.num, fps.den, footage]);
   useEffect(
     () =>
       useTimeline.subscribe(({ reveal }, prior) => {
@@ -2279,6 +2294,20 @@ export function Timeline({
             }}
             onPointerCancel={(event) => endScrub(event.pointerId)}
             onLostPointerCapture={(event) => endScrub(event.pointerId)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              if (scrubbing.current) return;
+              const flag =
+                event.target instanceof Element
+                  ? event.target.closest<HTMLElement>("[data-marker]")
+                  : null;
+              const marker = timeline.markers.find(
+                ({ id }) => id === flag?.dataset.marker,
+              );
+              const at = viewport.current?.frameAtClient(event.clientX);
+              if (!marker && at !== undefined && event.button >= 0) onSeek(at);
+              onRulerMenu(event, flag ?? event.currentTarget, marker ?? null);
+            }}
           >
             {(draggingMedia || trackDrag) && (
               <div
@@ -2572,6 +2601,13 @@ export function Timeline({
                                   anchor: null,
                                   transition: clip.id,
                                 })
+                              }
+                              onMenu={(event) =>
+                                onTransitionMenu(
+                                  event,
+                                  event.currentTarget,
+                                  clip,
+                                )
                               }
                               onGesture={onGesture}
                               onEdit={(commands, basis) =>

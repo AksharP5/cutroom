@@ -5,14 +5,24 @@ import { useMemo, useState } from "react";
 import { defaultFormat, rateLabel } from "../../../shared/projectFormat";
 import { FormatDialog } from "./FormatDialog";
 import { showSource } from "../source";
-import { ROOT_COMPOSITION } from "../timeline";
+import { isTimelinePath } from "../../../shared/sourcePaths";
+import { editTimeline, ROOT_COMPOSITION } from "../timeline";
+import { Segments } from "./RegionSection";
 import { transport } from "../transport";
 import { ChangeList } from "./ChangeList";
 import type { InspectorChange } from "../../../shared/timeline/reviewChanges";
 import { VariablesSection } from "./VariablesSection";
 import { ColorSection } from "./ColorSection";
+import { MotionParts } from "./MotionParts";
 import { lookClip } from "../../../shared/timeline/look";
 import { useWorkspace } from "../../workspace";
+
+const motionBlurOptions = [
+  { value: "off", label: "Off" },
+  { value: "subtle", label: "Subtle" },
+  { value: "strong", label: "Strong" },
+] as const;
+const customMotionBlur = { value: "custom", label: "Custom" } as const;
 
 /** With nothing selected, the inspector describes the timeline: its format, markers and history. */
 export function TimelineOverview({
@@ -47,7 +57,7 @@ export function TimelineOverview({
   if (!view || !timeline || !look)
     return <div className="inspector-content">{heading}</div>;
   const { width, height } = view.size ?? defaultFormat;
-  const { fps, duration, range, markers } = timeline;
+  const { fps, duration, range, markers, motionBlur = "off" } = timeline;
   const time = (frame: number) => (
     <TimecodeText timecode={formatTimecode(frame, fps)} />
   );
@@ -81,6 +91,29 @@ export function TimelineOverview({
           <dd>{rateLabel(fps)} fps</dd>
           <dt>Length</dt>
           <dd>{time(duration)}</dd>
+          {isTimelinePath(view.composition) && (
+            <>
+              <dt>Motion blur</dt>
+              <dd>
+                <Segments
+                  label="Motion blur"
+                  options={
+                    motionBlur === "custom"
+                      ? [...motionBlurOptions, customMotionBlur]
+                      : motionBlurOptions
+                  }
+                  value={motionBlur}
+                  disabled={false}
+                  onChange={(next) => {
+                    if (next !== "custom")
+                      void editTimeline(projectId, "Motion blur", () => [
+                        { type: "setMotionBlur", motionBlur: next },
+                      ]);
+                  }}
+                />
+              </dd>
+            </>
+          )}
           {(range.in !== null || range.out !== null) && (
             <>
               <dt>In to out</dt>
@@ -92,7 +125,19 @@ export function TimelineOverview({
             </>
           )}
         </dl>
+        {isTimelinePath(view.composition) && motionBlur !== "off" && (
+          <p className="inspector-format-note">
+            Exports take longer with motion blur on.
+          </p>
+        )}
       </section>
+      <MotionParts
+        key={`${projectId}:${view.composition}`}
+        projectId={projectId}
+        composition={view.composition}
+        revision={view.revision}
+        fps={fps}
+      />
       <ColorSection
         projectId={projectId}
         composition={view.composition}

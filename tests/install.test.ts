@@ -11,7 +11,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installDesktop } from "../scripts/install";
+import {
+  installDesktop,
+  sandboxCommand,
+  windowIsOpen,
+} from "../scripts/install";
 
 test("desktop installation preserves arguments and package links and reuses a managed version", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom install-"));
@@ -105,6 +109,58 @@ test("installation refuses an existing unrelated launcher before creating an app
       "user-owned command",
     );
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("installation offers a sandbox profile only where the system blocks it and none is set", async () => {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), "cutroom sandbox-")),
+  );
+  try {
+    const system = {
+      restriction: join(root, "restriction"),
+      profile: join(root, "enabled-profile"),
+    };
+    expect(await sandboxCommand(root, system)).toBeUndefined();
+    await writeFile(system.restriction, "0\n");
+    expect(await sandboxCommand(root, system)).toBeUndefined();
+    await writeFile(system.restriction, "1\n");
+    const saved = join(root, "apparmor-profile");
+    expect(await sandboxCommand(root, system)).toStartWith(
+      `sudo install -m 644 '${saved}' ${system.profile} && `,
+    );
+    const profile = await readFile(saved, "utf8");
+    expect(profile).toContain(`"${root}/*/cutroom"`);
+    expect(profile).toContain("userns,");
+    await rename(saved, system.profile);
+    expect(await sandboxCommand(root, system)).toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("installation tells an open window from the lock a crashed one left behind", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-window-"));
+  const lock = join(root, "desktop/SingletonLock");
+  const executable = join(root, "cutroom");
+  await mkdir(join(root, "desktop"));
+  await symlink(process.execPath, executable);
+  const window = Bun.spawn(
+    [executable, "-e", 'console.log("open"); setInterval(() => {}, 1000)'],
+    { stdout: "pipe" },
+  );
+  try {
+    // Like the app, it is running its own code by the time the lock names it.
+    await window.stdout.getReader().read();
+    expect(await windowIsOpen(root)).toBe(false);
+    await symlink(`my-laptop-${window.pid}`, lock);
+    expect(await windowIsOpen(root)).toBe(true);
+    window.kill();
+    await window.exited;
+    expect(await windowIsOpen(root)).toBe(false);
+  } finally {
+    window.kill();
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -464,4 +464,14 @@ test("files from outside land where they are dropped on the timeline, and in Med
   await header.dispatchEvent("drop", { dataTransfer: single });
   await expect(media.getByText("Outside Interview.mp4")).toBeVisible();
   expect(await clips()).toHaveLength(before.length);
+
+  // On an empty timeline the first file starts the video, as one from Media does.
+  await timeline.locator('[data-clip="interview"]').click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await expect.poll(async () => (await clips()).length).toBe(0);
+  await lane.first().dispatchEvent("dragover", { ...at, dataTransfer: single });
+  await lane.first().dispatchEvent("drop", { ...at, dataTransfer: single });
+  await expect.poll(async () => (await clips()).length).toBe(2);
+  expect((await clips()).map(({ start }) => start)).toEqual([0, 0]);
 });

@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
 import { expect, test } from "./fixtures";
+import { seekFrame } from "./position-helpers";
 import type { Page } from "@playwright/test";
 import {
   MediaListSchema,
@@ -469,4 +470,42 @@ test("the logo opens Home, saving the text being typed and stopping playback", a
   await expect(page.locator("iframe[data-live]")).toHaveCount(1);
   await expect(now).not.toHaveText("00:00:00:00");
   await expect(play).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a project reopened while its playhead is still saving opens where it was left", async ({
+  page,
+  request,
+}) => {
+  await localAgent(page);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Straight back" },
+      })
+    ).json(),
+  );
+  const tile = page.locator(`.home-project[data-project="${project.id}"]`);
+  const now = page.getByRole("button", { name: /^Current time/ });
+  const ready = page.locator(".edit-stage[data-preview-ready]");
+  await page.goto("/");
+  const projects = page.getByRole("button", { name: "Projects", exact: true });
+  await tile.click();
+  await expect(ready).toBeVisible();
+  const saved = page.waitForResponse("**/timeline-place?*");
+  await projects.click();
+  await saved;
+  await tile.click();
+  await expect(ready).toBeVisible();
+  await seekFrame(page, 20);
+
+  const reopened = Promise.withResolvers<void>();
+  await page.route("**/timeline-place?*", async (route) => {
+    await reopened.promise;
+    await route.continue();
+  });
+  await projects.click();
+  await tile.click();
+  await expect(ready).toBeVisible();
+  await expect(now).toHaveText(/^00:00:\s*00:\s*20$/);
+  reopened.resolve();
 });

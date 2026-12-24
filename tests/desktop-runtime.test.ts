@@ -3,11 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import {
-  connectLocalServer,
-  isApplicationUrl,
-  localServerUrl,
-} from "../src/desktop/runtime";
+import { isApplicationUrl } from "../src/desktop/runtime";
+import { connectLocalServer, localServerUrl } from "../src/local/server";
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 afterEach(async () => {
@@ -88,6 +85,7 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
       CUTROOM_PORT: String(port),
       CUTROOM_DATA_DIR: join(data, "data"),
       CUTROOM_PROJECTS_DIR: join(data, "projects"),
+      CUTROOM_QUIET_MS: "0",
     });
     delete launchEnv.CUTROOM_NO_SANDBOX;
     delete launchEnv.CUTROOM_ROOT;

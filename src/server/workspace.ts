@@ -25,6 +25,7 @@ import { isAtomicTempPath } from "@hyperframes/core/atomic-file";
 import { fileFingerprint } from "../shared/media";
 import { version } from "../shared/version";
 import { HttpError } from "../shared/errors";
+import type { ActiveWork } from "../shared/activeWork";
 import type { ProjectStore } from "./projects/store";
 import { isMissing, projectPath } from "./projects/store";
 import { REVIEW_LEDGER_PATH, REVIEW_STATE_PATH } from "../shared/review";
@@ -56,7 +57,7 @@ export function createWorkspaceRoutes(options: {
   >["subscribeExports"];
   subscribeVariables?: ReturnType<typeof createVariableRoutes>["subscribe"];
   subscribeMattes?: MatteService["subscribe"];
-  activeWork?: () => Promise<{ exporting: boolean; agentRunning: boolean }>;
+  activeWork?: () => Promise<Omit<ActiveWork, "changing">>;
   watch?: (
     path: string,
     options: { recursive: true },
@@ -74,6 +75,8 @@ export function createWorkspaceRoutes(options: {
       dataDir: options.dataDir,
       projectsDir: options.projectsDir,
       mcpCommand: options.mcpCommand,
+      // Read on each request, so an install while Cutroom runs is found.
+      ffmpeg: Boolean(Bun.which("ffmpeg") && Bun.which("ffprobe")),
       ...(options.activeWork ? { activeWork: await options.activeWork() } : {}),
     }),
   );
@@ -200,6 +203,19 @@ export function createWorkspaceRoutes(options: {
       },
     });
   });
+  /** Home has nothing to follow, but an open page keeps the server up. */
+  app.get("/events", (c) =>
+    streamSSE(c, async (stream) => {
+      const closed = Promise.withResolvers<void>();
+      stream.onAbort(() => closed.resolve());
+      const heartbeat = setInterval(() => {
+        void stream.writeSSE({ event: "ping", data: "" }).catch(() => {});
+      }, 20_000);
+      await stream.writeSSE({ event: "ready", data: "{}" });
+      await closed.promise;
+      clearInterval(heartbeat);
+    }),
+  );
   app.get("/projects/:id/events", async (c) => {
     const project = await options.projects.get(c.req.param("id"));
     const origin = TabOriginSchema.optional().parse(c.req.query("origin"));

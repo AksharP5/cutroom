@@ -9,7 +9,11 @@ import { audioGainToText } from "@hyperframes/core/audio-gain";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReviewItem, ReviewStatus } from "../../shared/review";
 import { toFrames } from "../../shared/timeline/apply";
-import { audioTrackRoles } from "../../shared/timeline/schema";
+import {
+  TRANSITION_KINDS,
+  audioTrackRoles,
+} from "../../shared/timeline/schema";
+import { TRANSITION_NAMES } from "../../shared/timeline/transition";
 import type { AudioTrackRole } from "../../shared/timeline/schema";
 import {
   audioTrackRoleLabels,
@@ -36,9 +40,10 @@ import {
   useTimeline,
 } from "../edit/timeline";
 import { transport, useTransport, velocity } from "../edit/transport";
-import { isTyping, keymap, useKeymap } from "../keymap";
+import { isTyping, keymap, runAction, useKeymap } from "../keymap";
 import type { HeldKey } from "../keymap";
 import { leaveComposition, openClip } from "../edit/compositions";
+import { transitionEdit } from "../edit/transitionEdit";
 import { noteNumbers } from "../review";
 import type { Action } from "../keymap";
 import { showToast, useWorkspace } from "../workspace";
@@ -260,10 +265,13 @@ export function ProjectTimeline({
         ),
       undefined,
       (_, commands) => {
-        const id = commands.find((command) => command.type === "insert")?.clip
-          .id;
-        if (id === undefined) return;
-        useTimeline.setState({ selection: { ids: new Set([id]), anchor: id } });
+        const inserted = commands.find((command) => command.type === "insert");
+        const id = inserted?.clip.id;
+        if (!inserted || id === undefined) return;
+        useTimeline.setState({
+          selection: { ids: new Set([id]), anchor: id },
+          reveal: { from: at, to: at + inserted.clip.duration, quiet: true },
+        });
         useWorkspace.setState({ inspector: true });
         useTextEdit.setState({ clipId: id });
       },
@@ -635,6 +643,12 @@ export function ProjectTimeline({
       () => [{ type: "setTrack", index: track.index, kind: track.kind, role }],
     );
   };
+  const removeMarker = ({ id }: Marker) =>
+    editTimeline(projectId, "Remove marker", () => [
+      { type: "removeMarker", id },
+    ]);
+  const densityName = (density: string) =>
+    density[0]!.toUpperCase() + density.slice(1);
   /** A header's switches, the track density, and adding or removing a track. */
   const trackMenu = (row: Row | null): MenuItem[] => {
     const track = row?.track;
@@ -683,29 +697,42 @@ export function ProjectTimeline({
               run: () => setTrackGain(track, 1),
             },
             "separator" as const,
-            ...audioTrackRoles.map((role): MenuItem => ({
-              label: audioTrackRoleLabels[role],
-              radio: true,
-              checked: track.role === role,
-              run: () => setTrackRole(track, role),
-            })),
             {
-              label: "Auto",
-              radio: true,
-              checked: !track.role,
-              run: () => setTrackRole(track, null),
+              label: "Role",
+              value: track.role ? audioTrackRoleLabels[track.role] : "Auto",
+              items: [
+                ...audioTrackRoles.map((role) => ({
+                  label: audioTrackRoleLabels[role],
+                  radio: true,
+                  checked: track.role === role,
+                  run: () => setTrackRole(track, role),
+                })),
+                {
+                  label: "Auto",
+                  radio: true,
+                  checked: !track.role,
+                  run: () => setTrackRole(track, null),
+                },
+              ],
             },
           ]
         : []),
-      ...(track ? ["separator" as const] : []),
-      ...trackDensities.map((density): MenuItem => ({
-        label: density[0]!.toUpperCase() + density.slice(1),
-        radio: true,
-        checked:
-          viewSettings.density === density &&
-          !Object.keys(viewSettings.heights).length,
-        run: () => saveViewSettings({ ...viewSettings, density, heights: {} }),
-      })),
+      ...(track?.kind === "video" ? ["separator" as const] : []),
+      {
+        label: "Height of all tracks",
+        value: Object.keys(viewSettings.heights).length
+          ? undefined
+          : densityName(viewSettings.density),
+        items: trackDensities.map((density) => ({
+          label: densityName(density),
+          radio: true,
+          checked:
+            viewSettings.density === density &&
+            !Object.keys(viewSettings.heights).length,
+          run: () =>
+            saveViewSettings({ ...viewSettings, density, heights: {} }),
+        })),
+      },
       "separator",
       { action: "cutroomAddTitle" },
       { label: "Add adjustment layer", run: () => addAdjustment(track) },
@@ -902,6 +929,81 @@ export function ProjectTimeline({
             );
           openClipMenu(event, projectId, anchor, clip ?? undefined);
         }}
+        onTransitionMenu={(event, anchor, clip) => {
+          event.preventDefault();
+          if (useWorkspace.getState().gesture) return;
+          setSelection({ ...emptySelection, transition: clip.id });
+          const selected = transitionEdit(view.timeline, clip, linkedSelection);
+          if (!selected) return;
+          const apply = (
+            label: string,
+            change: Parameters<typeof selected.commands>[0],
+          ) =>
+            void editTimeline(
+              projectId,
+              label,
+              () => selected.commands(change),
+              view.timeline,
+            );
+          openContextMenu(
+            event,
+            "Transition",
+            [
+              ...TRANSITION_KINDS.map((kind): MenuItem => ({
+                label: TRANSITION_NAMES[kind],
+                radio: true,
+                checked: selected.transition.kind === kind,
+                run: () => apply("Edit transition", { kind }),
+              })),
+              "separator",
+              {
+                label: "Remove transition",
+                keys: keymap.editBackspace.keys[0],
+                run: () => apply("Remove transition", null),
+              },
+            ],
+            anchor,
+          );
+        }}
+        onRulerMenu={(event, anchor, marker) => {
+          if (useWorkspace.getState().gesture) return;
+          const { range } = view.timeline;
+          openContextMenu(
+            event,
+            marker ? "Marker" : "Ruler",
+            marker
+              ? [
+                  {
+                    label: "Edit marker",
+                    run: () => {
+                      const box = anchor.getBoundingClientRect();
+                      setEditingMarker({
+                        marker,
+                        anchor: { x: box.left, y: box.bottom },
+                      });
+                    },
+                  },
+                  { label: "Remove marker", run: () => removeMarker(marker) },
+                ]
+              : [
+                  { action: "markMarkerAdd" },
+                  "separator",
+                  { action: "markIn" },
+                  { action: "markOut" },
+                  {
+                    action: "markResetInOut",
+                    disabled: range.in === null && range.out === null,
+                  },
+                  "separator",
+                  {
+                    label: "Fit timeline",
+                    keys: keymap.viewZoomSubZoomToFit.keys[0],
+                    run: () => runAction("viewZoomSubZoomToFit"),
+                  },
+                ],
+            anchor,
+          );
+        }}
         onOpenPin={onOpenNote}
         onOpenMarker={(marker, anchor) => setEditingMarker({ marker, anchor })}
         onOpenClip={(clip) => void openClip(projectId, clip)}
@@ -933,11 +1035,7 @@ export function ProjectTimeline({
                 ];
               })
             }
-            onDelete={() =>
-              editTimeline(projectId, "Remove marker", () => [
-                { type: "removeMarker", id: editingMarker.marker.id },
-              ])
-            }
+            onDelete={() => removeMarker(editingMarker.marker)}
           />
         )}
     </>

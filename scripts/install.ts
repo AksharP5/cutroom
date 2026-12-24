@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import {
   chmod,
   cp,
@@ -9,6 +10,7 @@ import {
   readdir,
   readFile,
   readlink,
+  realpath,
   rename,
   rm,
   symlink,
@@ -92,17 +94,76 @@ async function swapCurrentLink(installRoot: string, version: string) {
   }
 }
 
+/**
+ * The managed install that runs `root` (`<installRoot>/<version>/resources/app`), addressed through
+ * `current` so what it starts keeps working after an update removes that version.
+ */
+export function managedInstall(root: string) {
+  const versionDir = resolve(root, "../..");
+  if (
+    resolve(root) !== join(versionDir, "resources/app") ||
+    !existsSync(join(versionDir, INSTALL_MARKER))
+  )
+    return undefined;
+  const installRoot = dirname(versionDir);
+  const current = join(installRoot, "current");
+  if (!lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink())
+    return undefined;
+  return {
+    installRoot,
+    current,
+    root: join(current, "resources/app"),
+    runtimeBin: join(current, "resources/runtime/bin"),
+  };
+}
+
+const defaultBinHome = () =>
+  process.env.CUTROOM_BIN_HOME || join(homedir(), ".local/bin");
+
+/** This install's launcher, when it has the commands this version adds. */
+export function installedLauncher(installRoot: string) {
+  const wrapper = resolve(defaultBinHome(), "cutroom");
+  try {
+    return readFileSync(wrapper, "utf8") === launcherScript(installRoot)
+      ? wrapper
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** An update is switched on by the version before it, which writes the launcher it knows. */
+async function refreshLauncher(installRoot: string, binHome: string) {
+  const wrapper = join(resolve(binHome), "cutroom");
+  const launcher = launcherScript(installRoot);
+  const installed = await readTextIfPresent(wrapper);
+  if (
+    installed?.startsWith(managedScript) &&
+    installed.includes(`app_dir=${shellQuote(installRoot)}\n`) &&
+    installed !== launcher
+  )
+    await writeInstalledFile(wrapper, launcher, 0o755);
+}
+
 function launcherScript(installRoot: string) {
   const quotedRoot = shellQuote(installRoot);
   return [
     managedScript.trimEnd(),
     "unset ELECTRON_RUN_AS_NODE",
     `app_dir=${quotedRoot}`,
+    'case "${1-}" in',
+    "  mcp|server|tools|call|status|stop|help)",
+    '    exec "$app_dir/current/resources/runtime/bin/bun" --no-env-file "$app_dir/current/resources/app/src/server/cli.ts" "$@" ;;',
+    "esac",
     `if [ ! -f "$app_dir/${TRIAL_MARKER}" ]; then`,
     '  exec "$app_dir/current/cutroom" "$@"',
     "fi",
     'CUTROOM_MANAGED_LAUNCHER=1 "$app_dir/current/cutroom" "$@"',
     "status=$?",
+    "display=${DISPLAY-}${WAYLAND_DISPLAY-}",
+    'case "$*" in *--ozone-platform=headless*) display=headless ;; esac',
+    "# Without a display no version can open, so this says nothing about the new one.",
+    '[ "$status" -eq 1 ] && [ -z "$display" ] && exit 1',
     `if [ "$status" -ne 0 ] && [ -f "$app_dir/${TRIAL_MARKER}" ] && [ -f "$app_dir/${ROLLBACK_MARKER}" ]; then`,
     `  failed=$(cat "$app_dir/${TRIAL_MARKER}" 2>/dev/null || true)`,
     `  prev=$(cat "$app_dir/${ROLLBACK_MARKER}" 2>/dev/null || true)`,
@@ -210,7 +271,7 @@ export async function activateInstallVersion(options: {
       process.env.XDG_DATA_HOME ??
       join(homedir(), ".local/share"),
   );
-  const binHome = resolve(options.binHome ?? join(homedir(), ".local/bin"));
+  const binHome = resolve(options.binHome ?? defaultBinHome());
   const current = join(installRoot, "current");
   const wrapper = join(binHome, "cutroom");
   const desktop = join(
@@ -263,8 +324,10 @@ export async function activateInstallVersion(options: {
 export async function confirmInstallTrial(options: {
   installRoot: string;
   currentVersion: string;
+  binHome?: string;
 }) {
   const installRoot = resolve(options.installRoot);
+  if (options.binHome) await refreshLauncher(installRoot, options.binHome);
   const trial = (
     await readTextIfPresent(join(installRoot, TRIAL_MARKER))
   )?.trim();
@@ -336,7 +399,7 @@ export async function installDesktop(options: {
       process.env.XDG_DATA_HOME ??
       join(homedir(), ".local/share"),
   );
-  const binHome = resolve(options.binHome ?? join(homedir(), ".local/bin"));
+  const binHome = resolve(options.binHome ?? defaultBinHome());
   const installRoot = join(dataHome, "cutroom/app");
   const wrapper = join(binHome, "cutroom");
   const desktop = join(
@@ -358,6 +421,38 @@ export async function installDesktop(options: {
   });
 }
 
+/**
+ * Ubuntu closes an app at launch when it sandboxes its pages and has no AppArmor profile. Saves one
+ * for every version installed here and returns the command that turns it on, when it is needed.
+ */
+export async function sandboxCommand(
+  installRoot: string,
+  system = {
+    restriction: "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+    profile: "/etc/apparmor.d/cutroom",
+  },
+) {
+  const restriction = await readTextIfPresent(system.restriction);
+  if (restriction?.trim() !== "1") return undefined;
+  const executables = join(await realpath(installRoot), "*/cutroom");
+  const profile = `abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile cutroom "${executables}" flags=(unconfined) {\n  userns,\n}\n`;
+  if ((await readTextIfPresent(system.profile)) === profile) return undefined;
+  const saved = join(installRoot, "apparmor-profile");
+  await writeInstalledFile(saved, profile);
+  return `sudo install -m 644 ${shellQuote(saved)} ${system.profile} && sudo apparmor_parser -r ${system.profile}`;
+}
+
+/** An open window keeps its version, and opening Cutroom again only brings that window forward. */
+export async function windowIsOpen(dataDir: string) {
+  const owner = await readlink(join(dataDir, "desktop", "SingletonLock")).catch(
+    () => undefined,
+  );
+  const pid = Number(owner?.split("-").at(-1));
+  if (!pid) return false;
+  const command = await readTextIfPresent(`/proc/${pid}/cmdline`);
+  return Boolean(command?.split("\0")[0]?.endsWith("/cutroom"));
+}
+
 async function main() {
   const argument = process.argv.indexOf("--from");
   const source = argument >= 0 ? process.argv[argument + 1] : undefined;
@@ -372,9 +467,19 @@ async function main() {
       source ??
       join(root, `release/cutroom-${manifest.version}-linux-${process.arch}`),
   });
+  const dataDir =
+    process.env.CUTROOM_DATA_DIR || join(homedir(), ".local/share/cutroom");
+  const next = (await windowIsOpen(dataDir))
+    ? "Close the open Cutroom window, then open Cutroom again to use it."
+    : "Find Cutroom in your application launcher.";
   console.log(
-    `Installed Cutroom ${installed.version}. Find Cutroom in your application launcher.\n${installed.executable}`,
+    `Installed Cutroom ${installed.version}. ${next}\n${installed.executable}`,
   );
+  const command = await sandboxCommand(dirname(installed.installed));
+  if (command)
+    console.log(
+      `\nThis system blocks Cutroom's sandbox, so Cutroom cannot open yet. Run this once to allow it:\n\n${command}\n`,
+    );
 }
 
 if (import.meta.main) {

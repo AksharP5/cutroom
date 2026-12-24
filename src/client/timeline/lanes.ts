@@ -2334,12 +2334,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
       hit,
       event.altKey || !linkedSelection,
     );
-    // A press on a selected clip keeps the selection, so several clips drag as one. A gain press
-    // keeps it too, since a mostly horizontal gain drag becomes that same move.
+    // A press on a selected clip keeps the selection, so several clips drag as one, their gain
+    // and fades included.
     const keep =
       hit !== null &&
       (intent?.kind === "move" ||
         intent?.kind === "gain" ||
+        intent?.kind === "fade" ||
         intent?.kind === "speedLine") &&
       !toggle &&
       (!event.shiftKey || fine(intent)) &&
@@ -2720,8 +2721,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
       latest.current.composition,
     );
     let { row, create } = target;
-    let frame = frameAt(event.clientX);
     let snapping = reach(event.ctrlKey || event.metaKey);
+    // The first clip snaps to the start from anywhere, so the video does not open on black.
+    let frame = snapping && !timeline.clips.length ? 0 : frameAt(event.clientX);
     // A library transition dropped within 8px of a cut plays over both clips: centred on the
     // cut, on the track above.
     const ppf = view()?.ppf;
@@ -2783,17 +2785,17 @@ export function useLaneGestures(options: LaneGestureOptions) {
       event.clientY,
     );
     const command = event.ctrlKey || event.metaKey;
+    const snapping = reach(command);
     return {
       row,
       drop: {
         track: row.track,
         create,
-        at: snapDrop(
-          timeline,
-          frameAt(event.clientX),
-          playhead(),
-          reach(command),
-        ),
+        // As for a drag from Media, the first clip snaps to the start from anywhere.
+        at:
+          snapping && !timeline.clips.length
+            ? 0
+            : snapDrop(timeline, frameAt(event.clientX), playhead(), snapping),
         mode: event.shiftKey && command ? "insert" : "overwrite",
       },
     };
