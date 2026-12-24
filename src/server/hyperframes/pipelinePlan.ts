@@ -10,7 +10,11 @@ import { defaultTreeAdapter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import type { PipelinePlan } from "../../shared/pipeline.ts";
-import { readClipStyle, readElementStyle } from "../timeline/style.ts";
+import {
+  readClipStyle,
+  readElementStyle,
+  writeClipStyle,
+} from "../timeline/style.ts";
 import {
   TRANSITION_STYLE_ATTRIBUTE,
   readTransitions,
@@ -81,7 +85,8 @@ function blendInStylesheet(css: string) {
 }
 /**
  * The first element under `node`, itself included, whose inline style blends. A clip's own blend
- * mode is allowed: the viewer reads it from the timeline and gives HyperFrames the frames it shows.
+ * mode is allowed: the viewer reads it from the timeline, and draws it or leaves the frame to
+ * HyperFrames.
  */
 function blendInline(node: Element, clip = false): string | null {
   try {
@@ -328,15 +333,27 @@ export function planPreviewPipeline(
       placedClip(
         {
           ...shown,
-          attrs: shown.attrs.filter(
-            (entry) =>
-              !(boxes?.[id] && entry.name === "data-hidden") &&
-              !TRANSITION_ATTRIBUTE.test(entry.name) &&
-              // The pipeline draws the cutout and the zoom itself.
-              entry.name !== BACKGROUND_ATTRIBUTE &&
-              !(regions && entry.name === REGION_ATTRIBUTE) &&
-              !(entry.name === "class" && entry.value.trim() === "clip"),
-          ),
+          attrs: shown.attrs
+            .filter(
+              (entry) =>
+                !(boxes?.[id] && entry.name === "data-hidden") &&
+                !TRANSITION_ATTRIBUTE.test(entry.name) &&
+                // The pipeline draws the cutout and the zoom itself.
+                entry.name !== BACKGROUND_ATTRIBUTE &&
+                !(regions && entry.name === REGION_ATTRIBUTE) &&
+                !(entry.name === "class" && entry.value.trim() === "clip"),
+            )
+            .map((entry) =>
+              // The pipeline draws the blend itself.
+              entry.name === "style" && readElementStyle(entry.value).blend
+                ? {
+                    ...entry,
+                    value:
+                      writeClipStyle(entry.value, { "mix-blend-mode": null }) ??
+                      "",
+                  }
+                : entry,
+            ),
         },
         // The pipeline draws whatever lies beneath, so coverage never matters here.
         {

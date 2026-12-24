@@ -930,6 +930,7 @@ export function attachPipeline(
       // The region tool sets every zoom aside while a box is aimed.
       zoom: usePreviewRegion.getState().zoomsAside ? null : layer.zoom,
       opacity: layer.opacity,
+      blend: clip.style.blend ?? null,
       brightness: layer.brightness,
       grade,
       matte: matte && clip.background ? matteLayer(clip, matte) : null,

@@ -7,6 +7,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { MIXED_GREYS } from "./blend-greys";
 import { projectFixture } from "./project-fixture";
 
 const WIDTH = 320;
@@ -33,21 +34,6 @@ const generate = (path: string, source: string, args: string[]) =>
     ...["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", source],
     ...[...args, path],
   ]);
-
-/** Grey 160 over grey 96 in each mode, from the W3C compositing formulas. */
-const MIXED: Record<(typeof BLEND_NAMES)[number], number> = {
-  screen: 196,
-  add: 255,
-  lighten: 160,
-  "color-dodge": 255,
-  multiply: 60,
-  darken: 96,
-  "color-burn": 2,
-  overlay: 120,
-  "soft-light": 111,
-  "hard-light": 137,
-  difference: 64,
-};
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "every blend mode mixes video and transparent images with the footage alike in the preview and the export",
@@ -171,7 +157,7 @@ ${BLEND_NAMES.map(
         const left = (HEIGHT / 2) * WIDTH * 3 + (WIDTH / 4) * 3;
         for (const shown of [preview, video])
           expect(
-            Math.abs(shown[left]! - MIXED[name]),
+            Math.abs(shown[left]! - MIXED_GREYS[name]),
             `${name}: ${shown[left]}`,
           ).toBeLessThanOrEqual(3);
         let total = 0;

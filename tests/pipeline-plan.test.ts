@@ -449,21 +449,23 @@ test("a frame showing one of HyperFrames' videos still draws the pipeline's bene
   expect(shownAt(cut, plan, 20)!.map(({ clip }) => clip.id)).toEqual(["a"]);
 });
 
-test("a blended clip gives HyperFrames only the frames it shows in", () => {
+test("the pipeline draws blended footage, and HyperFrames the frames a blended title shows in", () => {
   const html = edit(page(), [
+    { type: "setClip", clipId: "b", style: { blend: "screen" } },
     { type: "setClip", clipId: "broll", style: { blend: "screen" } },
-    { type: "setClip", clipId: "title", style: { blend: "overlay" } },
   ]);
   const plan = drawable(html);
+  expect(plan.drawable).toEqual({ a: "fill", b: "cover", broll: "fill" });
   const { timeline } = parseComposition(html, emptyTimelineSettings());
-  expect(shownAt(timeline, plan, 45)).toBeNull();
-  // The title alone, after the b-roll it overlapped.
-  const alone = edit(html, [
-    { type: "setClip", clipId: "broll", style: { blend: null } },
-  ]);
-  const titled = parseComposition(alone, emptyTimelineSettings()).timeline;
-  expect(shownAt(titled, drawable(alone), 10)).toBeNull();
-  expect(shownAt(timeline, plan, 60)!.map(({ clip }) => clip.id)).toEqual([
+  // Blended b-roll that fills the frame still shows the picture beneath it.
+  expect(visibleAt(timeline, plan, 45)!.map(({ clip }) => clip.id)).toEqual([
     "a",
+    "broll",
   ]);
+  const titled = edit(html, [
+    { type: "setClip", clipId: "title", style: { blend: "overlay" } },
+  ]);
+  const { timeline: over } = parseComposition(titled, emptyTimelineSettings());
+  expect(shownAt(over, drawable(titled), 45)).toBeNull();
+  expect(shownAt(over, drawable(titled), 60)).toHaveLength(1);
 });
