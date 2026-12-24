@@ -21,7 +21,7 @@ export function SelectMenu<const Value extends string>({
   label: string;
   placeholder?: string;
   value: Value;
-  options: readonly { value: Value; label: string }[];
+  options: readonly { value: Value; label: string; hint?: string }[];
   onChange(value: Value): void;
   disabled?: boolean;
   /** Keep the trigger in keyboard navigation while a saved value is pending. */
@@ -181,6 +181,7 @@ export function SelectMenu<const Value extends string>({
             type="button"
             key={option.value}
             role="option"
+            aria-description={option.hint}
             aria-selected={value === option.value}
             tabIndex={-1}
             onClick={(event) => {
@@ -189,6 +190,11 @@ export function SelectMenu<const Value extends string>({
             }}
           >
             {option.label}
+            {option.hint && (
+              <span className="select-hint" aria-hidden>
+                {option.hint}
+              </span>
+            )}
           </button>
         ))}
       </div>

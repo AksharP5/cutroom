@@ -1,5 +1,6 @@
 import {
   tightenFrames,
+  type TightenEdges,
   type Transcript,
   type TranscriptView,
   type TranscriptWord,
@@ -204,7 +205,7 @@ function collectPieces(transcript: PlayedTranscript, timeline: Timeline) {
   const heard = ofFile.filter(
     (clip) => clip.hasAudio && !mixSilences(mix, clip),
   );
-  return (heard.length ? heard : ofFile)
+  const pieces = (heard.length ? heard : ofFile)
     .map((clip) => {
       const line = resolveClip(clip, fps);
       const start = frames(clip.start, fps);
@@ -221,9 +222,10 @@ function collectPieces(transcript: PlayedTranscript, timeline: Timeline) {
       };
     })
     .sort((a, b) => a.from - b.from);
+  return { pieces, audible: heard.length > 0 };
 }
 
-type Placed = ReturnType<typeof collectPieces>[number];
+type Placed = ReturnType<typeof collectPieces>["pieces"][number];
 
 /** Places every word of `transcript` across `pieces`, computing all playing pieces and the shown piece. */
 function placeWords(
@@ -305,7 +307,7 @@ function wordPlaces(
   sourceOrder?: ReturnType<typeof inSourceOrder>,
 ) {
   const { fps } = timeline;
-  const pieces = collectPieces(transcript, timeline);
+  const { pieces, audible } = collectPieces(transcript, timeline);
   const { places, playing, shown } = placeWords(
     transcript,
     pieces,
@@ -372,7 +374,7 @@ function wordPlaces(
         Number(nearestFrame(positionAtSource(piece.line, source), fps)),
       ),
     );
-  return { pieces, places, playing, shown, at, frameAt, reach };
+  return { pieces, audible, places, playing, shown, at, frameAt, reach };
 }
 
 const WORDS_LIMIT = 60;
@@ -464,7 +466,10 @@ export function transcriptView(
   transcript: PlayedTranscript,
   timeline: Timeline,
 ) {
-  const { pieces, places, shown, at } = wordPlaces(transcript, timeline);
+  const { pieces, audible, places, shown, at } = wordPlaces(
+    transcript,
+    timeline,
+  );
   const ordered = pieces.toSorted((a, b) => a.start - b.start);
   const clips = ordered.map<TranscriptView["clips"][number]>((piece) => ({
     id: piece.clip.id,
@@ -507,6 +512,8 @@ export function transcriptView(
     ...stored,
     clips,
     start: clips[0]?.start ?? null,
+    end: ordered.length ? reached : null,
+    audible,
     words,
     duration: round(duration),
   };
@@ -1057,10 +1064,14 @@ export function tightenCommands(
   leave: number,
   wordIds?: ReadonlySet<string>,
   levels?: Levels,
+  edges?: TightenEdges,
 ) {
   const { fps } = timeline;
   const rate = fps.num / fps.den;
-  const { playing, shown, at } = wordPlaces(transcript, timeline);
+  const { pieces, places, playing, shown, at } = wordPlaces(
+    transcript,
+    timeline,
+  );
   const placed = transcript.words.flatMap((word, index) => {
     const piece = shown[index];
     return piece
@@ -1090,6 +1101,43 @@ export function tightenCommands(
   };
   const reach = Math.floor(QUIET_REACH * rate);
   const candidates: { from: number; to: number; clips: Clip[] }[] = [];
+  if (edges?.length && !wordIds && placed.length) {
+    let first = Infinity;
+    let last = -Infinity;
+    for (const [index, plays] of places.entries()) {
+      const word = transcript.words[index]!;
+      for (const piece of plays) {
+        first = Math.min(first, at(piece, word.start));
+        last = Math.max(last, at(piece, word.end));
+      }
+    }
+    const start = pieces.reduce(
+      (time, piece) => Math.min(time, piece.clip.start),
+      Infinity,
+    );
+    const end = pieces.reduce(
+      (time, piece) => Math.max(time, piece.clip.start + piece.clip.duration),
+      0,
+    );
+    const opening = tightenFrames(first - start / rate, leave, rate);
+    const ending = tightenFrames(end / rate - last, leave, rate);
+    if (edges.includes("opening") && opening > 0)
+      candidates.push({
+        from: start,
+        to: start + opening,
+        clips: pieces
+          .filter((piece) => piece.start < first)
+          .map((piece) => piece.clip),
+      });
+    if (edges.includes("ending") && ending > 0)
+      candidates.push({
+        from: end - ending,
+        to: end,
+        clips: pieces
+          .filter((piece) => piece.end > last)
+          .map((piece) => piece.clip),
+      });
+  }
   for (const [index, before] of placed.entries()) {
     const after = placed[index + 1];
     if (!after) break;
