@@ -788,15 +788,24 @@ export const ScriptPanel = memo(function ScriptPanel({
   useEffect(() => setCaptionEdit(null), [selected]);
 
   function saveLayout(change: CaptionLayout) {
-    if (!active) return;
-    const transcriptId = active.id;
+    if (!activeCaptions) return;
+    const { transcriptId, layout } = activeCaptions;
     const draft = { transcriptId, change: { ...pendingChange, ...change } };
+    const settle =
+      change.bottom !== undefined || change.fontSize !== undefined
+        ? previewCaption(
+            transcriptId,
+            draft.change.bottom ?? layout.bottom,
+            draft.change.fontSize ?? layout.fontSize,
+          )
+        : undefined;
     setPendingLayout(draft);
     setError("");
     void queueNoteChange(projectId, () =>
       editCaptions(projectId, { action: "layout", transcriptId, ...change }),
     )
       .then((saved) => {
+        settle?.(true);
         replies.current.captions++;
         setCaptions((current) =>
           current.map((item) =>
@@ -805,7 +814,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         );
       })
       .catch((error: unknown) => {
-        previewCaption(transcriptId, null, null);
+        settle?.(false);
         setError(error instanceof Error ? error.message : String(error));
       })
       .finally(() =>

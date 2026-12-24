@@ -179,7 +179,7 @@ let pictureTarget: {
     transcriptId: string,
     bottom: number | null,
     fontSize: number | null,
-  ): void;
+  ): (saved: boolean) => void;
   captionBoxes(transcriptId: string): Promise<ShownClip[] | undefined>;
   audition(version: number, listed: boolean): void;
 } | null = null;
@@ -223,7 +223,7 @@ export function previewCaption(
   bottom: number | null,
   fontSize: number | null,
 ) {
-  pictureTarget?.caption(transcriptId, bottom, fontSize);
+  return pictureTarget?.caption(transcriptId, bottom, fontSize);
 }
 
 export async function captionBounds(transcriptId: string) {
@@ -825,6 +825,7 @@ export function connectPreview(
       text: observedText,
       transform: observedTransform,
     });
+  let captionDraft = { pending: false };
   const picture = {
     footage: null as FootagePicture | null,
     hit: async (x: number, y: number) =>
@@ -834,7 +835,20 @@ export function connectPreview(
       transcriptId: string,
       bottom: number | null,
       fontSize: number | null,
-    ) => send("caption-layout", { transcriptId, bottom, fontSize }),
+    ) => {
+      const draft = { pending: bottom !== null || fontSize !== null };
+      captionDraft = draft;
+      send("caption-layout", { transcriptId, bottom, fontSize });
+      return (saved: boolean) => {
+        draft.pending = false;
+        if (!saved && draft === captionDraft)
+          send("caption-layout", {
+            transcriptId,
+            bottom: null,
+            fontSize: null,
+          });
+      };
+    },
     captionBoxes: async (transcriptId: string) =>
       frame.hasAttribute("data-seek-pending")
         ? undefined
@@ -1313,6 +1327,7 @@ export function connectPreview(
           )
           .parse(await response.json());
       };
+      const savedDraft = captionDraft.pending ? null : captionDraft;
       let snapshot = await read();
       // A snapshot read while an edit or Undo was on its way may predate it.
       while (await landed()) snapshot = await read();
@@ -1325,7 +1340,12 @@ export function connectPreview(
         if (!latest()) return false;
         const reply = await request(
           "timing",
-          { caption, expectedRevision: timingRevision, time },
+          {
+            caption,
+            keepCaptionDraft: savedDraft !== captionDraft,
+            expectedRevision: timingRevision,
+            time,
+          },
           signal,
           started,
         );

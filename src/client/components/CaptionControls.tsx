@@ -122,15 +122,6 @@ export function CaptionControls({
     setPosition(null);
     previewCaption(transcriptId, null, null);
   };
-  const update = (change: CaptionLayout) => {
-    if (change.bottom !== undefined || change.fontSize !== undefined)
-      previewCaption(
-        transcriptId,
-        change.bottom ?? layout.bottom,
-        change.fontSize ?? layout.fontSize,
-      );
-    onLayout(change);
-  };
   const { fps } = useTransport.getState();
   return (
     <div className="script-captions" aria-label="Captions">
@@ -209,7 +200,7 @@ export function CaptionControls({
               onCancel={cancel}
               onCommit={(value) =>
                 value !== null &&
-                update({ bottom: Number((value * 100).toFixed(4)) })
+                onLayout({ bottom: Number((value * 100).toFixed(4)) })
               }
             />
             <ValueCell
@@ -227,7 +218,7 @@ export function CaptionControls({
               }
               onCancel={cancel}
               onCommit={(value) =>
-                value !== null && update({ fontSize: value })
+                value !== null && onLayout({ fontSize: value })
               }
             />
             <button
@@ -235,7 +226,7 @@ export function CaptionControls({
               aria-pressed={layout.hold}
               data-tip="Hold each line until the next starts"
               disabled={disabled}
-              onClick={() => update({ hold: !layout.hold })}
+              onClick={() => onLayout({ hold: !layout.hold })}
             >
               Hold
             </button>
@@ -246,7 +237,7 @@ export function CaptionControls({
             words={words}
             onSeek={onSeek}
             disabled={disabled}
-            update={update}
+            update={onLayout}
           />
           {!disabled && (
             <CaptionDrag
@@ -254,7 +245,7 @@ export function CaptionControls({
               sourceFile={captions.sourceFile}
               layout={layout}
               onMove={setPosition}
-              onCommit={(bottom) => update({ bottom })}
+              onCommit={(bottom) => onLayout({ bottom })}
             />
           )}
         </>

@@ -5213,7 +5213,8 @@ function installPreviewBridge(
             if (caption.layout === null)
               root.removeAttribute("data-caption-layout");
             else root.setAttribute("data-caption-layout", caption.layout);
-            captionDraft.replaceSync("");
+            if (!("keepCaptionDraft" in data && data.keepCaptionDraft === true))
+              captionDraft.replaceSync("");
             if (caption.font === null)
               root.removeAttribute("data-caption-font");
             else root.setAttribute("data-caption-font", caption.font);

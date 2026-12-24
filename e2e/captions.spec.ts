@@ -471,6 +471,10 @@ test("caption layout follows a drag, cancels with Escape and splits and joins at
   const stage = preview.locator(".caption-stage");
   const loaded = await stage.evaluate(() => performance.timeOrigin);
   const position = page.getByRole("textbox", { name: "Caption position" });
+  const shownPosition = () =>
+    stage.evaluate((stage) =>
+      Number.parseFloat(getComputedStyle(stage).bottom),
+    );
   const handle = page.getByRole("button", {
     name: "Move all captions vertically",
   });
@@ -483,13 +487,7 @@ test("caption layout follows a drag, cancels with Escape and splits and joins at
     });
     await expect(position).not.toHaveValue("10%");
     const live = Number.parseFloat(await position.inputValue());
-    await expect
-      .poll(() =>
-        stage.evaluate((stage) =>
-          Number.parseFloat(getComputedStyle(stage).bottom),
-        ),
-      )
-      .toBeCloseTo(live * 10.8, 1);
+    await expect.poll(shownPosition).toBeCloseTo(live * 10.8, 1);
     await expect(page.locator(".caption-baseline")).toBeVisible();
   };
   await drag();
@@ -509,20 +507,50 @@ test("caption layout follows a drag, cancels with Escape and splits and joins at
   const moved = await read();
   const bottom = Number.parseFloat(await position.inputValue());
   const at = (steps: number) => Number((bottom + steps).toFixed(1));
+  const second = Promise.withResolvers<void>();
+  let presses = 0;
+  await page.route(`**${path}/captions`, async (route) => {
+    if (route.request().method() === "POST" && ++presses === 2)
+      await second.promise;
+    await route.continue();
+  });
   await handle.focus();
-  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
-  await expect
-    .poll(async () => {
-      const layout = await preview
-        .locator("[data-caption-layout]")
-        .getAttribute("data-caption-layout");
-      return CaptionLayoutSchema.parse(JSON.parse(layout ?? "{}")).bottom;
-    })
-    .toBe(at(3));
+  const samples = await stage.evaluateHandle((stage) => {
+    const positions: number[] = [];
+    let frame: number;
+    const sample = () => {
+      positions.push(Number.parseFloat(getComputedStyle(stage).bottom));
+      frame = requestAnimationFrame(sample);
+    };
+    sample();
+    return () => {
+      cancelAnimationFrame(frame);
+      return positions;
+    };
+  });
+  const savedPosition = async () => {
+    const layout = await preview
+      .locator("[data-caption-layout]")
+      .getAttribute("data-caption-layout");
+    return CaptionLayoutSchema.parse(JSON.parse(layout ?? "{}")).bottom;
+  };
+  try {
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+    await expect.poll(savedPosition).toBe(at(1));
+    await expect(position).toHaveValue(`${at(3)}%`);
+    await expect.poll(shownPosition).toBeCloseTo(at(3) * 10.8, 1);
+  } finally {
+    second.resolve();
+  }
+  await expect.poll(savedPosition).toBe(at(3));
+  const positions = await samples.evaluate((stop) => stop());
+  expect(positions.at(-1)).toBeCloseTo(at(3) * 10.8, 1);
+  expect(positions).toEqual(positions.toSorted((a, b) => a - b));
   await expect(handle).toBeFocused();
   for (const steps of [2, 1, 0]) {
     await page.keyboard.press("Control+z");
     await expect(position).toHaveValue(`${at(steps)}%`);
+    await expect.poll(shownPosition).toBeCloseTo(at(steps) * 10.8, 1);
   }
   expect(await read()).toBe(moved);
   const split = page.getByRole("button", { name: "Split before for" });

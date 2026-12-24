@@ -76,9 +76,7 @@ export function CaptionDrag({
     onMove,
     transcriptId,
   ]);
-  const picture = document.querySelector<HTMLElement>(
-    ".edit-picture:not([data-fullscreen],[data-empty])",
-  );
+  const picture = document.querySelector<HTMLElement>(".edit-select");
   if (!picture || !box || !size || frame === null) return null;
   const inset = captionInset(size);
   const end = (commit: boolean) => {

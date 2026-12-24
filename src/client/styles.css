@@ -3010,7 +3010,7 @@ button.chat-steps[data-finished]:hover {
   padding: 0;
   touch-action: none;
 }
-.edit-picture:not(:has(~ .edit-select[data-active])) .caption-move {
+.edit-select:not([data-active]) .caption-move {
   display: none;
 }
 .caption-move:is(:hover, :focus-visible, [data-dragging]) {
