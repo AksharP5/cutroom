@@ -126,12 +126,7 @@ export async function mediaUses(project: Project, raw: string) {
   return [...counts.values()].reduce((total, count) => total + count, 0);
 }
 
-/** Read only editable sources, resolving references against each source's directory. */
-export async function referenceEdits(
-  project: Project,
-  names: Map<string, string>,
-  freeze: boolean,
-) {
+export async function projectSources(project: Project) {
   const sources: { path: string; absolute: string; before: string }[] = [];
   const entries = new Map<string, ProjectEntry>([[".", "directory"]]);
   const directories = [""];
@@ -170,6 +165,16 @@ export async function referenceEdits(
       }
     }
   }
+  return { sources, entries };
+}
+
+/** Read only editable sources, resolving references against each source's directory. */
+export async function referenceEdits(
+  project: Project,
+  names: Map<string, string>,
+  freeze: boolean,
+) {
+  const { sources, entries } = await projectSources(project);
   const renameReferences = mediaReferenceRenamer(project, names, entries);
   const edits: FileMutationInput[] = [];
   for (const { path, absolute, before } of sources) {

@@ -67,13 +67,17 @@ export const sourceIdentity = (info: {
   mtimeNs: bigint;
 }) => [info.dev, info.ino, info.size, info.mtimeNs].join(":");
 
-export async function openImportSource(path: string, expected?: string) {
+export async function openImportSource(
+  path: string,
+  expected?: string,
+  accepts: (name: string) => boolean = (name) => mediaKind(name) !== undefined,
+) {
   const name = basename(path);
   if (
     !isAbsolute(path) ||
     path.includes("\0") ||
     !extname(name) ||
-    !mediaKind(name) ||
+    !accepts(name) ||
     protectedPath(name, false) ||
     /[\\\p{Cc}\p{Cf}\u2028\u2029]/u.test(name)
   )
