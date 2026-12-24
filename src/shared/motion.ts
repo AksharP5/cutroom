@@ -65,6 +65,7 @@ export const MotionSnapshotSchema = MotionReadSchema.extend({
       from: z.record(z.string(), z.number()),
       to: z.record(z.string(), z.number()),
       position: z.number().nullable(),
+      startReason: z.string().nullable(),
       duration: z.number().nullable(),
       ease: z.string().nullable(),
       sourceOnly: z.array(z.string()),

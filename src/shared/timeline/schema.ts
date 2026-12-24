@@ -1120,6 +1120,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
       "Close the empty gap between clips on a track. Everything after it moves earlier by its length on participating tracks. Refused when a clip on one of those tracks is in the gap, naming it. The space after a track's last clip is not a gap.",
     ),
   z
+    .object({ type: z.literal("closeGaps") })
+    .describe(
+      "Close every gap on the timeline at once: each stretch where nothing plays on the lowest video track or on any unlocked track with sync lock on. Everything after a gap moves earlier together, markers and review notes too, and generated captions are laid out again. Nothing is cut. A gap that a title, B-roll or sound plays across stays open, as does one that would put linked clips out of sync; notices says how many and on which tracks. Refused when there is no gap to close.",
+    ),
+  z
     .object({
       type: z.literal("slip"),
       clipId,

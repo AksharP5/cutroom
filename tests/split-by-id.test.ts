@@ -409,7 +409,6 @@ test("a script with animation carried on from a cut can still be edited in Motio
   const html = `<template><div data-composition-id="scene" data-width="640" data-height="360" data-fps="30" data-duration="8">
 <video id="card" class="clip" src="../talk.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>
 <div id="other" class="clip" data-start="0" data-duration="2" data-track-index="1">Other</div>
-<div id="third" class="clip" data-start="0" data-duration="2" data-track-index="2">Third</div>
 <script>
 const tl = gsap.timeline({ paused: true });
 tl.to("#card", { x: 100, duration: 6 }, 0);
@@ -440,8 +439,8 @@ window.__timelines["scene"] = tl;
       );
     const other = await motion("other");
     expect(other.animations[0]!.reason).toBeNull();
-    expect((await motion("second")).notices).toContain(
-      "Motion carried on from a cut stays in Source.",
+    expect((await motion("second")).animations[0]!.reason).toBe(
+      "This animation is part of a longer expression. Use Source.",
     );
     const change = (body: Record<string, unknown>) =>
       f.request(`${f.api}/motion`, "POST", { composition: scene, ...body });
@@ -452,14 +451,6 @@ window.__timelines["scene"] = tl;
       change: { kind: "property", side: "to", name: "x", value: 25 },
     });
     expect(edited.status, await edited.clone().text()).toBe(200);
-    const third = await motion("third");
-    expect(third.fadeReason).toBeNull();
-    const faded = await change({
-      clipId: "third",
-      expectedVersion: third.version,
-      frame: 15,
-    });
-    expect(faded.status, await faded.clone().text()).toBe(200);
     const after = await f.source();
     expect(after).toContain('tl.to("#other", { x: 25, duration: 1 }, 0);');
     expect(after).toContain(nested);

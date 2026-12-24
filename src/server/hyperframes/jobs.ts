@@ -35,6 +35,7 @@ import { isPinnedGsap } from "./previewTimingPolicy";
 import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
 import { dropSilentVersions } from "./silentVersions";
+import { planWithShapes } from "./directShapes";
 import { placeStills } from "./directStill";
 import {
   createOwnedDirectory,
@@ -359,13 +360,18 @@ async function directPlan(
     options.fps,
   );
   const scenes = await sceneLayers(html, options.project.dir, sources);
-  const planned = planDirectExport(
-    html,
-    options.fps,
-    output?.range ?? null,
-    libraries,
-    scenes.refusals,
-    output?.heldLayouts,
+  const planned = await planWithShapes(
+    (shapes) =>
+      planDirectExport(
+        html,
+        options.fps,
+        output?.range ?? null,
+        libraries,
+        scenes.refusals,
+        output?.heldLayouts,
+        shapes,
+      ),
+    options.project.dir,
   );
   const plan =
     "reason" in planned

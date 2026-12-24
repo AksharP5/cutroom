@@ -11,7 +11,6 @@ import type {
   Program,
   Statement,
 } from "acorn";
-import { ancestor } from "acorn-walk";
 
 /**
  * The scripts Cutroom can follow whole. Every statement is one of a few plain shapes, so nothing the
@@ -582,45 +581,6 @@ export function plainScript(code: string): PlainScript | null {
   memo.set(code, script);
   if (memo.size > MEMO_SIZE) memo.delete(memo.keys().next().value!);
   return script;
-}
-
-/**
- * A script with each timeline Cutroom nested in it commented out at the same length, so what is
- * left reads as the author's own, and `restore` to put them back once it was edited.
- */
-export function withoutNestedTimelines(code: string) {
-  const nested: { source: string; comment: string; ids: string[] }[] = [];
-  const parsed = code.includes("tweenFromTo")
-    ? parseGsapScriptAcornForWrite(code)
-    : null;
-  let text = code;
-  if (parsed)
-    ancestor(parsed.ast as Program, {
-      ExpressionStatement(node) {
-        const found = readNested(node, parsed.timelineVar, code);
-        if (!found) return;
-        const source = code.slice(node.start, node.end);
-        const comment = `/*${source.slice(2, -2).replaceAll("*/", "* ")}*/`;
-        nested.push({
-          source,
-          comment,
-          ids: found.tweens.flatMap((call) =>
-            selectorIdTokens(textOf(call.arguments[0]) ?? ""),
-          ),
-        });
-        text = text.slice(0, node.start) + comment + text.slice(node.end);
-      },
-    });
-  return {
-    code: text,
-    /** The ids whose motion the nested timelines hold. */
-    ids: new Set(nested.flatMap(({ ids }) => ids)),
-    restore: (edited: string) =>
-      nested.reduce(
-        (script, { source, comment }) => script.replace(comment, () => source),
-        edited,
-      ),
-  };
 }
 
 export interface PieceTweens {

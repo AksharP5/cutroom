@@ -312,7 +312,10 @@ export function MotionSection({
                   {animation[kind] === null ? (
                     <span
                       className="inspector-field-hint"
-                      title="Implicit, computed or absent in source"
+                      title={
+                        (kind === "position" && animation.startReason) ||
+                        "Implicit, computed or absent in source"
+                      }
                     >
                       Source
                     </span>
@@ -361,6 +364,9 @@ export function MotionSection({
                   />
                 )}
               </FieldRow>
+              {animation.startReason && !animation.reason && (
+                <p className="inspector-field-hint">{animation.startReason}</p>
+              )}
               {!!animation.sourceOnly.length && (
                 <p className="inspector-field-hint">
                   Source only: {animation.sourceOnly.join(", ")}.

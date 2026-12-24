@@ -48,6 +48,7 @@ import {
   resolveProjectRelativeSrc,
   srcOnAnotherNetworkRoot,
   readTextFile,
+  projectAssetExists,
 } from "@hyperframes/parsers/asset-resolution";
 import { encodeUrlPath } from "@hyperframes/parsers";
 import {
@@ -415,7 +416,7 @@ function resolveCssAssetCandidates(
   if (htmlCompSrcPath) {
     return resolveLocalAssetCandidates(
       projectDir,
-      rewriteAssetPath(htmlCompSrcPath, url, (path) => existsSync(join(projectDir, path))),
+      rewriteAssetPath(htmlCompSrcPath, url, projectAssetExists(projectDir)),
     );
   }
   return resolveLocalAssetCandidates(projectDir, url);
@@ -638,7 +639,7 @@ function lintBlankRootWithStandaloneComposition(
       message: `The default index.html composition has no renderable content, but ${standaloneCandidates.join(", ")} contains a standalone timed composition. Default check, snapshot, preview, render, and publish commands open index.html, so they will capture or publish only its background.`,
       fixHint:
         `Move the authored composition into index.html, or mount it from index.html with data-composition-src and the sub-composition <template> contract. ` +
-        `If the separate file is intentional, render it explicitly with --composition ${standaloneCandidates[0]}.`,
+        `If the separate file is intentional, render the one you want with --composition <file>.`,
       suggestedComposition: standaloneCandidates[0],
     },
   ];
@@ -711,7 +712,7 @@ function lintAudioSrcNotFound(
       if (/^(https?:|data:|blob:)/i.test(src)) continue;
       if (isUnresolvedAssetPlaceholder(src)) continue;
       const rootRelative = compSrcPath
-        ? rewriteAssetPath(compSrcPath, src, (path) => existsSync(join(projectDir, path)))
+        ? rewriteAssetPath(compSrcPath, src, projectAssetExists(projectDir))
         : src;
       if (srcOnAnotherNetworkRoot(projectDir, rootRelative)) continue;
       if (!existsSync(resolveProjectRelativeSrc(rootRelative, projectDir))) {
@@ -770,7 +771,7 @@ function lintMissingLocalAsset(
       if (!src) continue;
       if (isRemoteOrInlineUrl(src)) continue;
       const rootRelative = compSrcPath
-        ? rewriteAssetPath(compSrcPath, src, (path) => existsSync(join(projectDir, path)))
+        ? rewriteAssetPath(compSrcPath, src, projectAssetExists(projectDir))
         : src;
       const resolvedAsset = resolveExistingLocalAsset(projectDir, rootRelative);
       if (resolvedAsset || localAbsoluteAssetFile(projectDir, rootRelative)) continue;
@@ -779,7 +780,7 @@ function lintMissingLocalAsset(
       const safe = urlSafeSrcOf(
         projectDir,
         compSrcPath
-          ? rewriteAssetPath(compSrcPath, rawRoot, (path) => existsSync(join(projectDir, path)))
+          ? rewriteAssetPath(compSrcPath, rawRoot, projectAssetExists(projectDir))
           : rawRoot,
       );
       if (safe) urlSafe.set(src, safe);

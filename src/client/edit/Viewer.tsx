@@ -1119,6 +1119,7 @@ export function Viewer({
       joining.current.revision === revision
     )
       return joining.current.done;
+    preview.dropLoadingSounds();
     const join = async () => {
       const read =
         path === PROJECT_DOCUMENT_PATH ? null : readSavedSounds(preview);

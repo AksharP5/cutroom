@@ -2,7 +2,11 @@
 // let a hold change speed on its next point.
 /** A ramp is a `rate` lane in `data-automation`; `sourceTimeAt` is the one rate-to-time mapping consumers share. */
 
-import { RATE_TARGET, sampleAutomationLane, type HfAutomationLane } from "./audioAutomation.js";
+import {
+  RATE_TARGET,
+  sampleAutomationLane,
+  type HfAutomationLane,
+} from "./audioAutomation.js";
 import { laneFromAttr } from "./runtime/audioAutomationVolume.js";
 import { MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE } from "./playbackRateBounds.js";
 

@@ -937,3 +937,47 @@ ${extra}
   for (const [html, reason] of cases)
     expect(planDirectExport(html, fps, null)).toEqual({ reason });
 });
+
+test("a clip of another shape shows what lies beneath it, and only its own frames need the browser when it crops part of a pixel", () => {
+  const video = (id: string, src: string, start: number, extra = "") =>
+    `<video id="${id}" src="${src}" muted data-start="${start}" data-duration="1" data-media-start="0" data-track-index="${id === "broll" ? 1 : 0}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain${extra}"></video>`;
+  const html = (extra = "") =>
+    `<!doctype html><html><head><style>body { background: #000000; }</style></head><body><main id="main" data-composition-id="main" data-width="1080" data-height="1920" data-duration="3">${[
+      video("a", "tall.mp4", 0),
+      video("b", "tall.mp4", 1),
+      video("c", "tall.mp4", 2),
+      video("broll", "wide.mp4", 1, extra),
+    ].join("")}</main></body></html>`;
+  const shapes = new Map([["wide.mp4", { width: 1920, height: 1080 }]]);
+  const kinds = (extra?: string) => {
+    const plan = planDirectExport(
+      html(extra),
+      fps,
+      null,
+      undefined,
+      undefined,
+      undefined,
+      shapes,
+    );
+    if ("reason" in plan) throw new Error(plan.reason);
+    return plan.segments.map(({ start, end, ...segment }) => [
+      start,
+      end,
+      segment.kind === "capture"
+        ? segment.reason
+        : [...(segment.under ?? []), segment].map(({ src }) => src),
+    ]);
+  };
+  expect(kinds()).toEqual([
+    [0, 30, ["tall.mp4"]],
+    [30, 60, ["tall.mp4", "wide.mp4"]],
+    [60, 90, ["tall.mp4"]],
+  ]);
+  // Scaled to cover the frame, it hides the clip beneath.
+  expect(kinds(";scale:3.2")[1]).toEqual([30, 60, ["wide.mp4"]]);
+  expect(kinds(";scale:1.3;clip-path:inset(701px 0px 0px 0px)")).toEqual([
+    [0, 30, ["tall.mp4"]],
+    [30, 60, "broll crops part of a pixel"],
+    [60, 90, ["tall.mp4"]],
+  ]);
+});

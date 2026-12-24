@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { join } from "node:path";
 import { ProjectSchema } from "../src/shared/project";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 
@@ -130,6 +131,29 @@ async function open(page: Page, request: APIRequestContext) {
   return {
     seek,
     heard,
+    /** Cuts 5 s to 6 s out of the first sound as an agent does, which leaves a new piece at 5 s. */
+    async cutInside() {
+      const base = `/api/cutroom/projects/${project.id}`;
+      const { revision } = TimelineViewSchema.parse(
+        await (await request.get(`${base}/timeline`)).json(),
+      );
+      const edited = await request.post(`${base}/commands`, {
+        data: {
+          expectedRevision: revision,
+          commands: [{ type: "removeRange", from: 150, to: 180, ripple: true }],
+        },
+      });
+      expect(edited.ok(), await edited.text()).toBe(true);
+    },
+    /** Holds back every read of the sound file from now until the returned function runs. */
+    async holdSound() {
+      const held = Promise.withResolvers<void>();
+      await page.route("**/tone.wav", async (route) => {
+        await held.promise;
+        await route.continue().catch(() => {});
+      });
+      return held.resolve;
+    },
     select: async (id: string) => {
       await page.locator(`[data-clip="${id}"]`).click();
       await page
@@ -231,4 +255,66 @@ test("a second delete, a pause and a seek keep the sound on the newest edit", as
   await seek("00000900");
   await page.keyboard.press("Space");
   expect(misplaced(settled(await next(500)), shift)).toEqual([]);
+});
+
+test("an agent's cut inside one sound hands over to its later piece at the cut", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const { cutInside, heard, playPast } = await open(page, request);
+  await page.keyboard.press("Space");
+  await playPast(3.1);
+  await cutInside();
+  await playPast(7);
+  const samples = await heard();
+  expect(
+    samples.filter(({ source }) => source > 5.2 && source < 5.8),
+    "the cut second is never heard",
+  ).toEqual([]);
+  expect(
+    misplaced(
+      samples.filter(({ time }) => Math.abs(time - 5) > 0.3),
+      (time) => (time < 5 ? 0 : 1),
+    ),
+  ).toEqual([]);
+});
+
+test("playback runs on through an agent's cut whose sound has not loaded", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const { cutInside, heard, holdSound, playPast } = await open(page, request);
+  const release = await holdSound();
+  await page.keyboard.press("Space");
+  await playPast(3.1);
+  await cutInside();
+  await playPast(6.5);
+  const samples = await heard();
+  const waits = samples
+    .slice(1)
+    .map(({ at }, index) => at - samples[index]!.at);
+  expect(Math.max(...waits), "longest silence, ms").toBeLessThan(1_000);
+  release();
+});
+
+test("an Undo while a cut's sound still loads keeps the sound on the restored edit", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const { cutInside, holdSound, next, playPast } = await open(page, request);
+  const release = await holdSound();
+  await page.keyboard.press("Space");
+  await playPast(3.1);
+  await cutInside();
+  await expect(page.locator('[data-clip="a"]')).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(200);
+  release();
+  expect(misplaced(await next(0), () => 0)).toEqual([]);
+  await playPast(6.5);
+  expect(misplaced(await next(0), () => 0)).toEqual([]);
 });

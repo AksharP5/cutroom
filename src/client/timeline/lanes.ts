@@ -1658,6 +1658,17 @@ export function useLaneGestures(options: LaneGestureOptions) {
     return domClipHitAt(centre, event.clientY, origin, ppf, false) ?? hit;
   }
 
+  /** The gap under the pointer on an empty lane, as a click there selects it. */
+  function gapAtPointer(event: { clientX: number; clientY: number }) {
+    const point = local(event.clientX, event.clientY);
+    const { rows, timeline } = latest.current;
+    const row = rowsBetween(rows, point.y, point.y + 1)[0];
+    const ppf = view()?.ppf;
+    return row && ppf
+      ? gapSelection(timeline, row.track.index, Math.floor(point.x / ppf))
+      : null;
+  }
+
   function drawMarquee() {
     const current = gesture.current;
     const box = marquee.current;
@@ -2358,12 +2369,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     if (intent.kind === "marquee") {
       const modified = toggle || event.shiftKey;
       marqueeBase.current = modified ? selection : emptySelection;
-      const row = rowsBetween(rows, point.y, point.y + 1)[0];
-      const ppf = view()?.ppf;
-      pressedGap.current =
-        !modified && row && ppf
-          ? gapSelection(timeline, row.track.index, Math.floor(point.x / ppf))
-          : null;
+      pressedGap.current = modified ? null : gapAtPointer(event);
       return;
     }
     kept.current = keep && hit && selection.ids.size > 1 ? hit.clip.id : null;
@@ -2887,6 +2893,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     },
     hitAt,
     menuHitAt,
+    gapAtPointer,
     /** The view scrolled or zoomed: a drag or resting hover is updated from where the pointer is. */
     refresh() {
       if (gesture.current.phase === "idle") {

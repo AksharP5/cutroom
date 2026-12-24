@@ -1,6 +1,6 @@
 {
   "name": "@hyperframes/producer",
-  "version": "0.10.46",
+  "version": "0.10.67",
   "description": "HTML-to-video rendering engine using Chrome's BeginFrame API",
   "repository": {
     "type": "git",
@@ -52,14 +52,14 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.6",
-    "@hyperframes/core": "0.10.46",
-    "@hyperframes/engine": "0.10.46",
-    "@hyperframes/lint": "0.10.46",
-    "@hyperframes/parsers": "0.10.46",
-    "@hyperframes/share": "0.10.46",
-    "@hyperframes/studio-server": "0.10.46",
+    "@hyperframes/core": "0.10.67",
+    "@hyperframes/engine": "0.10.67",
+    "@hyperframes/lint": "0.10.67",
+    "@hyperframes/parsers": "0.10.67",
+    "@hyperframes/share": "0.10.67",
+    "@hyperframes/studio-server": "0.10.67",
     "hono": "^4.13.16",
-    "linkedom": "^0.18.12",
+    "linkedom": "0.18.12",
     "postcss": "^8.4.0",
     "puppeteer": "~25.13.0",
     "puppeteer-core": "^25.13.0"

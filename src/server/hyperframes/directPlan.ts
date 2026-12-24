@@ -53,7 +53,14 @@ import {
   transitionStyle,
 } from "../timeline/transitions.ts";
 import { isGradedAdjustment } from "./adjustmentCapture.ts";
-import { coversFrame, visibleRect, wholePixels } from "./directPlacement.ts";
+import {
+  contentRect,
+  coversFrame,
+  cropSize,
+  visibleRect,
+  wholePixels,
+} from "./directPlacement.ts";
+import type { Size } from "./directPlacement.ts";
 import type {
   DirectPlan,
   DirectPlanRefusal,
@@ -933,6 +940,8 @@ export function planDirectExport(
   scenes?: ReadonlyMap<string, string>,
   /** The layout steps of each held video, by id, as read back against its keyframes. */
   held?: ReadonlyMap<string, SceneSteps>,
+  /** The pixel size of each video whose shape differs from the frame's, by `src`. */
+  shapes?: ReadonlyMap<string, Size>,
 ): DirectPlan | DirectPlanRefusal {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
@@ -1354,7 +1363,7 @@ export function planDirectExport(
   const advanceZooms = createIntervalSweep(zoomSpans, frames.start, frames.end);
 
   type PlacedClipResult =
-    | (Pick<SourceSegment, "still" | "placement" | "grade" | "cutout"> & {
+    | (PlacedPicture & {
         src: string;
         mediaStart: number;
       })
@@ -1376,7 +1385,12 @@ export function planDirectExport(
         : clip.element;
     const placed = placedClip(
       element,
-      { width, height, beneath: null },
+      {
+        width,
+        height,
+        beneath: null,
+        shape: shapes?.get(attribute(clip.element, "src") ?? ""),
+      },
       colorGroups,
       clip.cutout,
     );
@@ -1504,7 +1518,8 @@ export function planDirectExport(
             },
           }),
         });
-        const { placement } = drawn;
+        const { placement, shape } = drawn;
+        const content = shape ? contentRect(shape.fit, shape, box) : box;
         covered =
           !fade &&
           !drawn.cutout &&
@@ -1512,7 +1527,7 @@ export function planDirectExport(
           (!placement ||
             coversFrame(
               placement,
-              visibleRect(box, placement.crop, box)!,
+              visibleRect(content, placement.crop, box)!,
               box,
             ));
         if (covered) break;
@@ -1841,6 +1856,11 @@ export function pageColour(
   return colours.size === 1 && colour ? colour : null;
 }
 
+type PlacedPicture = Pick<
+  SourceSegment,
+  "still" | "shape" | "placement" | "grade" | "cutout"
+>;
+
 /**
  * A video or image clip as Cutroom places it: a box filling the frame, plus the inspector's
  * Position, Scale, Rotation, Crop and Opacity. A video drawn as a plain copy carries
@@ -1856,11 +1876,13 @@ export function placedClip(
     previewBox?: number;
     /** The preview canvas weighs each pixel by how much of it a crop covers. */
     coverage?: boolean;
+    /** A video's pixel size, when its shape differs from the frame's. */
+    shape?: Size;
   },
   /** The grade of each `<hf-color-group>` in the composition, by id. */
   colorGroups: ReadonlyMap<string, string | undefined>,
   cutout = false,
-): Pick<SourceSegment, "still" | "placement" | "grade" | "cutout"> | Refusal {
+): PlacedPicture | Refusal {
   const attrs: Record<string, string> = Object.create(null);
   for (const entry of element.attrs) {
     if (attrs[entry.name] === undefined) attrs[entry.name] = entry.value;
@@ -1937,7 +1959,10 @@ export function placedClip(
     right: frame.previewBox ?? frame.width,
     bottom: frame.height,
   };
-  const shown = visibleRect(box, crop, {
+  const { fit } = validated;
+  const shape = frame.shape && !image ? { fit, ...frame.shape } : undefined;
+  const content = shape ? contentRect(fit, shape, frame) : box;
+  const shown = visibleRect(content, crop, {
     width: box.right,
     height: frame.height,
   });
@@ -1955,7 +1980,9 @@ export function placedClip(
       !wholePixels(placement, shown, frame))
   )
     return { reason: `${id} crops part of a pixel` };
-  const { fit } = validated;
+  const fitted = shape && fit !== "fill" ? shape : undefined;
+  if (fitted && shown && !cropSize(content, shown, fitted, placement))
+    return { reason: `${id} crops part of a pixel` };
   if (image) return { still: { fit }, placement, ...grade };
   const plain =
     placement.x === 0 &&
@@ -1965,13 +1992,13 @@ export function placedClip(
     placement.rotation === 0 &&
     Object.values(crop).every((edge) => edge === 0) &&
     placement.opacity === 1;
-  if (plain && !cutout) return grade;
-  // The worker refuses a video whose shape differs from the frame's, so its picture fills the box.
+  const drawn = { ...(shape && { shape }), ...grade };
+  if (plain && !cutout && !fitted) return drawn;
   if (!shown && !frame.previewBox) return { reason: `${id} is cropped away` };
   if (cutout) {
     if (placement.rotation || placement.opacity < 1)
       return { reason: `${id} is a rotated or faded cutout` };
-    return { cutout, placement, ...grade };
+    return { cutout, placement, ...drawn };
   }
-  return { placement, ...grade };
+  return { placement, ...drawn };
 }
