@@ -19,6 +19,7 @@ import { FilmstripSchema } from "../src/server/media/protocol";
 import { JobStateSchema } from "../src/shared/jobs";
 import { readVideoTrack } from "../src/client/pipeline/mp4";
 import { fileFingerprint } from "../src/shared/media";
+import type { Project } from "../src/shared/project";
 import { projectFixture } from "./project-fixture";
 
 async function ffmpeg(args: string[]) {
@@ -511,11 +512,22 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
 );
 
+/** Dates every cached preview before the last day, whose previews are never evicted. */
+async function agePreviews(project: Project) {
+  const old = new Date(0);
+  for (const folder of ["", "/probes"]) {
+    const cache = join(project.path, `.cutroom/cache${folder}`);
+    for (const name of await readdir(cache).catch(() => []))
+      if (/^[a-f0-9]{64}$/.test(name))
+        await utimes(join(cache, name), old, old);
+  }
+}
+
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "repeated file versions change every derived key and bound persisted artifacts after restart",
   async () => {
     const fixture = await projectFixture();
-    let media = createMediaService({ maxCacheEntries: 4 });
+    let media = createMediaService({ cacheBytes: 1 });
     try {
       const project = await fixture.store.create({ name: "Replacement cache" });
       const path = join(project.path, "card.mkv");
@@ -541,7 +553,8 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         ]);
         // A new process must also prune older versions already on disk.
         await media.dispose();
-        media = createMediaService({ maxCacheEntries: 4 });
+        await agePreviews(project);
+        media = createMediaService({ cacheBytes: 1 });
         for (const kind of [
           "probe",
           "peaks",
@@ -587,11 +600,61 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a project with many recordings keeps the previews it uses, whatever they take",
+  async () => {
+    const fixture = await projectFixture();
+    const media = createMediaService({ cacheBytes: 1 });
+    try {
+      const project = await fixture.store.create({ name: "Many recordings" });
+      const sources = Array.from({ length: 6 }, (_, i) => `take-${i}.mp4`);
+      await ffmpeg([
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=160x90:rate=10:duration=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=duration=1",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "1",
+        join(project.path, sources[0]!),
+      ]);
+      for (const path of sources.slice(1))
+        await copyFile(
+          join(project.path, sources[0]!),
+          join(project.path, path),
+        );
+      const kinds = ["peaks", "filmstrip"] as const;
+      const deadline = performance.now() + 20_000;
+      for (const path of sources)
+        for (const kind of kinds)
+          while (!(await media.request(project, path, kind)).artifact) {
+            if (performance.now() > deadline)
+              throw new Error(`Could not prepare ${kind} of ${path}`);
+            await Bun.sleep(10);
+          }
+      for (const path of sources)
+        for (const kind of kinds)
+          expect(
+            (await media.request(project, path, kind)).artifact,
+          ).toBeDefined();
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "browsing keeps an editing proxy and evicts the least recently used thumbnail",
   async () => {
     const fixture = await projectFixture();
     const media = createMediaService({
-      maxCacheEntries: 3,
+      cacheBytes: 1,
       nvenc: async () => false,
     });
     try {
@@ -681,7 +744,7 @@ console.log(JSON.stringify({ type: "done" }));
     let pauseEviction = false;
     const media = createMediaService({
       workerUrl: new URL(`file://${workerPath}`),
-      maxCacheEntries: 2,
+      cacheBytes: 1,
       removeDirectory: async (directory) => {
         if (pauseEviction && !directory.includes(".media-")) {
           pauseEviction = false;
@@ -1174,7 +1237,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "scrub audio is cached by source fingerprint and evicted with the other media artifacts",
   async () => {
     const fixture = await projectFixture();
-    let media = createMediaService({ maxCacheEntries: 2 });
+    let media = createMediaService({ cacheBytes: 1 });
     try {
       const project = await fixture.store.create({ name: "Scrub cache" });
       await writeFile(
@@ -1201,7 +1264,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       // A hit is answered from disk, even by a service that cannot start a worker.
       await media.dispose();
       media = createMediaService({
-        maxCacheEntries: 2,
+        cacheBytes: 1,
         workerUrl: new URL("file:///missing-worker.ts"),
       });
       const hit = await media.request(project, "a.wav", "pcm");
@@ -1221,7 +1284,8 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       await media.dispose();
 
       // Newer artifacts push the oldest entries out, the PCM file with them.
-      media = createMediaService({ maxCacheEntries: 2 });
+      await agePreviews(project);
+      media = createMediaService({ cacheBytes: 1 });
       await pcmOf(media, project, "b.wav");
       await pcmOf(media, project, "a.wav");
       expect(await readdir(entry).catch(() => null)).toBeNull();
