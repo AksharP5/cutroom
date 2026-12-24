@@ -24,7 +24,9 @@ export function EmptyProject({
 }: {
   box: { left: number; top: number; width: number; height: number };
 }) {
-  const empty = useTimeline((state) => state.view?.timeline.clips.length === 0);
+  const empty = useTimeline(
+    ({ view }) => view?.timeline.clips.length === 0 && !view.drawsOutsideClips,
+  );
   const importMedia = useWorkspace((state) => state.importMedia);
   const agentMissing = useWorkspace(
     (state) => state.agent?.available === false,

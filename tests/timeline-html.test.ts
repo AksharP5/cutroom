@@ -15,6 +15,7 @@ import {
 import type { CommandInput } from "../src/shared/timeline/schema";
 import {
   mediaSources,
+  drawsOutsideClips,
   parseComposition,
   patchComposition,
   settingsOf,
@@ -1694,3 +1695,28 @@ test("linked footage keeps a centred sound dissolve through speed changes", () =
     ]);
   }
 });
+
+test.each([
+  ["nothing", "", false],
+  ["a clip", talk, false],
+  [
+    "a leftover animation script",
+    "<script>window.__timelines = { main: gsap.timeline() };</script>",
+    false,
+  ],
+  ["a part without a start time", '<div id="planet"></div>', true],
+  [
+    "parts a script makes",
+    '<script>main.append(document.createElement("div"));</script>',
+    true,
+  ],
+])(
+  "a composition of %s knows whether it draws outside its clips",
+  (_holding, body, drawn) => {
+    expect(
+      drawsOutsideClips(
+        parseComposition(composition(body), emptyTimelineSettings()),
+      ),
+    ).toBe(drawn);
+  },
+);
