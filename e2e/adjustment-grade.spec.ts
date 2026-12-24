@@ -798,6 +798,7 @@ for (const native of [true, false])
     await section.locator("summary").click();
     const exposure = section.locator("label", { hasText: /^Exposure$/ });
     const drag = async (by: number) => {
+      // Opening the section moves it up the panel a frame later. Hover waits for the label to hold still.
       await exposure.hover();
       const { x, y, width, height } = (await exposure.boundingBox())!;
       await page.mouse.down();
