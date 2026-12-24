@@ -553,7 +553,7 @@ test("held layout changes export from the sources, one placement per interval, a
   // Keyframes whose layout was not read back as held, such as a label left behind by another
   // writer, are motion like any other.
   expect(planDirectExport(black(held.html), fps, take)).toMatchObject({
-    reason: "the motion on scr needs the browser",
+    reason: 'The motion on "scr" needs the browser',
   });
   const eased = save(held.html, held.timeline, [
     {
@@ -580,7 +580,7 @@ test("held layout changes export from the sources, one placement per interval, a
       undefined,
       layouts(eased.timeline),
     ),
-  ).toMatchObject({ reason: "the motion on cam needs the browser" });
+  ).toMatchObject({ reason: 'The motion on "cam" needs the browser' });
 });
 
 test("the footage pipeline draws the saved crop when a Side inset was edited in source", () => {
