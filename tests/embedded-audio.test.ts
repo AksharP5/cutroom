@@ -84,3 +84,88 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
   30_000,
 );
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a timeline too long for one FFmpeg graph keeps every clip's place, level and automation",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cutroom-long-mix-"));
+    try {
+      const generated = Bun.spawnSync([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.5|0.5:s=48000:d=20",
+        "-c:a",
+        "pcm_f32le",
+        join(dir, "steady.wav"),
+      ]);
+      expect(generated.exitCode).toBe(0);
+      const clip = { src: "steady.wav", mediaStart: 0, layer: 0 } as const;
+      const level = (index: number) => 0.2 + (index % 5) / 10;
+      const cuts = Array.from({ length: 120 }, (_, index) => ({
+        ...clip,
+        id: `cut-${index}`,
+        type: "audio" as const,
+        start: index / 10,
+        end: (index + 1) / 10,
+        volume: level(index),
+        ...(index === 70 && {
+          volumeKeyframes: [
+            { time: 7, volume: 0 },
+            { time: 7.1, volume: 1 },
+          ],
+        }),
+      }));
+      const sum = join(dir, "sum.wav");
+      const mixed = await processCompositionAudio(
+        [
+          ...cuts.toReversed(),
+          {
+            ...clip,
+            id: "bed",
+            type: "audio",
+            start: 0,
+            end: 12,
+            volume: 0.1,
+          },
+        ],
+        dir,
+        join(dir, "work"),
+        join(dir, "mix.m4a"),
+        12.5,
+        undefined,
+        { keepEncoderInputAt: sum, skipEncode: true },
+      );
+      expect(mixed.success, mixed.error).toBe(true);
+      const decoded = Bun.spawnSync([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        sum,
+        "-f",
+        "f32le",
+        "pipe:1",
+      ]);
+      expect(decoded.exitCode).toBe(0);
+      const stereo = new Float32Array(new Uint8Array(decoded.stdout).buffer);
+      expect(stereo.length).toBe(12.5 * 48_000 * 2);
+      const left = (sample: number) => stereo[sample * 2];
+      for (const index of cuts.keys()) {
+        if (index === 70) continue;
+        const at = index * 4800;
+        const expected = 0.05 + level(index) / 2;
+        for (const sample of [at + 2, at + 2400, at + 4797])
+          expect(left(sample), `cut ${index}`).toBeCloseTo(expected, 3);
+      }
+      expect(left(70 * 4800 + 2400)).toBeCloseTo(0.05 + 0.25, 1);
+      expect(left(12.2 * 48_000)).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
