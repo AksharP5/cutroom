@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -11,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installDesktop } from "../scripts/install";
+import { installDesktop, windowIsOpen } from "../scripts/install";
 
 test("desktop installation preserves arguments and package links and reuses a managed version", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom install-"));
@@ -105,6 +106,26 @@ test("installation refuses an existing unrelated launcher before creating an app
       "user-owned command",
     );
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("installation tells an open window from the lock a crashed one left behind", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-window-"));
+  const lock = join(root, "desktop/SingletonLock");
+  const executable = join(root, "cutroom");
+  await mkdir(join(root, "desktop"));
+  await copyFile("/bin/sleep", executable);
+  const window = Bun.spawn([executable, "60"]);
+  try {
+    expect(await windowIsOpen(root)).toBe(false);
+    await symlink(`my-laptop-${window.pid}`, lock);
+    expect(await windowIsOpen(root)).toBe(true);
+    window.kill();
+    await window.exited;
+    expect(await windowIsOpen(root)).toBe(false);
+  } finally {
+    window.kill();
     await rm(root, { recursive: true, force: true });
   }
 });
