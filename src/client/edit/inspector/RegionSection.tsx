@@ -49,7 +49,7 @@ function Curve({ ease }: { ease: RegionEase }) {
   );
 }
 
-function Segments<T extends string>({
+export function Segments<T extends string>({
   label,
   options,
   value,

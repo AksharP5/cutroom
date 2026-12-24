@@ -536,6 +536,7 @@ const SCENE_INVARIANT_COMMANDS = new Set<Command["type"]>([
   "setRange",
   "setMaster",
   "setLook",
+  "setMotionBlur",
   "setSourceGrade",
   "setAudioGroup",
   "routeAudioGroup",
@@ -3112,6 +3113,12 @@ function run(
         throw new TimelineError("unsupported", edited.refusal);
       const { look: _, ...rest } = timeline;
       return edited.grade ? { ...rest, look: edited.grade } : rest;
+    }
+    case "setMotionBlur": {
+      const { motionBlur: _, ...rest } = timeline;
+      return command.motionBlur === "off"
+        ? rest
+        : { ...rest, motionBlur: command.motionBlur };
     }
     case "setSourceGrade": {
       const { src } = command;
