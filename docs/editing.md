@@ -271,7 +271,7 @@ To preview an item, click its row, press Enter on it, or choose Open in source v
 
 To place it:
 
-- **Over the picture:** choose Place on top in its menu or in the viewer's head, or press F12 with it in the source viewer. It goes over the picture at the playhead: on the first free video track above the video destination, or on a new track at the top, so a lower third or title never cuts the footage under it.
+- **Over the picture:** choose Place on top in its menu or in the viewer's head, or press F12 with it in the source viewer. It goes over the picture at the playhead: on the first free video track above the video destination, or on a new track at the top, so a lower third or title never cuts the footage under it. The playhead stays, or waits on the graphic when it opens on its words.
 - **Like footage:** Insert and Overwrite in the viewer's head, F9 and F10, or a drag from its picture place the item, or its marked part, like footage.
 - **From the list:** drag a row onto a video track, or choose Insert at playhead or Overwrite at playhead, to place it on the video destination itself.
 - **On a cut:** a Transitions item dropped within 8 pixels of a cut is centred on the cut on the track above, so it plays over both clips.
@@ -319,7 +319,7 @@ Net in the inspector's Audio section reads clip gain times track gain, without f
 
 In **Audio → Fade**, an edge with a [transition](#transitions) shows the full transition length in frames. Select the transition on the timeline to edit it. Double-clicking **Fade** resets only the edges without a transition.
 
-Right-click a file in Media and choose **Place on top** to cover the shot without cutting it. Cutroom finds space above the destination or adds a track. **Insert at playhead** and **Overwrite at playhead** show the destination codes, such as V1 + A1. Overwrite replaces what is there, even if another track covers it. Dragging onto an occupied lane also overwrites the covered frames.
+Right-click a file in Media and choose **Place on top** to cover the shot without cutting it. Cutroom finds space above the destination or adds a track. A sound file has **Place on a free track** instead, which puts music or an effect beside the voice without cutting it. Both leave the playhead and the timeline's view where they are. **Insert at playhead** and **Overwrite at playhead** show the destination codes, such as V1 + A1. Overwrite replaces what is there, even if another track covers it. Dragging onto an occupied lane also overwrites the covered frames.
 
 Insert and Overwrite use the destination tracks, whose codes are filled in their headers. Click a track's code to choose it, or click a lit code to turn that kind off. A kind remembers its track while off. [Keyboard](keyboard.md) lists the keys.
 
