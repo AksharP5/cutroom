@@ -102,7 +102,7 @@ jobs:
       - name: Install Chromium and build the app
         timeout-minutes: 5
         run: |
-          bunx playwright install --no-shell chromium &
+          bunx playwright install chromium &
           if ${{ matrix.browser != null || matrix.perf != null }}; then bun run build; fi
           wait $!
       - name: Set browser paths
