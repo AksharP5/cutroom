@@ -44,6 +44,8 @@ export type MotionTween = {
   path: Path;
   /** The timeline it is on, "gsap" for a standalone call, or null when that can't be told. */
   timeline: MotionTimeline | "gsap" | null;
+  /** Seconds on its timeline, when the script's labels and constants say. */
+  start: number | null;
   reason: string | null;
 };
 export type MotionScript = NonNullable<ReturnType<typeof readMotionScript>>;
@@ -461,6 +463,12 @@ export function readMotionScript(code: string, start: number) {
     }
   };
 
+  const starts = new Map<number, number | undefined>(
+    parsed.located.map(({ call, animation }) => [
+      call.node.callee.property.start,
+      animation.resolvedStart,
+    ]),
+  );
   const tweens: MotionTween[] = [];
   const references = new Set<string>();
   let timelineCalls = 0;
@@ -532,12 +540,16 @@ export function readMotionScript(code: string, start: number) {
       : ((binding && timelines.get(binding)) ?? null);
     if (!timeline && node.arguments[1]?.type !== "ObjectExpression") return;
     const path = [...ancestors];
+    const id = node.callee.property.start;
     tweens.push({
-      id: node.callee.property.start,
+      id,
       method,
       args: node.arguments,
       path,
       timeline,
+      start:
+        starts.get(id) ??
+        numberValue(node.arguments[method === "fromTo" ? 3 : 2]),
       reason: tweenReason(timeline, method, path),
     });
   });

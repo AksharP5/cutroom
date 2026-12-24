@@ -248,6 +248,9 @@ const FORMATS: Record<string, [FontFormat, FontFace["extension"]]> = {
   wOF2: ["woff2", "woff2"],
 };
 
+export const fontFileExtension = (head: Buffer) =>
+  FORMATS[head.toString("latin1", 0, 4)]?.[1];
+
 /**
  * Reads a font file's family, weight and style from its own tables, after checking its signature.
  * `fallbackFamily` names a font whose tables carry no usable family, such as one from its file name.

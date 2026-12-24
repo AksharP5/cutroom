@@ -1,28 +1,17 @@
 import { spawn } from "node:child_process";
-import { readFile, realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
-import { managedInstall } from "../../../scripts/install";
-import {
-  connectLocalServer,
-  localServerUrl,
-  NO_ENV_FILE,
-} from "../../local/server";
+import { connectLocalServer, NO_ENV_FILE } from "../../local/server";
 import type { LocalServer } from "../../local/server";
 import { externalHistoryCredential } from "../projects/historyActor";
-import { localApiBase } from "./server";
+import { installedApp, serverUrl } from "./local";
 
 /*
  * What an outside agent runs. It keeps the agent's connection and hands each message to a bridge of
  * the version that is serving, so an update replaces the bridge and not the connection.
  */
-const ownRoot = resolve(import.meta.dir, "../../..");
-// Read once: a later update removes the version this process came from.
-const install = managedInstall(ownRoot);
-const baseUrl = process.env.CUTROOM_URL
-  ? localApiBase(process.env.CUTROOM_URL)
-  : localServerUrl(process.env.CUTROOM_PORT);
+const baseUrl = serverUrl();
 // One credential for the whole connection keeps the agent's undo history from bridge to bridge.
 const agentToken =
   process.env.CUTROOM_AGENT_TOKEN ?? externalHistoryCredential();
@@ -37,7 +26,6 @@ const MessageSchema = z.object({
   method: z.string().optional(),
   params: z.unknown().optional(),
 });
-const PackageSchema = z.object({ version: z.string() });
 type Bridge = ReturnType<typeof startBridge>;
 
 /** Requests a bridge has and has not answered. */
@@ -46,7 +34,7 @@ let drained = Promise.withResolvers<void>();
 let initialize: { id: string | number; line: string } | undefined;
 let initialized: string | undefined;
 let server: LocalServer | undefined;
-let bridge = startBridge(await installed());
+let bridge = startBridge(await installedApp());
 let queue = Promise.resolve();
 
 process.stdout.on("error", () => process.exit(1));
@@ -60,24 +48,11 @@ input.on("close", () => {
   void queue.then(() => bridge.close());
 });
 
-/** The installed version by its own folder, since `current` can move on while it runs. */
-async function installed() {
-  const root = await realpath(install?.root ?? ownRoot);
-  const { version } = PackageSchema.parse(
-    JSON.parse(await readFile(join(root, "package.json"), "utf8")),
-  );
-  return {
-    root,
-    version,
-    runtimeBin: install && resolve(root, "../runtime/bin"),
-  };
-}
-
 function startBridge({
   root,
   version,
   runtimeBin,
-}: Awaited<ReturnType<typeof installed>>) {
+}: Awaited<ReturnType<typeof installedApp>>) {
   const child = spawn(
     runtimeBin ? join(runtimeBin, "bun") : process.execPath,
     [NO_ENV_FILE, join(root, "src/server/mcp/bridge.ts")],
@@ -190,14 +165,11 @@ const send = (message: object) =>
 /** Joins or starts the server when the agent first uses a tool, and again after that server has gone. */
 async function serve() {
   if (server) return;
-  const install = await installed();
+  const app = await installedApp();
   const joined = await connectLocalServer({
-    ...install,
+    ...app,
     baseUrl,
-    expectedVersion: install.version,
-    env: install.runtimeBin
-      ? process.env
-      : { ...process.env, CUTROOM_BUN_PATH: process.execPath },
+    expectedVersion: app.version,
   });
   if (joined.closed) {
     server = joined;
@@ -210,10 +182,10 @@ async function serve() {
         });
     });
   }
-  if (bridge.version === install.version) return;
+  if (bridge.version === app.version) return;
   while (unanswered.size) await drained.promise;
   const outdated: Bridge = bridge;
-  bridge = startBridge(install);
+  bridge = startBridge(app);
   outdated.replace();
   await bridge.open();
   send({ method: "notifications/tools/list_changed" });

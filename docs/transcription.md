@@ -6,6 +6,12 @@ The runtime is discovered from `HYPERFRAMES_WHISPER_PATH`, `PATH`, or the existi
 
 In the Script panel, pick a file from the **Footage** menu and click **Transcribe locally**. A file has one script per timeline, so transcribing or importing it again replaces its words. A multilingual recording needs a multilingual model.
 
+When you open a partial transcript in Script, Cutroom checks the recording for gaps of at least a quarter of a second with sound. These can be speech, room noise or other sounds. With a local model, it transcribes those stretches at low priority. On macOS and Linux the search pauses during playback. Cutroom adds a word if its middle falls inside a gap and trims its edges to fit. Words outside the edit appear when **Show cut words** is on.
+
+You can keep editing or choose **Cancel**. The new words arrive in one undo step. The existing words, timeline, source files and captions stay as they were. If newly found words play in the edit, the captions may need updating. Cutroom remembers a completed or cancelled search even after Undo or a restart.
+
+Without a local model, expand **Audio without words** to see the source times. Reopen Script after setting up Whisper, or dismiss the notice to skip the search until the recording or transcript changes.
+
 **Import transcript**, or **Replace transcript** beside the Footage menu once the file has words, also takes an SRT or WebVTT file. Its cue times are seconds into the selected media, and each cue's words share its time in proportion to their length. Captions from an imported file keep its cues as lines and their end times. A malformed time, a cue that ends before it starts, a missing `WEBVTT` header, or a file over 2 MB or 20,000 cues is refused, naming the line at fault.
 
 You can also import normalized JSON word timings:

@@ -384,3 +384,38 @@ export function syncCommands(
   });
   return commands;
 }
+
+/**
+ * Silences the picture files' own sound wherever a sound-only recording of the same take plays,
+ * so the take is heard once. `files` are the synced files' sources.
+ */
+export function silenceUnderRecording(
+  timeline: Timeline,
+  files: readonly string[],
+): CommandInput[] {
+  const take = timeline.clips.filter(
+    ({ src }) => src !== null && files.includes(src),
+  );
+  const pictured = new Set(
+    take.flatMap(({ kind, src }) => (isAudioKind(kind) ? [] : [src])),
+  );
+  const recording = take.filter(({ src }) => !pictured.has(src));
+  return take
+    .filter(
+      (clip) =>
+        pictured.has(clip.src) &&
+        clip.hasAudio &&
+        clip.enabled &&
+        !clip.audioMuted &&
+        recording.some(
+          (other) =>
+            other.start < clip.start + clip.duration &&
+            clip.start < other.start + other.duration,
+        ),
+    )
+    .map((clip) => ({
+      type: "setClip",
+      clipId: clip.id,
+      ...(isAudioKind(clip.kind) ? { enabled: false } : { audioMuted: true }),
+    }));
+}
