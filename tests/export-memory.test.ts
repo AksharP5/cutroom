@@ -155,6 +155,19 @@ test("short memory runs fewer source encoders beside the browser before it refus
   );
 });
 
+test("a 90-second 1080p export starts on an 8 GB machine, and one at 4K is still refused", () => {
+  // Refused as needing 6.6 GB with 6.2 GB free, where the same capture peaked at 1.6 GB.
+  const plan = { available: 6.2 * GiB, frames: 2700 };
+  const hd = 1920 * 1080;
+  const uhd = 3840 * 2160;
+  expect(
+    planCaptureBrowsers({ ...plan, sourcePixels: hd, outputPixels: hd }),
+  ).toEqual({ browsers: 1, encoders: 1 });
+  expect(planCaptureBrowsers({ ...plan, outputPixels: uhd })).toHaveProperty(
+    "refusal",
+  );
+});
+
 test("a short range uses two browsers, a long one more", () => {
   const light = { available: 14 * GiB };
   expect(planCaptureBrowsers({ ...light, frames: 150 })).toMatchObject({
@@ -217,7 +230,7 @@ test("titles capture beside the encode only when it costs them no browsers", () 
   // A title over most of a 3:00 cut gets more browsers first than the encoders leave room for,
   // and beside the encode nothing would hide the slower capture.
   expect(
-    planTitleCapture({ available: 16 * GiB, frames: 5100, pixels }),
+    planTitleCapture({ available: 15.5 * GiB, frames: 5100, pixels }),
   ).toEqual({ browsers: 5, overlap: false });
 });
 
@@ -290,6 +303,75 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   180_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a page that read an unstated length fetches no more sound once it captures",
+  async () => {
+    // It downloaded every sound it reached: a 3-minute capture of large recordings held 4.5 GB.
+    const root = await mkdtemp(join(tmpdir(), "cutroom-capture-sound-"));
+    const logs = `${root}-logs`;
+    const scratchDir = `${root}-scratch`;
+    await mkdir(logs);
+    process.env.CUTROOM_TEST_NET_LOGS = logs;
+    const workers = createRenderWorkers({
+      scratchDir,
+      workerPath: join(import.meta.dir, "fixtures/net-log-render-worker.ts"),
+      directExport: false,
+    });
+    try {
+      await Bun.$`ffmpeg -v error -f lavfi -i testsrc2=size=320x180:rate=30:duration=6 -pix_fmt yuv420p ${join(root, "take.mp4")}`;
+      await Bun.$`ffmpeg -v error -f lavfi -i anoisesrc=sample_rate=48000:duration=60 -ac 2 ${join(root, "sound.wav")}`;
+      const clips = [0, 1, 2]
+        .map(
+          (i) =>
+            `<video id="v${i}" src="take.mp4" muted data-start="${i}" data-duration="1" data-media-start="${i}" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>\n<audio id="a${i}" src="sound.wav" data-start="${i}" data-duration="1" data-media-start="${i * 20}" data-track-index="1"></audio>`,
+        )
+        .join("\n");
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html><html><head><meta charset="utf-8"></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="180" data-duration="0">\n${clips}\n</main></body></html>`,
+      );
+      const state = workers.start(
+        {
+          project: { id: "sound", dir: root },
+          outputPath: join(root, "sound.mp4"),
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "draft",
+          jobId: "sound",
+        },
+        { filename: "sound.mp4", directory: root, range: null },
+      );
+      const deadline = Date.now() + 60_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(20);
+      expect(state.error).toBeUndefined();
+      expect(state.status).toBe("complete");
+      const pages = await Promise.all(
+        (await readdir(logs))
+          .filter((file) => file.endsWith(".json"))
+          .map((file) => readFile(join(logs, file), "utf8")),
+      );
+      // The log is in time order, so a page's sound requests all come before its first frame.
+      const captured = pages.flatMap((log) => {
+        const first = log.indexOf("__hyperframes_video_frames__");
+        return first === -1 ? [] : [[log.slice(0, first), log.slice(first)]];
+      });
+      expect(captured.some(([before]) => before!.includes("sound.wav"))).toBe(
+        true,
+      );
+      expect(
+        captured.filter(([, after]) => after!.includes("sound.wav")),
+      ).toHaveLength(0);
+    } finally {
+      delete process.env.CUTROOM_TEST_NET_LOGS;
+      await workers.cancelAll();
+      for (const path of [root, logs, scratchDir])
+        await rm(path, { recursive: true, force: true });
+    }
+  },
+  90_000,
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(

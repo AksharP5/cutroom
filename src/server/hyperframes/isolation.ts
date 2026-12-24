@@ -37,3 +37,26 @@ export async function isolateCapturePage(page: Page, assets: string) {
     void (allowed ? request.continue() : request.abort("blockedbyclient"));
   });
 }
+
+const silenced = new WeakSet<Page>();
+
+/**
+ * Stops the page fetching sound once it draws frames. The page that read the film's length can go
+ * on to capture it, and each sound it reached downloaded its whole file into the browser's memory.
+ * Sound is mixed from the files, never from the page.
+ */
+export async function holdCaptureSound(page: Page) {
+  if (silenced.has(page)) return;
+  silenced.add(page);
+  await page.evaluate(() => {
+    (window as Window & { __HF_HOLD_AUDIO?: boolean }).__HF_HOLD_AUDIO = true;
+    for (const audio of document.querySelectorAll("audio")) {
+      audio.preload = "none";
+      const src = audio.getAttribute("src");
+      if (src === null) continue;
+      // Setting the source again ends a download in flight, which preload none alone does not.
+      audio.removeAttribute("src");
+      audio.setAttribute("src", src);
+    }
+  });
+}
