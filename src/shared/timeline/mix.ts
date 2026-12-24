@@ -291,6 +291,10 @@ export interface VolumePoint {
 export const volumePointGain = (gain: number) =>
   Math.min(MAX_AUDIO_GAIN, Math.round(gain * 1e6) / 1e6);
 
+/** A clip's gain moved by a ratio, up to +12 dB. A silent clip stays silent. */
+export const shiftGain = (volume: number | null, ratio: number) =>
+  Math.min(MAX_AUDIO_GAIN, (volume ?? 1) * ratio);
+
 /** The clip's volume lane as points, or null when it has none. */
 export function volumePoints(
   automation: string | null,
