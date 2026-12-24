@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import manifest from "../package.json";
+import { LIBRARY_RELEASE } from "../src/server/library/registry";
+import posters from "../src/server/library/posters/frames.json";
+import { COMMIT, REF } from "./library-fixture";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -121,6 +125,36 @@ test("every vendored file Cutroom changed says so at its top, and changed manife
   }
   expect(
     unmarked,
-    "These files differ from upstream HyperFrames. After importing a new release, regenerate the fixture: git -C <upstream checkout> ls-tree -r --format='%(objectname) %(path)' <release commit> -- $(git -C vendor/hyperframes ls-files) > tests/fixtures/hyperframes-upstream.txt",
+    "These files differ from upstream HyperFrames. After importing a new release, run bun scripts/record-hyperframes-source.ts <HyperFrames checkout>.",
   ).toEqual([]);
+});
+
+test("everything that names the HyperFrames release Cutroom uses names the same one", async () => {
+  const { version, commit } = LIBRARY_RELEASE;
+  const packages: Record<string, string> = {};
+  for (const file of new Bun.Glob("packages/*/package.json").scanSync(vendor))
+    packages[file] = (await Bun.file(join(vendor, file)).json()).version;
+  expect(packages).toEqual(
+    Object.fromEntries(Object.keys(packages).map((file) => [file, version])),
+  );
+  expect({
+    cli: manifest.dependencies.hyperframes,
+    posters: posters.release,
+    libraryFixture: [REF, COMMIT],
+  }).toEqual({
+    cli: version,
+    posters: version,
+    libraryFixture: [`v${version}`, commit],
+  });
+
+  const docs = await Bun.file(join(root, "docs/hyperframes.md")).text();
+  expect(docs).toContain(
+    `[HyperFrames v${version}](https://github.com/heygen-com/hyperframes/tree/${commit})`,
+  );
+  const notices = await Bun.file(join(root, "THIRD_PARTY_NOTICES.md")).text();
+  const named = notices.matchAll(
+    /seven packages from \[HyperFrames v([\d.]+)\]\(\S+\/tree\/v([\d.]+)\)|`@hyperframes\/[\w-]+` (\d+\.\d+\.\d+)/g,
+  );
+  const versions = [...named].flatMap(([, ...found]) => found.filter(Boolean));
+  expect(versions).toEqual([version, version, version, version]);
 });

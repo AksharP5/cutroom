@@ -1,6 +1,6 @@
 {
   "name": "@hyperframes/studio-server",
-  "version": "0.10.67",
+  "version": "0.10.69",
   "repository": {
     "type": "git",
     "url": "https://github.com/heygen-com/hyperframes",
@@ -128,9 +128,9 @@
     "access": "public"
   },
   "dependencies": {
-    "@hyperframes/core": "0.10.67",
-    "@hyperframes/parsers": "0.10.67",
-    "@hyperframes/share": "0.10.67",
+    "@hyperframes/core": "0.10.69",
+    "@hyperframes/parsers": "0.10.69",
+    "@hyperframes/share": "0.10.69",
     "hono": "^4.13.16",
     "linkedom": "0.18.12",
     "parse5": "8.1.1",
