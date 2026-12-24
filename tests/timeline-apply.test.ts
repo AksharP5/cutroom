@@ -2365,6 +2365,25 @@ test("placing the first clip in an empty composition keeps its length", () => {
   ).toBe(300);
 });
 
+test("new clips fill the empty end of a video, and only room made for one lengthens it", () => {
+  const insert = (at: number, mode: "place" | "overwrite" | "insert") => ({
+    type: "insert" as const,
+    mode,
+    track: 0,
+    at,
+    clip: { kind: "video" as const, src: "shot.mp4", duration: 30 },
+  });
+  const open = timeline([clip("a", 0, 0, 30)]);
+  expect(open.duration).toBe(300);
+  for (const mode of ["place", "overwrite", "insert"] as const) {
+    const two = run(open, insert(30, mode));
+    expect(two.duration).toBe(300);
+    expect(run(two, insert(60, mode)).duration).toBe(300);
+    expect(run(open, insert(290, mode)).duration).toBe(320);
+  }
+  expect(run(open, insert(0, "insert")).duration).toBe(330);
+});
+
 test("a root kept shorter than its content does not grow after a ripple delete", () => {
   const cutOff = timeline([clip("a", 0, 0, 30), clip("b", 0, 30, 330)]);
   expect(cutOff.duration).toBe(300);

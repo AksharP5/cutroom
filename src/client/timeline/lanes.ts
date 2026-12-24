@@ -456,7 +456,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
       (above && !isAudioKind(kind)) || (below && isAudioKind(kind));
     const row = creating
       ? newRows[above ? "video" : "audio"]
-      : (rowAt(clientY) ?? (above ? first : last));
+      : (rowAt(clientY) ??
+        (above ? first : (rows.findLast((row) => row.top <= y) ?? last)));
     return {
       row,
       create: creating
@@ -2349,6 +2350,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
           },
           linkedSelection,
         );
+      else if (selection.keyframes)
+        selected = { ids: selection.ids, anchor: selection.anchor };
       if (selected !== selection) onSelect(selected);
     }
     // Shift on a gain line is fine adjustment; other modified presses edit the selection.

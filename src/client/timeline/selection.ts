@@ -1,9 +1,20 @@
 import { clipEnd, gapAt } from "../../shared/timeline/apply";
-import { isAudioKind } from "../../shared/timeline/schema";
-import type { Clip, Timeline } from "../../shared/timeline/schema";
+import { isAudioKind, KEYFRAME_PROPERTIES } from "../../shared/timeline/schema";
+import type {
+  Clip,
+  KeyframeProperty,
+  Timeline,
+} from "../../shared/timeline/schema";
 import { destinationTracks } from "../../shared/timeline/tracks";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import type { FrameRange } from "./math";
+
+/** One keyframe of a clip: its property and clip-local frame. */
+export type KeyframeKey = `${KeyframeProperty}:${number}`;
+export const keyframeKey = (
+  property: KeyframeProperty,
+  frame: number,
+): KeyframeKey => `${property}:${frame}`;
 
 export interface Selection {
   ids: ReadonlySet<string>;
@@ -17,6 +28,8 @@ export interface Selection {
   editPoint?: EditPoint;
   /** A stretch picked on the scene strip, which the scene keys set instead of its whole clips. */
   scene?: FrameRange;
+  /** Keyframes of one selected clip, which Delete, copy, paste and nudge act on instead of it. */
+  keyframes?: { clip: string; keys: ReadonlySet<KeyframeKey> };
 }
 
 export interface EditPoint {
@@ -402,9 +415,28 @@ export function pruneSelection(
       .filter((clip) => current.ids.has(clip.id))
       .map((clip) => clip.id),
   );
-  if (ids.size === current.ids.size) return current;
+  const { keyframes } = current;
+  const tracks =
+    keyframes &&
+    ids.has(keyframes.clip) &&
+    timeline.clips.find(({ id }) => id === keyframes.clip)?.keyframes;
+  const keys = new Set(
+    tracks
+      ? KEYFRAME_PROPERTIES.flatMap((property) =>
+          (tracks[property] ?? [])
+            .map(({ frame }) => keyframeKey(property, frame))
+            .filter((key) => keyframes.keys.has(key)),
+        )
+      : [],
+  );
+  if (
+    ids.size === current.ids.size &&
+    keys.size === (keyframes?.keys.size ?? 0)
+  )
+    return current;
   return {
     ids,
     anchor: current.anchor && ids.has(current.anchor) ? current.anchor : null,
+    ...(keyframes && keys.size && { keyframes: { ...keyframes, keys } }),
   };
 }

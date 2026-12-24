@@ -332,6 +332,17 @@ test("the adjustment is drawn after the lower footage and only across its interv
   expect(frameLayersAt(timeline, plan, 75, true)?.adjustments).toBeUndefined();
 });
 
+test("only the frames under an authored grain layer need the native compositor", () => {
+  const html = page(
+    `<div id="grain" class="clip" data-start="1" data-duration="1.5" data-track-index="3" data-cutroom-adjustment data-color-grading='{"details":{"grain":0.7}}'></div>`,
+  );
+  const plan = drawable(html);
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  expect(frameLayersAt(timeline, plan, 29, true)).not.toBeNull();
+  expect(frameLayersAt(timeline, plan, 30, true)).toBeNull();
+  expect(frameLayersAt(timeline, plan, 75, true)).not.toBeNull();
+});
+
 test("playback prepares clips that come back into view, not only clips that start", () => {
   const html = page();
   const plan = drawable(html);

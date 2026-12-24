@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { serializeHfColorGrading } from "@hyperframes/core/color-grading";
 import { parseHTML } from "linkedom";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -16,6 +16,7 @@ import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
 import { historyStep, openMenuGroup } from "./menus";
+import { timelinePick } from "./timeline-picks";
 
 const HistorySchema = z.object({
   entries: z.array(z.object({ undone: z.boolean() })),
@@ -128,6 +129,51 @@ async function centrePixel(page: Page) {
 async function warmth(page: Page) {
   return (await centrePixel(page)).warmth;
 }
+
+test("Paste grade reaches more than 500 selected clips in one undo step", async ({
+  page,
+  request,
+}) => {
+  const { project, grade, steps } = await gradeProject(request, [], true);
+  const path = join(project.path, "index.html");
+  const shots = Array.from(
+    { length: 500 },
+    (_, i) =>
+      `<video id="cut-${i}" muted src="grey.mp4" data-start="${2 + i / 10}" data-duration="0.1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>`,
+  );
+  await writeFile(
+    path,
+    (await readFile(path, "utf8"))
+      .replace(
+        'id="a"',
+        `id="a" data-color-grading='{"adjust":{"exposure":1}}'`,
+      )
+      .replace(/<video id="b".*?<\/video>/, shots.join("\n"))
+      .replace('data-duration="4"', 'data-duration="52"'),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const before = await steps();
+  const { x, y } = await timelinePick(page, {
+    track: 0,
+    start: 0,
+    duration: 60,
+  });
+  await page.mouse.click(x, y, { button: "right" });
+  await openMenuGroup(page, "Look");
+  await page.getByRole("menuitem", { name: "Copy grade" }).click();
+  await page.keyboard.press("Control+a");
+  await page.mouse.click(x, y, { button: "right" });
+  await openMenuGroup(page, "Look");
+  await page.getByRole("menuitem", { name: "Paste grade" }).click();
+  await expect
+    .poll(() => grade("cut-499"))
+    .toEqual({ adjust: { exposure: 1 } });
+  expect(await steps()).toBe(before + 1);
+  await historyStep(page, "Undo");
+  await expect.poll(() => grade("cut-499")).toBeNull();
+  expect(await grade("a")).toEqual({ adjust: { exposure: 1 } });
+});
 
 test("the timeline filmstrip holds a grade through edits, undo and redo", async ({
   page,
@@ -669,6 +715,55 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
   expect(await grade("b")).toEqual(await grade("a"));
 });
 
+test("a vignette darkens edges while dragging, then copies and resets as one grade", async ({
+  page,
+  request,
+}) => {
+  const { project, grade, steps } = await gradeProject(request, [], true);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const a = page.locator('.tl-lanes [data-clip="a"]');
+  const b = page.locator('.tl-lanes [data-clip="b"]');
+  await a.click();
+  const section = page.locator(".inspector-color");
+  await section.locator("summary").click();
+  await section.getByRole("radio", { name: "This clip" }).click();
+  const slider = section.getByRole("slider", { name: "Vignette", exact: true });
+  await slider.scrollIntoViewIfNeeded();
+  const edge = async () => {
+    const [side, centre] = await picturePixels(page, [0.08, 0.5]);
+    return centre!.red - side!.red;
+  };
+  await expect.poll(edge).toBeLessThan(5);
+  const before = await steps();
+  const { x, y, width, height } = (await slider.boundingBox())!;
+  await page.mouse.move(x + 4, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width * 0.8, y + height / 2, { steps: 6 });
+  await expect.poll(edge).toBeGreaterThan(55);
+  expect(await grade("a")).toBeNull();
+  await page.mouse.up();
+  await expect.poll(steps).toBe(before + 1);
+  const saved = await grade("a");
+  expect(saved).toMatchObject({ details: { vignette: expect.any(Number) } });
+  await historyStep(page, "Undo");
+  await expect.poll(edge).toBeLessThan(5);
+  await historyStep(page, "Redo");
+  await expect.poll(edge).toBeGreaterThan(55);
+  await a.click({ button: "right" });
+  await openMenuGroup(page, "Look");
+  await page.getByRole("menuitem", { name: "Copy grade" }).click();
+  await b.click({ button: "right" });
+  await openMenuGroup(page, "Look");
+  await page.getByRole("menuitem", { name: "Paste grade" }).click();
+  await expect.poll(() => grade("b")).toEqual(saved);
+  await b.click();
+  await section
+    .getByRole("button", { name: "Reset grade", exact: true })
+    .click();
+  await expect.poll(() => grade("b")).toBeNull();
+});
+
 test("a grade draft, paste, reset and history keep each shot's own effects", async ({
   page,
   request,
@@ -677,7 +772,7 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
   const path = join(project.path, "index.html");
   const a = serializeHfColorGrading({ effects: { scanlines: 0.6 } });
   const b = serializeHfColorGrading({
-    details: { vignette: 0.3 },
+    details: { grain: 0.3 },
     adjust: { tint: 0.25 },
   });
   await writeFile(
@@ -701,7 +796,8 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
   await colour.locator("summary").click();
   await expect(colour.getByRole("radio", { name: "This clip" })).toBeChecked();
   const slider = colour.getByRole("slider", { name: "Exposure" });
-  await slider.scrollIntoViewIfNeeded();
+  // Opening the section moves it up the panel a frame later. Hover waits for the slider to hold still.
+  await slider.hover();
   const box = (await slider.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
@@ -729,7 +825,7 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
   const copied = await grade("a");
   await expect.poll(() => grade("b")).toEqual(copied);
   expect(await saved("b")).toMatchObject({
-    details: { vignette: 0.3 },
+    details: { grain: 0.3 },
     effects: { scanlines: 0 },
   });
   await second.click();
@@ -737,12 +833,12 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
     .getByRole("button", { name: "Reset grade", exact: true })
     .click();
   await expect.poll(() => grade("b")).toBeNull();
-  expect((await saved("b")).details.vignette).toBe(0.3);
+  expect((await saved("b")).details.grain).toBe(0.3);
   await historyStep(page, "Undo");
   await expect.poll(() => grade("b")).toEqual(copied);
   await historyStep(page, "Redo");
   await expect.poll(() => grade("b")).toBeNull();
-  expect((await saved("b")).details.vignette).toBe(0.3);
+  expect((await saved("b")).details.grain).toBe(0.3);
 });
 
 test("a Colour preset writes its basic correction in one undo step, as timeline_edit does", async ({
@@ -920,6 +1016,32 @@ test("Colour keeps the source target in view and identifies a clip with its own 
   await colour.getByRole("radio", { name: "This clip" }).click();
   await expect(reset).toBeDisabled();
   await page.close();
+});
+
+test("the open LUT picker follows the project's cube files", async ({
+  page,
+  request,
+}) => {
+  const { project } = await gradeProject(request);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  const colour = page.locator(".inspector-color");
+  await colour.locator("summary").click();
+  await colour.getByRole("combobox", { name: "LUT", exact: true }).click();
+  const first = page.getByRole("option", { name: "Camera A" });
+  const next = page.getByRole("option", { name: "Camera B" });
+  const path = join(project.path, "luts", "camera.cube");
+  await mkdir(join(project.path, "luts"), { recursive: true });
+  const cube = `TITLE "Camera A"\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n`;
+  await writeFile(path, cube);
+  await expect(first).toBeVisible();
+  await writeFile(path, cube.replace("Camera A", "Camera B"));
+  await expect(next).toBeVisible();
+  await expect(first).toHaveCount(0);
+  await unlink(path);
+  await expect(next).toHaveCount(0);
+  await expect(page.getByRole("option", { name: "None" })).toBeVisible();
 });
 
 test("Match grades every piece from a still and keeps earlier looks through undo and redo", async ({

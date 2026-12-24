@@ -559,6 +559,11 @@ export const keymap = {
     label: "Change clip duration",
     keys: ["Ctrl+D"],
   },
+  cutroomKeyframes: {
+    area: "Edit",
+    label: "Show keyframes",
+    keys: ["Shift+C"],
+  },
   clipRetimeControls: {
     area: "Edit",
     label: "Show speed curve",

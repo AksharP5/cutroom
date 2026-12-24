@@ -4,7 +4,7 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 
 ![Cutroom with the script open beside a talking head, B-roll, a title, captions and a music bed](docs/editor.png)
 
-- Cut and mix footage, [grade a clip or its source](docs/editing.md#colour) without losing HyperFrames effects, match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions. Select a video or audio clip and press Ctrl+D for Duration or R for Speed in the inspector.
+- Cut and mix footage, [grade a clip or its source](docs/editing.md#colour) without losing HyperFrames effects, add a vignette to one shot or the whole video, match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions. Select a video or audio clip and press Ctrl+D for Duration or R for Speed in the inspector.
 - Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Click a scene above the video tracks to select its clips, or either angle in the viewer to inspect it. [Export](docs/editing.md#export) one view throughout without changing the cut.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
 - Transcribe footage locally and read the [script](docs/editing.md#script) by clip or in paragraphs. Read just the edit or show cut words and restore them to the timeline. Add [captions](docs/editing.md#captions) that fit the frame and correct a caption in place.
@@ -16,7 +16,7 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 
 ## Install
 
-Download the [Linux release](https://github.com/AksharP5/cutroom/releases), extract it, and run `./install.sh` to add Cutroom to your app launcher. Use `./cutroom` to run the portable copy directly. On Ubuntu 23.10 or later, install it and run the command `./install.sh` prints, which allows Cutroom's sandbox. Installed copies check for new Linux releases in the background, verify the SHA-256 checksum, and switch when you restart or close the window; toggle this in **Settings → Updates**. An update waits until nothing is running. The package includes Bun and Node.js. Install FFmpeg and a Chromium-compatible browser for local exports.
+Download the [Linux release](https://github.com/AksharP5/cutroom/releases), extract it, and run `./install.sh` to add Cutroom to your app launcher. Use `./cutroom` to run the portable copy directly. On Ubuntu 23.10 or later, install it and run the command `./install.sh` prints, which allows Cutroom's sandbox. Installed copies check for new Linux releases in the background, verify the SHA-256 checksum, and switch when you restart or close the window; toggle this in **Settings → Updates**. An update waits until nothing is running. The package includes Bun and Node.js. Install FFmpeg and Google Chrome or Chromium for local exports; Chromium from the Snap Store does not work.
 
 ### From source
 
@@ -41,6 +41,8 @@ You can play and seek through new footage while the timeline filmstrips are stil
 Right-click a file in Media and choose **Place on top** to add B-roll without cutting the shot underneath. If a song runs past the picture, **Trim to picture** ends it there without changing the source file.
 
 Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
+
+If you move or rename a project's folder, click the project on Home and choose the new place. It keeps its chats and undo history. **Open folder** also recognizes a folder moved on the same disk.
 
 Install and authenticate Codex or Claude Code to use the Agent panel. Type `$` in the composer to choose a native skill. Cutroom uses the provider's own configuration and shows its approvals in chat. [Agent setup and review workflow](docs/agents.md).
 

@@ -101,6 +101,7 @@ export class AgentService {
   private readonly agentTokens = new Map<string, string>();
   private cutroomEdits: Record<string, boolean> = {};
   private readonly runtimePermissions = new Map<string, boolean>();
+  private readonly runtimeFolders = new Map<string, string>();
   private writeChain = Promise.resolve();
   private saveTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
@@ -488,6 +489,7 @@ export class AgentService {
     this.runtimes.get(id)?.dispose();
     this.runtimes.delete(id);
     this.runtimePermissions.delete(id);
+    this.runtimeFolders.delete(id);
     this.agentTokens.delete(id);
     this.sequences.delete(id);
     for (const listener of this.listeners.get(id) ?? []) listener.close?.();
@@ -906,6 +908,7 @@ export class AgentService {
     if (
       runtime &&
       (this.runtimePermissions.get(id) !== always ||
+        this.runtimeFolders.get(id) !== project.path ||
         (runtime.environment !== undefined &&
           runtime.environment !== environmentVersion))
     ) {
@@ -915,6 +918,7 @@ export class AgentService {
     }
     if (!runtime) {
       this.runtimePermissions.set(id, always);
+      this.runtimeFolders.set(id, project.path);
       runtime = this.factory.create(session.provider, {
         cwd: project.path,
         model: session.model,

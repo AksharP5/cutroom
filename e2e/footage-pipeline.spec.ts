@@ -2343,7 +2343,10 @@ ${[0, 1, 2, 3]
       type: "setClip",
       clipId: "over3",
       style: { blend: "lighten" },
-      grade: { adjust: { saturation: -1 } },
+      grade: {
+        adjust: { saturation: -1 },
+        details: { vignette: 0.8, vignetteMidpoint: 0.3 },
+      },
     },
     {
       type: "setTransition",
