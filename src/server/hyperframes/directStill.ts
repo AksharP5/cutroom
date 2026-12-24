@@ -1,6 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { projectPath } from "../projects/path.ts";
-import { contentRect, coversFrame, visibleRect } from "./directPlacement.ts";
+import {
+  contentRect,
+  coversFrame,
+  cropsWholePixels,
+  visibleRect,
+} from "./directPlacement.ts";
 import type {
   DirectPlan,
   DirectPlanRefusal,
@@ -142,18 +147,8 @@ export async function placeStills(
     const content = contentRect(layer.still.fit, still, frame);
     const shown = visibleRect(content, placement.crop, frame);
     if (!shown) return `${layer.src} is cropped away`;
-    // Cropping the picture to what shows must land on its own pixels.
-    const exact = [
-      ((shown.left - content.left) * still.width) /
-        (content.right - content.left),
-      ((shown.top - content.top) * still.height) /
-        (content.bottom - content.top),
-      ((shown.right - content.left) * still.width) /
-        (content.right - content.left),
-      ((shown.bottom - content.top) * still.height) /
-        (content.bottom - content.top),
-    ].every((edge) => Math.abs(edge - Math.round(edge)) < 1e-6);
-    if (!exact) return `${layer.src} is cropped between its pixels`;
+    if (!cropsWholePixels(content, shown, still))
+      return `${layer.src} is cropped between its pixels`;
     const covers =
       !still.translucent &&
       !layer.dissolve &&

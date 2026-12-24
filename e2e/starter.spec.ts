@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./fixtures";
+import { createEmptyProject } from "./empty-project";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 
@@ -47,6 +48,61 @@ test("a new project opens on an empty V1 and A1, and its first clip sets the len
     ).timeline.duration,
   ).toBe(60);
 });
+
+for (const [name, width, height] of [
+  ["portrait", 1080, 1920],
+  ["square", 1080, 1080],
+  ["landscape", 1920, 1080],
+] as const)
+  test(`an empty ${name} project keeps its first step inside the picture's frame`, async ({
+    page,
+    baseURL,
+  }) => {
+    const project = await createEmptyProject(page, baseURL, {
+      name,
+      width,
+      height,
+    });
+    await page.goto(`/#project/${project.id}`);
+    const start = page.getByRole("region", { name: "Start", exact: true });
+    for (const size of [
+      { width: 1720, height: 1050 },
+      { width: 1366, height: 768 },
+    ]) {
+      await page.setViewportSize(size);
+      await expect(start.getByRole("heading")).toBeVisible();
+      await expect(
+        start.getByRole("button", { name: "Import media" }),
+      ).toBeVisible();
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const frame = document
+              .querySelector(".edit-picture")!
+              .getBoundingClientRect();
+            return [
+              ...document.querySelectorAll(
+                ".edit-start :is(svg, h2, p, button)",
+              ),
+            ]
+              .map((element) => ({
+                name: element.textContent || element.tagName,
+                box: element.getBoundingClientRect(),
+              }))
+              .filter(
+                ({ box }) =>
+                  box.width > 0 &&
+                  (box.left < frame.left ||
+                    box.right > frame.right ||
+                    box.top < frame.top ||
+                    box.bottom > frame.bottom),
+              )
+              .map(({ name }) => name);
+          }),
+        )
+        .toEqual([]);
+    }
+  });
 
 test("an empty project imports footage from its picture, or opens the agent", async ({
   page,

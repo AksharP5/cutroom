@@ -19,6 +19,7 @@ import {
   claudeEditPermission,
   isCutroomEdit,
 } from "./tool-permissions";
+import { environmentVersion, findCommand } from "./environment";
 import { InputQueue } from "./input-queue";
 import {
   agentInstructions,
@@ -105,7 +106,7 @@ async function startNativeQuery(input: {
   prompt: AsyncIterable<SDKUserMessage>;
   options: Options;
 }) {
-  const executable = Bun.which("claude");
+  const executable = findCommand("claude");
   if (!executable)
     throw new Error(
       "Claude Code is not installed. Install and sign in to Claude Code, then refresh.",
@@ -131,9 +132,10 @@ export async function claudeCapabilities(
   signal?.addEventListener("abort", close, { once: true });
   const timeout = setTimeout(close, 30_000);
   try {
-    const executable = Bun.which("claude");
+    const executable = findCommand("claude");
     if (!executable) throw new Error("Claude Code is not installed.");
     const auth = Bun.spawn([executable, "auth", "status", "--json"], {
+      env: process.env,
       stdout: "pipe",
       stderr: "ignore",
     });
@@ -193,6 +195,7 @@ type StartClaudeQuery = (input: {
 }) => ClaudeQuery | Promise<ClaudeQuery>;
 
 export class ClaudeRuntime implements AgentRuntime {
+  readonly environment = environmentVersion;
   private readonly input = new InputQueue<SDKUserMessage>();
   private query?: ClaudeQuery;
   private starting?: Promise<ClaudeQuery>;

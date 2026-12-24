@@ -21,7 +21,7 @@ export function registerMotionTools(
     "motion_read",
     {
       description:
-        "Inspect a clip's inline GSAP motion. Returns authored literals, actual selector targets, source-only reasons, and the exact source version required by motion_update and motion_add_fade. fadeReason is null when this clip can take a new fade. Composition is an HTML file, including an external scene.",
+        "Inspect a clip's inline GSAP motion. Returns authored literals, actual targets, source-only reasons (startReason covers only an animation's start), and the exact source version required by motion_update and motion_add_fade. fadeReason is null when this clip can take a new fade. Composition is an HTML file, including an external scene.",
       inputSchema: MotionReadSchema.extend({ projectId }),
       annotations: {
         readOnlyHint: true,
@@ -36,7 +36,7 @@ export function registerMotionTools(
     "motion_update",
     {
       description:
-        "Change one existing literal field from motion_read, preserving all other source bytes, as one editor Undo step. Requires that snapshot's exact version and animationId. Shared selectors edit all listed targets. Computed/helper/loop/ambiguous timelines are refused; no adding, deleting or unrolling motion. On conflict, inspect again instead of reusing an ID.",
+        "Change one existing literal field from motion_read, preserving all other source bytes, as one editor Undo step. Requires that snapshot's exact version and animationId. Shared selectors edit all listed targets. An animation in a loop, function or condition, or with an uncertain target or timeline, is refused without locking the others in its script; no adding, deleting or unrolling motion. On conflict, inspect again instead of reusing an ID.",
       inputSchema: MotionUpdateSchema.extend({ projectId }),
       annotations: {
         readOnlyHint: false,

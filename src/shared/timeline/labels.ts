@@ -3,7 +3,7 @@ import { rateLabel } from "../projectFormat";
 import { activeVersion, mediaVersions } from "./versions";
 import { audioGainToDb } from "@hyperframes/core/audio-gain";
 import { localMediaPath } from "../media";
-import { gapAt, toFrames } from "./apply";
+import { closableGaps, gapAt, toFrames } from "./apply";
 import { SPEED_PRESETS } from "./speed";
 import { firstTextLine, isAudioKind } from "./schema";
 import type { Clip, Command, Timeline } from "./schema";
@@ -295,6 +295,12 @@ export function editLabel(
         case "closeGap": {
           const gap = timeline && gapAt(timeline, command.track, command.at);
           return `${pending ? "Close" : "Closed"} ${gap ? `the ${span(gap.to - gap.from)} gap` : "the gap"} on ${trackName(command.track)}${gap ? ` at ${time(gap.from)}` : ""}`;
+        }
+        case "closeGaps": {
+          if (pending || !timeline)
+            return pending ? "Close all gaps" : "Closed all gaps";
+          const { length } = closableGaps(timeline).ranges;
+          return `Closed ${length} gap${length === 1 ? "" : "s"}`;
         }
         case "slip":
           return `${pending ? "Slip" : "Slipped"}${named ? ` ${target([command.clipId])}` : ""} ${span(Math.abs(command.by))} ${command.by > 0 ? "later" : "earlier"} in its source${command.linked ? "" : ", without its linked clips"}`;
@@ -709,6 +715,10 @@ export function editLabel(
             ? `${parts.join("; ")} for the look`
             : `${pending ? "Change" : "Changed"} the look`;
         }
+        case "setMotionBlur":
+          return command.motionBlur === "off"
+            ? `${pending ? "Turn" : "Turned"} off motion blur`
+            : `Set motion blur to ${command.motionBlur}`;
         case "setSourceGrade": {
           const file = command.src.split("/").at(-1);
           if (command.grade === null)

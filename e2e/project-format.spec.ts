@@ -509,3 +509,63 @@ test("Escape leaves the format dialog open while a format change is applying", a
   release();
   await expect(format).toBeHidden();
 });
+
+test("motion blur keeps settings made by hand until a choice replaces them, and plays in the viewer", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Fast card", width: 1280, height: 720 },
+      })
+    ).json(),
+  );
+  const index = join(project.path, "index.html");
+  const html = (await readFile(index, "utf8"))
+    .replace(
+      /<main([^>]*)>/,
+      '<main$1 data-motion-blur="on" data-motion-blur-shutter="480">',
+    )
+    .replace(
+      "</main>",
+      `<div id="card" class="clip" data-start="0" data-duration="4" data-track-index="0" style="position:absolute;left:0;top:200px;width:200px;height:200px;background:#e0744f"></div></main>
+<script>window.__timelines={main:gsap.timeline({paused:true}).fromTo("#card",{x:0},{x:1000,duration:0.5,ease:"none",repeat:7,yoyo:true})}</script>`,
+    );
+  await writeFile(index, html);
+  await page.goto(`/#project/${project.id}`);
+  const blur = page.getByRole("radiogroup", { name: "Motion blur" });
+  const choice = (name: string) => blur.getByRole("radio", { name });
+  const note = page.getByText("Exports take longer with motion blur on.");
+  await expect(choice("Custom")).toBeChecked();
+  await expect(note).toBeVisible();
+  expect(await readFile(index, "utf8")).toBe(html);
+
+  await choice("Strong").click();
+  await expect(choice("Strong")).toBeChecked();
+  await expect(choice("Custom")).toHaveCount(0);
+  await expect
+    .poll(() => readFile(index, "utf8"))
+    .toContain('data-motion-blur-shutter="720"');
+  await waitForPreview(page);
+  await page.keyboard.press("Space");
+  await expect
+    .poll(() =>
+      page
+        .frameLocator(".edit-frame[data-live]")
+        .locator("#card")
+        .evaluate((card) => getComputedStyle(card).filter.includes("url(")),
+    )
+    .toBe(true);
+  await page.keyboard.press("Space");
+
+  await historyStep(page, "Undo");
+  await expect(choice("Custom")).toBeChecked();
+  await expect.poll(() => readFile(index, "utf8")).toBe(html);
+  await choice("Off").click();
+  await expect(choice("Off")).toBeChecked();
+  await expect(note).toHaveCount(0);
+  await expect
+    .poll(() => readFile(index, "utf8"))
+    .not.toContain("data-motion-blur");
+});

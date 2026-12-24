@@ -19,6 +19,7 @@ import { HttpError } from "../../shared/errors";
 import type { Project } from "../../shared/project";
 import type { ProjectStore } from "../projects/store";
 import type { ReviewService } from "../projects/review";
+import { environmentVersion } from "./environment";
 import { createNativeRuntimeFactory } from "./factory";
 import { isCutroomEdit } from "./tool-permissions";
 import { projectNames } from "./tool-subject";
@@ -218,7 +219,7 @@ export class AgentService {
     this.requireOpen();
     const project = await this.options.projects.get(projectId);
     this.requireOpen();
-    const key = `${provider}:${project.path}`;
+    const key = `${provider}:${environmentVersion}:${project.path}`;
     const cached = this.capabilitiesCache.get(key);
     if (!refresh && cached && cached.expiresAt > Date.now())
       return cached.promise;
@@ -825,7 +826,7 @@ export class AgentService {
       return this.get(id);
     }
     operation.phase = "running";
-    const native = preparedRuntime ?? this.runtime(session, project);
+    const native = this.runtime(session, project);
     if (operation.queuedId) this.apply(id, { type: "message", message });
     void native
       .send({
@@ -902,7 +903,12 @@ export class AgentService {
     const { id } = session;
     let runtime = this.runtimes.get(id);
     const always = this.cutroomEdits[session.projectId] === true;
-    if (runtime && this.runtimePermissions.get(id) !== always) {
+    if (
+      runtime &&
+      (this.runtimePermissions.get(id) !== always ||
+        (runtime.environment !== undefined &&
+          runtime.environment !== environmentVersion))
+    ) {
       runtime.dispose();
       this.runtimes.delete(id);
       runtime = undefined;

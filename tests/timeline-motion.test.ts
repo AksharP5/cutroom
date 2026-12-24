@@ -208,7 +208,7 @@ describe("slideClips and takeSlide", () => {
     expect(root.hasAttribute("data-sliding")).toBe(false);
     expect(clipOffset(root, "a")).toBeNull();
     expect(clipOffsets(root)).toBeNull();
-    expect(speedEl.style.translate).toBe("");
+    expect(speedEl.style.translate ?? "").toBe("");
   });
 
   test("takeSlide cancels grabbed clip mid-return, restores translate, cancels bodies, and leaves other clips sliding", () => {
@@ -232,7 +232,8 @@ describe("slideClips and takeSlide", () => {
     expect(cancelledBodies).toEqual(["a"]);
     expect(clipOffset(root, "a")).toBeNull();
     expect(
-      (root.querySelector("[data-clip='a']") as HTMLElement).style.translate,
+      (root.querySelector("[data-clip='a']") as HTMLElement).style.translate ??
+        "",
     ).toBe("");
     // Clip b is still sliding.
     expect(root.hasAttribute("data-sliding")).toBe(true);
@@ -278,7 +279,7 @@ describe("slideClips and takeSlide", () => {
 
     stepFrame(150);
     expect(root.hasAttribute("data-sliding")).toBe(false);
-    expect(remounted.style.translate).toBe("");
+    expect(remounted.style.translate ?? "").toBe("");
   });
 
   test("prefers-reduced-motion (--duration-settle: 0ms) skips sliding immediately", () => {

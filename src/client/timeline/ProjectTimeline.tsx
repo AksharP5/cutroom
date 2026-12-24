@@ -259,10 +259,13 @@ export function ProjectTimeline({
         ),
       undefined,
       (_, commands) => {
-        const id = commands.find((command) => command.type === "insert")?.clip
-          .id;
-        if (id === undefined) return;
-        useTimeline.setState({ selection: { ids: new Set([id]), anchor: id } });
+        const inserted = commands.find((command) => command.type === "insert");
+        const id = inserted?.clip.id;
+        if (!inserted || id === undefined) return;
+        useTimeline.setState({
+          selection: { ids: new Set([id]), anchor: id },
+          reveal: { from: at, to: at + inserted.clip.duration, quiet: true },
+        });
         useWorkspace.setState({ inspector: true });
         useTextEdit.setState({ clipId: id });
       },
@@ -587,12 +590,16 @@ export function ProjectTimeline({
         (focused && focused !== document.body && !focused.closest(".edit-page"))
       )
         return;
-      const [id] = useTimeline.getState().selection.ids;
-      if (id === undefined) return;
+      const { ids, gap } = useTimeline.getState().selection;
+      const [id] = ids;
+      if (id === undefined && !gap) return;
       // A selected clip scrolled out of the mounted range leaves the lanes to hang the menu from.
       const anchor =
-        document.querySelector(`.tl-lanes [data-clip="${CSS.escape(id)}"]`) ??
-        document.querySelector(".tl-lanes");
+        document.querySelector(
+          id === undefined
+            ? ".tl-lanes [data-gap]"
+            : `.tl-lanes [data-clip="${CSS.escape(id)}"]`,
+        ) ?? document.querySelector(".tl-lanes");
       if (anchor) openClipMenu(event, projectId, anchor);
     };
     window.addEventListener("contextmenu", menuKey);
@@ -630,6 +637,8 @@ export function ProjectTimeline({
       () => [{ type: "setTrack", index: track.index, kind: track.kind, role }],
     );
   };
+  const densityName = (density: string) =>
+    density[0]!.toUpperCase() + density.slice(1);
   /** A header's switches, the track density, and adding or removing a track. */
   const trackMenu = (row: Row | null): MenuItem[] => {
     const track = row?.track;
@@ -678,29 +687,42 @@ export function ProjectTimeline({
               run: () => setTrackGain(track, 1),
             },
             "separator" as const,
-            ...audioTrackRoles.map((role): MenuItem => ({
-              label: audioTrackRoleLabels[role],
-              radio: true,
-              checked: track.role === role,
-              run: () => setTrackRole(track, role),
-            })),
             {
-              label: "Auto",
-              radio: true,
-              checked: !track.role,
-              run: () => setTrackRole(track, null),
+              label: "Role",
+              value: track.role ? audioTrackRoleLabels[track.role] : "Auto",
+              items: [
+                ...audioTrackRoles.map((role) => ({
+                  label: audioTrackRoleLabels[role],
+                  radio: true,
+                  checked: track.role === role,
+                  run: () => setTrackRole(track, role),
+                })),
+                {
+                  label: "Auto",
+                  radio: true,
+                  checked: !track.role,
+                  run: () => setTrackRole(track, null),
+                },
+              ],
             },
           ]
         : []),
-      ...(track ? ["separator" as const] : []),
-      ...trackDensities.map((density): MenuItem => ({
-        label: density[0]!.toUpperCase() + density.slice(1),
-        radio: true,
-        checked:
-          viewSettings.density === density &&
-          !Object.keys(viewSettings.heights).length,
-        run: () => saveViewSettings({ ...viewSettings, density, heights: {} }),
-      })),
+      ...(track?.kind === "video" ? ["separator" as const] : []),
+      {
+        label: "Height of all tracks",
+        value: Object.keys(viewSettings.heights).length
+          ? undefined
+          : densityName(viewSettings.density),
+        items: trackDensities.map((density) => ({
+          label: densityName(density),
+          radio: true,
+          checked:
+            viewSettings.density === density &&
+            !Object.keys(viewSettings.heights).length,
+          run: () =>
+            saveViewSettings({ ...viewSettings, density, heights: {} }),
+        })),
+      },
       "separator",
       { action: "cutroomAddTitle" },
       { label: "Add adjustment layer", run: () => addAdjustment(track) },
@@ -867,7 +889,7 @@ export function ProjectTimeline({
             anchor,
           )
         }
-        onClipMenu={(event, anchor, clip) => {
+        onClipMenu={(event, anchor, clip, gap) => {
           // A drag under way keeps the pointer; a second button does not interrupt it.
           if (useWorkspace.getState().gesture) {
             event.preventDefault();
@@ -875,7 +897,7 @@ export function ProjectTimeline({
           }
           // A right-click selects as a click does, and the menu acts on the selection.
           const current = useTimeline.getState().selection;
-          if (!clip) setSelection(emptySelection);
+          if (!clip) setSelection(gap ?? emptySelection);
           else if (!current.ids.has(clip.id))
             setSelection(
               clickSelection(

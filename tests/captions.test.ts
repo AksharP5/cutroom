@@ -1029,6 +1029,52 @@ test("captions follow a ripple delete on the timeline in the same undo step, unl
   }
 });
 
+test("closing a gap under captions moves the captions with their words", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    });
+    const edit = async (command: unknown) =>
+      json("/commands", "POST", {
+        expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+          .revision,
+        commands: [command],
+      });
+    await edit({ type: "removeRange", from: 120, to: 165, ripple: false });
+    for (const command of [
+      { type: "closeGap", track: 0, at: 130 },
+      { type: "closeGaps" },
+    ]) {
+      await edit(command);
+      expect(
+        z
+          .object({ captions: z.array(CaptionsViewSchema) })
+          .parse(await json("/captions")).captions[0],
+      ).toMatchObject({
+        stale: false,
+        cues: [
+          { start: 1, end: 3.2, text: "Make room now." },
+          { start: 5.5, end: 7.1, text: "Keep going" },
+        ],
+      });
+      expect(
+        (await fixture.request(`/projects/${project.id}/history/undo`, "POST"))
+          .status,
+      ).toBe(200);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("a ripple leaves captions alone while any of their pieces sits on a locked track", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
@@ -1491,6 +1537,67 @@ test("a chosen caption layout follows cuts, restores, ripples and format changes
       (await change({ lines: null, bottom: null, hold: false, fontSize: null }))
         .layout,
     ).toMatchObject({ bottom: 10, fontSize: 40, hold: false });
+  } finally {
+    await f.fixture.close();
+  }
+});
+
+test("words per line reflows automatic captions but keeps manual breaks and colours through edits", async () => {
+  const f = await handEditedCaptions((html) => html);
+  const { transcriptId } = f;
+  const layout = (change: object) =>
+    f.json("/captions", "POST", { action: "layout", transcriptId, ...change });
+  const phrases = async () => (await f.read()).cues.map(({ text }) => text);
+  const chosen = {
+    textColor: "#eabfff",
+    highlightColor: "#013878",
+    wordsPerLine: 1,
+  };
+  const expected = ["Make room", "now.", "Cut", "this", "Keep", "going"];
+  try {
+    const { lines } = (await f.read()).layout;
+    await layout({ lines: [["w1", "w2"], ["w3"], ...lines.slice(1)] });
+    const split = await f.captions();
+    await layout(chosen);
+    expect(await phrases()).toEqual(expected);
+    await f.json("/history/undo", "POST");
+    expect(await f.captions()).toBe(split);
+    await f.json("/history/redo", "POST");
+    for (const action of ["cut", "restore"]) {
+      await f.json(`/transcripts/${transcriptId}/cuts`, "POST", {
+        action,
+        wordIds: ["w2", "w3"],
+      });
+      if (action === "cut")
+        expect(await phrases()).toEqual(["Make", ...expected.slice(2)]);
+    }
+    await f.edit({
+      type: "setFormat",
+      width: 1280,
+      height: 720,
+      fps: (await f.timeline()).timeline.fps,
+    });
+    await f.json("/captions", "POST", { action: "generate", transcriptId });
+    expect(await f.read()).toMatchObject({
+      layout: chosen,
+      stale: false,
+      handEdits: [],
+    });
+    expect(await phrases()).toEqual(expected);
+    await layout({ wordsPerLine: null });
+    expect(await phrases()).toEqual([
+      "Make room",
+      "now.",
+      "Cut this",
+      "Keep going",
+    ]);
+    await f.json("/captions", "POST", {
+      action: "word",
+      transcriptId,
+      wordId: "w4",
+      text: "An exceptionally long correction to a caption word",
+    });
+    expect((await f.read()).handEdits).toEqual([]);
   } finally {
     await f.fixture.close();
   }

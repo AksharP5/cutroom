@@ -338,7 +338,11 @@ export function createTranscriptService(
     who?: HistoryWho,
   ) => {
     // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
-    let review: { shifted?: ReadonlySet<string>; marks?: CutMark[] } = {};
+    let review: {
+      shifted?: ReadonlySet<string>;
+      marks?: CutMark[];
+      movement?: Awaited<ReturnType<typeof editInWindow>>["movement"];
+    } = {};
     // Other tracks the edit also cut, or left empty time on, as a ripple delete names them.
     let ripples = "";
     let tightened = 0;
@@ -474,7 +478,11 @@ export function createTranscriptService(
             : error;
         });
         ripples = edited.ripples;
-        review = { shifted: edited.shiftedClipIds, marks: edited.marks };
+        review = {
+          shifted: edited.shiftedClipIds,
+          marks: edited.marks,
+          movement: edited.movement,
+        };
         // A cut notes the clip edges it trimmed for Restore, in place of any older notes for
         // these words. Restore leaves notes alone, so undoing it finds them again.
         if (cut) {
@@ -689,6 +697,11 @@ export function createTranscriptService(
       controller.abort();
       return this.getJob(id);
     },
+    running: () => running.size + admitting.size > 0,
+    runningJob: (projectId: string) =>
+      [...jobs.values()].find(
+        (job) => job.projectId === projectId && job.status === "running",
+      ) ?? null,
     async dispose() {
       disposed = true;
       for (const controller of controllers.values()) controller.abort();

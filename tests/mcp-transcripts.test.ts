@@ -337,6 +337,26 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
       }),
     );
     const ids = layout.lines.flat();
+    const appearance = {
+      textColor: "#ffeedd",
+      highlightColor: "#123abc",
+      wordsPerLine: 1,
+    };
+    await call("captions_edit", {
+      edit: { action: "layout", transcriptId: transcript.id, ...appearance },
+    });
+    expect(await call("captions_list", {})).toMatchObject({
+      captions: [{ layout: appearance, stale: false, handEdits: [] }],
+    });
+    await call("captions_edit", {
+      edit: {
+        action: "layout",
+        transcriptId: transcript.id,
+        textColor: null,
+        highlightColor: null,
+        wordsPerLine: null,
+      },
+    });
     const chosen = {
       lines: [ids.slice(0, 2), ids.slice(2)],
       bottom: 45,
@@ -366,6 +386,13 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
       ).notices;
     expect((await cutAgain("w12"))?.join(" ")).toContain(file);
     expect(await cutAgain("w14")).toBeUndefined();
+    const edited = await read();
+    expect(edited.agentMarks?.find((mark) => mark.words === "word20")).toEqual({
+      frame: at - 54,
+      label: "Cut a filler",
+      length: 27,
+      words: "word20",
+    });
     expect(await readFile(path, "utf8")).toBe(styled);
   } finally {
     await client.close();

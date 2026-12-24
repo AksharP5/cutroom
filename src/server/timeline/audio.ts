@@ -17,7 +17,6 @@ import {
   carveProfile,
 } from "@hyperframes/core/audio-carve";
 import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
-import { availableParallelism } from "node:os";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
@@ -41,6 +40,7 @@ import type {
   Timeline,
 } from "../../shared/timeline/schema";
 import { localMediaInputOptions } from "../media/input";
+import { pooled } from "../pooled";
 import { projectPath } from "../projects/path";
 
 /** Speech is found at this rate; a word needs no more to be told from a pause. */
@@ -149,31 +149,6 @@ export function soundWindow(clip: Clip, fps: Timeline["fps"]) {
 }
 
 type SourceWindow = { from: number; seconds: number };
-
-/** FFmpeg reads at once: one a core, at most 16, so a long selection queues instead of swamping. */
-const READERS = Math.min(16, availableParallelism());
-
-/** `work` on each item, `READERS` at a time, in order. The first failure starts no more. */
-async function pooled<T, R>(
-  items: readonly T[],
-  work: (item: T) => Promise<R>,
-) {
-  const results: R[] = [];
-  let next = 0;
-  let failed = false;
-  await Promise.all(
-    Array.from({ length: Math.min(READERS, items.length) }, async () => {
-      while (next < items.length && !failed) {
-        const index = next++;
-        results[index] = await work(items[index]!).catch((error: unknown) => {
-          failed = true;
-          throw error;
-        });
-      }
-    }),
-  );
-  return results;
-}
 
 async function run(
   args: string[],

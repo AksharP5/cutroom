@@ -135,15 +135,31 @@ const interview = [
   ["audio", 1, 0, 180],
 ];
 
-test("Place on top from Media keeps the interview and its sound intact", async ({
+test("Place on top from Media keeps the interview and its sound intact, and the playhead where it is", async ({
   page,
   request,
 }) => {
-  const { clips, place } = await open(page, request);
+  const { clips, place, seek } = await open(page, request);
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  await seek("00000200");
   await place("still.png", "Place on top");
-  await expect.poll(clips).toEqual([...interview, ["image", 2, 0, 150]]);
+  await expect.poll(clips).toEqual([...interview, ["image", 2, 60, 150]]);
+  await expect(clock).toHaveText("00:00:02:00");
   await page.keyboard.press("Control+z");
   await expect.poll(clips).toEqual(interview);
+});
+
+test("Place on a free track puts music beside the voice and leaves the playhead where it is", async ({
+  page,
+  request,
+}) => {
+  const { clips, place, seek } = await open(page, request);
+  await seek("00000200");
+  await place("music.wav", "Place on a free track");
+  await expect.poll(clips).toEqual([...interview, ["audio", 3, 60, 90]]);
+  await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
+    "00:00:02:00",
+  );
 });
 
 test("disabled destinations place only picture or only sound through F9, F10 and the media menu, persist, and follow MCP", async ({

@@ -810,8 +810,8 @@ test.skipIf(!ready)(
   "a mixed export that falls back to capture keeps every shot",
   async () => {
     await fixture(async (root, render) => {
-      // A different aspect ratio passes the HTML planner and is refused by the media probe.
-      await source(join(root, "tall.mp4"), "30", 30, ["-vf", "scale=96:56"]);
+      // Pixels that are not square pass the HTML planner and are refused by the media probe.
+      await source(join(root, "tall.mp4"), "30", 30, ["-vf", "setsar=100/99"]);
       await source(join(root, "wide.mp4"), "30", 90);
       const page = html("tall.mp4", thirty, 90)
         .replace(

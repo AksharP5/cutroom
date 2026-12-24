@@ -105,7 +105,7 @@ test("a selector watching a hidden sibling, unknown markup and unprobed media ke
   ).toBeUndefined();
 });
 
-test("selection follows the saved inset and fitted content, but handles use the full box", () => {
+test("selection follows the saved inset, but handles surround the whole fitted picture", () => {
   const layer = {
     intrinsic: size,
     fit: "contain" as const,
@@ -135,7 +135,11 @@ test("selection follows the saved inset and fitted content, but handles use the 
     640,
     360,
   );
-  expect(screen.hit(108, 86)?.painted).toBe(false);
-  expect(screen.hit(108, 154)?.painted).toBe(true);
+  expect(screen.hit(108, 86)).toBeNull();
+  expect(screen.hit(108, 154)).toEqual({
+    clipId: "screen",
+    painted: true,
+    box: { x: 0, y: 90, width: 320, height: 180 },
+  });
   expect(screen.hit(321, 154)).toBeNull();
 });

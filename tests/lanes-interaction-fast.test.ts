@@ -1185,7 +1185,7 @@ describe("place() incremental DOM updates", () => {
     harness.getGestures().handlers.onPointerCancel();
     expect(c0El.style.transform).toBe("");
     expect(c0Label.style.clipPath).toBe("");
-    expect(c0Label.style.getPropertyValue("--grow")).toBe("");
+    expect(c0Label.style.getPropertyValue("--grow") ?? "").toBe("");
     expect(c0Label.hasAttribute("data-short")).toBe(false);
   });
 
