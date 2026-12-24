@@ -292,14 +292,17 @@ export function EditPage({
       const follow =
         edit.cutAt == null
           ? undefined
-          : transport.followCut(toFrames(edit.cutAt, fps));
+          : transport.followCut(
+              edit.cutAt === "selection" ? frame : toFrames(edit.cutAt, fps),
+            );
       latest = edit;
       setScriptRevision("saving");
       void edit.saved.then(async (saved) => {
         const pending = editsLanding(projectId, edit.composition);
         const cut =
           saved && typeof saved === "object" && !pending ? saved : null;
-        const target = cut && toFrames(cut.splice, fps);
+        const lead = edit.cutAt === "selection" ? 0.5 : 0;
+        const target = cut && toFrames(Math.max(0, cut.splice - lead), fps);
         if (target === null || target === frame) follow?.();
         await pending;
         if (closing.signal.aborted || latest !== edit) return follow?.();
