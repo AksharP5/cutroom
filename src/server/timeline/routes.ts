@@ -137,7 +137,12 @@ import type { HostedComposition, ParsedComposition } from "./composition";
 import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
-import { mediaFacts, offlineClipFiles, picturesAt } from "./media";
+import {
+  mediaFacts,
+  missingMediaPaths,
+  offlineClipFiles,
+  picturesAt,
+} from "./media";
 import { readTimeline, revisionOf } from "./read";
 import { prepareFrozenFrames, saveFrozenFrames } from "./freeze";
 import { freezeCompanion } from "../projects/freezeAssets";
@@ -737,16 +742,26 @@ export function createTimelineRoutes(
         },
       });
     }
+    const inserted = batch.commands.flatMap((command) =>
+      command.type === "insert" &&
+      command.clip.kind !== "title" &&
+      command.clip.kind !== "composition" &&
+      command.clip.kind !== "adjustment"
+        ? [command.clip.src]
+        : [],
+    );
+    const missing = await missingMediaPaths(project, composition, inserted);
+    if (missing.length) {
+      const named = missing.slice(0, 5).join(", ");
+      const rest = missing.length > 5 ? ` and ${missing.length - 5} more` : "";
+      throw new TimelineError(
+        "not_found",
+        `Not in this project: ${named}${rest}. Add the ${missing.length === 1 ? "file" : "files"} to Media, or correct the path.`,
+      );
+    }
     // Copy-time facts can be stale. Check the rebased takes with the other new media in this batch.
     const addedMedia = await mediaFacts(project, composition, [
-      ...batch.commands.flatMap((command) =>
-        command.type === "insert" &&
-        command.clip.kind !== "title" &&
-        command.clip.kind !== "composition" &&
-        command.clip.kind !== "adjustment"
-          ? [command.clip.src]
-          : [],
-      ),
+      ...inserted,
       ...versionSources.filter((src) => !isCompositionFile(src)),
       ...[...snapshots.values()].flatMap(({ timeline }) =>
         timeline.clips.flatMap(({ kind, versions }) =>
