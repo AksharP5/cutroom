@@ -24,6 +24,10 @@ import type { Fps } from "../src/shared/timeline/schema";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import {
+  keyframesAttribute,
+  keyframeStyle,
+} from "../src/server/timeline/keyframes";
+import {
   transitionAttributes,
   transitionStyle,
 } from "../src/server/timeline/transitions";
@@ -1921,6 +1925,79 @@ const placedAt =
       HEIGHT / 2 + y + dx * sin + dy * cos,
     ];
   };
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "keyframed punch-ins export from the source as frame capture draws them",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-punch-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    try {
+      await source(join(root, "a.mp4"), "640x360", "30", BT709, true);
+      const fps = { num: 30, den: 1 };
+      const motion = keyframesAttribute(
+        {
+          position: [
+            { frame: 4, value: { x: 0, y: 0 }, ease: "linear" },
+            { frame: 24, value: { x: 60, y: 40 }, ease: "linear" },
+          ],
+          scale: [
+            { frame: 4, value: { x: 1, y: 1 }, ease: "linear" },
+            { frame: 24, value: { x: 1.25, y: 1.25 }, ease: "linear" },
+          ],
+        },
+        fps,
+      )!;
+      const box =
+        "position:absolute;inset:0;width:100%;height:100%;object-fit:contain";
+      const end = 40;
+      const html = `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8">
+<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${keyframeStyle([motion], fps)}</head>
+<body><main id="main" data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0" class="stage">
+<video id="a" src="a.mp4" muted style="${box}" data-start="0" data-duration="${30 / 30}" data-media-start="0" data-track-index="0" data-cutroom-keyframes="${motion}"></video>
+<video id="b" src="a.mp4" muted style="${box}" data-start="1" data-duration="${10 / 30}" data-media-start="1" data-track-index="0"></video>
+<audio id="voice" src="a.mp4" data-start="0" data-duration="${end / 30}" data-track-index="1"></audio>
+</main></body></html>`;
+      await writeFile(join(root, "index.html"), html);
+      const outputs = [];
+      for (const [workers, renderer] of [
+        [capture, "capture"],
+        [direct, "direct"],
+      ] as const) {
+        const filename = `${renderer}.mp4`;
+        const state = workers.start(
+          {
+            project: { id: "punch", dir: root },
+            outputPath: join(root, filename),
+            format: "mp4",
+            fps,
+            quality: "high",
+            jobId: filename,
+          },
+          { filename, directory: root, range: null },
+        );
+        const deadline = Date.now() + 90_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(50);
+        expect(state.error).toBeUndefined();
+        expect(state.renderer).toBe(renderer);
+        outputs.push(state.outputPath);
+      }
+      await expectParity(outputs[1]!, outputs[0]!, end, (frame) => {
+        if (frame >= 30) return;
+        const through = Math.min(1, Math.max(0, (frame - 4) / 20));
+        return placedAt(60 * through, 40 * through, 1 + 0.25 * through, 0);
+      });
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "clips the inspector moved, scaled, rotated, cropped or faded, and stills, export from the source as frame capture draws them",

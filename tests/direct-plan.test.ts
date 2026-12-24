@@ -419,6 +419,68 @@ test("keyframes send only their own clip's frames to the browser, and a keyframe
   ]);
 });
 
+test("keyframes that punch into footage draw from the source while the picture covers the frame", () => {
+  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><video id="next" src="next.mp4" muted data-start="1" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video></main></body></html>`;
+  const plan = (x: number, scale: number) =>
+    planDirectExport(
+      edit(html, [
+        {
+          type: "setClip",
+          clipId: "talk",
+          keyframes: {
+            position: [
+              { frame: 0, value: { x: 0, y: 0 }, ease: "linear" },
+              { frame: 10, value: { x, y: 0 }, ease: "linear" },
+            ],
+            scale: [
+              { frame: 0, value: { x: 1, y: 1 }, ease: "linear" },
+              { frame: 10, value: { x: scale, y: scale }, ease: "linear" },
+            ],
+          },
+        },
+      ]),
+      fps,
+      null,
+    );
+  const punched = plan(30, 1.5);
+  if ("reason" in punched) throw new Error(punched.reason);
+  const [talk, next] = punched.segments;
+  if (talk?.kind !== "source") throw new Error("The punch-in was captured.");
+  expect(talk.zoom).toHaveLength(11);
+  // Halfway in, 1.25x about the centre and 15 px right. Then it holds.
+  expect(talk.zoom![5]).toEqual({
+    start: 5,
+    end: 6,
+    scale: 1.25,
+    x: -65,
+    y: -45,
+  });
+  expect(talk.zoom![10]).toEqual({
+    start: 10,
+    end: 30,
+    scale: 1.5,
+    x: -130,
+    y: -90,
+  });
+  expect(next).toMatchObject({ kind: "source", src: "next.mp4", start: 30 });
+  // Moved further than the punch-in hides, or shrunk, it shows what lies beneath.
+  for (const [x, scale] of [
+    [170, 1.5],
+    [0, 0.9],
+  ] as const)
+    expect(plan(x, scale)).toMatchObject({
+      segments: [
+        {
+          kind: "capture",
+          start: 0,
+          end: 30,
+          reason: 'The motion on "talk" needs the browser',
+        },
+        { kind: "source", start: 30 },
+      ],
+    });
+});
+
 test("a look above a title grades the title with its footage, and one below grades only the footage", () => {
   const look = (track: number) =>
     `<div id="look${track}" class="clip" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-adjustment data-color-grading="{&quot;adjust&quot;:{&quot;temperature&quot;:${track / 10}}}"></div>`;

@@ -153,15 +153,24 @@ export function valueAt<P extends KeyframeProperty>(
   property: P,
   frame: number,
 ): KeyframeValues[P] {
-  const spec = PROPERTIES[property];
   const track = tracksOf(clip)[property];
-  if (!track) return spec.read(clip);
+  return track
+    ? trackValueAt(property, track, frame)
+    : PROPERTIES[property].read(clip);
+}
+
+/** What a property's keyframes show at a frame. */
+export function trackValueAt<P extends KeyframeProperty>(
+  property: P,
+  track: Keyframe<P>[],
+  frame: number,
+): KeyframeValues[P] {
   const next = track.findIndex((keyframe) => keyframe.frame > frame);
   if (next === 0) return track[0]!.value;
   if (next === -1) return track.at(-1)!.value;
   const from = track[next - 1]!;
   const to = track[next]!;
-  return spec.mix(
+  return PROPERTIES[property].mix(
     from.value,
     to.value,
     easeProgress(from.ease, (frame - from.frame) / (to.frame - from.frame)),

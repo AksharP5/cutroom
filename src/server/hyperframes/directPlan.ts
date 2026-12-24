@@ -50,7 +50,7 @@ import {
   keyframesAttribute,
   readKeyframes,
 } from "../timeline/keyframes.ts";
-import { keyframeCss } from "../../shared/timeline/keyframes.ts";
+import { keyframeCss, trackValueAt } from "../../shared/timeline/keyframes.ts";
 import type { Clip } from "../../shared/timeline/schema.ts";
 import {
   TRANSITION_STYLE_ATTRIBUTE,
@@ -1117,6 +1117,8 @@ export function planDirectExport(
     origin: number;
     track: number;
     trackAttr: string;
+    /** Where its own keyframes put its picture at a frame. */
+    punch?: (frame: number) => Punch;
     id: string | undefined;
     name: string;
     overlay: boolean;
@@ -1233,12 +1235,17 @@ export function planDirectExport(
     // An overlay plays its keyframes on its own layer.
     const overlay = overlayClips.has(element);
     const whole = [{ element, start: first, end: last }];
+    const punched =
+      motion !== undefined && !overlay && !steps
+        ? punchIn(element, motion, first, last, fps, { width, height })
+        : null;
     const parts =
       motion === undefined || overlay
         ? whole
-        : steps &&
-          element.tagName === "video" &&
-          heldPlacements(element, motion, steps, first, last, fps, height);
+        : steps
+          ? element.tagName === "video" &&
+            heldPlacements(element, motion, steps, first, last, fps, height)
+          : punched && [{ ...punched, start: first, end: last }];
     if (!parts)
       effects.push({
         start: first,
@@ -1467,11 +1474,12 @@ export function planDirectExport(
     // A zoom punches into the full-frame video it magnifies, on either side of a dissolve. A
     // zoomed still, placed clip or title goes to the browser.
     const zooming = advanceZooms(start)[0];
-    const zoomRuns = (clip: Clip) => {
-      const { id } = clip;
+    const regionZoom = (clip: Clip) =>
+      zoomRuns((frame) => clip.id && zoomed?.(clip.id, frame));
+    const zoomRuns = (punchAt: (frame: number) => Punch | "" | undefined) => {
       const runs: NonNullable<SourceSegment["zoom"]> = [];
       for (let frame = start; frame < end; frame++) {
-        const at = (id && zoomed?.(id, frame)) || { scale: 1, x: 0, y: 0 };
+        const at = punchAt(frame) || { scale: 1, x: 0, y: 0 };
         // Far below a pixel, so a hold is one run however its keyframes round.
         const scale = Number(at.scale.toFixed(6));
         const x = Number(at.x.toFixed(4)) + 0;
@@ -1504,9 +1512,12 @@ export function planDirectExport(
           return { reason: "More than four pictures show at once" };
         const drawn = place(clip);
         if ("reason" in drawn) return drawn;
-        const zoom = zooming && zoomRuns(clip);
-        if (zoom && (drawn.placement || drawn.still))
+        const region = zooming && regionZoom(clip);
+        if (region && (drawn.placement || drawn.still || clip.punch))
           return { reason: `The zoom on "${clip.name}" needs the browser` };
+        if (clip.punch && drawn.placement)
+          return { reason: `The motion on "${clip.name}" needs the browser` };
+        const zoom = clip.punch ? zoomRuns(clip.punch) : region;
         let fade: (typeof fading)[number] | undefined;
         if (fading.length > 0) {
           for (const span of fading) {
@@ -1663,7 +1674,7 @@ export function planDirectExport(
     } else drawn = pictureStack(stacked, stacked.length);
     // Names the zoomed overlay the browser must draw, since another zoom may cover the frame too.
     const unzoomable =
-      zooming && overlays && foregrounds.find((clip) => zoomRuns(clip));
+      zooming && overlays && foregrounds.find((clip) => regionZoom(clip));
     if (unzoomable)
       drawn = {
         reason: `The zoom on "${unzoomable.name}" needs the browser`,
@@ -1738,6 +1749,67 @@ export function isKeyframeSheet(style: Element, root: Element, fps: Fps) {
       fps,
     )
   );
+}
+
+/** A full-frame picture scaled about the frame's top left, then moved by `x` and `y` pixels. */
+type Punch = Pick<ReturnType<typeof zoomAt>, "scale" | "x" | "y">;
+
+/**
+ * A full-frame video whose keyframes only punch in, by position and an even scale that keep the
+ * frame covered, as the clip without them and where they put its picture at each frame. Null for
+ * any other motion.
+ */
+function punchIn(
+  element: Element,
+  motion: string,
+  first: number,
+  last: number,
+  fps: Fps,
+  frame: Size,
+) {
+  if (element.tagName !== "video") return null;
+  const keyframes = readKeyframes(motion, fps);
+  if (!keyframes || keyframesAttribute(keyframes, fps) !== motion) return null;
+  const { position, scale, ...other } = keyframes;
+  // A clip placed another way too needs more than a punch-in.
+  if (
+    Object.keys(other).length ||
+    readClipStyle(attribute(element, "style") ?? "").scaleX !== null ||
+    attribute(element, "data-x") !== undefined ||
+    attribute(element, "data-y") !== undefined
+  )
+    return null;
+  const punch = (at: number): Punch => {
+    const local = at - first;
+    const { x, y } = position
+      ? trackValueAt("position", position, local)
+      : { x: 0, y: 0 };
+    const size = scale ? trackValueAt("scale", scale, local).x : 1;
+    // The browser scales about the frame's centre.
+    return {
+      scale: size,
+      x: x + (frame.width / 2) * (1 - size),
+      y: y + (frame.height / 2) * (1 - size),
+    };
+  };
+  if (scale?.some(({ value }) => value.x !== value.y)) return null;
+  const short = 1e-6;
+  for (let at = first; at < last; at++) {
+    const { scale, x, y } = punch(at);
+    if (
+      Math.max(x, y) > short ||
+      x + frame.width * (scale - 1) < -short ||
+      y + frame.height * (scale - 1) < -short
+    )
+      return null;
+  }
+  return {
+    element: {
+      ...element,
+      attrs: element.attrs.filter(({ name }) => name !== KEYFRAMES_ATTRIBUTE),
+    },
+    punch,
+  };
 }
 
 const HELD = new Set(["position", "scale", "crop"]);
