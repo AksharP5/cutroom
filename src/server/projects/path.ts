@@ -9,6 +9,7 @@ import {
   resolve,
   sep,
 } from "node:path";
+import { fileInAnyUnicodeFormOff } from "@hyperframes/parsers/asset-resolution";
 import type { Project } from "../../shared/project.ts";
 import { HttpError } from "../../shared/errors.ts";
 import { isTimelinePath, protectedPath } from "../../shared/sourcePaths.ts";
@@ -31,6 +32,14 @@ export async function resolveProjectPath(
     throw new HttpError(403, "That path is outside the project.");
   const canonical = await realpath(target).catch(async (error: unknown) => {
     if (!isMissing(error)) throw error;
+    if (!allowMissing) {
+      // A name typed with composed accents can be saved with separate ones, as a Mac does.
+      const spelled = await fileInAnyUnicodeFormOff(project.path, target);
+      if (spelled !== target)
+        return (
+          await resolveProjectPath(project, relative(project.path, spelled))
+        ).absolute;
+    }
     // dirname(".") cannot make progress once the project folder itself is gone.
     if (!allowMissing || rel === "")
       throw new HttpError(404, "Project file not found.");

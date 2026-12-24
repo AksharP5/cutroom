@@ -2,8 +2,8 @@
  * A small HyperFrames registry served through an injected fetch, so library tests never reach
  * the network. Each file is what the real registry serves, cut down.
  */
-export const REF = "v0.10.46";
-export const COMMIT = "3eaf9df9fe76660a16ca1715b683817d8ee8c83e";
+export const REF = "v0.10.67";
+export const COMMIT = "969264f883a8c3e451c8ae44ad9cdeb74667f3e1";
 const BASE = `https://raw.githubusercontent.com/heygen-com/hyperframes/${COMMIT}/registry/`;
 const CDN = "https://static.heygen.ai/hyperframes-oss/";
 

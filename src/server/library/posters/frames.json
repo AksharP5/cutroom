@@ -1,5 +1,5 @@
 {
-  "release": "0.10.46",
+  "release": "0.10.67",
   "items": {
     "agent-cursor": {
       "at": 1.5,
@@ -35,6 +35,10 @@
     },
     "avatar-group-hover": {
       "at": 1.5
+    },
+    "avatar-match-cut": {
+      "at": 4.17,
+      "poster": true
     },
     "badge-pop": {
       "at": 1.25
@@ -231,6 +235,10 @@
     },
     "constellation-hub": {
       "at": 1.88,
+      "poster": true
+    },
+    "converge-to-mark": {
+      "at": 5.3,
       "poster": true
     },
     "cosmic-orb": {
@@ -506,11 +514,19 @@
       "at": 1.5,
       "poster": true
     },
+    "mark-to-wordmark": {
+      "at": 4.7,
+      "poster": true
+    },
     "marker-checklist-card": {
       "at": 1.5,
       "poster": true
     },
     "marker-highlight": {
+      "at": 1.5,
+      "poster": true
+    },
+    "mascot-rig": {
       "at": 1.5,
       "poster": true
     },
@@ -771,6 +787,9 @@
     "slit-scan-reveal": {
       "at": 1,
       "poster": true
+    },
+    "slot-machine-roll": {
+      "at": 1.5
     },
     "snow": {
       "at": 3.5

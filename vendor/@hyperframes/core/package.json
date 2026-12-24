@@ -1,6 +1,6 @@
 {
   "name": "@hyperframes/core",
-  "version": "0.10.46",
+  "version": "0.10.67",
   "description": "",
   "repository": {
     "type": "git",
@@ -11,6 +11,7 @@
     "dist/**/*.js",
     "dist/**/*.d.ts",
     "!dist/hyperframe.runtime.mjs",
+    "!dist/vfx/refs/**",
     "docs",
     "schemas",
     "README.md"
@@ -90,6 +91,21 @@
       "types": "./dist/atomicFile.d.ts",
       "default": "./dist/atomicFile.js"
     },
+    "./file-id": {
+      "import": "./dist/fileId.js",
+      "types": "./dist/fileId.d.ts",
+      "default": "./dist/fileId.js"
+    },
+    "./page-progress": {
+      "import": "./dist/pageProgress.js",
+      "types": "./dist/pageProgress.d.ts",
+      "default": "./dist/pageProgress.js"
+    },
+    "./bounded-text": {
+      "import": "./dist/boundedText.js",
+      "types": "./dist/boundedText.d.ts",
+      "default": "./dist/boundedText.js"
+    },
     "./load-limit": {
       "import": "./dist/loadLimit.js",
       "types": "./dist/loadLimit.d.ts",
@@ -119,6 +135,11 @@
       "import": "./dist/missingPath.js",
       "types": "./dist/missingPath.d.ts",
       "default": "./dist/missingPath.js"
+    },
+    "./failed-response": {
+      "import": "./dist/failedResponse.js",
+      "types": "./dist/failedResponse.d.ts",
+      "default": "./dist/failedResponse.js"
     },
     "./terminal-text": {
       "import": "./dist/terminalText.js",
@@ -214,6 +235,11 @@
       "import": "./dist/gsapCdn.js",
       "types": "./dist/gsapCdn.d.ts",
       "default": "./dist/gsapCdn.js"
+    },
+    "./parse-url": {
+      "import": "./dist/utils/parseUrl.js",
+      "types": "./dist/utils/parseUrl.d.ts",
+      "default": "./dist/utils/parseUrl.js"
     },
     "./media-timing": {
       "import": "./dist/mediaTiming.js",
@@ -688,11 +714,11 @@
   },
   "dependencies": {
     "@chenglou/pretext": "^0.0.5",
-    "@hyperframes/lint": "0.10.46",
-    "@hyperframes/parsers": "0.10.46",
-    "@hyperframes/studio-server": "0.10.46",
+    "@hyperframes/lint": "0.10.67",
+    "@hyperframes/parsers": "0.10.67",
+    "@hyperframes/studio-server": "0.10.67",
     "acorn": "^8.17.0",
-    "linkedom": "^0.18.12",
+    "linkedom": "0.18.12",
     "postcss": "^8.5.8",
     "wawoff2": "^2.0.1"
   }
