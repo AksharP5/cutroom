@@ -191,7 +191,7 @@ Video clips, images and adjustment layers have a Colour section, closed until op
 
 Dragging a slider, scrubbing a label or holding an arrow key draws the grade in the viewer as it moves, from the document already showing, and saves once when it lets go, as one undo step; a run of arrow presses on a slider saves once the keys rest. Double-clicking a label or slider resets that control. Shift+D bypasses every grade in the viewer until pressed again.
 
-**Copy grade** and **Paste grade** in the clip menu apply the editable grade to the selection in one undo step. Effects such as scanlines and grain stay on their original clips. When Colour notes additional source settings, pasting or resetting the grade keeps those settings and the clip's existing LUT. To remove an editable LUT, choose **LUT → None**. A LUT that Cutroom cannot edit stays in the source. You can still change exposure and the other colour controls.
+**Copy grade** and **Paste grade** in the clip menu replace the editable grade on up to 10,000 selected shots in one undo step. Effects such as scanlines and grain stay on their original clips. When Colour notes additional source settings, pasting or resetting the grade keeps those settings and the clip's existing LUT. To remove an editable LUT, choose **LUT → None**. A LUT that Cutroom cannot edit stays in the source. You can still change exposure and the other colour controls.
 
 If a video or image appears more than once on the timeline, Colour starts on **Whole file** unless this clip already has its own grade or colour effects. Choose **This clip** for just this shot. The target stays visible as you scroll. Hover over the source or focus it with the keyboard to read the full path.
 

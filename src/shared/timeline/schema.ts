@@ -1632,6 +1632,16 @@ export const CommandSchema = z.discriminatedUnion("type", [
     .describe("Set the master bus's gain or effects"),
   z
     .object({
+      type: z.literal("pasteGrade"),
+      clipIds,
+      grade: GradeSchema.nullable(),
+    })
+    .strict()
+    .describe(
+      "Replace the editable grades of the selected videos, images and adjustment layers with one clip's grade. Keeps each clip's additional source settings and their LUT. null resets the selected grades. One undo step",
+    ),
+  z
+    .object({
       type: z.literal("setSourceGrade"),
       src: z
         .string()
