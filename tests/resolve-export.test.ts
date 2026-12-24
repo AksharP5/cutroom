@@ -289,9 +289,7 @@ test.skipIf(!Bun.which("ffprobe"))(
       const body: unknown = await scalar.json();
       expect(scalar.ok, JSON.stringify(body)).toBe(true);
       const result = ResolveExportSchema.parse(body);
-      expect(result.outputPath).toStartWith(
-        join(project.path, ".cutroom/renders/"),
-      );
+      expect(result.outputPath).toStartWith(join(project.path, "renders/"));
       const fcpxml = await readFile(result.timeline, "utf8");
       expect(fcpxml).toContain('name="Interview sound"');
       expect(fcpxml).not.toContain("<timeMap>");
@@ -428,10 +426,14 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         height: 240,
         duration: 1,
       });
-      const directory = join(project.path, ".cutroom/renders");
+      const directory = join(project.path, "renders");
       await mkdir(directory, { recursive: true });
-      const movie = join(directory, "preview.mp4");
+      const legacy = join(project.path, ".cutroom", "renders");
+      await mkdir(legacy, { recursive: true });
+      const movie = join(legacy, "preview.mp4");
       await clip(movie, "blue");
+      const personal = join(directory, "preview.mp4");
+      await clip(personal, "red");
       await writeFile(
         join(project.path, "index.html"),
         `<!doctype html><html><head></head><body>
@@ -499,6 +501,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           body: JSON.stringify({ path }),
         });
       expect((await remove(join(layers, names[0]!))).status).toBe(404);
+      expect((await remove(personal)).status).toBe(404);
       expect((await remove(outputPath)).status).toBe(409);
       expect(
         (

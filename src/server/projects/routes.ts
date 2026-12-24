@@ -59,7 +59,7 @@ import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { listMedia } from "./media";
 import { mediaUses, removeMedia, renameMedia } from "./mediaFiles";
-import { ReviewFileError, addAnnotation } from "./review";
+import { ReviewFileError, addAnnotation, reviewPosition } from "./review";
 import type { ReviewService } from "./review";
 import { ProjectFolderChangedError, readSource } from "./store";
 import {
@@ -168,11 +168,7 @@ export function createProjectRoutes(
     const project = await store.get(c.req.param("id"));
     if (query.directory && !isAbsolute(query.directory))
       throw new HttpError(400, "Enter an absolute output folder.");
-    const defaultDirectory = await projectStatePath(
-      project,
-      ".cutroom/renders",
-      true,
-    );
+    const defaultDirectory = await projectStatePath(project, "renders", true);
     const directory =
       !query.directory || query.directory === defaultDirectory
         ? defaultDirectory
@@ -200,7 +196,10 @@ export function createProjectRoutes(
     return c.json({
       ...document,
       annotations: document.annotations.map(
-        ({ status: _status, ...annotation }) => annotation,
+        ({ status: _status, position, ...annotation }) => ({
+          ...annotation,
+          ...reviewPosition(position),
+        }),
       ),
     });
   });
@@ -754,6 +753,7 @@ export function createProjectRoutes(
         label: () => label,
         shiftedClipIds: () => review?.shifted,
         marks: () => review?.marks,
+        movement: () => review?.movement,
       },
     );
     // The sentence that names other tracks the cut reached, as a timeline edit's reply has it.

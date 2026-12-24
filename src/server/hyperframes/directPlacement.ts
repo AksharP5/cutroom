@@ -1,11 +1,14 @@
 import type { Placement } from "./directSchema.ts";
 
-type Size = { width: number; height: number };
+export type Size = { width: number; height: number };
 /** A rectangle in the clip box's CSS pixels, from its left and top edges to its right and bottom. */
 type Rect = { left: number; top: number; right: number; bottom: number };
 type Point = { x: number; y: number };
 
-/** Where `object-fit` draws a picture of this size inside a box filling the frame. */
+/**
+ * Where `object-fit` draws a picture of this size inside a box filling the frame. The browser
+ * rounds its edges to whole pixels before any transform.
+ */
 export function contentRect(
   fit: "contain" | "cover" | "fill",
   picture: Size,
@@ -17,11 +20,49 @@ export function contentRect(
     frame.width / picture.width,
     frame.height / picture.height,
   );
-  const width = picture.width * scale;
-  const height = picture.height * scale;
-  const left = (frame.width - width) / 2;
-  const top = (frame.height - height) / 2;
-  return { left, top, right: left + width, bottom: top + height };
+  const left = (frame.width - picture.width * scale) / 2;
+  const top = (frame.height - picture.height * scale) / 2;
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    right: Math.round(frame.width - left),
+    bottom: Math.round(frame.height - top),
+  };
+}
+
+/**
+ * Whether a crop of the picture drawn in `content` lands on the picture's own pixels, so taking
+ * whole pixels from it moves nothing.
+ */
+export function cropsWholePixels(content: Rect, shown: Rect, picture: Size) {
+  const across = picture.width / (content.right - content.left);
+  const down = picture.height / (content.bottom - content.top);
+  return [
+    (shown.left - content.left) * across,
+    (shown.top - content.top) * down,
+    (shown.right - content.left) * across,
+    (shown.bottom - content.top) * down,
+  ].every((edge) => Math.abs(edge - Math.round(edge)) < 1e-6);
+}
+
+/**
+ * The size to resample a fitted video to before cropping it, so the crop takes whole pixels and
+ * moves nothing: its own, or the size it is drawn at. Null when the crop falls between both.
+ */
+export function cropSize(
+  content: Rect,
+  shown: Rect,
+  picture: Size,
+  placement: Pick<Placement, "scaleX" | "scaleY">,
+) {
+  const drawn = {
+    width: Math.round((content.right - content.left) * placement.scaleX),
+    height: Math.round((content.bottom - content.top) * placement.scaleY),
+  };
+  return (
+    [picture, drawn].find((size) => cropsWholePixels(content, shown, size)) ??
+    null
+  );
 }
 
 /** What the browser shows of the picture: inside its box, then inside the inset crop. */

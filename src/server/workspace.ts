@@ -36,6 +36,7 @@ import type { MatteService } from "./matte/service";
 import type { createHyperframesApi } from "./hyperframes/api";
 import type { createVariableRoutes } from "./projects/variables";
 import { timelineWriteStatus } from "./timeline/watch";
+import { projectOutputs } from "./hyperframes/renders";
 
 export function createWorkspaceRoutes(options: {
   projects: ProjectStore;
@@ -291,6 +292,12 @@ export function createWorkspaceRoutes(options: {
                 timers.delete(filename);
                 void (async () => {
                   const path = filename.replaceAll("\\", "/");
+                  if (
+                    path === "renders" ||
+                    (path.startsWith("renders/") &&
+                      (await projectOutputs(project, path)).has(path))
+                  )
+                    return;
                   const resolveFile = (relative: string) =>
                     projectPath(project, relative)
                       .then(async (absolute) => ({
@@ -307,6 +314,8 @@ export function createWorkspaceRoutes(options: {
                         throw error;
                       });
                   const file = await resolveFile(path);
+                  if (path.startsWith("renders/") && file?.info.isDirectory())
+                    return;
                   // A temp sibling is an echo only when its published file still
                   // matches the tracked write from this tab.
                   const published =

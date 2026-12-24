@@ -355,11 +355,8 @@ test("an export finished while hidden does not stay on the next project's Export
     page.getByRole("button", { name: "Export complete", exact: true }),
   ).toBeVisible({ timeout: 45_000 });
 
-  await page.getByRole("button", { name: "Cutroom projects" }).click();
-  await page
-    .getByRole("dialog", { name: "Projects" })
-    .getByRole("button", { name: new RegExp(other.id.slice(0, 8)) })
-    .click();
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.locator(`.home-project[data-project="${other.id}"]`).click();
   await expect(page).toHaveURL(new RegExp(other.id));
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await expect(
@@ -367,6 +364,93 @@ test("an export finished while hidden does not stay on the next project's Export
       .getByRole("dialog", { name: "Export" })
       .getByRole("button", { name: "Export MP4", exact: true }),
   ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("Multiple keeps the chosen angles and overlays until New export", async ({
+  page,
+  request,
+}) => {
+  const { project, errors } = await exportable(page, request);
+  const size = { width: 320, height: 240 };
+  for (const [file, color] of [
+    ["camera", "red"],
+    ["screen", "blue"],
+  ]) {
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `color=${color}:s=320x240:r=30:d=1`,
+      join(project.path, `${file}.mp4`),
+    ]);
+  }
+  await writeFile(
+    join(project.path, "cutroom.json"),
+    JSON.stringify({
+      schemaVersion: 2,
+      annotations: [],
+      transcripts: [],
+      timelines: {
+        "index.html": {
+          tracks: [],
+          markers: [],
+          range: { in: null, out: null },
+          sources: {
+            "camera.mp4": { role: "camera", size },
+            "screen.mp4": { role: "screen", size },
+          },
+        },
+      },
+    }),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main data-composition-id="main" data-width="320" data-height="240" data-duration="1" data-fps="30" data-no-timeline>
+    <video muted id="screen" src="screen.mp4" data-start="0" data-duration="1" data-track-index="0" data-link="take" data-hidden data-cutroom-scene="camera"></video>
+    <video muted id="camera" src="camera.mp4" data-start="0" data-duration="1" data-track-index="1" data-link="take" data-cutroom-scene="camera"></video>
+  </main>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const open = page.getByRole("button", { name: "Export", exact: true });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const scene = dialog.getByRole("combobox", { name: "Scene" });
+  const chooseMultiple = async () => {
+    await scene.click();
+    await page.getByRole("option", { name: "Multiple" }).click();
+  };
+  await chooseMultiple();
+  const camera = dialog.getByRole("checkbox", { name: "Camera", exact: true });
+  const overlays = dialog.getByRole("checkbox", { name: /B-roll/ });
+  await camera.uncheck();
+  await overlays.uncheck();
+  const submit = dialog.getByRole("button", { name: "Export MP4" });
+  const sent = page.waitForRequest(`**/api/projects/${project.id}/render`);
+  await submit.click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    cutroom: { angles: ["cut", "screen"], includeOverlays: false },
+  });
+  const rows = dialog.locator(".export-angle-result");
+  await expect(rows.locator("strong")).toHaveText(["As cut", "Screen"]);
+  await expect(rows.getByRole("link", { name: "Open" })).toHaveCount(2, {
+    timeout: 45_000,
+  });
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await open.click();
+  await expect(scene).toHaveText("Multiple");
+  await expect(camera).not.toBeChecked();
+  await expect(overlays).not.toBeChecked();
+  await submit.click();
+  await dialog
+    .getByRole("button", { name: "New export", exact: true })
+    .click({ timeout: 45_000 });
+  await expect(scene).toHaveText("As cut");
+  await chooseMultiple();
+  await expect(camera).toBeChecked();
+  await expect(overlays).toBeChecked();
   expect(errors).toEqual([]);
 });
 
@@ -637,7 +721,7 @@ test("WAV exports deliver the marked mix at the chosen loudness without raising 
   await page.getByRole("option", { name: "-16 LUFS" }).click();
   await dialog.getByRole("button", { name: "Export WAV" }).click();
   await expect(dialog).toContainText("Finished", { timeout: 30_000 });
-  const stem = join(project.path, ".cutroom/renders/Radio");
+  const stem = join(project.path, "renders/Radio");
   await expect(dialog).toContainText(`${stem} music.wav`);
   const measure = async (file: string) => {
     const { stderr } = await promisify(execFile)("ffmpeg", [
@@ -811,7 +895,7 @@ test("Export writes chapters and clipped captions beside the marked video", asyn
   await dialog.getByLabel("File name", { exact: true }).fill("Walk.v1");
   await dialog.getByRole("button", { name: "Export MP4" }).click();
   await expect(dialog).toContainText("Finished", { timeout: 90_000 });
-  const stem = join(project.path, ".cutroom/renders/Walk.v1");
+  const stem = join(project.path, "renders/Walk.v1");
   await expect(dialog).toContainText(`${stem}.chapters.txt`);
   await expect(dialog).toContainText(`${stem}.srt`);
   expect(await readFile(`${stem}.chapters.txt`, "utf8")).toBe(
@@ -1006,9 +1090,9 @@ test("the dialog lists past renders and deletes one only after confirming", asyn
     await request.get(`/api/projects/${project.id}/exports`)
   ).json();
   expect(listed).toEqual({ renders: [] });
-  expect(
-    existsSync(join(project.path, ".cutroom/renders/Export proof.mp4")),
-  ).toBe(false);
+  expect(existsSync(join(project.path, "renders/Export proof.mp4"))).toBe(
+    false,
+  );
 });
 
 test("Cancel stops the real render and removes a named partial file", async ({
@@ -1399,7 +1483,7 @@ test("A stale status error from an earlier export does not interrupt a retry", a
         contentType: "application/json",
         body: JSON.stringify({
           jobId: "stale-job-1",
-          outputPath: join(project.path, ".cutroom/renders/stale-1.mp4"),
+          outputPath: join(project.path, "renders/stale-1.mp4"),
         }),
       });
       return;
@@ -1411,7 +1495,7 @@ test("A stale status error from an earlier export does not interrupt a retry", a
       contentType: "application/json",
       body: JSON.stringify({
         jobId: "retry-job-2",
-        outputPath: join(project.path, ".cutroom/renders/retry-2.mp4"),
+        outputPath: join(project.path, "renders/retry-2.mp4"),
       }),
     });
   });
@@ -1434,7 +1518,7 @@ test("A stale status error from an earlier export does not interrupt a retry", a
         jobId: "stale-job-1",
         projectId: project.id,
         name: "Export proof",
-        outputPath: join(project.path, ".cutroom/renders/stale-1.mp4"),
+        outputPath: join(project.path, "renders/stale-1.mp4"),
         fps: { num: 30, den: 1 },
         quality: "standard",
         format: "mp4",
@@ -1460,7 +1544,7 @@ test("A stale status error from an earlier export does not interrupt a retry", a
         jobId: "retry-job-2",
         projectId: project.id,
         name: "Export proof",
-        outputPath: join(project.path, ".cutroom/renders/retry-2.mp4"),
+        outputPath: join(project.path, "renders/retry-2.mp4"),
         fps: { num: 30, den: 1 },
         quality: "standard",
         format: "mp4",
@@ -1530,10 +1614,7 @@ test("Export submits the exact normalized basename and format suffix shown in th
       contentType: "application/json",
       body: JSON.stringify({
         jobId: `name-check-${submitted.length}`,
-        outputPath: join(
-          project.path,
-          `.cutroom/renders/${body.cutroom.filename}`,
-        ),
+        outputPath: join(project.path, `renders/${body.cutroom.filename}`),
       }),
     });
   });
@@ -1549,7 +1630,7 @@ test("Export submits the exact normalized basename and format suffix shown in th
         name: "Export proof",
         outputPath: join(
           project.path,
-          `.cutroom/renders/${last?.filename ?? "Export proof.mp4"}`,
+          `renders/${last?.filename ?? "Export proof.mp4"}`,
         ),
         fps: { num: 30, den: 1 },
         quality: "standard",
@@ -1693,10 +1774,7 @@ test("Export suggested filename for a project named Final.mov matches what is di
       contentType: "application/json",
       body: JSON.stringify({
         jobId: "final-mov-1",
-        outputPath: join(
-          project.path,
-          `.cutroom/renders/${body.cutroom.filename}`,
-        ),
+        outputPath: join(project.path, `renders/${body.cutroom.filename}`),
       }),
     });
   });
@@ -1710,7 +1788,7 @@ test("Export suggested filename for a project named Final.mov matches what is di
         name: "Final.mov",
         outputPath: join(
           project.path,
-          `.cutroom/renders/${submitted[0] ?? "Final.mov.mp4"}`,
+          `renders/${submitted[0] ?? "Final.mov.mp4"}`,
         ),
         fps: { num: 30, den: 1 },
         quality: "standard",

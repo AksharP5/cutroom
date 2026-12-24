@@ -590,7 +590,7 @@ test("Changes stays bounded and fields, sections, selection and the drawer behav
   await expect(inspector.locator(".inspector-facts dd")).toHaveText([
     "3 text",
     "00:00:00:00 to 00:00:09:29",
-    "00:00:20:00",
+    "00:00:10:00",
   ]);
   await expect(inspector.locator(".inspector-history")).toContainText(
     "Set opacity",

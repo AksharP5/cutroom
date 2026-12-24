@@ -106,9 +106,7 @@ test("a canceled project creation cannot reopen itself or erase a later dialog",
   });
   try {
     await page.goto(`/#project/${first.id}`);
-    await page
-      .getByRole("button", { name: "Cutroom projects", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Projects", exact: true }).click();
     await page
       .getByRole("button", { name: "New project", exact: true })
       .click();
@@ -121,18 +119,13 @@ test("a canceled project creation cannot reopen itself or erase a later dialog",
     await pending;
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page
-      .getByRole("button", { name: "Cutroom projects", exact: true })
-      .click();
-    await page
       .getByRole("button")
       .filter({ has: page.getByText(second.name, { exact: true }) })
       .click();
     await expect(
       page.getByRole("button", { name: second.name, exact: true }),
     ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Cutroom projects", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Projects", exact: true }).click();
     await page
       .getByRole("button", { name: "New project", exact: true })
       .click();
@@ -160,9 +153,9 @@ test("a canceled project creation cannot reopen itself or erase a later dialog",
     );
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: second.name, exact: true }),
+      page.getByRole("heading", { name: "Projects", exact: true }),
     ).toBeVisible();
-    expect(page.url()).toContain(second.id);
+    expect(page.url()).not.toContain("#project/");
   } finally {
     release();
   }
@@ -406,9 +399,7 @@ test("a project an agent creates after the page loads opens without a reload", a
   ).toBeVisible();
 
   const picked = await create("Agent pick");
-  await page
-    .getByRole("button", { name: "Cutroom projects", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
   await page
     .getByRole("button")
     .filter({ has: page.getByText(picked.name, { exact: true }) })
@@ -416,4 +407,66 @@ test("a project an agent creates after the page loads opens without a reload", a
   await expect(
     page.getByRole("button", { name: picked.name, exact: true }),
   ).toBeVisible();
+});
+
+test("the logo opens Home, saving the text being typed and stopping playback", async ({
+  page,
+  request,
+}) => {
+  await localAgent(page);
+  const create = async (name: string) =>
+    ProjectSchema.parse(
+      await (
+        await request.post("/api/cutroom/projects", { data: { name } })
+      ).json(),
+    );
+  const project = await create("Leaving by the logo");
+  // Newer than the project being left, so Home lists it first until an edit is saved.
+  await create("Made afterwards");
+  const saved = () => readFile(join(project.path, "index.html"), "utf8");
+  const logo = page.getByRole("button", { name: "Projects", exact: true });
+  const home = page.getByRole("heading", { name: "Projects", exact: true });
+  const tile = page.locator(`.home-project[data-project="${project.id}"]`);
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  const now = page.getByRole("button", { name: /^Current time/ });
+  const type = async (text: string) => {
+    await page.locator('[data-clip="headline"]').click();
+    await page.getByLabel("Text", { exact: true }).fill(text);
+  };
+  await page.goto("/");
+  await tile.click();
+  await expect(page.locator("iframe[data-live]")).toHaveCount(1);
+
+  await type("Typed before the logo");
+  await logo.click();
+  await expect(home).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveTitle("Cutroom");
+  await expect.poll(saved).toContain("Typed before the logo");
+  // The project just left has the selection, wherever the refreshed list puts it.
+  await expect(tile).toBeFocused();
+  await expect(tile).toHaveAttribute("data-poster", "ready");
+  await page.reload();
+  await expect(tile).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveTitle(`${project.name} · Cutroom`);
+  await expect(page.locator("iframe[data-live]")).toHaveCount(1);
+  await type("Typed before Forward");
+  await page.goForward();
+  await expect(home).toBeVisible();
+  await expect.poll(saved).toContain("Typed before Forward");
+
+  await tile.click();
+  await expect(page.locator("iframe[data-live]")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await play.click();
+  await expect(now).not.toHaveText("00:00:00:00");
+  await logo.click();
+  await expect(home).toBeVisible();
+  await expect(page.locator("iframe, video, audio")).toHaveCount(0);
+  await tile.click();
+  await expect(page.locator("iframe[data-live]")).toHaveCount(1);
+  await expect(now).not.toHaveText("00:00:00:00");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
 });

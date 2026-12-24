@@ -144,7 +144,7 @@
   box-shadow: inset 0 0 0 1px var(--panel-ring-active);
 }
 :is(.media-panel, .work-panel, .code-panel, .clip-inspector):has(
-    :focus-visible:not(input, textarea, [contenteditable])
+    :focus-visible:not(input, textarea, [contenteditable], [data-pointer-focus])
   )::after {
   box-shadow: inset 0 0 0 1px var(--panel-ring-focus);
 }
@@ -177,7 +177,8 @@
   background: none;
 }
 .edit-viewer:not(:fullscreen) > .edit-source {
-  top: 12px;
+  top: 11px;
+  padding-top: 1px;
 }
 /* A zoomed picture shows no higher than a fitted one, and stops above the programme rail. The
    window's ground covers it there, under the handles, which may still run past the picture. */
@@ -225,6 +226,7 @@
 }
 .shell-head .edit-icon,
 .shell-bar :is(.edit-icon, .edit-tool) {
+  flex: none;
   width: var(--size-icon-button);
   height: var(--size-icon-button);
 }
@@ -348,11 +350,16 @@
   display: grid;
   grid-template-columns:
     calc(var(--edit-code) + var(--edit-code-gap)) minmax(0, 1fr)
-    /* Play and the edits beside it, or Play alone once the sides would have under 372px each. */
+    /* Play and the edits beside it, or Play alone once the left side would have under 236px or
+       the right side, which has the inspector's width too, under the 262px its tools need. */
     clamp(
       36px,
-      100% - var(--edit-code) - var(--edit-code-gap) - var(--edit-inspector) -
-        var(--edit-inspector-gap) - 744px,
+      min(
+        100% - var(--edit-code) - var(--edit-code-gap) - var(--edit-inspector) -
+          var(--edit-inspector-gap) - 472px,
+        100% - var(--edit-code) - var(--edit-code-gap) + var(--edit-inspector) +
+          var(--edit-inspector-gap) - 524px
+      ),
       112px
     )
     minmax(0, 1fr) calc(var(--edit-inspector) + var(--edit-inspector-gap));
@@ -426,9 +433,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  /* Room for the speed hanging off Play. */
-  padding-left: calc(var(--size-shuttle-slot) + var(--space-2));
-  padding-right: var(--space-2);
+  padding: 0 var(--space-2);
 }
 /* The tool you always hold is lit as any choice is. A tool you switched to is paper, because it
    changes what a click does. */
@@ -464,7 +469,6 @@
   box-shadow: 0 0 0 1.5px var(--surface-active);
   transform: rotate(-45deg);
 }
-/* Play is centred; the speed hangs off its right so it never moves Play. */
 .shell-transport {
   container: shell-transport / inline-size;
   grid-column: 3;
@@ -494,13 +498,33 @@
     display: none;
   }
 }
+.shell-play-slot {
+  position: relative;
+  display: flex;
+}
+/* The speed sits on Play's shoulder, as a count sits on its tab, so it takes no room in the bar. */
 .shell-transport .edit-shuttle {
   position: absolute;
-  left: calc(100% + var(--space-1));
+  top: -3px;
+  left: calc(100% - 16px);
+  padding: 0 4px;
+  border-radius: var(--radius-chip);
+  background: var(--selection);
+  color: var(--on-selection);
+  line-height: 14px;
+  pointer-events: none;
+}
+.shell-transport .edit-shuttle:empty {
+  display: none;
 }
 /* Timeline or Source sits beside the clock that reads its time. */
 .shell-bar .shell-views {
   flex: none;
+}
+.shell-view svg {
+  display: none;
+  width: var(--icon-lg);
+  height: var(--icon-lg);
 }
 /*
  * The right half, in order: the picture's zoom and fullscreen beside Play, then the tools that decide what a click on the
@@ -515,10 +539,14 @@
 }
 .shell-picture {
   margin-right: auto;
+  padding-right: var(--space-2);
 }
 .shell-tools {
   flex: none;
-  margin-right: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: var(--space-2);
 }
 /* The timeline's zoom: a short line and a small round thumb, paper while held. */
 .shell-zoom {
@@ -559,13 +587,14 @@
   background: var(--selection);
 }
 
-/* A narrow stage keeps the clock and the view switch; the width the clock keeps over the track
-   heads goes first, then the cut's length, then the clock's size and spacing, then its leading
-   zeros. Every full time is as wide as any other, so typing one never moves the switch. */
+/* A narrow stage keeps the clock, the cut's length and the view switch. The width the clock keeps
+   over the track heads goes first, then the length's leading zeros, then the switch's words, then
+   the clock's size and its own leading zeros. Every full time is as wide as any other, so typing
+   one never moves the switch. */
 @container shell-bar-start (width < 440px) {
   .shell-bar .edit-now {
     width: auto;
-    margin-right: var(--space-3);
+    margin-right: var(--space-2);
   }
   .shell-bar input.edit-now {
     field-sizing: content;
@@ -574,23 +603,32 @@
     padding: 0 6px;
   }
 }
-@container shell-bar-start (width < 388px) {
-  .edit-duration {
+@container shell-bar-start (width < 376px) {
+  .shell-bar .edit-duration {
+    min-width: 0;
+    margin-right: var(--space-2);
+  }
+  .shell-bar .edit-duration .timecode-quiet {
     display: none;
   }
 }
-@container shell-bar-start (width < 300px) {
+@container shell-bar-start (width < 326px) {
+  .shell-view svg {
+    display: block;
+  }
+  .shell-view span {
+    display: none;
+  }
+}
+@container shell-bar-start (width < 252px) {
   .shell-bar .edit-now {
     font-size: 18px;
   }
 }
-@container shell-bar-start (width < 264px) {
+@container shell-bar-start (width < 236px) {
   .shell-bar .edit-now {
     margin-right: var(--space-1);
     font-size: var(--type-lg);
-  }
-  .shell-bar .shell-views {
-    gap: var(--space-2);
   }
   /* No room after the clock, so the hourglass takes the place of its dim leading zeros. */
   .shell-bar .edit-now[data-loading] .timecode-quiet {
@@ -606,32 +644,35 @@
     display: none;
   }
 }
-@container shell-bar-start (width < 230px) {
-  .shell-bar .edit-now {
-    font-size: var(--type-sm);
-  }
-  .shell-bar .shell-views {
-    gap: 2px;
-  }
-  .shell-bar .shell-view {
-    padding: 0 3px;
-  }
-}
 @container shell-bar-start (width < 200px) {
   .shell-bar .edit-now .timecode-quiet,
   .shell-bar .edit-now .clock-loading {
     display: none;
   }
 }
-/* A narrow right half gives up a source's marks, then the zoom slider, which Ctrl+= and Ctrl+-
-   still reach, then the switches, the tools and Fullscreen, which move into More. Fit and More
-   always stay. */
-@container shell-bar-end (width < 520px) {
-  .edit-range {
+/* A narrow right half first closes up, then gives up the timeline's zoom, which Ctrl+= and Ctrl+-
+   still reach, then the volume, which opens over its speaker, then Add title, the switches, the
+   tools and Fullscreen, which move into More, as Mute already is. Fit and More always stay. Loop, while it
+   is on, takes the room of one button. It closes up by the width of the whole bar too, so opening
+   the inspector leaves the tools under the pointer. A source's marks take the zoom's room, then
+   drop their leading zeros. */
+@container shell-bar-end (width < 740px) {
+  [data-marks] > .shell-zoom {
     display: none;
   }
 }
-@container shell-bar-end (width < 480px) {
+@container shell-bar-end (width < 612px) {
+  .edit-range .timecode-quiet {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 512px) {
+  .shell-bar .edit-range {
+    display: none;
+  }
+}
+
+@container shell-bar (width < 1240px) {
   .shell-zoom {
     --zoom-line: 48px;
   }
@@ -641,24 +682,109 @@
   .shell-tools .edit-tool-group .edit-tool {
     width: 26px;
   }
+  .shell-fit {
+    padding: 0 6px;
+  }
+  .shell-picture {
+    padding-right: var(--space-1);
+  }
 }
-@container shell-bar-end (width < 330px) {
+@container shell-bar-end (width < 544px) {
+  .shell-zoom {
+    --zoom-line: 48px;
+  }
+  .shell-tools {
+    margin-right: var(--space-1);
+  }
+  .shell-tools .edit-tool-group .edit-tool {
+    width: 26px;
+  }
+  .shell-fit {
+    padding: 0 6px;
+  }
+  .shell-picture {
+    padding-right: var(--space-1);
+  }
+}
+@container shell-bar-end (width < 420px) {
   .shell-zoom {
     display: none;
   }
 }
-@container shell-bar-end (width < 256px) {
+@container shell-bar-end (width < 450px) {
+  [data-loop] > .shell-zoom {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 318px) {
+  .shell-tools .shell-add-title {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 388px) {
+  [data-loop] > .shell-tools .shell-add-title {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 288px) {
+  .shell-tools {
+    margin-right: 0;
+  }
+  .shell-picture {
+    padding-right: 0;
+  }
+  .shell-picture .shell-fit {
+    padding: 0 var(--space-1);
+  }
+}
+@container shell-bar-end (width < 318px) {
+  [data-loop] > .shell-tools {
+    margin-right: 0;
+  }
+  [data-loop] > .shell-picture {
+    padding-right: 0;
+  }
+  [data-loop] > .shell-picture .shell-fit {
+    padding: 0 var(--space-1);
+  }
+}
+@container shell-bar-end (width < 276px) {
   .shell-switches {
     display: none;
   }
 }
-@container shell-bar-end (width < 200px) {
+@container shell-bar-end (width < 306px) {
+  [data-loop] > .shell-switches {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 216px) {
   .shell-tools {
     display: none;
   }
 }
-@container shell-bar-end (width < 150px) {
+@container shell-bar-end (width < 246px) {
+  [data-loop] > .shell-tools {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 128px) {
   .shell-picture .edit-icon {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 158px) {
+  [data-loop] > .shell-picture .edit-icon {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 98px) {
+  .shell-bar .monitor-volume {
+    display: none;
+  }
+}
+@container shell-bar-end (width < 128px) {
+  [data-loop] > .monitor-volume {
     display: none;
   }
 }

@@ -4,6 +4,7 @@ import { apply, TimelineError } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { tracksOf } from "../../shared/timeline/keyframes";
 import { angleOf } from "../../shared/timeline/scene";
+import { isAudioKind } from "../../shared/timeline/schema";
 import { patchComposition, rewriteElements } from "../timeline/composition";
 import type {
   AttributeChange,
@@ -17,6 +18,7 @@ export function sceneExport(
   scene: ExportScene,
   frameSize: { width: number; height: number },
   mediaSizes: MediaFacts["sizes"],
+  includeOverlays = true,
 ) {
   const { timeline } = parsed;
   if (!timeline.clips.some((clip) => clip.scene || clip.sceneSteps))
@@ -60,17 +62,22 @@ export function sceneExport(
     );
     const sounding = new Map(
       timeline.clips
-        .filter(
-          (clip) =>
-            clip.enabled &&
-            clip.hasAudio &&
-            !clip.audioMuted &&
-            angleOf(timeline, clip),
-        )
+        .filter((clip) => clip.enabled && clip.hasAudio && !clip.audioMuted)
         .map((clip) => [clip.id, clip]),
     );
     const mute = new Set<string>();
     const clips = placed.clips.flatMap((clip) => {
+      if (
+        !includeOverlays &&
+        (scene === "camera" || scene === "screen") &&
+        !isAudioKind(clip.kind) &&
+        angleOf(placed, clip)?.role !== scene
+      ) {
+        const original = sounding.get(clip.id);
+        return original
+          ? { ...original, link: null, opacity: 0, keyframes: null }
+          : [];
+      }
       if (!clip.hasAudio || !angleOf(placed, clip)) return clip;
       const original = sounding.get(clip.id);
       if (original?.duration === clip.duration)

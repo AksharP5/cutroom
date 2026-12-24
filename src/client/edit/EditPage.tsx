@@ -5,7 +5,13 @@ import { watchMattes } from "./mattes";
 import { watchPreparation } from "./preparation";
 import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CaretDown, CornersIn, CornersOut } from "@phosphor-icons/react";
+import {
+  CaretDown,
+  ChartBarHorizontal,
+  CornersIn,
+  CornersOut,
+  FilmStrip,
+} from "@phosphor-icons/react";
 import { z } from "zod";
 import type { EditorContext } from "../../shared/editor";
 import type { ReviewItem } from "../../shared/review";
@@ -959,12 +965,18 @@ export function EditPage({
       views={
         <>
           <div className="shell-views" role="group" aria-label="Viewer">
-            {(["Timeline", "Source"] as const).map((view) => (
+            {(
+              [
+                ["Timeline", ChartBarHorizontal],
+                ["Source", FilmStrip],
+              ] as const
+            ).map(([view, Icon]) => (
               <button
                 key={view}
                 className="shell-view"
+                aria-label={view}
                 aria-pressed={sourceShown === (view === "Source")}
-                title={hint("viewToggleSourceTimeline")}
+                title={hint("viewToggleSourceTimeline", view)}
                 onClick={() =>
                   runAction(
                     view === "Source"
@@ -973,7 +985,8 @@ export function EditPage({
                   )
                 }
               >
-                {view}
+                <Icon weight="bold" aria-hidden />
+                <span>{view}</span>
               </button>
             ))}
           </div>

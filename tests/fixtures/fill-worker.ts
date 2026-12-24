@@ -21,6 +21,7 @@ await runFill(task, async (options) => {
     model: "small.en",
     detectedLanguage: "en",
     wordCount: words.length,
+    captionFiles: { filled: [], skipped: [] },
     durationSeconds: 4,
     speechOnsetSeconds: 0,
     transcriptPath,

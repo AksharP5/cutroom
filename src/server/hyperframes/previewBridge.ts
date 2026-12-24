@@ -1551,6 +1551,11 @@ function installPreviewBridge(
     }
     return false;
   };
+  // After setting an inline property, Chromium's removeAttribute can leave style="" behind; toggleAttribute doesn't.
+  const restoreStyle = (element: Element, style: string | null) => {
+    if (style === null) element.toggleAttribute("style", false);
+    else element.setAttribute("style", style);
+  };
   /**
    * The clips under a point, topmost first, as the timeline names them: the outermost timed
    * element inside the root. `painted` is false where only a clip's empty box covers the point.
@@ -1614,9 +1619,7 @@ function installPreviewBridge(
           : [];
       });
     } finally {
-      for (const { element, style } of overrides)
-        if (style === null) element.removeAttribute("style");
-        else element.setAttribute("style", style);
+      for (const { element, style } of overrides) restoreStyle(element, style);
     }
   };
   let metering = false;
@@ -2375,7 +2378,11 @@ function installPreviewBridge(
    * nothing changed, when the page must keep its own. Going back to what the page played before may
    * restart the mix: an Undo behind the playhead changes what is heard now.
    */
-  const joinSounds = (sounds: readonly PreviewSound[], goesBack: boolean) => {
+  const joinSounds = (
+    sounds: readonly PreviewSound[],
+    goesBack: boolean,
+    loaded: ReadonlyMap<string, HTMLAudioElement>,
+  ) => {
     const root = document.querySelector(ROOT_COMPOSITION);
     const join = win.__hf?.joinSounds;
     const audio = [...rootMedia("audio")];
@@ -2483,7 +2490,9 @@ function installPreviewBridge(
           changed.push({ element, values: Object.fromEntries(differ) });
       } else {
         const made =
-          (goesBack && spareSounds.get(id)) || parseSound({ id, values, html });
+          loaded.get(id) ??
+          ((goesBack && spareSounds.get(id)) ||
+            parseSound({ id, values, html }));
         if (!made) return false;
         element = made;
         const before = previous;
@@ -2557,6 +2566,51 @@ function installPreviewBridge(
     } else for (const { element } of added) parked.delete(element);
     if (wasRecording) recordRuntime();
     return joined;
+  };
+  /** The newest request to take sounds, which an older one still loading gives way to. */
+  let soundRequest = 0;
+  /**
+   * Loads the new sounds playback is about to reach, away from the page: the runtime stops its
+   * clock at a sound that is not loaded. Null when playback gets there first or a newer request
+   * arrives, and the page keeps the sounds it has.
+   */
+  const loadNewSounds = async (sounds: readonly PreviewSound[]) => {
+    const request = soundRequest;
+    const loaded = new Map<string, HTMLAudioElement>();
+    if (!playRequested) return loaded;
+    const time = () => win.__player?.getTime() ?? 0;
+    const present = new Set([...rootMedia("audio")].map(clipId));
+    const from = time() + STEADY_SECONDS;
+    let first = Infinity;
+    for (const sound of sounds) {
+      const start = Number(sound.values["data-start"]);
+      if (present.has(sound.id) || start < from || start >= from + AUDIO_AHEAD)
+        continue;
+      const made = parseSound(sound);
+      if (!made) continue;
+      made.preload = "auto";
+      made.currentTime = Number(sound.values["data-media-start"] ?? 0);
+      loaded.set(sound.id, made);
+      first = Math.min(first, start);
+    }
+    const ready = (audio: HTMLAudioElement) =>
+      audio.error !== null ||
+      (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !audio.seeking);
+    while (playRequested && ![...loaded.values()].every(ready)) {
+      if (
+        retired ||
+        request !== soundRequest ||
+        time() + STEADY_SECONDS >= first
+      ) {
+        for (const audio of loaded.values()) {
+          audio.removeAttribute("src");
+          audio.load();
+        }
+        return null;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return request === soundRequest ? loaded : null;
   };
   /** Sound near the playhead stays loaded; the rest waits until the playhead comes near. */
   const AUDIO_BEHIND = 2;
@@ -4509,6 +4563,7 @@ function installPreviewBridge(
       }),
     );
   };
+  const captionDraft = new CSSStyleSheet();
   addEventListener("message", (event: MessageEvent<unknown>) => {
     if (
       retired ||
@@ -4600,6 +4655,45 @@ function installPreviewBridge(
     if (!scrub && data.action !== "paint") applySeeks();
     void (async () => {
       switch (data.action) {
+        case "caption-box": {
+          if (
+            !("transcriptId" in data) ||
+            typeof data.transcriptId !== "string"
+          )
+            break;
+          const clipId = data.transcriptId;
+          const selector = `[data-caption-transcript="${CSS.escape(clipId)}"]`;
+          const boxes = [
+            ...document.querySelectorAll(
+              `${selector} .caption-group:not([data-hf-clip-hidden]) .caption-word`,
+            ),
+          ].flatMap((word) => {
+            const box = boxOf(word, true);
+            return box ? [{ clipId, box }] : [];
+          });
+          return reply(id, undefined, { boxes });
+        }
+        case "caption-layout": {
+          if (
+            !("transcriptId" in data) ||
+            typeof data.transcriptId !== "string" ||
+            !("bottom" in data) ||
+            !("fontSize" in data)
+          )
+            break;
+          const selector = `[data-caption-transcript="${CSS.escape(data.transcriptId)}"]`;
+          if (!document.adoptedStyleSheets.includes(captionDraft))
+            document.adoptedStyleSheets.push(captionDraft);
+          captionDraft.replaceSync(
+            (typeof data.bottom === "number"
+              ? `${selector} .caption-stage{bottom:${data.bottom}%!important}`
+              : "") +
+              (typeof data.fontSize === "number"
+                ? `${selector} .caption-group{font-size:${data.fontSize}px!important}`
+                : ""),
+          );
+          return;
+        }
         case "caption-font": {
           if (
             !("name" in data) ||
@@ -4703,8 +4797,16 @@ function installPreviewBridge(
           return;
         }
         case "sounds": {
-          const shown = state().mixSignature;
+          soundRequest += 1;
           const signature = "signature" in data ? data.signature : null;
+          const loaded =
+            "sounds" in data &&
+            Array.isArray(data.sounds) &&
+            pipelineActive &&
+            signature !== undoneMix
+              ? await loadNewSounds(data.sounds as PreviewSound[])
+              : new Map<string, HTMLAudioElement>();
+          const shown = state().mixSignature;
           const sounds =
             "sounds" in data && Array.isArray(data.sounds)
               ? (data.sounds as PreviewSound[])
@@ -4719,6 +4821,7 @@ function installPreviewBridge(
               : null);
           const applied =
             !!sounds &&
+            !!loaded &&
             pipelineActive &&
             !updatingTiming &&
             !rampFiles.size &&
@@ -4730,6 +4833,7 @@ function installPreviewBridge(
             joinSounds(
               sounds,
               signature === soundsBeneath?.signature || signature === undoneMix,
+              loaded,
             );
           if (applied) {
             const wentBack = before?.signature === signature;
@@ -5139,6 +5243,10 @@ function installPreviewBridge(
               typeof caption.style !== "string" ||
               !("font" in caption) ||
               !(caption.font === null || typeof caption.font === "string") ||
+              !("layout" in caption) ||
+              !(
+                caption.layout === null || typeof caption.layout === "string"
+              ) ||
               !win.__hfDiscoverAdapters
             )
               throw new Error("The caption preview changed.");
@@ -5166,6 +5274,11 @@ function installPreviewBridge(
             seekAttributes.clear();
             sheet.textContent = caption.css;
             root.setAttribute("data-caption-style", caption.style);
+            if (caption.layout === null)
+              root.removeAttribute("data-caption-layout");
+            else root.setAttribute("data-caption-layout", caption.layout);
+            if (!("keepCaptionDraft" in data && data.keepCaptionDraft === true))
+              captionDraft.replaceSync("");
             if (caption.font === null)
               root.removeAttribute("data-caption-font");
             else root.setAttribute("data-caption-font", caption.font);
@@ -5933,8 +6046,7 @@ function installPreviewBridge(
                   ...(disabled.get(element) ?? []),
                 ])
                   animation.cancel();
-                if (style === null) element.removeAttribute("style");
-                else element.setAttribute("style", style);
+                restoreStyle(element, style);
               }
               // Flush the replacement animations before the runtime seeks them.
               document.documentElement.getBoundingClientRect();

@@ -3,13 +3,15 @@ import { constants } from "node:fs";
 import {
   copyFile,
   mkdir,
+  mkdtemp,
   readdir,
   realpath,
+  rename,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises";
-import { basename, extname, isAbsolute, join } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath, mediaKind } from "../../shared/media";
@@ -265,6 +267,7 @@ export async function exportResolve(
     copyMedia: boolean;
     signal?: AbortSignal;
     onAssemble?: () => void;
+    indexOutput?: (path: string, staged: string) => Promise<void>;
     /**
      * Renders one layer as a ProRes 4444 MOV in `directory`, answering its path. Only the scenes in
      * `scenesHeard` sound in it.
@@ -295,7 +298,7 @@ export async function exportResolve(
   };
   if (options.directory !== undefined && !isAbsolute(options.directory))
     throw new HttpError(400, "Enter an absolute output folder.");
-  const renders = ".cutroom/renders";
+  const renders = "renders";
   const own = await projectStatePath(source.project, renders, true);
   const requested = options.directory ?? own;
   let directory = own;
@@ -360,17 +363,30 @@ export async function exportResolve(
     options.folder ?? `${stem} Resolve`,
   );
   try {
+    const staged = await mkdtemp(join(folder, ".cutroom-render-"));
     const result = await writePackage(
       source,
       options,
       stem,
-      folder,
+      staged,
       found,
       layers,
       sound,
       ramped,
     );
     options.signal?.throwIfAborted();
+    await options
+      .indexOutput?.(result.timeline, join(staged, basename(result.timeline)))
+      .catch((error: unknown) =>
+        console.warn(
+          `Could not add ${basename(folder)} to the project's renders:`,
+          error,
+        ),
+      );
+    options.signal?.throwIfAborted();
+    for (const name of await readdir(staged))
+      await rename(join(staged, name), join(folder, name));
+    await rm(staged, { recursive: true });
     return result;
   } catch (error) {
     // The folder is this export's own, so a failure leaves nothing half-written behind.
@@ -720,6 +736,18 @@ async function writePackage(
       }
     : source.timeline;
 
+  const destination = dirname(folder);
+  const published = (path: string) =>
+    path.startsWith(folder + sep)
+      ? destination + path.slice(folder.length)
+      : path;
+  for (const entry of media.values()) {
+    if (entry.kind === "still") entry.path = published(entry.path);
+    else {
+      entry.facts.path = published(entry.facts.path);
+      if (entry.sound) entry.sound.path = published(entry.sound.path);
+    }
+  }
   const plan = planResolveTimeline({
     name: stem,
     timeline: timelineIn,
@@ -743,7 +771,12 @@ async function writePackage(
   ].map(oneLine);
   const timeline = join(folder, `${stem}.fcpxml`);
   await writeFile(timeline, plan.fcpxml, { flag: "wx" });
-  const importer = await writeResolveImporter(source, timeline, plan);
+  const importer = await writeResolveImporter(
+    source,
+    timeline,
+    plan,
+    destination,
+  );
   const markers = plan.markers ? join(folder, `${stem} markers.edl`) : null;
   if (markers && plan.markers)
     await writeFile(markers, plan.markers, { flag: "wx" });
@@ -823,12 +856,12 @@ async function writePackage(
     { flag: "wx" },
   );
   return {
-    outputPath: folder,
-    timeline,
-    markers,
-    summary,
-    importScript: importer.script,
-    gradeScript: plan.grades.length ? importer.script : null,
+    outputPath: destination,
+    timeline: published(timeline),
+    markers: markers && published(markers),
+    summary: published(summary),
+    importScript: published(importer.script),
+    gradeScript: plan.grades.length ? published(importer.script) : null,
     notes: [...layerNotes, ...sceneNotes, ...rampNotes, ...notes],
   };
 }

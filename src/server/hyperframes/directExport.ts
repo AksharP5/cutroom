@@ -23,6 +23,7 @@ import {
 } from "./rangeAudio.ts";
 import type { RenderProgress } from "@hyperframes/engine/render-host";
 import { ExportStageError } from "./renderFailure.ts";
+import { pooled } from "../pooled.ts";
 import { projectPath } from "../projects/path.ts";
 import {
   bakeGrade,
@@ -45,6 +46,7 @@ import {
 import type { DirectPlan, Placement, SourceSegment } from "./directSchema.ts";
 import {
   contentRect,
+  cropSize,
   placeOnFrame,
   visibleRect,
   wholePixels,
@@ -155,7 +157,7 @@ function partition(pieces: Piece[]) {
 
 /**
  * Checks every source the plan uses. Returns why the browser must draw it instead: FFmpeg reads
- * only indexed SDR video at the composition's own aspect ratio. Only prepared cutouts carry alpha.
+ * only indexed SDR video of the shape it was planned at. Only prepared cutouts carry alpha.
  */
 export async function prepareDirectExport(
   plan: DirectPlan,
@@ -190,19 +192,19 @@ export async function prepareDirectExport(
     segment,
     ...(overlaysOf(segment) ?? []).filter((layer) => typeof layer !== "string"),
   ]);
-  const sources = new Map<string, MediaInput>();
-  for (const { src, still, cutout } of layers) {
-    if (sources.has(src)) continue;
+  const readSource = async ({
+    src,
+    still,
+    cutout,
+    shape,
+  }: SourceSegment): Promise<MediaInput | { reason: string }> => {
     // The browser asks the capture server for the decoded path, which this same boundary checks.
     const path = await Promise.resolve()
       .then(() => projectPath({ path: projectDir }, decodeURIComponent(src)))
       .catch(() => undefined);
     if (!path) return { reason: `${src} is not a file in the project` };
     // The server read the still's header when it planned the export.
-    if (still) {
-      sources.set(src, { path });
-      continue;
-    }
+    if (still) return { path };
     signal.throwIfAborted();
     // Bind the cache to the file both probes read, before either can retain a result.
     const before = cacheSources.has(src)
@@ -213,8 +215,9 @@ export async function prepareDirectExport(
     if (metadata.sampleAspectRatio && metadata.sampleAspectRatio !== 1)
       return { reason: `${src} has non-square pixels` };
     if (metadata.rotation) return { reason: `${src} is rotated` };
-    if (metadata.width * plan.height !== metadata.height * plan.width)
-      return { reason: `${src} has a different aspect ratio` };
+    const { width, height } = shape ?? plan;
+    if (metadata.width * height !== metadata.height * width)
+      return { reason: `${src} is not the shape it was planned at` };
     if (
       isHdrColorSpace(metadata.colorSpace) ||
       (cutout
@@ -234,8 +237,18 @@ export async function prepareDirectExport(
       before && before.revision === after?.revision
         ? before.revision
         : undefined;
-    sources.set(src, { path, video: { metadata, source, revision } });
-  }
+    return { path, video: { metadata, source, revision } };
+  };
+  const sources = new Map<string, MediaInput>();
+  const uses = new Map(layers.map((layer) => [layer.src, layer]));
+  let refusal: { reason: string } | undefined;
+  await pooled([...uses.values()], async (layer) => {
+    if (refusal) return;
+    const read = await readSource(layer);
+    if ("reason" in read) refusal ??= read;
+    else sources.set(layer.src, read);
+  });
+  if (refusal) return refusal;
   for (const segment of layers) {
     const video = sources.get(segment.src)?.video;
     if (!video) continue;
@@ -616,6 +629,22 @@ function placed({
   ].join(";");
 }
 
+/** The size a placed video is resampled to before it is cropped, and how that fits its box. */
+function fittedPicture(
+  { shape }: Piece,
+  placement: Placement,
+  frame: { width: number; height: number },
+) {
+  if (!shape || shape.fit === "fill")
+    return { fit: "fill" as const, picture: frame };
+  const content = contentRect(shape.fit, shape, frame);
+  const shown = visibleRect(content, placement.crop, frame);
+  const picture = shown && cropSize(content, shown, shape, placement);
+  if (!picture)
+    throw new Error("A placed clip cropped between its pixels was planned.");
+  return { fit: shape.fit, picture };
+}
+
 /**
  * Where an opaque, ungraded video placed on whole, even pixels lands: it composites in the
  * delivery's 4:2:0 YUV, as a plain cut does, without the trip through RGB. Null otherwise.
@@ -630,15 +659,19 @@ function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
     placement.opacity < 1
   )
     return null;
-  const box = { left: 0, top: 0, right: frame.width, bottom: frame.height };
-  const shown = visibleRect(box, placement.crop, frame);
+  const { fit, picture } = fittedPicture(piece, placement, frame);
+  const content = contentRect(fit, picture, frame);
+  const shown = visibleRect(content, placement.crop, frame);
   const target = shown && wholePixels(placement, shown, frame);
   if (!shown || !target) return null;
+  const across = picture.width / (content.right - content.left);
+  const down = picture.height / (content.bottom - content.top);
+  const pixels = (value: number) => Number(value.toFixed(6));
   const crop = {
-    left: shown.left,
-    top: shown.top,
-    width: shown.right - shown.left,
-    height: shown.bottom - shown.top,
+    left: pixels((shown.left - content.left) * across),
+    top: pixels((shown.top - content.top) * down),
+    width: pixels((shown.right - shown.left) * across),
+    height: pixels((shown.bottom - shown.top) * down),
   };
   const even = [...Object.values(crop), ...Object.values(target)].every(
     (value) => value % 2 === 0,
@@ -880,15 +913,21 @@ async function encodePartAttempt(
       ...sdrCanvasColourFilters(metadata),
     ];
     const sampleSize = piece.placement ? frame : metadata;
+    const fitted =
+      piece.placement && fittedPicture(piece, piece.placement, frame);
     if (
-      piece.placement &&
-      (metadata.width !== width || metadata.height !== height)
+      fitted &&
+      (metadata.width !== fitted.picture.width ||
+        metadata.height !== fitted.picture.height)
     )
-      layer.push(`scale=${width}:${height}:flags=bicubic`);
+      // Without the matrix, FFmpeg 7 drops the one the colour filters just set and converts twice.
+      layer.push(
+        `scale=${fitted.picture.width}:${fitted.picture.height}:out_color_matrix=bt709:flags=bicubic`,
+      );
     const resize =
       sampleSize.width === width && sampleSize.height === height
         ? null
-        : `scale=${width}:${height}:flags=bicubic`;
+        : `scale=${width}:${height}:flags=bicubic${piece.shape ? ",setsar=1" : ""}`;
     // Keep finer chroma until after resampling. Ordinary 4:2:0 needs no intermediate.
     const format =
       resize && !/^yuvj?420p/.test(metadata.pixelFormat ?? "")
@@ -926,11 +965,10 @@ async function encodePartAttempt(
         `${onto ? `[${onto}]` : canvas}[q${index}]${[`overlay=x=${target.left}:y=${target.top}${onto ? "" : ":shortest=1"}`, ...trim, deliveryTags].join(",")}`,
       ].join(";");
     }
-    if (piece.placement)
+    if (piece.placement && fitted)
       return placed({
         index,
-        fit: "fill",
-        picture: frame,
+        ...fitted,
         placement: piece.placement,
         frame,
         rate,

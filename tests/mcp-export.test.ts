@@ -49,42 +49,49 @@ const result = <T>(schema: z.ZodType<T>, value: unknown) => {
 };
 const Started = z.object({ jobId: z.string(), outputPath: z.string() });
 
+async function sceneProject(f: Awaited<ReturnType<typeof fixture>>) {
+  const size = { width: 320, height: 240 };
+  const p = await f.store.create({ name: "Demo", duration: 1, ...size });
+  const start = (scene?: string, includeOverlays?: boolean) =>
+    f.client.callTool({
+      name: "export_start",
+      arguments: { projectId: p.id, scene, includeOverlays },
+    });
+  expect((await start("screen")).isError).toBe(true);
+  for (const color of ["red", "blue"]) {
+    const frequency = color === "red" ? 440 : 880;
+    await Bun.$`ffmpeg -v error -f lavfi -i color=${color}:size=320x240:rate=30:d=1 -f lavfi -i sine=f=${frequency}:r=48000:d=1 -c:v libx264 -c:a pcm_s16le ${join(p.path, `${color}.mkv`)}`;
+  }
+  const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="1" data-fps="30" data-no-timeline>
+        <video id="screen" src="blue.mkv" data-has-audio="true" muted data-cutroom-muted data-track-index="0" data-start="0.2" data-duration="0.6" data-link="pair" data-cutroom-scene="camera" data-hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+        <video id="camera" src="red.mkv" data-has-audio="true" data-track-index="1" data-start="0" data-duration="1" data-link="pair" data-cutroom-scene="camera" data-cutroom-keyframes="opacity 0 1, 0.5 1" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+      </main></body></html>`;
+  const page = join(p.path, "index.html");
+  await writeFile(page, html);
+  const document = await f.store.document(p);
+  document.timelines["index.html"] = {
+    ...emptyTimelineSettings(),
+    tracks: [{ ...newTrack(1, "video"), locked: true }],
+    sources: {
+      "red.mkv": { role: "camera", size },
+      "blue.mkv": { role: "screen", size },
+    },
+  };
+  await f.store.writeDocument(p, document);
+  return { p, html, page, start };
+}
+
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "MCP exports the screen where it overlaps a locked camera, keeping the camera's sound and the saved cut",
   async () => {
     const f = await fixture();
     try {
-      const size = { width: 320, height: 240 };
-      const p = await f.store.create({ name: "Demo", duration: 1, ...size });
-      const start = (scene?: string) =>
-        f.client.callTool({
-          name: "export_start",
-          arguments: { projectId: p.id, scene },
-        });
-      expect((await start("screen")).isError).toBe(true);
-      for (const color of ["red", "blue"]) {
-        const frequency = color === "red" ? 440 : 880;
-        await Bun.$`ffmpeg -v error -f lavfi -i color=${color}:size=320x240:rate=30:d=1 -f lavfi -i sine=f=${frequency}:r=48000:d=1 -c:v libx264 -c:a pcm_s16le ${join(p.path, `${color}.mkv`)}`;
-      }
-      const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="1" data-fps="30" data-no-timeline>
-        <video id="screen" src="blue.mkv" data-has-audio="true" muted data-cutroom-muted data-track-index="0" data-start="0.2" data-duration="0.6" data-link="pair" data-cutroom-scene="camera" data-hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
-        <video id="camera" src="red.mkv" data-has-audio="true" data-track-index="1" data-start="0" data-duration="1" data-link="pair" data-cutroom-scene="camera" data-cutroom-keyframes="opacity 0 1, 0.5 1" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
-      </main></body></html>`;
-      const page = join(p.path, "index.html");
-      await writeFile(page, html);
-      const document = await f.store.document(p);
-      document.timelines["index.html"] = {
-        ...emptyTimelineSettings(),
-        tracks: [{ ...newTrack(1, "video"), locked: true }],
-        sources: {
-          "red.mkv": { role: "camera", size },
-          "blue.mkv": { role: "screen", size },
-        },
-      };
-      await f.store.writeDocument(p, document);
+      const { p, html, page, start } = await sceneProject(f);
       const saved = await readFile(join(p.path, "cutroom.json"), "utf8");
-      const render = async (scene?: string) => {
-        const { jobId, outputPath } = result(Started, await start(scene));
+      const render = async (scene?: string, includeOverlays?: boolean) => {
+        const started = await start(scene, includeOverlays);
+        expect(started.structuredContent).not.toHaveProperty("result.angles");
+        const { jobId, outputPath } = result(Started, started);
         let job;
         do {
           await Bun.sleep(200);
@@ -103,6 +110,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       };
       const cut = await render();
       const screen = await render("screen");
+      expect(screen.outputPath).toBe(
+        join(p.path, "renders", "Demo screen.mp4"),
+      );
       expect(screen.audio).toBe(cut.audio);
       const pixels = (
         await Bun.$`ffmpeg -v error -i ${screen.outputPath} -vf scale=1:1 -pix_fmt rgb24 -f rawvideo -`.quiet()
@@ -114,6 +124,122 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       }
       expect(await readFile(page, "utf8")).toBe(html);
       expect(await readFile(join(p.path, "cutroom.json"), "utf8")).toBe(saved);
+      await writeFile(
+        page,
+        html.replace(
+          "</main>",
+          `<div id="overlay" class="clip" data-track-index="2" data-start="0" data-duration="1" style="position:absolute;inset:0;background:white"></div></main>`,
+        ),
+      );
+      const camera = await render("camera", false);
+      expect(camera.outputPath).toBe(
+        join(p.path, "renders", "Demo camera.mp4"),
+      );
+      expect(camera.audio).toBe(cut.audio);
+      const frames = (output: string) =>
+        Bun.$`ffmpeg -v error -i ${output} -map 0:v -f hash -hash sha256 -`.text();
+      expect(await frames(camera.outputPath)).toBe(
+        await frames(cut.outputPath),
+      );
+    } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "MCP renders each angle with the original mix and checks after a mid-export change",
+  async () => {
+    const f = await fixture();
+    try {
+      const { p, html, page, start } = await sceneProject(f);
+      for (const invalid of [
+        { angles: ["camera"] },
+        { angles: ["cut", "cut"] },
+        { angles: ["camera", "screen"], scene: "camera" },
+        { angles: ["cut", "screen"], format: "wav" },
+      ]) {
+        const reply = await f.client.callTool({
+          name: "export_start",
+          arguments: { projectId: p.id, ...invalid },
+        });
+        expect(reply.isError).toBe(true);
+      }
+      await writeFile(
+        page,
+        html
+          .replace("<body>", '<body style="margin:0;background:black">')
+          .replace(
+            "</main>",
+            `<div id="overlay" class="clip" data-track-index="2" data-start="0" data-duration="1" style="position:absolute;inset:0;background:white"></div></main>`,
+          ),
+      );
+      const many = await f.client.callTool({
+        name: "export_start",
+        arguments: {
+          projectId: p.id,
+          filename: "Angles.mp4",
+          angles: ["cut", "camera", "screen"],
+          includeOverlays: false,
+        },
+      });
+      const { jobId } = result(Started, many);
+      expect((await start()).isError).toBe(true);
+      await writeFile(page, html.replaceAll("red.mkv", "blue.mkv"));
+      let group;
+      do {
+        await Bun.sleep(150);
+        group = result(
+          ExportJobSchema,
+          await f.client.callTool({
+            name: "export_status",
+            arguments: { jobId },
+          }),
+        );
+      } while (
+        group.status === "rendering" ||
+        group.angles?.some((angle) => angle.checks?.status === "checking")
+      );
+      expect(group.status, group.error ?? "").toBe("complete");
+      expect(
+        group.angles?.map((angle) => [
+          angle.angle,
+          angle.status,
+          angle.checks?.status,
+        ]),
+      ).toEqual([
+        ["cut", "complete", "complete"],
+        ["camera", "complete", "complete"],
+        ["screen", "complete", "complete"],
+      ]);
+      const files = [
+        "Angles.mp4",
+        "Angles camera.mp4",
+        "Angles screen.mp4",
+      ].map((filename) => join(p.path, "renders", filename));
+      expect(group.files).toEqual(files);
+      const pixels = async (path: string) =>
+        (
+          await Bun.$`ffmpeg -v error -i ${path} -vf scale=1:1 -pix_fmt rgb24 -f rawvideo -`.quiet()
+        ).stdout;
+      const [cut, camera, screen] = await Promise.all(files.map(pixels));
+      expect(Math.min(...cut!)).toBeGreaterThan(220);
+      for (let frame = 0; frame < 30; frame++) {
+        expect(camera![frame * 3]).toBeGreaterThan(220);
+        if (frame >= 6 && frame < 24)
+          expect(screen![frame * 3 + 2]).toBeGreaterThan(220);
+        else
+          expect(
+            Math.max(...screen!.subarray(frame * 3, frame * 3 + 3)),
+          ).toBeLessThan(20);
+      }
+      const sound = await Promise.all(
+        files.map((file) =>
+          Bun.$`ffmpeg -v error -i ${file} -map 0:a -c:a pcm_f32le -f hash -hash sha256 -`.text(),
+        ),
+      );
+      expect(new Set(sound).size).toBe(1);
     } finally {
       await f.close();
     }
@@ -626,7 +752,7 @@ test("MCP exports share dialog defaults, frame ranges, naming and cancel cleanup
       height: 240,
     });
     await addStarterClips(p);
-    const directory = join(p.path, ".cutroom/renders");
+    const directory = join(p.path, "renders");
     await mkdir(directory, { recursive: true });
     await writeFile(join(directory, "MCP cut.mp4"), "existing export");
     const cases = [
@@ -751,7 +877,7 @@ test("MCP exports choose a format, a supersampled size and a frame rate", async 
         },
       }),
     );
-    const directory = join(p.path, ".cutroom/renders");
+    const directory = join(p.path, "renders");
     for (const c of [
       {
         input: { format: "mov", size: "4k", fps: 24 },
@@ -949,7 +1075,7 @@ test("exports accept chosen presets and folders, refuse invalid destinations/ran
     const linked = await f.store.create({ name: "Linked" });
     await addStarterClips(linked);
     await mkdir(join(linked.path, ".cutroom"), { recursive: true });
-    await symlink(directory, join(linked.path, ".cutroom/renders"));
+    await symlink(directory, join(linked.path, "renders"));
     expect(
       (
         await f.client.callTool({
@@ -1185,9 +1311,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       });
 
       const whole = result(Started, await start({ range: "timeline" }));
-      expect(whole.outputPath).toBe(
-        join(p.path, ".cutroom/renders", "Scenes red.mp4"),
-      );
+      expect(whole.outputPath).toBe(join(p.path, "renders", "Scenes red.mp4"));
       let job = await status(whole.jobId);
       expect(job.name).toBe("Scenes red");
       for (const deadline = Date.now() + 120_000; job.status === "rendering";) {

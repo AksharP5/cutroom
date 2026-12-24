@@ -31,6 +31,7 @@ export async function writeResolveImporter(
     mediaPaths,
     placements,
   }: Plan,
+  destination = dirname(fcpxml),
 ) {
   const folder = dirname(fcpxml);
   const luts = join(folder, "LUTs", LUT_FOLDER);
@@ -59,7 +60,7 @@ export async function writeResolveImporter(
     timeline: basename(fcpxml),
     placements,
     media: mediaPaths.map((path) => {
-      const fromFolder = relative(folder, path);
+      const fromFolder = relative(destination, path);
       const packaged =
         !isAbsolute(fromFolder) &&
         fromFolder !== ".." &&
@@ -98,9 +99,9 @@ export async function writeResolveImporter(
     links,
     tracks,
   };
-  const script = join(folder, "Import Cutroom Timeline.py");
+  const script = join(destination, "Import Cutroom Timeline.py");
   await writeFile(
-    script,
+    join(folder, basename(script)),
     `${await Bun.file(new URL("./importTimeline.py", import.meta.url)).text()}
 import_cutroom_timeline(resolve, json.loads(${quote(
       JSON.stringify(importPlan, (_, value: unknown) =>

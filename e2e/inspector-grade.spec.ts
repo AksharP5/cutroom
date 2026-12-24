@@ -553,6 +553,7 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
     has: page.locator("summary", { hasText: /^Colour/ }),
   });
   await colour.locator("summary").click();
+  await colour.getByRole("radio", { name: "This clip" }).click();
   // An ungraded clip's header says nothing.
   await expect(colour.locator("summary")).toHaveText("Colour");
   const neutral = await warmth(page);
@@ -677,6 +678,7 @@ test("a Colour preset writes its basic correction in one undo step, as timeline_
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await page.locator('.tl-lanes [data-clip="a"]').click();
   await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  await inspector.getByRole("radio", { name: "This clip" }).click();
   const preset = inspector.getByRole("combobox", { name: "Preset" });
   await expect(preset).toHaveText("Neutral");
   const neutral = await warmth(page);
@@ -809,12 +811,15 @@ test("Colour keeps the source target in view and identifies a clip with its own 
   await page.locator('.tl-lanes [data-clip="a"]').click();
   const colour = page.locator(".inspector-color");
   await colour.locator("summary").click();
+  const source = colour.getByRole("radio", { name: "Whole file: grey.mp4" });
+  await expect(source).toBeChecked();
+  await source.press("ArrowLeft");
+  await expect(colour.getByRole("radio", { name: "This clip" })).toBeChecked();
   const temperature = colour.getByRole("textbox", { name: "Temperature" });
   await temperature.fill("60");
   await temperature.press("Enter");
   await expect.poll(() => grade("a")).toEqual({ adjust: { temperature: 0.6 } });
 
-  const source = colour.getByRole("radio", { name: "Source: grey.mp4" });
   await source.click();
   await expect(colour.getByRole("status")).toHaveText("Clip grade kept");
   await temperature.fill("-60");
@@ -898,7 +903,9 @@ test("Match grades every piece from a still and keeps earlier looks through undo
     .getByRole("complementary", { name: "Inspector" })
     .locator("summary", { hasText: /^Colour/ })
     .click();
-  await page.getByRole("radio", { name: "Source: grey.mp4" }).click();
+  await expect(
+    page.getByRole("radio", { name: "Whole file: grey.mp4" }),
+  ).toBeChecked();
   await page.keyboard.press("g");
   const parade = page.getByRole("img", { name: "RGB parade" });
   await expect(parade).toBeVisible();
@@ -1019,6 +1026,7 @@ test("the footage pipeline draws a grade draft and bypass from the same paused f
   await page.locator('.tl-lanes [data-clip="a"]').click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  await inspector.getByRole("radio", { name: "This clip" }).click();
   const slider = inspector.getByRole("slider", { name: "Temperature" });
   const box = (await slider.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -1400,6 +1408,7 @@ test("a wheel preserves concurrent fields and cancels if the Inspector closes", 
   await page.locator('.tl-lanes [data-clip="a"]').click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  await inspector.getByRole("radio", { name: "This clip" }).click();
   const wheel = inspector.getByRole("group", { name: "Midtones colour wheel" });
   const drag = async () => {
     await wheel.scrollIntoViewIfNeeded();
@@ -1496,6 +1505,7 @@ test("a wheel keeps a typed hue across a level edit and skips an unchanged drag"
   await page.locator('.tl-lanes [data-clip="a"]').click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  await inspector.getByRole("radio", { name: "This clip" }).click();
   const wheel = inspector.getByRole("group", { name: "Midtones colour wheel" });
   const hue = inspector.getByRole("textbox", { name: "Hue", exact: true });
   const level = inspector.getByRole("textbox", { name: "Level", exact: true });
@@ -1746,6 +1756,7 @@ test("HSL edits preserve other stages and refuse a replaced selection", async ({
   await page.locator('.tl-lanes [data-clip="a"]').click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  await inspector.getByRole("radio", { name: "This clip" }).click();
   const secondaries = inspector.getByRole("region", { name: "HSL secondary" });
   const center = secondaries.getByRole("textbox", { name: "Hue center" });
   const shift = secondaries.getByRole("textbox", { name: "Hue shift" });
@@ -1905,6 +1916,7 @@ test("a hue drag leaves a newer edit to that curve intact", async ({
   await page.locator('.tl-lanes [data-clip="a"]').click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  await inspector.getByRole("radio", { name: "This clip" }).click();
   const plot = inspector.getByRole("group", { name: "Hue vs hue curve" });
   await plot.scrollIntoViewIfNeeded();
   const { x, y, width, height } = (await plot.boundingBox())!;

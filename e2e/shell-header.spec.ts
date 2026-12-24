@@ -107,7 +107,7 @@ test("a menu button's second press closes its menu, and Down opens it from the k
   await expect(menu.locator("button:not(:disabled)").first()).toBeFocused();
 });
 
-test("on a narrow stage the bar keeps Play centred and alone, and nothing in it overlaps", async ({
+test("on a narrow stage the bar keeps Play centred, and nothing in it overlaps", async ({
   page,
   request,
 }) => {

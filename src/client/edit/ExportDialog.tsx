@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import {
+  angleNames,
+  availableAngles,
   compositionExportName,
   defaultExportRange,
   exportChapters,
@@ -23,6 +25,7 @@ import {
   noCaptions,
 } from "../../shared/export";
 import type {
+  ExportAngle,
   ExportDefaults,
   ExportFormat,
   ExportLoudness,
@@ -40,6 +43,7 @@ import { useWorkspace } from "../workspace";
 import {
   cachedExportGpuAvailable,
   cancelExport,
+  checkingExport,
   exportActive,
   exportForResolve,
   exportGpuAvailable,
@@ -112,6 +116,26 @@ function exportFailure(raw: string) {
 
 /** The folder the last open suggested, shown greyed while a reopened dialog asks again. Never submitted. */
 let lastFolder: { projectId: string; directory: string } | null = null;
+const multipleByProject = new Map<
+  string,
+  { selected: ExportAngle[]; includeOverlays: boolean }
+>();
+
+function angleProgress(job: ExportJob | null) {
+  const current = job?.angles?.find(({ status }) => status === "rendering");
+  if (!current || !job?.angles) return;
+  return `${angleNames[current.angle]} · ${job.angles.filter(({ status }) => status === "waiting").length} left`;
+}
+
+function deliveredLoudness({
+  lufs,
+  truePeak,
+  limitedDb,
+}: NonNullable<ExportJob["loudness"]>) {
+  const limit =
+    limitedDb >= 0.05 ? `, limited by up to ${limitedDb.toFixed(1)} dB` : "";
+  return `${lufs.toFixed(1)} LUFS, peaks ${truePeak.toFixed(1)} dBTP${limit}`;
+}
 
 function showLocationEnd(input: HTMLInputElement | null) {
   if (input?.isConnected && document.activeElement !== input)
@@ -128,6 +152,7 @@ function humanDuration(ms: number) {
 function JobProgress({ job }: { job: ExportJob }) {
   const [now, setNow] = useState(Date.now());
   const active = exportActive(job);
+  const angle = angleProgress(job);
   useEffect(() => {
     if (!active) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -158,7 +183,9 @@ function JobProgress({ job }: { job: ExportJob }) {
               ? "Stopping and removing partial output"
               : job.status === "complete"
                 ? "Finished"
-                : job.stage}
+                : angle
+                  ? `${angle} · ${job.stage}`
+                  : job.stage}
           </span>
           {stageFrames && !stageCounts && (
             <span className="export-progress-frames mono">{stageFrames}</span>
@@ -207,7 +234,7 @@ export function ExportControl({
   const job = useExport((state) => state.job);
   const active = exportActive(job);
   const observedProject =
-    job && (active || job.checks?.status === "checking")
+    job && (active || checkingExport(job))
       ? job.projectId
       : ready
         ? projectId
@@ -226,8 +253,15 @@ export function ExportControl({
   const show = () => setDialog("open");
   const capture = () => void captureFrame(projectId);
   const percent = Math.floor(job?.progress ?? 0);
+  const angle = angleProgress(job);
   const complete = !active && job?.status === "complete";
   const failed = !active && job?.status === "failed";
+  const missed = complete
+    ? job.angles?.filter(({ status }) => status === "failed")
+    : undefined;
+  const partial = missed?.length
+    ? `${missed.map(({ angle }) => angleNames[angle]).join(" and ")} failed`
+    : undefined;
   useKeymap({
     workspacePrimaryWorkspaceDeliver: show,
     viewStillsStillGrab: capture,
@@ -239,9 +273,9 @@ export function ExportControl({
         aria-haspopup="dialog"
         aria-label={
           active
-            ? `Exporting ${percent}%`
+            ? `Exporting ${angle ? `${angle} · ` : ""}${percent}%`
             : complete
-              ? "Export complete"
+              ? (partial ?? "Export complete")
               : failed
                 ? "Export failed"
                 : "Export"
@@ -253,12 +287,12 @@ export function ExportControl({
       >
         {active ? (
           <span className="export-indicator-active">
-            <span>Exporting</span>
+            <span>{angle ?? "Exporting"}</span>
             <span className="export-indicator-percent mono">{percent}%</span>
           </span>
         ) : (
           <span className="export-indicator-label">
-            <span>Export</span>
+            <span>{partial ?? "Export"}</span>
           </span>
         )}
         {(active || complete) && (
@@ -270,6 +304,7 @@ export function ExportControl({
       </button>
       {dialog !== "closed" && (
         <ExportDialog
+          key={projectId}
           visible={dialog === "open"}
           projectId={projectId}
           projectName={projectName}
@@ -287,7 +322,10 @@ export function ExportControl({
                 ? "hidden"
                 : "closed",
             );
-            if (job?.status === "complete")
+            if (
+              job?.status === "complete" ||
+              (job?.angles && job.status === "cancelled")
+            )
               useExport.setState({ job: null, controlError: "" });
           }}
         />
@@ -435,7 +473,21 @@ function ExportDialog({
   // A Resolve export links the media and renders its layers as MOV, so the file settings rest.
   const format: ExportFormat = forResolve ? "mov" : target;
   const video = !forResolve && format !== "wav";
-  const [scene, setScene] = useState<ExportScene | "cut">("cut");
+  const remembered = multipleByProject.get(projectId);
+  const [scene, setScene] = useState<ExportScene | "cut" | "multiple">(
+    remembered ? "multiple" : "cut",
+  );
+  const [selected, setSelected] = useState<ExportAngle[]>(
+    () => remembered?.selected ?? ["cut", "camera", "screen"],
+  );
+  const [includeOverlays, setIncludeOverlays] = useState(
+    remembered?.includeOverlays ?? true,
+  );
+  useEffect(() => {
+    if (scene === "multiple")
+      multipleByProject.set(projectId, { selected, includeOverlays });
+    else multipleByProject.delete(projectId);
+  }, [projectId, scene, selected, includeOverlays]);
   const hasScenes =
     video && timeline?.clips.some((clip) => clip.scene || clip.sceneSteps);
   const [copyMedia, setCopyMedia] = useState(false);
@@ -473,7 +525,26 @@ function ExportDialog({
       current = false;
     };
   }, [gpuAvailable]);
-  const baseFilename = exportFilename(name, format);
+  const available = hasScenes && timeline ? availableAngles(timeline) : [];
+  const multiple = scene === "multiple" && available.length > 1;
+  const angles = multiple
+    ? available.filter((angle) => selected.includes(angle))
+    : undefined;
+  const layout =
+    hasScenes &&
+    scene !== "cut" &&
+    scene !== "multiple" &&
+    (scene === "side" || scene === "inset" || available.includes(scene))
+      ? scene
+      : undefined;
+  const single = layout === "camera" || layout === "screen";
+  const resetScene = () => {
+    setScene("cut");
+    setSelected(["cut", "camera", "screen"]);
+    setIncludeOverlays(true);
+    onSetup();
+  };
+  const baseFilename = exportFilename(name, format, layout);
   const [filename, setFilename] = useState<{
     value: string;
     raw: boolean;
@@ -665,6 +736,7 @@ function ExportDialog({
     );
   };
   const cannotExport =
+    (angles !== undefined && angles.length < 2) ||
     loading ||
     !!destinationError ||
     !choice ||
@@ -673,7 +745,9 @@ function ExportDialog({
     invalidBitrate;
   const displayedFilename =
     filename?.value ??
-    stripExportExtOnce(destination?.filename ?? baseFilename);
+    stripExportExtOnce(
+      multiple ? baseFilename : (destination?.filename ?? baseFilename),
+    );
   const submit = () => {
     if (cannotExport) return;
     if (forResolve) {
@@ -716,7 +790,9 @@ function ExportDialog({
       chapters: chapters || undefined,
       captions: captions ? "srt" : undefined,
       stems: stems || undefined,
-      scene: hasScenes && scene !== "cut" ? scene : undefined,
+      scene: layout,
+      angles,
+      includeOverlays: single || multiple ? includeOverlays : undefined,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0].message);
@@ -750,11 +826,11 @@ function ExportDialog({
       setError(error instanceof Error ? error.message : String(error)),
     );
   };
-  const openFile = (action: "open" | "reveal") => {
-    if (!job) return;
+  const openFile = (action: "open" | "reveal", path = job?.outputPath) => {
+    if (!path) return;
     setFileError("");
     void window.cutroomDesktop
-      ?.exportFile(job.outputPath, action)
+      ?.exportFile(path, action)
       .catch((error: unknown) =>
         setFileError(error instanceof Error ? error.message : String(error)),
       );
@@ -775,6 +851,12 @@ function ExportDialog({
     job.outputPath.split(/[\\/]/).at(-1) === renamed.to
       ? `Saved as ${renamed.to} because ${renamed.from} already exists.`
       : null;
+  useEffect(() => {
+    if (scene !== "multiple" && (!visible || job?.status === "complete")) {
+      setScene("cut");
+      setIncludeOverlays(true);
+    }
+  }, [visible, job?.status, scene]);
   if (!visible) return null;
   return (
     <>
@@ -938,18 +1020,75 @@ function ExportDialog({
                   {hasScenes && (
                     <label className="export-field">
                       <span className="export-label">Scene</span>
-                      <SelectMenu<ExportScene | "cut">
+                      <SelectMenu<ExportScene | "cut" | "multiple">
                         label="Scene"
-                        value={scene}
+                        value={multiple ? "multiple" : (layout ?? "cut")}
                         onChange={setScene}
                         options={[
                           { value: "cut", label: "As cut" },
-                          ...ExportSceneSchema.options.map((value) => ({
-                            value,
-                            label: SCENE_NAMES[value],
-                          })),
+                          ...ExportSceneSchema.options
+                            .filter(
+                              (value) =>
+                                value === "inset" ||
+                                value === "side" ||
+                                available.includes(value),
+                            )
+                            .map((value) => ({
+                              value,
+                              label: SCENE_NAMES[value],
+                            })),
+                          ...(available.length > 1
+                            ? [
+                                {
+                                  value: "multiple" as const,
+                                  label: "Multiple",
+                                },
+                              ]
+                            : []),
                         ]}
                       />
+                    </label>
+                  )}
+                  {angles && (
+                    <div
+                      role="group"
+                      aria-label="Angles"
+                      className="export-angles"
+                    >
+                      {available.map((angle) => (
+                        <label key={angle} className="export-check">
+                          <input
+                            type="checkbox"
+                            checked={angles.includes(angle)}
+                            onChange={(event) => {
+                              const next = event.target.checked
+                                ? [...selected, angle]
+                                : selected.filter((value) => value !== angle);
+                              setSelected(next);
+                            }}
+                          />
+                          {angleNames[angle]}
+                        </label>
+                      ))}
+                      {angles.length < 2 && (
+                        <span className="export-hint">
+                          Choose at least two.
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {(single || multiple) && (
+                    <label className="export-check">
+                      <input
+                        type="checkbox"
+                        checked={includeOverlays}
+                        onChange={(event) =>
+                          setIncludeOverlays(event.target.checked)
+                        }
+                      />
+                      {multiple
+                        ? "B-roll, titles and captions on separate angles"
+                        : "Include B-roll, titles and captions"}
                     </label>
                   )}
                   {forResolve && (
@@ -1302,23 +1441,93 @@ function ExportDialog({
                       <>
                         <dt>Loudness</dt>
                         <dd className="mono">
-                          {`${job.loudness.lufs.toFixed(1)} LUFS, peaks ${job.loudness.truePeak.toFixed(1)} dBTP`}
-                          {job.loudness.limitedDb >= 0.05 &&
-                            `, limited by up to ${job.loudness.limitedDb.toFixed(1)} dB`}
+                          {deliveredLoudness(job.loudness)}
                         </dd>
                       </>
                     )}
                   </dl>
                 )}
-                {(job.files ?? [job.outputPath]).map((path) => (
-                  <p key={path} className="export-path">
-                    {path}
-                  </p>
-                ))}
+                {!job.angles &&
+                  (job.files ?? [job.outputPath]).map((path) => (
+                    <p key={path} className="export-path">
+                      {path}
+                    </p>
+                  ))}
                 {active || job.status === "complete" ? (
                   <JobProgress job={job} />
                 ) : null}
                 {job.checks && <VideoChecks job={job} onSeek={onSeek} />}
+                {job.angles?.map((result) => (
+                  <div key={result.angle} className="export-angle-result">
+                    <div className="export-angle-title">
+                      <span>
+                        <strong>{angleNames[result.angle]}</strong>
+                        {result.sizeBytes !== undefined &&
+                          ` · ${formatBytes(result.sizeBytes)}`}
+                      </span>
+                      {result.status === "complete" ? (
+                        window.cutroomDesktop ? (
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => openFile("open", result.outputPath)}
+                          >
+                            Open
+                          </button>
+                        ) : (
+                          <a
+                            target="_blank"
+                            rel="noreferrer"
+                            href={`/api/projects/${encodeURIComponent(job.projectId)}/exports/file?${new URLSearchParams({ path: result.outputPath })}`}
+                          >
+                            Open
+                          </a>
+                        )
+                      ) : (
+                        <span>
+                          {result.status === "failed"
+                            ? "Failed"
+                            : result.status === "cancelled"
+                              ? "Stopped"
+                              : result.status === "waiting"
+                                ? "Waiting"
+                                : "Exporting"}
+                        </span>
+                      )}
+                    </div>
+                    {result.error && (
+                      <p className="export-error">{result.error}</p>
+                    )}
+                    {result.status === "complete" &&
+                      (result.files ?? [result.outputPath]).map((path) => (
+                        <p key={path} className="export-path">
+                          {path}
+                        </p>
+                      ))}
+                    {result.checks && (
+                      <VideoChecks
+                        job={{ ...job, checks: result.checks }}
+                        onSeek={onSeek}
+                      />
+                    )}
+                    {result.loudness && (
+                      <p className="export-hint">
+                        {deliveredLoudness(result.loudness)}
+                      </p>
+                    )}
+                    {result.audioLoweredDb !== undefined && (
+                      <p className="export-hint">
+                        Audio lowered {result.audioLoweredDb.toFixed(1)} dB to
+                        prevent clipping.
+                      </p>
+                    )}
+                    {result.notes?.map((note, index) => (
+                      <p className="export-hint" key={index}>
+                        {note}
+                      </p>
+                    ))}
+                  </div>
+                ))}
                 {job.status !== "rendering" &&
                   job.status !== "starting" &&
                   job.status !== "cancelling" &&
@@ -1326,7 +1535,9 @@ function ExportDialog({
                     <div role="status" className="export-result">
                       {job.status === "complete"
                         ? savedAs
-                        : "Export cancelled. Partial output removed."}
+                        : job.angles
+                          ? "Export stopped. Finished files were kept."
+                          : "Export cancelled. Partial output removed."}
                     </div>
                   )}
                 {job.captureNotes && (
@@ -1363,7 +1574,7 @@ function ExportDialog({
                   className="secondary-button"
                   onClick={() => {
                     setResolveExport(null);
-                    onSetup();
+                    resetScene();
                   }}
                 >
                   New export
@@ -1427,7 +1638,7 @@ function ExportDialog({
                   <button
                     type="button"
                     className="secondary-button"
-                    onClick={onSetup}
+                    onClick={resetScene}
                   >
                     New export
                   </button>
@@ -1442,7 +1653,15 @@ function ExportDialog({
                           Reveal in folder
                         </button>
                       )}
-                      {window.cutroomDesktop ? (
+                      {job.angles ? (
+                        <button
+                          type="button"
+                          className="primary-button"
+                          onClick={onClose}
+                        >
+                          Done
+                        </button>
+                      ) : window.cutroomDesktop ? (
                         <button
                           type="button"
                           className="primary-button"

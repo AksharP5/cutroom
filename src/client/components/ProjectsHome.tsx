@@ -189,13 +189,16 @@ function ProjectTile({
   const [posterState, setPoster] = useState<"pending" | "ready" | "missing">(
     "pending",
   );
+  const summarized = useRef("");
   useEffect(() => {
-    if (!seen) return;
+    // Each refresh of the list asks again until the summary of the latest edit is read.
+    if (!seen || summarized.current === project.updatedAt) return;
     const closing = new AbortController();
     void api(`/projects/${project.id}/summary`, ProjectSummarySchema, {
       signal: closing.signal,
     })
       .then((value) => {
+        summarized.current = project.updatedAt;
         setSummary(value);
         setUnreadable("");
       })
@@ -205,7 +208,7 @@ function ProjectTile({
         setUnreadable(error instanceof Error ? error.message : String(error));
       });
     return () => closing.abort();
-  }, [seen, project.id, project.updatedAt]);
+  }, [seen, project]);
 
   const empty = summary?.duration === 0;
   const poster = unreadable
@@ -349,6 +352,7 @@ function ProjectTile({
 /** Home once a project exists: one row per project, most recently edited first. */
 export function ProjectsHome({
   projects,
+  initialProjectId,
   onOpen,
   onCreate,
   onImport,
@@ -357,6 +361,8 @@ export function ProjectsHome({
   onRemove,
 }: {
   projects: Project[];
+  /** The project just left, selected again so Enter returns to it. */
+  initialProjectId: string | null;
   onOpen: (project: Project) => void;
   onCreate: () => void;
   onImport: () => void;
@@ -378,11 +384,14 @@ export function ProjectsHome({
   const tabbable = projects.some((project) => project.id === active)
     ? active
     : projects[0]?.id;
-  // The most recent project is one Enter away.
-  useEffect(
-    () => grid.current?.querySelector("button")?.focus({ focusVisible: false }),
-    [],
-  );
+  // The project just left, or else the most recent one, is one Enter away.
+  useEffect(() => {
+    const last = `[data-project="${CSS.escape(initialProjectId ?? "")}"]`;
+    const tile =
+      grid.current?.querySelector<HTMLElement>(last) ??
+      grid.current?.querySelector("button");
+    tile?.focus({ focusVisible: false });
+  }, []);
   // A removed tile hands focus to the one that takes its place.
   const refocus = useRef<number | null>(null);
   // A new copy takes the selection, as a duplicated clip does.

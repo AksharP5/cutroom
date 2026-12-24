@@ -11,9 +11,7 @@ import {
   Repeat,
   SkipBack,
   SkipForward,
-  SpeakerHigh,
-  SpeakerLow,
-  SpeakerSlash,
+  TextT,
 } from "@phosphor-icons/react";
 import { useShallow } from "zustand/react/shallow";
 import { VoiceoverRecordMark } from "../voiceover/Voiceover";
@@ -40,6 +38,7 @@ import {
   parseTimecode,
   timecodeDigits,
 } from "../../shared/timeline/timecode";
+import { MonitorVolume } from "./MonitorVolume";
 import { frameAtScrubPointer, transport } from "./transport";
 import { ProgrammeRail } from "./ProgrammeRail";
 import { LOADING_FRAME } from "./viewerHandoff";
@@ -316,10 +315,11 @@ export function TransportBar({
   /** The picture's own controls, beside Play under the picture. */
   picture: ReactNode;
 }) {
-  // Everything but the frame, so playback does not re-render the bar.
-  const { state, range, fps, loop, muted } = player.use(
-    useShallow(({ frame: _, ...rest }) => rest),
+  // Neither the frame nor the level, so playback and a volume drag do not re-render the bar.
+  const { state, range, fps, loop } = player.use(
+    useShallow(({ state, range, fps, loop }) => ({ state, range, fps, loop })),
   );
+  const [volumeOpen, setVolumeOpen] = useState(false);
   const snapping = useTimeline((state) => state.snapping);
   const linkedSelection = useTimeline((state) => state.linkedSelection);
   const loaded = useTimeline((state) => state.view !== null);
@@ -329,6 +329,7 @@ export function TransportBar({
     player !== transport && (range.in !== null || range.out !== null);
   const tools = armedPicture ? [...timelineTools, armedPicture] : timelineTools;
   const toolsRef = useRef<HTMLDivElement>(null);
+  const addTitleRef = useRef<HTMLButtonElement>(null);
   const switchesRef = useRef<HTMLDivElement>(null);
   const pictureRef = useRef<HTMLDivElement>(null);
   const more = (): MenuItem[] => {
@@ -343,6 +344,9 @@ export function TransportBar({
             radio: true,
             checked: mode === tool.mode,
           }))
+        : []),
+      ...(folded(addTitleRef.current)
+        ? [{ action: "cutroomAddTitle" } as const]
         : []),
       ...(folded(
         pictureRef.current?.querySelector<HTMLElement>(
@@ -378,7 +382,7 @@ export function TransportBar({
       {
         label: keymap.cutroomToggleMute.label,
         keys: keymap.cutroomToggleMute.keys[0],
-        checked: muted,
+        checked: player.use.getState().muted,
         run: () => player.toggleMute(),
       },
       {
@@ -434,7 +438,12 @@ export function TransportBar({
         >
           <SkipBack weight="fill" />
         </button>
-        <PlayButton player={player} className="edit-icon shell-play" />
+        <div className="shell-play-slot">
+          <PlayButton player={player} className="edit-icon shell-play" />
+          <span className="edit-shuttle" aria-label="Playback speed">
+            {speedLabel(state)}
+          </span>
+        </div>
         <button
           className="edit-icon"
           aria-label={keymap.controlClipNext.label}
@@ -444,11 +453,18 @@ export function TransportBar({
         >
           <SkipForward weight="fill" />
         </button>
-        <span className="edit-shuttle" aria-label="Playback speed">
-          {speedLabel(state)}
-        </span>
       </div>
-      <div className="shell-bar-end">
+      <div
+        className="shell-bar-end"
+        data-loop={loop || undefined}
+        data-marks={marks || undefined}
+      >
+        <MonitorVolume
+          player={player}
+          className="edit-icon"
+          open={volumeOpen}
+          onOpen={setVolumeOpen}
+        />
         <div
           ref={pictureRef}
           className="shell-picture"
@@ -483,6 +499,16 @@ export function TransportBar({
               onMode(next === armedPicture?.mode ? "select" : next)
             }
           />
+          <button
+            ref={addTitleRef}
+            className="edit-icon shell-add-title"
+            aria-label={keymap.cutroomAddTitle.label}
+            data-tip={keymap.cutroomAddTitle.label}
+            data-tip-keys={keymap.cutroomAddTitle.keys.join(", ")}
+            onClick={() => runAction("cutroomAddTitle")}
+          >
+            <TextT weight="bold" />
+          </button>
         </div>
         {/* Before the switches, so turning it on moves nothing else. */}
         {loop && (
@@ -538,7 +564,6 @@ export function TransportBar({
 }
 
 const FULLSCREEN_HIDE_MS = 2000;
-const VOLUME_WHEEL_STEP = 0.05;
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
 const RANGE_KEYS = new Set([
   "ArrowLeft",
@@ -567,20 +592,20 @@ export function FullscreenControls({
   sourceShown: boolean;
   onExitFullscreen(): void;
 }) {
-  const { fps, duration, loop, muted, volume, loadingFrame } = player.use(
-    useShallow(({ frame: _, ...rest }) => rest),
+  const { fps, duration, loop, loadingFrame } = player.use(
+    useShallow(({ fps, duration, loop, loadingFrame }) => ({
+      fps,
+      duration,
+      loop,
+      loadingFrame,
+    })),
   );
-  const effectiveVolume = muted ? 0 : volume;
-  const percent = Math.round(effectiveVolume * 100);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const muteButtonRef = useRef<HTMLButtonElement>(null);
   const quietRef = useRef<HTMLSpanElement>(null);
   const valueRef = useRef<HTMLSpanElement>(null);
   const hoverBarRef = useRef(false);
   const focusInBarRef = useRef(false);
-  const hoverVolumeRef = useRef(false);
-  const focusInVolumeRef = useRef(false);
   const scrubbingRef = useRef(false);
   const volumeOpenRef = useRef(false);
   const hideTimerRef = useRef<number | undefined>(undefined);
@@ -651,7 +676,6 @@ export function FullscreenControls({
       rootRef.current?.contains(document.activeElement)
     ) {
       focusInBarRef.current = false;
-      focusInVolumeRef.current = false;
       document.activeElement.blur();
     }
     setVisible(false);
@@ -712,15 +736,6 @@ export function FullscreenControls({
     };
   }, [viewerRef]);
 
-  const speakerIcon =
-    percent === 0 ? (
-      <SpeakerSlash weight="fill" />
-    ) : percent < 50 ? (
-      <SpeakerLow weight="fill" />
-    ) : (
-      <SpeakerHigh weight="fill" />
-    );
-
   return (
     <div ref={rootRef} className="fs-controls">
       <div
@@ -752,89 +767,17 @@ export function FullscreenControls({
         }}
       >
         <PlayButton player={player} className="fs-btn fs-play" />
-        <div
-          className="fs-volume"
-          onMouseEnter={() => {
-            hoverVolumeRef.current = true;
-            setVolumeOpen(true);
-            clearTimer();
+        <MonitorVolume
+          player={player}
+          className="fs-btn"
+          open={volumeOpen}
+          onOpen={(next) => {
+            volumeOpenRef.current = next;
+            setVolumeOpen(next);
+            if (next) clearTimer();
+            else scheduleHide();
           }}
-          onMouseLeave={() => {
-            hoverVolumeRef.current = false;
-            if (!focusInVolumeRef.current) {
-              setVolumeOpen(false);
-              volumeOpenRef.current = false;
-              scheduleHide();
-            }
-          }}
-          onFocus={(event) => {
-            const fromOutside = !event.currentTarget.contains(
-              event.relatedTarget as Node | null,
-            );
-            focusInVolumeRef.current = true;
-            if (fromOutside) {
-              setVolumeOpen(true);
-              volumeOpenRef.current = true;
-            }
-            clearTimer();
-          }}
-          onBlur={(event) => {
-            if (
-              !event.currentTarget.contains(event.relatedTarget as Node | null)
-            ) {
-              focusInVolumeRef.current = false;
-              if (!hoverVolumeRef.current) {
-                setVolumeOpen(false);
-                volumeOpenRef.current = false;
-                scheduleHide();
-              }
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && volumeOpenRef.current) {
-              event.preventDefault();
-              event.stopPropagation();
-              setVolumeOpen(false);
-              volumeOpenRef.current = false;
-              muteButtonRef.current?.focus();
-            }
-          }}
-          onWheel={(event) => {
-            event.preventDefault();
-            const delta =
-              event.deltaY < 0 ? VOLUME_WHEEL_STEP : -VOLUME_WHEEL_STEP;
-            player.setVolume(effectiveVolume + delta);
-          }}
-        >
-          <button
-            ref={muteButtonRef}
-            className="fs-btn"
-            aria-label={percent === 0 ? "Unmute" : "Mute"}
-            aria-pressed={percent === 0}
-            data-tip={percent === 0 ? "Unmute" : "Mute"}
-            onClick={() => player.toggleMute()}
-          >
-            {speakerIcon}
-          </button>
-          {volumeOpen && (
-            <div className="fs-volume-popover" role="group" aria-label="Volume">
-              <input
-                className="fs-volume-slider"
-                type="range"
-                min={0}
-                max={100}
-                step={1}
-                value={percent}
-                aria-label="Monitor volume"
-                aria-valuetext={`${percent}%`}
-                onChange={(event) =>
-                  player.setVolume(Number(event.target.value) / 100)
-                }
-              />
-              <span className="fs-volume-readout">{percent}%</span>
-            </div>
-          )}
-        </div>
+        />
         <span
           className="fs-time"
           aria-label="Current time"

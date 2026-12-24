@@ -1,4 +1,5 @@
 // Modified by Cutroom to stamp ids into the source as written.
+import { terminalText } from "@hyperframes/core/terminal-text";
 import { replacementTimelineAssetId } from "@hyperframes/core/timeline-asset-id";
 import { parseHTML } from "@hyperframes/parsers/linkedom";
 import { removeElementWithGsapCascade } from "@hyperframes/parsers";
@@ -6,7 +7,7 @@ import postcss from "postcss";
 import { parseCss } from "@hyperframes/parsers/postcss";
 import selectorParser from "postcss-selector-parser";
 import { isAllowedHtmlAttribute, isSafeAttributeValue } from "@hyperframes/core/html-attr-safety";
-import { sanitizeRichTextChildren } from "@hyperframes/core/rich-text-sanitize";
+import { replaceRichText } from "@hyperframes/core/rich-text-sanitize";
 import {
   assignHfIds,
   ensureHfIds,
@@ -131,7 +132,7 @@ function querySelectorAllWithTemplates(root: Document | Element, selector: strin
 // backslashes first, then double-quotes. Keeps a malformed/hostile value from
 // breaking out of the `[data-hf-id="…"]` selector once callers beyond the
 // internal mint contract (R2+ user flows) pass values here.
-function escapeCssAttrValue(value: string): string {
+export function escapeCssAttrValue(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
@@ -146,7 +147,7 @@ function findByHfId(document: Document, hfId: string): Element | null {
       // id drift. Don't silently patch an arbitrary one — surface it.
       // eslint-disable-next-line no-console
       console.warn(
-        `sourceMutation: data-hf-id "${hfId}" matched ${matches.length} elements; using the first. ids must be unique per document.`,
+        `sourceMutation: data-hf-id "${terminalText(hfId)}" matched ${matches.length} elements; using the first. ids must be unique per document.`,
       );
     }
     return matches[0] ?? null;
@@ -257,6 +258,7 @@ export interface PatchOperation {
   value: string | null;
   childSelector?: string;
   childIndex?: number;
+  childCount?: number;
 }
 
 interface ResolvedPatchOperation {
@@ -264,10 +266,18 @@ interface ResolvedPatchOperation {
   target: HTMLElement;
 }
 
+function sameChildMeant({ childIndex, childCount }: PatchOperation, inFile: number): boolean {
+  if (childCount === undefined || childCount === inFile) return true;
+  const previewHoldsCopiesBehindIt = !childIndex && inFile === 1 && childCount > 1;
+  return previewHoldsCopiesBehindIt;
+}
+
 function resolveOperationTarget(parent: HTMLElement, op: PatchOperation): HTMLElement | null {
   if (op.childSelector === undefined) return parent;
   try {
-    const child = parent.querySelectorAll(op.childSelector)[op.childIndex ?? 0] ?? null;
+    const found = parent.querySelectorAll(op.childSelector);
+    if (!sameChildMeant(op, found.length)) return null;
+    const child = found[op.childIndex ?? 0] ?? null;
     return child && isHTMLElement(child) ? child : null;
   } catch {
     return null;
@@ -393,8 +403,7 @@ export function patchElementInHtml(
       // can actually judge, and linkedom never runs anything it parses.
       case "rich-text":
         if (op.value != null) {
-          opTarget.innerHTML = op.value;
-          sanitizeRichTextChildren(opTarget);
+          if (!replaceRichText(opTarget, op.value)) return { html: source, matched: false };
           stampNewChildIds(opTarget);
         }
         break;

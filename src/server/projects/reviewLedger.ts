@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ClipEditSchema, CutMarkSchema } from "../../shared/timeline/schema";
+import type { CutMark } from "../../shared/timeline/schema";
 import { missingSignature } from "./changes";
 
 export const LegacyEditSchema = ClipEditSchema.omit({
@@ -14,6 +15,12 @@ type LegacyEdit = z.infer<typeof LegacyEditSchema>;
 type ClipEdit = z.infer<typeof ClipEditSchema>;
 
 const index = z.number().int().nonnegative();
+const movementSchema = z.object({
+  ripples: z.array(z.object({ at: index, change: z.number().int() })),
+  splits: z.array(z.tuple([z.string(), z.string()])),
+  removed: z.array(z.string()),
+});
+export type Movement = z.infer<typeof movementSchema>;
 const overrides = z.record(z.string(), z.number().int().min(-1));
 const targetSchema = z.object({
   composition: z.string(),
@@ -34,6 +41,7 @@ const entrySchema = ClipEditSchema.pick({
   // Older entries kept bare cut frames; new ones write `marks`.
   frames: z.array(index).optional(),
   marks: z.array(CutMarkSchema).optional(),
+  through: index.optional(),
   // Members a ripple only cut, outside the clips the edit named.
   cut: z.array(z.string()).optional(),
   noteIds: z.array(z.string()),
@@ -54,6 +62,15 @@ export const LedgerSchema = z
   .object({
     targets: z.array(targetSchema),
     edits: z.array(entrySchema),
+    movements: z
+      .array(
+        movementSchema.extend({
+          number: index,
+          composition: z.string(),
+          historyId: z.string().optional(),
+        }),
+      )
+      .optional(),
   })
   .refine(
     ({ targets, edits }) =>
@@ -186,6 +203,61 @@ export const entryMarks = (entry: Entry) =>
   (entry.frames ?? (entry.frame === undefined ? [] : [entry.frame])).map(
     (frame) => ({ frame }),
   );
+
+export function projectedMarks(
+  entries: Entry[],
+  steps: NonNullable<Ledger["movements"]>,
+) {
+  const projected = new Map<Entry, CutMark[]>();
+  if (!steps.length) return projected;
+  const spans: { from: number; current: number | null }[] = [
+    { from: 0, current: 0 },
+  ];
+  const spanAt = (frame: number) => {
+    let lo = 0;
+    let hi = spans.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (spans[mid]!.from <= frame) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo - 1;
+  };
+  const currentFrame = (frame: number) => {
+    const { from, current } = spans[spanAt(frame)]!;
+    return current === null ? null : current + frame - from;
+  };
+  let cursor = steps.length;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    if (entry.by !== "agent" || entry.accepted === true) continue;
+    const marks = entryMarks(entry);
+    if (!marks.length) continue;
+    while (cursor && steps[cursor - 1]!.number > (entry.through ?? 0)) {
+      const { ripples } = steps[--cursor]!;
+      for (let j = ripples.length - 1; j >= 0; j--) {
+        const { at, change } = ripples[j]!;
+        const after = at + Math.max(0, change);
+        const suffix = { from: after - change, current: currentFrame(after) };
+        const start = spanAt(at - 1) + 1;
+        const end = spanAt(after) + 1;
+        for (let k = end; k < spans.length; k++) spans[k]!.from -= change;
+        if (change < 0)
+          spans.splice(start, end - start, { from: at, current: null }, suffix);
+        else spans.splice(start, end - start, suffix);
+      }
+    }
+    if (cursor === steps.length) continue;
+    projected.set(
+      entry,
+      marks.flatMap((mark) => {
+        const frame = currentFrame(mark.frame);
+        return frame === null ? [] : [{ ...mark, frame }];
+      }),
+    );
+  }
+  return projected;
+}
 
 export function* activeEntries(ledger: Ledger, undone: ReadonlySet<string>) {
   for (const entry of ledger.edits)
@@ -360,7 +432,31 @@ export function appendEdit(
     clipId: string | null;
   })[],
   batchLabels?: string[],
+  movement?: Movement & { composition: string },
 ) {
+  const first = ledger.edits.find(
+    (entry) => entry.by === "agent" && entry.accepted !== true,
+  );
+  const movements = first
+    ? (ledger.movements?.filter((step) => step.number > (first.through ?? 0)) ??
+      [])
+    : [];
+  if (
+    first &&
+    movement &&
+    ledger.edits.some(
+      (entry) =>
+        entry.by === "agent" &&
+        entry.accepted !== true &&
+        compositionsOf(ledger, entry).has(movement.composition),
+    )
+  )
+    movements.push({
+      ...movement,
+      historyId: metadata.historyId,
+      number: (movements.at(-1)?.number ?? first.through ?? 0) + 1,
+    });
+  ledger.movements = movements.length ? movements : undefined;
   const indexes = indexedTargets(ledger);
   const recorded = new Set(
     ledger.edits
@@ -393,7 +489,15 @@ export function appendEdit(
   if (last) {
     last.batchLabels = batchLabels;
     ledger.edits.push(
-      writeMembers(ledger, { id: randomUUID(), ...metadata }, added),
+      writeMembers(
+        ledger,
+        {
+          id: randomUUID(),
+          ...metadata,
+          through: movements.at(-1)?.number ?? first?.through,
+        },
+        added,
+      ),
     );
   }
   // Keep the existing retention rule for settled review display rows.
@@ -415,7 +519,20 @@ export function appendEdit(
         entries.push(
           writeMembers(
             ledger,
-            { id, historyId, by, agentName, at, label, noteIds },
+            {
+              id,
+              historyId,
+              by,
+              agentName,
+              at,
+              label,
+              noteIds,
+              through: entry.through,
+              marks: entry.marks,
+              frames: entry.frames,
+              frame: entry.frame,
+              cut: entry.cut,
+            },
             rows.map((member) => ({
               index: member.index,
               id: entry.legacyIds?.[member.ordinal],
@@ -555,6 +672,13 @@ export function acceptMembers(
         }
       : entry;
   });
+  if (
+    ledger.movements &&
+    !ledger.edits.some(
+      (entry) => entry.by === "agent" && entry.accepted !== true,
+    )
+  )
+    delete ledger.movements;
 }
 
 export function pendingBaselines(
