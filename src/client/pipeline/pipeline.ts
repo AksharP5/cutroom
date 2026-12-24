@@ -18,6 +18,7 @@ import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   useGradeBypass,
   usePreviewGrade,
+  usePreviewPlacement,
   usePreviewRegion,
 } from "../edit/preview";
 import { acquireGrades } from "./grades";
@@ -951,12 +952,33 @@ export function attachPipeline(
     const alternate = prepareAudition(view, frame, state.kind === "playing");
     const { draft } = usePreviewGrade.getState();
     const { bypass } = useGradeBypass.getState();
+    const placing = Object.values(usePreviewPlacement.getState()).filter(
+      (item) =>
+        item &&
+        // A held picture predates the saved edit, which Undo may have since taken back.
+        (!item.settled ||
+          current?.timeline.clips.some(
+            (clip) =>
+              clip.id === item.clipId &&
+              sameValue({ ...clip, ...item.fields }, clip),
+          )),
+    );
     const shown = frameLayersAt(
       view.timeline,
       drawingPlan,
       frame,
       drawsHtml,
       draft?.clipId,
+      placing.length
+        ? (clip) =>
+            placing.reduce(
+              (placed, item) =>
+                item?.clipId === clip.id
+                  ? { ...placed, ...item.fields }
+                  : placed,
+              clip,
+            )
+        : undefined,
     );
     // Cutouts over HyperFrames' layers go on the canvas above the preview; the rest below it.
     const layers = shown && [...shown.pictures, ...(shown.above ?? [])];
@@ -1661,6 +1683,7 @@ export function attachPipeline(
     }),
     usePreviewGrade.subscribe(() => void draw()),
     usePreviewRegion.subscribe(() => void draw()),
+    usePreviewPlacement.subscribe(() => void draw()),
     useMatteView.subscribe(() => void draw()),
     // A matte that becomes ready, or goes, changes the picture; progress alone does not.
     useMattes.subscribe((state, previous) => {

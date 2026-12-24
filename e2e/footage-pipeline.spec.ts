@@ -467,6 +467,83 @@ test("a click on GPU footage selects the clip the viewer draws", async ({
   );
 });
 
+test("GPU footage follows a drag and a corner handle before release, and Escape puts it back", async ({
+  page,
+  request,
+}) => {
+  const created = await project(request, { num: 30, den: 1 }, () =>
+    [
+      `<video id="under" src="red.mp4" muted data-start="0" data-duration="3" data-track-index="0" style="${fill}"></video>`,
+      `<video id="over" src="blue.mp4" muted data-start="0" data-duration="3" data-track-index="1" style="${fill};scale:0.5"></video>`,
+    ].join("\n"),
+  );
+  for (const colour of ["red", "blue"])
+    await promisify(execFile)("ffmpeg", [
+      ...["-v", "error", "-f", "lavfi", "-i"],
+      `color=c=${colour}:s=${WIDTH}x${HEIGHT}:r=30:d=3`,
+      ...["-pix_fmt", "yuv420p", join(created.path, `${colour}.mp4`)],
+    ]);
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  const at = (x: number, y: number) =>
+    [
+      picture.x + (x * picture.width) / WIDTH,
+      picture.y + (y * picture.height) / HEIGHT,
+    ] as const;
+  const colours = () =>
+    page
+      .locator(".edit-pipeline")
+      .evaluate((canvas: HTMLCanvasElement, width) => {
+        const copy = document.createElement("canvas");
+        copy.width = canvas.width;
+        copy.height = canvas.height;
+        const context = copy.getContext("2d")!;
+        context.drawImage(canvas, 0, 0);
+        return [100, 200, 440, 560].map((x) => {
+          const [red, , blue] = context.getImageData(
+            (x * canvas.width) / width,
+            canvas.height / 2,
+            1,
+            1,
+          ).data;
+          return red! > blue! ? "red" : "blue";
+        });
+      }, WIDTH);
+  // Half size, the clip on top spans 160 to 480 across.
+  const placed = ["red", "blue", "blue", "red"];
+  await expect.poll(colours).toEqual(placed);
+
+  await page.mouse.move(...at(320, 180));
+  await page.mouse.down();
+  await page.mouse.move(...at(440, 180), { steps: 4 });
+  await expect.poll(colours).toEqual(["red", "red", "blue", "blue"]);
+  await page.keyboard.press("Escape");
+  await expect.poll(colours).toEqual(placed);
+  await page.mouse.up();
+
+  const corner = page.locator('.edit-select-outline b[data-corner="se"]');
+  await expect(corner).toBeVisible();
+  await page.mouse.move(...at(480, 270));
+  await page.mouse.down();
+  await page.mouse.move(...at(608, 342), { steps: 4 });
+  await expect.poll(colours).toEqual(["blue", "blue", "blue", "blue"]);
+  await page.mouse.up();
+  await expect
+    .poll(
+      async () =>
+        TimelineViewSchema.parse(
+          await (
+            await request.get(`/api/cutroom/projects/${created.id}/timeline`)
+          ).json(),
+        ).timeline.clips.find(({ id }) => id === "over")?.scaleX,
+    )
+    .toBeCloseTo(0.9, 1);
+  expect(await colours()).toEqual(["blue", "blue", "blue", "blue"]);
+});
+
 test("a duplicated timeline plays its footage through the pipeline, as the original does", async ({
   page,
   request,

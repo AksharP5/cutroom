@@ -53,6 +53,7 @@ import type { EditPicture } from "./editFrame";
 import { seekQueue } from "./seekQueue";
 import { writeGrade } from "../../shared/timeline/grade";
 import type { Grade } from "../../shared/timeline/grade";
+import type { Clip } from "../../shared/timeline/schema";
 
 export const usePositionWarning = create<{
   warning: {
@@ -256,6 +257,18 @@ export const useTextEdit = create<{ clipId: string | null }>(() => ({
   clipId: null,
 }));
 
+type PlacementDraft<Fields extends keyof Clip> = {
+  clipId: string;
+  fields: Pick<Clip, Fields>;
+  /** Saved, but the footage pipeline can still be drawing the timeline from before it. */
+  settled: boolean;
+};
+/** The placement under way on a clip, which the footage pipeline draws as previews do. */
+export const usePreviewPlacement = create<{
+  position: PlacementDraft<"x" | "y"> | null;
+  transform: PlacementDraft<keyof ClipTransform> | null;
+}>(() => ({ position: null, transform: null }));
+
 type PositionDraft = { clipId: string; x: number | null; y: number | null };
 const positionTargets = new Set<(draft: PositionDraft) => void>();
 let positionDraft: PositionDraft | null = null;
@@ -266,12 +279,19 @@ export function previewPosition(
   y: number | null,
 ) {
   positionDraft = { clipId, x, y };
+  usePreviewPlacement.setState({
+    position:
+      x === null && y === null
+        ? null
+        : { clipId, fields: { x, y }, settled: false },
+  });
   for (const target of positionTargets) target(positionDraft);
 }
 
 export function cancelPositionPreview(clipId: string, x: number, y: number) {
   previewPosition(clipId, x, y);
   positionDraft = null;
+  usePreviewPlacement.setState({ position: null });
 }
 
 export async function commitPositionPreview(commit: () => Promise<boolean>) {
@@ -281,6 +301,9 @@ export async function commitPositionPreview(commit: () => Promise<boolean>) {
   if (positionDraft !== draft) return;
   if (!accepted && draft) previewPosition(draft.clipId, null, null);
   positionDraft = null;
+  usePreviewPlacement.setState(({ position }) => ({
+    position: position && { ...position, settled: true },
+  }));
 }
 
 type TransformDraft = {
@@ -301,6 +324,18 @@ export function previewTransform(
     style: draft && transformStyle(draft),
     onGsap: relativeTransformStyle(draft ?? saved, saved),
   };
+  usePreviewPlacement.setState({
+    transform: draft && {
+      clipId,
+      fields: {
+        scaleX: draft.scaleX,
+        scaleY: draft.scaleY,
+        rotation: draft.rotation,
+        crop: draft.crop,
+      },
+      settled: false,
+    },
+  });
   for (const target of transformTargets) target(transformDraft);
 }
 
@@ -319,6 +354,9 @@ export async function commitTransformPreview(
   if (transformDraft !== draft) return;
   if (!accepted && draft) previewTransform(draft.clipId, null, saved);
   transformDraft = null;
+  usePreviewPlacement.setState(({ transform }) => ({
+    transform: transform && { ...transform, settled: true },
+  }));
 }
 
 /** Inline values that draw a keyframed property's draft, by CSS longhand. */
@@ -882,10 +920,14 @@ export function connectPreview(
     unfollowEdit();
     edit.dispose();
     moving.dispose();
-    if (positionTargets.delete(position) && !positionTargets.size)
+    if (positionTargets.delete(position) && !positionTargets.size) {
       positionDraft = null;
-    if (transformTargets.delete(transform) && !transformTargets.size)
+      usePreviewPlacement.setState({ position: null });
+    }
+    if (transformTargets.delete(transform) && !transformTargets.size) {
       transformDraft = null;
+      usePreviewPlacement.setState({ transform: null });
+    }
     if (keyframeTargets.delete(keyframe) && !keyframeTargets.size)
       keyframeDraft = null;
     regionTargets.delete(region);
