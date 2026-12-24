@@ -436,8 +436,26 @@ A title is one text element marked `data-cutroom-title`. It must hold non-empty 
 | `blur`            | pixels                                                    | `filter: blur(2px)`, after any shadow                                             |
 | `width`, `height` | composition pixels                                        | `width: 480px`                                                                    |
 | `objectFit`       | `contain`, `cover`, `fill`, `none`, `scale-down`          | `object-fit: cover`                                                               |
+| `blend`           | a [blend mode](#blend-modes)                              | `mix-blend-mode: screen`                                                          |
 
-Text fields need a text element and `objectFit` a video or image; other clips, titles (use `setClip.title`) and audio are refused with `unsupported`, as is an undeclared font. Each field is written into the clip's own `style` attribute, leaving every other declaration, stylesheet and script alone. Inline style beats the composition's stylesheets but not its animation of the same property, so check with `timeline_view`. `timeline_read` returns `style` with the fields set inline in this form; a value written another way, such as `color: var(--accent)`, is left out and kept until you set that field. Shadow and blur share `filter`, and a dip transition hides them while it runs.
+Text fields need a text element and `objectFit` a video or image; other clips and audio are refused with `unsupported`, as is an undeclared font. A title takes only `blend`; the rest of its look is `setClip.title`. Each field is written into the clip's own `style` attribute, leaving every other declaration, stylesheet and script alone. Inline style beats the composition's stylesheets but not its animation of the same property, so check with `timeline_view`. `timeline_read` returns `style` with the fields set inline in this form; a value written another way, such as `color: var(--accent)`, is left out and kept until you set that field. Shadow and blur share `filter`, and a dip transition hides them while it runs.
+
+#### Blend modes
+
+`blend` sets how a clip mixes with the picture on the tracks beneath it. `null` is Normal. Any visual clip takes one, titles included; adjustment layers do not.
+
+| Mode                                      | Use it for                                                             |
+| ----------------------------------------- | ---------------------------------------------------------------------- |
+| `screen`, `add`, `lighten`, `color-dodge` | Light leaks, flares, sparks and smoke shot on black, which drops out   |
+| `multiply`, `darken`, `color-burn`        | Ink, paper and drawings on white, which drops out, and darkening       |
+| `overlay`, `soft-light`, `hard-light`     | Texture, grain and contrast: middle grey leaves the picture as it is   |
+| `difference`                              | Lining up two copies of a shot, which cancel to black where they match |
+
+```json
+{ "type": "setClip", "clipId": "leak", "style": { "blend": "screen" } }
+```
+
+Lower the clip's `opacity` to weaken the effect.
 
 Paint order is track order: a clip on a higher track draws over a lower one. Move a clip to another track to bring it forward or send it back.
 
