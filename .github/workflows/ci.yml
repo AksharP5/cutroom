@@ -19,27 +19,45 @@ jobs:
     name: verify (${{ matrix.suite }})
     runs-on: ubuntu-24.04
     # Browser jobs have 13 minutes outside Playwright for installs, a cold build, and artifacts.
-    timeout-minutes: ${{ matrix.shard && 55 || 33 }}
+    timeout-minutes: ${{ matrix.browser && 55 || 33 }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - suite: browser 1 of 6
-            shard: 1/6
-          - suite: browser 2 of 6
-            shard: 2/6
-          - suite: browser 3 of 6
-            shard: 3/6
-          - suite: browser 4 of 6
-            shard: 4/6
-          - suite: browser 5 of 6
-            shard: 5/6
-          - suite: browser 6 of 6
-            shard: 6/6
-          - suite: performance 1 of 2
-            perf: 1/2
-          - suite: performance 2 of 2
-            perf: 2/2
+          - suite: browser 1 of 12
+            browser: 1/12
+          - suite: browser 2 of 12
+            browser: 2/12
+          - suite: browser 3 of 12
+            browser: 3/12
+          - suite: browser 4 of 12
+            browser: 4/12
+          - suite: browser 5 of 12
+            browser: 5/12
+          - suite: browser 6 of 12
+            browser: 6/12
+          - suite: browser 7 of 12
+            browser: 7/12
+          - suite: browser 8 of 12
+            browser: 8/12
+          - suite: browser 9 of 12
+            browser: 9/12
+          - suite: browser 10 of 12
+            browser: 10/12
+          - suite: browser 11 of 12
+            browser: 11/12
+          - suite: browser 12 of 12
+            browser: 12/12
+          - suite: performance 1 of 3
+            perf: 1/3
+          - suite: performance 2 of 3
+            perf: 2/3
+          - suite: performance 3 of 3
+            perf: 3/3
+          - suite: unit 1 of 2
+            unit: 1/2
+          - suite: unit 2 of 2
+            unit: 2/2
           - suite: checks
     steps:
       - uses: actions/checkout@v4
@@ -90,23 +108,28 @@ jobs:
         run: bun run format:check
       - if: matrix.suite == 'checks'
         run: bun run check
-      # A file is timed when a test in it passes or fails on elapsed time; it runs alone after the rest share the runner.
-      - if: matrix.suite == 'checks'
-        run: bun test --parallel --timeout=20000 --path-ignore-patterns='**/*.timed.test.ts'
+      # A file is timed when a test in it passes or fails on elapsed time; it runs alone, away from the parallel files.
       - if: matrix.suite == 'checks'
         run: bun test .timed.test.
-      - name: Run browser shard
-        if: matrix.shard
+      # tests/timings.json balances the shards and starts the slowest files first.
+      - name: Run unit shard
+        if: matrix.unit
         env:
-          SHARD: ${{ matrix.shard }}
-          # Give render-heavy shards fewer tests to balance wall time.
-          PWTEST_SHARD_WEIGHTS: "299:212:109:176:98:106"
-        run: bun run test:e2e --shard="$SHARD" --reporter=list,./e2e/teardown-watchdog.ts --global-timeout=2520000
+          SHARD: ${{ matrix.unit }}
+        run: bun test --parallel --timeout=20000 --shard="$SHARD" --timings=tests/timings.json --path-ignore-patterns='**/*.timed.test.ts'
+      # e2e/slow-tests.json balances the browser and performance shards.
+      - if: matrix.browser || matrix.perf
+        run: bun run build
+      - name: Run browser shard
+        if: matrix.browser
+        env:
+          SHARD: ${{ matrix.browser }}
+        run: bun scripts/test-shard.ts "$SHARD" browser --reporter=list,./e2e/teardown-watchdog.ts --global-timeout=2520000
       - name: Run performance shard
         if: matrix.perf
         env:
           SHARD: ${{ matrix.perf }}
-        run: bun run test:perf --shard="$SHARD" --reporter=list --retries=0
+        run: bun scripts/test-shard.ts "$SHARD" performance --reporter=list --retries=0
       # Also keep a flaky test's failed first attempt.
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
