@@ -227,3 +227,34 @@ test("cancelling a download changes nothing in the project", async () => {
     "web-media",
   );
 });
+
+test("at most four files download at once, and stylesheets never hold up the files they name", async () => {
+  const sheets = Array.from({ length: 6 }, (_, i) => `${site}/${i}/theme.css`);
+  await Bun.write(
+    join(project.path, "index.html"),
+    page(
+      "",
+      sheets.map((url) => `<link rel="stylesheet" href="${url}">`).join(""),
+    ),
+  );
+  let open = 0;
+  let most = 0;
+  _setDownloadFetchForTests(async (url) => {
+    most = Math.max(most, ++open);
+    await Bun.sleep(20);
+    open--;
+    return url.endsWith(".css")
+      ? new Response(".a{background:url(a.png)}.b{background:url(b.png)}")
+      : new Response(picture);
+  });
+  const assets = join(project.path, "assets");
+  const already = (await readdir(assets)).length;
+  await web("POST", { urls: sheets });
+  expect(await downloaded()).toEqual({
+    files: [],
+    scripts: [],
+    download: null,
+  });
+  expect(most).toBe(4);
+  expect(await readdir(assets)).toHaveLength(already + 18);
+});

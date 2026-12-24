@@ -44,6 +44,7 @@ import { VERSIONS_ATTRIBUTE } from "../timeline/versions";
 
 const STAGING = ".cutroom/cache/web-media";
 const STYLESHEET_BYTES = 4 * 1024 * 1024;
+const DOWNLOADS_AT_ONCE = 4;
 
 const WEB_ADDRESS = /^(?:https?:)?\/\//i;
 const NAMES_WEB_ADDRESS = /(?:https?:)?\/\/(?!www\.w3\.org\/)[\w[]/i;
@@ -379,18 +380,18 @@ async function fetchWebFiles(
   progress: Progress,
   signal: AbortSignal,
 ) {
-  const seen = new Set<string>();
+  const queue = Array.from(wanted, ([address, kind]) => ({ address, kind }));
+  const seen = new Set(wanted.keys());
+  const running = new Set<Promise<void>>();
   const downloads = new Map<string, Download>();
   const problems = new Map<string, string>();
-  const visit = async (address: string, kind: LoadedKind) => {
-    if (seen.has(address)) return;
-    seen.add(address);
+  const fetchFile = async ({ address, kind }: (typeof queue)[number]) => {
     try {
       const refused = refusal(address);
       if (refused) throw new Error(refused);
       const file = await downloadToTemp(
         address,
-        join(staging, String(seen.size)),
+        join(staging, randomUUID()),
         undefined,
         signal,
       );
@@ -402,21 +403,30 @@ async function fetchWebFiles(
       if ((await stat(file)).size > STYLESHEET_BYTES)
         throw new Error("The stylesheet is larger than 4 MB.");
       downloads.set(address, { file, extension: "css" });
-      const nested = new Map<string, LoadedKind>();
       mapStylesheet(await readFile(file, "utf8"), address, (url, kind) => {
-        nested.set(url, kind);
+        if (!seen.has(url)) {
+          seen.add(url);
+          queue.push({ address: url, kind });
+          progress.total++;
+        }
         return url;
       });
-      for (const url of nested.keys()) if (!seen.has(url)) progress.total++;
-      await Promise.all(Array.from(nested, ([url, kind]) => visit(url, kind)));
     } catch (error) {
-      signal.throwIfAborted();
-      problems.set(address, problemOf(error));
+      if (!signal.aborted) problems.set(address, problemOf(error));
     } finally {
       progress.done++;
     }
   };
-  await Promise.all(Array.from(wanted, ([url, kind]) => visit(url, kind)));
+  for (;;) {
+    while (!signal.aborted && running.size < DOWNLOADS_AT_ONCE) {
+      const next = queue.shift();
+      if (!next) break;
+      const task = fetchFile(next).finally(() => running.delete(task));
+      running.add(task);
+    }
+    if (!running.size) break;
+    await Promise.race(running);
+  }
   signal.throwIfAborted();
   return { downloads, problems };
 }
