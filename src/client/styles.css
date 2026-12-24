@@ -3288,16 +3288,47 @@ button.chat-steps[data-finished]:hover {
     var(--font-num);
 }
 .transcription-status {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding-top: 6px;
   color: var(--text-secondary);
 }
 .transcription-status progress {
+  grid-column: 1 / -1;
+  grid-row: 2;
   width: 100%;
   height: 2px;
+  appearance: none;
   accent-color: var(--text-primary);
+}
+.transcription-status progress::-webkit-progress-bar {
+  background: var(--line-strong);
+}
+.transcription-status progress::-webkit-progress-value {
+  background: var(--text-primary);
+}
+.script-gaps {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 8px;
+}
+.script-gaps details {
+  min-width: 0;
+}
+.script-gaps summary {
+  cursor: pointer;
+}
+.script-gaps p {
+  margin-top: 6px;
+}
+.script-gaps p:last-child {
+  font-variant-numeric: tabular-nums;
+  max-height: 6em;
+  overflow: auto;
 }
 
 .editor-loading,
