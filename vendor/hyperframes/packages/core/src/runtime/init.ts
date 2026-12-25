@@ -12,8 +12,9 @@
 // clock starts, however long the player sat idle before it. Saved sounds join a playing mix without
 // restarting it. The runtime shuts down when its page goes, not when leaving is only asked about.
 // The clip list is sent to the parent only when it asks. A scene the playhead comes back to waits a
-// second at most for its caption overrides, and takes later ones once they arrive. While playback
-// waits for a clip, another clip's metadata does not place that clip again.
+// second at most for its caption overrides, takes later ones once they arrive, and has the size a
+// fresh page gives it. While playback waits for a clip, another clip's metadata does not place that
+// clip again.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -1211,7 +1212,8 @@ export function initSandboxRuntimeModular(): void {
     const visualClips: Array<{ el: HTMLElement; sizedByItsFile: boolean }> = [];
     for (const el of clips) {
       const tag = el.tagName.toLowerCase();
-      if (tag === "audio") continue;
+      // A parked scene's stand-in is empty, and the scene would come back keeping a size written on it.
+      if (tag === "audio" || isParked(el)) continue;
       visualClips.push({ el, sizedByItsFile: tag === "img" || tag === "video" });
     }
     const widthWrites: Array<{ el: HTMLElement; width: string }> = [];
