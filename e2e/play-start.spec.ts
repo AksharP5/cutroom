@@ -45,6 +45,10 @@ test("Play never uncovers the page behind the footage", async ({
     .frameLocator("iframe[data-live]")
     .locator("[data-cutroom-video-hold]");
   await expect(hold).toHaveCount(1);
+  // Drawing the whole video under the still would delay the first moving frame without a GPU.
+  await expect(
+    page.frameLocator("iframe[data-live]").locator("#red"),
+  ).toHaveCSS("clip-path", "inset(0px calc(100% - 1px) calc(100% - 1px) 0px)");
   const box = (await page.locator(".edit-picture").boundingBox())!;
   const session = await page.context().newCDPSession(page);
   const shots: string[] = [];
