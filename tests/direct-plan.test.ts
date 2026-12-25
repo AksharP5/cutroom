@@ -328,7 +328,7 @@ test("a title over graded footage or b-roll keeps every frame on the source, swi
   expect(broll("opacity:0.5")).toEqual([30, 60, "broll.mp4", "name", false]);
 });
 
-test("a zoom punches into a full-frame video on the source, and a zoomed title or placed clip goes to the browser", () => {
+test("a zoom punches into a full-frame or placed video on the source, and a zoomed title goes to the browser", () => {
   const title = titleAttributes(defaultTitle(fps), fps)
     .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
     .join("");
@@ -355,10 +355,14 @@ test("a zoom punches into a full-frame video on the source, and a zoomed title o
     [30, 60, "name", true],
     [60, 90, null, true],
   ]);
-  // Moved by the inspector, the picture is placed, which the zoom does not draw on.
+  // Moved by the inspector, the picture is placed, and the zoom moves it further.
   expect(
     runs([zoom, { type: "setClip", clipId: "talk", scaleX: 1.1, scaleY: 1.1 }]),
-  ).toBe('The zoom on "talk" needs the browser');
+  ).toEqual([
+    [0, 30, null, false],
+    [30, 60, "name", false],
+    [60, 90, null, false],
+  ]);
   // A zoom layer above the title magnifies the title as well. The reason names the title, not
   // the talking head's own zoom, which the source path draws.
   const push = {
