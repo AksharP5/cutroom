@@ -30,7 +30,7 @@ The [project store](../src/server/projects/store.ts) serializes writes and owns 
 
 ## Footage pipeline
 
-HyperFrames plays compositions inside a sandboxed iframe. The server's [preview bridge](../src/server/hyperframes/previewBridge.ts) connects it to the editor's controls. The [GPU footage pipeline](../src/client/pipeline) draws eligible video on the same playback clock; HyperFrames draws graphics and handles footage the pipeline cannot play.
+HyperFrames plays compositions inside a sandboxed iframe. The server's [preview bridge](../src/server/hyperframes/previewBridge.ts) connects it to the editor's controls. The [GPU footage pipeline](../src/client/pipeline) draws eligible video on the same playback clock; HyperFrames draws graphics and handles footage the pipeline cannot play. The two reach the screen separately, so when a video HyperFrames plays is about to end during Play, the pipeline draws the next picture beneath it two frames early.
 
 For a generated camera and screen edit, the viewer can keep the same soundtrack and captions while the GPU draws both angles, including the angle the page originally hid. The server compares the compiled preview with the loaded page, allowing verified changes to video placement, existing track faders or [one linked audio clip's gain](editing.md#timeline). The viewer checks both footage plans, waits for the loaded page to apply the gains and uses the drawn boxes for selection. Changes to audio routing, effects or automation require a fresh page. If the GPU stops after a switch, the viewer loads the saved composition before letting the page show video again. This does not change export eligibility.
 
