@@ -598,6 +598,21 @@ test("variables preview live from the inspector and an agent, become defaults in
   await expect(badge).toHaveCSS("background-color", "rgb(255, 51, 102)");
   await type("Size", "480");
   await expect(badge).toHaveCSS("width", "480px");
+  // A second value typed before the first one's answer keeps both.
+  await page.route(
+    "**/variables/preview",
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await type("Title", "Q5 report");
+  await type("Size", "500");
+  await expect(badge).toHaveCSS("width", "500px");
+  await expect(headline).toHaveText("Q5 report");
+  await type("Size", "480");
+  await expect(badge).toHaveCSS("width", "480px");
   // A value its declaration refuses never reaches the viewer, and the field shows the last one.
   await type("Size", "900");
   await expect(

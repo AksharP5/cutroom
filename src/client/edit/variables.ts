@@ -133,34 +133,58 @@ const send = async (
   }
 };
 
+let changes: Promise<unknown> = Promise.resolve();
+/** Runs a change once those before it have answered, on the values they left. */
+function inTurn(
+  projectId: string,
+  pressed: VariablesState,
+  change: (state: VariablesState) => Promise<void> | undefined,
+) {
+  const run = () => {
+    const now = useVariables.getState();
+    const open =
+      now.projectId === projectId &&
+      now.state?.composition === pressed.composition;
+    return change(open ? now.state! : pressed);
+  };
+  const result = changes.then(run);
+  changes = result;
+  return result;
+}
+
 /** Previews one value, or the default again when `value` is null. Never writes the source. */
 export function previewVariable(
   projectId: string,
   id: string,
   value: VariableValue | null,
 ) {
-  const { state } = useVariables.getState();
-  if (!state) return;
-  const { [id]: _, ...rest } = state.preview;
-  const values: VariableValues =
-    value === null ? rest : { ...rest, [id]: value };
-  // Only values the server accepts reach the store, and with it the viewer.
-  return send(projectId, "/preview", "PUT", {
-    composition: state.composition,
-    values,
+  const pressed = useVariables.getState().state;
+  if (!pressed) return;
+  return inTurn(projectId, pressed, (state) => {
+    const { [id]: _, ...rest } = state.preview;
+    const values: VariableValues =
+      value === null ? rest : { ...rest, [id]: value };
+    // Only values the server accepts reach the store, and with it the viewer.
+    return send(projectId, "/preview", "PUT", {
+      composition: state.composition,
+      values,
+    });
   });
 }
 
 /** Writes the previewed value as the declared default, one undo step. */
 export function makeDefault(projectId: string, id: string) {
-  const { state } = useVariables.getState();
-  const value = state?.preview[id];
-  if (!state || value === undefined) return;
-  return queueNoteChange(projectId, () =>
-    send(projectId, "/default", "POST", {
-      composition: state.composition,
-      id,
-      value,
+  const pressed = useVariables.getState().state;
+  if (!pressed) return;
+  return queueNoteChange(projectId, async () =>
+    inTurn(projectId, pressed, (state) => {
+      const value = state.preview[id];
+      if (value === undefined) return;
+      return send(projectId, "/default", "POST", {
+        composition: state.composition,
+        id,
+        value,
+      });
     }),
   );
 }
