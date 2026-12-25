@@ -776,13 +776,12 @@ test("a take keeps every word when the preview freezes, and stops when playback 
     ).json(),
   );
   await page.addInitScript(() => {
-    if (self === top)
-      addEventListener("message", (event) => {
-        if (
-          "late" in document.documentElement.dataset &&
-          event.data?.type === "clock"
-        )
-          event.stopImmediatePropagation();
+    if (self !== top) return;
+    const request = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (draw) =>
+      request(function wait(now) {
+        if ("late" in document.documentElement.dataset) request(wait);
+        else draw(now);
       });
   });
   await page.goto(`/#project/${project.id}`);
@@ -861,10 +860,10 @@ test("a take keeps every word when the preview freezes, and stops when playback 
   await page.evaluate(() => (document.documentElement.dataset.late = ""));
   await page.waitForTimeout(800);
   await page.keyboard.press("Space");
+  await page.evaluate(() => delete document.documentElement.dataset.late);
   await expect.poll(async () => (await takes()).length).toBe(2);
   await page.waitForTimeout(500);
   await expect(toast).toHaveCount(0);
-  await page.evaluate(() => delete document.documentElement.dataset.late);
 
   await goTo("0500");
   await startAndFreeze(3500);
