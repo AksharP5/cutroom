@@ -31,7 +31,7 @@ export const isEditable = (
 
 /** Longest text value accepted from a person or agent, unless the declaration sets a shorter one. */
 export const MAX_VARIABLE_TEXT = 2000;
-const MAX_LABEL = 120;
+export const MAX_LABEL = 120;
 const MAX_OPTIONS = 100;
 
 /** Becomes the CSS custom property `--{id}`, so it must be a plain identifier. */

@@ -8,6 +8,7 @@ import {
 } from "../../../shared/media";
 import {
   isEditable,
+  MAX_LABEL,
   variableDefaultValue,
   VariableDeclarationSchema,
   SceneVariablesSchema,
@@ -385,6 +386,10 @@ function freeId(base: string, taken: readonly CompositionVariable[]) {
   return id;
 }
 
+/** A new variable's label: the clip's name, cut to leave room for what it sets. */
+const labelFor = (name: string, sets: string) =>
+  `${name.slice(0, MAX_LABEL - sets.length - 1)} ${sets}`;
+
 export function BindImageVariable({
   projectId,
   clip,
@@ -413,7 +418,7 @@ export function BindImageVariable({
   const declaration = VariableDeclarationSchema.safeParse({
     type: "image",
     id: freeId(`${clip.id}-image`, state.declarations),
-    label: `${name.slice(0, 114)} image`,
+    label: labelFor(name, "image"),
     default: value,
   });
   if (!current && !declaration.success && !options.length) return null;
@@ -510,13 +515,13 @@ export function BindVariable({
                 ? {
                     id: freeId(`${clip.id}-text`, state.declarations),
                     type: "string",
-                    label: `${name} text`,
+                    label: labelFor(name, "text"),
                     default: clip.text ?? "",
                   }
                 : {
                     id: freeId(`${clip.id}-color`, state.declarations),
                     type: "color",
-                    label: `${name} colour`,
+                    label: labelFor(name, "colour"),
                     default: colour!,
                   };
               void declareVariable(projectId, variable, binding);
