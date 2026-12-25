@@ -17,6 +17,7 @@ import { PROJECT_FONT } from "../../shared/fonts";
 import { captionInset } from "../../shared/safeZones";
 import { declaredFonts, defaultFontFamily } from "../timeline/titles";
 import { cueOf } from "./subtitles";
+import { escapeHtml, wordChoices } from "./wordChoices";
 
 /** Marks a captions composition's root; the value is the file format's version. */
 export const CAPTIONS_ATTRIBUTE = "data-cutroom-captions";
@@ -209,13 +210,6 @@ export function groupWords(
   });
 }
 
-const escapeHtml = (value: string) =>
-  value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-
 const captionWeight = (style: CaptionStyle) => (style === "plain" ? 600 : 700);
 
 export const LINE_HEIGHT = 1.25;
@@ -377,19 +371,10 @@ export function renderCaptions(
     // Lint and Studio address timed elements by id; the composition id keeps them unique.
     return `<div id="${frame.id}-line-${line + 1}" class="caption-group clip" data-start="${seconds(group.start)}" data-duration="${seconds(group.end - group.start)}"${group.cutAway ? " data-cut-away" : ""} style="--l:${seconds(group.end - group.start)}s">${words.join(" ")}</div>`;
   });
-  const overrides = (
-    [
-      ["data-caption-layout", captions.layout],
-      ["data-caption-word-edits", captions.edits],
-      ["data-caption-word-transforms", captions.wordTransforms],
-    ] as const
-  )
-    .map(([name, values]) =>
-      values && (name === "data-caption-layout" || Object.keys(values).length)
-        ? ` ${name}="${escapeHtml(JSON.stringify(values))}"`
-        : "",
-    )
-    .join("");
+  const overrides =
+    (captions.layout
+      ? ` data-caption-layout="${escapeHtml(JSON.stringify(captions.layout))}"`
+      : "") + wordChoices(captions.edits, captions.wordTransforms);
   return `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8"><title>Captions</title></head>
 <body><template>

@@ -1832,6 +1832,80 @@ test("caption word transforms merge by property and follow words through Cut, Re
   }
 });
 
+test("an agent's caption word is undone on its own after other words changed, but not after the same one did", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const { id: transcriptId } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", { action: "generate", transcriptId }),
+    );
+    const saved = () => readFile(join(project.path, file), "utf8");
+    const own = (change: object) =>
+      json("/captions", "POST", { transcriptId, ...change });
+    const agent = async (change: object) => {
+      const response = await fixture.app.request(
+        `/api/cutroom/projects/${project.id}/captions`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            [AGENT_HEADER]: "external",
+          },
+          body: JSON.stringify({ transcriptId, ...change }),
+        },
+      );
+      expect(response.ok, await response.clone().text()).toBe(true);
+      return (await fixture.store.history(project)).list().at(-1)!.id;
+    };
+    const undo = async (entryId: string) =>
+      (
+        await fixture.request(`/projects/${project.id}/history/undo`, "POST", {
+          entryId,
+        })
+      ).status;
+    const text = (wordId: string, text: string) => ({
+      action: "word",
+      wordId,
+      text,
+    });
+    const place = (wordId: string, x: number) => ({
+      action: "transform",
+      wordIds: [wordId],
+      transform: { x },
+    });
+    const mine = [text("w2", "a <b> &"), text("w4", "Trim"), place("w1", 12)];
+
+    for (const change of mine) await own(change);
+    const without = await saved();
+    await json("/history/undo", "POST");
+    await json("/history/undo", "POST");
+    await json("/history/undo", "POST");
+
+    const word = await agent(text("w1", "Made"));
+    const placement = await agent(place("w5", 30));
+    for (const change of mine) await own(change);
+    const both = await saved();
+    expect(await undo(placement)).toBe(200);
+    expect(await undo(word)).toBe(200);
+    expect(await saved()).toBe(without);
+    await json("/history/redo", "POST");
+    await json("/history/redo", "POST");
+    expect(readCaptions(await saved())).toEqual(readCaptions(both));
+
+    await own(text("w1", "Built"));
+    const standing = await saved();
+    expect(await undo(word)).toBe(409);
+    expect(await saved()).toBe(standing);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("captions follow a ripple delete on the timeline in the same undo step, unless their track is locked", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {

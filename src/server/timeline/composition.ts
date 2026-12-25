@@ -31,6 +31,13 @@ import type {
   VariableBinding,
   VariableValue,
 } from "../../shared/variables";
+import {
+  changedChoices,
+  changedWords,
+  isWordChoices,
+  undoChoices,
+  undoWords,
+} from "../captions/wordChoices";
 import { freezeExportSource } from "../hyperframes/freezeSources";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import { readFadeSeconds } from "@hyperframes/core/audio-fade";
@@ -6241,7 +6248,7 @@ const clipBody = (parsed: HistoryComposition, element: SourceElement) =>
     parsed.nodes[element.index]?.own[1]?.[0] ?? element.end,
   );
 
-/** The attributes an edit set on clips it kept, and whether it set their content. */
+/** The attributes and caption words an edit set on clips it kept, and whether it set their content. */
 export function changedFields(
   before: HistoryComposition,
   after: HistoryComposition,
@@ -6253,7 +6260,10 @@ export function changedFields(
     const names = [
       ...new Set([...Object.keys(old.attrs), ...Object.keys(element.attrs)]),
     ].filter((name) => old.attrs[name] !== element.attrs[name]);
-    const body = clipBody(before, old) !== clipBody(after, element);
+    const bodies = [clipBody(before, old), clipBody(after, element)] as const;
+    const words = bodies[0] !== bodies[1] && changedWords(...bodies);
+    if (words) names.push(...words.names);
+    const body = words && words.whole;
     return [{ id, names, body, raw: rawClip(after, element) }];
   });
 }
@@ -6305,9 +6315,12 @@ export function changesBetween(
     Object.keys({ ...before.root.attrs, ...after.root.attrs }).filter(
       (name) =>
         name !== "data-duration" &&
+        !isWordChoices(name) &&
         before.root.attrs[name] !== after.root.attrs[name],
     ),
   );
+  for (const choice of changedChoices(before.root.attrs, after.root.attrs))
+    page.add(choice);
   if (before.outside !== after.outside) page.add("outside");
   if (page.size) changes.set("", page);
   for (const { id, names, body } of changedFields(before, after))
@@ -6461,7 +6474,7 @@ export function reverseComposition(
   ])) {
     const original = before.root.attrs[name];
     const written = after.root.attrs[name];
-    if (original === written) continue;
+    if (original === written || isWordChoices(name)) continue;
     const standing = current.root.attrs[name];
     if (standing !== written) {
       if (name !== "data-duration") return null;
@@ -6478,12 +6491,30 @@ export function reverseComposition(
     }
     rootChanges.push([name, original ?? null]);
   }
+  const rootEdits: Edit[] = [];
   if (rootChanges.length) {
     const changes = restoreAttributes(current.root, rootChanges);
     if (!changes) return null;
-    edits.push(...changes);
+    rootEdits.push(...changes);
     structural = true;
   }
+  if (changedChoices(before.root.attrs, after.root.attrs).length) {
+    const { start, openEnd, attrs } = current.root;
+    const html = current.html.slice(start, openEnd);
+    const [span] = scanHtmlOpeningTags(html);
+    const choices = undoChoices(before.root.attrs, after.root.attrs, attrs);
+    if (!span || choices === null) return null;
+    for (const attribute of span.attributes)
+      if (isWordChoices(attribute.name))
+        rootEdits.push({
+          start: start + leadingSpace(html, attribute.start),
+          end: start + attribute.end,
+          text: "",
+        });
+    const at = start + span.attributes.at(-1)!.end;
+    rootEdits.push({ start: at, end: at, text: choices });
+  }
+  edits.push(...rootEdits);
   const beforeOrdered = before.clips;
   let parents: Map<SourceElement, SourceElement> | undefined;
   const owningElements = () => {
@@ -6607,12 +6638,16 @@ export function reverseComposition(
     const originalBody = clipBody(before, old);
     const editedBody = clipBody(after, edited);
     if (originalBody !== editedBody) {
-      if (clipBody(current, now) !== editedBody) return null;
-      structural ||= originalBody.includes("<") || editedBody.includes("<");
+      const body = clipBody(current, now);
+      const words = undoWords(originalBody, editedBody, body);
+      if (words === null && body !== editedBody) return null;
+      structural ||=
+        words === null &&
+        (originalBody.includes("<") || editedBody.includes("<"));
       edits.push({
         start: now.openEnd,
-        end: now.openEnd + editedBody.length,
-        text: originalBody,
+        end: now.openEnd + body.length,
+        text: words ?? originalBody,
       });
     }
     const parts = [...pieces].flatMap(([pieceId, { source, start }]) => {
@@ -6668,11 +6703,9 @@ export function reverseComposition(
       current.root.start,
       current.root.openEnd,
     );
-    const attributes = restoreAttributes(current.root, rootChanges);
-    if (!attributes) return null;
     const root = applyEdits(
       standingRoot,
-      attributes.map((edit) => ({
+      rootEdits.map((edit) => ({
         ...edit,
         start: edit.start - current.root.start,
         end: edit.end - current.root.start,
