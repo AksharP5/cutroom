@@ -23,6 +23,7 @@ import {
   overlayCache,
   type Overlay,
 } from "../src/server/hyperframes/overlayCache";
+import { PARALLEL_ENCODES } from "../src/server/hyperframes/exportMemory";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import type { ForegroundSpanInput } from "../src/server/hyperframes/renderForeground";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
@@ -512,7 +513,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
           false,
           browsers,
         );
-        expect(run.chromiumLaunches).toBe(browsers);
+        expect(run.chromiumLaunches).toBe(Math.min(browsers, PARALLEL_ENCODES));
         layers.push(await decodeRgba(run.data.results[0]!.path, 90));
       }
       expect(layers[0]!.length).toBe(90 * frameSize);

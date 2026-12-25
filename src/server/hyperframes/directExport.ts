@@ -1832,8 +1832,9 @@ async function encodePartAttempt(
       ];
       const title = `[${layer}:v]`;
       const held = [
-        `fps=${rate}:start_time=${(offset * fps.den) / fps.num}`,
+        // Repeat the last picture before `fps`, which drops one that ends before the piece begins.
         "tpad=stop=-1:stop_mode=clone",
+        `fps=${rate}:start_time=${(offset * fps.den) / fps.num}`,
         `trim=end_frame=${piece.end - piece.start}`,
         `settb=1/${fps.num}`,
         `setpts=N*${fps.den}`,
