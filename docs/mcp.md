@@ -12,7 +12,8 @@ An installed copy of Cutroom also runs every tool as a command, with no MCP setu
 
 ```sh
 cutroom tools                      # every tool, one line each
-cutroom tools timeline_edit        # what it does and the input it takes
+cutroom tools timeline_edit        # what it does, the input it takes and its commands
+cutroom tools timeline_edit move   # the input one command takes
 cutroom call projects_list '{}'
 cutroom call timeline_edit - < edit.json
 cutroom status                     # whether the server runs and what it is working on
