@@ -1184,6 +1184,35 @@ async function encodePartAttempt(
     return [composite, ...over, ...(yuv || rgb ? [] : delivered)].join(",");
   };
   for (const [index, piece] of pieces.entries()) {
+    const out = piece.mask ? `lit${index}` : `p${index}`;
+    if (piece.mask) {
+      const { path, digest } = piece.mask;
+      let mask = maskInputs.get(path);
+      if (!mask) {
+        mask = { index: opened++, digest };
+        inputs[mask.index] = [
+          "-f",
+          "rawvideo",
+          "-pixel_format",
+          "yuv420p",
+          "-colorspace",
+          "bt709",
+          "-color_range",
+          "tv",
+          "-video_size",
+          `${width}x${height}`,
+          "-framerate",
+          rate,
+          "-i",
+          path,
+        ];
+        maskInputs.set(path, mask);
+      }
+      chains.push(
+        `color=black:s=${width}x${height}:r=${rate},format=yuv420p,trim=end_frame=1[black${index}]`,
+        `[${out}][black${index}][${mask.index}:v]maskedmerge,${deliveryTags}[p${index}]`,
+      );
+    }
     const adjustments = piece.adjustmentCubes.map(gradeLookup);
     // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
@@ -1253,38 +1282,8 @@ async function encodePartAttempt(
         page ? `clear${index}` : undefined,
       );
     }
-    if (piece.mask) {
-      const { path, digest } = piece.mask;
-      let mask = maskInputs.get(path);
-      if (!mask) {
-        mask = { index: opened++, digest };
-        inputs[mask.index] = [
-          "-f",
-          "rawvideo",
-          "-pixel_format",
-          "yuv420p",
-          "-colorspace",
-          "bt709",
-          "-color_range",
-          "tv",
-          "-video_size",
-          `${width}x${height}`,
-          "-framerate",
-          rate,
-          "-i",
-          path,
-        ];
-        maskInputs.set(path, mask);
-      }
-      chains.push(
-        `${base}[lit${index}]`,
-        `color=black:s=${width}x${height}:r=${rate},format=yuv420p,trim=end_frame=1[black${index}]`,
-        `[lit${index}][black${index}][${mask.index}:v]maskedmerge,${deliveryTags}[p${index}]`,
-      );
-      continue;
-    }
     if (!piece.foregrounds) {
-      chains.push(`${base}[p${index}]`);
+      chains.push(`${base}[${out}]`);
       continue;
     }
     chains.push(`${base}[s${index}_0]`);
@@ -1297,7 +1296,7 @@ async function encodePartAttempt(
       const below = `s${index}_${order}`;
       const last = order === piece.foregrounds.length - 1;
       const above = last
-        ? `,${finish}[${page ? "graded" : "p"}${index}]`
+        ? `,${finish}[${page ? `graded${index}` : out}]`
         : `[s${index}_${order + 1}]`;
       if (!("overlay" in foreground)) {
         const cutout = draw(foreground, layer, [], true, below);
@@ -1330,7 +1329,7 @@ async function encodePartAttempt(
     if (page)
       chains.push(
         `color=c=${page.replace("#", "0x")}:s=${width}x${height}:r=${rate},format=gbrp[page${index}]`,
-        `[page${index}][graded${index}]overlay=shortest=1:format=gbrp,${delivered.join(",")}[p${index}]`,
+        `[page${index}][graded${index}]overlay=shortest=1:format=gbrp,${delivered.join(",")}[${out}]`,
       );
   }
   const total = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0);

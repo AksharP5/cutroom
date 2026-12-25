@@ -1859,38 +1859,42 @@ export function planDirectExport(
       overlays ? Math.min(...overlayTracks) : Infinity,
     );
     const overTitle = overlays ? gradesBetween(track, Infinity) : [];
-    const last = grades.at(-1) ?? layer.grade;
+    // A vignette darkens the finished frame, so its grade has to be the last one over everything.
+    const whole =
+      !under.length &&
+      !overlays &&
+      !layer.placement &&
+      !layer.shape &&
+      !layer.dissolve &&
+      !layer.dip &&
+      !layer.still &&
+      !layer.cutout;
+    const above = overlays ? overTitle : grades;
+    const last = above.at(-1) ?? (whole ? layer.grade : undefined);
     const vignette = last?.details?.vignette ? last.details : undefined;
     if (
       drawn.some(({ grade }) => grade?.details?.vignette && grade !== last) ||
       grades.some((grade) => grade.details?.vignette && grade !== last) ||
-      overTitle.some((grade) => grade.details?.vignette) ||
+      overTitle.some((grade) => grade.details?.vignette && grade !== last) ||
       overlays?.some(
         (item) => typeof item !== "string" && item.grade?.details?.vignette,
       ) ||
       (vignette &&
-        (under.length ||
-          overlays ||
-          layer.placement ||
-          layer.shape ||
-          layer.zoom ||
-          layer.dissolve ||
-          layer.dip ||
-          layer.still ||
-          layer.cutout))
+        (layer.zoom ||
+          // The browser darkens the pictures, not the page colour showing around them.
+          drawn.some(
+            ({ placement }) =>
+              placement?.beneath && placement.beneath !== "#000000",
+          )))
     ) {
       capture("The vignette needs the composited picture");
       continue;
     }
     if (vignette && last) {
       const colour = colourOnly(last);
-      if (layer.grade === last) {
-        if (colour) layer.grade = colour;
-        else delete layer.grade;
-      } else {
-        grades.pop();
-        if (colour) grades.push(colour);
-      }
+      if (above.length) above.splice(-1, 1, ...(colour ? [colour] : []));
+      else if (colour) layer.grade = colour;
+      else delete layer.grade;
     }
     segments.push({
       kind: "source",
