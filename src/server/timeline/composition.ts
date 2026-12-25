@@ -441,18 +441,23 @@ const holdsSound = (
       holdsSound(child, silent),
   );
 
-/** Whether an element inside this one plays video or audio, itself or through a scene. */
+/**
+ * Whether what this element holds has to stay in step when time goes from its middle: a video, a
+ * scene that plays footage, or sound with no text beside it. Sound under text is an effect.
+ */
 const holdsFootage = (
   element: SourceElement,
   scenes: ReadonlySet<string> | undefined,
-): boolean =>
-  element.children.some(
-    (child) =>
-      child.tag === "video" ||
-      child.tag === "audio" ||
-      scenes?.has(child.attrs["data-composition-src"] ?? "") ||
-      holdsFootage(child, scenes),
+) => {
+  const inside = [...descendants(element.children)];
+  return (
+    inside.some(
+      ({ tag, attrs }) =>
+        tag === "video" || scenes?.has(attrs["data-composition-src"] ?? ""),
+    ) ||
+    (!firstTextLine(element.text) && inside.some(({ tag }) => tag === "audio"))
   );
+};
 
 /**
  * The timing changes for what a clip holds when its content moves by `shift` seconds. HyperFrames
