@@ -66,7 +66,11 @@ export function retryMatte(
   return readStatus(
     projectId,
     path(projectId),
-    json("POST", { ...request, retry: true }),
+    json("POST", {
+      ...request,
+      retry: true,
+      composition: useTimeline.getState().composition,
+    }),
   );
 }
 

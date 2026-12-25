@@ -8,6 +8,7 @@ import {
 import { clampFadesToDuration } from "@hyperframes/core/audio-fade";
 import { getAudioFxDef } from "@hyperframes/core/audio-fx";
 import { parseRateLane } from "@hyperframes/core/speed-ramp";
+import { mediaName } from "../../shared/media";
 import { mainChain } from "../../shared/timeline/fx";
 import type { FxNode } from "../../shared/timeline/fx";
 import { cubicBezier, valueAt } from "../../shared/timeline/keyframes";
@@ -532,7 +533,7 @@ function keyOrigin(clip: Clip, media: ClipMedia, start: Rational): Rational {
 
 /** What Resolve and the summary call a clip. */
 export const label = (clip: Clip) =>
-  clip.label ?? clip.textPreview ?? (clip.src ? basename(clip.src) : clip.id);
+  clip.label ?? clip.textPreview ?? (clip.src ? mediaName(clip.src) : clip.id);
 
 const where = (context: Context, clip: Clip) =>
   `"${oneLine(label(clip))}" at ${formatTimecode(clip.start, context.fps)} on ${context.trackNames.get(clip.track) ?? "its track"}`;

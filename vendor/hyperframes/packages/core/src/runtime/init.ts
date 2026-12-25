@@ -4,13 +4,15 @@
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window. Play, Pause and paused seeks visit the clips near the
 // playhead. Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
-// scene at the shown time before its scripts run. Canceled playback skips pending audio decode
+// scene at the shown time before its scripts run. A scene the playhead comes back to waits a
+// second at most for its caption overrides, and takes later ones once they arrive.
+// Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 // A Play from where nothing has played yet waits for the media there to have data before the
 // clock starts. Saved sounds join a playing mix without restarting it. The runtime shuts down when
-// its page goes, not when leaving is only asked about. A scene the playhead comes
-// back to waits a second at most for its caption overrides, and takes later ones once they arrive.
+// its page goes, not when leaving is only asked about. The clip list is sent to the parent only
+// when it asks.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -4697,7 +4699,6 @@ export function initSandboxRuntimeModular(): void {
     }
 
     lastTimeline = payload;
-    postRuntimeMessage(timelineMessage(payload));
     if (!assetsReadyStarted) {
       assetsReadyStarted = true;
       const playsFrom = (time: number) =>

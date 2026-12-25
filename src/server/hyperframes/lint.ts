@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
 import type { lintHyperframeHtml, lintProject } from "@hyperframes/core/lint";
-import type { LintTask } from "./lintWorker";
+import { mediaHeader } from "../media/header";
+import type { LintTask, MediaAnswer, MediaQuestion } from "./lintWorker";
 
 type Settle = { resolve(value: unknown): void; reject(error: Error): void };
 
@@ -22,15 +23,19 @@ export function createLinter() {
     started.unref();
     started.on(
       "message",
-      ({
-        id,
-        result,
-        error,
-      }: {
-        id: number;
-        result?: unknown;
-        error?: string;
-      }) => {
+      (
+        message:
+          { id: number; result?: unknown; error?: string } | MediaQuestion,
+      ) => {
+        if ("media" in message) {
+          const answer = (reply: MediaAnswer) => started.postMessage(reply);
+          mediaHeader(message.media).then(
+            (json) => answer({ media: message.media, json }),
+            () => answer({ media: message.media }),
+          );
+          return;
+        }
+        const { id, result, error } = message;
         const request = pending.get(id);
         pending.delete(id);
         if (error === undefined) request?.resolve(result);

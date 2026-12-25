@@ -1733,16 +1733,18 @@ export function attachPipeline(
       else void draw();
     }),
     useMatteView.subscribe(() => void draw()),
-    // A matte that becomes ready, or goes, changes the picture; progress alone does not.
+    // A matte that becomes ready, or goes, changes the picture; progress alone does not. A matte
+    // can be listed before its job ends, and is ready only then.
     useMattes.subscribe((state, previous) => {
       if (state.projectId !== projectId) return;
       const changed = refreshMatteFootage(state.status?.revisions ?? {});
       const before = previous.projectId === projectId ? previous.status : null;
-      if (
-        changed ||
-        JSON.stringify(state.status?.mattes) !== JSON.stringify(before?.mattes)
-      )
-        void draw();
+      const readiness = (status: MatteStatus | null) =>
+        JSON.stringify([
+          status?.mattes,
+          status?.jobs.map(({ id, status }) => [id, status]),
+        ]);
+      if (changed || readiness(state.status) !== readiness(before)) void draw();
     }),
     useGradeBypass.subscribe(() => void draw()),
     useScopes.subscribe((state, previous) => {

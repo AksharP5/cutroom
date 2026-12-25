@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
+import { writeFileAtomically } from "../atomicWrite";
 import type { Project } from "../../shared/project";
 import { isMissing, projectStatePath } from "../projects/path";
 
@@ -22,7 +22,10 @@ const CutEdgeSchema = z.object({
 export type CutEdge = z.infer<typeof CutEdgeSchema>;
 const CutNoteSchema = z.object({
   words: z.array(z.string()).min(1),
-  edges: z.array(CutEdgeSchema).min(1),
+  edges: z.array(CutEdgeSchema),
+  /** Seconds into the file the piece that started with this word, or ended with it, played from or to. */
+  from: z.number().optional(),
+  to: z.number().optional(),
 });
 export type CutNote = z.infer<typeof CutNoteSchema>;
 const CutNotesSchema = z.record(z.string(), z.array(CutNoteSchema));
@@ -57,7 +60,5 @@ export async function writeCutNotes(project: Project, notes: CutNotes) {
     await projectStatePath(project, ".cutroom", true),
   );
   const path = await projectStatePath(project, CUT_NOTES_PATH, true);
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(notes)}\n`);
-  await rename(temporary, path);
+  await writeFileAtomically(path, `${JSON.stringify(notes)}\n`);
 }

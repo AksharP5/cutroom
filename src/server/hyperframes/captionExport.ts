@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { resolvePreviewCompositionSrc } from "@hyperframes/core/compiler";
+import { MOTION_BLUR_ATTR } from "@hyperframes/core/motion-blur-settings";
 import { defaultTreeAdapter, parse, serializeOuter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { generatedCaptionChanges } from "../captions/captions";
@@ -18,6 +19,7 @@ import {
   attribute,
   elements,
   isKeyframeSheet,
+  MOTION_BLUR_ATTRIBUTES,
   regionFrames,
   ROOT_ATTRIBUTES,
   scriptAnchor,
@@ -80,7 +82,10 @@ export async function captionExport(
     [page, head, body].some((node) =>
       node.attrs.some(({ name }) => name !== "lang"),
     ) ||
-    root.attrs.some(({ name }) => !ROOT_ATTRIBUTES.has(name)) ||
+    root.attrs.some(
+      ({ name }) =>
+        !ROOT_ATTRIBUTES.has(name) && !MOTION_BLUR_ATTRIBUTES.has(name),
+    ) ||
     activeContent(root)
   )
     return;
@@ -246,7 +251,10 @@ export async function sceneLayers(
   html: string,
   projectDir: string,
   sources: Record<string, string> | undefined,
+  /** Generated captions, whose words change colour but never move. */
+  captions?: ReadonlyMap<string, CaptionHost>,
 ) {
+  const blurred = html.includes(`${MOTION_BLUR_ATTR.enable}="on"`);
   const refusals = new Map<string, string>();
   const scripted = new Set<string>();
   if (!html.includes("data-composition-src")) return { refusals, scripted };
@@ -290,6 +298,8 @@ export async function sceneLayers(
           refusals.set(id, "it blends with the picture beneath it");
         else if (/<(audio|video)\b/i.test(source))
           refusals.set(id, "it plays media of its own");
+        else if (blurred && !captions?.has(id))
+          refusals.set(id, "motion blur can smear what moves in it");
       }
       await visit(element);
     }

@@ -107,6 +107,37 @@ test("captions placed after another clip use its exact end in the SRT", async ()
   }
 });
 
+test("captions go in a scene whose content is inside a template", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    await writeFile(
+      join(project.path, "scene.html"),
+      `<template>${source.slice(source.indexOf("<main"), source.indexOf("</body>")).replace('data-width="1920" data-height="1080"', 'data-width="1080" data-height="1920" data-fps="24"')}</template>`,
+    );
+    const { id: transcriptId } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        sourceFile: "scene.html",
+        words,
+      }),
+    );
+    const { file, cues, stale } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", { action: "generate", transcriptId }),
+    );
+    expect(cues.map(({ text }) => text)).toEqual([
+      "Make room now.",
+      "Cut this",
+      "Keep going",
+    ]);
+    expect(stale).toBe(false);
+    expect(await readFile(join(project.path, file), "utf8")).toContain(
+      'data-width="1080"',
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("adding captions is named for the step in Changes, not as a composition edit", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
@@ -629,6 +660,77 @@ test("a split captions clip exports every piece, one cue where its pieces meet a
         "4\n00:00:05,500 --> 00:00:07,000\nKeep the ending\n",
       ].join("\n"),
     );
+    // An agent listing the captions reads the same lines.
+    const { captions } = z
+      .object({ captions: z.array(CaptionsViewSchema) })
+      .parse(await json("/captions"));
+    expect(captions[0]!.cues.map(({ text }) => text)).toEqual([
+      "Make room",
+      "Cut these words",
+      "Cut these words",
+      "Keep the ending",
+    ]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("captions read for a stretch give its lines across a split clip, and sending some lines back leaves the others", async () => {
+  const { fixture, json, project } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/subtitles", "POST", {
+        mediaPath: "talk.mp4",
+        format: "srt",
+        text: "1\n00:00:00,500 --> 00:00:02,000\nMake room\n\n2\n00:00:02,500 --> 00:00:04,000\nCut these words\n\n3\n00:00:04,500 --> 00:00:06,000\nKeep the ending\n",
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const read = async (query = "") =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json(`/captions${query}`)).captions[0]!;
+    const texts = async (query?: string) =>
+      (await read(query)).cues.map(({ text }) => text);
+    const layout = (lines: string[][]) => ({
+      action: "layout",
+      transcriptId: transcript.id,
+      lines,
+    });
+    const whole = await read();
+    const { lines } = whole.layout;
+
+    await json("/captions", "POST", layout([lines[1]!.slice(0, 1)]));
+    expect(await texts()).toEqual([
+      "Make room",
+      "Cut",
+      "these words",
+      "Keep the ending",
+    ]);
+    await json("/captions", "POST", layout([lines[1]!]));
+    expect((await read()).layout).toEqual(whole.layout);
+    const skipped = await fixture.request(
+      `/projects/${project.id}/captions`,
+      "POST",
+      layout([lines[0]!, lines[2]!]),
+    );
+    expect(skipped.status).toBe(422);
+
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "split", at: 90, clipIds: [clipId] }],
+    });
+    expect(await texts()).toEqual(whole.cues.map(({ text }) => text));
+    const ending = await read("?from=4.6&to=6");
+    expect(ending.cues.map(({ text }) => text)).toEqual(["Keep the ending"]);
+    expect(ending.layout.lines).toEqual([lines[2]!]);
+    expect((await read("?from=2.2&to=2.4")).layout.lines).toEqual([]);
   } finally {
     await fixture.close();
   }
@@ -2377,6 +2479,56 @@ test("captions sharing a track move apart when an edit plays one take on both si
     ]);
   } finally {
     await fixture.close();
+  }
+});
+
+test("a line ends where another take cuts in, and the captions still follow later edits", async () => {
+  for (const { at, hold } of [
+    { at: 156, hold: false },
+    { at: 204, hold: true },
+  ]) {
+    const { fixture, project, view, edit, captions } = await twoTakes(8);
+    try {
+      const [first] = await captions();
+      if (hold)
+        await fixture.request(`/projects/${project.id}/captions`, "POST", {
+          action: "layout",
+          transcriptId: first!.transcriptId,
+          hold,
+        });
+      await edit({ type: "split", at, clipIds: ["talk"] });
+      const tail = (await view()).timeline.clips.find(
+        (clip) => clip.track === 0 && clip.start === at,
+      )!;
+      await edit(
+        { type: "move", clipIds: [tail.id], by: 400 },
+        { type: "move", clipIds: ["next"], by: at - 240 },
+        { type: "trim", clipId: "next", edge: "end", to: at + 123 },
+        { type: "move", clipIds: [tail.id], by: 123 - 400 },
+      );
+      const overlaps = async () =>
+        (await captions())
+          .flatMap(({ cues }) => cues)
+          .toSorted((a, b) => a.start - b.start)
+          .filter(
+            (cue, index, all) => cue.end > (all[index + 1]?.start ?? Infinity),
+          );
+      expect((await captions())[0]!.cues[1]!.end).toBe(at / 30);
+      expect(await overlaps()).toEqual([]);
+      await edit({ type: "removeRange", from: 60, to: 75, ripple: true });
+      expect(await overlaps()).toEqual([]);
+      expect(
+        (await captions()).map(({ stale, handEdits }) => ({
+          stale,
+          handEdits,
+        })),
+      ).toEqual([
+        { stale: false, handEdits: [] },
+        { stale: false, handEdits: [] },
+      ]);
+    } finally {
+      await fixture.close();
+    }
   }
 });
 

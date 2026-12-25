@@ -664,7 +664,11 @@ export function createDuplicateRoutes(
     const id = randomUUID();
     const taken = [
       ...(await store.list()).map(({ name }) => name),
-      ...[...jobs.values()].map(({ view }) => view.name),
+      ...[...jobs.values()]
+        .filter(({ machine }) =>
+          ["queued", "running"].includes(machine.state.status),
+        )
+        .map(({ view }) => view.name),
     ];
     const view: Omit<DuplicateJob, "state"> = {
       id,

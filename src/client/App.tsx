@@ -70,6 +70,7 @@ import { useProblems } from "./lint";
 import { ROOT_COMPOSITION, useTimeline } from "./edit/timeline";
 import { useHoldShuttle } from "./edit/holdKey";
 import { usePipeline } from "./pipeline/setting";
+import { hasFiles, pageDrag } from "./timeline/mediaDrag";
 import "./edit/shell.css";
 
 const EditPage = lazy(() =>
@@ -218,8 +219,6 @@ export function App() {
     leftLayout === "split" && chosenPanel === "media" ? "agent" : chosenPanel;
   const showPanel = (panel: typeof chosenPanel) =>
     useWorkspace.setState({ left: true, leftPanel: panel });
-  // Chromium offers an image dragged within the page as Files too; only a drag from outside imports.
-  const pageDrag = useRef(false);
   useEffect(() => {
     const start = () => (pageDrag.current = true);
     const end = () => (pageDrag.current = false);
@@ -236,8 +235,8 @@ export function App() {
   useEffect(() => {
     const takes = (event: DragEvent) =>
       !event.defaultPrevented &&
-      !pageDrag.current &&
-      !!event.dataTransfer?.types.includes("Files");
+      !!event.dataTransfer &&
+      hasFiles(event.dataTransfer);
     const over = (event: DragEvent) => {
       if (!takes(event)) return;
       event.preventDefault();
@@ -595,8 +594,9 @@ export function App() {
     projectOpening.current = operation;
     const gone = await folderGone(next.id);
     if (projectOpening.current !== operation) return;
-    if (gone) setLost(next);
-    else openProject(next);
+    if (!gone) return openProject(next);
+    projectOpening.current = null;
+    setLost(next);
   }
   async function removeProject(item: Project) {
     const gone = await folderGone(item.id);
@@ -933,11 +933,7 @@ export function App() {
             aria-label="Project workspace"
             // Files dragged from outside open Media, which takes them with its own checks.
             onDragEnter={(event) => {
-              if (
-                leftLayout === "focus" &&
-                !pageDrag.current &&
-                event.dataTransfer.types.includes("Files")
-              )
+              if (leftLayout === "focus" && hasFiles(event.dataTransfer))
                 showPanel("media");
             }}
           >

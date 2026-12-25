@@ -142,6 +142,8 @@ export function adjustmentCapture(index: typeof spanIndex) {
   let preparedOwner: Element | null = null;
   let drawing = new Map<HTMLElement, Map<number, Grade>>();
   let animation = 0;
+  /** Whether playback is meant to run, which holds while it waits for footage. */
+  let playRequested = () => false;
   let bypassed = false;
   let pipelineRoot: Element | null = null;
   let suspended = false;
@@ -284,18 +286,22 @@ export function adjustmentCapture(index: typeof spanIndex) {
     shareRules(rules, sheet.href ?? document.baseURI);
   }
 
+  const shareElements = (parent: ParentNode) => {
+    for (const element of parent.querySelectorAll<HTMLElement | SVGElement>(
+      '[style*="url("]',
+    ))
+      shareStyle(element.style, document.baseURI);
+    for (const image of parent.querySelectorAll("img, image")) {
+      if (!image.hasAttribute("crossorigin"))
+        image.setAttribute("crossorigin", "anonymous");
+      if (image instanceof HTMLImageElement) image.loading = "eager";
+    }
+  };
+
   const shareImages = () => {
     for (const sheet of document.styleSheets) shareSheet(sheet);
     for (const { capture } of scenes.values()) {
-      for (const element of capture.querySelectorAll<HTMLElement | SVGElement>(
-        '[style*="url("]',
-      ))
-        shareStyle(element.style, document.baseURI);
-      for (const image of capture.querySelectorAll("img, image")) {
-        if (!image.hasAttribute("crossorigin"))
-          image.setAttribute("crossorigin", "anonymous");
-        if (image instanceof HTMLImageElement) image.loading = "eager";
-      }
+      shareElements(capture);
     }
   };
 
@@ -535,7 +541,12 @@ export function adjustmentCapture(index: typeof spanIndex) {
   }
 
   const update = (time = win.__player?.getTime() ?? 0) => {
-    if (prepare(time, false)) shareImages();
+    prepare(time, false);
+    // Loading a picture again takes a moment, so those a look has yet to reach are ready before it does.
+    if (supported && !bypassed && windows()) {
+      shareImages();
+      shareElements(document);
+    }
     for (const { capture } of scenes.values()) capture.requestPaint();
     return scenes.size !== 0;
   };
@@ -544,11 +555,12 @@ export function adjustmentCapture(index: typeof spanIndex) {
     animation = 0;
     // During playback, a change of interval also matters over a static picture.
     if (bypassed || !windows()) return;
-    if (!win.__player?.isPlaying()) {
+    if (win.__player?.isPlaying()) {
+      if (prepare(win.__player.getTime(), false)) shareImages();
+    } else if (!playRequested()) {
       if (scenes.size) update();
       return;
     }
-    prepare(win.__player.getTime(), false);
     animation = requestAnimationFrame(follow);
   };
 
@@ -584,7 +596,10 @@ export function adjustmentCapture(index: typeof spanIndex) {
       update();
       if (!bypassed) followPlayback();
     },
-    play: followPlayback,
+    play(requested: () => boolean) {
+      playRequested = requested;
+      followPlayback();
+    },
     async render(time: number) {
       if (!prepare(time, true)) return;
       shareImages();

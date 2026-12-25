@@ -804,7 +804,7 @@ export function ReviewPanel({
                             await acceptChangeRow(
                               projectId,
                               edit,
-                              edit.composition,
+                              useTimeline.getState().composition,
                             );
                             settle([row.groupId], "Accepted");
                           } finally {

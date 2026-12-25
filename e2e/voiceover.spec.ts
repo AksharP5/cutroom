@@ -2219,6 +2219,62 @@ test("unarmed Record via the shortcut starts a take and creates its audio track 
   }
 });
 
+test("a take that runs into another clip says which track it moved to", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Take into a clip" },
+      })
+    ).json(),
+  );
+  await writeFile(join(project.path, "music.wav"), await readFile(input));
+  const api = `/api/cutroom/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${api}/timeline`)).json(),
+    );
+  expect(
+    (
+      await request.post(`${api}/commands`, {
+        data: {
+          expectedRevision: (await read()).revision,
+          commands: [
+            { type: "setTrack", index: 3, kind: "audio" },
+            {
+              type: "insert",
+              track: 3,
+              at: 45,
+              clip: { kind: "audio", src: "music.wav", duration: 60 },
+            },
+          ],
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  const toast = page.locator(".toast");
+  await page.keyboard.press("Control+Alt+Shift+V");
+  await expect(toast).toContainText("Recording on A1.");
+  await expect(toast).toContainText("Recording on a new audio track.");
+  await page
+    .getByRole("button", { name: "Stop voiceover", exact: true })
+    .click();
+  await expect(toast).toContainText(
+    "Voiceover saved on A2, because A1 had no room for the whole take.",
+  );
+  const { clips, tracks } = (await read()).timeline;
+  const take = clips.find((clip) => clip.kind === "voiceover")!;
+  expect(
+    tracks
+      .filter((track) => track.kind === "audio")
+      .findIndex((track) => track.index === take.track),
+  ).toBe(1);
+});
+
 test("unarmed Record skips locked and occupied audio tracks", async ({
   page,
   request,

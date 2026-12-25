@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  copyFile,
   mkdir,
   readFile,
   rm,
@@ -305,18 +306,36 @@ test.skipIf(!Bun.which("ffprobe"))(
           ]),
         ),
       );
-      const ramp = (id: string, track: number) =>
-        `<audio id="${id}" src="${id}.wav" data-start="0" data-duration="1" data-track-index="${track}" data-automation='${JSON.stringify({ version: 1, lanes: [rate] })}'></audio>`;
+      // Two files a Mac or Windows disk would give one name, one of them spelled as a URL.
+      for (const [folder, name] of [
+        ["a", "My voice.wav"],
+        ["b", "my VOICE.wav"],
+      ] as const) {
+        await mkdir(join(project.path, folder));
+        await copyFile(
+          join(project.path, "quiet.wav"),
+          join(project.path, folder, name),
+        );
+      }
+      const ramp = (id: string, track: number, src = `${id}.wav`) =>
+        `<audio id="${id}" src="${src}" data-start="0" data-duration="1" data-track-index="${track}" data-automation='${JSON.stringify({ version: 1, lanes: [rate] })}'></audio>`;
       await writeFile(
         join(project.path, "index.html"),
-        `<main data-composition-id="pair" data-width="320" data-height="240" data-duration="4">${ramp("loud", 0)}${ramp("quiet", 1)}</main>`,
+        `<main data-composition-id="pair" data-width="320" data-height="240" data-duration="4">${ramp("loud", 0)}${ramp("quiet", 1)}${ramp("one", 2, "a/My%20voice.wav")}${ramp("two", 3, "b/my%20VOICE.wav")}</main>`,
       );
       const pair = await start({});
       const pairBody: unknown = await pair.json();
       expect(pair.ok, JSON.stringify(pairBody)).toBe(true);
-      const pairSound = join(
-        ResolveExportSchema.parse(pairBody).outputPath,
-        "Sound",
+      const pairExport = ResolveExportSchema.parse(pairBody);
+      const pairSound = join(pairExport.outputPath, "Sound");
+      expect((await readdir(pairSound)).sort()).toEqual([
+        "My voice ramp.wav",
+        "loud ramp.wav",
+        "my VOICE ramp 2.wav",
+        "quiet ramp.wav",
+      ]);
+      expect(await readFile(pairExport.summary, "utf8")).toContain(
+        '"My voice.wav" at 00:00:00:00',
       );
       const rms = async (name: string) => {
         const child = Bun.spawn(

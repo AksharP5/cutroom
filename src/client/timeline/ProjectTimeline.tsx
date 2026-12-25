@@ -33,6 +33,7 @@ import { placeImported } from "../edit/placeMedia";
 import { useTextEdit } from "../edit/preview";
 import { showSource, useSource } from "../edit/source";
 import { pendingBatchLabel } from "../edit/reviewChanges";
+import { useProjectBeats } from "../edit/beats";
 import {
   clipboardEdit,
   editTimeline,
@@ -153,6 +154,7 @@ export function ProjectTimeline({
   const recording = useStore(voiceover.store, ({ state }) =>
     state.kind === "recording" ? state : null,
   );
+  useProjectBeats(projectId);
   const view = useTimeline((state) => state.view);
   const agentChanges = view?.agentChanges;
   const changed = useMemo(() => new Set(agentChanges), [agentChanges]);
@@ -309,7 +311,11 @@ export function ProjectTimeline({
         if (!inserted || id === undefined) return;
         useTimeline.setState({
           selection: { ids: new Set([id]), anchor: id },
-          reveal: { from: at, to: at + inserted.clip.duration, quiet: true },
+          reveal: {
+            from: at,
+            to: at + (inserted.clip.duration ?? 0),
+            quiet: true,
+          },
         });
         useWorkspace.setState({ inspector: true });
         useTextEdit.setState({ clipId: id });
@@ -472,7 +478,10 @@ export function ProjectTimeline({
       forgetKeyframes();
       clipboard("cut");
     },
-    editRippleCut: () => clipboard("rippleCut"),
+    editRippleCut: () => {
+      forgetKeyframes();
+      clipboard("rippleCut");
+    },
     editPaste: () => {
       revealTimeline();
       if (!pastesKeyframes()) clipboard("overwrite");

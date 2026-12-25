@@ -839,6 +839,7 @@ try {
       },
       scopedMedia: input.scopedMedia,
       quality: input.options.quality,
+      webm: input.options.format === "webm",
       deliveryLoudness: input.loudness && {
         targetLufs: input.loudness,
         applied: (gain) => (deliveredGain = gain),
@@ -1214,6 +1215,13 @@ try {
           },
         );
       if (parts && capture) spliceSourceParts(capture, parts, nvenc);
+      // Testing the GPU encoder takes over half a second. Asked now, the answer is ready when the
+      // captured frames are, and a failed test is asked again there.
+      if (nvenc && encoding) {
+        const { width, height } = encoding.plan;
+        const { gpuEncoderFor } = await import("@hyperframes/engine");
+        gpuEncoderFor({ width, height }).catch(() => {});
+      }
       report();
       try {
         await renderSpan(
