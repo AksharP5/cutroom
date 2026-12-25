@@ -781,3 +781,47 @@ window.__timelines.main = tl;
   },
   120_000,
 );
+
+test("a CSS animation set by a class carries on in the second piece, and a clip it doesn't reach is cut as before", async () => {
+  const f = await fixture(
+    page({
+      style: `      @keyframes slide { to { left: 9px; } }
+      .move { animation: slide 5s 0.5s both; }
+      .dot { animation: slide 2s infinite; }
+      .other .still { animation: slide 2s; }
+      .staged { animation: slide 2s; }
+      .late { animation-delay: 1s; }
+      @media (prefers-reduced-motion: reduce) { .move, .dot { animation: none; } }`,
+      body: `<div id="one" class="clip move" style="color: red" data-start="0" data-duration="8" data-track-index="0"><i class="dot"></i></div>
+<div id="two" class="clip still" data-start="0" data-duration="8" data-track-index="2"></div>
+<div id="three" class="clip staged late" data-label="Card" data-start="0" data-duration="8" data-track-index="3"></div>`,
+    }),
+  );
+  try {
+    const razor = (id: string) =>
+      f.edit({
+        type: "split",
+        clipIds: [id],
+        at: 90,
+        ids: { [id]: [`${id}-b`] },
+      });
+    expect((await razor("one")).status).toBe(200);
+    expect((await razor("two")).status).toBe(200);
+    const cut = await f.source();
+    expect(cut).toContain(
+      '<div id="one-b" class="clip move" style="color: red; animation-delay: -2.500001s"',
+    );
+    expect(cut).toContain('<i class="dot" style="animation-delay: -3.000001s"');
+    expect(/<div id="two-b"[^>]*>/.exec(cut)![0]).not.toContain("style");
+    const refused = await razor("three");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      error: expect.stringContaining(
+        "Card can't be split. Its CSS animation can't be carried on",
+      ),
+    });
+    expect(await f.source()).toBe(cut);
+  } finally {
+    await f.close();
+  }
+});
