@@ -11,7 +11,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { bundleToSingleHtml } from "@hyperframes/core/compiler";
 import { collectRenderMedia } from "@hyperframes/producer";
-import { getProxyCachePath } from "@hyperframes/studio-server/proxy-transcoder";
+import {
+  getProxyCachePath,
+  resolveProxy,
+} from "@hyperframes/studio-server/proxy-transcoder";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
@@ -148,6 +151,8 @@ test.skipIf(!tools)(
       const asset = redirect.headers.get("location")!;
       const head = () => fixture.app.request(asset, { method: "HEAD" });
       expect((await head()).status).toBe(202);
+      // A copy just made is kept for a minute or until it is read, so finish making it first.
+      await resolveProxy(project.path, source, "vp8");
       const warm = await ready(head);
       expect(warm.status).toBe(200);
       expect(warm.body).toBeNull();

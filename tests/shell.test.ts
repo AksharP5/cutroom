@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createMcpServer } from "../src/server/mcp/server";
+import { CommandSchema } from "../src/shared/timeline/schema";
 
 const cli = resolve(import.meta.dir, "../src/server/cli.ts");
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -73,6 +74,30 @@ test("the shell offers exactly the tools an MCP client gets, without starting th
   expect(JSON.parse((await run(["status"])).out)).toEqual({ running: false });
 });
 
+test("an agent's shell can show timeline_edit and each of its commands whole", async () => {
+  const { run } = await shell();
+  const { out } = await run(["tools", "timeline_edit"]);
+  expect(out).toContain('"expectedRevision"');
+  expect(out.length).toBeLessThan(30_000);
+  const names = out
+    .slice(out.indexOf("\nCommands"))
+    .trim()
+    .split("\n")
+    .slice(1)
+    .map((line) => line.split(" ")[0]!);
+  expect(names).toEqual(
+    CommandSchema.options.map((option) => option.shape.type.value),
+  );
+  const insert = await run(["tools", "timeline_edit", "insert"]);
+  const schema = JSON.parse(insert.out.slice(insert.out.indexOf("{")));
+  expect(schema.required).toEqual(["type", "track", "at", "clip"]);
+  expect(Object.keys(schema.properties)).toContain("clip");
+  expect(await run(["tools", "timeline_edit", "nudge"])).toMatchObject({
+    code: 2,
+    err: expect.stringContaining("no command called nudge"),
+  });
+});
+
 test.skipIf(process.platform === "win32")(
   "a shell call starts the server, imports a file by path, and can undo an earlier call's edit",
   async () => {
@@ -127,6 +152,11 @@ test("mistakes print an error, nothing on stdout, and a failing exit code", asyn
     [["call", "timeline_read", "[]"], 2, "must be a JSON object"],
     [["call", "timeline_read", "{}"], 1, "projectId"],
     [["call", "timeline_read", '{"projectId":"none"}'], 1, "404"],
+    [
+      ["call", "timeline_read", '{"projectId":"none","form":0}'],
+      1,
+      "Unknown field at form. Did you mean from?",
+    ],
   ] satisfies Array<[string[], number, string]>)
     expect({ args, ...(await run(args)) }).toEqual({
       args,

@@ -84,7 +84,7 @@ jobs:
             echo "skip-browser=true" >> "$GITHUB_OUTPUT"
           fi
       # Every landing waits on a batch, so batches skip GitHub's queue. They use InstaBox while its
-      # monthly allowance has $5 left and it can start all 12 jobs now, and GitHub otherwise. One
+      # monthly allowance has $5 left and it can start all 24 jobs now, and GitHub otherwise. One
       # export test needs about 6 GB free, more than an 8 GiB machine has.
       - id: pick
         if: startsWith(github.head_ref, 'batch-')
@@ -94,7 +94,7 @@ jobs:
         run: |
           [ -n "$INSTABOX_USAGE_KEY" ] || exit 0
           curl -fsS --max-time 10 -H "X-API-Key: $INSTABOX_USAGE_KEY" https://api.instabox.sh/v1/usage |
-            jq -r '.cost | select(.remainingUSD >= 5 and all(.starts.windows[]; .max - .used >= 12)) | "browser-runner=instabox-large"' >> "$GITHUB_OUTPUT"
+            jq -r '.cost | select(.remainingUSD >= 5 and all(.starts.windows[]; .max - .used >= 24)) | "browser-runner=instabox-large"' >> "$GITHUB_OUTPUT"
 
   verify:
     name: verify (${{ matrix.suite }})
@@ -143,8 +143,13 @@ jobs:
           ./ffmpeg -version | head -1
           echo "$PWD" >> "$GITHUB_PATH"
       # The runner image already ships Chromium's system libraries, so skip --with-deps and its apt-get.
-      - run: bunx playwright install chromium
+      # The download barely uses the processor, so jobs that open the app build it meanwhile.
+      - name: Install Chromium and build the app
         timeout-minutes: 5
+        run: |
+          bunx playwright install chromium &
+          if ${{ matrix.browser != null || matrix.perf != null }}; then bun run build; fi
+          wait $!
       - name: Set browser paths
         run: |
           browser=$(bun -e 'import { chromium } from "@playwright/test"; process.stdout.write(chromium.executablePath())')
@@ -164,8 +169,6 @@ jobs:
           SHARD: ${{ matrix.unit }}
         run: bun test --parallel --timeout=20000 --shard="$SHARD" --timings=tests/timings.json --path-ignore-patterns='**/*.timed.test.ts'
       # e2e/slow-tests.json balances the browser and performance shards.
-      - if: matrix.browser || matrix.perf
-        run: bun run build
       - name: Run browser shard
         if: matrix.browser
         env:
@@ -188,7 +191,7 @@ jobs:
           if-no-files-found: ignore
 
   browser:
-    name: verify (${{ matrix.suite }})
+    name: verify (${{ matrix.browser && format('browser {0}', matrix.browser) || format('performance {0}', matrix.perf) }})
     needs: [tested, scope]
     if: ${{ !cancelled() && !needs.tested.outputs.run && !needs.scope.outputs.skip-browser }}
     runs-on: ${{ matrix.browser && needs.scope.outputs.browser-runner || 'ubuntu-24.04' }}
@@ -197,37 +200,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # InstaBox splits the browser suite over 24 jobs. GitHub keeps 12, since it runs 40 jobs at once.
+        browser: >-
+          ${{ fromJSON(needs.scope.outputs.browser-runner
+          && '["1/24","2/24","3/24","4/24","5/24","6/24","7/24","8/24","9/24","10/24","11/24","12/24","13/24","14/24","15/24","16/24","17/24","18/24","19/24","20/24","21/24","22/24","23/24","24/24"]'
+          || '["1/12","2/12","3/12","4/12","5/12","6/12","7/12","8/12","9/12","10/12","11/12","12/12"]') }}
+        # The empty browser value keeps these apart from the browser jobs.
         include:
-          - suite: browser 1 of 12
-            browser: 1/12
-          - suite: browser 2 of 12
-            browser: 2/12
-          - suite: browser 3 of 12
-            browser: 3/12
-          - suite: browser 4 of 12
-            browser: 4/12
-          - suite: browser 5 of 12
-            browser: 5/12
-          - suite: browser 6 of 12
-            browser: 6/12
-          - suite: browser 7 of 12
-            browser: 7/12
-          - suite: browser 8 of 12
-            browser: 8/12
-          - suite: browser 9 of 12
-            browser: 9/12
-          - suite: browser 10 of 12
-            browser: 10/12
-          - suite: browser 11 of 12
-            browser: 11/12
-          - suite: browser 12 of 12
-            browser: 12/12
-          - suite: performance 1 of 3
-            perf: 1/3
-          - suite: performance 2 of 3
-            perf: 2/3
-          - suite: performance 3 of 3
-            perf: 3/3
+          - { browser: "", perf: 1/4 }
+          - { browser: "", perf: 2/4 }
+          - { browser: "", perf: 3/4 }
+          - { browser: "", perf: 4/4 }
     steps: *suite-steps
 
   # The one check main's ruleset requires, so the matrix can change without editing the rule.

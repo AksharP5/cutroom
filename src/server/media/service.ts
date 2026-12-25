@@ -1,15 +1,16 @@
 import {
   lstat,
-  mkdir,
   mkdtemp,
   readdir,
   rename,
   rm,
   stat,
   utimes,
+  writeFile,
 } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { MediaInfoSchema, makesProxy } from "../../shared/media";
 import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
@@ -287,9 +288,10 @@ export function createMediaService(
   /** The project's run folder, made if missing; refused if it or a folder above it is a link. */
   const runFolder = async (project: Project) => {
     const path = `.cutroom/cache/${RUNS}`;
-    await mkdir(await projectStatePath(project, path, true), {
-      recursive: true,
-    });
+    await mkdirWithinProjectAsync(
+      project.path,
+      await projectStatePath(project, path, true),
+    );
     return projectStatePath(project, path);
   };
   /** Whether a run file holds `frames` settled samples, past which only the flush lies. */
@@ -528,6 +530,7 @@ export function createMediaService(
     work: ProxyWork,
     context: Pick<MediaTask, "source" | "ffmpeg" | "ffprobe" | "info"> & {
       identity: string;
+      project: string;
       directory: string;
       cache: string;
     },
@@ -582,7 +585,7 @@ export function createMediaService(
         clearTimeout(retiring.get(work.directory));
         retiring.delete(work.directory);
         await removeDirectory(work.directory);
-        await mkdir(work.directory, { recursive: true });
+        await mkdirWithinProjectAsync(context.project, work.directory);
       }
       while (work.done.size < spans.length) {
         if (machine.state.status !== "running") return;
@@ -623,7 +626,7 @@ export function createMediaService(
           work.encoder = "x264";
           work.done.clear();
           await removeDirectory(work.directory);
-          await mkdir(work.directory, { recursive: true });
+          await mkdirWithinProjectAsync(context.project, work.directory);
         } finally {
           job.cancel = undefined;
           work.run = undefined;
@@ -642,7 +645,7 @@ export function createMediaService(
         throw new Error(
           "The source media changed during preview generation. Request it again.",
         );
-      await mkdir(context.directory, { recursive: true });
+      await mkdirWithinProjectAsync(context.project, context.directory);
       await rename(
         join(work.directory, mediaArtifacts.proxy),
         join(context.directory, mediaArtifacts.proxy),
@@ -759,12 +762,9 @@ export function createMediaService(
     );
     if (typeof requested !== "string" && key !== requested.completedProbe)
       throw new HttpError(409, "The source changed during its probe.");
-    await mkdir(await projectPath(project, ".cutroom", true), {
-      recursive: true,
-    });
     const cachePath = mediaCacheFolder(kind);
     const cache = await projectStatePath(project, cachePath, true);
-    await mkdir(cache, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, cache);
     // A run is one file in its own tier, kept within a byte budget rather than an entry count.
     // Its folder is app state: a link there is refused, so no write or removal leaves it.
     const runs = kind === "ramp" ? await runFolder(project) : "";
@@ -902,9 +902,9 @@ export function createMediaService(
           if (film) {
             // Each sheet is served from the cache entry as soon as it is made; the strip's
             // metadata, written last, marks the entry complete.
-            await mkdir(
+            await mkdirWithinProjectAsync(
+              project.path,
               await projectStatePath(project, `${cachePath}/${key}`, true),
-              { recursive: true },
             );
             const making = new Map<number, Promise<void>>();
             let failed: unknown;
@@ -953,7 +953,7 @@ export function createMediaService(
             const { end, layout } = film;
             if (!end) throw new Error("The media has no decoded video frames.");
             // The probe can count a container's length for a shorter video stream.
-            await Bun.write(
+            await writeFile(
               join(made, mediaArtifacts.filmstrip),
               JSON.stringify(
                 end === layout.count
@@ -1046,6 +1046,7 @@ export function createMediaService(
       job.run = () =>
         runProxy(job, work, {
           source,
+          project: project.path,
           identity,
           info,
           ffmpeg,

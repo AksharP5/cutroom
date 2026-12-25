@@ -12,6 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath, mediaKind } from "../../shared/media";
@@ -209,7 +210,7 @@ async function prepareSound(
   if (!files.size) return [];
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg) throw new Error("FFmpeg is needed to read media.");
-  await mkdir(folder, { recursive: true });
+  await mkdirWithinProjectAsync(dirname(folder), folder);
   const taken = new Set<string>(await readdir(folder));
   const decoded = new Map<string, MediaFacts>();
   for (const [path, audio] of files) {
@@ -361,7 +362,7 @@ export async function exportResolve(
 
   if (requested === own) {
     directory = await projectStatePath(source.project, renders, true);
-    await mkdir(directory, { recursive: true });
+    await mkdirWithinProjectAsync(source.project.path, directory);
   }
   const stem = safeName(source.name, "Cut");
   const folder = await claimFolder(
@@ -433,7 +434,7 @@ async function rampSound(
       ]),
     ),
   });
-  await mkdir(folder, { recursive: true });
+  await mkdirWithinProjectAsync(dirname(folder), folder);
   const scratch = join(folder, ".ramp-runs");
   const runs = new Map<string, Promise<string>>();
   const taken = new Set<string>();
@@ -461,7 +462,7 @@ async function rampSound(
         relative &&
         (await options.rampRun?.(relative, slice.run, slice.frames));
       if (shared) return shared;
-      await mkdir(scratch, { recursive: true });
+      await mkdirWithinProjectAsync(folder, scratch);
       const made = await prepareLocalRun(
         path,
         target,

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  CallToolRequestSchema,
   CancelledNotificationSchema,
   isJSONRPCRequest,
 } from "@modelcontextprotocol/sdk/types.js";
@@ -9,6 +10,7 @@ import type {
   RequestId,
 } from "@modelcontextprotocol/sdk/types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { isConnectionRefused } from "../../local/server";
@@ -58,6 +60,7 @@ import type { AnimationFeedback } from "../../shared/timeline/schema";
 import type { MediaFileDetails, MediaImportResult } from "../../shared/media";
 import { animationEvents } from "./animationFollowup";
 import { registerTimelineTools } from "./timelineTools";
+import { inputProblem } from "./toolInput";
 import { registerJoinTools } from "./joinTools";
 import { registerExportTools } from "./exportTools";
 import { registerCaptionTools } from "./captionTools";
@@ -124,6 +127,31 @@ export function localApiBase(raw = "http://127.0.0.1:4317"): string {
   return url.origin;
 }
 
+/**
+ * Answers a call whose input has a mistake before the library handles it, since the library drops
+ * a field it does not know and runs the rest.
+ */
+function checkToolInput(
+  { server }: McpServer,
+  tools: ReadonlyMap<string, RegisteredTool>,
+) {
+  const setRequestHandler = server.setRequestHandler.bind(server);
+  server.setRequestHandler = (schema, handler) =>
+    setRequestHandler(schema, (request, extra) => {
+      const { data: call } = CallToolRequestSchema.safeParse(request);
+      const problem =
+        call &&
+        inputProblem(
+          call.params.name,
+          tools.get(call.params.name)?.inputSchema,
+          call.params.arguments ?? {},
+        );
+      return problem
+        ? { content: [{ type: "text", text: problem }], isError: true }
+        : handler(request, extra);
+    });
+}
+
 /** Both transports forward to the running server, which alone owns project files and history. */
 export function createMcpServer(options: McpOptions = {}) {
   const baseUrl = localApiBase(options.baseUrl);
@@ -139,7 +167,8 @@ export function createMcpServer(options: McpOptions = {}) {
         reviewReplyGuidance,
     },
   );
-  const toolRegistry = new Map<string, ReturnType<McpServer["registerTool"]>>();
+  const toolRegistry = new Map<string, RegisteredTool>();
+  checkToolInput(server, toolRegistry);
   const registry: Pick<McpServer, "registerTool"> = {
     registerTool: (name, config, callback) => {
       const tool = server.registerTool(name, config, callback);
@@ -801,7 +830,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_edit",
     {
       description:
-        "Cut or restore selected word IDs, or tighten pauses. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. Tighten with `leave` seconds shortens every pause longer than that between two neighbouring words to `leave`, within a frame, as one ripple delete and one undo step: the pauses between the given wordIds, or the whole script without them. Leave a word out to keep the pauses either side of it. Where the shortened pause's edge would land on sound, the stretch it removes slides to the quietest place in the pause. Tightening again changes nothing. Its reply gives `tightened`, the number of pauses shortened, and `removedSeconds` in place of `removed`. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
+        "Cut or restore selected word IDs, or tighten pauses. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. Tighten with `leave` seconds shortens every pause longer than that between two neighbouring words to `leave`, within a frame, as one ripple delete and one undo step: the pauses between the given wordIds, or the whole script without them. Leave a word out to keep the pauses either side of it. Where the shortened pause's edge would land on sound, the stretch it removes slides to the quietest place in the pause. Tightening again changes nothing. Its reply gives `tightened`, the number of pauses shortened, and `removedSeconds` in place of `removed`. It keeps a pause where a clip that can't be cut plays, such as a title the page animates, and gives the number kept as `left`. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
       inputSchema: ScriptEditFieldsSchema.extend(transcript),
       annotations: edit,
     },
@@ -814,12 +843,13 @@ export function createMcpServer(options: McpOptions = {}) {
           summary: true,
           reply: (result) => {
             const change = transcriptChange(result);
-            const { removed, revision, notices } =
+            const { removed, revision, notices, left } =
               TranscriptEditSchema.parse(result);
             const edit =
               input.action === "tighten"
                 ? {
                     tightened: removed.length,
+                    left,
                     removedSeconds:
                       Math.round(
                         removed.reduce(

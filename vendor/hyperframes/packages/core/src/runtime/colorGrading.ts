@@ -2312,7 +2312,7 @@ function mayHaveAuthorFilter(element: HTMLElement, hideSheet: CSSStyleSheet): bo
 }
 
 /** The filter the page gives `element`, read with grading's hide lifted only when an author filter can apply. */
-function ownFilter(element: HTMLElement): string {
+export function ownFilter(element: HTMLElement): string {
   const sheet = element.ownerDocument.querySelector<HTMLStyleElement>(
     `style[${HIDE_STYLE_ATTR}]`,
   )?.sheet;

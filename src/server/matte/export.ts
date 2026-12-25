@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join, posix, relative } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import {
   decodeAuthoredAttribute,
   scanHtmlOpeningTags,
@@ -409,7 +410,7 @@ export async function prepareMatteExport(options: {
     await Bun.sleep(250);
   }
   const parent = await projectPath(options.project, EXPORT_FOLDER, true);
-  await mkdir(parent, { recursive: true });
+  await mkdirWithinProjectAsync(options.project.path, parent);
   // A folder only this export made: nothing already there, a link included, is written through.
   const absolute = join(parent, randomUUID());
   await mkdir(absolute);
