@@ -223,7 +223,7 @@ const HistoryConflictSchema = z.object({
 });
 const historyPictures = new Map<
   string,
-  { from: TimelineView; to: TimelineView }
+  { from: TimelineView; to: TimelineView; replay?: boolean }
 >();
 
 /** The commands of each keyboard edit, by history entry, so its Undo and Redo mark the same lanes. */
@@ -321,6 +321,8 @@ interface QueuedStep {
   step: "undo" | "redo";
   known: boolean;
   target?: string;
+  /** The edit it was pressed on while that saved, whose entry it takes. */
+  takes?: Edit;
 }
 let queuedSteps: QueuedStep[] = [];
 
@@ -340,18 +342,29 @@ function predictStep(projectId: string, step: "undo" | "redo") {
     )
   )
     return null;
-  const taken = new Set(ahead.map(({ target }) => target));
+  const taken = new Set(
+    ahead.map(({ target, takes }) => target ?? takes?.historyId),
+  );
   const { entries } = confirmedHistory;
   const own =
     unobservedTimelineHistory?.projectId === projectId
       ? unobservedTimelineHistory.entryId
       : undefined;
   // History read before this tab's newest edit misses it and may miss others saved just before
-  // it, so only that edit can be predicted.
-  if (own && !entries.some(({ id }) => id === own))
-    return step === "undo" && !taken.has(own) && historyPictures.has(own)
-      ? own
-      : null;
+  // it. Each of those starts from the revision the one before it saved.
+  let unread = own;
+  while (unread && !entries.some(({ id }) => id === unread)) {
+    const picture = historyPictures.get(unread);
+    if (step !== "undo" || !picture) return null;
+    if (!taken.has(unread)) return unread;
+    unread = [...historyPictures].findLast(
+      ([, { from, replay }]) =>
+        !replay &&
+        from.composition === picture.to.composition &&
+        from.revision === picture.to.revision,
+    )?.[0];
+    if (!unread) return null;
+  }
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   for (const entry of entries.toReversed()) {
     if (taken.has(entry.id) || entry.skipped) continue;
@@ -376,8 +389,9 @@ function rememberHistoryPicture(
   id: string,
   from: TimelineView,
   to: TimelineView,
+  replay = false,
 ) {
-  historyPictures.set(id, { from, to });
+  historyPictures.set(id, { from, to, replay });
   if (historyPictures.size > 50)
     historyPictures.delete(historyPictures.keys().next().value!);
 }
@@ -2262,6 +2276,7 @@ export function stepHistory(
     step,
     known: !!takes || early !== null,
     ...(early && { target: early }),
+    ...(takes && { takes }),
   };
   queuedSteps = [...queuedSteps, press];
   let painted = early ? showStep(projectId, early, pressed) : null;
@@ -2482,7 +2497,7 @@ export function stepHistory(
                   },
                 }
               : standing;
-            rememberHistoryPicture(entry.id, view, before);
+            rememberHistoryPicture(entry.id, view, before, true);
           }
           settle(projectId, view, history);
           if (!painted)

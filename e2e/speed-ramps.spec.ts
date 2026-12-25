@@ -557,6 +557,34 @@ test("graph selection clears on an Inspector click and when a drag is cancelled"
   });
 });
 
+test("an edit made while several undos are still saving is kept", async ({
+  page,
+  request,
+}) => {
+  await rampProject(page, request);
+  await page.locator('[data-clip="broll"]').click();
+  await seekFrame(page, 180 + 45);
+  const points = page.locator(".inspector-timing .speed-point");
+  await points.nth(1).focus();
+  for (const key of ["ArrowUp", "ArrowRight", "Shift+ArrowRight"])
+    await page.keyboard.press(key);
+  await expect
+    .poll(async () => (await savedRamp(page, "broll")).points?.[1])
+    .toEqual({ t: 1.866667, v: 2 });
+  await page.keyboard.press("Delete");
+  await expect(points).toHaveCount(4);
+  for (let undo = 0; undo < 4; undo++) await page.keyboard.press("Control+z");
+  await expect(points).toHaveCount(5);
+  await points.first().focus();
+  await page.keyboard.press("ArrowUp");
+  await expect
+    .poll(async () => (await savedRamp(page, "broll")).points?.slice(0, 2))
+    .toEqual([
+      { t: 0, v: 1.5 },
+      { t: 1.5, v: 1.6 },
+    ]);
+});
+
 test("the timeline fills only the speed point at the playhead", async ({
   page,
   request,
