@@ -117,7 +117,6 @@ const OverlayBatchInput = z.object({
     projectDir: z.string(),
     entryFile: z.string(),
     fps: FpsSchema,
-    quality: ExportQualitySchema,
     scratchDir: z.string(),
     overlays: z.array(
       z.object({
@@ -967,7 +966,6 @@ try {
       projectDir: input.projectDir,
       entryFile: input.options.entryFile ?? "index.html",
       fps: input.options.fps,
-      quality: input.options.quality,
       cache: !!input.frameCacheDir,
       browsers: layers!.browsers,
       scratchDir: input.scratchDir,
