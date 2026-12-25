@@ -281,6 +281,7 @@ const playedWords = (
               text: edits.get(word.id) ?? captionText(word.text),
               start: word.timelineStart,
               end: word.timelineEnd,
+              cutAwayAt: word.cutAwayAt,
             },
           ],
     )
@@ -325,6 +326,7 @@ export function layoutCaptions(
     .map((group) => ({
       start: at(group.start),
       end: at(group.end),
+      ...(group.cutAway && { cutAway: true }),
       words: group.words.map((word) => ({
         id: word.id,
         text: word.text,
@@ -341,26 +343,37 @@ export function layoutCaptions(
 /** The frames captions clips cover on the timeline. */
 type CaptionsSpan = Pick<Clip, "start" | "duration">;
 
+/** The frame each of a captions clip's lines starts on. */
+export const lineStarts = (
+  { start, mediaStart }: Pick<Clip, "start" | "mediaStart">,
+  { groups }: Captions,
+  fps: Fps,
+) =>
+  groups.map((group) =>
+    Math.floor(
+      start + ((group.start - (mediaStart ?? 0)) * fps.num) / fps.den + 1e-6,
+    ),
+  );
+
 /**
  * The frame a transcript's captions end on. Their last line stays up a moment after its last word,
- * and makes way when another transcript's captions start in that moment.
+ * and makes way when a line of another transcript's captions starts in that moment. `others` are the
+ * frames those start on.
  */
 export function endOfCaptions(
   { start, duration }: CaptionsSpan,
   { captions }: Pick<PlacedCaptions, "captions">,
-  others: readonly CaptionsSpan[],
+  others: readonly number[],
   fps: Fps,
 ) {
   const end = start + duration;
   const last = captions.groups.at(-1)?.words.at(-1);
   if (!last || cueOf(last.id)) return end;
-  // The next captions start on the frame their first word begins in, which this word can end in.
+  // The next line starts on the frame its first word begins in, which this word can end in.
   const spoken = end - toFrames(HOLD, fps) - 1;
   return Math.min(
     end,
-    ...others
-      .map((other) => other.start)
-      .filter((next) => next > start && next >= spoken),
+    ...others.filter((next) => next > start && next >= spoken && next < end),
   );
 }
 
@@ -371,6 +384,8 @@ export function endOfCaptions(
 function separateCaptions(
   timeline: Timeline,
   placed: readonly PlacedCaptions[],
+  /** Captions just laid out again, by transcript. */
+  laidOut: ReadonlyMap<string, Captions>,
 ) {
   const items = new Map(placed.map((item) => [item.clipId, item]));
   const captions = timeline.clips
@@ -393,7 +408,13 @@ function separateCaptions(
     const end = endOfCaptions(
       clip,
       item,
-      others.map((other) => other.clip),
+      others.flatMap(({ clip, item }) =>
+        lineStarts(
+          clip,
+          laidOut.get(item.captions.transcriptId) ?? item.captions,
+          timeline.fps,
+        ),
+      ),
       timeline.fps,
     );
     const taken = settled.filter(
@@ -485,7 +506,7 @@ function ownLines({ captions, frame }: PlacedCaptions, transcript: Transcript) {
         const written = captions.groups[index]!;
         return (
           Math.abs(group.start - written.start) < 0.001 &&
-          Math.abs(group.end - written.end) < 0.001 &&
+          (written.cutAway || Math.abs(group.end - written.end) < 0.001) &&
           group.words.length === written.words.length
         );
       })
@@ -961,6 +982,7 @@ export async function followCaptions(
   } = {},
 ): Promise<{
   timeline: Timeline;
+  captions: Captions;
   files: FileMutationInput[];
   /** Captions clips whose hosts must take the frame's size, as their files now have it. */
   resized: string[];
@@ -1067,7 +1089,8 @@ export async function followCaptions(
         ) < 0.0005
       );
     });
-  if (unchanged) return { timeline, files: [], resized: [], cleared };
+  const { captions } = layout;
+  if (unchanged) return { timeline, captions, files: [], resized: [], cleared };
   const clips = timeline.clips.flatMap((clip) => {
     if (split.has(clip.id)) return [];
     const span = spans.get(clip.id);
@@ -1089,6 +1112,7 @@ export async function followCaptions(
   return {
     // The root keeps its tail after the last clip, as it does when a timeline edit moves the end.
     timeline: { ...timeline, clips, duration: durationAfter(timeline, clips) },
+    captions,
     files: (
       await Promise.all(
         [placed, ...others].map((file) =>
@@ -1156,7 +1180,11 @@ export async function followTranscript(
     { ...options, rewrite: edited.length > 0 || !!options.layout },
   );
   if (!followed) return null;
-  const timeline = separateCaptions(followed.timeline, placed);
+  const timeline = separateCaptions(
+    followed.timeline,
+    placed,
+    new Map([[transcript.id, followed.captions]]),
+  );
   return {
     /** What was replaced that someone had changed by hand. */
     handEdits: edited,
@@ -1263,6 +1291,7 @@ export async function followEdit(
     fps: timeline.fps,
     ...captionsFrame(parsed, timeline),
   });
+  const laidOut = new Map<string, Captions>();
   for (const transcript of own) {
     const captions = placed.filter(
       (item) => item.captions.transcriptId === transcript.id,
@@ -1345,10 +1374,11 @@ export async function followEdit(
     );
     if (!followed) continue;
     result.timeline = followed.timeline;
+    laidOut.set(transcript.id, followed.captions);
     files.push(...followed.files);
     resized.push(...followed.resized);
   }
-  result.timeline = separateCaptions(result.timeline, placed);
+  result.timeline = separateCaptions(result.timeline, placed, laidOut);
   if (!size) return result;
   const written = new Set(files.map(({ sourceFile }) => sourceFile));
   for (const item of byFile.values()) {

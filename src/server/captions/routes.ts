@@ -48,6 +48,7 @@ import {
   captionsFrame,
   followTranscript,
   layoutCaptions,
+  lineStarts,
   placedCaptions,
   createCaptionsFile,
   endOfCaptions,
@@ -241,17 +242,26 @@ export function createCaptionRoutes(
               label: "Captions",
             },
           }) as const;
-        const span = { start: placement.startFrame, duration };
+        const span = { start: placement.startFrame, duration, mediaStart: 0 };
+        const starts = lineStarts(span, layout.captions, timeline.fps);
         const others = captioned.flatMap((item) => {
           const clip = timeline.clips.find(({ id }) => id === item.clipId);
           return clip
-            ? [{ clip, end: endOfCaptions(clip, item, [span], timeline.fps) }]
+            ? [
+                {
+                  clip,
+                  item,
+                  end: endOfCaptions(clip, item, starts, timeline.fps),
+                },
+              ]
             : [];
         });
         const end = endOfCaptions(
           span,
           layout,
-          others.map(({ clip }) => clip),
+          others.flatMap(({ clip, item }) =>
+            lineStarts(clip, item.captions, timeline.fps),
+          ),
           timeline.fps,
         );
         const open = timeline.tracks.filter(
