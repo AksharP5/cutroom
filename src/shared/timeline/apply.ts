@@ -17,8 +17,10 @@ import {
   micros,
   positionAtSource,
   retimedFrames,
+  secondsAtSource,
   secondsOf,
   sourceAt,
+  sourceSeconds,
   subtract,
 } from "./piece";
 import type { SourceTime } from "./piece";
@@ -877,6 +879,55 @@ function assertTrackKind(
   throw new TimelineError(
     "track_kind",
     `Clip ${name} is ${isAudioKind(kind) ? "audio" : "picture"} and track ${track.index} is ${track.kind === "audio" ? "an" : "a"} ${track.kind} track.`,
+  );
+}
+
+/** The clip with each scene change on the frame that now shows its source, after a speed change. */
+function scenesOnSource(clip: Clip, retimed: Clip, fps: Fps): Clip {
+  if (!clip.sceneSteps) return retimed;
+  const before = resolveClip(clip, fps);
+  const after = resolveClip(retimed, fps);
+  return {
+    ...retimed,
+    sceneSteps: retimeScenes(
+      clip.sceneSteps,
+      (frame) =>
+        Number(
+          firstFrame(
+            positionAtSource(
+              after,
+              sourceAt(before, frames(clip.start + frame, fps)),
+            ),
+            fps,
+          ),
+        ) - retimed.start,
+    ),
+  };
+}
+
+/** A clip on a new speed ramp, with its volume points, effect automation, keyframes and scenes still on the footage. */
+function rampedOnSource(clip: Clip, ramped: Clip, fps: Fps): Clip {
+  const before = resolveClip(clip, fps);
+  const after = resolveClip(ramped, fps);
+  const start = frameTime(clip.start, fps);
+  const moved = (seconds: number) =>
+    secondsAtSource(
+      after,
+      sourceSeconds(
+        sourceAt(before, micros(Math.round((start + seconds) * 1e6))),
+      ),
+    ) - start;
+  return scenesOnSource(
+    clip,
+    {
+      ...ramped,
+      automation: retimeAutomation(ramped.automation, moved),
+      keyframes: retimeKeyframes(
+        clip.keyframes,
+        (frame) => (moved(frameTime(frame, fps)) * fps.num) / fps.den,
+      ),
+    },
+    fps,
   );
 }
 
@@ -2298,7 +2349,13 @@ function run(
       const changed = new Map(fitted.clips.map((clip) => [clip.id, clip]));
       return {
         ...timeline,
-        clips: clips.map((clip) => changed.get(clip.id) ?? clip),
+        clips: clips.map((clip) => {
+          const retimed = changed.get(clip.id);
+          if (!retimed) return clip;
+          return takesSpeed(clip)
+            ? rampedOnSource(clip, retimed, fps)
+            : retimed;
+        }),
       };
     }
     case "setTiming": {
@@ -2482,30 +2539,19 @@ function run(
             const scale = clip.playbackRate / playbackRate;
             // A partner's start rounds to a frame, which moves its in-point under the points.
             const by = (mediaStart - resized.mediaStart!) / playbackRate;
-            resized.automation = retimeAutomation(clip.automation, scale, by);
+            resized.automation = retimeAutomation(
+              clip.automation,
+              (seconds) => seconds * scale + by,
+            );
             resized.keyframes = retimeKeyframes(
               clip.keyframes,
               (frame) => frame * scale + (by * fps.num) / fps.den,
             );
           }
-          if (!speedChanged || !clip.sceneSteps)
-            return [clip.id, resized] as const;
-          const before = resolveClip(clip, fps);
-          const after = resolveClip(resized, fps);
-          const sceneSteps = retimeScenes(
-            clip.sceneSteps,
-            (frame) =>
-              Number(
-                firstFrame(
-                  positionAtSource(
-                    after,
-                    sourceAt(before, frames(clip.start + frame, fps)),
-                  ),
-                  fps,
-                ),
-              ) - start,
-          );
-          return [clip.id, { ...resized, sceneSteps }] as const;
+          return [
+            clip.id,
+            speedChanged ? scenesOnSource(clip, resized, fps) : resized,
+          ] as const;
         }),
       );
       const retimed = clips.map((clip) => changed.get(clip.id) ?? clip);

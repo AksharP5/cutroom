@@ -102,13 +102,11 @@ export function offsetAutomation(automation: string, seconds: number) {
 }
 
 /**
- * Automation for the same media at another constant speed: each point's time is scaled by `scale`,
- * then moved `by` seconds later.
+ * Automation for the same media at another speed: `timeOf` gives each point's new time in seconds.
  */
 export function retimeAutomation(
   automation: string | null,
-  scale: number,
-  by: number,
+  timeOf: (seconds: number) => number,
 ) {
   if (!automation) return automation;
   const parsed = parseAutomation(automation);
@@ -122,10 +120,10 @@ export function retimeAutomation(
               ...lane,
               points: lane.points.map((point) => ({
                 ...point,
-                t: microseconds(point.t * scale),
+                t: microseconds(timeOf(point.t)),
               })),
             },
-            -by,
+            0,
           ),
     ),
   });
