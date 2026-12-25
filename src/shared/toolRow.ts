@@ -256,8 +256,7 @@ const cutroomTools: Record<
   layer_text_update: {
     verb: edited,
     kind: "edit",
-    object: (target) =>
-      target ? `text in layer ${target}` : "text in a layer",
+    object: (target) => (target ? `text in ${target}` : "text in a layer"),
   },
   motion_read: {
     verb: read,
@@ -267,7 +266,8 @@ const cutroomTools: Record<
   motion_update: {
     verb: ["Edited", "Editing", "Edit"],
     kind: "edit",
-    object: (target) => (target ? `${target} motion` : "authored motion"),
+    object: (target) =>
+      target ? `the motion of ${target}` : "authored motion",
   },
   motion_add_fade: {
     verb: ["Added", "Adding", "Add"],

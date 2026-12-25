@@ -235,7 +235,10 @@ export async function toolSubject(
     case "clip_versions_set":
     case "clip_versions_list":
     case "clip_version_show":
-    case "clip_version_keep": {
+    case "clip_version_keep":
+    case "motion_update":
+    case "motion_add_fade":
+    case "layer_text_update": {
       const clipId = text("clipId");
       return clipId
         ? editedClips(
@@ -251,11 +254,6 @@ export async function toolSubject(
     case "variables_instance_set":
     case "variables_set_default":
       return text("id");
-    case "motion_update":
-    case "motion_add_fade":
-      return text("clipId");
-    case "layer_text_update":
-      return text("layerId");
     case "variables_declare":
       return z.object({ id: z.string().trim().min(1) }).safeParse(args.variable)
         .data?.id;
