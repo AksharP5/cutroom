@@ -616,6 +616,21 @@ export class WebAudioTransport {
   }
 
   /**
+   * Captures a sound that is about to join the mix and lets it play unheard. Capturing it only as it
+   * joins would stop it for a moment and leave it behind the playhead.
+   */
+  rollSilently(el: HTMLMediaElement): boolean {
+    const sourceNode = this.acquireMediaElementSource(el);
+    if (!sourceNode || !this._ctx) return false;
+    const silence = this._ctx.createGain();
+    silence.gain.value = 0;
+    sourceNode.disconnect();
+    sourceNode.connect(silence);
+    silence.connect(this._ctx.destination);
+    return true;
+  }
+
+  /**
    * Route the browser's pitch-preserving HTMLMediaElement transport through the
    * same FX, automation, element-gain, and master graph used by final audio.
    * The media element remains the source-time/rate owner; Web Audio is strictly
