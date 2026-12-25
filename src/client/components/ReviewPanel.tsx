@@ -339,13 +339,20 @@ export function ReviewPanel({
   const [pointerInside, setPointerInside] = useState(false);
   const [focusInside, setFocusInside] = useState(false);
   const hold = pointerInside || focusInside;
-  const [held, setHeld] = useState<ReviewPass[] | null>(null);
+  const composition = useTimeline((state) => state.composition);
+  const [heldRows, setHeldRows] = useState<{
+    composition: string;
+    passes: ReviewPass[];
+  } | null>(null);
+  const setHeld = (passes: ReviewPass[]) =>
+    setHeldRows({ composition, passes });
+  const held = heldRows?.passes;
   const [outcomes, setOutcomes] = useState(new Map<string, string>());
-  if (hold && !held && reviewChanges) setHeld(changes);
-  if (!hold && held) {
-    setHeld(null);
+  // Another timeline has its own passes; the ones held here still wait on theirs.
+  if (heldRows && (!hold || heldRows.composition !== composition)) {
+    setHeldRows(null);
     setOutcomes(new Map());
-  }
+  } else if (hold && !held && reviewChanges) setHeld(changes);
   const settle = (groupIds: string[], outcome: string) =>
     setOutcomes((current) => {
       const next = new Map(current);
