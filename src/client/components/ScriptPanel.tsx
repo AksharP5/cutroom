@@ -58,7 +58,7 @@ import {
   ROOT_COMPOSITION,
   useTimeline,
 } from "../edit/timeline";
-import { transport } from "../edit/transport";
+import { transport, velocity } from "../edit/transport";
 import { frameTime } from "../../shared/timeline/time";
 import { durationLabel } from "../home";
 import { DRAG_THRESHOLD } from "../timeline/gesture";
@@ -827,11 +827,23 @@ export const ScriptPanel = memo(function ScriptPanel({
       for (const button of found) button.classList.remove("word-found");
     };
   }, [matches]);
+  /** Where the playhead was when Script last showed it. */
+  const followed = useRef<{ script: string; frame: number } | null>(null);
   // The word under the playhead is marked on the page directly: the playhead moves every frame
-  // of playback, and only a change of word touches the page.
+  // of playback, and only a change of word touches the page. The page keeps that word in view,
+  // unless someone scrolled away from it to read while the video plays.
   useEffect(() => {
     const list = wordList.current;
     if (!visible || !active || !list) return;
+    const onScreen = (word: Element | undefined) => {
+      const box = word?.getBoundingClientRect();
+      return (
+        !!box &&
+        box.bottom >
+          list.previousElementSibling!.getBoundingClientRect().bottom &&
+        box.top < list.nextElementSibling!.getBoundingClientRect().top
+      );
+    };
     const placed = words
       .flatMap(({ index, timelineStart: start, timelineEnd: end }) =>
         start === null || end === null ? [] : [{ index, start, end }],
@@ -839,7 +851,8 @@ export const ScriptPanel = memo(function ScriptPanel({
       .sort((a, b) => a.start - b.start);
     let marked: Element | null = null;
     let markedId: number | undefined;
-    const mark = () => {
+    let near: Element | undefined;
+    const mark = (moved: boolean) => {
       const { frame, fps } = transport.use.getState();
       const time = Math.round(frameTime(frame, fps) * 1_000_000) / 1_000_000;
       let low = 0;
@@ -850,12 +863,17 @@ export const ScriptPanel = memo(function ScriptPanel({
         else high = middle;
       }
       const found = placed[low - 1];
-      const word =
-        found &&
-        time < found.end &&
-        useTimeline.getState().composition === active.sourceFile
-          ? found
-          : undefined;
+      const open = useTimeline.getState().composition === active.sourceFile;
+      const word = open && found && time < found.end ? found : undefined;
+      if (open) {
+        followed.current = { script: active.id, frame };
+        const nearest = buttons.current?.[(found ?? placed[0])?.index ?? -1];
+        if (nearest !== near) {
+          if ((moved || onScreen(near)) && !onScreen(nearest))
+            nearest?.scrollIntoView({ block: "center" });
+          near = nearest;
+        }
+      }
       if (word?.index === markedId && (!marked || marked.isConnected)) return;
       markedId = word?.index;
       const current = word ? (buttons.current?.[word.index] ?? null) : null;
@@ -863,12 +881,20 @@ export const ScriptPanel = memo(function ScriptPanel({
       current?.setAttribute("data-current", "");
       marked = current;
     };
-    mark();
+    mark(
+      followed.current?.script !== active.id ||
+        followed.current.frame !== transport.use.getState().frame,
+    );
     const stopFrames = transport.use.subscribe((state, previous) => {
-      if (state.frame !== previous.frame || state.fps !== previous.fps) mark();
+      if (state.frame === previous.frame && state.fps === previous.fps) return;
+      const { num, den } = state.fps;
+      const played =
+        velocity(previous.state) !== 0 &&
+        Math.abs(state.frame - previous.frame) * den <= num;
+      mark(!played && !state.held);
     });
     const stopTimeline = useTimeline.subscribe((state, previous) => {
-      if (state.composition !== previous.composition) mark();
+      if (state.composition !== previous.composition) mark(true);
     });
     return () => {
       stopFrames();
