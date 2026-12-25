@@ -337,6 +337,23 @@ test("the adjustment is drawn after the lower footage and only across its interv
   expect(frameLayersAt(timeline, plan, 75, true)?.adjustments).toBeUndefined();
 });
 
+test("a cutout above a title is prepared ahead of a grade that starts later", () => {
+  const html = page(
+    '<video id="cutout" src="talk.mp4" muted data-start="1" data-duration="1" data-media-start="4" data-track-index="4" data-cutroom-matte="shrink:1;soften:1" style="' +
+      fill +
+      '"></video>' +
+      '<div id="look" class="clip" data-start="3" data-duration="1" data-track-index="5" data-cutroom-adjustment data-color-grading=\'{"adjust":{"saturation":-1}}\'></div>',
+  );
+  const plan = drawable(html);
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  const comesIn = (to: number) =>
+    appearances(timeline, plan, 0, to, true)
+      .filter(({ layer }) => layer.clip.id === "cutout")
+      .map(({ frame }) => frame);
+  expect(comesIn(60)).toEqual([30]);
+  expect(comesIn(120)).toEqual([30]);
+});
+
 test("only the frames under an authored grain layer need the native compositor", () => {
   const html = page(
     `<div id="grain" class="clip" data-start="1" data-duration="1.5" data-track-index="3" data-cutroom-adjustment data-color-grading='{"details":{"grain":0.7}}'></div>`,
