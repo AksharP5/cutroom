@@ -478,6 +478,8 @@ function renderAngles(
           loudness: state?.loudness,
           audioLoweredDb: state?.audioLoweredDb,
           captureNotes: state?.captureNotes,
+          encoder: state?.encoder,
+          gpuFailure: state?.gpuFailure,
           error: state?.error,
         };
       });

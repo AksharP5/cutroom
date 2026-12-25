@@ -36,7 +36,7 @@ for (const ending of ["cancel", "conflict", "all fail"]) {
       if (${ending === "cancel"} && outputPath.includes('camera')) {
         console.log('CUTROOM_RENDER:'+JSON.stringify({type:'progress',progress:50,stage:'Capturing frames'}));
         setInterval(()=>{},1000);
-      } else console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
+      } else console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete',encoder:'libx264',gpuFailure:'No NVENC'}));`,
     );
     const workers = createRenderWorkers({
       scratchDir: join(root, "scratch"),
@@ -94,6 +94,10 @@ for (const ending of ["cancel", "conflict", "all fail"]) {
         expect(job.files).toEqual([]);
       } else {
         expect(await readFile(join(root, "cut.mp4"), "utf8")).toBe("video");
+        expect(job.angles?.[0]).toMatchObject({
+          encoder: "libx264",
+          gpuFailure: "No NVENC",
+        });
         if (ending === "cancel") {
           expect(job.status).toBe("cancelled");
           expect(results).toEqual(["complete", "cancelled", "cancelled"]);
