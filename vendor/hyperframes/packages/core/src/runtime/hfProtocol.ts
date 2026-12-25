@@ -86,6 +86,8 @@ export interface HfProtocol {
     };
     /** Cutroom: a group's fader, or Main's trim when the id is null. */
     fade(groupId: string | null, gain: number): void;
+    /** Cutroom: mutes a group without moving its fader. */
+    silence(groupId: string, silent: boolean): void;
     /** Cutroom: where automation holds each of these groups' faders now. */
     faders(groupIds: string[]): Record<string, number>;
     /** Cutroom: peaks of clips entering a bus, by their track index. */
