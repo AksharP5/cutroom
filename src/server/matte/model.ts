@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { isMissing } from "../projects/path.ts";
 import { MATTE_MODEL } from "../../shared/matte.ts";
+import { processExited } from "../hyperframes/ownedDirectories.ts";
 
 /** The ONNX runtime version HyperFrames pins and installs for `remove-background`. */
 const RUNTIME = "onnxruntime-node@1.21.1";
@@ -71,6 +73,26 @@ export function hasRuntime({ runtime }: MatteModelPaths) {
   );
 }
 
+const partialPath = (weights: string, pid: number) => `${weights}.${pid}.part`;
+
+/** Removes the partial files of downloads that ended with their Cutroom, killed before it could. */
+export async function sweepDownloads({ weights } = matteModelPaths()) {
+  const directory = dirname(weights);
+  try {
+    for (const name of await readdir(directory)) {
+      const pid = Number(/\.([1-9]\d*)\.part$/.exec(name)?.[1]);
+      if (name === basename(partialPath(weights, pid)) && processExited(pid))
+        await rm(join(directory, name), { force: true });
+    }
+  } catch (error) {
+    if (!isMissing(error))
+      console.warn(
+        `Could not clean up unfinished downloads in ${directory}:`,
+        error,
+      );
+  }
+}
+
 /**
  * Fetches the weights into a partial file and renames it into place only when it is whole, so an
  * interrupted download is never taken for the model.
@@ -82,7 +104,7 @@ export async function downloadWeights(
   expected: WeightsFile = MODEL_FILE,
 ) {
   await mkdir(dirname(weights), { recursive: true });
-  const partial = `${weights}.${process.pid}.part`;
+  const partial = partialPath(weights, process.pid);
   const abort = new AbortController();
   const stop = () => abort.abort();
   signal.addEventListener("abort", stop);
