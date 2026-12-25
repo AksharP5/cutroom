@@ -645,6 +645,93 @@ test("a clip opens to rows of keyframes that select, move, copy and delete toget
   await expect.poll(saved).toEqual(before);
 });
 
+test("the selected clip's path shows on the picture, and dragging one of its points moves that keyframe in one undo step", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Path", width: 360, height: 640, duration: 2 },
+    box
+      .replace(
+        'data-width="640" data-height="360"',
+        'data-width="360" data-height="640"',
+      )
+      .replace(
+        "left:220px;top:130px;width:200px",
+        "left:30px;top:400px;width:100px",
+      )
+      .replace(
+        'data-track-index="0"',
+        'data-track-index="0" data-cutroom-keyframes="position 0 0 0, 0.5 0 0 ease-in, 1.5 150 -200"',
+      ),
+  );
+  const path = async () =>
+    (await readTimeline(request, project.id)).clips[0]?.keyframes?.position;
+  await page.goto(`/#project/${project.id}`);
+  await page.locator('[data-clip="box"]').click();
+  await seekFrame(page, 5);
+  const before = await path();
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  const scale = picture.width / 360;
+  const at = (x: number, y: number) =>
+    [picture.x + x * scale, picture.y + y * scale] as const;
+  const centre = async (frame: number) => {
+    const point = (await page
+      .locator(`.edit-select-path [data-point="${frame}"]`)
+      .boundingBox())!;
+    return [
+      Math.round((point.x + point.width / 2 - picture.x) / scale),
+      Math.round((point.y + point.height / 2 - picture.y) / scale),
+    ];
+  };
+  const drag = async (from: [number, number], to: [number, number]) => {
+    await page.mouse.move(...at(...from));
+    await page.mouse.down();
+    await page.keyboard.down("Control");
+    await page.mouse.move(...at(...to), { steps: 6 });
+  };
+  const release = async () => {
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+  };
+
+  // The last point is where the clip's centre is then, though the playhead is elsewhere.
+  await expect.poll(() => centre(45)).toEqual([230, 250]);
+  await drag([230, 250], [200, 150]);
+  await expect.poll(() => centre(45)).toEqual([200, 150]);
+  const live = page.frameLocator("iframe[data-live]").locator("#box");
+  await expect
+    .poll(() =>
+      live.evaluate((element) => {
+        const { x, y } = element.getBoundingClientRect();
+        return [Math.round(x), Math.round(y)];
+      }),
+    )
+    .toEqual([150, 100]);
+  expect(await path()).toEqual(before);
+  await release();
+  await expect.poll(path).toEqual([
+    { frame: 0, value: { x: 0, y: 0 }, ease: "linear" },
+    { frame: 15, value: { x: 0, y: 0 }, ease: "ease-in" },
+    { frame: 45, value: { x: 120, y: -300 }, ease: "linear" },
+  ]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(path).toEqual(before);
+
+  // Two points lie under the clip while it rests, and a drag there still moves the clip now.
+  await seekFrame(page, 5);
+  await drag([80, 450], [80, 500]);
+  await release();
+  await expect
+    .poll(path)
+    .toEqual([
+      { frame: 0, value: { x: 0, y: 0 }, ease: "linear" },
+      { frame: 5, value: { x: 0, y: 50 }, ease: "linear" },
+      ...before!.slice(1),
+    ]);
+});
+
 test("a handle on the line between two keyframes shapes the motion of every selected one, in the picture as it moves and in one undo step", async ({
   page,
   request,
