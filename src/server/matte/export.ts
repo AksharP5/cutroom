@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, rmdir } from "node:fs/promises";
 import { dirname, join, posix, relative } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import {
@@ -24,11 +23,35 @@ import {
   compositionWindows,
 } from "../timeline/composition.ts";
 import { localMediaInputOptions } from "../media/input.ts";
-import { projectPath } from "../projects/path.ts";
+import { processExited } from "../hyperframes/ownedDirectories.ts";
+import {
+  projectPath,
+  projectStatePath,
+  unavailableProjectFile,
+} from "../projects/path.ts";
 import type { MatteService } from "./service.ts";
 
 /** Where an export's cutouts are written: inside the project, so the render can read them, hidden. */
 export const EXPORT_FOLDER = `${MATTES_FOLDER}/.export`;
+
+/**
+ * Clears the cutouts of exports a closed server never finished. Another server, with its own data
+ * folder, can have the same project open and be exporting it now.
+ */
+export async function sweepCutouts(project: { path: string }) {
+  const parent = await projectStatePath(project, EXPORT_FOLDER).catch(
+    (error: unknown) => {
+      if (!unavailableProjectFile(error)) throw error;
+    },
+  );
+  if (!parent) return;
+  for (const name of await readdir(parent)) {
+    const owner = /^export-(\d+)-/.exec(name);
+    if (!owner || processExited(Number(owner[1])))
+      await rm(join(parent, name), { recursive: true, force: true });
+  }
+  if (!(await readdir(parent)).length) await rmdir(parent);
+}
 
 interface MattedVideo {
   src: string;
@@ -468,8 +491,7 @@ export async function prepareMatteExport(options: {
   const parent = await projectPath(options.project, EXPORT_FOLDER, true);
   await mkdirWithinProjectAsync(options.project.path, parent);
   // A folder only this export made: nothing already there, a link included, is written through.
-  const absolute = join(parent, randomUUID());
-  await mkdir(absolute);
+  const absolute = await mkdtemp(join(parent, `export-${process.pid}-`));
   const cleanup = () => rm(absolute, { recursive: true, force: true });
   try {
     const edits: { start: number; end: number; text: string }[] = [];

@@ -45,6 +45,7 @@ const reads = [
   "web_media_list",
   "fonts_list",
   "luts_list",
+  "beats_read",
   "timeline_joins",
   "library_search",
   "matte_status",

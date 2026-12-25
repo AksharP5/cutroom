@@ -1691,7 +1691,30 @@ type PictureOptions = {
     packets?: boolean,
   ) => Promise<string>;
 };
-const sources = new Map<string, Promise<SourcePictures | null>>();
+type SharedRead = {
+  pictures: Promise<SourcePictures | null>;
+  waiting: number;
+  stop: AbortController;
+};
+const sources = new Map<string, SharedRead>();
+
+/** One caller's wait on a shared read, which stops only once every caller has given up. */
+async function joinRead(key: string, read: SharedRead, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  read.waiting++;
+  const givenUp = Promise.withResolvers<never>();
+  const giveUp = () => givenUp.reject(signal?.reason);
+  signal?.addEventListener("abort", giveUp, { once: true });
+  try {
+    return await Promise.race([read.pictures, givenUp.promise]);
+  } finally {
+    signal?.removeEventListener("abort", giveUp);
+    if (--read.waiting === 0 && signal?.aborted) {
+      if (sources.get(key) === read) sources.delete(key);
+      read.stop.abort(signal.reason);
+    }
+  }
+}
 
 async function readCachedPictures(artifact: string) {
   try {
@@ -1776,13 +1799,15 @@ export async function sourcePictures(
   path: string,
   options: PictureOptions = {},
 ) {
-  const { signal, projectDir } = options;
+  const { projectDir } = options;
   const { original, revision } = await readPictureRevision(path);
   const key = pictureIndexKey(revision);
   const memoKey = `${projectDir ?? ""}\0${key}`;
   const cached = sources.get(memoKey);
-  if (cached) return cached;
+  if (cached) return joinRead(memoKey, cached, options.signal);
 
+  const stop = new AbortController();
+  const { signal } = stop;
   const probe =
     options.probe ??
     (async (args, abort, packets) => {
@@ -1838,12 +1863,13 @@ export async function sourcePictures(
     }
     return { ...data, path: original };
   })();
-  sources.set(memoKey, pending);
+  const shared = { pictures: pending, waiting: 0, stop };
+  sources.set(memoKey, shared);
   pending.catch(() => {
-    if (sources.get(memoKey) === pending) sources.delete(memoKey);
+    if (sources.get(memoKey) === shared) sources.delete(memoKey);
   });
   if (sources.size > 16) sources.delete(sources.keys().next().value!);
-  return pending;
+  return joinRead(memoKey, shared, options.signal);
 }
 
 export const nativeTimestamp = (source: SourcePictures, ordinal: number) =>

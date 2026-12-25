@@ -8,7 +8,11 @@ import { localMediaPath } from "../../shared/media.ts";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors.ts";
 import { projectSourceTypes } from "../../shared/sourcePaths.ts";
-import { isMissing, projectWritePath, rootHtmlFiles } from "./path.ts";
+import {
+  projectWritePath,
+  rootHtmlFiles,
+  unavailableProjectFile,
+} from "./path.ts";
 
 export function sourceReferences(source: string, path: string): string[] {
   const quoted = (text: string) =>
@@ -73,6 +77,10 @@ export async function projectEditedAt(project: Project) {
   /** With `timelines`, a starting file counts only when it is a composition. */
   const follow = async (pending: Set<string>, timelines = false) => {
     const starts = new Set(pending);
+    const link = (path: string) => {
+      starts.delete(path);
+      pending.add(path);
+    };
     for (const path of pending) {
       if (path.split("/").some(isProjectIgnoredDir)) continue;
       try {
@@ -96,7 +104,12 @@ export async function projectEditedAt(project: Project) {
                 composition: /data-composition-id\s*=/.test(source),
               }));
         parsed.set(absolute, read);
-        if (timelines && starts.has(path) && !read.composition) continue;
+        if (timelines && starts.has(path) && !read.composition) {
+          // A timeline read later can still link it.
+          visited.delete(absolute);
+          pending.delete(path);
+          continue;
+        }
         newest = Math.max(newest ?? -Infinity, info.mtimeMs);
         for (const url of read.references) {
           const linked = localMediaPath(path, url.trim());
@@ -108,23 +121,16 @@ export async function projectEditedAt(project: Project) {
             try {
               await projectWritePath(project, linked);
             } catch (error) {
-              if (error instanceof HttpError && error.status === 404) {
-                pending.add(rooted);
-                continue;
-              }
               if (error instanceof HttpError && error.status === 403) continue;
-              throw error;
+              if (!unavailableProjectFile(error)) throw error;
+              link(rooted);
+              continue;
             }
           }
-          pending.add(linked);
+          link(linked);
         }
       } catch (error) {
-        if (
-          isMissing(error) ||
-          (error instanceof HttpError && [403, 404].includes(error.status))
-        )
-          continue;
-        throw error;
+        if (!unavailableProjectFile(error)) throw error;
       }
     }
   };

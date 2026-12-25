@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   mkdtemp,
+  readFile,
   rename,
   rm,
   truncate,
@@ -280,6 +281,52 @@ test.skipIf(!tools)(
 
       // HyperFrames plays H.264 itself, so nothing is made for it.
       expect((await ready(proxyOf("screen.mp4"))).status).toBe(422);
+    } finally {
+      await routes.dispose();
+      await fixture.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!tools)(
+  "a source with only its colour matrix written still gets an editing proxy, in BT.709",
+  async () => {
+    const fixture = await projectFixture();
+    const routes = createMediaRoutes(
+      fixture.store,
+      createMediaService({ nvenc: async () => false }),
+    );
+    fixture.app.route("/api/cutroom", routes);
+    try {
+      const project = await fixture.store.create({ name: "Camera tags" });
+      const plain = join(fixture.directory, "plain.mov");
+      await numbered(plain, "prores", { seconds: 0.2, size: "640x360" });
+      const source = join(project.path, "camera.mov");
+      Bun.spawnSync([
+        ...["ffmpeg", "-v", "error", "-i", plain, "-c", "copy"],
+        ...["-color_primaries", "bt709", "-color_trc", "bt709"],
+        ...["-colorspace", "bt709", source],
+      ]);
+      // The colour box holds the primaries, transfer and matrix; 0 is FFmpeg's "reserved".
+      const bytes = await readFile(source);
+      bytes.set([0, 0, 0, 0, 0, 1], bytes.indexOf("colrnclc") + 8);
+      await writeFile(source, bytes);
+      const response = await ready(() =>
+        fixture.request(`/projects/${project.id}/media/proxy?path=camera.mov`),
+      );
+      const proxy = join(fixture.directory, "proxy.mp4");
+      await writeFile(proxy, Buffer.from(await response.arrayBuffer()));
+      const colours = (path: string) =>
+        Bun.spawnSync([
+          ...["ffprobe", "-v", "error", "-select_streams", "v:0"],
+          ...["-show_entries", "stream=color_space,color_primaries"],
+          ...["-of", "csv=p=0", path],
+        ])
+          .stdout.toString()
+          .trim();
+      expect(colours(source)).toBe("bt709,reserved");
+      expect(colours(proxy)).toBe("bt709,bt709");
     } finally {
       await routes.dispose();
       await fixture.close();

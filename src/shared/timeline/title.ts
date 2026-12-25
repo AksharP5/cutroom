@@ -1,5 +1,7 @@
 import type { Clip, Fps, Title, TitleEdit } from "./schema";
 
+/** How long a title inserted without a duration shows. */
+export const TITLE_SECONDS = 5;
 /** Default entrance and exit lengths in seconds, rounded to the timeline's frames. */
 const DEFAULT_IN_SECONDS = 0.4;
 const DEFAULT_OUT_SECONDS = 0.3;

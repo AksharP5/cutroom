@@ -33,6 +33,12 @@ const run = (label: string, command: Parameters<typeof editTimeline>[2]) => {
   if (projectId) void editTimeline(projectId, label, command);
 };
 
+/** One function for every render: React calls a new ref again, which would select the words being typed. */
+const selectName = (input: HTMLInputElement | null) => {
+  input?.focus({ preventScroll: true });
+  input?.select();
+};
+
 type VersionedClip = Clip & Required<Pick<Clip, "versions">>;
 
 /** The count on a clip with versions, which opens the list of them. */
@@ -244,10 +250,7 @@ function VersionsMenu({
                 aria-label="Version name"
                 defaultValue={version.name}
                 maxLength={60}
-                ref={(element) => {
-                  element?.focus({ preventScroll: true });
-                  element?.select();
-                }}
+                ref={selectName}
                 onBlur={() => finishRename()}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" && event.key !== "Escape") return;

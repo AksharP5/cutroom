@@ -35,6 +35,9 @@ const CUT_ROUNDING = 1e-4;
  * Pieces of one recording that a razor cut at a constant speed share one stretch. Stretched
  * apart, they click or drop out where they meet. A piece joins the one before it when it starts
  * on the sample that one ended on and its source carries straight on.
+ *
+ * A slowed piece uses the ramp stretcher even on its own: FFmpeg's tempo filter plays slowed
+ * sound ahead of its picture, by an amount that depends on the sound.
  */
 function shareStretches(audios: AudioElement[]): AudioElement[] {
   type Sped = AudioElement & {
@@ -73,12 +76,13 @@ function shareStretches(audios: AudioElement[]): AudioElement[] {
     } else groups.push({ first: piece, end, members: [piece] });
   }
   const shared = new Map<AudioElement, AudioElement["rampRun"]>();
-  for (const { first, end, members } of groups)
-    if (members.length > 1)
+  for (const { first, end, members } of groups) {
+    const slowed = first.playbackRate < 1;
+    if (slowed || members.length > 1)
       for (const member of members)
         shared.set(member, {
           run: {
-            points: [],
+            points: slowed ? [{ t: 0, v: first.playbackRate }] : [],
             zero: Math.round(first.mediaStart * 1e6),
             phase: ["0", "1"],
             first: 0,
@@ -87,6 +91,7 @@ function shareStretches(audios: AudioElement[]): AudioElement[] {
           to: member.samples.end - first.samples.start,
           frames: end - first.samples.start,
         });
+  }
   return audios.map((audio) => {
     const rampRun = shared.get(audio);
     return rampRun ? { ...audio, rampRun } : audio;

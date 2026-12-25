@@ -8,6 +8,7 @@ import type { RateSpec } from "@hyperframes/core";
 import { z } from "zod";
 import { localMediaInputOptions } from "../media/input.ts";
 import { prepareRampRun, prepareStretch, sliceRun } from "./rampAudio.ts";
+import { runBuildFrames } from "../../shared/timeline/rampRuns.ts";
 import type { RampRun, RunSlice } from "../../shared/timeline/rampRuns.ts";
 
 const clockProbe = z.object({
@@ -133,7 +134,7 @@ async function localDecoder(
 
 /**
  * Prepare a ramp run from a local source, as the media service does for the viewer and export,
- * long enough to cover `frames`.
+ * long enough to cover `frames`. `keepDepth` keeps a 24-bit source at 24 bits.
  */
 export async function prepareLocalRun(
   source: string,
@@ -142,12 +143,15 @@ export async function prepareLocalRun(
   frames: number,
   signal?: AbortSignal,
   timeout?: number,
+  keepDepth = false,
 ) {
+  const decode = await localDecoder(source, signal, timeout);
+  const deep = keepDepth && runBuildFrames(frames) / 48_000 <= MAX_DEEP_SECONDS;
   return prepareRampRun(
     output,
     run,
     frames,
-    await localDecoder(source, signal, timeout),
+    (path, start, seconds) => decode(path, start, seconds, 1, deep),
     signal,
   );
 }
@@ -179,7 +183,7 @@ const madeRuns = new Map<string, Promise<string | null>>();
 
 /**
  * The export mixer's input for a piece: its samples of the run. A run without points is the
- * constant `playbackRate`, stretched as HyperFrames stretches an uncut clip. The server prepares
+ * constant `playbackRate`, sped up as HyperFrames speeds up an uncut clip. The server prepares
  * ramp runs before the render and passes their files. Any other run is made once here.
  */
 export async function sliceLocalRun(
@@ -192,10 +196,7 @@ export async function sliceLocalRun(
 ) {
   let path = file;
   if (!path) {
-    const constant =
-      !run.points.length && typeof playbackRate === "number"
-        ? playbackRate
-        : null;
+    const constant = typeof playbackRate === "number" ? playbackRate : null;
     const directory = join(dirname(output), ".ramp-runs");
     const key = `${directory}\0${source}\0${JSON.stringify(run)}\0${constant}\0${frames}`;
     let made = madeRuns.get(key);
@@ -207,8 +208,16 @@ export async function sliceLocalRun(
       const target = join(directory, `${madeRuns.size}.wav`);
       made = mkdir(directory, { recursive: true })
         .then(async () =>
-          constant === null
-            ? prepareLocalRun(source, target, run, frames, signal, timeout)
+          constant === null || run.points.length
+            ? prepareLocalRun(
+                source,
+                target,
+                run,
+                frames,
+                signal,
+                timeout,
+                constant !== null,
+              )
             : (await localDecoder(source, signal, timeout))(
                 target,
                 run.zero / 1e6,

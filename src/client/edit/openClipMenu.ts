@@ -8,6 +8,8 @@ import { clipName } from "../../shared/timeline/labels";
 import { canBecomeLook, layerToLook } from "../../shared/timeline/look";
 import { ApiError, api, json } from "../api";
 import { freezeAt } from "./keys";
+import { beatsIn } from "../../shared/timeline/beats";
+import { editBeats, useBeats } from "./beats";
 import { clipMenuItems } from "./clipMenu";
 import { copyGrade, hasCopiedGrade, pasteGrade } from "./copyGrade";
 import { editTimeline, hasClipboard, stillOpen, useTimeline } from "./timeline";
@@ -253,6 +255,13 @@ export function openClipMenu(
           () => measureBeds(projectId, view.composition, "carve", beds, voices),
           `Carving ${bedNames(beds)}…`,
         ),
+      beats: beatsIn(
+        useBeats.getState().files,
+        view.composition,
+        view.timeline.fps,
+      ),
+      onBeats: (clip, edit) =>
+        void editBeats(projectId, view.composition, clip, edit),
       onSync: (clips) =>
         void applyPlan(
           projectId,

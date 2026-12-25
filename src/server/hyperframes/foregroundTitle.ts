@@ -120,6 +120,10 @@ export function foregroundDocument(
   if (!scripted)
     for (const element of children(head))
       if (element.tagName === "script") defaultTreeAdapter.detachNode(element);
+  // The browser draws whole frames wherever motion blur changes the picture.
+  root.attrs = root.attrs.filter(
+    ({ name }) => !name.startsWith("data-motion-blur"),
+  );
   root.attrs.find(({ name }) => name === "data-duration")!.value = String(
     frameTime(duration, fps),
   );
@@ -134,6 +138,23 @@ export function foregroundDocument(
     flatten: false,
     handles: new Map(),
   });
+}
+
+/** Whether a managed title is entering or leaving at each of its frames. Undefined for any other element. */
+export function titleChanges(element: Element, fps: Fps) {
+  if (!foregroundId(element, fps)) return;
+  const attrs = Object.fromEntries(
+    element.attrs.map(({ name, value }) => [name, value]),
+  );
+  const duration = Number(attrs["data-duration"]);
+  const entrance = Number(attrs["data-title-in-duration"]);
+  const exit = Number(attrs["data-title-out-duration"]);
+  // The stylesheet shrinks an entrance and exit longer than the clip together.
+  const fit = Math.min(1, duration / Math.max(entrance + exit, 0.001));
+  const frame = fps.den / fps.num;
+  const entering = Math.ceil((entrance * fit) / frame);
+  const exiting = Math.floor((duration - exit * fit) / frame);
+  return (index: number) => index <= entering || index >= exiting;
 }
 
 /**
@@ -153,23 +174,16 @@ export function titleMotion(html: string, id: string, fps: Fps) {
     }
   };
   const element = find(parse(html));
-  if (!element || foregroundId(element, fps) !== id) return;
+  const changes = element && titleChanges(element, fps);
+  if (!changes) return;
   const attrs = Object.fromEntries(
     element.attrs.map(({ name, value }) => [name, value]),
   );
   const start = Number(attrs["data-start"]);
   const duration = Number(attrs["data-duration"]);
-  const entrance = Number(attrs["data-title-in-duration"]);
-  const exit = Number(attrs["data-title-out-duration"]);
-  // The stylesheet shrinks an entrance and exit longer than the clip together.
-  const fit = Math.min(1, duration / Math.max(entrance + exit, 0.001));
   const frame = fps.den / fps.num;
-  const frames = Math.round(duration / frame);
-  const entering = Math.ceil((entrance * fit) / frame);
-  const exiting = Math.floor((duration - exit * fit) / frame);
-  const edges: number[] = [];
-  for (let index = 0; index < frames; index++)
-    if (index <= entering || index >= exiting)
-      edges.push(start + index * frame);
+  const edges = Array.from({ length: Math.round(duration / frame) }).flatMap(
+    (_, index) => (changes(index) ? [start + index * frame] : []),
+  );
   return { start, end: start + duration, edges };
 }
