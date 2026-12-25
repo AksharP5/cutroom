@@ -625,6 +625,26 @@ test("a cross dissolve blends the cut it reveals from the source, each side grad
   expect(
     runs(html([{ type: "setClip", clipId: "a", opacity: 0.5 }]))[1],
   ).toEqual([53, 68, "a shows what lies beneath it"]);
+  // Where the cuts leave bars, a title over the dissolve must not let the look grade the bars.
+  const narrow = { scaleX: 0.8, scaleY: 0.8 };
+  expect(
+    runs(
+      html([
+        { type: "setClip", clipId: "a", ...narrow },
+        { type: "setClip", clipId: "b", ...narrow },
+        {
+          type: "insert",
+          track: 1,
+          at: 50,
+          clip: { kind: "title", id: "name", text: "Name", duration: 30 },
+        },
+      ]),
+    ).find(([start]) => start === 53),
+  ).toEqual([
+    53,
+    68,
+    "A colour adjustment grades a dissolve over the page colour",
+  ]);
 });
 
 test("a blended clip draws from the source over the footage beneath it, except where something else must draw first", () => {
