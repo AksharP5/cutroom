@@ -1112,8 +1112,15 @@ test("project switches and reload refuse to abandon a recording or a failed save
     await uploading;
     await route.fulfill({ status: 503, json: { error: "Unavailable" } });
   });
-  await page.keyboard.press("Space");
-  await projects.click();
+  // Projects is pressed before the microphone has handed over the take.
+  const sent = page.waitForRequest("**/upload?dir=assets/voiceover");
+  await page.evaluate(() => {
+    for (const label of ["Stop voiceover", "Projects"])
+      document
+        .querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+        .click();
+  });
+  await sent;
   await expect(page.locator(".toast")).toContainText("finish saving");
   releaseUpload();
   await expect(page.locator(".toast")).toContainText(
