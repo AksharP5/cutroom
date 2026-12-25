@@ -353,7 +353,8 @@ export function editLabel(
             const tracks = [trackName(command.track)];
             if (command.linkedAudio?.track !== undefined)
               tracks.push(trackName(command.linkedAudio.track));
-            return `Overwrite ${tracks.join(" and ")} from ${time(command.at)} to ${time(command.at + command.clip.duration)} with ${name}`;
+            const { duration } = command.clip;
+            return `Overwrite ${tracks.join(" and ")} from ${time(command.at)}${duration === undefined ? "" : ` to ${time(command.at + duration)}`} with ${name}`;
           }
           return pending
             ? `Add ${name} at ${time(command.at)}${command.mode !== "place" ? ` with ${command.mode}` : ""}`
