@@ -561,6 +561,8 @@ export function editLabel(
             );
           return `${parts.join("; ") || (pending ? fallback : "")}${named && (pending || parts.length) ? ` for ${target([command.clipId])}` : ""}`;
         }
+        case "recordMove":
+          return `${pending ? "Record" : "Recorded"} a move${named ? ` on ${target([command.clipId])}` : ""}`;
         case "setKeyframe":
         case "removeKeyframe":
         case "moveKeyframe": {

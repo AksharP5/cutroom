@@ -1,6 +1,10 @@
 import type { z } from "zod";
 import { withoutFlatHolds } from "./mix";
-import { KEYFRAME_PROPERTIES, KeyframeValueSchemas } from "./schema";
+import {
+  KEYFRAME_PROPERTIES,
+  KeyframeValueSchemas,
+  MAX_KEYFRAMES,
+} from "./schema";
 import type {
   Clip,
   KeyframeEase,
@@ -441,6 +445,65 @@ export function setKeyframe<P extends KeyframeProperty>(
       ),
     ),
     frame,
+  );
+}
+
+export type PathPoint = Point & { frame: number };
+
+/** Points of a path whose straight moves pass within `tolerance` of all the others. */
+function thinPath(points: readonly PathPoint[], tolerance: number) {
+  const kept = new Set([0, points.length - 1]);
+  const spans: [number, number][] = [[0, points.length - 1]];
+  for (let span = spans.pop(); span; span = spans.pop()) {
+    const [first, last] = span;
+    const from = points[first]!;
+    const to = points[last]!;
+    let far = { index: 0, by: tolerance };
+    for (let index = first + 1; index < last; index++) {
+      const { frame, x, y } = points[index]!;
+      const at = lerpPoint(
+        from,
+        to,
+        (frame - from.frame) / (to.frame - from.frame),
+      );
+      const by = Math.hypot(x - at.x, y - at.y);
+      if (by > far.by) far = { index, by };
+    }
+    if (!far.index) continue;
+    kept.add(far.index);
+    spans.push([first, far.index], [far.index, last]);
+  }
+  return points.filter((_, index) => kept.has(index));
+}
+
+/** Position keyframes along `points`, in place of the ones between the first point and the last. */
+export function recordMove(
+  clip: Clip,
+  points: readonly PathPoint[],
+  tolerance: number,
+): Clip {
+  const track = tracksOf(clip).position ?? [];
+  const start = points[0]!.frame;
+  const end = points.at(-1)!.frame;
+  const others = track.filter(({ frame }) => frame < start || frame > end);
+  let path = thinPath(points, tolerance);
+  for (
+    let reach = tolerance || 0.5;
+    path.length + others.length > MAX_KEYFRAMES && path.length > 2;
+    reach *= 2
+  )
+    path = thinPath(points, reach);
+  return withTrack(
+    clip,
+    "position",
+    [
+      ...others,
+      ...path.map(({ frame, x, y }) => ({
+        frame,
+        value: { x, y },
+        ease: frame === end ? easeInto(track, end) : ("linear" as const),
+      })),
+    ].sort((a, b) => a.frame - b.frame),
   );
 }
 

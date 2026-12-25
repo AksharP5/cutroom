@@ -155,6 +155,14 @@ To shape the motion between two keyframes, press the line between them, or choos
 
 Each change is one undo step. One clip is open at a time, and Shift+C or the arrow closes it.
 
+To record a move by hand:
+
+1. Put the playhead where the move starts and select the clip.
+2. Press Alt+R, or right-click the clip and choose Record move.
+3. Drag the clip on the picture. Playback starts with the drag, and the clip follows the pointer until you let go or the clip ends. Hold Shift to keep to one direction.
+
+The move saves as Position keyframes, only as many as its path needs, in one undo step. They replace the Position keyframes in the stretch you recorded and leave the others. Esc during the drag drops the take, and Esc again stops recording.
+
 From the keyboard:
 
 - `[` and `]` move the playhead to the previous and next keyframe of the selected clips, or of every clip when none is selected.
@@ -673,6 +681,7 @@ The timeline is a projection of composition HTML in integer frames: a clip start
 - `setClip.x` and `setClip.y` set additive offsets in composition pixels, with positive X moving right and positive Y moving down. Null or zero clears an axis. These edit only the named visual clip, leaving linked audio in place. Preview and export use the same captured native baselines. [Position semantics and runtime limits](mcp.md#timeline).
 - `setClip.scale`, `scaleX`, `scaleY`, `rotation` and `crop` set a visual clip's inline `scale`, `rotate` and `clip-path: inset()`, leaving every other declaration in its `style` as written. 100%, 0° and an empty crop remove the declaration. [Transform semantics](mcp.md#timeline).
 - `setKeyframe`, `removeKeyframe` and `moveKeyframe` animate a visual clip's Position, Scale, Rotation, Crop or Opacity with keyframes at clip-local frames. A keyframed property has no static value, and `setClip` refuses it. Trims, ripples and razors keep each keyframe on its frame of content. [Keyframe semantics](mcp.md#keyframes).
+- `recordMove` moves a visual clip along a path of points and saves it as Position keyframes, thinned to what the path needs. [Keyframe semantics](mcp.md#keyframes).
 - `setVersions` gives a scene, image, video or audio clip 2 to 12 versions and shows one. A media version can also set its `sourceIn` in seconds; `setVersion` shows another; `keepVersion` keeps one and drops the rest from the clip. Each is one undo step. The clip's host mounts only the active version, so preview, export, lint and audio see that file alone; the list is the `data-cutroom-versions` attribute, which travels with the clip through every edit. A razor leaves the whole list on both pieces, each showing what the clip showed. [Versions](mcp.md#versions).
 - `setClip.text` replaces a text element's words. Newlines become `<br>`, the words are HTML-escaped, and the whitespace around them in the source stays. Media, elements without text, text with markup inside it, preformatted text, and text a script writes by id are refused. [Text semantics](mcp.md#timeline).
 - `insert` with a video, image or audio clip needs its file to be in the project. A missing file refuses the whole edit with `not_found` and is named in the error. Files that go missing later leave their clips in place, marked Media offline.

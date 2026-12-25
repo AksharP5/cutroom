@@ -23,6 +23,7 @@ import {
   planeOf,
   snapLines,
   snapTurn,
+  takePath,
   turnBetween,
 } from "./pictureDrag";
 import type { Corner } from "./pictureDrag";
@@ -39,6 +40,7 @@ import {
 import type { Placement } from "./inspector/Keyframes";
 import {
   cancelPositionPreview,
+  commitKeyframePreview,
   commitPositionPreview,
   hitPicture,
   watchPicture,
@@ -51,8 +53,17 @@ import {
   useTextEdit,
 } from "./preview";
 import { openClipMenu } from "./openClipMenu";
+import { showHudAction } from "./hud";
+import {
+  disarmRecordMove,
+  recordMoveCommand,
+  startTake,
+  TAKE_REACH,
+  useRecordMove,
+} from "./recordMove";
+import type { Take } from "./recordMove";
 import { editTimeline, useTimeline } from "./timeline";
-import { useTransport } from "./transport";
+import { transport, useTransport } from "./transport";
 
 /** Travel before a press becomes a drag, as on the timeline. */
 const DRAG_PX = 3;
@@ -284,7 +295,13 @@ interface Press {
   toggle: boolean;
   /** Null until the preview answers what lies under the press. */
   hits: PictureHit[] | null;
-  latest: { client: Offset; axis: boolean; bypass: boolean };
+  latest: {
+    client: Offset;
+    /** Page time of the event. */
+    at: number;
+    axis: boolean;
+    bypass: boolean;
+  };
   /** Pointer-up can leave this press waiting for its hit reply. */
   released: boolean;
   drag:
@@ -292,6 +309,8 @@ interface Press {
         box: PictureBox | null;
         /** The other clips drawn on the picture, once the preview says where. */
         others: PictureBox[];
+        /** Set while the drag records a move. */
+        take: Take | null;
       })
     | null;
   /** A drag that began over nothing, or on a locked track, moves nothing. */
@@ -336,9 +355,12 @@ export function PictureSelect({
     clip &&
     view?.timeline.tracks.find((track) => track.index === clip.track)?.locked,
   );
+  const armed = useRecordMove((state) => state.clipId);
+  const recording = useRecordMove((state) => state.recording);
   /** Only a clip whose Transform fields can be edited has handles. */
   const shapeable =
     active &&
+    !armed &&
     clip !== null &&
     !locked &&
     !clip.adjustment &&
@@ -694,11 +716,17 @@ export function PictureSelect({
         end(true);
         return;
       }
-      const hit = pickHit(
-        pickable(view.timeline, current.hits),
-        clip?.id ?? null,
-        current.cycle,
-      );
+      const hits = pickable(view.timeline, current.hits);
+      const armed = useRecordMove.getState().clipId;
+      // A take moves the clip it was readied for, whatever is drawn over it.
+      const hit = armed
+        ? (hits.find(({ clipId }) => clipId === armed) ?? null)
+        : pickHit(hits, clip?.id ?? null, current.cycle);
+      if (armed && (!moved || current.released || !hit)) {
+        if (current.released) end(true);
+        else current.idle = true;
+        return;
+      }
       if (!moved) {
         end(false);
         // A click that picks something else, or nothing, leaves the arrows with the playhead.
@@ -726,8 +754,10 @@ export function PictureSelect({
         to: from,
         box: hit.box,
         others: [],
+        take: null,
       };
       current.drag = drag;
+      if (armed) drag.take = startTake(target, () => end(false));
       // Other clips join the snap lines when the preview answers; the drag never waits for them.
       if (!current.released)
         void shownClips().then(
@@ -748,6 +778,7 @@ export function PictureSelect({
     const { drag, latest: pointer } = current;
     const snapping =
       useTimeline.getState().snapping &&
+      !drag.take &&
       !pointer.bypass &&
       // An overridden Position moves the picture by some other amount than the offset.
       !usePositionWarning.getState().warning;
@@ -768,6 +799,7 @@ export function PictureSelect({
       x: dx ? Math.round(drag.from.x + dx) : drag.from.x,
       y: dy ? Math.round(drag.from.y + dy) : drag.from.y,
     };
+    drag.take?.placed.push({ ...drag.to, at: pointer.at });
     show(drag);
     if (current.released) end(false);
     else showGuides(guides);
@@ -784,8 +816,46 @@ export function PictureSelect({
       return;
     }
     if (!current.released) useWorkspace.setState({ gesture: false });
-    if (cancel) restore(current.drag);
+    if (current.drag.take) endTake(current.drag, current.drag.take, cancel);
+    else if (cancel) restore(current.drag);
     else commit(current.drag);
+  };
+  /** Saves a take as one edit. Esc, or a take too short to move, leaves the clip ready for another. */
+  const endTake = (move: Move, take: Take, cancel: boolean) => {
+    take.stop();
+    const path = takePath(take);
+    const last = path.at(-1);
+    if (cancel || !last || path.length < 2) {
+      restore(move);
+      transport.seek(take.start);
+      return;
+    }
+    const { clip, timeline, to } = move;
+    // The clip stays where it was let go.
+    Object.assign(last, to);
+    transport.seek(last.frame);
+    usePictureMove.setState({ move: null });
+    disarmRecordMove();
+    const { projectId } = latest.current;
+    const commit = () =>
+      editTimeline(
+        projectId,
+        "Record move",
+        () => [
+          recordMoveCommand(
+            clip,
+            path.map((point) => ({
+              ...point,
+              frame: point.frame - clip.start,
+            })),
+            TAKE_REACH / latest.current.scale.x,
+          ),
+        ],
+        timeline,
+      );
+    void (isKeyed(clip, "position")
+      ? commitKeyframePreview(commit)
+      : commitPositionPreview(commit));
   };
 
   const endNudge = (cancel: boolean) => {
@@ -805,6 +875,20 @@ export function PictureSelect({
         hover.current.cycle = event.altKey;
         if (hover.current.hits) drawHover();
         else probe();
+      }
+      if (
+        !current &&
+        event.key === "Escape" &&
+        event.type === "keydown" &&
+        useRecordMove.getState().clipId &&
+        event.target instanceof Node &&
+        (event.target === document.body ||
+          surface.current?.contains(event.target))
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        disarmRecordMove();
+        return;
       }
       const held = shaping.current;
       if (held) {
@@ -830,6 +914,7 @@ export function PictureSelect({
         return;
       }
       if (!current.drag || current.released) return;
+      current.latest.at = event.timeStamp;
       current.latest.axis = event.shiftKey;
       current.latest.bypass = event.ctrlKey || event.metaKey;
       act(current);
@@ -878,6 +963,15 @@ export function PictureSelect({
     }
   }, [active]);
   useEffect(() => () => endNudge(false), [clip?.id]);
+  useEffect(() => {
+    if (armed && (!active || armed !== clip?.id)) disarmRecordMove();
+  }, [armed, active, clip?.id]);
+  useEffect(() => disarmRecordMove, []);
+  useEffect(() => {
+    if (!armed) return;
+    showHudAction(transport, { kind: "record", recording });
+    return () => showHudAction(transport, { kind: "record", recording: null });
+  }, [armed, recording]);
 
   return (
     <div
@@ -992,6 +1086,7 @@ export function PictureSelect({
           hits: null,
           latest: {
             client,
+            at: event.timeStamp,
             axis: event.shiftKey,
             bypass: event.ctrlKey || event.metaKey,
           },
@@ -1063,6 +1158,7 @@ export function PictureSelect({
         }
         current.latest = {
           client: { x: event.clientX, y: event.clientY },
+          at: event.timeStamp,
           axis: event.shiftKey,
           bypass: event.ctrlKey || event.metaKey,
         };
@@ -1130,6 +1226,7 @@ export function PictureSelect({
           // An unanswered pick must use the released gesture even if the keys change next.
           current.latest = {
             client: { x: event.clientX, y: event.clientY },
+            at: event.timeStamp,
             axis: event.shiftKey,
             bypass: event.ctrlKey || event.metaKey,
           };

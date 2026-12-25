@@ -283,3 +283,34 @@ export function snapTurn(degrees: number, step: boolean, snapping: boolean) {
   if (snapping && Math.abs(degrees - eighth) <= 2) return eighth;
   return Number(degrees.toFixed(1));
 }
+
+/** Where a recorded drag put the clip, and the page time of the pointer event that put it there. */
+export type Placed = Point & { at: number };
+
+/** Where the pointer had the clip at each frame, by the pointer's own times rather than the page's. */
+export function takePath({
+  frames,
+  placed,
+}: {
+  /** The timeline frames that played, each with the page time it was due. */
+  frames: ReadonlyMap<number, number>;
+  placed: readonly Placed[];
+}) {
+  let next = 0;
+  let due = -Infinity;
+  return [...frames].map(([frame, time]) => {
+    due = Math.max(due, time);
+    while (next < placed.length && placed[next]!.at <= due) next++;
+    const from = placed[Math.max(0, next - 1)]!;
+    const to = placed[next] ?? from;
+    const share =
+      to.at > from.at
+        ? Math.max(0, Math.min(1, (due - from.at) / (to.at - from.at)))
+        : 0;
+    return {
+      frame,
+      x: Number((from.x + (to.x - from.x) * share).toFixed(1)),
+      y: Number((from.y + (to.y - from.y) * share).toFixed(1)),
+    };
+  });
+}

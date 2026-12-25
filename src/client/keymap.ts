@@ -616,6 +616,7 @@ export const keymap = {
     label: "Delete keyframe",
     keys: ["Alt+]"],
   },
+  cutroomRecordMove: { area: "Edit", label: "Record move", keys: ["Alt+R"] },
   editSnapping: { area: "Tools", label: "Snapping", keys: ["Alt+C"] },
   editScrubAudio: {
     area: "Tools",
