@@ -362,7 +362,12 @@ async function directPlan(
     libraries,
     options.fps,
   );
-  const scenes = await sceneLayers(html, options.project.dir, sources);
+  const scenes = await sceneLayers(
+    html,
+    options.project.dir,
+    sources,
+    captions?.hosts,
+  );
   const planned = await planWithShapes(
     (shapes) =>
       planDirectExport(
