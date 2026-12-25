@@ -779,10 +779,12 @@ test("acting on a video row before its probe returns still opens or places it, w
 
   const releaseTalk = Promise.withResolvers<void>();
   const releaseSecond = Promise.withResolvers<void>();
+  const releaseBroken = Promise.withResolvers<void>();
   const brokenProbed = Promise.withResolvers<void>();
   await page.route("**/media/probe?*", async (route) => {
     const path = new URL(route.request().url()).searchParams.get("path");
     if (path === "assets/broken.mp4") {
+      await releaseBroken.promise;
       await route.fulfill({ status: 404, body: "" });
       brokenProbed.resolve();
       return;
@@ -821,9 +823,15 @@ test("acting on a video row before its probe returns still opens or places it, w
       timeline.locator('.tl-clip.video[data-clip^="second"]'),
     ).toBeVisible();
 
-    await brokenProbed.promise;
-    await row("broken.mp4").click({ button: "right" });
     const brokenMenu = page.getByRole("menu", { name: "assets/broken.mp4" });
+    await row("broken.mp4").click({ button: "right" });
+    await brokenMenu.getByRole("menuitem", { name: "Place on top" }).click();
+    releaseBroken.resolve();
+    await brokenProbed.promise;
+    await expect(page.getByRole("alert")).toContainText(
+      "broken.mp4 could not be read.",
+    );
+    await row("broken.mp4").click({ button: "right" });
     for (const label of [
       "Open in source viewer",
       "Insert at playhead",

@@ -279,6 +279,10 @@ function MediaRow({
     };
   };
   const dragged = () => dragFromProbe(probe);
+  const tell = (problem: string) => {
+    if (useTimeline.getState().projectId === projectId)
+      showToast(`${fileName(path)} ${problem}`);
+  };
   const resolveDragged = async (): Promise<{
     item: MediaDrag;
     fileVersion: string | null | undefined;
@@ -297,19 +301,11 @@ function MediaRow({
         fileVersion,
         probeEtag: latestProbe?.etag ?? null,
       };
-    if (latestProbe === null) return null;
-    if (latestProbe !== undefined) {
-      return latestProbe.info.video && latestProbe.info.video.duration > 0
-        ? {
-            item: dragFromProbe(latestProbe.info),
-            fileVersion,
-            probeEtag: latestProbe.etag,
-          }
-        : null;
-    }
-    if (!pendingProbe || !probeUrl) return null;
-    const probed = await resolveMediaProbe(probeUrl);
-    if (!probed?.info.video || !(probed.info.video.duration > 0)) return null;
+    if (latestProbe === undefined && (!pendingProbe || !probeUrl)) return null;
+    const probed =
+      latestProbe === undefined && probeUrl
+        ? await resolveMediaProbe(probeUrl)
+        : latestProbe;
     const timeline = useTimeline.getState();
     if (
       goneRef.current ||
@@ -318,11 +314,28 @@ function MediaRow({
       useWorkspace.getState().fileChanges[path] !== fileVersion
     )
       return null;
+    if (!probed?.info.video || !(probed.info.video.duration > 0)) {
+      tell("could not be read.");
+      return null;
+    }
     return {
       item: dragFromProbe(probed.info),
       fileVersion,
       probeEtag: probed.etag,
     };
+  };
+  const isUnchanged = async (
+    resolved: NonNullable<Awaited<ReturnType<typeof resolveDragged>>>,
+  ) => {
+    const version = await fetchMediaVersion(projectId, path);
+    if (isFreshVersion(version, resolved.fileVersion, resolved.probeEtag))
+      return true;
+    tell(
+      version?.version
+        ? "changed while Cutroom was reading it. Try again."
+        : "could not be read.",
+    );
+    return false;
   };
   // The source viewer needs a timeline: its playhead counts the timeline's frames.
   const open = () => {
@@ -366,10 +379,7 @@ function MediaRow({
         );
       };
       if (!isLive()) return;
-      const version = await fetchMediaVersion(projectId, path);
-      if (!isFreshVersion(version, resolved.fileVersion, resolved.probeEtag))
-        return;
-      if (!isLive()) return;
+      if (!(await isUnchanged(resolved)) || !isLive()) return;
       openSource(resolved.item);
       row.current?.blur();
     });
@@ -499,16 +509,7 @@ function MediaRow({
                 );
               };
               if (!isLive()) return;
-              const version = await fetchMediaVersion(projectId, path);
-              if (
-                !isFreshVersion(
-                  version,
-                  resolved.fileVersion,
-                  resolved.probeEtag,
-                )
-              )
-                return;
-              if (!isLive()) return;
+              if (!(await isUnchanged(resolved)) || !isLive()) return;
               await placeAtPlayhead(
                 projectId,
                 resolved.item,
