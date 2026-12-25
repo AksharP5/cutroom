@@ -793,13 +793,10 @@ export async function replayHistory(
             return hash;
           };
           const prepare = async () => {
-            if (
-              input.withEntries &&
-              (!isOwner(who) || direction !== "undo" || !input.entryId)
-            )
+            if (input.withEntries && (direction !== "undo" || !input.entryId))
               throw new HttpError(
                 409,
-                "Only the owner can confirm a grouped undo.",
+                "Undoing edits together needs the entryId of the edit to undo.",
               );
             const next = historyCandidate(entries, direction, who, skipped);
             if (
@@ -923,6 +920,7 @@ export async function replayHistory(
             });
             const canGroup = (entry: Entry) =>
               editable(entry) &&
+              (isOwner(who) || belongsTo(entry, who)) &&
               !isMediaOperation(entry) &&
               entry.files.every(
                 ({ before, after, path }) =>
@@ -960,8 +958,7 @@ export async function replayHistory(
               }
               return { combined };
             };
-            const groupable =
-              isOwner(who) && direction === "undo" && canGroup(original);
+            const groupable = direction === "undo" && canGroup(original);
             if (input.withEntries) {
               // The user confirmed this exact group, so plan it once instead of searching again.
               const confirmed = input.withEntries.flatMap(
