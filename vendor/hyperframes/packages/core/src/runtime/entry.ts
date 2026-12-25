@@ -1,3 +1,4 @@
+// Modified by Cutroom to hold CSS animations until the runtime seeks them.
 import { refreshSvgSelectorAliases } from "../compiler/svgSelectorAliases";
 import { postPageStep, recordStartupFailure } from "./bridge";
 import {
@@ -7,6 +8,7 @@ import {
 } from "./init";
 import { installAuthoredOpacityCapture } from "./colorGrading";
 import { deferMediaUntilDue } from "./preloadMedia";
+import { holdCssAnimationsUntilFirstSeek } from "./adapters/css";
 import { hideTimedClipsUntilFirstPass, keepInlineHideRulesForOlderShaders } from "./timedClipHide";
 import { fitTextFontSize } from "../text/fitTextFontSize";
 import { pretext } from "../text/pretext";
@@ -66,6 +68,7 @@ const defersFirstPass =
   document.querySelector(AFTER_FONTS_SCRIPTS) !== null ||
   document.querySelector("[data-composition-src]") !== null;
 hideTimedClipsUntilFirstPass({ deferFirstPass: defersFirstPass });
+if (!(window as HyperframeWindow).__hyperframeRuntimeBootstrapped) holdCssAnimationsUntilFirstSeek();
 deferMediaUntilDue();
 
 // Expose runtime helpers immediately so composition scripts can use them

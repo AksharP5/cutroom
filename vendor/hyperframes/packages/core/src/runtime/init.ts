@@ -9,7 +9,7 @@
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 // A Play from where nothing has played yet waits for the media there to have data before the
 // clock starts, however long the player sat idle before it. Saved sounds join a playing mix without
-// restarting it.
+// restarting it. The runtime shuts down when its page goes, not when leaving is only asked about.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -8062,7 +8062,7 @@ export function initSandboxRuntimeModular(): void {
       runtimeUnhandledRejectionListener = null;
     }
     if (state.beforeUnloadHandler) {
-      window.removeEventListener("beforeunload", state.beforeUnloadHandler);
+      window.removeEventListener("pagehide", state.beforeUnloadHandler);
       state.beforeUnloadHandler = null;
     }
     picker.disablePickMode();
@@ -8139,5 +8139,6 @@ export function initSandboxRuntimeModular(): void {
   };
   window.__hfRuntimeTeardown = teardown;
   state.beforeUnloadHandler = teardown;
-  window.addEventListener("beforeunload", state.beforeUnloadHandler);
+  // A page can stay open after `beforeunload`, when its reader chooses not to leave.
+  window.addEventListener("pagehide", state.beforeUnloadHandler);
 }

@@ -206,6 +206,59 @@ describe("undoing a change that made or replaced media", () => {
     expect(readFileSync(media).equals(bytes)).toBe(true);
     expect(history.list().length).toBeGreaterThanOrEqual(3);
   });
+
+  it("keeps a recording that undo took out when later edits go past the budget", async () => {
+    const projectDir = tempDir("hf-undo-media-project-");
+    const historyRoot = tempDir("hf-undo-media-root-");
+    const page = join(projectDir, "index.html");
+    writeFileSync(page, "A".repeat(200));
+    const history = await openProjectHistory({
+      projectDir,
+      historyRoot,
+      budgetBytes: 500,
+    });
+    cleanup.push(() => history.close());
+    const recording = join(projectDir, "voiceover.wav");
+    const recorded = await change(history, "Record voiceover", () =>
+      writeFileSync(recording, "voice"),
+    );
+    const undone = await history.undo(recorded.id, { who: you });
+    for (const letter of "BCDEFGHI")
+      await change(history, `Edit ${letter}`, () =>
+        writeFileSync(page, letter.repeat(200)),
+      );
+
+    const redone = await history.undo(undone.ok ? undone.entry!.id : "", {
+      who: you,
+    });
+    expect(redone).toMatchObject({ ok: true });
+    expect(readFileSync(recording, "utf8")).toBe("voice");
+
+    for (const letter of "JKLMNOPQ")
+      await change(history, `Edit ${letter}`, () =>
+        writeFileSync(page, letter.repeat(200)),
+      );
+    expect(history.list().length).toBeLessThan(4);
+  });
+
+  it("keeps the copy an older version made of a video that undo took out", async () => {
+    const { projectDir, historyRoot, history, media } = await project();
+    const made = await change(history, "Place join", () =>
+      writeFileSync(media, "video"),
+    );
+    const undone = await history.undo(made.id, { who: you });
+    await history.close();
+    const home = join(historyRoot, history.projectId);
+    rmSync(join(home, "blobs"), { recursive: true });
+    renameSync(join(home, "aside"), join(home, "blobs"));
+
+    const reopened = await open(projectDir, historyRoot);
+    const redone = await reopened.undo(undone.ok ? undone.entry!.id : "", {
+      who: you,
+    });
+    expect(redone).toMatchObject({ ok: true });
+    expect(readFileSync(media, "utf8")).toBe("video");
+  });
 });
 
 describe("the same bytes at two paths in separate entries", () => {
