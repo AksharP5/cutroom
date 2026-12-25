@@ -1,6 +1,7 @@
 // Modified by Cutroom so the render host can plan the source pictures a video draws, set its SDR
 // colours and JPEG chroma, choose the file its frames are cached under, prune the cache itself,
-// choose PNG per video (keeping RGB on opaque SDR), and seek video reads from FFmpeg's own start.
+// choose PNG per video (keeping RGB on opaque SDR), seek video reads from FFmpeg's own start, and
+// tone map HDR in its own graphs as extraction does.
 // fallow-ignore-file unused-class-member code-duplication complexity
 /**
  * Video Frame Extractor Service
@@ -1112,6 +1113,19 @@ export function sdrCanvasColourFilters(metadata: VideoMetadata, toneMappedToSdr 
     return [...colour, SDR_CANVAS_PASSTHROUGH_FILTER];
   }
   return toneMappedToSdr ? [SDR_CANVAS_PASSTHROUGH_FILTER] : [];
+}
+
+/** The filters that draw an HDR video's frames as extraction does for an SDR render, or null without zscale. */
+export async function hdrCanvasColourFilters(
+  videoPath: string,
+  metadata: VideoMetadata,
+): Promise<string[] | null> {
+  if (!(await isFfmpegFilterAvailable("zscale"))) return null;
+  const first = await readFirstFrameColour(videoPath, metadata.videoCodec);
+  return [
+    hdrToSdrToneMapFilter(metadata.colorSpace ?? {}, first, undefined, 1),
+    ...sdrCanvasColourFilters(metadata, true),
+  ];
 }
 
 /**
