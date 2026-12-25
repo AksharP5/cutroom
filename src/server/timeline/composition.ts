@@ -450,6 +450,24 @@ const holdsSound = (
   );
 
 /**
+ * Whether what this element holds has to stay in step when time goes from its middle: a video, a
+ * scene that plays footage, or sound with no text beside it. Sound under text is an effect.
+ */
+const holdsFootage = (
+  element: SourceElement,
+  scenes: ReadonlySet<string> | undefined,
+) => {
+  const inside = [...descendants(element.children)];
+  return (
+    inside.some(
+      ({ tag, attrs }) =>
+        tag === "video" || scenes?.has(attrs["data-composition-src"] ?? ""),
+    ) ||
+    (!firstTextLine(element.text) && inside.some(({ tag }) => tag === "audio"))
+  );
+};
+
+/**
  * The timing changes for what a clip holds when its content moves by `shift` seconds. HyperFrames
  * counts the start of an element inside a clip from the scene's start, not the clip's, and never
  * before 0, so one that would start earlier loses that much from its beginning.
@@ -1859,6 +1877,10 @@ function projectMarkup(
         null,
       ...(kind === "element" &&
         !adjustment && { textPreview: firstTextLine(element.text) }),
+      ...(kind === "element" &&
+        holdsFootage(element, footageScenes) && {
+          holdsFootage: true as const,
+        }),
       ...(authoredGroup &&
         (hasAudio || audioClip) && {
           authoredAudioGroupId: group,
@@ -2077,7 +2099,13 @@ export function timelineContent({
       ),
     }),
     clips: timeline.clips.map(
-      ({ sourceRestrictions, variableBindings, versions, ...clip }) => ({
+      ({
+        sourceRestrictions,
+        variableBindings,
+        holdsFootage: _holdsFootage,
+        versions,
+        ...clip
+      }) => ({
         ...clip,
         ...(versions && {
           versions: versions.map(({ name, src, sourceIn, sourceFps }) => ({

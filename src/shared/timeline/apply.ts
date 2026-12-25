@@ -5849,7 +5849,10 @@ const compositionSpeed = (clip: Clip) =>
     `Clip ${clip.id} is a composition. Speed changes video and audio only; trim it to change its length.`,
   );
 
-/** Graphics have no video or audio source frames to preserve after a gap, so time taken out of their middle shortens them. */
+/**
+ * Graphics have no video or audio source frames to preserve after a gap, so time taken out of
+ * their middle shortens them. An adjustment layer is cut, as its effect is timed to the footage below.
+ */
 const shortensThrough = (
   clip: Clip,
   footageScenes: Timeline["footageScenes"],
@@ -5857,7 +5860,7 @@ const shortensThrough = (
   clip.kind === "image" ||
   (clip.kind === "composition" &&
     !(clip.src !== null && footageScenes?.includes(clip.src))) ||
-  (clip.kind === "element" && (clip.text !== null || clip.textPreview));
+  (clip.kind === "element" && !clip.adjustment && !clip.holdsFootage);
 
 type RangeShortening = {
   ids: ReadonlySet<string>;

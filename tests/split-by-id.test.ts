@@ -555,7 +555,9 @@ test("Tighten keeps the pauses under a clip the page animates, shortens the rest
       body: `<video id="talk" class="clip" src="mute.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video><div id="card" class="clip" data-label="Card" data-start="3.4" data-duration="4.4" data-track-index="2">${card}</div>`,
       script: 'tl.to("#card", { x: 200, duration: 4, ease: "none" }, 3.4);',
     });
-  const f = await fixture(html(""), { "mute.mp4": "media" });
+  const f = await fixture(html('<video src="mute.mp4" muted></video>'), {
+    "mute.mp4": "media",
+  });
   const service = createTranscriptService(f.store, f.editInWindow);
   try {
     const transcript = await service.importTranscript(f.project, {
