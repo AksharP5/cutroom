@@ -133,6 +133,7 @@ import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
 import { exportFolder, nextExportName, sidecarNames } from "./exportName";
 import { chaptersText } from "../timeline/chapters";
+import { lintCaptions } from "../captions/lint";
 import { mountedCaptions } from "../captions/mounted";
 import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
@@ -711,8 +712,11 @@ export function createHyperframesApi(
       );
   };
   const exportRequest = new AsyncLocalStorage<ExportRequest>();
-  /** The timeline the editor shows while it asks for lint; unset lints every timeline in full. */
-  const lintScope = new AsyncLocalStorage<string>();
+  /** The project being linted, and the timeline the editor shows; unset lints every one in full. */
+  const lintScope = new AsyncLocalStorage<{
+    projectId: string;
+    open: string | undefined;
+  }>();
   setMediaHeaderReader(mediaHeader);
   const linter = createLinter();
   const timelineLints = new Map<
@@ -1844,7 +1848,7 @@ export function createHyperframesApi(
     // lints are cached by live project signature so an unchanged revision is never re-linted,
     // while an immediate edit invalidates the cache without waiting for the file watcher.
     lintProject: async (dir) => {
-      const open = lintScope.getStore();
+      const { projectId, open } = lintScope.getStore() ?? {};
       const signature = await createProjectSignatureAsync(dir);
       const full = (file: string) => {
         const key = `${dir}\0${file}`;
@@ -1884,6 +1888,21 @@ export function createHyperframesApi(
       // A scene the lints above left uncovered gets the inline @font-face families declared
       // by every timeline that plays it, scenes included, as HyperFrames does for index.html.
       const covered = new Set(results.map(({ file }) => file));
+      const project = projectId && (await store.get(projectId));
+      const captions = project
+        ? new Map(
+            await Promise.all(
+              files.map(
+                async (file) =>
+                  [
+                    file,
+                    // Unreadable markup has HyperFrames' own findings.
+                    await lintCaptions(store, project, file).catch(() => []),
+                  ] as const,
+              ),
+            ),
+          )
+        : undefined;
       const sources = new Map<string, Promise<string | undefined>>();
       const source = (file: string) => {
         const known = sources.get(file);
@@ -1934,9 +1953,12 @@ export function createHyperframesApi(
           file,
           result: {
             ...result,
-            findings: result.findings.filter(
-              ({ code }) => code !== "multiple_root_compositions",
-            ),
+            findings: [
+              ...result.findings.filter(
+                ({ code }) => code !== "multiple_root_compositions",
+              ),
+              ...(captions?.get(file) ?? []),
+            ],
           },
         })),
       };
@@ -3445,8 +3467,16 @@ export function createHyperframesApi(
   });
   api.get("/projects/:id/lint", async (c, next) => {
     const composition = c.req.query("composition");
-    if (composition === undefined) return next();
-    await lintScope.run(canonicalProjectPath(composition), next);
+    await lintScope.run(
+      {
+        projectId: c.req.param("id"),
+        open:
+          composition === undefined
+            ? undefined
+            : canonicalProjectPath(composition),
+      },
+      next,
+    );
   });
   const studio = createStudioApi(adapter);
   const onlyStudioRoutes: MiddlewareHandler = (c, next) => {
