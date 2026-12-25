@@ -429,14 +429,13 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     });
     status = "checking";
     errorMessage = null;
-    if (persisted.switchError) {
-      persisted = { ...persisted, switchError: null };
-      await savePersisted();
-    }
-    emit();
-
     let stagingDir: string | undefined;
     try {
+      if (persisted.switchError) {
+        persisted = { ...persisted, switchError: null };
+        await savePersisted();
+      }
+      emit();
       assertAllowedDownloadUrl(feedUrl, allowLoopbackHttp);
       const releaseResponse = await fetch(feedUrl, {
         headers: {
