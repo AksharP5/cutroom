@@ -934,6 +934,73 @@ test("a dissolve into or out of a still plans the still for the server to size",
   });
 });
 
+test("a logo above captions and titles draws from its file over their layers", () => {
+  const box =
+    "position:absolute;inset:0;width:100%;height:100%;object-fit:contain";
+  const footage = (id: string, track: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="${track}" style="${box}"></video>`;
+  const captions = `<div id="captions" class="clip" data-composition-id="captions" data-composition-src="captions.html" data-start="0" data-duration="2" data-track-index="2"></div>`;
+  const logo = (style = "") =>
+    `<img id="logo" class="clip" src="logo.png" data-start="0" data-duration="2" data-track-index="4" style="${box};scale:0.3${style}">`;
+  const plan = (body: string) => {
+    const planned = planDirectExport(page({ body }), fps, null);
+    return "reason" in planned ? planned.captures : planned.segments;
+  };
+  expect(plan(footage("a", 0) + captions + logo(";opacity:0.5"))).toMatchObject(
+    [
+      {
+        kind: "source",
+        src: "a.mp4",
+        overlays: [
+          "captions",
+          {
+            src: "logo.png",
+            still: { fit: "contain" },
+            placement: { scaleX: 0.3, opacity: 0.5 },
+          },
+        ],
+      },
+    ],
+  );
+  // A look under the logo grades the pictures beneath it and leaves the logo alone.
+  const look = (track: number) =>
+    `<div id="look${track}" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-adjustment data-color-grading='{"adjust":{"contrast":0.3},"details":{"vignette":0.4}}'></div>`;
+  expect(plan(footage("a", 0) + look(1) + logo())).toMatchObject([
+    {
+      kind: "source",
+      src: "a.mp4",
+      adjustments: [{ adjust: { contrast: 0.3 } }],
+      underVignette: { vignette: 0.4 },
+      overlays: [{ src: "logo.png" }],
+    },
+  ]);
+  // A video over the captions still hides them, so the logo joins the pictures.
+  const [hidden] =
+    plan(footage("a", 0) + captions + footage("b", 3) + logo()) ?? [];
+  expect(hidden).toMatchObject({ src: "logo.png", under: [{ src: "b.mp4" }] });
+  expect(hidden).not.toHaveProperty("overlays");
+  // The note names what lies over the captions, not the captions.
+  expect(
+    plan(
+      footage("a", 0) +
+        captions +
+        footage("b", 3).replace("contain", "contain;scale:0.5") +
+        logo(),
+    ),
+  ).toMatchObject([
+    {
+      kind: "capture",
+      reason: '"b" needs the whole frame because it sits over "captions"',
+    },
+  ]);
+  // Blending needs the captions and the footage as one picture.
+  expect(
+    plan(footage("a", 0) + captions + logo(";mix-blend-mode:screen")),
+  ).toMatchObject([
+    { kind: "capture", reason: expect.stringContaining("blends with") },
+  ]);
+});
+
 test("a clip whose dissolves in and out overlap goes to the browser while they do", () => {
   const top = video(
     ' data-transition-in="dissolve" data-transition-in-duration="1.5" data-transition-out="dissolve" data-transition-out-duration="1.5"',

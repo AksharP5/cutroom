@@ -114,7 +114,7 @@ type Piece = Picture &
   MediaInput & {
     /** Lookups for the clip's grade, and the adjustments above it when they follow at once. */
     cubes: string[];
-    /** Captured layer ids and cutouts, in track order. */
+    /** Captured layer ids, cutouts and stills, in track order. */
     overlays?: (string | Piece)[];
     foregrounds?: (TitleLayer | Piece)[];
     adjustmentCubes: string[];
@@ -1297,6 +1297,21 @@ const fadeFrom = (
   return [`setpts=round(PTS+${into}/TB)`, fade, `setpts=round(PTS-${into}/TB)`];
 };
 
+/** A dissolve's opacity ramp on a picture with alpha, which can begin before this run. */
+const dissolveFade = (
+  dissolve: NonNullable<Piece["dissolve"]>,
+  start: number,
+  fps: Fps,
+) => [
+  "format=gbrap",
+  ...fadeFrom(
+    dissolve,
+    start,
+    fps,
+    `fade=t=${dissolve.edge}:st=0:d=${secondsOf(dissolve.frames, fps)}:alpha=1`,
+  ),
+];
+
 /** The half of a dip in which its picture shows, to or from black. It can end between frames. */
 const dipFade = (dip: NonNullable<Piece["dip"]>, start: number, fps: Fps) => {
   const half = secondsOf(dip.frames / 2, fps);
@@ -1552,6 +1567,8 @@ async function encodePartAttempt(
     adjustments: string[],
     rgb: boolean,
     onto?: string,
+    /** Fades a still by its own dissolve, which the stack does for the pictures in it. */
+    fades = false,
   ) => {
     const frames = piece.end - piece.start;
     const graded = gradeFilters(piece.cubes, piece.cutout);
@@ -1578,6 +1595,9 @@ async function encodePartAttempt(
         "setpts=N/FRAME_RATE/TB",
         // An adjustment grades the dimmed picture.
         ...(dimmed.length ? [...dimmed, ...adjustments] : []),
+        ...(fades && piece.dissolve
+          ? dissolveFade(piece.dissolve, piece.start, fps)
+          : []),
       ];
       const early = onto || dimmed.length || moves;
       return placed({
@@ -1836,9 +1856,9 @@ async function encodePartAttempt(
         const placed = yuvPlacement(piece, frame);
         return !!placed && (order > 0 || placed.covers);
       });
-    // Cutouts composite in RGB, and so do titles under a grade over any other picture. Otherwise a
-    // title blends in matching BT.709 YUV so fully clear title pixels leave the normalized source
-    // samples alone.
+    // Cutouts and stills over a title composite in RGB, and so do titles under a grade over any other
+    // picture. Otherwise a title blends in matching BT.709 YUV so fully clear title pixels leave the
+    // normalized source samples alone.
     const rgb =
       !!piece.foregrounds &&
       ((overTitle.length > 0 && !ungraded) ||
@@ -1855,15 +1875,7 @@ async function encodePartAttempt(
       // without it. The pictures above it open again for the second. The fade counts from the
       // dissolve's own start, which can come before this run's.
       const { dissolve } = fading.piece;
-      const ramp = [
-        "format=gbrap",
-        ...fadeFrom(
-          dissolve,
-          piece.start,
-          fps,
-          `fade=t=${dissolve.edge}:st=0:d=${secondsOf(dissolve.frames, fps)}:alpha=1`,
-        ),
-      ].join(",");
+      const ramp = dissolveFade(dissolve, piece.start, fps).join(",");
       const lower = stack(layers.slice(0, fade), [], true);
       const above = layers.slice(fade + 1);
       const covering = !fading.piece.placement && !fading.piece.still;
@@ -1938,8 +1950,8 @@ async function encodePartAttempt(
         ? `,${finish}[${page ? `graded${index}` : out}]`
         : `[s${index}_${order + 1}]`;
       if (!("overlay" in foreground)) {
-        const cutout = draw(foreground, layer, [], true, below);
-        chains.push(`${cutout}${above}`);
+        const picture = draw(foreground, layer, [], true, below, true);
+        chains.push(`${picture}${above}`);
         continue;
       }
       const offset = piece.start - foreground.start;
