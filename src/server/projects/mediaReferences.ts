@@ -304,7 +304,7 @@ export function mapReferences(
                   ? value.replace(
                       /(^|,)\s*([^,\s]+)/g,
                       (whole: string, _lead: string, url: string) =>
-                        whole.replace(url, at(url, true)),
+                        whole.replace(url, () => at(url, true)),
                     )
                   : at(value, !attr.quote);
       if (next === value) continue;

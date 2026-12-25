@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   chmod,
+  link,
   mkdir,
   readFile,
   readdir,
@@ -252,6 +253,26 @@ test("a rename moves the file and every source reference in one undo step", asyn
   expect(await readFile(at("index.html"), "utf8")).toBe(after);
 });
 
+test("a rename leaves the other pictures in a srcset alone", async () => {
+  await writeFile(at("assets/a$&b.png"), "1x");
+  await writeFile(at("assets/wide.png"), "2x");
+  await writeFile(
+    at("compositions/intro.html"),
+    '<img srcset="../assets/a$&b.png 1x, ../assets/wide.png 2x">',
+  );
+  const response = await post("rename", {
+    path: "assets/wide.png",
+    name: "large.png",
+  });
+  expect(response.status).toBe(200);
+  expect(
+    (await readFile(at("compositions/intro.html"), "utf8")).replaceAll(
+      "&amp;",
+      "&",
+    ),
+  ).toBe('<img srcset="../assets/a$&b.png 1x, ../assets/large.png 2x">');
+});
+
 test("a rename is the owner's edit on every clip that plays the file", async () => {
   expect(
     (await post("rename", { path: "assets/my clip.mp4", name: "talk.mp4" }))
@@ -303,6 +324,24 @@ test("a rename refuses names that would lose or replace a file", async () => {
     ]);
   expect(await readFile(at("assets/my clip.mp4"))).toEqual(VIDEO);
   expect(await readFile(at("assets/taken.mp4"), "utf8")).toBe("other");
+});
+
+test("a rename that changes only letter case goes through on a disk that ignores it", async () => {
+  // Such a disk answers for the new name with the file itself, as a second link to it does here.
+  await link(at("assets/my clip.mp4"), at("assets/My Clip.mp4")).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    },
+  );
+  const response = await post("rename", {
+    path: "assets/my clip.mp4",
+    name: "My Clip.mp4",
+  });
+  expect(response.status).toBe(200);
+  expect(await readFile(at("index.html"), "utf8")).toContain(
+    'src="assets/My%20Clip.mp4"',
+  );
+  expect(await readFile(at("assets/My Clip.mp4"))).toEqual(VIDEO);
 });
 
 test("remove moves an unused file to the project trash and undo brings it back", async () => {
