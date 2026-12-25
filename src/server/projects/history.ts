@@ -35,7 +35,11 @@ import { reverseComposition } from "../timeline/composition";
 import { ownerWho } from "./historyActor";
 import type { historyActor } from "./historyActor";
 import { reverseDocument } from "./historyDocument";
-import { reverseTimeline, timelineReplayCache } from "./historyTimeline";
+import {
+  reverseTimeline,
+  setAgain,
+  timelineReplayCache,
+} from "./historyTimeline";
 import { mediaRemoveLabel } from "./mediaTrash";
 import { projectPath, projectWritePath } from "./path";
 import { readHistorySkips, recordHistorySkips } from "./historySkips";
@@ -657,7 +661,23 @@ function replayPlan(
             );
             cache.reversals.set(key, merged);
           }
-          if (merged === null) {
+          const versions = later.flatMap(({ entry, files }) => {
+            const newer = files.find(({ path }) => path === file.path);
+            if (entry.undoes || entry.who.kind === "outside") return [];
+            if (!newer?.before || !newer.after) return [];
+            return [{ before: newer.before, after: newer.after }];
+          });
+          if (
+            merged === null ||
+            (await setAgain(
+              cache.timeline,
+              file.path,
+              { before: old, after: written },
+              after,
+              versions,
+              text,
+            ))
+          ) {
             conflict.add(file.path);
             if (
               later.some(({ files }) =>
