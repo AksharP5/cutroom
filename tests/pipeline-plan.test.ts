@@ -14,6 +14,7 @@ import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import {
   appearances,
   frameLayersAt,
+  playingLayersAt,
   shownAt,
   visibleAt,
 } from "../src/client/pipeline/layers";
@@ -436,6 +437,37 @@ test("lookahead prepares the pipeline’s return after an unclassified clip", ()
   expect(
     appearances(changed, plan, 45, 100, true).map(({ frame }) => frame),
   ).toEqual([55, 60, 90]);
+});
+
+test("during Play the canvas already holds the next cut when a HyperFrames video ends over it", () => {
+  const drawn = (html: string, frame: number) => {
+    const plan = drawable(html);
+    const { timeline } = parseComposition(html, emptyTimelineSettings());
+    return playingLayersAt(timeline, plan, frame, (at) =>
+      frameLayersAt(timeline, plan, at, true),
+    )?.pictures.map(({ clip, time }) => [clip.id, time.toFixed(2)]);
+  };
+  const cut = page()
+    .replace(/<video id="broll".*<\/video>/, "")
+    .replace('<video id="a"', '<video id="a" data-playback-rate="2"');
+  // The page draws a to 90, where b starts ten seconds into its file.
+  expect([87, 88, 89, 90].map((frame) => drawn(cut, frame))).toEqual([
+    [],
+    [["b", "10.00"]],
+    [["b", "10.00"]],
+    [["b", "10.00"]],
+  ]);
+  const over = page().replace(
+    '<video id="broll"',
+    '<video id="broll" data-playback-rate="2"',
+  );
+  expect(drawn(over, 59)).toEqual([["a", "2.00"]]);
+  // Around a smaller picture the canvas is in view, so it keeps its own time.
+  const inset = over.replace(
+    `data-track-index="1" style="${fill}`,
+    `data-track-index="1" style="${fill};scale:0.5`,
+  );
+  expect(drawn(inset, 59)).toEqual([["a", "1.97"]]);
 });
 
 test("a frame showing one of HyperFrames' videos still draws the pipeline's beneath it", () => {

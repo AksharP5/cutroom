@@ -226,12 +226,15 @@ export const PreviewTimingSchema = z.object({
 });
 export type PreviewTiming = z.infer<typeof PreviewTimingSchema>;
 
-/** Where a sound plays, its automation and its fades, apart from its file, speed, track and effects. */
+/** Where and how loud a sound plays, apart from its file, speed, track and effects. */
 export const SOUND_ATTRIBUTES = [
   "data-start",
   "data-duration",
   "data-end",
   "data-media-start",
+  "data-volume",
+  "data-hidden",
+  "data-cutroom-track-hidden",
   "data-automation",
   "data-fade-in",
   "data-fade-out",
@@ -251,6 +254,8 @@ export const PreviewSoundsSchema = z.object({
   /** The saved source this was read from, and the mix signature of a page playing these sounds. */
   version: z.string(),
   signature: z.string(),
+  /** The mix of a page playing these sounds, when it then needs no replacement. */
+  mix: TrackGainPreviewSchema.nullable(),
   sounds: z.array(
     z.object({
       id: z.string(),

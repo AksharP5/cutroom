@@ -617,7 +617,13 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
   await expect(tighten(0)).toHaveCount(0);
   await length.press("Shift+ArrowDown");
   await expect(tighten(1)).toBeEnabled();
+  // Left at a length with nothing to tighten, it goes instead of staying with no button.
+  await length.fill("2");
   await length.press("Enter");
+  await expect(length).toBeHidden();
+  await panel.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(length).toHaveValue("2 s");
+  await expect(panel.getByText("No pauses to tighten")).toBeVisible();
   // A selection without a pause keeps the bar to its actions.
   await panel.getByRole("button", { name: "we", exact: true }).click();
   await expect(length).toBeHidden();
@@ -634,7 +640,7 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
 
   await tighten(2).click();
   await expect(tighten(2)).toHaveCount(0);
-  await expect(tighten(0)).toHaveCount(0);
+  await expect(panel.getByText("No pauses to tighten")).toBeVisible();
   const timeline = TimelineViewSchema.parse(
     await (await request.get(`${url}/timeline`)).json(),
   ).timeline;

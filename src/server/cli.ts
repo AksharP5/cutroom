@@ -6,6 +6,8 @@ const help = `Cutroom is a local video editor. These commands work with its wind
   cutroom                      Open the window
   cutroom tools                List every tool
   cutroom tools <name>         Show what a tool does and the input it takes
+  cutroom tools timeline_edit <command>
+                               Show the input one edit command takes
   cutroom call <name> [json]   Run a tool
   cutroom status               Show whether Cutroom's server runs and what it is working on
   cutroom stop                 Stop the server, unless it is working or the window is open
@@ -37,7 +39,7 @@ else {
   const { callTool, listTools, status, stop, UsageError } =
     await import("./shell");
   const commands: Record<string, () => string | Promise<string>> = {
-    tools: () => listTools(name),
+    tools: () => listTools(name, input),
     call: () => callTool(name, input),
     status,
     stop,

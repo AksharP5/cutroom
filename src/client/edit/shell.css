@@ -26,20 +26,19 @@
 }
 .shell-head-left {
   grid-area: head;
-  min-width: 0;
-  max-width: var(--width-left-base);
+  position: relative;
+  z-index: 1;
+  width: max-content;
+  max-width: var(--width-project);
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 0 var(--space-2);
 }
 
-/* The column's layout and its toggle end the column's head, where the inspector's toggle mirrors
-   them on the right, and keep their place in every layout. */
-.shell-head-left > :is(.shell-left-split, .shell-left-toggle) {
-  margin-left: auto;
-}
-.shell-left-split + .shell-left-toggle {
+/* The column's toggle and its layout follow the project's name, so they keep their place in every
+   layout. */
+.shell-left-toggle + .shell-left-split {
   margin-left: calc(var(--space-1) - 10px);
 }
 :is(.shell-left-split, .shell-left-toggle) svg {
@@ -103,16 +102,21 @@
   > :is(.media-panel, .work-panel, .media-divider, .workspace-divider) {
   display: none;
 }
+/* The editor's notices start where the project's cell ends when it reaches past the column. */
+.workspace .edit-page > .shell-head {
+  padding-left: max(
+    0px,
+    var(--project-cell, 0px) - var(--left-width, var(--width-left))
+  );
+}
+/* Media above goes with the column; its room stays, so a long name doesn't move the toggle. */
 .workspace[data-left="closed"] > .shell-head-left {
-  position: relative;
-  z-index: 1;
-  width: min(var(--left-width, var(--width-left)), var(--width-left-base));
+  padding-right: calc(
+    var(--size-icon-button) + var(--space-1) + var(--space-2)
+  );
 }
 .workspace[data-left="closed"] .edit-page > .shell-head {
-  padding-left: min(
-    var(--left-width, var(--width-left)),
-    var(--width-left-base)
-  );
+  padding-left: var(--project-cell, 0px);
 }
 
 /* A panel: the panel tone, rounded, with its ring drawn over its content so a row or a strip of
@@ -588,9 +592,10 @@
 }
 
 /* A narrow stage keeps the clock, the cut's length and the view switch. The width the clock keeps
-   over the track heads goes first, then the length's leading zeros, then the switch's words, then
-   the clock's size and its own leading zeros. Every full time is as wide as any other, so typing
-   one never moves the switch. */
+   over the track heads goes first, then the length's hours when it has none, then the switch's
+   words, then the clock's size, then the length's frames, then the clock's own leading zeros. The
+   length keeps its minutes, so 30 seconds never reads as 30 minutes. Every full time is as wide as
+   any other, so typing one never moves the switch. */
 @container shell-bar-start (width < 440px) {
   .shell-bar .edit-now {
     width: auto;
@@ -608,11 +613,11 @@
     min-width: 0;
     margin-right: var(--space-2);
   }
-  .shell-bar .edit-duration .timecode-quiet {
+  .shell-bar .edit-duration .edit-no-hours {
     display: none;
   }
 }
-@container shell-bar-start (width < 326px) {
+@container shell-bar-start (width < 346px) {
   .shell-view svg {
     display: block;
   }
@@ -620,9 +625,14 @@
     display: none;
   }
 }
-@container shell-bar-start (width < 252px) {
+@container shell-bar-start (width < 270px) {
   .shell-bar .edit-now {
     font-size: 18px;
+  }
+}
+@container shell-bar-start (width < 244px) {
+  .shell-bar .edit-length-frames {
+    display: none;
   }
 }
 @container shell-bar-start (width < 236px) {

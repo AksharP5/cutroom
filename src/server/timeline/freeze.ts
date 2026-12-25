@@ -2,8 +2,9 @@ import { createFileAtomically } from "@hyperframes/core/atomic-file";
 import { extractMediaMetadata, isHdrColorSpace } from "@hyperframes/engine";
 import type { VideoMetadata } from "@hyperframes/engine";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
-import { mkdir, stat, unlink } from "node:fs/promises";
+import { stat, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { HttpError } from "../../shared/errors";
 import { fileFingerprint, freezeExportPath } from "../../shared/media";
 import { TimelineError } from "../../shared/timeline/errors";
@@ -208,7 +209,7 @@ export async function saveFrozenFrames<T>(
     for (const frame of frames)
       for (const { path, png } of await frozenPictures(frame)) {
         const asset = await projectStatePath(project, path, true);
-        await mkdir(dirname(asset), { recursive: true });
+        await mkdirWithinProjectAsync(project.path, dirname(asset));
         try {
           createFileAtomically(asset, png);
           capture(asset, png);

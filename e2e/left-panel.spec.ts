@@ -354,6 +354,40 @@ test("Ctrl+1 brings the keyboard to the left panel's tabs, and the arrows switch
   await expect(composer).toHaveValue("Keep this draft");
 });
 
+test("a long project name shows whole, and the buttons after it stay put in every layout", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "How I edit a full video" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const name = page.locator(".project-switcher span");
+  await expect(name).toHaveText("How I edit a full video");
+  const cut = () => name.evaluate((e) => e.scrollWidth - e.clientWidth);
+  const toggle = page.getByRole("button", { name: "Left panel", exact: true });
+  const above = page.getByRole("button", { name: "Media above" });
+  const toggleAt = await toggle.boundingBox();
+  const aboveAt = await above.boundingBox();
+  expect(await cut()).toBe(0);
+
+  await above.click();
+  await expect(above).toHaveAttribute("aria-pressed", "true");
+  expect(await cut()).toBe(0);
+  expect(await toggle.boundingBox()).toEqual(toggleAt);
+  expect(await above.boundingBox()).toEqual(aboveAt);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  expect(await cut()).toBe(0);
+  expect(await toggle.boundingBox()).toEqual(toggleAt);
+});
+
 test("the column's default width follows the layout within a session, as a reload would give it", async ({
   page,
   request,

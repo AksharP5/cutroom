@@ -7855,11 +7855,31 @@ export function initSandboxRuntimeModular(): void {
         if (value === null) element.removeAttribute(name);
         else element.setAttribute(name, value);
       }
-    for (const el of sounding)
-      if (!followed(el) && !webAudio.canRetimeEnd(el)) {
+    const reshaped = new Set(
+      changed
+        .filter(
+          ({ element, values }) =>
+            sounding.has(element) &&
+            !followed(element) &&
+            ["data-duration", "data-fade-in", "data-fade-out"].some((name) =>
+              Object.hasOwn(values, name),
+            ),
+        )
+        .map(({ element }) => element),
+    );
+    for (const el of reshaped)
+      if (!webAudio.canRetimeEnd(el)) {
         for (const step of undo) step();
         return false;
       }
+    // The visibility pass would restart the whole mix for a sound it finds newly hidden or shown.
+    const toggled = new Set<HTMLMediaElement>();
+    for (const { element, values } of changed) {
+      if (values["data-hidden"] === undefined) continue;
+      toggled.add(element);
+      if (values["data-hidden"] !== null) dataHiddenDisplayNodes.add(element);
+      else if (dataHiddenDisplayNodes.delete(element)) restoreDisplay(element);
+    }
     for (const el of removed) el.remove();
     for (const { place } of added) place();
     const left = [...(audioRun?.followers ?? [])].filter((el) => el.isConnected && !followed(el));
@@ -7873,19 +7893,20 @@ export function initSandboxRuntimeModular(): void {
       state.mediaForceSyncNextTick = true;
       if (playing) {
         webAudio.stopAll();
+        for (const el of webAudioMediaIn(document))
+          if (isSilencedByHidden(el)) silenceRuntimeMedia(el);
         scheduleWebAudioForActiveClips();
       }
       return true;
     }
-    for (const el of sounding)
-      if (!followed(el))
-        webAudio.retimeEnd(el, Number(el.dataset.duration), clock.now());
+    for (const el of reshaped) webAudio.retimeEnd(el, Number(el.dataset.duration), clock.now());
     const due = new Set<HTMLMediaElement>(
       [...[...changed, ...added].map(({ element }) => element), ...left].filter(
-        (el) => !sounding.has(el) && !followed(el),
+        (el) => toggled.has(el) || (!followed(el) && !sounding.has(el)),
       ),
     );
     webAudio.releaseScheduled(due);
+    for (const el of toggled) if (isSilencedByHidden(el)) silenceRuntimeMedia(el);
     laterWebAudio.clips = laterWebAudio.clips.filter(({ el }) => !due.has(el) && el.isConnected);
     if (openWebAudio() && !state.nativeMediaSyncDisabled && !state.webAudioMediaDisabled)
       scheduleWebAudioFor([...due].filter(joinsWebAudio), webAudio.currentGeneration());

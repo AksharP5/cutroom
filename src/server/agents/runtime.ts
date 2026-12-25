@@ -13,6 +13,22 @@ import { CUTROOM_SERVER, editSummary, parseTool } from "../../shared/toolRow";
 import { reviewReplyGuidance } from "../../shared/review";
 import type { ToolNames } from "./tool-subject";
 
+/** A failure in a sentence, with the agent's own output kept apart from it. */
+export class AgentError extends Error {
+  constructor(
+    message: string,
+    readonly detail: string,
+  ) {
+    super(message);
+  }
+}
+
+/** What a chat shows about a failure. */
+export const describeFailure = (error: unknown) => ({
+  message: error instanceof Error ? error.message : String(error),
+  ...(error instanceof AgentError && { detail: error.detail }),
+});
+
 export type ModelSelection = Pick<AgentSession, "model" | "effort">;
 
 export interface RuntimeOptions extends ModelSelection {

@@ -31,6 +31,7 @@ import { AgentNameSchema } from "../shared/review";
 import { version } from "../shared/version";
 import { UNAVAILABLE_HEADER } from "./lifetime";
 import { createLocalMcpServer, installedApp, serverUrl } from "./mcp/local";
+import { commandSchemas, firstSentence } from "./mcp/timelineCommands";
 import { externalHistoryCredential } from "./projects/historyActor";
 
 const PICTURES_KEPT_MS = 24 * 60 * 60 * 1000;
@@ -83,24 +84,56 @@ async function shellCredential(name: string) {
   )}`;
 }
 
-export async function listTools(name?: string) {
+export async function listTools(name?: string, command?: string) {
   const { client } = await openTools();
   const { tools } = await client.listTools();
-  if (name === undefined) {
-    const width = Math.max(...tools.map((tool) => tool.name.length));
-    return tools
-      .map(({ name, description = "" }) =>
-        `${name.padEnd(width)}  ${firstSentence(description)}`.trimEnd(),
-      )
-      .join("\n");
-  }
+  if (name === undefined) return summaries(tools);
   const tool = tools.find((tool) => tool.name === name);
   if (!tool) throw unknownTool(name);
-  return `${tool.name}\n\n${tool.description ?? ""}\n\nInput schema:\n${JSON.stringify(tool.inputSchema, null, 2)}`;
+  const about = (title: string, description = "", schema: string) =>
+    `${title}\n\n${description}\n\nInput schema:\n${schema}`;
+  if (name !== "timeline_edit") {
+    if (command !== undefined)
+      throw new UsageError(`${name} has no commands to show one of.`);
+    return about(
+      name,
+      tool.description,
+      JSON.stringify(tool.inputSchema, null, 2),
+    );
+  }
+  const commands = commandSchemas();
+  if (command === undefined) {
+    const names = commands.map(({ name, schema }) => ({
+      name,
+      description: schema.description,
+    }));
+    return `${about(name, tool.description, JSON.stringify(tool.inputSchema, null, 2))}\n\nCommands, each named by its type. Run cutroom tools ${name} <command> for the input one takes.\n${summaries(names)}`;
+  }
+  const chosen = commands.find(({ name }) => name === command);
+  if (!chosen)
+    throw new UsageError(
+      `${name} has no command called ${command}. Run cutroom tools ${name} to see them all.`,
+    );
+  const { $schema: _, description, properties = {}, ...rest } = chosen.schema;
+  const fields = Object.entries(properties).map(
+    ([field, schema]) =>
+      `    ${JSON.stringify(field)}: ${JSON.stringify(schema)}`,
+  );
+  return about(
+    `${name} ${command}`,
+    description,
+    `{\n  "properties": {\n${fields.join(",\n")}\n  },\n${JSON.stringify(rest, null, 2).slice(2)}`,
+  );
 }
 
-const firstSentence = (description: string) =>
-  /^.*?[.](?=\s|$)/s.exec(description)?.[0] ?? description;
+function summaries(items: readonly { name: string; description?: string }[]) {
+  const width = Math.max(...items.map(({ name }) => name.length));
+  return items
+    .map(({ name, description = "" }) =>
+      `${name.padEnd(width)}  ${firstSentence(description)}`.trimEnd(),
+    )
+    .join("\n");
+}
 
 const unknownTool = (name: string) =>
   new UsageError(

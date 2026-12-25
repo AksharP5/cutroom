@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join, posix, relative } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import {
   decodeAuthoredAttribute,
   scanHtmlOpeningTags,
@@ -10,7 +11,7 @@ import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { z } from "zod";
 import { localMediaPath } from "../../shared/media.ts";
 import { chromeColourGuess } from "../../shared/videoColour.ts";
-import { MATTES_FOLDER, clipMatte } from "../../shared/matte.ts";
+import { MATTES_FOLDER, clipMatte, matteFrameAt } from "../../shared/matte.ts";
 import type { MatteEntry, MatteStatus } from "../../shared/matte.ts";
 import {
   BACKGROUND_ATTRIBUTE,
@@ -299,6 +300,62 @@ async function renderCutout(options: {
     );
 }
 
+/** One source picture as an export cuts it out, from a matte that is ready. */
+export async function cutOutPicture(
+  picture: Buffer,
+  options: {
+    project: { path: string };
+    status: MatteStatus;
+    src: string;
+    /** The picture's media time. */
+    at: number;
+    background: Background;
+    signal: AbortSignal;
+  },
+) {
+  const { project, status, src, at } = options;
+  const entry = status.mattes.find((entry) => {
+    const frame = matteFrameAt(entry, at) - entry.first;
+    return entry.src === src && frame >= 0 && frame < entry.frames;
+  });
+  if (!entry) throw new Error(`${src} has no matte at ${at.toFixed(3)} s.`);
+  const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
+  if (!ffmpeg) throw new Error("FFmpeg is not installed.");
+  const frame = matteFrameAt(entry, at) - entry.first;
+  // The PNG header holds the picture's size.
+  const [width, height] = [picture.readUInt32BE(16), picture.readUInt32BE(20)];
+  const child = Bun.spawn(
+    [
+      ...[ffmpeg, "-v", "error", "-nostdin"],
+      ...["-f", "image2pipe", "-c:v", "png", "-i", "pipe:0"],
+      ...(entry.subject
+        ? [
+            ...localMediaInputOptions,
+            ...["-ss", Math.max(0, (frame - 0.5) / entry.rate).toFixed(6)],
+            ...["-i", await projectPath(project, entry.file)],
+            "-filter_complex",
+            `[1:v]setpts=0,extractplanes=y,${refineFilter(options.background, width, height)}[m];[0:v]setpts=0,format=rgba[c];[c][m]alphamerge`,
+          ]
+        : ["-vf", "format=rgba,colorchannelmixer=aa=0"]),
+      ...["-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"],
+    ],
+    {
+      stdin: new Uint8Array(picture),
+      stdout: "pipe",
+      stderr: "pipe",
+      signal: options.signal,
+    },
+  );
+  const [bytes, error, code] = await Promise.all([
+    new Response(child.stdout).arrayBuffer(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0 || !bytes.byteLength)
+    throw new Error(`The cutout could not be made. ${error.slice(-1500)}`);
+  return Buffer.from(bytes);
+}
+
 /**
  * Before an export: waits for the mattes its Remove clips need, renders each clip's cutout into a
  * hidden folder of the project, and points the clip at it. Both direct export and frame capture
@@ -409,7 +466,7 @@ export async function prepareMatteExport(options: {
     await Bun.sleep(250);
   }
   const parent = await projectPath(options.project, EXPORT_FOLDER, true);
-  await mkdir(parent, { recursive: true });
+  await mkdirWithinProjectAsync(options.project.path, parent);
   // A folder only this export made: nothing already there, a link included, is written through.
   const absolute = join(parent, randomUUID());
   await mkdir(absolute);

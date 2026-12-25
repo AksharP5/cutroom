@@ -468,7 +468,7 @@ test("Script won't restore a word into a gap between pieces of an animated clip"
   }
 });
 
-test("Tighten pauses won't cut a clip the page animates in two, and still tightens under one it can shorten", async () => {
+test("Tighten keeps the pauses under a clip the page animates, shortens the rest and says how many it kept", async () => {
   const html = (card: string) =>
     page({
       body: `<video id="talk" class="clip" src="mute.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video><div id="card" class="clip" data-label="Card" data-start="3.4" data-duration="4.4" data-track-index="2">${card}</div>`,
@@ -487,19 +487,43 @@ test("Tighten pauses won't cut a clip the page animates in two, and still tighte
         { id: "three", text: "Three", start: 6, end: 8 },
       ],
     });
+    const clips = async () =>
+      (await f.read()).timeline.clips.map(({ id, start, duration }) => ({
+        id,
+        start,
+        duration,
+      }));
     const tighten = () =>
       service.cutWords(f.project, transcript.id, {
         action: "tighten",
         leave: 0.1,
         wordIds: undefined,
       });
-    await expect(tighten()).rejects.toThrow(
-      "Card can't be split. The page animates it",
+    const first = await tighten();
+    expect(first.label).toStartWith("Tighten 1 pause to 0.1 s");
+    expect(first.value).toMatchObject({
+      left: 1,
+      removed: [{ start: 1.066667, end: 2.966667 }],
+    });
+    expect(first.value.notices).toEqual([
+      "Left 1 pause as it was, because Card can't be cut there.",
+    ]);
+    expect(await f.source()).toContain(
+      'tl.to("#card", { x: 200, duration: 4, ease: "none" }, 1.5);',
     );
-    expect(await f.source()).toBe(html(""));
+    expect(await clips()).toContainEqual({
+      id: "card",
+      start: 45,
+      duration: 132,
+    });
+
+    const tightened = await f.source();
+    const again = await tighten();
+    expect(again.value).toMatchObject({ left: 1, removed: [] });
+    expect(await f.source()).toBe(tightened);
 
     await writeFile(join(f.project.path, "index.html"), html("Title"));
-    await tighten();
+    expect((await tighten()).value).toMatchObject({ left: 0 });
     const cards = (await f.read()).timeline.clips.filter(
       ({ track }) => track === 2,
     );
@@ -759,3 +783,47 @@ window.__timelines.main = tl;
   },
   120_000,
 );
+
+test("a CSS animation set by a class carries on in the second piece, and a clip it doesn't reach is cut as before", async () => {
+  const f = await fixture(
+    page({
+      style: `      @keyframes slide { to { left: 9px; } }
+      .move { animation: slide 5s 0.5s both; }
+      .dot { animation: slide 2s infinite; }
+      .other .still { animation: slide 2s; }
+      .staged { animation: slide 2s; }
+      .late { animation-delay: 1s; }
+      @media (prefers-reduced-motion: reduce) { .move, .dot { animation: none; } }`,
+      body: `<div id="one" class="clip move" style="color: red" data-start="0" data-duration="8" data-track-index="0"><i class="dot"></i></div>
+<div id="two" class="clip still" data-start="0" data-duration="8" data-track-index="2"></div>
+<div id="three" class="clip staged late" data-label="Card" data-start="0" data-duration="8" data-track-index="3"></div>`,
+    }),
+  );
+  try {
+    const razor = (id: string) =>
+      f.edit({
+        type: "split",
+        clipIds: [id],
+        at: 90,
+        ids: { [id]: [`${id}-b`] },
+      });
+    expect((await razor("one")).status).toBe(200);
+    expect((await razor("two")).status).toBe(200);
+    const cut = await f.source();
+    expect(cut).toContain(
+      '<div id="one-b" class="clip move" style="color: red; animation-delay: -2.500001s"',
+    );
+    expect(cut).toContain('<i class="dot" style="animation-delay: -3.000001s"');
+    expect(/<div id="two-b"[^>]*>/.exec(cut)![0]).not.toContain("style");
+    const refused = await razor("three");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      error: expect.stringContaining(
+        "Card can't be split. Its CSS animation can't be carried on",
+      ),
+    });
+    expect(await f.source()).toBe(cut);
+  } finally {
+    await f.close();
+  }
+});

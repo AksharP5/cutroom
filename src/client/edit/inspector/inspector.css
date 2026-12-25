@@ -662,6 +662,10 @@ details.inspector-section:not([open]) {
   field-sizing: content;
   max-height: calc(var(--size-row) * 4);
 }
+/* Outside the field, the ring's top edge goes under the section's heading. */
+.inspector-text textarea:focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
 .inspector-text textarea:disabled {
   color: var(--text-tertiary);
   background: var(--surface-panel);

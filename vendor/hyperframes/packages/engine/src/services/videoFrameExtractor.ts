@@ -387,10 +387,13 @@ function halveToCoverScaleFilter(box: { width: number; height: number }): string
   return `scale=w=${side("iw")}:h=${side("ih")}:flags=area+accurate_rnd`;
 }
 
+// Newer FFmpeg places colour samples by the file's label, so for "left" footage `neighbor` can read
+// the next sample along. These positions make every version repeat each sample over its own pixels.
+const REPEAT_CHROMA = "scale=in_h_chr_pos=128:in_v_chr_pos=128:flags=neighbor+accurate_rnd";
 const SDR_JPEG_AS_BT601_FULL_RANGE_FILTER =
-  "scale=flags=neighbor+accurate_rnd,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=neighbor,format=yuv420p";
+  `${REPEAT_CHROMA},format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=neighbor,format=yuv420p`;
 const SDR_JPEG_AS_BT601_FULL_RANGE_FULL_CHROMA_FILTER =
-  "scale=flags=neighbor+accurate_rnd+full_chroma_int,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=bicubic+accurate_rnd,format=yuv444p";
+  `${REPEAT_CHROMA}+full_chroma_int,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=bicubic+accurate_rnd,format=yuv444p`;
 /** Opaque SDR frames as lossless RGB, rounded and with chroma interpolated as for a direct export. */
 const SDR_RGB_FILTER = "scale=flags=accurate_rnd+full_chroma_int,format=rgb24";
 /** PNG chosen for an opaque picture rather than forced by its alpha. */
@@ -3006,7 +3009,7 @@ export async function extractAllVideoFrames(
       ...(renderHost().sdrColourFilters?.(work.metadata) ?? []).filter((filter) =>
         filter.startsWith("colorspace="),
       ),
-      work.format === "jpg" && renderHost().fullChromaJpeg ? "cutroom-jpeg444" : undefined,
+      work.format === "jpg" && renderHost().fullChromaJpeg ? "cutroom-jpeg444-2" : undefined,
       opaquePng(work.metadata, work.format) ? "cutroom-rgb" : undefined,
     ].filter((part): part is string => part !== undefined);
     const transform = transformParts.length > 0 ? transformParts.join("+") : undefined;

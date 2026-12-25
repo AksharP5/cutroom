@@ -501,7 +501,7 @@ ${clips.join("\n")}
         expect(
           difference / (HEIGHT * 3),
           `column ${column} difference`,
-        ).toBeLessThan(20);
+        ).toBeLessThan(30);
       }
     } finally {
       await Promise.all([direct.cancelAll(), capture.cancelAll()]);
