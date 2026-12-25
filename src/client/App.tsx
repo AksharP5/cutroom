@@ -463,6 +463,7 @@ export function App() {
         );
         return;
       }
+      if (next !== current) clearToasts();
       setProjectId(next);
     };
     window.addEventListener("hashchange", change);
