@@ -327,6 +327,10 @@ export function ExportControl({
               (job?.angles && job.status === "cancelled")
             )
               useExport.setState({ job: null, controlError: "" });
+            useExport.setState(
+              ({ resolveExports: { [projectId]: outcome, ...rest } }) =>
+                outcome === "working" ? {} : { resolveExports: rest },
+            );
           }}
         />
       )}
@@ -468,7 +472,10 @@ function ExportDialog({
   const [choice, setChoice] = useState<typeof defaultChoice>(defaultChoice);
   if (!choice && defaultChoice) setChoice(defaultChoice);
   const [quality, setQuality] = useState<ExportQuality>("standard");
-  const [target, setTarget] = useState<ExportFormat | "resolve">("mp4");
+  const resolveOutcome = useExport((state) => state.resolveExports[projectId]);
+  const [target, setTarget] = useState<ExportFormat | "resolve">(
+    resolveOutcome ? "resolve" : "mp4",
+  );
   const forResolve = target === "resolve";
   // A Resolve export links the media and renders its layers as MOV, so the file settings rest.
   const format: ExportFormat = forResolve ? "mov" : target;
@@ -491,9 +498,14 @@ function ExportDialog({
   const hasScenes =
     video && timeline?.clips.some((clip) => clip.scene || clip.sceneSteps);
   const [copyMedia, setCopyMedia] = useState(false);
-  const [resolveExport, setResolveExport] = useState<
-    "working" | ResolveExport | null
-  >(null);
+  const resolveExport =
+    resolveOutcome instanceof Error ? null : (resolveOutcome ?? null);
+  const setResolveExport = (
+    outcome: "working" | ResolveExport | Error | null,
+  ) =>
+    useExport.setState(({ resolveExports }) => ({
+      resolveExports: { ...resolveExports, [projectId]: outcome },
+    }));
   const resolved =
     resolveExport !== null && resolveExport !== "working"
       ? resolveExport
@@ -555,7 +567,12 @@ function ExportDialog({
   const [directory, setDirectory] = useState<string | null>(null);
   const [destination, setDestination] = useState<ExportDefaults | null>(null);
   const [destinationError, setDestinationError] = useState("");
-  const [error, setError] = useState("");
+  const [formError, setError] = useState("");
+  const error =
+    formError ||
+    (forResolve && resolveOutcome instanceof Error
+      ? resolveOutcome.message
+      : "");
   const [fileError, setFileError] = useState("");
   const [loading, setLoading] = useState(true);
   const rangeName = useId();
@@ -781,10 +798,11 @@ function ExportDialog({
         directory: folder,
         copyMedia,
         variables,
-      }).then(setResolveExport, (problem: unknown) => {
-        setResolveExport(null);
-        setError(problem instanceof Error ? problem.message : String(problem));
-      });
+      }).then(setResolveExport, (problem: unknown) =>
+        setResolveExport(
+          problem instanceof Error ? problem : new Error(String(problem)),
+        ),
+      );
       return;
     }
     const submittedStem =

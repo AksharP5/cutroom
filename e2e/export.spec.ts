@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -364,6 +364,75 @@ test("an export finished while hidden does not stay on the next project's Export
       .getByRole("dialog", { name: "Export" })
       .getByRole("button", { name: "Export MP4", exact: true }),
   ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a Resolve export left running in another project keeps its error, then its result", async ({
+  page,
+  request,
+}, info) => {
+  const { project, errors } = await exportable(page, request);
+  const { project: other } = await exportable(page, request);
+  const folder = join(project.path, "Unplugged");
+  await mkdir(folder);
+  const url = `**/api/projects/${project.id}/export`;
+  let release = () => {};
+  await page.route(url, async (route) => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await route.continue();
+  });
+  const open = async (id: string) => {
+    await page.getByRole("button", { name: "Projects", exact: true }).click();
+    await page.locator(`.home-project[data-project="${id}"]`).click();
+    await expect(page).toHaveURL(new RegExp(id));
+    await page.locator(".export-indicator").click();
+  };
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const mp4 = dialog.getByRole("button", { name: "Export MP4", exact: true });
+  const format = dialog.getByRole("combobox", { name: "Format" });
+  const submit = dialog.getByRole("button", { name: "Export for Resolve" });
+  const exportThenLeave = async () => {
+    const sent = page.waitForRequest(url);
+    await submit.click();
+    await sent;
+    await expect(dialog).toContainText("Writing the Resolve folder.");
+    await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+    await open(other.id);
+    await expect(mp4).toBeVisible();
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+  };
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await format.click();
+  await page.getByRole("option", { name: /^DaVinci Resolve/ }).click();
+  await dialog.getByLabel("Folder", { exact: true }).fill(folder);
+  await exportThenLeave();
+  await rm(folder, { recursive: true });
+  const refused = page.waitForResponse(url);
+  release();
+  expect((await refused).status()).toBe(400);
+  await open(project.id);
+  await dialog.screenshot({ path: info.outputPath("left-error.png") });
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The output folder does not exist.",
+  );
+
+  await exportThenLeave();
+  const exported = page.waitForResponse(url, { timeout: 60_000 });
+  release();
+  const { outputPath } = ResolveExportSchema.parse(
+    await (await exported).json(),
+  );
+  await open(project.id);
+  await dialog.screenshot({ path: info.outputPath("left-result.png") });
+  await expect(dialog).toContainText("Ready for Resolve.");
+  await expect(dialog).toContainText(outputPath);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(mp4).toBeVisible();
   expect(errors).toEqual([]);
 });
 
