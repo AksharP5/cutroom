@@ -553,11 +553,12 @@ export function createTimelineRoutes(
     seen.add(path);
     const parsed = await readComposition(project, path);
     for (const clip of parsed?.timeline.clips ?? []) {
-      const hosted =
-        clip.kind === "composition" && clip.src
-          ? localMediaPath(path, clip.src)
-          : null;
-      if (hosted && (await plays(project, hosted, target, seen))) return true;
+      if (clip.kind !== "composition" || !clip.src) continue;
+      // A hand-written scene may name its child from the project's root.
+      for (const from of [path, "index.html"]) {
+        const hosted = localMediaPath(from, clip.src);
+        if (hosted && (await plays(project, hosted, target, seen))) return true;
+      }
     }
     return false;
   };
