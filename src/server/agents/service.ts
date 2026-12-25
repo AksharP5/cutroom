@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { agentSessionSchema } from "../../shared/agent";
@@ -15,6 +15,7 @@ import type {
   ConfigureAgentSession,
   CreateAgentSession,
 } from "../../shared/agent";
+import { writeFileAtomically } from "../atomicWrite";
 import { HttpError } from "../../shared/errors";
 import type { Project } from "../../shared/project";
 import type { ProjectStore } from "../projects/store";
@@ -1198,9 +1199,7 @@ export class AgentService {
         cutroomEdits: this.cutroomEdits,
       });
       await mkdir(this.options.dataDir, { recursive: true });
-      const temporary = `${this.path}.${crypto.randomUUID()}.tmp`;
-      await writeFile(temporary, content, { mode: 0o600 });
-      await rename(temporary, this.path);
+      await writeFileAtomically(this.path, content, 0o600);
       if (
         change &&
         turns &&
