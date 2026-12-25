@@ -136,7 +136,7 @@ import type { TimelineViewport } from "./view";
 import { leavePlace, placeOf } from "./places";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
-import { hint, keymap, useKeymap } from "../keymap";
+import { blurPointerButton, hint, keymap, useKeymap } from "../keymap";
 import { FramePreview } from "../edit/FramePreview";
 import type { FramePreviewControl } from "../edit/FramePreview";
 import { useTimeline } from "../edit/timeline";
@@ -1105,7 +1105,7 @@ const TrackHeads = memo(function TrackHeads({
             />
           )}
         </div>
-        <div className="tl-head-buttons">
+        <div className="tl-head-buttons" onClick={blurPointerButton}>
           <button
             className={`tl-track-button optional track-lock${track.locked ? " exception" : ""}`}
             data-flash={flashing(track, "locked")}
