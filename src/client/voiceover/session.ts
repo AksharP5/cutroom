@@ -73,6 +73,12 @@ type Transition = {
   [Kind in keyof typeof transitions]: keyof (typeof transitions)[Kind];
 }[keyof typeof transitions];
 
+const trackName = ({ tracks }: Timeline, index: number) => {
+  const audio = tracks.filter((track) => track.kind === "audio");
+  const at = audio.findIndex((track) => track.index === index);
+  return at < 0 ? "a new audio track" : `A${at + 1}`;
+};
+
 const UploadSchema = z.object({ files: z.array(z.string()).length(1) });
 const DEVICE_KEY = "cutroom.voiceover.input";
 
@@ -254,12 +260,30 @@ export function createVoiceoverSession(projectId: string) {
         });
         clearMessage();
         let aligned = false;
+        let landing = armed.track.index;
         stopTransport = useTransport.subscribe((next, previous) => {
           if (next.state.kind !== "playing") {
             const reachedEnd =
               previous.frame >= duration - 2 && next.frame === duration - 1;
             void stop(false, reachedEnd ? duration : previous.frame);
             return;
+          }
+          const { view, composition: open } = useTimeline.getState();
+          if (view && open === composition && next.frame > frame) {
+            // A clip the take has reached moves it off the track it began on.
+            const { index } = voiceoverTrack(
+              view.timeline,
+              armed.track,
+              frame,
+              next.frame - frame,
+            );
+            if (index !== landing) {
+              landing = index;
+              notify(
+                `Recording on ${trackName(view.timeline, index)}.`,
+                "info",
+              );
+            }
           }
           if (!aligned && next.frame > frame) {
             const clock = transport.clock();
@@ -304,8 +328,22 @@ export function createVoiceoverSession(projectId: string) {
       if (disposed) return;
       const src = take.file;
       const label = "Record voiceover";
-      const place = (timeline: Timeline) =>
-        voiceoverCommands(timeline, track, take.start, take.duration, src);
+      let landed = track.index;
+      const place = (timeline: Timeline) => {
+        landed = voiceoverTrack(
+          timeline,
+          track,
+          take.start,
+          take.duration,
+        ).index;
+        return voiceoverCommands(
+          timeline,
+          track,
+          take.start,
+          take.duration,
+          src,
+        );
+      };
       const left = useTimeline.getState().composition !== take.composition;
       if (left)
         await editLeftTimeline(projectId, take.composition, label, place).catch(
@@ -329,6 +367,12 @@ export function createVoiceoverSession(projectId: string) {
       if (left)
         notify(
           `Voiceover saved to ${compositionName(take.composition)}.`,
+          "info",
+        );
+      const timeline = useTimeline.getState().view?.timeline;
+      if (!left && timeline && landed !== track.index)
+        notify(
+          `Voiceover saved on ${trackName(timeline, landed)}, because ${trackName(timeline, track.index)} had no room for the whole take.`,
           "info",
         );
       if (take.droppedMs)
@@ -391,14 +435,7 @@ export function createVoiceoverSession(projectId: string) {
     await arm(track);
     await start();
     if (get().state.kind !== "recording") return;
-    const audio = timeline.tracks.filter((track) => track.kind === "audio");
-    const index = audio.findIndex((current) => current.index === track.index);
-    notify(
-      index < 0
-        ? "Recording on a new audio track."
-        : `Recording on A${index + 1}.`,
-      "info",
-    );
+    notify(`Recording on ${trackName(timeline, track.index)}.`, "info");
   }
 
   return {
