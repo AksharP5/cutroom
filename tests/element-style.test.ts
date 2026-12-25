@@ -185,7 +185,7 @@ test("refuses style a clip cannot take", () => {
   ).toContain("is a Cutroom title. Change its look with setClip.title.");
 });
 
-test("a video's fit keeps the direct export; other looks send it to the browser", () => {
+test("a video's fit, corners and shadow keep the direct export; a blur sends it to the browser", () => {
   const html = page(shot).replace(/<style>[^<]*<\/style>/, "");
   const fps = { num: 30, den: 1 };
   const covered = edit(html, [
@@ -197,10 +197,21 @@ test("a video's fit keeps the direct export; other looks send it to the browser"
   expect(planDirectExport(covered, fps, null)).toMatchObject({
     segments: [{ kind: "source", src: "shot.mp4" }],
   });
-  const rounded = edit(covered, [
-    { type: "setClip", clipId: "shot", style: { borderRadius: 40 } },
-  ]);
-  expect(planDirectExport(rounded, fps, null)).toEqual({
+  const shadow = { x: 0, y: 12, blur: 30, color: "#00000099" };
+  const paged = covered.replace(
+    "</head>",
+    "<style>body { margin: 0; background: #101010; }</style></head>",
+  );
+  const styled = (style: Record<string, unknown>) =>
+    planDirectExport(
+      edit(paged, [{ type: "setClip", clipId: "shot", style }]),
+      fps,
+      null,
+    );
+  expect(styled({ borderRadius: 40, shadow })).toMatchObject({
+    segments: [{ kind: "source", placement: { radius: 40, shadow } }],
+  });
+  expect(styled({ borderRadius: 40, blur: 4 })).toEqual({
     reason: "shot is not placed in a box filling the frame",
     captures: [
       {

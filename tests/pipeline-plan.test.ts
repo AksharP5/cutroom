@@ -160,6 +160,10 @@ test("a native video only forces other footage back to HyperFrames while the lay
       video("framed", 5, "muted", "position:absolute;left:10px;width:50%"),
       "framed is not placed in a box filling the frame",
     ],
+    [
+      video("rounded", 5, "muted", `${fill};border-radius: 24px`),
+      "rounded is not placed in a box filling the frame",
+    ],
     // A video between frames is one the pipeline would draw a frame early or late.
     [
       video("early", 5).replace('data-start="0"', 'data-start="0.01"'),
