@@ -585,6 +585,65 @@ test("the script reads in timed sentences and marks the word under the playhead"
   await expect(panel.locator(".transcript-sentence")).toHaveCount(11);
 });
 
+test("the script keeps the word under the playhead in view, unless you scroll away while it plays", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (index) => `w${index}`,
+    400,
+    0.3,
+  );
+  await waitForPreview(page);
+  const current = panel.locator("[data-current]");
+  const pane = page.locator(".notebook-content");
+  const scrolled = () => pane.evaluate((element) => element.scrollTop);
+  const goTo = async (time: string) => {
+    await page
+      .getByRole("button", { name: "Current time. Click to type a time." })
+      .click();
+    await page.keyboard.type(time);
+    await page.keyboard.press("Enter");
+  };
+  const word = async () => Number((await current.textContent())!.slice(1));
+
+  await goTo("00:01:00:00");
+  await expect(current).toHaveText("w200");
+  await expect(current).toBeInViewport({ ratio: 1 });
+
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await goTo("00:01:30:00");
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(current).toHaveText("w300");
+  await expect(current).toBeInViewport({ ratio: 1 });
+
+  // With the current word on the last visible line, playback turns the page.
+  await pane.evaluate((element) => {
+    const bar = element.querySelector(".script-selection-bar")!;
+    const marked = element.querySelector("[data-current]")!;
+    element.scrollTop -=
+      bar.getBoundingClientRect().top -
+      marked.getBoundingClientRect().bottom -
+      4;
+  });
+  const lastLine = await scrolled();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect.poll(scrolled, { timeout: 15_000 }).toBeGreaterThan(lastLine);
+  await expect(current).toBeInViewport({ ratio: 1 });
+
+  await pane.evaluate((element) => (element.scrollTop = 0));
+  const reading = await word();
+  await expect.poll(word).toBeGreaterThan(reading + 3);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  expect(await scrolled()).toBe(0);
+
+  await goTo("00:00:45:00");
+  await expect(current).toHaveText("w150");
+  await expect(current).toBeInViewport({ ratio: 1 });
+});
+
 test("a razor starts a new timed line, even for one word, until Undo", async ({
   page,
   request,
