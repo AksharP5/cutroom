@@ -623,7 +623,12 @@ test("a strip that reaches 0 dBFS lights its clip mark until it is clicked", asy
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(mark).toBeEnabled();
   await page.getByRole("button", { name: "Play", exact: true }).click();
-  // It stays lit after a stop, as the meter column's does, until it is clicked.
+  // It stays lit after a stop, as the meter column's does, and after a bus joins the
+  // mixer, until it is clicked.
+  await expect(mark).toBeEnabled();
+  await page.locator('[data-clip="a"]').click({ position: { x: 20, y: 5 } });
+  await mixer.getByRole("button", { name: "New bus" }).click();
+  await expect(mixer.getByRole("textbox", { name: "Bus name" })).toBeFocused();
   await expect(mark).toBeEnabled();
   await mark.click();
   await expect(mark).toBeDisabled();

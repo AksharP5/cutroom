@@ -537,6 +537,7 @@ function Strip({
           null;
         outline(outlined.current, model.memberIds);
       }}
+      onPointerLeave={clearOutline}
     >
       {renaming && model.onRename ? (
         <input
@@ -1078,7 +1079,6 @@ function useAutomatedFader(
   }, [id, volume, cap, value, travel]);
 }
 
-/** One subscription for every strip's meter: one sample per strip per frame, no React. */
 interface StripMeter {
   key: string;
   bar: HTMLElement | null | undefined;
@@ -1086,16 +1086,20 @@ interface StripMeter {
   showPeak(playing?: boolean): void;
 }
 
+/** One subscription for every strip's meter: one sample per strip per frame, no React. */
 function useMeters(
   root: RefObject<HTMLDivElement | null>,
   strips: readonly StripModel[],
 ) {
   const keys = strips.map(({ key }) => key).join("\n");
+  // A strip keeps its meter, with its peak and clip marks, when others come and go.
+  const kept = useRef(new WeakMap<Element, StripMeter>());
   useEffect(() => {
-    const byBar = new Map<Element, ReturnType<typeof meterPainter>>();
     const meters = [
       ...(root.current?.querySelectorAll<HTMLElement>("[data-strip]") ?? []),
     ].map((strip) => {
+      const before = kept.current.get(strip);
+      if (before) return before;
       const channels = [
         ...strip.querySelectorAll<HTMLElement>(".mixer-channel"),
       ].map((element) => ({
@@ -1109,8 +1113,6 @@ function useMeters(
         // The strip prints one scale, so the meter reads against it like the fader does.
         heightOf: (level) => 1 - faderAt(level),
       });
-      const bar = channels[0]?.lit.parentElement;
-      if (bar) byBar.set(bar, painter);
       const button = strip.querySelector<HTMLButtonElement>(".mixer-peak")!;
       const value = button.lastElementChild!;
       /** Whether the strip has played since the mixer opened or its peak was cleared. */
@@ -1135,12 +1137,21 @@ function useMeters(
         heard = false;
         showPeak();
       };
-      return { key: strip.dataset.strip!, painter, button, showPeak };
+      const meter = {
+        key: strip.dataset.strip!,
+        bar: channels[0]?.lit.parentElement,
+        painter,
+        showPeak,
+      };
+      kept.current.set(strip, meter);
+      return meter;
     });
+    const byBar = new Map(meters.map((meter) => [meter.bar, meter.painter]));
     const resized = new ResizeObserver((entries) => {
-      for (const entry of entries) byBar.get(entry.target)?.measure();
+      for (const { target } of entries)
+        if (target instanceof HTMLElement) byBar.get(target)?.measure();
     });
-    for (const bar of byBar.keys()) resized.observe(bar);
+    for (const bar of byBar.keys()) if (bar) resized.observe(bar);
     const unsubscribe = audioLevels.subscribe((level) => {
       const now = performance.now();
       for (const { key, painter, showPeak } of meters) {
@@ -1153,10 +1164,6 @@ function useMeters(
     return () => {
       unsubscribe();
       resized.disconnect();
-      for (const { painter, button } of meters) {
-        painter.dispose();
-        button.onclick = null;
-      }
     };
   }, [root, keys]);
 }
