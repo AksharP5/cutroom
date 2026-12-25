@@ -53,10 +53,12 @@ function go(
   if (state.projectId !== projectId || state.composition === composition)
     return;
   levels.set(level(projectId, state.composition), state.selection);
-  // The timeline saves this with its zoom and scroll as it lets the level go.
-  keepPlace(projectId, state.composition, {
-    frame: useTransport.getState().frame,
-  });
+  // The timeline saves this with its zoom and scroll as it lets the level go. One still loading
+  // has not reached the place it was left at, so it keeps that.
+  if (state.view)
+    keepPlace(projectId, state.composition, {
+      frame: useTransport.getState().frame,
+    });
   const left = placeOf(projectId, composition)?.frame;
   transport.dispatch({ type: "stop" });
   // The shown document is about to be replaced; the playhead waits for the new one.

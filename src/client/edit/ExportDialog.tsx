@@ -679,14 +679,6 @@ function ExportDialog({
   const outputSize = sizeOptions.find(
     (option) => option.value === sizeChoice,
   )?.size;
-  const outputFps =
-    timeline &&
-    exportFps(
-      format,
-      !video || rate === "project"
-        ? timeline.fps
-        : { num: Number(rate), den: 1 },
-    );
   const rateOptions = timeline
     ? [
         {
@@ -705,6 +697,18 @@ function ExportDialog({
           })),
       ]
     : [];
+  // A rate the format can't have, such as 60 fps in a GIF, gives way to the project's.
+  const shownRate = rateOptions.some((option) => option.value === rate)
+    ? rate
+    : "project";
+  const outputFps =
+    timeline &&
+    exportFps(
+      format,
+      !video || shownRate === "project"
+        ? timeline.fps
+        : { num: Number(shownRate), den: 1 },
+    );
   // A range that can't export is shown in the dialog, never thrown during render.
   const range = ((): {
     frames: { start: number; end: number } | null;
@@ -829,6 +833,7 @@ function ExportDialog({
     );
   const submit = () => {
     if (cannotExport) return;
+    setFileError("");
     if (forResolve) {
       const folder = directory ?? destination?.directory;
       if (!folder) return;
@@ -912,14 +917,14 @@ function ExportDialog({
       setError(error instanceof Error ? error.message : String(error)),
     );
   };
-  const openFile = (action: "open" | "reveal", path = job?.outputPath) => {
-    if (!path) return;
+  const showFile = (shown: Promise<void> | undefined) => {
     setFileError("");
-    void window.cutroomDesktop
-      ?.exportFile(path, action)
-      .catch((error: unknown) =>
-        setFileError(error instanceof Error ? error.message : String(error)),
-      );
+    void shown?.catch((error: unknown) =>
+      setFileError(error instanceof Error ? error.message : String(error)),
+    );
+  };
+  const openFile = (action: "open" | "reveal", path = job?.outputPath) => {
+    if (path) showFile(window.cutroomDesktop?.exportFile(path, action));
   };
   const changeDirectory = (next: string) => {
     if (current?.status === "failed") {
@@ -1221,11 +1226,7 @@ function ExportDialog({
                       <span className="export-label">Frame rate</span>
                       <SelectMenu<RateChoice>
                         label="Frame rate"
-                        value={
-                          rateOptions.some((option) => option.value === rate)
-                            ? rate
-                            : "project"
-                        }
+                        value={shownRate}
                         onChange={setRate}
                         options={rateOptions}
                       />
@@ -1642,12 +1643,12 @@ function ExportDialog({
                     {controlError}
                   </p>
                 )}
-                {fileError && (
-                  <p className="export-error" role="alert">
-                    {fileError}
-                  </p>
-                )}
               </div>
+            )}
+            {fileError && (
+              <p className="export-error" role="alert">
+                {fileError}
+              </p>
             )}
             {error && (
               <p className="export-error" role="alert">
@@ -1673,15 +1674,7 @@ function ExportDialog({
                     type="button"
                     className="secondary-button"
                     onClick={() =>
-                      void window.cutroomDesktop
-                        ?.reveal(resolved.timeline)
-                        .catch((problem: unknown) =>
-                          setFileError(
-                            problem instanceof Error
-                              ? problem.message
-                              : String(problem),
-                          ),
-                        )
+                      showFile(window.cutroomDesktop?.reveal(resolved.timeline))
                     }
                   >
                     Reveal in folder
