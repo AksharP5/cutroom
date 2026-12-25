@@ -229,10 +229,26 @@ function shadowCrop(filter: string | undefined) {
   return crop.success ? crop.data : null;
 }
 
+const LINE = exact(`(${NUMBER})px (?:solid )?(${HEX})`);
+const line = (value: string, scale = 1) => {
+  const found = LINE.exec(value);
+  return found
+    ? { color: found[2], width: Number(found[1]) / scale }
+    : undefined;
+};
+
+/** A corner radius, or four, as `cornersCss` writes them. */
+export function readCorners(value: string) {
+  const corners = value.split(" ").map(px);
+  return corners.length === 1 ? corners[0] : corners;
+}
+
 /** Each owned property's value, read back only in the exact form `styleDeclarations` writes. */
-const READERS: Record<
-  StyleProperty,
-  (value: string) => Partial<Record<keyof ElementStyle, unknown>>
+const READERS: Partial<
+  Record<
+    StyleProperty,
+    (value: string) => Partial<Record<keyof ElementStyle, unknown>>
+  >
 > = {
   "font-family": (value) => ({
     fontFamily: /^"([^"\\]*)", sans-serif$/.exec(value)?.[1],
@@ -240,6 +256,9 @@ const READERS: Record<
   "font-size": (value) => ({ fontSize: px(value) }),
   "font-weight": (value) => ({
     fontWeight: /^\d{3}$/.test(value) ? Number(value) : undefined,
+  }),
+  "font-style": (value) => ({
+    italic: { italic: true, normal: false }[value],
   }),
   "letter-spacing": (value) => ({
     letterSpacing: exact(`${NUMBER}em`).test(value)
@@ -252,6 +271,7 @@ const READERS: Record<
   color: (value) => ({ color: value }),
   "text-align": (value) => ({ textAlign: value }),
   "text-transform": (value) => ({ textTransform: value }),
+  "-webkit-text-stroke": (value) => ({ stroke: line(value, 2) }),
   background: (value) => {
     const gradient = GRADIENT.exec(value);
     return {
@@ -260,7 +280,8 @@ const READERS: Record<
         : value,
     };
   },
-  "border-radius": (value) => ({ borderRadius: px(value) }),
+  outline: (value) => ({ border: line(value) }),
+  "border-radius": (value) => ({ borderRadius: readCorners(value) }),
   filter: (value) => {
     const found = value ? FILTER.exec(value) : null;
     if (!found) return {};
@@ -312,12 +333,14 @@ export function readElementStyle(style: string | undefined): ElementStyle {
     // Only a value written exactly as Cutroom writes it, so reading never rounds or recases one.
     if (
       parsed.success &&
-      styleDeclarations(parsed.data)[property as StyleProperty] === value
+      Object.entries(styleDeclarations(parsed.data)).every(
+        ([name, written]) => written === null || latest.get(name) === written,
+      )
     )
       read = { ...read, ...parsed.data };
   }
-  if (read.shadow) Object.freeze(read.shadow);
-  if (read.fill && typeof read.fill === "object") Object.freeze(read.fill);
+  for (const value of Object.values(read))
+    if (typeof value === "object") Object.freeze(value);
   const frozen = Object.keys(read).length
     ? Object.freeze(read)
     : EMPTY_ELEMENT_STYLE;

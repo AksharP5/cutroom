@@ -5,11 +5,14 @@ import type { Fps } from "../../../shared/timeline/schema";
 import { showToast, useWorkspace } from "../../workspace";
 import { fieldFill, formatField, parseField, stepField } from "./fields";
 import type { FieldUnit } from "./fields";
+import type { PageValue } from "./pageLook";
 
 type FieldProps = {
   /** The input's accessible name, such as "Position X". */
   label: string;
   value: number | null;
+  /** What the clip has while `value` is null: shown dimmed, and where a drag starts. */
+  unset?: PageValue;
   /**
    * What the field shows while another control drafts it, such as the row's slider. Only the
    * display follows it: commits still compare with `value`, the saved value.
@@ -53,6 +56,7 @@ type FieldProps = {
 function useValue({
   label,
   value,
+  unset,
   live = value,
   initial,
   unit,
@@ -108,6 +112,11 @@ function useValue({
   );
   const format = (next: number | null) =>
     bare && next !== null ? String(next) : formatField(next, unit, fps);
+  const shownUnset =
+    live === null && !mixed
+      ? (unset?.text ??
+        (unset?.value === undefined ? undefined : format(unset.value)))
+      : undefined;
   const commit = () => {
     const shift = shifting.current ? onShift : undefined;
     shifting.current = false;
@@ -145,7 +154,7 @@ function useValue({
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       onStart?.();
-      const start = value ?? 1;
+      const start = value ?? unset?.value ?? 1;
       // Esc during a scrub cancels it, before the drawer or editor sees the key.
       const cancel = (key: KeyboardEvent) => {
         if (key.key !== "Escape") return;
@@ -212,6 +221,7 @@ function useValue({
       id={id}
       aria-label={label}
       aria-describedby={hint ? `${id}-hint` : undefined}
+      aria-description={shownUnset && "Not set here"}
       title={
         tip ??
         (unit === "pixels"
@@ -228,14 +238,17 @@ function useValue({
       readOnly={readOnly}
       data-timecode={unit === "timecode" ? "" : undefined}
       data-default={
-        initial !== undefined && !mixed && live === initial ? "" : undefined
+        shownUnset !== undefined ||
+        (initial !== undefined && !mixed && live === initial)
+          ? ""
+          : undefined
       }
       style={
         bounded && !mixed && live !== null
           ? { "--fill": fieldFill(live, unit, min, max) }
           : undefined
       }
-      value={draft ?? (mixed ? "Mixed" : format(live))}
+      value={draft ?? (mixed ? "Mixed" : (shownUnset ?? format(live)))}
       onFocus={(event) => event.currentTarget.select()}
       onChange={(event) => {
         if (readOnly) return;
@@ -266,7 +279,7 @@ function useValue({
             }
             const current =
               draft === null || draft.trim().toLowerCase() === "auto"
-                ? (value ?? 1)
+                ? (value ?? unset?.value ?? 1)
                 : parseField(draft, unit, fps);
             const delta =
               step *
@@ -313,10 +326,16 @@ export function ValueField({
   before,
   after,
   half = false,
+  heading,
+  extra,
   keyframe,
   onReset,
   ...props
 }: FieldProps & {
+  /** The row's own words, when they are shorter than the field's name. */
+  heading?: string;
+  /** A control beside the label. */
+  extra?: ReactNode;
   /** The row's keyframe diamond, at the end of its label. */
   keyframe?: ReactNode;
   /** Takes one column of a paired row, so it lines up with the pairs around it. */
@@ -335,14 +354,15 @@ export function ValueField({
       title={onReset && !disabled ? "Double-click to reset" : undefined}
       onDoubleClick={disabled ? undefined : onReset}
     >
-      {props.label}
+      {heading ?? props.label}
     </label>
   );
   return (
     <div className="inspector-field">
-      {keyframe ? (
+      {keyframe || extra ? (
         <span className="inspector-label-cell">
           {label}
+          {extra}
           {keyframe}
         </span>
       ) : (

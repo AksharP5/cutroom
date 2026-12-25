@@ -24,6 +24,7 @@ import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   useGradeBypass,
   usePreviewGrade,
+  usePreviewLook,
   usePreviewPlacement,
   usePreviewRegion,
 } from "../edit/preview";
@@ -1060,6 +1061,15 @@ export function attachPipeline(
       if (state.kind === "playing") prepare(view, frame, LOOKAHEAD, OPENING);
       return;
     }
+    const looking = usePreviewLook.getState();
+    if (
+      looking.clipId &&
+      (!looking.settled || saved?.view.timeline !== current?.timeline) &&
+      layers!.some(({ clip }) => clip.id === looking.clipId)
+    ) {
+      stop("a look is being dragged");
+      return;
+    }
     if (
       alternate?.refusal &&
       layers!.some(({ clip }) => clip.id === alternate.clip.id)
@@ -1843,6 +1853,13 @@ export function attachPipeline(
     }),
     usePreviewGrade.subscribe(() => void draw()),
     usePreviewRegion.subscribe(() => void draw()),
+    usePreviewLook.subscribe((state, previous) => {
+      if (
+        state.clipId !== previous.clipId ||
+        state.settled !== previous.settled
+      )
+        void draw();
+    }),
     usePreviewPlacement.subscribe(({ position, transform }) => {
       clearTimeout(resting);
       const dragging = [...position, transform].some(
