@@ -274,6 +274,7 @@ export function EditPage({
 
   useEffect(() => {
     const closing = new AbortController();
+    const timelineOpened = transport.open();
     transport.seek(0);
     let revision = 0;
     let sourceRevision = 0;
@@ -365,7 +366,9 @@ export function EditPage({
       const frame = placeOf(projectId, composition)?.frame;
       openTimeline(projectId, closing.signal, composition);
       await loadTimeline(projectId, closing.signal);
-      if (frame && !closing.signal.aborted) transport.seek(frame);
+      if (closing.signal.aborted) return;
+      if (frame) transport.seek(frame);
+      timelineOpened();
     });
     watchMattes(projectId, closing.signal);
     watchWebMedia(projectId, closing.signal);
