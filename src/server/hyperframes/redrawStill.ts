@@ -14,14 +14,36 @@ import { launchCaptureBrowser } from "./captureBrowser.ts";
 
 const MAX_CACHE_BYTES = 2_000_000_000;
 
+/** The box an SVG is drawn to fit inside, or to fill. */
+export type VectorSize = { fills: boolean; width: number; height: number };
+/** The longest side an SVG is drawn at. A larger one is enlarged from there. */
+const MAX_VECTOR_SIDE = 8192;
+
 /** The picture as the browser paints it: upright, in the page's colours, without its profile. */
-async function paint(data: string) {
-  const blob = await (await fetch(data)).blob();
-  const image = await createImageBitmap(blob);
-  const { width, height } = image;
+async function paint(data: string, vector: VectorSize | null, longest: number) {
+  const open = async () => {
+    if (!vector) return createImageBitmap(await (await fetch(data)).blob());
+    const image = new Image();
+    image.src = data;
+    await image.decode();
+    return image;
+  };
+  const image = await open();
+  let { width, height } = image;
+  if (vector) {
+    if (!width || !height) throw new Error("The SVG has no size.");
+    const across = vector.width / width;
+    const down = vector.height / height;
+    const scale = Math.min(
+      (vector.fills ? Math.max : Math.min)(across, down),
+      longest / Math.max(width, height),
+    );
+    width = Math.max(1, Math.round(width * scale));
+    height = Math.max(1, Math.round(height * scale));
+  }
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d", { willReadFrequently: true })!;
-  context.drawImage(image, 0, 0);
+  context.drawImage(image, 0, 0, width, height);
   const { data: pixels } = context.getImageData(0, 0, width, height);
   let translucent = false;
   for (let at = 3; at < pixels.length && !translucent; at += 4)
@@ -58,13 +80,16 @@ async function prune(dir: string) {
 export function stillPainter(projectDir: string, signal?: AbortSignal) {
   let browser: ReturnType<typeof launchCaptureBrowser> | undefined;
   return {
-    async paint(bytes: Buffer) {
+    async paint(bytes: Buffer, vector?: VectorSize) {
       const dir = await projectStatePath(
         { path: projectDir },
         ".cutroom/cache/stills",
         true,
       );
-      const key = createHash("sha256").update(bytes).digest("hex");
+      const key = createHash("sha256")
+        .update(vector ? JSON.stringify(vector) : "")
+        .update(bytes)
+        .digest("hex");
       for (const translucent of [false, true]) {
         const path = join(dir, `${key}${translucent ? "-clear" : ""}.png`);
         const info = await lstat(path).catch(() => undefined);
@@ -80,7 +105,9 @@ export function stillPainter(projectDir: string, signal?: AbortSignal) {
       try {
         const { png, translucent } = await page.evaluate(
           paint,
-          `data:application/octet-stream;base64,${bytes.toString("base64")}`,
+          `data:${vector ? "image/svg+xml" : "application/octet-stream"};base64,${bytes.toString("base64")}`,
+          vector ?? null,
+          MAX_VECTOR_SIDE,
         );
         const path = join(dir, `${key}${translucent ? "-clear" : ""}.png`);
         await mkdirWithinProjectAsync(projectDir, dir);

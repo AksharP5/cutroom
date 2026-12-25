@@ -68,6 +68,11 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         pngWith(wide, "acTL", Buffer.alloc(8)),
       );
 
+      await writeFile(
+        join(root, "moving.svg"),
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect width="9" height="9"><animate attributeName="x" to="9" dur="1s"/></rect></svg>',
+      );
+
       // Full frame: drawn from the file at its own size.
       expect(await placeStills(plan("wide.png"), root)).toMatchObject({
         segments: [
@@ -111,9 +116,10 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(await readdir(join(root, ".cutroom/cache/stills"))).toHaveLength(
         2,
       );
-      expect(await placeStills(plan("moving.png"), root)).toMatchObject({
-        segments: [{ kind: "source" }, { kind: "capture", start: 10 }],
-      });
+      for (const src of ["moving.png", "moving.svg"])
+        expect(await placeStills(plan(src, "#111111"), root)).toMatchObject({
+          segments: [{ kind: "source" }, { kind: "capture", start: 10 }],
+        });
       // A file outside the project is refused like any other source.
       expect(await placeStills(plan("../outside.png"), root)).toMatchObject({
         segments: [{ kind: "source" }, { kind: "capture" }],
