@@ -619,9 +619,21 @@ test("text behind a cutout: the title on V2 shows around the subject on V3, in t
     [0.9, 0.85],
   ] as const;
   const words: [number, number, number] = [224, 64, 64];
+  // The cutout's first read fails, as when the server restarts, and an edit reads it again.
+  const cutout = (url: URL) =>
+    url.pathname.endsWith("/media/source") &&
+    url.searchParams.get("path")!.includes("matte");
+  let failed = 0;
+  await page.route(cutout, (route) => {
+    failed++;
+    return route.abort();
+  });
   await page.goto("/#project/" + project.id);
   await waitForPreview(page, { timing: true });
   await seekFrame(page, at);
+  await expect.poll(() => failed, { timeout: 30_000 }).toBeGreaterThan(0);
+  await page.unroute(cutout);
+  await page.keyboard.press("m");
   await expect
     .poll(
       async () => {

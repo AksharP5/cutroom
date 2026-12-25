@@ -422,6 +422,10 @@ export function attachPipeline(
     return lifetime;
   };
 
+  const forgetMatteFailures = () =>
+    [...lifetimes.values()].filter(({ mattes }) => mattes.forgetFailures())
+      .length > 0;
+
   /** Files whose editing proxy is being made, each asked after again until it exists. */
   const preparing = new Set<AbortSignal>();
   const proxyReady = async (url: string, signal: AbortSignal) => {
@@ -1701,6 +1705,7 @@ export function attachPipeline(
     }
     media.forgetFailures();
     sources.forgetFailures();
+    forgetMatteFailures();
     // Read the index now: opening one mid-playback costs the clock a few frames.
     for (const clip of view.timeline.clips) {
       if (!clip.enabled || !clip.src || !next.drawable[clip.id]) continue;
@@ -1733,13 +1738,16 @@ export function attachPipeline(
       else void draw();
     }),
     useMatteView.subscribe(() => void draw()),
-    // A matte that becomes ready, or goes, changes the picture; progress alone does not.
+    // A matte that becomes ready, goes or can be tried again changes the picture; progress does not.
     useMattes.subscribe((state, previous) => {
       if (state.projectId !== projectId) return;
+      // The status is read again when the server comes back, so a cutout that failed is too.
+      const retry = forgetMatteFailures();
       const changed = refreshMatteFootage(state.status?.revisions ?? {});
       const before = previous.projectId === projectId ? previous.status : null;
       if (
         changed ||
+        retry ||
         JSON.stringify(state.status?.mattes) !== JSON.stringify(before?.mattes)
       )
         void draw();
