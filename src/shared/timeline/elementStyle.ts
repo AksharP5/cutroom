@@ -67,13 +67,106 @@ export const BLEND_NAMES = Object.keys(BLEND_MODES) as [
   ...BlendMode[],
 ];
 
-const gradient = z.object({
+export const GRADIENT_SHAPES = ["ellipse", "circle"] as const;
+export const GRADIENT_SIZES = [
+  "closest-side",
+  "closest-corner",
+  "farthest-side",
+  "farthest-corner",
+] as const;
+export const MAX_GRADIENT_COLOURS = 12;
+const angle = number(0, 360, 2);
+const direction = angle.describe(
+  "Degrees: 0 runs bottom to top, 90 left to right, 180 top to bottom",
+);
+const spread = {
+  repeat: z
+    .boolean()
+    .default(false)
+    .describe("Start over past the last colour, for stripes and rings"),
+  stops: z
+    .array(
+      z.object({
+        color: colour,
+        position: number(0, 100, 2).describe("Percent along the gradient"),
+      }),
+    )
+    .min(2)
+    .max(MAX_GRADIENT_COLOURS)
+    .overwrite((stops) => stops.toSorted((a, b) => a.position - b.position)),
+};
+const centre = {
+  x: number(0, 100, 2).default(50).describe("Centre, percent across the box"),
+  y: number(0, 100, 2).default(50).describe("Centre, percent down the box"),
+};
+const anyGradient = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("linear"),
+    angle: direction.default(180),
+    ...spread,
+  }),
+  z.object({
+    type: z.literal("radial"),
+    shape: z.enum(GRADIENT_SHAPES).default("ellipse"),
+    size: z
+      .enum(GRADIENT_SIZES)
+      .default("farthest-corner")
+      .describe("What the last colour reaches"),
+    ...centre,
+    ...spread,
+  }),
+  z.object({
+    type: z.literal("conic"),
+    angle: angle
+      .default(0)
+      .describe("Degrees clockwise from the top where the first colour starts"),
+    ...centre,
+    ...spread,
+  }),
+]);
+export type Gradient = z.infer<typeof anyGradient>;
+/** Strict, so a `type` it would ignore is refused instead. */
+const plainGradient = z.strictObject({
   from: colour,
   to: colour,
-  angle: number(0, 360, 2).describe(
-    "Degrees: 0 runs bottom to top, 90 left to right, 180 top to bottom",
-  ),
+  angle: direction,
 });
+/** Two colours from end to end keep their short form, so each gradient has one form. */
+const gradient = z.union([plainGradient, anyGradient]).overwrite((value) => {
+  if (!("type" in value) || value.type !== "linear" || value.repeat)
+    return value;
+  const [from, to, ...more] = value.stops;
+  return from?.position === 0 && to?.position === 100 && !more.length
+    ? { from: from.color, to: to.color, angle: value.angle }
+    : value;
+});
+/** A gradient fill with every setting spelled out. */
+export const wholeGradient = (fill: z.infer<typeof gradient>): Gradient =>
+  "type" in fill
+    ? fill
+    : {
+        type: "linear",
+        angle: fill.angle,
+        repeat: false,
+        stops: [
+          { color: fill.from, position: 0 },
+          { color: fill.to, position: 100 },
+        ],
+      };
+export function gradientCss(fill: z.infer<typeof gradient>) {
+  if (!("type" in fill))
+    return `linear-gradient(${fill.angle}deg, ${fill.from}, ${fill.to})`;
+  const start =
+    fill.type === "linear"
+      ? `${fill.angle}deg`
+      : fill.type === "radial"
+        ? `${fill.shape} ${fill.size} at ${fill.x}% ${fill.y}%`
+        : `from ${fill.angle}deg at ${fill.x}% ${fill.y}%`;
+  return `${fill.repeat ? "repeating-" : ""}${fill.type}-gradient(${[
+    start,
+    ...fill.stops.map(({ color, position }) => `${color} ${position}%`),
+  ].join(", ")})`;
+}
 const shadow = z.object({
   x: pixels(-2000, 2000),
   y: pixels(-2000, 2000),
@@ -128,7 +221,7 @@ const fields = {
   fill: z
     .union([colour, gradient])
     .describe(
-      "Background: a colour, or a linear gradient {from, to, angle}. Replaces any inline background",
+      "Background: a colour, a linear gradient of two colours {from, to, angle}, or any gradient {type, stops}. Replaces any inline background",
     ),
   border: line.describe(
     "Line just inside the box's edge, following its corners, without moving anything: colour, and width in pixels. Width 0 hides one the composition's styles draw",
@@ -257,7 +350,7 @@ export function styleDeclarations(style: ElementStyle) {
         ? null
         : typeof fill === "string"
           ? fill
-          : `linear-gradient(${fill.angle}deg, ${fill.from}, ${fill.to})`,
+          : gradientCss(fill),
     "border-color": border ? "transparent" : null,
     outline: border ? `${border.width}px solid ${border.color}` : null,
     "outline-offset": border ? `${0 - border.width}px` : null,

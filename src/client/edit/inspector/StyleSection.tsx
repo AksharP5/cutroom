@@ -4,6 +4,7 @@ import {
   STYLE_CASES,
   STYLE_FITS,
   STYLE_WEIGHTS,
+  wholeGradient,
 } from "../../../shared/timeline/elementStyle";
 import type {
   ElementStyle,
@@ -12,11 +13,13 @@ import type {
 } from "../../../shared/timeline/elementStyle";
 import type { Clip, Fps } from "../../../shared/timeline/schema";
 import { SelectMenu } from "../../components/SelectMenu";
+import { ColourFields } from "./ColourFields";
 import { FontMenu, WEIGHT_LABELS } from "./FontMenu";
+import { GradientRows } from "./GradientRows";
 import { ItalicToggle, RadiusRow } from "./LookRows";
 import { usePageLook } from "./pageLook";
 import type { PageLook } from "./pageLook";
-import { AlphaColourFields, Row } from "./TitleSection";
+import { Row } from "./TitleSection";
 import { FieldRow, ValueCell, ValueField } from "./ValueField";
 
 const ALIGN_LABELS: Record<(typeof STYLE_ALIGNMENTS)[number], string> = {
@@ -133,37 +136,6 @@ function ColourRow({
         />
       )}
     </Row>
-  );
-}
-
-function ColourFields({
-  label,
-  value,
-  unset = false,
-  disabled,
-  onCommit,
-  onPreview,
-}: {
-  label: string;
-  value: string;
-  /** The page's colour, not one the clip sets. */
-  unset?: boolean;
-  disabled: boolean;
-  onCommit(value: string): void;
-  onPreview?(value: string | null): void;
-}) {
-  return (
-    <div className="inspector-colour" data-unset={unset || undefined}>
-      <AlphaColourFields
-        label={label}
-        value={value.length === 7 ? `${value}ff` : value}
-        disabled={disabled}
-        onCommit={(next) =>
-          onCommit(next.endsWith("ff") ? next.slice(0, 7) : next)
-        }
-        onPreview={onPreview}
-      />
-    </div>
   );
 }
 
@@ -447,7 +419,12 @@ export function StyleSection({
   const off = (field: StyleField) => disabled || scripted.includes(field);
   const media = clip.kind === "video" || clip.kind === "image";
   const { fill, shadow } = style;
-  const gradient = typeof fill === "object" ? fill : null;
+  const gradient =
+    typeof fill === "object"
+      ? wholeGradient(fill)
+      : fill === undefined
+        ? page.gradient
+        : undefined;
   const pageFill = page.fill?.startsWith("#") ? page.fill : undefined;
   const plain = typeof fill === "object" ? undefined : (fill ?? pageFill);
   // Composite holds the blend mode.
@@ -527,7 +504,13 @@ export function StyleSection({
       <Row label="Fill">
         <SelectMenu
           label="Fill"
-          value={fill === undefined ? "" : gradient ? "gradient" : "colour"}
+          value={
+            fill === undefined
+              ? ""
+              : typeof fill === "object"
+                ? "gradient"
+                : "colour"
+          }
           unset={pageFill ? "Colour" : page.fill}
           disabled={off("fill")}
           options={[
@@ -539,12 +522,12 @@ export function StyleSection({
             set({
               fill:
                 kind === "colour"
-                  ? (gradient?.from ?? pageFill ?? DEFAULT_FILL)
+                  ? (gradient?.stops[0]?.color ?? pageFill ?? DEFAULT_FILL)
                   : kind === "gradient"
-                    ? {
+                    ? (gradient ?? {
                         ...DEFAULT_GRADIENT,
                         from: plain ?? DEFAULT_GRADIENT.from,
-                      }
+                      })
                     : null,
             })
           }
@@ -564,38 +547,15 @@ export function StyleSection({
         </Row>
       )}
       {gradient && (
-        <>
-          {(["from", "to"] as const).map((stop) => (
-            <Row key={stop} label={stop === "from" ? "From" : "To"}>
-              <ColourFields
-                key={`${clip.id}:${stop}`}
-                label={`Gradient ${stop}`}
-                value={gradient[stop]}
-                disabled={off("fill")}
-                onCommit={(next) =>
-                  set({ fill: { ...gradient, [stop]: next } })
-                }
-                {...pick(onDraft, (next) => ({
-                  fill: { ...gradient, [stop]: next },
-                }))}
-              />
-            </Row>
-          ))}
-          <ValueField
-            key={`${clip.id}:angle`}
-            label="Angle"
-            value={gradient.angle}
-            unit="degrees"
-            max={360}
-            fps={fps}
-            disabled={off("fill")}
-            tip="Gradient direction: 90° runs left to right, 180° top to bottom."
-            onCommit={(angle) => {
-              if (angle !== null) set({ fill: { ...gradient, angle } });
-            }}
-            {...live(onDraft, (angle) => ({ fill: { ...gradient, angle } }))}
-          />
-        </>
+        <GradientRows
+          key={`${clip.id}:gradient`}
+          value={gradient}
+          unset={fill === undefined}
+          fps={fps}
+          disabled={off("fill")}
+          onEdit={(fill) => set({ fill })}
+          onDraft={onDraft && ((fill) => onDraft(fill && { fill }))}
+        />
       )}
       <LineRows
         key={`${clip.id}:border`}

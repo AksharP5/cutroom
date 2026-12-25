@@ -4,32 +4,13 @@ import {
   STYLE_FITS,
 } from "../../../shared/timeline/elementStyle";
 import { usePictureLook } from "../preview";
+import { hexColour, readPageGradient, round } from "./pageGradient";
 
 /** A number the page's styles give, in words where its CSS isn't a plain number. */
 export type PageValue = { value?: number; text?: string };
 
-const round = (value: number, decimals = 2) => Number(value.toFixed(decimals));
 const pixels = (css: string | undefined) =>
   css && /^-?[\d.]+px$/.test(css) ? round(Number.parseFloat(css)) : undefined;
-
-/** A computed colour as #rrggbb, or #rrggbbaa with alpha. */
-function hexColour(css: string | undefined) {
-  if (!css) return;
-  let channels = /^rgba?\(/.test(css) && css.match(/[\d.]+/g)?.map(Number);
-  if (channels) channels[3] = Math.round((channels[3] ?? 1) * 255);
-  else {
-    // Wide-gamut and perceptual colours keep their own notation, so a pixel converts them.
-    const canvas = new OffscreenCanvas(1, 1).getContext("2d");
-    if (!canvas) return;
-    canvas.fillStyle = css;
-    canvas.fillRect(0, 0, 1, 1);
-    channels = [...canvas.getImageData(0, 0, 1, 1).data];
-  }
-  const hex = channels
-    .map((channel) => channel.toString(16).padStart(2, "0"))
-    .join("");
-  return `#${hex.endsWith("ff") ? hex.slice(0, 6) : hex}`;
-}
 
 const lineOf = (width: string | undefined, colour: string | undefined) => {
   const drawn = pixels(width);
@@ -108,6 +89,7 @@ export function pageLook(css: Readonly<Record<string, string>>) {
         : colour?.endsWith("00") && colour.length === 9
           ? "None"
           : colour,
+    gradient: readPageGradient(background, width, height),
     border:
       lineOf(css["border-top-width"], css["border-top-color"]) ??
       (css["outline-style"] === "none"
