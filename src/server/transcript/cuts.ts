@@ -567,40 +567,76 @@ export function transcriptView(
   }));
   const byId = new Map(clips.map((clip) => [clip.id, clip]));
   let previous: Placed | undefined;
-  const words = transcript.words.map((word, index) => {
-    const piece = shown[index];
-    if (!piece)
-      return { ...word, cut: true, timelineStart: null, timelineEnd: null };
-    const afterInsert =
-      !!previous &&
-      previous !== piece &&
-      holdsInsert(reach(previous).end, reach(piece).start);
-    previous = piece;
-    for (const play of places[index]!) {
-      byId.get(play.clip.id)!.words.push(
-        play === piece
-          ? index
-          : {
-              index,
-              timelineStart: at(play, word.start),
-              timelineEnd: at(play, word.end),
-            },
-      );
-    }
-    return {
-      ...word,
-      cut: false,
-      timelineStart: at(piece, word.start),
-      timelineEnd: at(piece, word.end),
-      ...(afterInsert && { afterInsert }),
-    };
-  });
+  const words = transcript.words.map<TranscriptView["words"][number]>(
+    (word, index) => {
+      const piece = shown[index];
+      if (!piece)
+        return { ...word, cut: true, timelineStart: null, timelineEnd: null };
+      const afterInsert =
+        !!previous &&
+        previous !== piece &&
+        holdsInsert(reach(previous).end, reach(piece).start);
+      previous = piece;
+      for (const play of places[index]!) {
+        byId.get(play.clip.id)!.words.push(
+          play === piece
+            ? index
+            : {
+                index,
+                timelineStart: at(play, word.start),
+                timelineEnd: at(play, word.end),
+              },
+        );
+      }
+      return {
+        ...word,
+        cut: false,
+        timelineStart: at(piece, word.start),
+        timelineEnd: at(piece, word.end),
+        ...(afterInsert && { afterInsert }),
+      };
+    },
+  );
   // Pieces stacked at one place, such as a picture and its sound, play that stretch once.
   let duration = 0;
   let reached = -Infinity;
   for (const piece of ordered) {
     duration += Math.max(0, piece.end - Math.max(piece.start, reached));
     reached = Math.max(reached, piece.end);
+  }
+  // The last word before each break in the file's play, and the first clip heard there.
+  const take = mergeRanges(
+    pieces.map(({ clip }) => [clip.start, clipEnd(clip)] as const),
+  );
+  if (take.length > 1) {
+    const mix = trackMix(timeline);
+    const heard = timeline.clips
+      .filter(
+        (clip) => clip.enabled && clip.hasAudio && !mixSilences(mix, clip),
+      )
+      .map(({ start }) => start);
+    const stretches = new Map(
+      pieces.map((piece) => [
+        piece,
+        take.findLastIndex(([from]) => from <= piece.clip.start),
+      ]),
+    );
+    const last: (typeof words)[number][] = [];
+    for (const [index, word] of words.entries()) {
+      const piece = shown[index];
+      if (!piece) continue;
+      const at = stretches.get(piece)!;
+      if (!last[at] || word.timelineEnd! > last[at].timelineEnd!)
+        last[at] = word;
+    }
+    for (const [at, word] of last.entries()) {
+      const back = take[at + 1]?.[0];
+      if (!word || back === undefined) continue;
+      const next = Math.min(
+        ...heard.filter((start) => start >= take[at]![1] && start < back),
+      );
+      if (Number.isFinite(next)) word.cutAwayAt = toSeconds(next, timeline.fps);
+    }
   }
   const { files: _files, ...stored } = transcript;
   return {

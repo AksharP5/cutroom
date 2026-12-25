@@ -124,6 +124,8 @@ export const CaptionGroupSchema = z
   .object({
     start: seconds,
     end: seconds,
+    /** The line ends early, where the timeline cuts away to another clip. */
+    cutAway: z.boolean().optional(),
     words: z.array(CaptionWordSchema).min(1).max(100),
   })
   .refine(

@@ -2482,6 +2482,56 @@ test("captions sharing a track move apart when an edit plays one take on both si
   }
 });
 
+test("a line ends where another take cuts in, and the captions still follow later edits", async () => {
+  for (const { at, hold } of [
+    { at: 156, hold: false },
+    { at: 204, hold: true },
+  ]) {
+    const { fixture, project, view, edit, captions } = await twoTakes(8);
+    try {
+      const [first] = await captions();
+      if (hold)
+        await fixture.request(`/projects/${project.id}/captions`, "POST", {
+          action: "layout",
+          transcriptId: first!.transcriptId,
+          hold,
+        });
+      await edit({ type: "split", at, clipIds: ["talk"] });
+      const tail = (await view()).timeline.clips.find(
+        (clip) => clip.track === 0 && clip.start === at,
+      )!;
+      await edit(
+        { type: "move", clipIds: [tail.id], by: 400 },
+        { type: "move", clipIds: ["next"], by: at - 240 },
+        { type: "trim", clipId: "next", edge: "end", to: at + 123 },
+        { type: "move", clipIds: [tail.id], by: 123 - 400 },
+      );
+      const overlaps = async () =>
+        (await captions())
+          .flatMap(({ cues }) => cues)
+          .toSorted((a, b) => a.start - b.start)
+          .filter(
+            (cue, index, all) => cue.end > (all[index + 1]?.start ?? Infinity),
+          );
+      expect((await captions())[0]!.cues[1]!.end).toBe(at / 30);
+      expect(await overlaps()).toEqual([]);
+      await edit({ type: "removeRange", from: 60, to: 75, ripple: true });
+      expect(await overlaps()).toEqual([]);
+      expect(
+        (await captions()).map(({ stale, handEdits }) => ({
+          stale,
+          handEdits,
+        })),
+      ).toEqual([
+        { stale: false, handEdits: [] },
+        { stale: false, handEdits: [] },
+      ]);
+    } finally {
+      await fixture.close();
+    }
+  }
+});
+
 test("captions of takes that play over each other keep their own tracks and are not reported as a problem", async () => {
   const { fixture, placed, problems } = await twoTakes(3, 1);
   try {
