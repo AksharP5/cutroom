@@ -131,6 +131,54 @@ test("owner Undo and Redo keep an agent's rename on a different track", async ()
   }
 });
 
+test("Redo works after the first opacity change on another clip", async () => {
+  const { fixture, agent, edit, clip, step } = await projectWithHistory();
+  try {
+    await edit([{ type: "setClip", clipId: "t0", opacity: 0.4 }]);
+    expect(await step("undo")).toMatchObject({ status: 200 });
+    await edit([{ type: "setClip", clipId: "t1", opacity: 0.7 }], agent);
+    expect(await step("redo")).toMatchObject({ status: 200 });
+    expect(await clip("t0")).toMatchObject({ opacity: 0.4 });
+    expect(await clip("t1")).toMatchObject({ opacity: 0.7 });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("undo and redo of a project's first edit keep a track an agent renamed since", async () => {
+  const { fixture, agent, edit, clip, read, step } = await projectWithHistory();
+  const names = async () =>
+    (await read()).timeline.tracks.map(({ name }) => name);
+  try {
+    const fade = await edit([{ type: "setClip", clipId: "t0", opacity: 0.4 }]);
+    await edit([{ type: "setTrack", index: 0, name: "Titles" }], agent);
+    expect(await step("undo", { entryId: fade })).toMatchObject({
+      status: 200,
+    });
+    expect((await clip("t0"))?.opacity ?? 1).toBe(1);
+    expect(await names()).toEqual(["Titles"]);
+    expect(await step("redo")).toMatchObject({ status: 200 });
+    expect(await clip("t0")).toMatchObject({ opacity: 0.4 });
+    expect(await names()).toEqual(["Titles"]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("Redo still brings back a track name after an agent's first edit", async () => {
+  const { fixture, agent, edit, clip, read, step } = await projectWithHistory();
+  try {
+    await edit([{ type: "setTrack", index: 0, name: "Titles" }]);
+    expect(await step("undo")).toMatchObject({ status: 200 });
+    await edit([{ type: "setClip", clipId: "t1", opacity: 0.7 }], agent);
+    expect(await step("redo")).toMatchObject({ status: 200 });
+    expect((await read()).timeline.tracks[0]?.name).toBe("Titles");
+    expect(await clip("t1")).toMatchObject({ opacity: 0.7 });
+  } finally {
+    await fixture.close();
+  }
+});
+
 test.each([
   { agentClip: "t1", standing: "Title 1", status: 200 },
   { agentClip: "t0", standing: "Owner", status: 409 },
