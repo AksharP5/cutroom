@@ -48,6 +48,8 @@ import {
 } from "../../shared/review";
 import type { ReviewActor } from "../../shared/review";
 import { AcceptRowSchema } from "../../shared/timeline/reviewChanges";
+import { CaptionTimesSchema } from "../../shared/captionLines";
+import { nearbyCaptions } from "../captions/nearby";
 import { HttpError } from "../../shared/errors";
 import {
   ExportDefaultsSchema,
@@ -808,7 +810,12 @@ export function createProjectRoutes(
   api.post("/projects/:id/transcripts/:transcriptId/cuts", async (c) => {
     const project = await store.get(c.req.param("id"));
     const transcriptId = c.req.param("transcriptId");
-    const input = parseInput(CutWordsSchema, await c.req.json());
+    const body: unknown = await c.req.json();
+    const input = parseInput(CutWordsSchema, body);
+    const { captionTimes } = parseInput(
+      z.object({ captionTimes: CaptionTimesSchema }),
+      body,
+    );
     const transcript = (await store.document(project)).transcripts.find(
       (item) => item.id === transcriptId,
     );
@@ -825,6 +832,7 @@ export function createProjectRoutes(
           transcriptId,
           input,
           agentWho(c, project),
+          captionTimes,
         );
         review = result.review;
         label = result.label;
@@ -930,6 +938,15 @@ export function createProjectRoutes(
         ...result,
         ...effects,
         view: activeView,
+        ...(activeView?.timeline &&
+          input.captionTimes && {
+            nearbyCaptions: await nearbyCaptions(
+              project,
+              composition,
+              activeView.timeline,
+              input.captionTimes,
+            ),
+          }),
         history: await historySummary(project, history.list(), actor.who),
       });
       if (

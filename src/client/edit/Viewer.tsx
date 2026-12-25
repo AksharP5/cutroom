@@ -51,6 +51,7 @@ import {
 import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
 import { transport, useTransport } from "./transport";
+import { captionLinesAt, savedCaptionLines } from "./nearbyCaptions";
 import { EmptyProject } from "./EmptyProject";
 import { useSource } from "./source";
 import { actionFor } from "../keymap";
@@ -850,6 +851,7 @@ export function Viewer({
               ) {
                 // The update drew the playhead's frame, so this document is current.
                 pins.current.delete(picture.gen);
+                showCaptionLine.current?.();
                 transition({
                   type: "updated",
                   gen: picture.gen,
@@ -1229,6 +1231,60 @@ export function Viewer({
     const preview = gen !== undefined && connections.current.get(gen);
     return preview ? { gen, preview } : null;
   };
+  // The page takes an edit after the canvas has drawn it, so the edit's caption line goes ahead
+  // with the picture.
+  const showCaptionLine = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    let last: {
+      preview: ReturnType<typeof connectPreview>;
+      lines: string;
+    } | null = null;
+    const show = () => {
+      const { byRevision } = savedCaptionLines.getState();
+      if (!last && !byRevision.size) return;
+      const preview = shownPreview()?.preview;
+      if (last && last.preview !== preview) last = null;
+      if (!preview) return;
+      const { frame, state } = useTransport.getState();
+      const view = savedView();
+      const still = pipeline.current?.still;
+      const stopped = state.kind === "stopped" && usePipeline.getState().active;
+      // The last picture and its line stay until the canvas draws the next one.
+      if (
+        stopped &&
+        (!view || still?.revision !== view.revision || still.frame !== frame)
+      )
+        return;
+      const captions =
+        stopped &&
+        view &&
+        preview.shownSource !== pipeline.current?.drawnSource &&
+        byRevision.get(view.revision);
+      const lines = (captions && captionLinesAt(captions, view, frame)) || [];
+      const next = JSON.stringify(lines);
+      if (next === (last?.lines ?? "[]")) return;
+      last = lines.length ? { preview, lines: next } : null;
+      preview.showCaptionLines(lines);
+    };
+    const stops = [
+      savedCaptionLines.subscribe(show),
+      useTransport.subscribe(show),
+      usePipeline.subscribe(show),
+    ];
+    let attached: typeof pipeline.current = null;
+    const follow = () => {
+      if (attached === pipeline.current) return;
+      attached = pipeline.current;
+      if (attached) stops.push(attached.onChange(show));
+    };
+    stops.push(usePipeline.subscribe(follow));
+    follow();
+    showCaptionLine.current = show;
+    return () => {
+      showCaptionLine.current = null;
+      for (const stop of stops) stop();
+    };
+  }, [projectId]);
   // A paused update can outlast the time Play waits for it. Its sounds alone are ready sooner.
   useLayoutEffect(() => {
     transport.beforeWaitedStart(() => {

@@ -52,6 +52,7 @@ import { frameTime } from "../../shared/timeline/apply";
 import { editPicture, followEditPicture } from "./editFrame";
 import type { EditPicture } from "./editFrame";
 import { seekQueue } from "./seekQueue";
+import type { ShownCaptionLine } from "./nearbyCaptions";
 import { writeGrade } from "../../shared/timeline/grade";
 import type { Grade } from "../../shared/timeline/grade";
 import type { Clip } from "../../shared/timeline/schema";
@@ -1072,6 +1073,8 @@ export function connectPreview(
   };
   /** The saved source whose sounds this page plays, once it is not the one it loaded. */
   let heard: string | undefined;
+  /** The saved source of the page's last update in place. */
+  let updated: string | undefined;
   /** The mix of the page's last whole update, while it plays newer sounds than that. */
   let beneath: Pick<PreviewSounds, "version" | "signature"> | undefined;
   let savedSounds: PreviewSounds | null = null;
@@ -1082,6 +1085,10 @@ export function connectPreview(
     player,
     mix,
     layout,
+    /** The saved source whose clips and captions the page has, whatever sounds it took since. */
+    get shownSource() {
+      return updated ?? saved?.source;
+    },
     get heard() {
       return heard ?? saved?.source;
     },
@@ -1390,6 +1397,9 @@ export function connectPreview(
     get timingAllowed() {
       return timingAllowed;
     },
+    /** Shows a saved edit's caption lines over the page's own; none shows the page's own again. */
+    showCaptionLines: (lines: readonly ShownCaptionLine[]) =>
+      void send("caption-lines", { lines }),
     async updateTiming(
       /** The playhead, read as the page starts the update: it can move while that is prepared. */
       time: () => number,
@@ -1503,6 +1513,7 @@ export function connectPreview(
       updates += 1;
       savedSounds = null;
       captionFrame();
+      updated = snapshot.version;
       return true;
     },
     dispose,
