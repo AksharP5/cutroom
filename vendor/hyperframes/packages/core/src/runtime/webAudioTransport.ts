@@ -1,6 +1,7 @@
 // Modified by Cutroom to gate auditioned media versions after their effects, and to let its mixer
 // move faders and mute buses live, meter what each track sends into a bus, route clips before playback and take a
-// saved edit of clips still to come without restarting the mix.
+// saved edit of clips still to come without restarting the mix. It mixes at the export's rate
+// whatever the speakers run at, because an effect such as Reverb sounds different at another rate.
 import { setRuntimeVolume } from "./runtimeVolume.js";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import {
@@ -341,7 +342,7 @@ export class WebAudioTransport {
   open(): boolean {
     if (this._ctx) return true;
     try {
-      this._ctx = this._givenContext ?? new AudioContext();
+      this._ctx = this._givenContext ?? new AudioContext({ sampleRate: 48_000 });
       this._givenContext = null;
       this._ctx.onstatechange = () => this.rest();
       this._masterGain = this._ctx.createGain();
