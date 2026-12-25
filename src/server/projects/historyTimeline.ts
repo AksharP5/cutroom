@@ -20,9 +20,11 @@ import type { ParsedComposition } from "../timeline/composition";
 import type { SceneElement } from "./sceneSources";
 import {
   changedFields,
+  changesBetween,
   applyEdits,
   compositionMarkup,
   compositionScope,
+  historyChanges,
   historyComposition,
   projectTimeline,
   patchComposition,
@@ -39,10 +41,15 @@ function timingChanged(before: Clip, after: Clip) {
   );
 }
 
+/**
+ * Null when nothing since stops the edit's timing being reversed. Otherwise the clips changed after
+ * the point it rippled from, which is none of them when a later ripple is what stops it.
+ */
 function timingConflict(before: Timeline, after: Timeline, current: Timeline) {
-  const b = new Map(before.clips.map((clip) => [clip.id, clip]));
   const a = new Map(after.clips.map((clip) => [clip.id, clip]));
-  const c = new Map(current.clips.map((clip) => [clip.id, clip]));
+  const c = new Set(current.clips.map(({ id }) => id));
+  const clips: string[] = [];
+  let marker = false;
   const boundary = tailShift(before.clips, after.clips);
   if (boundary !== Infinity) {
     for (const clip of current.clips) {
@@ -51,30 +58,40 @@ function timingConflict(before: Timeline, after: Timeline, current: Timeline) {
         (!previous || timingChanged(previous, clip)) &&
         Math.max(clip.start, previous?.start ?? 0) >= boundary
       )
-        return true;
+        clips.push(clip.id);
     }
-    if (after.clips.some((clip) => clip.start >= boundary && !c.has(clip.id)))
-      return true;
+    for (const { id, start } of after.clips)
+      if (start >= boundary && !c.has(id)) clips.push(id);
     const markers = new Map(after.markers.map(({ id, frame }) => [id, frame]));
-    if (
-      current.markers.some(
-        ({ id, frame }) => frame >= boundary && markers.get(id) !== frame,
-      )
-    )
-      return true;
+    marker = current.markers.some(
+      ({ id, frame }) => frame >= boundary && markers.get(id) !== frame,
+    );
   }
+  if (clips.length || marker) return clips;
   const laterShift = tailShift(after.clips, current.clips);
-  return (
-    laterShift !== Infinity &&
-    [...b.values()].some((clip) => {
-      const edited = a.get(clip.id);
-      return (
-        clip.start >= laterShift &&
-        (!edited || clip.start !== edited.start || clip.track !== edited.track)
-      );
-    })
-  );
+  const rippled = before.clips.some((clip) => {
+    const edited = a.get(clip.id);
+    return (
+      clip.start >= laterShift &&
+      (!edited || clip.start !== edited.start || clip.track !== edited.track)
+    );
+  });
+  return rippled ? clips : null;
 }
+
+/** Whether an edit left every clip where it was, so it can't have rippled any or be in a later ripple's way. */
+const keepsPlaces = (before: Page, after: Page) =>
+  before.root.attrs["data-fps"] === after.root.attrs["data-fps"] &&
+  before.clips.every(({ attrs }) => {
+    const next = after.elements.get(attrs.id ?? "")?.attrs;
+    return (
+      next !== undefined &&
+      next["data-start"] === attrs["data-start"] &&
+      next["data-track-index"] === attrs["data-track-index"] &&
+      // A start can also be written as another clip's id, which moves with that clip.
+      /^[\d.]+$/.test(attrs["data-start"] ?? "")
+    );
+  });
 
 /** Clips that only moved along with a ripple on their track. */
 function slidClips(before: readonly Clip[], after: readonly Clip[]) {
@@ -97,9 +114,11 @@ function slidClips(before: readonly Clip[], after: readonly Clip[]) {
   );
 }
 
-/** Only violations newly introduced by the inverse are unsafe. */
+/** The clips in each violation. Only ones newly introduced by the inverse are unsafe. */
 function timingProblems(timeline: Timeline) {
-  const problems = new Set<string>();
+  const problems = new Map<string, string[]>();
+  const add = (kind: string, ...ids: string[]) =>
+    problems.set(JSON.stringify([kind, ...ids.sort()]), ids);
   for (const track of groupClips(
     timeline.clips,
     (clip) => clip.track,
@@ -116,13 +135,12 @@ function timingProblems(timeline: Timeline) {
       for (let i = active.length - 1; i >= 0; i--) {
         const other = active[i]!;
         if (clipEnd(other) <= clip.start) active.splice(i, 1);
-        else problems.add(JSON.stringify([clip.id, other.id].sort()));
+        else add("overlap", clip.id, other.id);
       }
       active.push(clip);
-      if (clip.transitionIn && !outgoing.has(clip.start))
-        problems.add(`in:${clip.id}`);
+      if (clip.transitionIn && !outgoing.has(clip.start)) add("in", clip.id);
       if (clip.transitionOut && !incoming.has(clipEnd(clip)))
-        problems.add(`out:${clip.id}`);
+        add("out", clip.id);
     }
   }
   for (const group of groupClips(
@@ -133,10 +151,12 @@ function timingProblems(timeline: Timeline) {
     for (const [index, clip] of group.entries())
       for (const other of group.slice(index + 1))
         if (clip.start !== other.start || clipEnd(clip) !== clipEnd(other))
-          problems.add(`link:${JSON.stringify([clip.id, other.id].sort())}`);
+          add("link", clip.id, other.id);
   }
   return problems;
 }
+
+type Page = NonNullable<ReturnType<typeof historyComposition>>;
 
 export function timelineReplayCache() {
   const trees = new Map<string, ReturnType<typeof compositionMarkup>>();
@@ -170,25 +190,48 @@ export function timelineReplayCache() {
     }
     return projection;
   };
-  // Keyed by the clips' own source, then by the version's hash. A group search asks again for each plan.
-  const unchanged = new Map<string, Map<string, boolean>>();
-  const holds = (clips: readonly string[], hash: string, source: string) => {
-    const key = clips.join("\0");
-    let versions = unchanged.get(key);
-    if (!versions) unchanged.set(key, (versions = new Map()));
-    let held = versions.get(hash);
-    if (held === undefined) {
-      let at = 0;
-      held = clips.every((clip) => (at = source.indexOf(clip, at)) >= 0);
-      versions.set(hash, held);
+  const compared = new Map<
+    string,
+    Map<string, ReturnType<typeof historyChanges>>
+  >();
+  const compare = (before: string, after: string) => {
+    let edits = compared.get(before);
+    if (!edits) compared.set(before, (edits = new Map()));
+    let edit = edits.get(after);
+    if (edit === undefined) {
+      edit = historyChanges(before, after);
+      edits.set(after, edit);
     }
-    return held;
+    return edit;
+  };
+  /**
+   * Both versions of an edit, for reversing it in `current`. One that only changed clips still
+   * there is read without the rest of the page, unless a clip starts where another one does.
+   */
+  const versions = (
+    path: string,
+    before: string,
+    after: string,
+    current: Page,
+  ) => {
+    const edit = compare(before, after);
+    if (
+      edit &&
+      [...edit.changes].every(
+        ([id, names]) => current.elements.has(id) && !names.has("clip"),
+      ) &&
+      !/\sdata-start=(?!"[\d.]+")/.test(before)
+    )
+      return edit;
+    return { before: structure(path, before), after: structure(path, after) };
   };
   return {
     structure,
     project,
     parsed: () => trees.size,
-    holds,
+    changes: (before: string, after: string) =>
+      compare(before, after)?.changes ?? null,
+    versions,
     media: (path: string, source: string) =>
       markup(path, source).sources({ images: true, versions: true }),
   };
@@ -203,17 +246,18 @@ export async function piecesSince(
   text: (hash: string) => Promise<string>,
 ) {
   const pieces: Pieces = new Map();
-  const after = cache.structure(path, sources.after);
   const current = cache.structure(path, sources.current);
-  if (!after || !current || !later.length) return pieces;
+  if (!current || !later.length) return pieces;
+  const idsOf = (source: string) =>
+    new Set(Array.from(source.matchAll(/\sid="([^"]*)"/g), ([, id]) => id!));
+  const known = idsOf(sources.after);
+  if ([...current.elements.keys()].every((id) => known.has(id))) return pieces;
+  const after = cache.structure(path, sources.after);
+  if (!after) return pieces;
   const named = new Map<string, Set<string>>();
   const idsIn = async (version: string) => {
     let ids = named.get(version);
-    if (!ids) {
-      const matches = (await text(version)).matchAll(/\sid="([^"]*)"/g);
-      ids = new Set(Array.from(matches, ([, id]) => id!));
-      named.set(version, ids);
-    }
+    if (!ids) named.set(version, (ids = idsOf(await text(version))));
     return ids;
   };
   const cuts = new Map<string, Pieces>();
@@ -313,10 +357,15 @@ export async function reverseTimeline(
       Bun.deepEquals(settings.after, settings.current)
     )
       return { source: sources.before, structural: true };
-    const before = cache.structure(path, sources.before);
-    const after = cache.structure(path, sources.after);
     const current = cache.structure(path, sources.current);
-    if (!before || !after || !current) return null;
+    if (!current) return null;
+    const { before, after } = cache.versions(
+      path,
+      sources.before,
+      sources.after,
+      current,
+    );
+    if (!before || !after) return null;
     /**
      * A move writes its clips' new animation starts into the page's script, so a later one changes
      * the same script. The move is still undone by moving its clips and their animation back, when
@@ -372,18 +421,20 @@ export async function reverseTimeline(
           : reverseComposition(before, after, current, slid, pieces);
     if (!merged || !merged.structural) return merged;
     const standing = project("current").timeline;
-    if (
-      timingConflict(
-        project("before").timeline,
-        project("after").timeline,
-        standing,
-      )
-    )
-      return null;
+    const retimed = keepsPlaces(before, after)
+      ? null
+      : timingConflict(
+          project("before").timeline,
+          project("after").timeline,
+          standing,
+        );
+    if (retimed) return { clips: retimed.map((id) => [id]) };
     const restored = cache.project(path, merged.source, settings.restored);
     const existing = timingProblems(standing);
-    for (const problem of timingProblems(restored.timeline))
-      if (!existing.has(problem)) return null;
+    const problems = [...timingProblems(restored.timeline)].flatMap(
+      ([problem, clips]) => (existing.has(problem) ? [] : [clips]),
+    );
+    if (problems.length) return { clips: problems };
     return {
       source: patchComposition(restored, restored.timeline, new Map()),
       structural: true,
@@ -401,13 +452,19 @@ export async function reverseTimeline(
 export async function setAgain(
   cache: ReturnType<typeof timelineReplayCache>,
   path: string,
-  sources: { before: string; after: string },
+  sources: { before: string; after: string; current: string },
   settings: TimelineSettings,
   later: readonly { before: string; after: string }[],
   text: (hash: string) => Promise<string>,
 ) {
-  const before = cache.structure(path, sources.before);
-  const after = cache.structure(path, sources.after);
+  const current = cache.structure(path, sources.current);
+  if (!current) return false;
+  const { before, after } = cache.versions(
+    path,
+    sources.before,
+    sources.after,
+    current,
+  );
   if (!before || !after) return false;
   /** A ripple moves the clips after it along, which doesn't set their place. */
   const slidBetween = (from: string, to: string) =>
@@ -426,38 +483,31 @@ export async function setAgain(
   }
   fields = fields.filter(({ names, body }) => names.length || body);
   if (!fields.length) return false;
-  let clips = fields.map(({ raw }) => raw);
+  const known = (id: string) =>
+    after.elements.has(id) || current.elements.has(id);
   for (const version of later) {
     const [old, written] = await Promise.all([
       text(version.before),
       text(version.after),
     ]);
-    if (
-      cache.holds(clips, version.before, old) &&
-      cache.holds(clips, version.after, written)
-    )
-      continue;
-    const was = cache.structure(path, old);
-    const now = cache.structure(path, written);
-    if (!was || !now) continue;
-    const changes = new Map(
-      changedFields(was, now).map((change) => [change.id, change]),
-    );
+    let changes = cache.changes(old, written);
+    // A change that isn't on a known clip could be a part of one, so read the whole page.
+    if (!changes || ![...changes.keys()].every(known)) {
+      const was = cache.structure(path, old);
+      const now = cache.structure(path, written);
+      if (!was || !now) continue;
+      changes = changesBetween(was, now);
+    }
     let slid: Set<string> | undefined;
     for (const { id, names, body } of fields) {
-      if (was.elements.has(id) !== now.elements.has(id)) return true;
-      const change = changes.get(id);
-      if (!change) continue;
-      if (body && change.body) return true;
-      const again = names.filter((name) => change.names.includes(name));
+      const changed = changes.get(id);
+      if (!changed) continue;
+      if (changed.has("clip") || (body && changed.has("body"))) return true;
+      const again = names.filter((name) => changed.has(name));
       if (again.some((name) => name !== "data-start")) return true;
       if (again.length && !(slid ??= slidBetween(old, written)).has(id))
         return true;
     }
-    clips = fields.flatMap(({ id }) => {
-      const element = now.elements.get(id);
-      return element ? [now.html.slice(element.start, element.end)] : [];
-    });
   }
   return false;
 }
