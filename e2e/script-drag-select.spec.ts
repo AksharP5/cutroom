@@ -333,6 +333,89 @@ test("Shift+Left and Shift+Right extend the selection one word from the anchor",
   ]);
 });
 
+test("a name heard as two words is corrected everywhere from Find", async ({
+  page,
+  request,
+}) => {
+  const text = [
+    "Cut",
+    "Room",
+    "is",
+    "here.",
+    "Try",
+    "cutroom",
+    "or",
+    "cut",
+    "um",
+    "room.",
+  ];
+  const panel = await openScript(
+    page,
+    request,
+    (index) => text[index]!,
+    text.length,
+    0.5,
+  );
+  await waitForPreview(page);
+  await panel.getByRole("button", { name: "um", exact: true }).click();
+  await panel.getByRole("button", { name: "Cut", exact: true }).last().click();
+  await expect(panel.locator(".word-cut")).toHaveText("um");
+  await panel.getByRole("button", { name: "Add captions" }).click();
+  await panel.getByText("Layout", { exact: true }).click();
+  const line = panel.locator(".caption-line");
+  await panel.getByRole("button", { name: "is", exact: true }).click();
+  await expect(line).toHaveText("CutRoomishere.");
+  await panel
+    .getByRole("button", { name: "Room", exact: true })
+    .first()
+    .focus();
+  await page.keyboard.press("Control+f");
+  await page.keyboard.type("cut room");
+  await panel.getByRole("button", { name: "Select all", exact: true }).click();
+  const caption = panel.getByRole("button", { name: "Caption", exact: true });
+  await caption.click();
+  await page.getByRole("menuitem", { name: "Edit 3 captions" }).click();
+  const field = panel.getByRole("textbox", {
+    name: "Caption text",
+    exact: true,
+  });
+  await expect(field).toHaveValue("Cut Room");
+  await field.fill("Cutroom");
+  await field.press("Enter");
+  await expect(line).toHaveText("Cutroomishere.");
+  await expect(line.getByRole("button", { name: /^Split/ })).toHaveCount(2);
+  await panel.getByRole("button", { name: "or", exact: true }).click();
+  await expect(line).toHaveText("TryCutroomorCutroom.");
+
+  await panel
+    .getByRole("button", { name: "here.", exact: true })
+    .first()
+    .click();
+  await panel
+    .getByRole("button", { name: "Room", exact: true })
+    .first()
+    .click();
+  await caption.click();
+  await page.getByRole("menuitem", { name: "Edit caption" }).click();
+  await expect(field).toHaveValue("Room");
+  await field.press("Escape");
+
+  // With "Cut" cut, its line shows "Room" as heard, and Find still corrects every one together.
+  const cut = panel.getByRole("button", { name: "Cut", exact: true });
+  await cut.first().click();
+  await cut.last().click();
+  await expect(line).toHaveText("Roomishere.");
+  await panel.getByRole("button", { name: "Select all", exact: true }).click();
+  await caption.click();
+  await page.getByRole("menuitem", { name: "Edit 3 captions" }).click();
+  await expect(field).toHaveValue("Cutroom");
+  await field.press("Escape");
+  await page.keyboard.press("Control+z");
+  await expect(line).toHaveText("Cutroomishere.");
+  await page.keyboard.press("Control+z");
+  await expect(line).toHaveText("CutRoomishere.");
+});
+
 test("Find steps through whole words, then selects every one to cut in one edit", async ({
   page,
   request,
