@@ -281,7 +281,7 @@ test("keyframe commands refuse frames outside the clip and values of another pro
       frame: 5,
       value: { x: 1 },
     }),
-  ).toThrow("not a opacity value");
+  ).toThrow("not an opacity value");
   expect(
     run({
       type: "moveKeyframe",

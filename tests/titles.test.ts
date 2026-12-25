@@ -610,7 +610,7 @@ test("a hand-edited title that no longer reads is a plain text clip with the rea
   }
   expect(() =>
     edit(inserted, [{ type: "setClip", clipId: "shot", title: { size: 72 } }]),
-  ).toThrow("shot is not a Cutroom title.");
+  ).toThrow("shot.mp4 is not a Cutroom title.");
 });
 
 test("approvals describe title edits in plain words", () => {

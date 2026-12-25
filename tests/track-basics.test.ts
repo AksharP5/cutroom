@@ -413,7 +413,7 @@ test("track gain plays on top of each clip's gain and leaves the clip's own gain
       named,
       "Edit",
     ),
-  ).toBe("Set Music bed gain to -18 dB");
+  ).toBe("Set Music bed gain to -18.0 dB");
 
   // A split music bed is turned down once, on its track.
   let html = edit(

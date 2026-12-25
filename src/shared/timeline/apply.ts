@@ -37,7 +37,7 @@ import {
   versionsAtEdge,
 } from "./versions";
 import { firstTextLine, isAudioKind, MAX_VERSIONS } from "./schema";
-import { clipName as shownName } from "./labels";
+import { clipName } from "./labels";
 import type {
   Clip,
   Command,
@@ -314,11 +314,21 @@ function buildFxChain(
   inputs: readonly FxInput[],
 ): FxNode[] {
   const nodes: FxNode[] = [];
+  // A new effect takes no id in use before or named later in the command.
+  const named = inputs.flatMap((input) =>
+    "id" in input && input.id
+      ? [{ id: input.id, type: input.type, params: {} }]
+      : [],
+  );
+  const taken = () => {
+    const chain = asHfChain([...previous, ...nodes]);
+    return { ...chain, nodes: [...chain.nodes, ...named] };
+  };
   for (const input of inputs) {
     if ("preset" in input) {
       const preset = getAudioFxPreset(input.preset)!;
       nodes.push(
-        ...audioFxPresetNodes(preset, asHfChain(nodes)).map((node) => ({
+        ...audioFxPresetNodes(preset, taken()).map((node) => ({
           id: node.id!,
           type: node.type,
           enabled: true,
@@ -330,7 +340,7 @@ function buildFxChain(
       continue;
     }
     if ("job" in input) {
-      const node = audioFxJobNode(getAudioFxJob(input.job)!, asHfChain(nodes));
+      const node = audioFxJobNode(getAudioFxJob(input.job)!, taken());
       nodes.push({
         id: node.id!,
         type: node.type,
@@ -341,7 +351,7 @@ function buildFxChain(
       });
       continue;
     }
-    const id = input.id ?? mintAudioFxNodeId(asHfChain(nodes));
+    const id = input.id ?? mintAudioFxNodeId(taken());
     if (nodes.some((node) => node.id === id))
       throw new TimelineError(
         "unsupported",
@@ -2000,7 +2010,7 @@ function run(
         if (clip.sourceRestrictions?.copy)
           throw new TimelineError(
             "unsupported",
-            `${clip.label ?? clip.id} can't be copied. ${clip.sourceRestrictions.copy}`,
+            `${clipName(clip)} can't be copied. ${clip.sourceRestrictions.copy}`,
           );
         assertTrackKind(clip.kind, trackAt(clip.track), clip.id);
       }
@@ -2295,7 +2305,14 @@ function run(
               : ". Lower the speed or slip the source earlier."),
         );
       }
-      const changed = new Map(fitted.clips.map((clip) => [clip.id, clip]));
+      const changed = new Map(
+        fitted.clips.map((clip) => [
+          clip.id,
+          clip.versions
+            ? { ...clip, versions: shownVersionAt(clip, clip.mediaStart, fps) }
+            : clip,
+        ]),
+      );
       return {
         ...timeline,
         clips: clips.map((clip) => changed.get(clip.id) ?? clip),
@@ -2688,7 +2705,7 @@ function run(
         if (target.text === null)
           throw new TimelineError(
             "unsupported",
-            `${target.label ?? target.id} has no text to edit.`,
+            `${clipName(target)} has no text to edit.`,
           );
         if (target.sourceRestrictions?.text)
           throw new TimelineError(
@@ -2700,7 +2717,7 @@ function run(
         throw new TimelineError(
           "unsupported",
           target.sourceRestrictions?.title ??
-            `${target.label ?? target.id} is not a Cutroom title.`,
+            `${clipName(target)} is not a Cutroom title.`,
         );
       if (command.style !== undefined) {
         const refused = Object.keys(command.style).find(
@@ -2819,45 +2836,39 @@ function run(
         ...timeline,
         clips: clips.map((clip) => {
           if (clip !== target) return clip;
+          const fx = command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx;
+          const replaced = clip.fx.filter(
+            (node) =>
+              (command.carve && node.carve) ||
+              !fx.some(({ id, type }) => id === node.id && type === node.type),
+          );
           const edited = {
             ...clip,
             fadeIn,
             fadeOut,
             ...(command.label !== undefined && { label: command.label }),
             ...(command.volume !== undefined && { volume: command.volume }),
-            ...(command.fx !== undefined && {
-              fx: buildFxChain(clip.fx, command.fx),
-            }),
+            fx: command.carve ? carveChain(fx, command.carve.bands) : fx,
             ...(command.carve && {
-              fx: carveChain(
-                command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx,
-                command.carve.bands,
-              ),
               carve: {
                 sources: command.carve.sources,
                 strength: command.carve.strength,
                 enabled: true,
               },
             }),
-            ...((command.automation !== undefined || command.carve) && {
-              // A replaced cut's lanes go, so a new cut minted with its id starts static.
-              automation: withoutFxLanes(
-                command.automation === undefined
-                  ? clip.automation
-                  : command.automation
-                    ? withVolumePoints(
-                        clip.automation,
-                        command.automation.volume,
-                        timeline.fps,
-                      )
-                    : clearAudioAutomation(clip.automation),
-                new Set(
-                  command.carve
-                    ? clip.fx.filter((node) => node.carve).map(({ id }) => id)
-                    : [],
-                ),
-              ),
-            }),
+            // A replaced effect's lanes go, so a new one minted with its id starts static.
+            automation: withoutFxLanes(
+              command.automation === undefined
+                ? clip.automation
+                : command.automation
+                  ? withVolumePoints(
+                      clip.automation,
+                      command.automation.volume,
+                      timeline.fps,
+                    )
+                  : clearAudioAutomation(clip.automation),
+              new Set(replaced.map(({ id }) => id)),
+            ),
             ...(command.x !== undefined && { x: command.x }),
             ...(command.y !== undefined && { y: command.y }),
             ...(transform && editTransform(clip, command)),
@@ -3011,7 +3022,7 @@ function run(
             }),
             ...(command.enabled !== undefined && { enabled: command.enabled }),
             ...(command.muted !== undefined && { muted: command.muted }),
-            ...(command.solo !== undefined && { solo: command.solo }),
+            solo: kind === "audio" && (command.solo ?? current.solo),
             ...(command.volume !== undefined && { volume: command.volume }),
             ...(command.fx !== undefined && {
               fx: buildFxChain(current.fx, command.fx),
@@ -4545,7 +4556,7 @@ function refuseWholeRemovals(
     .map((index) => track(index)?.name || trackLabel(timeline, index));
   const count = [...whole.values()].flat().length;
   const removes = `Would also remove ${count} clip${count === 1 ? "" : "s"} on ${names.join(", ")}`;
-  const [first, second, third] = long.map(([clip]) => shownName(clip!));
+  const [first, second, third] = long.map(([clip]) => clipName(clip!));
   const because = third
     ? `${long.length} long clips are selected`
     : second
@@ -5442,7 +5453,7 @@ export function slideRange(timeline: Timeline, clips: Clip[]) {
 
 /** Names the clip a split was refused for, and what stops it. */
 export const splitRefused = (clip: Clip, reason: string) =>
-  `${clip.label ?? clip.id} can't be split. ${reason}`;
+  `${clipName(clip)} can't be split. ${reason}`;
 
 function refuseRippleCut(
   clip: Clip,
@@ -5450,11 +5461,9 @@ function refuseRippleCut(
   edit: "ripple" | "lift" = "ripple",
 ): never {
   const track = trackLabel(timeline, clip.track);
-  const name =
-    clip.label ?? (clip.src === null ? clip.id : mediaName(clip.src));
   throw new TimelineError(
     "unsupported",
-    `${name} on ${track} can't be cut here. ${clip.sourceRestrictions?.split ? `${clip.sourceRestrictions.split} ` : ""}Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
+    `${clipName(clip)} on ${track} can't be cut here. ${clip.sourceRestrictions?.split ? `${clip.sourceRestrictions.split} ` : ""}Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
   );
 }
 
@@ -6652,7 +6661,7 @@ function keyframeValue<P extends KeyframeProperty>(
   if (!parsed.success)
     throw new TimelineError(
       "unsupported",
-      `That is not a ${property} value: ${parsed.error.issues[0]?.message ?? "invalid"}. position and scale take {x, y}, crop takes {top, right, bottom, left}, rotation and opacity take a number.`,
+      `That is not ${property === "opacity" ? "an" : "a"} ${property} value: ${parsed.error.issues[0]?.message ?? "invalid"}. position and scale take {x, y}, crop takes {top, right, bottom, left}, rotation and opacity take a number.`,
     );
   return parsed.data;
 }
@@ -6729,9 +6738,6 @@ function windowClip(
   if (result.mediaStart !== null) canonicalClips.set(result, fpsKey);
   return result;
 }
-
-const clipName = (clip: Clip) =>
-  clip.label ?? (clip.src === null ? clip.id : mediaName(clip.src));
 
 const joinedClip = (from: Clip, to: Clip): Clip => ({
   ...from,
@@ -7560,7 +7566,7 @@ export function copyClips(timeline: Timeline, ids: readonly string[]): Clip[] {
     if (clip.sourceRestrictions?.copy)
       throw new TimelineError(
         "unsupported",
-        `${clip.label ?? clip.id} can't be copied. ${clip.sourceRestrictions.copy}`,
+        `${clipName(clip)} can't be copied. ${clip.sourceRestrictions.copy}`,
       );
   return clips;
 }

@@ -218,3 +218,53 @@ test("missing composition context uses track indices and neutral marker wording"
     ),
   ).toBe('Set marker: note to "new note"');
 });
+
+test("an approval names every part of an edit, including sound effects, zoom, background and keyframes", () => {
+  const label = (command: CommandInput) =>
+    editLabel([CommandSchema.parse(command)], timeline, "Edit", "pending");
+  const cta = { type: "setClip", clipId: "cta-id" } as const;
+  for (const [command, expected] of [
+    [
+      { ...cta, fadeIn: 24, fx: [] },
+      "Set fade in to 00:00:01:00; Remove audio effects",
+    ],
+    [{ ...cta, fx: [{ type: "limiter" }] }, "Change audio effects"],
+    [{ ...cta, region: null }, "Remove zoom"],
+    [{ ...cta, region: { effect: "blur" } }, "Set blur"],
+    [{ ...cta, background: { mode: "remove" } }, "Remove background"],
+    [{ ...cta, background: null }, "Keep background"],
+    [{ ...cta, background: { shrink: 3 } }, "Change background edge"],
+    [{ ...cta, keyframes: null }, "Clear keyframes"],
+  ] satisfies [CommandInput, string][])
+    expect(label(command)).toBe(`${expected} for Call to action`);
+  expect(label({ type: "setTrack", index: 0, muted: true, fx: [] })).toBe(
+    "Mute track; Remove V1 effects",
+  );
+  expect(label({ type: "setMaster", volume: 0.5, fx: [] })).toBe(
+    "Set Main gain to -6.0 dB; Change Main effects",
+  );
+  // The app's own name for its edit says which effect.
+  expect(
+    editLabel(
+      [CommandSchema.parse({ ...cta, fx: [{ type: "limiter" }] })],
+      timeline,
+      "Bypass Limiter",
+      "history",
+    ),
+  ).toBe("Bypass Limiter");
+});
+
+test("gain reads as the gain fields show it, and an ellipsis means words were cut", () => {
+  const label = (command: CommandInput) =>
+    editLabel([CommandSchema.parse(command)], timeline, "Edit", "pending");
+  expect(label({ type: "setMaster", volume: 0.9999 })).toBe(
+    "Set Main gain to 0.0 dB",
+  );
+  expect(label({ type: "setTrack", index: 0, volume: 0 })).toBe(
+    "Set V1 gain to -∞ dB",
+  );
+  const text = (words: string) =>
+    label({ type: "setClip", clipId: "cta-id", text: words });
+  expect(text("🚀".repeat(30))).toContain(`“${"🚀".repeat(30)}”`);
+  expect(text("🚀".repeat(41))).toContain(`“${"🚀".repeat(40)}…”`);
+});

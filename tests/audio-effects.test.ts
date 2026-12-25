@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseAutomation } from "@hyperframes/core/audio-automation";
 import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
@@ -675,4 +676,69 @@ test("the mix's effects ride the composition root, which HyperFrames plays as th
   const cleared = edit(output, [{ type: "setMaster", fx: [] }]);
   expect(cleared.output).not.toContain("data-fx-chain");
   expect(cleared.read.main).toBeUndefined();
+});
+
+test("a new effect starts from its own defaults, wherever it goes in the chain and whatever it replaces", () => {
+  const limited = edit(voice(), [
+    {
+      type: "setClip",
+      clipId: "voice",
+      fx: [{ type: "limiter", enabled: false, params: { limit: -9 } }],
+    },
+  ]);
+  const { id } = limited.read.clips[0]!.fx[0]!;
+
+  const replaced = edit(limited.output, [
+    { type: "setClip", clipId: "voice", fx: [{ type: "limiter" }] },
+  ]).read.clips[0]!.fx;
+  expect(replaced).toMatchObject([{ type: "limiter", enabled: true }]);
+  expect(replaced[0]!.params.limit).not.toBe(-9);
+
+  const ahead = edit(limited.output, [
+    {
+      type: "setClip",
+      clipId: "voice",
+      fx: [{ preset: "rumble-cut" }, { type: "limiter", id }],
+    },
+  ]).read.clips[0]!.fx;
+  expect(ahead.at(-1)).toMatchObject({
+    id,
+    enabled: false,
+    params: { limit: -9 },
+  });
+});
+
+test("removing an effect removes its automation, so the same effect added again plays as set", () => {
+  const chain = JSON.stringify({
+    version: 1,
+    nodes: [{ id: "n1", type: "limiter", params: { limit: -9 } }],
+  });
+  const automation = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "fx.n1.limit",
+        points: [
+          { t: 0, v: -20 },
+          { t: 5, v: -3 },
+        ],
+      },
+      { target: "volume", points: [{ t: 0, v: 0.5 }] },
+    ],
+  });
+  const attribute = (value: string) => value.replaceAll('"', "&quot;");
+  const { read } = edit(
+    voice(
+      ` data-fx-chain="${attribute(chain)}" data-automation="${attribute(automation)}"`,
+    ),
+    [
+      { type: "setClip", clipId: "voice", fx: [] },
+      { type: "setClip", clipId: "voice", fx: [{ type: "limiter" }] },
+    ],
+  );
+  expect(
+    parseAutomation(read.clips[0]!.automation!).lanes.map(
+      ({ target }) => target,
+    ),
+  ).toEqual(["volume"]);
 });
