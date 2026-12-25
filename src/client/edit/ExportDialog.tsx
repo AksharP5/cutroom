@@ -793,6 +793,7 @@ function ExportDialog({
     );
   const submit = () => {
     if (cannotExport) return;
+    setFileError("");
     if (forResolve) {
       const folder = directory ?? destination?.directory;
       if (!folder) return;
