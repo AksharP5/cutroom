@@ -1584,7 +1584,7 @@ function ExportDialog({
                           : "Export cancelled. Partial output removed."}
                     </div>
                   )}
-                {job.captureNotes && (
+                {job.status !== "complete" && job.captureNotes && (
                   <CaptureNotes
                     key={job.jobId}
                     notes={job.captureNotes}

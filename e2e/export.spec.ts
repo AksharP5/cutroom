@@ -1663,6 +1663,7 @@ test("MP4 export names the frames where a Blur adjustment needs the whole pictur
     'Whole-frame capture at 00:00:00:08 to 00:00:00:19. Blur on "Soft background" reads underlying footage.',
   );
   await expect(dialog).toContainText("Finished", { timeout: 45_000 });
+  await expect(dialog).not.toContainText("Whole-frame capture");
 });
 
 test("Export groups repeated crop notices and keeps details open during progress", async ({
