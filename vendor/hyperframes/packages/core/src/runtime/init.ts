@@ -8,9 +8,9 @@
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 // A Play from where nothing has played yet waits for the media there to have data before the
-// clock starts, but playback on a parent's clock waits for no media. Saved sounds join a playing mix
-// without restarting it. The runtime shuts down when its page goes, not when leaving is only asked
-// about.
+// clock starts. Saved sounds join a playing mix without restarting it. The runtime shuts down when
+// its page goes, not when leaving is only asked about. The clip list is sent to the parent only
+// when it asks. Playback on a parent's clock waits for no media.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -4697,7 +4697,6 @@ export function initSandboxRuntimeModular(): void {
     }
 
     lastTimeline = payload;
-    postRuntimeMessage(timelineMessage(payload));
     if (!assetsReadyStarted) {
       assetsReadyStarted = true;
       const playsFrom = (time: number) =>

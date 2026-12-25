@@ -239,43 +239,39 @@ export function ProgrammeRail({
       style={
         inline ? undefined : { top, left: resolvedLeft, width: resolvedWidth }
       }
+      onPointerEnter={(event) => {
+        if (event.pointerType === "touch" || !duration || drag.current) return;
+        const { left, width } = event.currentTarget.getBoundingClientRect();
+        if (!width) return;
+        hover.current = { left, width };
+        movePointer(event);
+      }}
+      onPointerLeave={() => {
+        hover.current = null;
+        preview.current?.hide();
+      }}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || !duration || drag.current) return;
+        preview.current?.hide(true);
+        const { left, width } = event.currentTarget.getBoundingClientRect();
+        if (!width) return;
+        const next = frameAtScrubPointer(
+          event.clientX,
+          { left, width },
+          duration,
+        );
+        drag.current = { id: event.pointerId, left, width, next, request: 0 };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        onScrubChange?.(true);
+        transport.scrub(next);
+      }}
+      onPointerMove={movePointer}
+      onPointerUp={endScrub}
+      onPointerCancel={endScrub}
+      onLostPointerCapture={endScrub}
     >
-      <div
-        ref={rail}
-        className="programme-rail"
-        aria-hidden="true"
-        onPointerEnter={(event) => {
-          if (event.pointerType === "touch" || !duration || drag.current)
-            return;
-          const { left, width } = event.currentTarget.getBoundingClientRect();
-          if (!width) return;
-          hover.current = { left, width };
-          movePointer(event);
-        }}
-        onPointerLeave={() => {
-          hover.current = null;
-          preview.current?.hide();
-        }}
-        onPointerDown={(event) => {
-          if (event.button !== 0 || !duration || drag.current) return;
-          preview.current?.hide(true);
-          const { left, width } = event.currentTarget.getBoundingClientRect();
-          if (!width) return;
-          const next = frameAtScrubPointer(
-            event.clientX,
-            { left, width },
-            duration,
-          );
-          drag.current = { id: event.pointerId, left, width, next, request: 0 };
-          event.currentTarget.setPointerCapture(event.pointerId);
-          onScrubChange?.(true);
-          transport.scrub(next);
-        }}
-        onPointerMove={movePointer}
-        onPointerUp={endScrub}
-        onPointerCancel={endScrub}
-        onLostPointerCapture={endScrub}
-      >
+      <div ref={rail} className="programme-rail" aria-hidden="true">
+        <span className="programme-line-hit" />
         <div className="programme-chapters" style={{ maskImage: mask }}>
           <span ref={played} className="programme-played" />
         </div>

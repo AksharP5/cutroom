@@ -293,7 +293,7 @@ A, T and B switch to Select, Trim and Blade, and D and C to Draw and Comment.
 
 Each drag is one undo step and Esc cancels it. Linked clips move together; hold Alt at the press to move one alone. A move onto another clip overwrites the frames it covers. Locked tracks refuse a move, and picture cannot go on an audio track. Beside the held edge a readout shows how far it moved, the clip's new length and what it snapped to. When the edge stops short, the readout turns red and says why, such as End of media.
 
-With snapping on, a dragged edge jumps to a nearby clip edge, the playhead, a marker, In or Out, and a line marks where. Alt+C turns snapping off or on, even mid-drag, and holding Ctrl turns it off until you let go.
+With snapping on, a dragged edge jumps to a nearby clip edge, the playhead, a marker, In or Out, or a [beat](editing.md#beats) when none of those is near, and a line marks where. Alt+C turns snapping off or on, even mid-drag, and holding Ctrl turns it off until you let go.
 
 Linked picture and sound that have drifted apart, after an Alt-drag, an Alt+`,` or a slip of one part alone, show a red badge by the name with how many frames each plays its source late (+) or early (-) against the other. In a take synced by sound, each file's picture and sound measure against the camera, so a screen recording moved or slipped alone shows its offset too. Ctrl+Alt+L unlinks the selected clips, and links them again. Unlinked clips have no badge.
 

@@ -392,6 +392,64 @@ test.skipIf(!Bun.which("ffmpeg"))(
   60_000,
 );
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a full disk during a WAV export and a missing folder tell an agent what to do, without FFmpeg's log",
+  async () => {
+    const f = await fixture();
+    const ffmpeg = process.env.HYPERFRAMES_FFMPEG_PATH;
+    try {
+      f.app.route("/api/cutroom", createTimelineRoutes(f.store, f.review));
+      const project = await f.store.create({ name: "Sound", duration: 1 });
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=duration=1 ${join(project.path, "voice.wav")}`;
+      await writeFile(
+        join(project.path, "index.html"),
+        '<main data-composition-id="main" data-fps="30" data-duration="1"><audio id="vo" src="voice.wav" data-track-index="0" data-start="0" data-duration="1"></audio></main>',
+      );
+      const full = join(f.directory, "full-disk-ffmpeg");
+      await writeFile(
+        full,
+        "#!/bin/sh\necho 'Press [q] to stop, [?] for help' >&2\necho 'Error writing trailer: No space left on device' >&2\nexit 228\n",
+        { mode: 0o755 },
+      );
+      process.env.HYPERFRAMES_FFMPEG_PATH = full;
+      const call = (name: string, args: Record<string, unknown>) =>
+        f.client.callTool({ name, arguments: args });
+      const { jobId } = result(
+        Started,
+        await call("export_start", { projectId: project.id, format: "wav" }),
+      );
+      const status = async () =>
+        result(ExportJobSchema, await call("export_status", { jobId }));
+      let job = await status();
+      while (job.status === "rendering") {
+        await Bun.sleep(50);
+        job = await status();
+      }
+      expect(job.error).toBe(
+        "Mixing audio failed. Free space on the export and Cutroom data drives, then try again.",
+      );
+
+      const directory = join(f.directory, "missing");
+      for (const format of ["wav", "mp4"]) {
+        const refused = await call("export_start", {
+          projectId: project.id,
+          format,
+          directory,
+        });
+        expect(refused.isError).toBe(true);
+        expect(JSON.stringify(refused.content)).toContain(
+          `This folder does not exist: ${directory}`,
+        );
+      }
+    } finally {
+      if (ffmpeg === undefined) delete process.env.HYPERFRAMES_FFMPEG_PATH;
+      else process.env.HYPERFRAMES_FFMPEG_PATH = ffmpeg;
+      await f.close();
+    }
+  },
+  30_000,
+);
+
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a marked WAV mixes only around its range, and its mix and stems match the full export there",
   async () => {

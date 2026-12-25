@@ -376,7 +376,7 @@ const KEPT_HIDDEN_PATHS = new Set<string>([
  * A hidden name anywhere in a path (a tool's own record, .DS_Store) is nobody's work, except the kept ones above.
  * Nor is a background matte, which Cutroom makes from the source and saves whenever its job finishes.
  */
-function isHistoryPath(path: string): boolean {
+export function isHistoryPath(path: string): boolean {
   if (KEPT_HIDDEN_PATHS.has(path)) return true;
   if (inMattes(path)) return false;
   return !path.split("/").some((segment) => segment.startsWith("."));
@@ -430,6 +430,12 @@ function splitAt(
 
 const isMissingFolder = (error: unknown) =>
   ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+/** The file is gone, or Cutroom may not read it. */
+const isUnreadable = (error: unknown) =>
+  ["ENOENT", "EACCES", "EPERM"].includes(
+    (error as NodeJS.ErrnoException).code ?? "",
+  );
 
 /** Removes a folder at `dir` that holds only empty folders (inTheWay checked), so a file can take its place. */
 async function removeEmptyFolders(dir: string): Promise<void> {
@@ -960,8 +966,8 @@ class Engine {
       const stat = statKey(file, statAt);
       if (stat && this.tracked.get(file.path)?.stat === stat) continue;
       const hash = await hashFile(join(this.root, file.path)).catch(
-        (error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return null;
+        (error: unknown) => {
+          if (isUnreadable(error)) return null;
           throw error;
         },
       );
@@ -1062,7 +1068,10 @@ class Engine {
     this.trust = { timer, paths };
   }
 
-  /** The file's hash once copied in; null when it was removed before the copy (the next sweep records that). */
+  /**
+   * The file's hash once copied in; null when it was removed before the copy (the next sweep records that), or when
+   * Cutroom may not read it, so one such file never stops the project's edits.
+   */
   async storeIfPresent(
     path: string,
     onCapture?: () => void,
@@ -1077,8 +1086,8 @@ class Engine {
             onCapture?.();
           }));
     } catch (error) {
-      if (error instanceof HistoryClosedError) return null;
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      if (error instanceof HistoryClosedError || isUnreadable(error))
+        return null;
       throw error;
     }
   }
@@ -1841,10 +1850,13 @@ class Engine {
         throw error;
       }
       if (journal) rmSync(journal, { force: true });
+      const written = new Set(changes.map(({ after }) => after));
       await this.blobs.release(
-        changes.flatMap(({ path, after }) =>
-          after ? [[after, path] as const] : [],
-        ),
+        changes.flatMap(({ path, before, after }) => {
+          if (after) return [[after, path] as const];
+          // A moved file's bytes stand at its other path, so its old path needs no copy of them.
+          return before && written.has(before) ? [[before, path] as const] : [];
+        }),
       );
       return entry;
     } finally {

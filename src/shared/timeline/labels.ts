@@ -1,7 +1,7 @@
 import type { RippleCut } from "./schema";
 import { rateLabel } from "../projectFormat";
 import { activeVersion, mediaVersions } from "./versions";
-import { audioGainToDb } from "@hyperframes/core/audio-gain";
+import { audioGainToText } from "@hyperframes/core/audio-gain";
 import { mediaName } from "../media";
 import { closableGaps, gapAt, toFrames } from "./apply";
 import { SPEED_PRESETS } from "./speed";
@@ -94,11 +94,6 @@ export const REGION_NAMES = {
   highlight: "Highlight",
 } as const;
 
-const decibelText = (volume: number) => {
-  const db = audioGainToDb(volume);
-  return volume === 0 ? "-inf dB" : `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
-};
-
 /**
  * A clip's name as the timeline shows it. A title without a label goes by its first line, and an
  * adjustment layer by its effect when it has one.
@@ -160,6 +155,12 @@ export const EDIT_LABEL_LIMIT = 120;
 
 const truncate = (text: string, length: number) =>
   Array.from(text).slice(0, length).join("");
+
+/** Text cut to a length that ends in an ellipsis only when something was cut. */
+const shorten = (text: string, length: number) => {
+  const cut = truncate(text, length);
+  return cut === text ? text : `${cut.trimEnd()}…`;
+};
 
 /** Deduplicates command sentences and caps saved labels without splitting a code point. */
 export function joinEditLabels(labels: string[], fallback: string) {
@@ -352,7 +353,8 @@ export function editLabel(
             const tracks = [trackName(command.track)];
             if (command.linkedAudio?.track !== undefined)
               tracks.push(trackName(command.linkedAudio.track));
-            return `Overwrite ${tracks.join(" and ")} from ${time(command.at)} to ${time(command.at + command.clip.duration)} with ${name}`;
+            const { duration } = command.clip;
+            return `Overwrite ${tracks.join(" and ")} from ${time(command.at)}${duration === undefined ? "" : ` to ${time(command.at + duration)}`} with ${name}`;
           }
           return pending
             ? `Add ${name} at ${time(command.at)}${command.mode !== "place" ? ` with ${command.mode}` : ""}`
@@ -430,9 +432,7 @@ export function editLabel(
             );
           if (command.text !== undefined) {
             const words = command.text.replaceAll("\n", " ");
-            parts.push(
-              `Set text to “${words.length > 40 ? `${truncate(words, 40).trimEnd()}…` : words}”`,
-            );
+            parts.push(`Set text to “${shorten(words, 40)}”`);
           }
           if (command.title !== undefined) {
             const { in: entrance, out: exit, ...look } = command.title;
@@ -527,14 +527,12 @@ export function editLabel(
                 ? `${pending ? "Clear" : "Cleared"} clip name`
                 : `${pending ? "Rename" : "Renamed"} to ${command.label}`,
             );
-          if (command.volume !== undefined) {
-            const db = audioGainToDb(command.volume ?? 1);
+          if (command.volume !== undefined)
             parts.push(
               command.volume === 0
                 ? `${pending ? "Silence" : "Silenced"} clip`
-                : `Set gain to ${db > 0 ? "+" : ""}${db.toFixed(1)} dB`,
+                : `Set gain to ${audioGainToText(command.volume ?? 1)}`,
             );
-          }
           if (command.fadeIn !== undefined)
             parts.push(`Set fade in to ${time(command.fadeIn)}`);
           if (command.fadeOut !== undefined)
@@ -553,6 +551,45 @@ export function editLabel(
             parts.push(
               `${command.audioMuted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} clip audio`,
             );
+          const details: string[] = [];
+          if (command.keyframes !== undefined)
+            details.push(
+              command.keyframes === null
+                ? `${pending ? "Clear" : "Cleared"} keyframes`
+                : `${pending ? "Replace" : "Replaced"} keyframes`,
+            );
+          if (command.region !== undefined) {
+            const effect =
+              command.region?.effect ??
+              clips.find(({ id }) => id === command.clipId)?.region?.effect ??
+              "zoom";
+            const name = REGION_NAMES[effect].toLowerCase();
+            details.push(
+              command.region === null
+                ? `${pending ? "Remove" : "Removed"} ${name}`
+                : `Set ${name}`,
+            );
+          }
+          if (command.background !== undefined) {
+            const mode = command.background ? command.background.mode : "keep";
+            details.push(
+              mode === undefined
+                ? `${pending ? "Change" : "Changed"} background edge`
+                : mode === "remove"
+                  ? `${pending ? "Remove" : "Removed"} background`
+                  : `${pending ? "Keep" : "Kept"} background`,
+            );
+          }
+          if (command.fx !== undefined)
+            details.push(
+              command.fx.length
+                ? `${pending ? "Change" : "Changed"} audio effects`
+                : `${pending ? "Remove" : "Removed"} audio effects`,
+            );
+          if (command.carve !== undefined)
+            details.push(`${pending ? "Carve" : "Carved"} under voices`);
+          // The app names these edits itself, down to the effect.
+          if (tense !== "history" || parts.length) parts.push(...details);
           if (pending && command.automation !== undefined)
             parts.push(
               command.automation === null
@@ -682,12 +719,14 @@ export function editLabel(
                 ? `${pending ? "Solo" : "Soloed"} track`
                 : `${pending ? "Unsolo" : "Unsoloed"} track`,
             );
-          if (command.volume !== undefined) {
-            const db = audioGainToDb(command.volume);
+          if (command.volume !== undefined)
             parts.push(
-              `Set ${trackName(command.index)} gain to ${command.volume === 0 ? "-inf" : `${db > 0 ? "+" : ""}${Number(db.toFixed(1))}`} dB`,
+              `Set ${trackName(command.index)} gain to ${audioGainToText(command.volume)}`,
             );
-          }
+          if (command.fx !== undefined && (tense !== "history" || parts.length))
+            parts.push(
+              `${command.fx.length ? (pending ? "Change" : "Changed") : pending ? "Remove" : "Removed"} ${trackName(command.index)} effects`,
+            );
           if (creating)
             return [
               `Add ${command.kind ?? "video"} track ${command.index}`,
@@ -695,7 +734,10 @@ export function editLabel(
             ].join("; ");
           return (
             (parts.join("; ") || fallback) +
-            (named && command.volume === undefined && trackName(command.index)
+            (named &&
+            command.volume === undefined &&
+            command.fx === undefined &&
+            trackName(command.index)
               ? `${parts.length === 1 && (command.syncLock !== undefined || command.role !== undefined) ? " on" : ""} ${trackName(command.index)}`
               : "")
           );
@@ -723,19 +765,22 @@ export function editLabel(
           const name = group ? (group.label ?? group.id) : "bus";
           if (command.type === "removeAudioGroup")
             return `${pending ? "Delete" : "Deleted"} ${name}`;
-          const change =
-            command.label !== undefined
-              ? `${pending ? "Rename" : "Renamed"} ${name} to ${command.label}`
-              : command.volume !== undefined
-                ? `Set ${name} gain to ${decibelText(command.volume)}`
-                : command.muted !== undefined
-                  ? `${command.muted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} ${name}`
-                  : command.solo !== undefined
-                    ? `${command.solo ? (pending ? "Solo" : "Soloed") : pending ? "Unsolo" : "Unsoloed"} ${name}`
-                    : command.fx !== undefined
-                      ? `${pending ? "Change" : "Changed"} ${name} effects`
-                      : `${pending ? "Clear" : "Cleared"} ${name} automation`;
-          return change;
+          return [
+            command.label !== undefined &&
+              `${pending ? "Rename" : "Renamed"} ${name} to ${command.label}`,
+            command.volume !== undefined &&
+              `Set ${name} gain to ${audioGainToText(command.volume)}`,
+            command.muted !== undefined &&
+              `${command.muted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} ${name}`,
+            command.solo !== undefined &&
+              `${command.solo ? (pending ? "Solo" : "Soloed") : pending ? "Unsolo" : "Unsoloed"} ${name}`,
+            command.fx !== undefined &&
+              `${pending ? "Change" : "Changed"} ${name} effects`,
+            command.automation !== undefined &&
+              `${pending ? "Clear" : "Cleared"} ${name} automation`,
+          ]
+            .filter(Boolean)
+            .join("; ");
         }
         case "setLook": {
           if (command.grade === null)
@@ -761,9 +806,14 @@ export function editLabel(
             : `${pending ? "Change" : "Changed"} the source grade for ${file}`;
         }
         case "setMaster":
-          return command.volume !== undefined && command.fx === undefined
-            ? `Set Main gain to ${decibelText(command.volume)}`
-            : `${pending ? "Change" : "Changed"} Main effects`;
+          return [
+            command.volume !== undefined &&
+              `Set Main gain to ${audioGainToText(command.volume)}`,
+            command.fx !== undefined &&
+              `${pending ? "Change" : "Changed"} Main effects`,
+          ]
+            .filter(Boolean)
+            .join("; ");
         case "removeTrack":
           return pending
             ? `Remove empty ${trackName(command.index)}`
@@ -785,11 +835,7 @@ export function editLabel(
             parts.push(`position to ${time(command.frame)}`);
           if (command.note !== undefined) {
             const note = command.note.replace(/\s+/g, " ").trim();
-            parts.push(
-              note
-                ? `note to "${note.length > 80 ? `${truncate(note, 80).trimEnd()}…` : note}"`
-                : "clear note",
-            );
+            parts.push(note ? `note to "${shorten(note, 80)}"` : "clear note");
           }
           if (command.duration !== undefined)
             parts.push(`duration to ${time(command.duration)}`);

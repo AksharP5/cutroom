@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
@@ -216,4 +216,41 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   120_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a WAV export plays audio from a web address, and a second scan reuses the first one's render",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-web-audio-"));
+    const options = process.env.NODE_OPTIONS;
+    try {
+      const tone = join(root, "tone.wav");
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=1 ${tone}`;
+      const answer = join(root, "answer.mjs");
+      await writeFile(
+        answer,
+        `import { readFile } from "node:fs/promises";
+import { _setDownloadFetchForTests } from ${JSON.stringify(import.meta.resolve("@hyperframes/engine"))};
+_setDownloadFetchForTests(async () => new Response(await readFile(${JSON.stringify(tone)})));`,
+      );
+      process.env.NODE_OPTIONS = `--import ${answer}`;
+      await writeFile(
+        join(root, "index.html"),
+        `<main data-composition-id="main" data-duration="1" data-fps="30">
+          <audio id="voice" src="https://media.example.com/tone.wav" data-start="0" data-duration="1"></audio>
+        </main>`,
+      );
+      const outputPath = join(root, "mix.wav");
+      await mix(root, 30, outputPath);
+      const { lufs } = await measureLoudness(outputPath);
+      expect(lufs).toBeGreaterThan(-30);
+      await mix(root, 30);
+      expect(await readdir(join(root, "cache", "units"))).toHaveLength(1);
+    } finally {
+      if (options === undefined) delete process.env.NODE_OPTIONS;
+      else process.env.NODE_OPTIONS = options;
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
 );

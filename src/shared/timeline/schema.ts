@@ -818,7 +818,11 @@ export const InsertClipSchema = z.object({
     .describe(
       "Media path as the composition writes it, from the composition file's folder: media/talk.mp4 in index.html, ../media/talk.mp4 in compositions/scene.html",
     ),
-  duration: frames.describe("Length on the timeline in frames"),
+  duration: frames
+    .optional()
+    .describe(
+      "Length on the timeline in frames; when omitted, the rest of the file from mediaStart, or 5 seconds for an image",
+    ),
   mediaStart: z
     .number()
     .nonnegative()
@@ -846,7 +850,9 @@ export const InsertTitleSchema = z.object({
     ),
   kind: z.literal("title"),
   text: titleText.describe("The title's words; a newline starts a new line"),
-  duration: frames.describe("Length on the timeline in frames"),
+  duration: frames
+    .optional()
+    .describe("Length on the timeline in frames; 5 seconds when omitted"),
   title: TitleEditSchema.default({}).describe(
     "Look and motion. Omitted fields take the defaults: lower-left, the composition's font at weight 600 and a size that suits the frame (64 px on 1920x1080, 104 px on 1080x1920), white, left aligned, no plate, a 0.4 s fade in and a 0.3 s fade out. The entrance stays on the clip's first frame and the exit on the last through every edit; a razor keeps the entrance on the first piece and the exit on the second.",
   ),
@@ -867,9 +873,11 @@ export const InsertCompositionSchema = z.object({
     .describe(
       "The sub-composition's HTML file as this composition writes it, from its folder: compositions/intro.html in index.html",
     ),
-  duration: frames.describe(
-    "Length on the timeline in frames, usually the composition's own length from timeline_read",
-  ),
+  duration: frames
+    .optional()
+    .describe(
+      "Length on the timeline in frames; the composition's own length when omitted",
+    ),
   label: label.optional(),
 });
 
@@ -880,7 +888,9 @@ export const InsertAdjustmentSchema = z.object({
       "Element id, never used before in this project; when omitted, adjustment and a random suffix",
     ),
   kind: z.literal("adjustment"),
-  duration: frames.describe("Length on the timeline in frames"),
+  duration: frames
+    .optional()
+    .describe("Length on the timeline in frames; 3 seconds when omitted"),
   region: RegionEditSchema.extend({
     effect: RegionSchema.shape.effect,
   })
@@ -1189,7 +1199,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       clipIds: z.array(clipId).min(2).max(10_000),
     })
     .describe(
-      "Link two or more different clips so they select, move, trim and cut as one, as a video and its sound are. Partners of clips already linked join the new group.",
+      "Link two or more different clips so they select, move, trim and cut as one, as a video and its sound are. Link a B-roll shot to the sound effect placed under it, or moving the shot leaves the effect behind. Partners of clips already linked join the new group.",
     ),
   z
     .object({
@@ -1208,7 +1218,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe(
           "Defaults to place, which refuses overlaps. Unlike UI media drops, agents must explicitly choose overwrite to replace destination frames. insert splits and shifts participating tracks.",
         ),
-      track: frame,
+      track: frame.describe(
+        "Track index. Audio and voiceover go on an audio track, everything else on a video track; timeline_read gives each track's kind. An index with no track yet makes one of the right kind, and a higher video track draws over a lower one",
+      ),
       at: frame,
       clip: z.discriminatedUnion("kind", [
         InsertClipSchema,
