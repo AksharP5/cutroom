@@ -301,6 +301,7 @@ export class WebAudioTransport {
       /** Play generation the current envelopes were booked against. */
       generation: number;
       reanchor(timing: AutomationTiming): void;
+      retime(timing: AutomationTiming): void;
       dispose(): void;
     }
   >();
@@ -746,6 +747,7 @@ export class WebAudioTransport {
   /**
    * A routed element keeps its own time: it starts late, is seeked and is steered by rate. Its lane and fades were
    * booked against the context clock, so each time it starts or moves they are re-aimed at where it actually is.
+   * Its bus's lanes were booked with them, and follow it where it starts or lands from a seek.
    */
   private followElement(
     el: HTMLMediaElement,
@@ -754,7 +756,7 @@ export class WebAudioTransport {
     fx: ElementFxHandle | null,
     fades: BookedFades | null,
   ): () => void {
-    const retime = () => {
+    const retime = ({ type }: Event) => {
       if (el.paused || !this._ctx) return;
       const spec = readElementRateSpec(el);
       let source = el.currentTime - mediaStart;
@@ -771,6 +773,8 @@ export class WebAudioTransport {
       const timing: AutomationTiming = { scheduledAt: this._ctx.currentTime, elapsed, rate };
       fx?.retime(timing);
       fades?.rebook(timing);
+      const bus = type === "ratechange" ? undefined : this._groups.get(audioGroupOf(el) ?? "");
+      bus?.retime({ ...timing, elapsed: compositionStart + elapsed, rate: this._rate });
     };
     for (const type of FOLLOWED_EVENTS) el.addEventListener(type, retime);
     return () => {
@@ -912,6 +916,12 @@ export class WebAudioTransport {
         fx?.reanchor(at);
         // The handle books the fader from the element the bus was built with.
         if (live && live !== groupEl) scheduleVolume(faderLane, readElementAutomation(live), at);
+      },
+      retime: (at: AutomationTiming) => {
+        const live = resolveEl();
+        if (!live || readElementAutomation(live).lanes.length === 0) return;
+        fx?.retime(at);
+        if (live !== groupEl) scheduleVolume(faderLane, readElementAutomation(live), at);
       },
       dispose: () => {
         try {
