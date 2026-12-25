@@ -336,7 +336,11 @@ test("DOM linked clip mid-return grab preserves vertical position and trim edge 
   await lockTrack(request, project.id, 1);
   await expect(timeline.locator('[data-clip="title"]')).toHaveClass(/locked/);
   await page.addStyleTag({
-    content: ".tl-lanes { --duration-settle: 2500ms; }",
+    // Quick at first, then slow enough for the pointer to reach the clip before it moves away.
+    content: `.tl-lanes {
+      --duration-settle: 2500ms;
+      --spring-settle: linear(0, 0.3 3%, 0.35 80%, 1);
+    }`,
   });
 
   const clip = timeline.locator('[data-clip="shot-4"]');
