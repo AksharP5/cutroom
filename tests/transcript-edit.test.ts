@@ -483,7 +483,7 @@ for (const finish of [
           }),
         },
         availability: async () => ({ ...installedWhisper, available }),
-        fillWorkerUrl: new URL("./fixtures/fill-worker.ts", import.meta.url),
+        workerUrl: new URL("./fixtures/transcript-worker.ts", import.meta.url),
       });
     let service = open();
     try {
@@ -773,6 +773,35 @@ test("transcription admission is exclusive and shutdown prevents a late start", 
     expect((await fixture.store.document(project)).transcripts).toEqual([]);
   } finally {
     discovery.release();
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a transcription runs in a worker and imports the words it heard", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store, fixture.editInWindow, {
+    availability: async () => installedWhisper,
+    workerUrl: new URL("./fixtures/transcript-worker.ts", import.meta.url),
+  });
+  try {
+    const project = await fixture.store.create({ name: "Heard" });
+    await writeFile(join(project.path, "index.html"), source);
+    await writeFile(join(project.path, "footage.mp4"), "footage");
+    await writeFile(join(project.path, "heard.json"), JSON.stringify(words));
+    const { id } = await service.start(project, {
+      mediaPath: "footage.mp4",
+      sourceFile: "index.html",
+      language: "en",
+    });
+    const deadline = Date.now() + 10_000;
+    while (service.getJob(id).status === "running" && Date.now() < deadline)
+      await Bun.sleep(10);
+    expect(service.getJob(id)).toMatchObject({ status: "complete" });
+    expect(
+      (await fixture.store.document(project)).transcripts[0]!.words,
+    ).toEqual(words);
+  } finally {
     await service.dispose();
     await fixture.close();
   }
