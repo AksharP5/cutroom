@@ -1244,7 +1244,7 @@ export function attachPipeline(
       // At rest, a draw of the same decoded frames, placed and graded the same, repeats the
       // picture on screen: an edit away from the playhead redraws it as its save and plan arrive.
       const picture =
-        decoded && state.kind === "stopped" && usePipeline.getState().active
+        decoded && state.kind === "stopped"
           ? JSON.stringify([
               lowerCount,
               drawingPlan.background,
