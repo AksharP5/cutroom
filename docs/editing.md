@@ -628,10 +628,10 @@ A GSAP animation in the page's own script starts at a time on the whole video: a
 Cutroom moves an animation when it can be sure where it belongs:
 
 - it can follow the whole script, by the same rules as [a cut](#cutting-clips-your-code-names)
-- the start is written as a plain number, as in `tl.to("#title", { x: 100 }, 4)`
+- the start is written as a plain number, as in `tl.to("#title", { x: 100 }, 4)`, or counts from a label, as in `"intro+=0.5"`
 - everything it moves is in clips that went the same distance
 
-A start such as `"<"` or `"+=1"` is never rewritten, and follows when the animation before it moves. An animation that would have to start before 0, or would pull another clip's animation along with it, stays where it was. So does one timed from a label, or in a script with a loop, condition or function.
+A label stays where it is: when a clip moves a second later, `"intro+=0.5"` becomes `"intro+=1.5"`, so other animation timed from `intro` keeps its place. A start such as `"<"` or `"+=1"` is never rewritten, and follows when the animation before it moves. An animation that would have to start before 0, or would pull another clip's animation along with it, stays where it was. So does one in a script with a loop, condition or function.
 
 Trimming a clip, slipping it or changing its speed leaves its animation at the same time in the video. Pasted copies aren't animated by the original's script when it finds the clip by its ID.
 
@@ -651,7 +651,7 @@ Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pi
 
 Cutroom only does this when it can follow everything on the page that might reach the clip. Otherwise it refuses the cut, names the reason and leaves the file as it was. A clip your code names by ID can be cut when all of this holds:
 
-- the page's script creates a timeline, then calls `to`, `from`, `fromTo` or `set` on it, or `gsap.set`. Values are plain numbers and text, or constants that hold them, and each start time is a number of seconds
+- the page's script creates a timeline, then calls `to`, `from`, `fromTo`, `set` or `addLabel` on it, or `gsap.set`. Values are plain numbers and text, or constants that hold them, and each start time is a number of seconds or counts from a label at one
 - one animation at a time moves any one property of the clip. While a `from` or `fromTo` moves, scales or turns it, no other tween does
 - styles pick the clip by its ID, class or tag
 
@@ -659,7 +659,7 @@ These are refused:
 
 - pages whose script has a loop, condition, function or callback, and linked script files Cutroom can't follow
 - a class or other selector that animates the clip as well as its ID
-- tweens with staggers, keyframes, random values, or a start from a label or another tween, as `"<"` and `"+=1"` do
+- tweens with staggers, keyframes, random values, or a start from another tween, as `"<"` and `"+=1"` do, or from a label placed after one
 - style rules that pick the clip or its neighbours by place or attribute, as in `#title + #talk`, `:nth-child(2)` and `[data-start="0"]`
 - `url(#…)` in a stylesheet that points inside the clip, and `@import` of anything but web fonts
 - a stylesheet or script file in your project that names the clip

@@ -117,6 +117,65 @@ test("a tween on several clips moves only when they all moved alike", async () =
   }
 });
 
+test("a start counted from a label moves, and the label stays for the rest", async () => {
+  const f = await fixture(`      tl.addLabel("in", 4).add('end', "in+=6");
+      tl.from("#two", { x: 80, duration: 0.5 }, "in"); // enter
+      tl.to("#two .word", { y: 9, duration: 1 }, 'in+=1');
+      tl.to("#three", { x: 80, duration: 1 }, "in+=6");
+      tl.addLabel("last");
+      tl.to("#two .word", { opacity: 0, duration: 0.5 }, "last-=4");
+      tl.to("#three", { y: 9, duration: 1 }, "end");`);
+  try {
+    expect(await f.edit(move(-30, "two"))).toEqual({
+      script: `      tl.addLabel("in", 4).add('end', "in+=6");
+      tl.from("#two", { x: 80, duration: 0.5 }, "in-=1"); // enter
+      tl.to("#two .word", { y: 9, duration: 1 }, 'in');
+      tl.to("#three", { x: 80, duration: 1 }, "in+=6");
+      tl.addLabel("last");
+      tl.to("#two .word", { opacity: 0, duration: 0.5 }, "last-=5");
+      tl.to("#three", { y: 9, duration: 1 }, "end");`,
+      behind: [],
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("a start counted from a label at the end isn't moved twice", async () => {
+  const f = await fixture(`      tl.to("#one", { x: 9, duration: 2 }, 1);
+      tl.to("#two", { x: 9, duration: 1 }, "next+=1");
+      tl.to("#three", { x: 9, duration: 1 }, 10);`);
+  try {
+    expect(await f.edit(move(15, "one", "two"))).toEqual({
+      script: `      tl.to("#one", { x: 9, duration: 2 }, 1.5);
+      tl.to("#two", { x: 9, duration: 1 }, "next+=1");
+      tl.to("#three", { x: 9, duration: 1 }, 10);`,
+      behind: [],
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("a tween that is over before a piece shows stays in order with the rest", async () => {
+  const f = await fixture(`      tl.from("#two", { width: 90, duration: 3 }, 4);
+      tl.set("#two", { width: 90 }, 4);`);
+  try {
+    await f.edit({
+      type: "split",
+      clipIds: ["two"],
+      at: 150,
+      ids: { two: ["end"] },
+    });
+    expect((await f.edit(move(150, "end"))).behind).toEqual([]);
+    const script = await f.source();
+    expect(script).toContain('tl.from("#end", { width: 90, duration: 3 }, 9)');
+    expect(script).toContain('tl.set("#end", { width: 90 }, 9)');
+  } finally {
+    await f.close();
+  }
+});
+
 test("a tween stays where moving it would drag another clip's animation along", async () => {
   const script = `      tl.to("#one", { x: 9, duration: 1 }, 1);
       tl.to("#three", { x: 9, duration: 1 }, "<9");
@@ -133,7 +192,7 @@ test("a tween stays where moving it would drag another clip's animation along", 
 });
 
 for (const [name, script] of Object.entries({
-  "a label": `tl.addLabel("in", 4); tl.to("#two", { x: 9, duration: 1 }, "in"); tl.to("#two", { y: 9, duration: 1 }, 5);`,
+  "a condition": `if (tl) tl.to("#two", { x: 9, duration: 1 }, 4); tl.to("#two", { y: 9, duration: 1 }, 5);`,
   "a function": `const add = () => tl.to("#two", { x: 9, duration: 1 }, 4); add(); tl.to("#two", { y: 9, duration: 1 }, 5);`,
   "something outside the clips": `tl.to("#two, #note", { x: 9, duration: 1 }, 4);`,
   "a start before 0": `tl.to("#two", { x: 9, duration: 5 }, 0.5);`,
