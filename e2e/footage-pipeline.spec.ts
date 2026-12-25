@@ -1877,6 +1877,71 @@ test("jumping to a prepared cut within a GOP does not decode its opening again",
   expect(await openings()).toBe(1);
 });
 
+test("playing across close cuts in one long GOP has each clip ready before its cut", async ({
+  page,
+  request,
+}) => {
+  const cuts = [
+    { at: 30, from: 1.5 },
+    { at: 54, from: 3 },
+    { at: 78, from: 4.2 },
+  ];
+  const created = await project(request, { num: 30, den: 1 }, (seconds) =>
+    [{ at: 0, from: 0 }, ...cuts]
+      .map(
+        ({ at, from }) =>
+          `<video id="at-${at}" src="camera.mp4" muted data-start="${seconds(at)}" data-duration="${seconds(at ? 24 : 30)}" data-media-start="${from}" data-track-index="0" style="${fill}"></video>`,
+      )
+      .join("\n"),
+  );
+  await numbered(join(created.path, "camera.mp4"), "30", undefined, undefined, [
+    ...["-g", "150", "-sc_threshold", "0", "-bf", "0"],
+  ]);
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const decoded: { time: number; shown: number }[] = [];
+    Object.assign(window, { decoded });
+    window.VideoDecoder = class extends VideoDecoder {
+      constructor(init: VideoDecoderInit) {
+        super({
+          ...init,
+          output(frame) {
+            decoded.push({
+              time: frame.timestamp / 1e6,
+              shown: Number(
+                document.querySelector<HTMLElement>(".edit-pipeline")?.dataset
+                  .frame ?? 0,
+              ),
+            });
+            init.output(frame);
+          },
+        });
+      }
+    };
+  });
+  await page.goto(`/#project/${created.id}`);
+  const pipeline = page.locator(".edit-pipeline");
+  await expect(pipeline).toHaveAttribute("data-frame", "0");
+  await page.keyboard.press("Space");
+  await expect
+    .poll(async () => Number(await pipeline.getAttribute("data-frame")))
+    .toBeGreaterThan(85);
+  const decoded = await page.evaluate(
+    () =>
+      (window as unknown as { decoded: { time: number; shown: number }[] })
+        .decoded,
+  );
+  for (const { at, from } of cuts)
+    expect(
+      decoded.find(({ time }) => Math.abs(time - from) < 0.001)!.shown,
+      `the clip at frame ${at}`,
+    ).toBeLessThan(at);
+  // One decoder plays across the cuts. At rest, the other prepared the first from the keyframe.
+  expect(decoded.filter(({ time }) => time === 0).length).toBeLessThanOrEqual(
+    2,
+  );
+});
+
 test("a paused seek shows the leading picture of an open GOP after preparing a later cut", async ({
   page,
   request,

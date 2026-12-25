@@ -24,9 +24,10 @@ class Frame {
 /**
  * A stand-in for WebCodecs' decoder. With `held` above zero it behaves like frame threading and
  * reordering: a frame comes out only once that many later samples were sent, or on a flush, and
- * frames come out in presentation order. `sent` records when each sample was sent.
+ * frames come out in presentation order. Each takes `frameMs` to decode. `sent` records when
+ * each sample was sent.
  */
-function fakeCodecs(held = 0) {
+function fakeCodecs(held = 0, frameMs = 2) {
   const decoded: number[] = [];
   const sent: number[] = [];
   const started = Promise.withResolvers<void>();
@@ -46,7 +47,7 @@ function fakeCodecs(held = 0) {
       sent.push(performance.now());
       started.resolve();
       this.#pending = this.#pending.then(async () => {
-        await Bun.sleep(2);
+        await Bun.sleep(frameMs);
         if (this.state === "closed") return;
         this.decodeQueueSize--;
         decoded.push(frameOf(chunk.timestamp));
@@ -414,3 +415,147 @@ test("a lane walking a GOP to an opening is busy until the walk is done", async 
     codecs.restore();
   }
 });
+
+test("a cut further on in the playing GOP is decoded before it comes", async () => {
+  const codecs = fakeCodecs();
+  const spare = track(120, 120)();
+  try {
+    // This lane played the clip before the last one, so it stopped earlier in the same GOP.
+    (await spare.frame(10)).close();
+    for (let draw = 0; draw < 200 && !spare.has(75); draw++) {
+      spare.prepare(70, 75);
+      await Bun.sleep(2);
+    }
+    expect(spare.has(70) && spare.has(75)).toBe(true);
+    expect(codecs.decoded.filter((frame) => frame === 0)).toHaveLength(1);
+  } finally {
+    spare.close();
+    codecs.restore();
+  }
+});
+
+test("playback goes on from a prepared opening without decoding its GOP again", async () => {
+  const codecs = fakeCodecs();
+  const playing = track(120, 120)();
+  try {
+    // An opening and the frames frame threading puts out past it.
+    playing.prepare(40, 58);
+    await until(() => playing.has(58) && !playing.busy);
+    for (let frame = 40; frame < 80; frame++) {
+      (await playing.frame(frame)).close();
+      playing.prefetch(frame + 1, frame + 8);
+    }
+    expect(codecs.decoded.filter((frame) => frame === 0)).toHaveLength(1);
+  } finally {
+    playing.close();
+    codecs.restore();
+  }
+});
+
+test("playing across a cut decodes each frame once and keeps none it skips", async () => {
+  const codecs = fakeCodecs(8);
+  const playing = track(240, 240)();
+  try {
+    for (let frame = 20; frame < 50; frame++) {
+      playing.playAcross({ last: 49, next: 80 });
+      (await playing.frame(frame)).close();
+      playing.prefetch(frame + 1, frame + 16);
+      await Bun.sleep(4);
+    }
+    await until(() => !playing.busy);
+    const ready = [80, 88, 95].map((frame) => playing.has(frame));
+    const skipped = [55, 65, 79].map((frame) => playing.has(frame));
+    expect({ ready, skipped }).toEqual({
+      ready: [true, true, true],
+      skipped: [false, false, false],
+    });
+    (await playing.frame(80)).close();
+    expect(codecs.decoded).toHaveLength(new Set(codecs.decoded).size);
+  } finally {
+    playing.close();
+    codecs.restore();
+  }
+});
+
+test("a step back after playing across a cut keeps its frames again", async () => {
+  const codecs = fakeCodecs();
+  const playing = track(120, 120)();
+  try {
+    playing.playAcross({ last: 20, next: 40 });
+    (await playing.frame(20)).close();
+    playing.prefetch(21, 24);
+    await until(() => !playing.busy);
+    playing.playAcross(null);
+    (await playing.frame(30)).close();
+    expect(playing.has(30)).toBe(true);
+  } finally {
+    playing.close();
+    codecs.restore();
+  }
+});
+
+test("a split between two showings of one frame plays on", async () => {
+  const codecs = fakeCodecs();
+  const playing = track(60, 60)();
+  try {
+    playing.playAcross({ last: 5, next: 5 });
+    (await playing.frame(4)).close();
+    playing.prefetch(5, 12);
+    await until(() => playing.has(12));
+  } finally {
+    playing.close();
+    codecs.restore();
+  }
+});
+
+test("a decoder that played toward a cut prepares another opening in full", async () => {
+  const codecs = fakeCodecs();
+  const lane = track(120, 120)();
+  try {
+    lane.playAcross({ last: 20, next: 40 });
+    (await lane.frame(18)).close();
+    lane.prepare(30, 41);
+    await until(() => !lane.busy);
+    expect([30, 35, 41].every((frame) => lane.has(frame))).toBe(true);
+  } finally {
+    lane.close();
+    codecs.restore();
+  }
+});
+
+test("a decoder told to stop leaves off, and goes on from there when wanted again", async () => {
+  const codecs = fakeCodecs();
+  const lane = track(200, 200)();
+  try {
+    lane.prepare(150, 155);
+    await until(() => codecs.decoded.length > 20);
+    lane.abandon();
+    await until(() => !lane.busy);
+    expect(codecs.sent.length).toBeLessThan(100);
+    lane.prepare(150, 155);
+    await until(() => lane.has(155));
+    expect(codecs.decoded.filter((frame) => frame === 0)).toHaveLength(1);
+  } finally {
+    lane.close();
+    codecs.restore();
+  }
+});
+
+test.each([
+  { frameMs: 2, keepsUp: true },
+  { frameMs: 20, keepsUp: false },
+])(
+  "a 60 fps file that takes $frameMs ms a frame leaves time to spare: $keepsUp",
+  async ({ frameMs, keepsUp }) => {
+    const codecs = fakeCodecs(0, frameMs);
+    const decoder = track(60, 60)();
+    try {
+      nextDraw();
+      (await decoder.frame(30)).close();
+      expect(decoder.keepsUp).toBe(keepsUp);
+    } finally {
+      decoder.close();
+      codecs.restore();
+    }
+  },
+);

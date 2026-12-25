@@ -554,6 +554,8 @@ export function playingLayersAt(
 export interface Appearance {
   frame: number;
   layer: Shown;
+  /** The clip of the same file it takes over from, at that clip's last frame. */
+  after: Shown | null;
 }
 
 /**
@@ -571,21 +573,26 @@ export function appearances(
   const at = layerQuery(timeline, plan, from, to, drawsHtml);
   const found: Appearance[] = [];
   const start = visible(at(from));
-  let before = new Set(
-    [...(start?.pictures ?? []), ...(start?.above ?? [])].map(
-      ({ clip }) => clip.id,
-    ),
-  );
+  let before = [...(start?.pictures ?? []), ...(start?.above ?? [])];
   for (let frame = from + 1; frame <= to; frame++) {
     const shown = visible(at(frame));
     const layers = shown && [...shown.pictures, ...(shown.above ?? [])];
     if (!layers) {
-      before.clear();
+      before = [];
       continue;
     }
-    for (const layer of layers)
-      if (!before.has(layer.clip.id)) found.push({ frame, layer });
-    before = new Set(layers.map(({ clip }) => clip.id));
+    const isIn = (list: Shown[], { clip }: Shown) =>
+      list.some((other) => other.clip.id === clip.id);
+    for (const layer of layers) {
+      if (isIn(before, layer)) continue;
+      const sameFile = (other: Shown) => other.clip.src === layer.clip.src;
+      const after = before.find(
+        (other) => sameFile(other) && !isIn(layers, other),
+      );
+      const alone = layers.filter(sameFile).length === 1;
+      found.push({ frame, layer, after: (alone && after) || null });
+    }
+    before = layers;
   }
   return found;
 }

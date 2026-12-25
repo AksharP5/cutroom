@@ -62,14 +62,26 @@ function blockReader(read: ReadRange, size: number) {
 
 /** Decoded frames shared by every source. */
 export const frameBudget = {
-  /** Bytes of decoded pictures held, across sources. */
-  limit: 128 << 20,
+  /**
+   * Bytes of decoded pictures held, across sources. In 1080p, the playing clip, the next one's
+   * opening and the start of the one after take about 135 MiB.
+   */
+  limit:
+    ("deviceMemory" in navigator && Number(navigator.deviceMemory) < 8
+      ? 128
+      : 256) << 20,
   used: 0,
 };
 /** Samples a run may feed past a frame that has not come out before it gives up on it. */
 const PAST = 32;
 /** Frames each decoder keeps: enough for a GOP's worth of reverse steps or a cut's opening. */
-const KEPT = 24;
+const KEPT = 40;
+/** Frames that frame threading puts out past the last one asked for. */
+const SURPLUS = 15;
+/** Samples waiting for the decoder at most, so that it is never idle but can soon be stopped. */
+const QUEUED = 16;
+/** Frames decoded one after another before their speed says how fast this machine is. */
+const TIMED = 16;
 /** Gamuts and transfers that need Chrome's tone mapping, which a bitstream may name with no `colr`. */
 const WIDE = new Set<string | null>(["bt2020", "smpte432", "pq", "hlg"]);
 
@@ -94,6 +106,8 @@ export class SourceDecoder {
   #openingGop = false;
   /** Where the decoder is wanted: the last frame drawn, or the start of its latest prefetch. */
   #asked = 0;
+  /** False while the playhead steps back, when the frames wanted next are the ones before. */
+  #onward = true;
   /** The last frame drawn, which eviction keeps: an undo or a step back shows it again. */
   #drawn = -1;
   /** The frame the running request decodes towards, or -1. */
@@ -101,6 +115,16 @@ export class SourceDecoder {
   /** Newer lookahead replaces the remaining frames in this range. */
   #ahead: { from: number; next: number; to: number } | null = null;
   #prefetching = false;
+  /** Frames a second one of the file's decoders puts out, as last measured. */
+  readonly #pace: { fps: number };
+  /** Frames out since the running request began, and when the first came. */
+  #timed = { frames: 0, since: 0 };
+  /** Set while nothing this decoder is on its way to will be shown. */
+  #abandoned = false;
+  /** A cut this decoder plays across: frames after `last` and before `next` are not shown. */
+  #jump: { last: number; next: number } | null = null;
+  /** The last opening decoded again because its end was evicted, by its first frame. */
+  #restored = -1;
   /** Frame requests queued or decoding. */
   #requests = 0;
   /** Frames the current run has put out, so a sent frame is known to be in flight or gone. */
@@ -128,8 +152,10 @@ export class SourceDecoder {
     sample: ReturnType<typeof blockReader>,
     indexOf: ReadonlyMap<number, number>,
     colour: VideoColorSpaceInit,
+    pace: { fps: number },
     shortWindow: "scrub" | "audition" | false,
   ) {
+    this.#pace = pace;
     this.#track = track;
     let latest = -1;
     this.#reorder = 0;
@@ -167,8 +193,9 @@ export class SourceDecoder {
     const indexOf = new Map<number, number>();
     for (const [index, sampleIndex] of track.shown.entries())
       indexOf.set(Math.round(track.samples[sampleIndex]!.time * 1e6), index);
+    const pace = { fps: 150 };
     return (window: "scrub" | "audition" | false = false) =>
-      new SourceDecoder(track, sample, indexOf, colour, window);
+      new SourceDecoder(track, sample, indexOf, colour, pace, window);
   }
 
   static supported(track: VideoTrack) {
@@ -202,6 +229,11 @@ export class SourceDecoder {
       );
       return;
     }
+    const now = performance.now();
+    if (this.#timed.frames++ === 0) this.#timed.since = now;
+    else if (this.#timed.frames > TIMED)
+      this.#pace.fps =
+        ((this.#timed.frames - 1) * 1000) / (now - this.#timed.since);
     const index = this.#indexOf.get(frame.timestamp);
     if (
       index === undefined ||
@@ -212,6 +244,12 @@ export class SourceDecoder {
       return;
     }
     this.#produced.add(index);
+    if (this.#jump && index > this.#jump.last && index < this.#jump.next) {
+      for (const wake of this.#waiting.get(index) ?? []) wake(frame.clone());
+      this.#waiting.delete(index);
+      frame.close();
+      return;
+    }
     this.#frames.set(index, frame);
     this.#frameBytes = frame.allocationSize();
     frameBudget.used += this.#frameBytes;
@@ -222,17 +260,18 @@ export class SourceDecoder {
   }
 
   /**
-   * How many of `count` frames a prefetch may decode: what a third of the shared budget holds at
-   * this file's frame size, so the playhead's frames, the next clip's opening and another file's
-   * fit together instead of evicting each other. Twelve 8-bit 1080p frames take 36 MiB.
+   * How many of `count` frames a prefetch may decode: this decoder's share of the budget at the
+   * file's frame size, less the frames that come out past the last one asked for. Going over would
+   * evict frames still to be shown, and getting one back means decoding from its keyframe.
    */
   room(count: number) {
     const { width, height } = this.#track;
     const bytes = this.#frameBytes || width * height * 1.5;
-    return Math.max(
-      2,
-      Math.min(count, Math.floor(frameBudget.limit / 3 / bytes)),
+    const inUse = [...sources].filter(
+      (source) => (lastDraw.get(source) ?? 0) >= draws - 1,
     );
+    const share = frameBudget.limit / Math.max(1, inUse.length) / bytes;
+    return Math.min(count, Math.max(4, Math.floor(share) - SURPLUS));
   }
 
   /** Clockwise degrees the file shows its stored pictures turned by. */
@@ -268,6 +307,9 @@ export class SourceDecoder {
   frame(index: number): Promise<VideoFrame> {
     if (this.#refused) return Promise.reject(this.#refused);
     while (this.#missing.has(index)) index--;
+    if (index !== this.#drawn) this.#onward = index > this.#drawn;
+    if (this.#jump && (index < this.#drawn || index > this.#jump.last))
+      this.#jump = null;
     this.#drawn = index;
     this.#asked = index;
     if (this.#ahead && index > this.#ahead.next) this.#ahead = null;
@@ -299,7 +341,15 @@ export class SourceDecoder {
 
   /** Marks the source as in use by the current draw, so its frames are not idle. */
   use() {
+    this.#abandoned = false;
     lastDraw.set(this, draws);
+  }
+
+  /** Stops decoding toward an opening, until the decoder is used again. */
+  abandon() {
+    if (!this.#prefetching || this.#requests > 0) return;
+    this.#ahead = null;
+    this.#abandoned = true;
   }
 
   /** The frame as the current run puts it out, or null when the run ends without it. */
@@ -338,6 +388,37 @@ export class SourceDecoder {
       while (key > 0 && !samples[key]!.key);
     }
     return key;
+  }
+
+  /** How many frames come out before this one when decoding starts at its keyframe. */
+  preroll(index: number) {
+    const target = this.#track.shown[index];
+    return target === undefined ? 0 : target - this.#keyFor(target);
+  }
+
+  /** Seconds until this decoder has the frame, if it sets off now. */
+  secondsTo(index: number) {
+    if (this.#frames.has(index)) return 0;
+    const frames = this.reaches(index)
+      ? Math.max(0, this.#track.shown[index]! - this.#next)
+      : this.preroll(index);
+    return frames / this.#pace.fps;
+  }
+
+  /** Frames a second the file plays. */
+  get #rate() {
+    const { samples, shown } = this.#track;
+    return samples.length / samples[shown.at(-1)!]!.time;
+  }
+
+  /** Whether decoding the file leaves time to spare while it plays, as far as measured. */
+  get keepsUp() {
+    return this.#pace.fps > this.#rate * 1.25;
+  }
+
+  /** Seconds the picture would hold at a cut played across with `held` frames in hand. */
+  holdAcross({ last, next }: { last: number; next: number }, held: number) {
+    return Math.max(0, (next - last - 1) / this.#pace.fps - held / this.#rate);
   }
 
   /** Whether this decoder reaches the frame without starting again from a keyframe. */
@@ -390,6 +471,7 @@ export class SourceDecoder {
     // Anything else starts at its keyframe, which the decoder takes at any point.
     if (!this.reaches(index)) this.#restart(key);
     this.#heading = Math.max(this.#heading, index);
+    this.#timed.frames = 0;
     let got: VideoFrame | null = null;
     let wake!: (frame: VideoFrame) => void;
     const arrived = new Promise<void>((resolve) => {
@@ -417,9 +499,14 @@ export class SourceDecoder {
           this.#next++;
           continue;
         }
+        await this.#taken(decoder, QUEUED);
         const data = await this.#sample(sample.offset, sample.size);
         if (this.#closing.signal.aborted)
           throw new Error("The decoder was closed.");
+        if (this.#abandoned) {
+          this.#heading = -1;
+          throw new Error("Nothing needs the frame.");
+        }
         decoder.decode(
           new EncodedVideoChunk({
             type: sample.key ? "key" : "delta",
@@ -487,10 +574,16 @@ export class SourceDecoder {
 
   /** Resolves once every sample sent has decoded and its output had a moment to arrive. */
   async #drained(decoder: VideoDecoder) {
+    await this.#taken(decoder, 0);
+    await new Promise((resolve) => setTimeout(resolve, 4));
+  }
+
+  /** Resolves once at most `left` of the samples sent wait to be decoded. */
+  async #taken(decoder: VideoDecoder, left: number) {
     const { signal } = this.#closing;
     while (
       !signal.aborted &&
-      decoder.decodeQueueSize > 0 &&
+      decoder.decodeQueueSize > left &&
       decoder.state === "configured"
     )
       await new Promise<void>((resolve) => {
@@ -502,22 +595,60 @@ export class SourceDecoder {
         decoder.addEventListener("dequeue", done, { once: true });
         signal.addEventListener("abort", done, { once: true });
       });
-    await new Promise((resolve) => setTimeout(resolve, 4));
+  }
+
+  /**
+   * Plays across a cut: after `last`, prefetching goes on at `next`, and the frames between are
+   * decoded but not kept.
+   */
+  playAcross(jump: { last: number; next: number } | null) {
+    this.#jump = jump && jump.next > jump.last + 1 ? jump : null;
+  }
+
+  get #skipped() {
+    return this.#jump ? this.#jump.next - this.#jump.last - 1 : 0;
   }
 
   /**
    * Decodes `from` through `to` ahead of the clock, so the frames are ready when it reaches them.
+   * Across a cut, `to` counts the frames shown.
    * A prefetch still waiting to start takes the new range instead, so they never pile up.
    */
   prefetch(from: number, to = from) {
     from = Math.max(0, from);
+    if (this.#jump && to > this.#jump.last) {
+      const skipped = this.#skipped;
+      to += skipped;
+      if (from > this.#jump.last) from += skipped;
+    }
     to = Math.min(to, this.frameCount - 1);
     if (from > to) return;
     this.use();
+    this.#onward = true;
     this.#ahead = { from, next: from, to };
     if (this.#prefetching) return;
     this.#prefetching = true;
     void this.#prefetch().catch(() => {});
+  }
+
+  /**
+   * Decodes a clip's opening, `from` through `to`, unless it is here or on its way. Call it on each
+   * draw until the clip starts, as eviction can take the opening's end.
+   */
+  prepare(from: number, to: number) {
+    this.#jump = null;
+    to = Math.min(to, this.frameCount - 1);
+    let next = from;
+    while (next <= to && (this.#frames.has(next) || this.#missing.has(next)))
+      next++;
+    if (next > to || (this.#heading >= next && this.reaches(next))) return;
+    // Getting an evicted end back takes the whole way from the keyframe. When it is evicted again,
+    // there is no room for it.
+    if (next > from && this.#produced.has(next)) {
+      if (this.#restored === from) return;
+      this.#restored = from;
+    }
+    this.prefetch(from, to);
   }
 
   async #prefetch() {
@@ -530,8 +661,12 @@ export class SourceDecoder {
           if (!range || this.#closing.signal.aborted) return;
           const { from, to } = range;
           this.#asked = from;
-          while (range.next <= to && this.#frames.has(range.next)) range.next++;
-          const index = range.next++;
+          const after = (index: number) =>
+            index === this.#jump?.last ? this.#jump.next : index + 1;
+          while (range.next <= to && this.#frames.has(range.next))
+            range.next = after(range.next);
+          const index = range.next;
+          range.next = after(index);
           if (range.next > to) this.#ahead = null;
           if (index <= to) (await this.#decode(index)).close();
         });
@@ -545,15 +680,22 @@ export class SourceDecoder {
 
   /**
    * The cached frame furthest from where this decoder is wanted, other than `keep`, and how far.
-   * Frames behind count double, since playback and steps mostly move forward.
+   * Frames the playhead moves away from count as further than any ahead of it: they are rarely
+   * shown again, while one evicted before it is shown has to be decoded again from its keyframe.
    */
   furthest(keep: VideoFrame, preserveDrawn = true) {
     let found: { index: number; distance: number } | null = null;
     for (const [index, frame] of this.#frames) {
       if (frame === keep || (preserveDrawn && index === this.#drawn)) continue;
+      const beyond =
+        this.#jump &&
+        index >= this.#jump.next &&
+        this.#asked <= this.#jump.last;
       const distance =
-        index < this.#asked ? (this.#asked - index) * 2 : index - this.#asked;
-      if (!found || distance > found.distance) found = { index, distance };
+        Math.abs(index - this.#asked) - (beyond ? this.#skipped : 0);
+      const passed = index >= this.#asked !== this.#onward;
+      const score = passed ? distance + this.frameCount : distance;
+      if (!found || score > found.distance) found = { index, distance: score };
     }
     return found;
   }
