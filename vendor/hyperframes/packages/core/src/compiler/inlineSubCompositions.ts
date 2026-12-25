@@ -220,10 +220,10 @@ const reaches = (host: Element, selector: string) => {
 
 export interface InlineSubCompositionsOptions {
   /**
-   * Resolve the HTML content for a sub-composition given its `data-composition-src` value.
+   * Resolve the HTML content for a sub-composition given its `data-composition-src` value and the
+   * host that mounts it, already timed and given its runtime composition id.
    * Return `null` when the file cannot be found.
    */
-  /** Reads a src for the host that mounts it, already timed and given its runtime composition id. */
   resolveHtml: (srcPath: string, host: Element) => string | null;
 
   /** Canonicalize a mount's source before resolving its HTML and rebasing its assets. */
