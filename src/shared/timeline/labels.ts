@@ -161,6 +161,12 @@ export const EDIT_LABEL_LIMIT = 120;
 const truncate = (text: string, length: number) =>
   Array.from(text).slice(0, length).join("");
 
+/** Text cut to a length that ends in an ellipsis only when something was cut. */
+const shorten = (text: string, length: number) => {
+  const cut = truncate(text, length);
+  return cut === text ? text : `${cut.trimEnd()}…`;
+};
+
 /** Deduplicates command sentences and caps saved labels without splitting a code point. */
 export function joinEditLabels(labels: string[], fallback: string) {
   return (
@@ -430,9 +436,7 @@ export function editLabel(
             );
           if (command.text !== undefined) {
             const words = command.text.replaceAll("\n", " ");
-            parts.push(
-              `Set text to “${words.length > 40 ? `${truncate(words, 40).trimEnd()}…` : words}”`,
-            );
+            parts.push(`Set text to “${shorten(words, 40)}”`);
           }
           if (command.title !== undefined) {
             const { in: entrance, out: exit, ...look } = command.title;
@@ -785,11 +789,7 @@ export function editLabel(
             parts.push(`position to ${time(command.frame)}`);
           if (command.note !== undefined) {
             const note = command.note.replace(/\s+/g, " ").trim();
-            parts.push(
-              note
-                ? `note to "${note.length > 80 ? `${truncate(note, 80).trimEnd()}…` : note}"`
-                : "clear note",
-            );
+            parts.push(note ? `note to "${shorten(note, 80)}"` : "clear note");
           }
           if (command.duration !== undefined)
             parts.push(`duration to ${time(command.duration)}`);
