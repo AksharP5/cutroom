@@ -493,6 +493,25 @@ export function frameLayersAt(
   );
 }
 
+/** The frames in a range from which the preview draws the footage again, after the pipeline did. */
+export function handBacks(
+  timeline: Timeline,
+  plan: Plan,
+  from: number,
+  to: number,
+  drawsHtml: boolean,
+): number[] {
+  const at = layerQuery(timeline, plan, from, to, drawsHtml);
+  const found: number[] = [];
+  let drawn = at(from) !== null;
+  for (let frame = from + 1; frame <= to; frame++) {
+    const draws = at(frame) !== null;
+    if (drawn && !draws) found.push(frame);
+    drawn = draws;
+  }
+  return found;
+}
+
 /** The page takes its video off up to this many frames before the canvas draws the next picture. */
 const HANDOVER = 2;
 

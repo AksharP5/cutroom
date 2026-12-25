@@ -41,6 +41,7 @@ import { SourceDecoder, nextDraw } from "./decoder";
 import { openRanges, readVideoTrack } from "./mp4";
 import {
   appearances,
+  handBacks,
   clipOwner,
   coversFrame,
   frameLayersAt,
@@ -1472,6 +1473,7 @@ export function attachPipeline(
     from: number;
     to: number;
     list: Appearance[];
+    handBacks: number[];
   } | null = null;
   /**
    * Decodes the openings of clips that come into view within `span` frames, whether they start
@@ -1497,8 +1499,14 @@ export function attachPipeline(
         from: frame,
         to,
         list: appearances(view.timeline, plan, frame, to, drawsHtml),
+        handBacks: handBacks(view.timeline, plan, frame, to, drawsHtml),
       };
     }
+    const handsBackAt =
+      upcoming.handBacks.find((at) => at > frame && at <= frame + LOOKAHEAD) ??
+      null;
+    if (handsBackAt !== usePipeline.getState().handsBackAt)
+      usePipeline.setState({ handsBackAt });
     const sources = new Set<string>();
     let preparedGrade = false;
     for (const { frame: at, layer } of upcoming.list) {

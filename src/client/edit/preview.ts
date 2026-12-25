@@ -1157,6 +1157,8 @@ export function connectPreview(
       frame.setAttribute("data-seek-pending", "");
       playbackRequest = id;
     },
+    /** When this document will draw the pipeline's footage again, so its videos can load first. */
+    handBack: (time: number | null) => void send("hand-back", { time }),
     signal: closing.signal,
     async activate() {
       positionTargets.add(position);

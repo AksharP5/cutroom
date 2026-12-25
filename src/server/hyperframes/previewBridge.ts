@@ -2187,7 +2187,13 @@ function installPreviewBridge(
   /** Parked media, and whether parking released media the element had loaded. */
   const parked = new Map<
     HTMLMediaElement,
-    { released: boolean; preload: HTMLMediaElement["preload"]; asked: boolean }
+    {
+      released: boolean;
+      preload: HTMLMediaElement["preload"];
+      asked: boolean;
+      /** The time close ahead it loaded for behind the stand-in, which the pipeline cannot draw. */
+      early?: number;
+    }
   >();
   win.__cutroomParkedMedia = parked;
   // Chromium can report HAVE_ENOUGH_DATA even for a WAV with no PCM payload.
@@ -2260,6 +2266,8 @@ function installPreviewBridge(
       audio.preload = "auto";
       inspect();
     });
+  /** How long after a hand-back a clip still to come loads with the one on screen. */
+  const HAND_BACK_SECONDS = 1;
   const PARKED = [
     "currentTime",
     "readyState",
@@ -2349,13 +2357,19 @@ function installPreviewBridge(
     parked.delete(media);
     for (const name of PARKED) Reflect.deleteProperty(media, name);
     media.preload = load ? "auto" : entry.preload;
-    if (entry.released) media.srcObject = null;
+    if (entry.released && entry.early === undefined) media.srcObject = null;
     // Load where the runtime will want it, its media start for a clip still to come, so the
     // cut never waits for a seek.
     if (load) {
       const time = expectedMediaTime(media);
       if (time !== null) mediaTime.set.call(media, time);
-    } else if (media instanceof HTMLVideoElement && media.isConnected && paused)
+    } else if (
+      media instanceof HTMLVideoElement &&
+      media.isConnected &&
+      paused &&
+      // Playback starts it from the frame it loaded at; seeking it again would stop for that.
+      !(entry.early !== undefined && win.__player?.isPlaying())
+    )
       // A video given back rests where the runtime put it, placed by its frame grid like any
       // paused seek. The runtime takes it as already there: within its tolerance it would not
       // seek again, and a grid that came while it was parked never placed it.
@@ -2364,6 +2378,44 @@ function installPreviewBridge(
     // The runtime waits for a play it asked of the stand-in to answer before asking again. The
     // element is paused, as a real one would report once that request ended.
     if (entry.asked && media.paused) media.dispatchEvent(new Event("pause"));
+  };
+  const nativePreload = Object.getOwnPropertyDescriptor(
+    HTMLMediaElement.prototype,
+    "preload",
+  )!;
+  let handBack: number | null = null;
+  /**
+   * A parked video takes a while to load its file again, and playback would stop for it. Load the
+   * ones on screen where the pipeline hands back, or soon after, resting where they will play from.
+   */
+  const loadForHandBack = () => {
+    for (const [media, entry] of parked) {
+      if (!(media instanceof HTMLVideoElement)) continue;
+      const clip = win.__hf?.clipWindow?.(media);
+      const at =
+        handBack !== null &&
+        clip &&
+        pipelineActive &&
+        drawnByPipeline(media) &&
+        clip.start < handBack + HAND_BACK_SECONDS &&
+        clip.end > handBack
+          ? handBack
+          : undefined;
+      if (at === entry.early) continue;
+      const loaded = entry.early !== undefined;
+      entry.early = at;
+      if (at === undefined) {
+        media.srcObject = new MediaStream();
+        entry.released = true;
+        continue;
+      }
+      if (!loaded) {
+        nativePreload.set!.call(media, "auto");
+        if (entry.released) media.srcObject = null;
+      }
+      const time = expectedMediaTime(media, at);
+      if (time !== null) mediaTime.set.call(media, time);
+    }
   };
   // Inert alternates still have timing attributes. Park them so the runtime neither opens
   // a decoder nor waits for a first picture from a file this row is not using.
@@ -2903,6 +2955,7 @@ function installPreviewBridge(
         unpark(video, false);
         released = true;
       }
+    loadForHandBack();
     return released;
   };
   /** True when media comes back, so the runtime must seek again for it to load and draw. */
@@ -3415,9 +3468,11 @@ function installPreviewBridge(
    * Where the runtime places a constant-rate video's media at the playhead, from its own
    * resolved clip window. Null when it cannot be known here, such as for speed ramps.
    */
-  const expectedMediaTime = (video: HTMLMediaElement) => {
+  const expectedMediaTime = (
+    video: HTMLMediaElement,
+    time = win.__player?.getTime(),
+  ) => {
     const clip = win.__hf?.clipWindow?.(video);
-    const time = win.__player?.getTime();
     const automation = video.getAttribute("data-automation");
     // The runtime's root: the composition marked as root, or else the first one.
     const marked = document.querySelector(
@@ -6458,6 +6513,15 @@ function installPreviewBridge(
           if (!("shapes" in data) || !data.shapes) return;
           pipelineShapes = new Map(Object.entries(data.shapes));
           scheduleBox();
+          return;
+        case "hand-back":
+          if (
+            !("time" in data) ||
+            (data.time !== null && typeof data.time !== "number")
+          )
+            return;
+          handBack = data.time;
+          loadForHandBack();
           return;
         case "pipeline": {
           const nativeIds = "native" in data ? data.native : undefined;

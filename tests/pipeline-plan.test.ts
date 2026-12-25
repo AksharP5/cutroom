@@ -14,6 +14,7 @@ import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import {
   appearances,
   frameLayersAt,
+  handBacks,
   playingLayersAt,
   shownAt,
   visibleAt,
@@ -342,6 +343,17 @@ test("only the frames under an authored grain layer need the native compositor",
   expect(frameLayersAt(timeline, plan, 29, true)).not.toBeNull();
   expect(frameLayersAt(timeline, plan, 30, true)).toBeNull();
   expect(frameLayersAt(timeline, plan, 75, true)).not.toBeNull();
+});
+
+test("playback knows the next frame it hands back to the preview", () => {
+  const html = page(
+    `<div id="blur" class="clip" data-start="1" data-duration="0.5" data-track-index="3" data-cutroom-adjustment data-color-grading='{"details":{"grain":0.7}}'></div>` +
+      `<div id="again" class="clip" data-start="2.5" data-duration="0.5" data-track-index="3" data-cutroom-adjustment data-color-grading='{"details":{"grain":0.7}}'></div>`,
+  );
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  const plan = drawable(html);
+  expect(handBacks(timeline, plan, 0, 100, true)).toEqual([30, 75]);
+  expect(handBacks(timeline, plan, 35, 70, true)).toEqual([]);
 });
 
 test("playback prepares clips that come back into view, not only clips that start", () => {
