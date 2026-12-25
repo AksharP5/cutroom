@@ -188,6 +188,14 @@ export function EditPage({
   useEffect(() => {
     useWorkspace.setState({
       beforeProjectChange: () => voiceover.canLeave() && codeCanLeave(),
+      unsavedWork: () => {
+        if (voiceover.holdsTake())
+          return "Download or discard the voiceover take";
+        const { file, edited } = useCode.getState();
+        return file && edited
+          ? `Copy or discard your changes in ${file.path}`
+          : null;
+      },
     });
     const beforeUnload = (event: BeforeUnloadEvent) => {
       finishHeldEdit();
@@ -214,7 +222,7 @@ export function EditPage({
       window.removeEventListener("beforeunload", beforeUnload);
       window.removeEventListener("pagehide", hide);
       document.removeEventListener("visibilitychange", visibility);
-      useWorkspace.setState({ beforeProjectChange: null });
+      useWorkspace.setState({ beforeProjectChange: null, unsavedWork: null });
     };
   }, [voiceover]);
   const editorTools = useContext(EditorToolsContext);

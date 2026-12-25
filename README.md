@@ -43,7 +43,7 @@ Right-click a file in Media and choose **Place on top** to add B-roll without cu
 
 Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
 
-If you move or rename a project's folder, click the project on Home and choose the new place. It keeps its chats and undo history. **Open folder** also recognizes a folder moved on the same disk.
+If you move or rename a project's folder, Cutroom asks where it went, at once if the project is open and otherwise when you click it on Home. Choose the new place. It keeps its chats and undo history. **Open folder** also recognizes a folder moved on the same disk.
 
 Install and authenticate Codex or Claude Code to use the Agent panel. Type `$` in the composer to choose a native skill. Cutroom uses the provider's own configuration and shows its approvals in chat. [Agent setup and review workflow](docs/agents.md).
 
