@@ -363,7 +363,7 @@ export function Mixer({
       onFx: (label, fx) => set(label, { fx }),
       onName: menu,
       onRename: (label) => {
-        if (label && label !== group.label) set(`Rename ${name}`, { label });
+        if (label && label !== name) set(`Rename ${name}`, { label });
       },
     };
   });
