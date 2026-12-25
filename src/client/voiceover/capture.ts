@@ -127,6 +127,11 @@ export async function openMicrophone(
             context.sampleRate,
         );
       },
+      /** Seconds the microphone has heard since the take's first frame. */
+      heard: () =>
+        sampleTimeAt(performance.timeOrigin + performance.now()) +
+        compensation -
+        start / context.sampleRate,
       async finish(seconds: number) {
         const length = Math.ceil(seconds * context.sampleRate);
         const last = start + length;
