@@ -1,3 +1,4 @@
+import { api } from "../api";
 import { fetchPictureSource, mediaAssetUrl } from "../mediaAsset";
 import {
   FOOTAGE_PIXEL_LIMIT,
@@ -1578,11 +1579,11 @@ export function attachPipeline(
               : "")
           : "";
       checkingPlacement = !!page;
-      const request = await fetch(
-        `/api/cutroom/projects/${encodeURIComponent(projectId)}/pipeline?composition=${encodeURIComponent(view.composition)}${page}`,
+      response = await api(
+        `/projects/${encodeURIComponent(projectId)}/pipeline?composition=${encodeURIComponent(view.composition)}${page}`,
+        PipelineResponseSchema,
         { signal: closing.signal },
       );
-      response = PipelineResponseSchema.parse(await request.json());
     } catch (error) {
       if (!isCurrent()) return;
       return giveBack(error instanceof Error ? error.message : String(error));
