@@ -9,7 +9,7 @@ import { projectPath } from "../projects/path";
 import { playedCompositions } from "../projects/sceneSources";
 import { transparentLayerStyle } from "../resolve/layers";
 import { trackStackingStyle } from "../timeline/composition";
-import { declaredFonts, titleStyle } from "../timeline/titles";
+import { writtenTitleStyle } from "../timeline/titles";
 import { transitionStyle } from "../timeline/transitions";
 import type { ExportOptions } from "../../shared/export";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
@@ -17,6 +17,7 @@ import type { Fps } from "../../shared/timeline/schema";
 import {
   activeContent,
   attribute,
+  attributes,
   elements,
   isKeyframeSheet,
   MOTION_BLUR_ATTRIBUTES,
@@ -97,7 +98,7 @@ export async function captionExport(
   const knownStyles = new Set([
     `<style data-cutroom-track-layer="">@layer cutroom-tracks;</style>`,
     trackStackingStyle(id, tracks),
-    titleStyle([], declaredFonts(html)),
+    writtenTitleStyle(html, clips.map(attributes), fps),
     transitionStyle(),
     transparentLayerStyle(id),
   ]);

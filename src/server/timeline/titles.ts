@@ -209,6 +209,23 @@ export function titleAttributes(
   ];
 }
 
+/** The stylesheet block Cutroom writes for a document whose top-level clips have these attributes. */
+export function writtenTitleStyle(
+  html: string,
+  clips: readonly Attributes[],
+  fps: Fps,
+) {
+  const declared = declaredFonts(html);
+  const known = new Set(declared);
+  return titleStyle(
+    clips.flatMap((attrs) => {
+      const read = readTitle(attrs, fps, known);
+      return (read && "title" in read && read.title.font) || [];
+    }),
+    declared,
+  );
+}
+
 /** Font families a document's own `@font-face` rules declare. */
 export function declaredFonts(html: string): string[] {
   const families = new Set<string>();

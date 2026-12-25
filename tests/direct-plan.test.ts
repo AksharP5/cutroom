@@ -141,6 +141,38 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
         captures: [{ start: 96, end: 110, reason: expect.any(String) }],
       });
     }
+    // Titles in chosen fonts keep their layers, until someone edits the sheet that sets the fonts.
+    const chosen = edit(
+      html,
+      ["Oswald", "Instrument Sans"].map((font, index) => ({
+        type: "insert",
+        track: 3,
+        at: index * 30,
+        clip: { kind: "title", text: font, duration: 30, title: { font } },
+      })),
+    );
+    const fontPlan = (page: string) =>
+      planDirectExport(page, fps, { start: 0, end: 60 }, LIBRARY_SCRIPTS);
+    const layered = fontPlan(chosen);
+    expect(layered).toMatchObject({
+      segments: expect.arrayContaining([
+        expect.objectContaining({ overlays: [expect.any(String)] }),
+      ]),
+    });
+    expect(layered).not.toHaveProperty("captures");
+    expect(
+      fontPlan(
+        chosen.replace(
+          'font-family:"Oswald",sans-serif',
+          'font-family:"Fraunces",sans-serif;opacity:.5',
+        ),
+      ),
+    ).toMatchObject({
+      captures: [
+        { start: 0, end: 30 },
+        { start: 30, end: 60 },
+      ],
+    });
     // Captured alone over transparency, an overlay could not blend with the footage.
     expect(
       planDirectExport(
