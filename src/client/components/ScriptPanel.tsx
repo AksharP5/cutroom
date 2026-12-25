@@ -39,7 +39,12 @@ import {
   type TranscriptList,
   type TranscriptView,
 } from "../../shared/project";
-import { captionPaint, bareWord, handEditsText } from "../../shared/captions";
+import {
+  captionPaint,
+  captionedWords,
+  bareWord,
+  handEditsText,
+} from "../../shared/captions";
 import type { CaptionLayout, CaptionsView } from "../../shared/captions";
 import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
 import { SelectMenu } from "./SelectMenu";
@@ -593,6 +598,10 @@ export const ScriptPanel = memo(function ScriptPanel({
         ? scriptLines(active, layout, showCutWords)
         : { lines: [], words: [], playing: 0 },
     [active, layout, showCutWords],
+  );
+  const captioned = useMemo(
+    () => (active ? captionedWords(active) : []),
+    [active],
   );
   const byId = useMemo(() => {
     const groups = new Map<string, ScriptWord[]>();
@@ -1500,7 +1509,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           <CaptionControls
             projectId={projectId}
             transcriptId={active.id}
-            words={active.words}
+            words={captioned}
             onSeek={seekTo}
             visible={visible}
             captions={activeCaptions}

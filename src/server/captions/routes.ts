@@ -81,19 +81,22 @@ function changedLayout(
   if (input.lines === null) lines = undefined;
   else if (input.lines) {
     const chosen = new Set(lines?.flat());
-    const current = new Map(
-      captions.groups.map(({ words }) => [
-        words[0]!.id,
-        words.map(({ id }) => id),
-      ]),
+    const current = new Set(
+      captions.groups.map(({ words }) => words.map(({ id }) => id).join("\n")),
     );
+    const changed = new Set(
+      input.lines.filter((ids) => !current.has(ids.join("\n"))),
+    );
+    const moved = new Set([...changed].flat());
     const retained = new Set(input.lines.flat());
     const hidden =
       lines?.filter((ids) => ids.every((id) => !retained.has(id))) ?? [];
+    // Words that play twice, as a quote the video opens on does, break where they last changed.
     lines = input.lines
       .filter(
         (ids) =>
-          chosen.has(ids[0]!) || !Bun.deepEquals(current.get(ids[0]!), ids),
+          changed.has(ids) ||
+          (chosen.has(ids[0]!) && !ids.some((id) => moved.has(id))),
       )
       .concat(hidden);
   }

@@ -321,6 +321,68 @@ test("captions follow script cuts in the same undo step, and keep a corrected wo
   }
 });
 
+test("a quote the video opens on has captions there and in the talk, corrected together", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const clip = (id: string, start: number, length: number, from: number) =>
+      `<video id="${id}" class="clip" src="talk.mp4" data-start="${start}" data-duration="${length}" data-media-start="${from}" data-track-index="0"></video>`;
+    await writeFile(
+      join(project.path, "index.html"),
+      source.replace(
+        /<video.*<\/video>/,
+        clip("quote", 0, 1.5, 6.9) + clip("talk", 1.5, 10.5, 0),
+      ),
+    );
+    const { id: transcriptId } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const edit = async (body: object) => {
+      const view = CaptionsViewSchema.parse(
+        await json("/captions", "POST", { transcriptId, ...body }),
+      );
+      expect(view.stale).toBe(false);
+      return view.cues.map(({ start, text }) => [start, text]);
+    };
+    expect(await edit({ action: "generate" })).toEqual([
+      [0.1, "Keep going"],
+      [2.5, "Make room now."],
+      [5.5, "Cut this"],
+      [8.5, "Keep going"],
+    ]);
+    const corrected = await edit({
+      action: "word",
+      wordId: "w6",
+      text: "Keeps",
+    });
+    expect(corrected.map(([, text]) => text)).toEqual([
+      "Keeps going",
+      "Make room now.",
+      "Cut this",
+      "Keeps going",
+    ]);
+    // A line split or joined in one place changes in both.
+    const rest = [
+      ["w1", "w2", "w3"],
+      ["w4", "w5"],
+    ];
+    const split = await edit({
+      action: "layout",
+      lines: [["w6"], ["w7"], ...rest, ["w6", "w7"]],
+    });
+    expect(split.filter(([, text]) => text === "going")).toHaveLength(2);
+    const joined = await edit({
+      action: "layout",
+      lines: [["w6", "w7"], ...rest, ["w6"], ["w7"]],
+    });
+    expect(joined).toEqual(corrected);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("importing a script again makes its captions follow the new words and clears their corrections, in one undo step", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {

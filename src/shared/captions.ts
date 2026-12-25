@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fontFamily } from "./timeline/elementStyle";
 import { KeyframeValueSchemas } from "./timeline/schema";
+import type { TranscriptView } from "./project";
 
 export const CaptionWordTransformSchema = z.strictObject({
   x: KeyframeValueSchemas.position.shape.x
@@ -341,3 +342,39 @@ export type CaptionsView = z.infer<typeof CaptionsViewSchema>;
 export type CaptionsEdit = z.infer<typeof CaptionsEditSchema>;
 export type SubtitleFormat = z.infer<typeof SubtitleFormatSchema>;
 export type SubtitleImport = z.infer<typeof SubtitleImportSchema>;
+
+/**
+ * A transcript's words wherever captions show them: each at its place in the script, then again
+ * at each other place it plays, such as a quote the video opens on. A clip that repeats words
+ * while others are spoken adds none, since only one line fits at once.
+ */
+export function captionedWords({
+  words,
+  clips,
+}: Pick<TranscriptView, "words" | "clips">) {
+  const shown = words.flatMap(({ timelineStart }) => timelineStart ?? []);
+  const repeats: TranscriptView["words"] = [];
+  let reached = -Infinity;
+  for (const clip of clips) {
+    const own = new Set<number | null>();
+    const plays = clip.words
+      .flatMap((word) => {
+        if (typeof word !== "number") return [word];
+        own.add(words[word]!.timelineStart);
+        return [];
+      })
+      .sort((a, b) => a.timelineStart - b.timelineStart);
+    if (!plays.length) continue;
+    const first = plays[0]!.timelineStart;
+    const last = plays.at(-1)!.timelineStart;
+    if (
+      first <= reached ||
+      shown.some((at) => at >= first && at <= last && !own.has(at))
+    )
+      continue;
+    reached = last;
+    for (const { index, ...play } of plays)
+      repeats.push({ ...words[index]!, ...play });
+  }
+  return repeats.length ? [...words, ...repeats] : words;
+}
