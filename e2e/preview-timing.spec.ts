@@ -2118,6 +2118,42 @@ test("a video the footage pipeline takes while its frame grid loads, and gives b
   await matchesFresh(page, project.id, [0, 15], "given back");
 });
 
+test("retyping a title without its only accented letter, and undoing it, keep the preview open", async ({
+  page,
+  request,
+}) => {
+  const { project, edit } = await fixture(request, page, "", "", {
+    pipeline: true,
+  });
+  const undo = () =>
+    request.post(`/api/cutroom/projects/${project.id}/history/undo`);
+  const title = (id: string, text: string, at: number) => ({
+    type: "insert" as const,
+    track: 2,
+    at,
+    clip: { kind: "title" as const, id, text, duration: 60 },
+  });
+  await edit([title("plain", "Later", 200), title("accent", "Zoë", 260)]);
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  const shown = await live(page);
+  const accent = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .getByText("Zoë");
+  await expect(accent).toHaveCount(1);
+  for (const [change, count] of [
+    [() => edit([{ type: "setClip", clipId: "accent", text: "Zoe" }]), 0],
+    [undo, 1],
+  ] as const) {
+    const before = await token(page);
+    await change();
+    await waitForPreview(page, { after: before });
+    await expect(accent).toHaveCount(count);
+    expect(await live(page)).toBe(shown);
+  }
+});
+
 test("lifting a clip matches fresh pictures through a dissolve, a transform and track gain", async ({
   page,
   request,
