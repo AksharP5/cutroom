@@ -110,6 +110,29 @@
 .select-menu button[aria-selected="true"] {
   background: var(--surface-active);
 }
+/* Options shown as pictures over their names. One without a picture takes a row of its own. */
+.select-menu[data-grid] {
+  grid-template-columns: repeat(var(--columns), 104px);
+  max-height: 50vh;
+}
+.select-menu[data-grid] button {
+  font-size: var(--type-xs);
+}
+.select-menu[data-grid] button:not(:has(.select-picture)) {
+  grid-column: 1 / -1;
+}
+.select-picture {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: var(--space-1);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  object-fit: contain;
+}
+.select-picture[data-tall] {
+  aspect-ratio: 1;
+}
 .select-hint {
   float: right;
   margin-left: var(--space-4);
