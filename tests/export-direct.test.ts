@@ -306,7 +306,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "sped up, slowed and ramped clips show the source frames frame capture shows",
+  "sped up, slowed and cut ramped clips show the source frames frame capture shows",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-speed-"));
     const scratchDir = `${root}-scratch`;
@@ -318,6 +318,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       lanes: [
         {
           target: "rate",
+          offset: 0.2,
           points: [
             { t: 0, v: 3, ease: "in-out" },
             { t: 0.5, v: 0.4 },
