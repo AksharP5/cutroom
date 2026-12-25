@@ -326,26 +326,16 @@ const c = "clip.dot";
   );
   const parsed = parseComposition(html, emptyTimelineSettings());
   const byId = new Map(parsed.timeline.clips.map((clip) => [clip.id, clip]));
-  expect(byId.get("clip-1")!.sourceRestrictions?.copy).toBeUndefined();
-  expect(byId.get("clip-1-longer")!.sourceRestrictions?.copy).toContain(
-    "styled or animated by its id",
-  );
-  expect(byId.get("clip-2")!.sourceRestrictions?.copy).toContain(
-    "styled or animated by its id",
-  );
-  expect(byId.get("clip-3")!.sourceRestrictions?.copy).toContain(
-    "styled or animated by its id",
-  );
-  expect(byId.get("clip-4")!.sourceRestrictions?.copy).toContain(
-    "styled or animated by its id",
-  );
-  expect(byId.get("clip.dot")!.sourceRestrictions?.copy).toContain(
-    "styled or animated by its id",
-  );
+  expect(byId.get("clip-1")!.sourceRestrictions?.ownIds).toBeUndefined();
+  expect(byId.get("clip-1-longer")!.sourceRestrictions?.ownIds).toBe(true);
+  expect(byId.get("clip-2")!.sourceRestrictions?.ownIds).toBe(true);
+  expect(byId.get("clip-3")!.sourceRestrictions?.ownIds).toBe(true);
+  expect(byId.get("clip-4")!.sourceRestrictions?.ownIds).toBe(true);
+  expect(byId.get("clip.dot")!.sourceRestrictions?.ownIds).toBe(true);
   expect(byId.get("nested-tpl")!.sourceRestrictions?.copy).toContain(
     "contains elements with ids",
   );
-  expect(byId.get("clean")!.sourceRestrictions?.copy).toBeUndefined();
+  expect(byId.get("clean")!.sourceRestrictions?.ownIds).toBeUndefined();
 });
 
 test("readElementStyle cache returns frozen identical values across gradients and shadows", () => {

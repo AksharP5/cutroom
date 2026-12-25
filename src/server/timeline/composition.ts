@@ -3741,9 +3741,14 @@ function cutAndTextRestrictions(
     return {
       ...(refusal && { split: refusal }),
       ...(check.tweened && { words: WORDS_LINE_UP }),
-      copy: referenced
-        ? `Clip ${clip.id} is styled or animated by its id, so a pasted copy would lose that. Edit it in the source instead.`
-        : `Clip ${clip.id} contains elements with ids, which a pasted copy would duplicate. Edit it in the source instead.`,
+      ownIds: true,
+      ...(check.copy && {
+        copy: `${
+          referenced
+            ? `Clip ${clip.id} is styled or animated by its id, so a pasted copy would lose that.`
+            : `Clip ${clip.id} contains elements with ids, which a pasted copy would duplicate.`
+        } ${check.copy} Edit it in the source instead.`,
+      }),
       ...(text && { text }),
     };
   }
@@ -5572,6 +5577,14 @@ export function patchComposition(
   const pendingNewClips: PendingNewClip[] = [];
   const pieces: SplitPiece[] = [];
 
+  const refuseNamed = (id: string) => {
+    if (pageNames(parsed.page, id))
+      throw new TimelineError(
+        "unsupported",
+        `The page's code already names ${id}. Give the new piece another ID.`,
+      );
+  };
+
   if (newClips.length > 1)
     newClips.sort((a, b) => a.start - b.start || a.track - b.track);
   for (let i = 0; i < newClips.length; i++) {
@@ -5671,6 +5684,16 @@ export function patchComposition(
           ? undefined
           : copied,
       );
+      const shift = shifts.get(clip.id) ?? 0;
+      let piece: SplitPiece | null = null;
+      if (template.sourceRestrictions?.ownIds) {
+        refuseNamed(clip.id);
+        piece = splitPiece(snapshot.page, templateEl, clip.id, takenIds, {
+          elapsed: 0,
+          shift,
+        });
+        pieces.push(piece);
+      }
       markup = copyMarkup(
         snapshot,
         template,
@@ -5681,7 +5704,8 @@ export function patchComposition(
         hostedComposition,
         implicit.get(clip.id),
         colorGroup,
-        shifts.get(clip.id) ?? 0,
+        shift,
+        piece,
       );
       audioGroupAfterPass1 =
         clip.authoredAudioGroupId !== template.authoredAudioGroupId
@@ -5700,14 +5724,10 @@ export function patchComposition(
         );
       const element = parsed.elements.get(template.id)!;
       const shift = shifts.get(clip.id) ?? 0;
-      const named = !!template.sourceRestrictions?.copy;
+      const named = !!template.sourceRestrictions?.ownIds;
       const css = cssCheck(parsed.page, element);
       const animated = css.animated || !!template.sourceRestrictions?.words;
-      if (named && pageNames(parsed.page, clip.id))
-        throw new TimelineError(
-          "unsupported",
-          `The page's code already names ${clip.id}. Give the new piece another ID.`,
-        );
+      if (named) refuseNamed(clip.id);
       if (
         animated &&
         (clip.playbackRate !== template.playbackRate ||
@@ -6127,16 +6147,21 @@ export function patchComposition(
     edits.push({ start: at, end: at, text: texts.join("") });
   edits.push(...addedGroupEdits);
 
-  if (pieces.length)
-    edits.push(
-      ...splitEdits(
-        parsed.page,
-        pieces,
-        before.clips.flatMap(({ id }) =>
-          current.has(id) ? [] : [parsed.elements.get(id)!],
-        ),
+  if (pieces.length) {
+    const pageEdits = splitEdits(
+      parsed.page,
+      pieces,
+      before.clips.flatMap(({ id }) =>
+        current.has(id) ? [] : [parsed.elements.get(id)!],
       ),
     );
+    if (!pageEdits)
+      throw new TimelineError(
+        "unsupported",
+        "This timeline doesn't have the code that styles or animates the copied clips, so a pasted copy would lose that. Copy them again if that code changed.",
+      );
+    edits.push(...pageEdits);
+  }
 
   const output = applyEdits(html, [...edits, ...animation]);
   // A clip that names no length and starts after the composition ends shows nothing. Once the

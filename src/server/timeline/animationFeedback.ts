@@ -57,7 +57,9 @@ export async function animationFeedback(
     )
       continue;
     const origin = origins.get(clip.id);
-    const cut = !old && !!origin && "copyOf" in origin;
+    // A piece or a pasted copy brings its own copies of what names it by ID.
+    const cut =
+      !old && !!origin && ("copyOf" in origin || "clipboardId" in origin);
     if (old) add(before, { clip, sourceId: old.id, cut });
     else if (origin && "copyOf" in origin) {
       const source = previous.get(origin.copyOf);

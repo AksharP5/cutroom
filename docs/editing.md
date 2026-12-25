@@ -651,7 +651,7 @@ A label stays where it is: when a clip moves a second later, `"intro+=0.5"` beco
 
 In a function, a list or a loop, Cutroom changes the number that sets the start, wherever it is written. When `#title` moves a second later, `fade("#title", 4)` becomes `fade("#title", 5)`, `{ clip: "#title", at: 4 }` becomes `{ clip: "#title", at: 5 }`, and `4 + i * 0.1` becomes `5 + i * 0.1`. The animation stays where it was when that number also sets something else or starts the animation of a clip that didn't move as far, or when a clip's start comes only from its place in the list, as in `i * 2`.
 
-Trimming a clip, slipping it or changing its speed leaves its animation at the same time in the video. Pasted copies aren't animated by the original's script when it finds the clip by its ID.
+Trimming a clip, slipping it or changing its speed leaves its animation at the same time in the video. A pasted copy gets [its own copy of the animation](#copying-clips-your-code-names).
 
 When a clip moves and its animation can't, the tab that made the edit shows a toast naming the clip, or "3 clips left their animation behind." **Ask agent** saves a Review note asking for a clip-local sub-composition, and **Dismiss** closes the toast; it also leaves after four seconds. MCP callers get the warning as a follow-up notification. Sub-composition hosts never warn. Detection reads scripts and selectors without running them, so it can warn on ambiguous scripts and miss animation set up in helpers or loops it can't follow.
 
@@ -695,6 +695,14 @@ Put motion like that in a [scene file](mcp.md#animated-titles), which can always
 Clips your code doesn't name by ID are cut as usual, unless a stylesheet animates them, or something inside them, by class or tag. The second piece carries on such a CSS animation with an `animation-delay`. Cutroom refuses the cut when it can't, as with an animation set by several rules, one written in the element's own `style`, or one on `::before` or `::after`.
 
 Script cuts words and tightens pauses in a clip that only CSS animates, such as a recording that fades in. Each piece carries the animation on from where its own words were, so an entrance plays once, at the start of the recording. Trimming the start of a piece keeps its animation where it was, too.
+
+### Copying clips your code names
+
+A pasted copy of a clip that your styles or scripts name by ID looks and moves like the original. As with a cut, its new ID joins the style rules, it gets its own copies of the GSAP calls, moved to where you paste, and IDs inside it are renamed. This also works after you move or delete the original.
+
+Copy is refused, with the reason, when Cutroom can't follow everything on the page that might reach the clip, as listed above. A whole copy has nothing to carry on from the middle, so these don't stop it: animations that overlap, CSS animations, zooms and keyframes from Cutroom, and video, sound or timed elements inside the clip.
+
+A paste is refused in a timeline that doesn't have the styles or script the clip was copied with.
 
 ### Animation that follows its clip
 
