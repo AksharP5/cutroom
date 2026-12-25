@@ -11,7 +11,8 @@
 // clock starts, however long the player sat idle before it. Saved sounds join a playing mix without
 // restarting it. The runtime shuts down when its page goes, not when leaving is only asked about.
 // The clip list is sent to the parent only when it asks. A scene the playhead comes back to waits a
-// second at most for its caption overrides, and takes later ones once they arrive.
+// second at most for its caption overrides, and takes later ones once they arrive. While playback
+// waits for a clip, another clip's metadata does not place that clip again.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -2943,6 +2944,8 @@ export function initSandboxRuntimeModular(): void {
       state.tornDown ||
       previewSeek?.time !== undefined ||
       clock.isPlaying() ||
+      // Placing them all again would restart the seek of a clip the film waits for.
+      (bufferingFor.length > 0 && !bufferingFor.includes(el)) ||
       isRenderMode(el) ||
       window.__cutroomEditMedia?.has(el)
     )
