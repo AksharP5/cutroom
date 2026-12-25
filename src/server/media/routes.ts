@@ -12,6 +12,7 @@ import type { MediaService } from "./service";
 import { isFragmented } from "./filmstrip";
 import { peakRange } from "./range";
 import { piecePlaylist } from "./pieces";
+import { decodeSoundPart, soundPartRange } from "./soundPart";
 import { pictureSourceWire, sourcePictures } from "./pictureIndex";
 import type { SourcePictures } from "./pictureIndex";
 import { mediaFileDetails } from "../timeline/media";
@@ -148,6 +149,20 @@ export function createMediaRoutes(
       }
       if (!result.artifact) {
         c.header("retry-after", "1");
+        const part =
+          kind === "pcm" ? soundPartRange(c.req.header("range")) : null;
+        // A part that cannot be read waits for the whole file, whose job says what is wrong.
+        const samples =
+          part &&
+          (await decodeSoundPart(
+            await projectPath(project, path),
+            part,
+            c.req.raw.signal,
+          ).catch(() => null));
+        if (samples)
+          return c.body(samples, 206, {
+            "content-type": "application/octet-stream",
+          });
         return c.json({ key: result.key, job: result.state }, 202);
       }
       // The Media panel probes what it shows, footage just imported included. Starting a video's
