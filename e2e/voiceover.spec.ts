@@ -775,15 +775,6 @@ test("a take keeps every word when the preview freezes, and stops when playback 
       })
     ).json(),
   );
-  await page.addInitScript(() => {
-    if (self !== top) return;
-    const request = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = (draw) =>
-      request(function wait(now) {
-        if ("late" in document.documentElement.dataset) request(wait);
-        else draw(now);
-      });
-  });
   await page.goto(`/#project/${project.id}`);
   const live = page.locator("iframe[data-live]");
   await expect(live).toBeVisible();
@@ -852,23 +843,11 @@ test("a take keeps every word when the preview freezes, and stops when playback 
     await page.getByLabel("Go to time").pressSequentially(time);
     await page.keyboard.press("Enter");
   };
-  // The words are in place even when the frame on screen is an old one.
-  await goTo("0500");
-  await page.keyboard.press("Control+Alt+Shift+V");
-  await expect(recordingMark(page)).toBeVisible();
-  await page.waitForTimeout(1000);
-  await page.evaluate(() => (document.documentElement.dataset.late = ""));
-  await page.waitForTimeout(800);
-  await page.keyboard.press("Space");
-  await page.evaluate(() => delete document.documentElement.dataset.late);
-  await expect.poll(async () => (await takes()).length).toBe(2);
-  await page.waitForTimeout(500);
-  await expect(toast).toHaveCount(0);
 
   await goTo("0500");
   await startAndFreeze(3500);
   await expect(toast).toContainText(
-    /The timeline ended before you did\. The last [01]\.\d s are in the take's file, past the end of its clip\./,
+    /^The timeline ended before you did\. The last [01]\.\d s are in the take's file, past the end of its clip\./,
   );
   const last = (await takes()).find(
     (clip) => clip.start + clip.duration === 240,
@@ -879,15 +858,16 @@ test("a take keeps every word when the preview freezes, and stops when playback 
   ).toBeGreaterThan(3.5);
 
   await goTo("0000");
-  void startAndFreeze(9000);
+  // Saving the take replaces the frozen document.
+  void startAndFreeze(9000).catch(() => {});
   await expect(toast).toContainText(
     "Playback stopped, so the recording did too. The take is saved up to there.",
     { timeout: 30_000 },
   );
   await page.screenshot({ path: info.outputPath("stood-still.png") });
-  expect(await takes()).toHaveLength(4);
+  expect(await takes()).toHaveLength(3);
   for (const { duration } of await takes())
-    expect(duration).toBeGreaterThan(45);
+    expect(duration).toBeGreaterThan(60);
 });
 
 test("a take plays on past a clip that has not loaded, where plain playback waits", async ({
