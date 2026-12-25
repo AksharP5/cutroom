@@ -789,7 +789,7 @@ function Fader({ model, scope }: { model: StripModel; scope: MixScope }) {
     if (cap.current) cap.current.style.transform = "";
     if (value.current) value.current.textContent = valueText(volume);
     if (sent.current !== null && sent.current !== volume) send(volume);
-  }, [volume, model.key]);
+  }, [volume, model.key, model.automated]);
 
   /** The level the preview plays while the fader moves, before anything is saved. */
   const draft = (next: number) => {
@@ -1051,7 +1051,8 @@ function useAutomatedFader(
 ) {
   const id = model.automated && model.bus ? model.bus.id : null;
   const { volume } = model;
-  useEffect(() => {
+  // Stops with the change that clears the lane, before the fader lands on its saved gain.
+  useLayoutEffect(() => {
     const range = travel.current;
     if (id === null || !range) return;
     // A playback sample can update the cap without reading layout.
@@ -1078,6 +1079,13 @@ function useAutomatedFader(
 }
 
 /** One subscription for every strip's meter: one sample per strip per frame, no React. */
+interface StripMeter {
+  key: string;
+  bar: HTMLElement | null | undefined;
+  painter: ReturnType<typeof meterPainter>;
+  showPeak(playing?: boolean): void;
+}
+
 function useMeters(
   root: RefObject<HTMLDivElement | null>,
   strips: readonly StripModel[],
