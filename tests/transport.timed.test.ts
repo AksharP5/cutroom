@@ -768,6 +768,21 @@ test("Play pressed while a timeline is being read runs from the place it was lef
     again();
     expect(state().state.kind).toBe("stopped");
 
+    const forward = { type: "shuttle", dir: "forward", fast: false } as const;
+    const pressedL = player.open();
+    player.dispatch(forward);
+    player.dispatch(forward);
+    expect(state().state.kind).toBe("stopped");
+    pressedL();
+    expect(state().state).toMatchObject({ dir: "forward", speed: 2 });
+
+    player.dispatch({ type: "stop" });
+    const pressedK = player.open();
+    player.dispatch(forward);
+    player.dispatch({ type: "stop" });
+    pressedK();
+    expect(state().state.kind).toBe("stopped");
+
     player.open();
     player.dispatch({ type: "toggle" });
     player.close();

@@ -161,6 +161,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let starts = 0;
   /** Set while the timeline is still being read. Placing the playhead then keeps a waiting start. */
   let opening: object | null = null;
+  /** How the start waiting on `opening` plays: at the speed the last press asked for. */
+  let opensInto = stopped;
   let observer: ((now: number) => void) | null = null;
 
   const endWait = () => {
@@ -308,7 +310,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     dispatch(event: TransportEvent) {
       // Space again before a waiting start runs takes it back.
       if (waiting && event.type === "toggle") return endWait();
-      if (opening && event.type === "toggle") {
+      if (opening && (event.type === "toggle" || event.type === "shuttle")) {
+        opensInto = transition(waiting ? opensInto : stopped, event);
         waiting = ++starts;
         set({ starting: true });
         return;
@@ -368,7 +371,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         opening = null;
         if (!waiting) return;
         endWait();
-        run({ kind: "playing" });
+        run(opensInto);
       };
     },
     /** The project is closing: nothing pressed in it plays in the next one. */
