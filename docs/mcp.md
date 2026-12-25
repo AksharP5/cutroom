@@ -87,6 +87,8 @@ History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use anot
 
 Start with `projects_list` and keep the returned project ID. Before saving an existing file, `source_read` it and pass its exact version to `source_write`; a stale version is refused. To create a file and its parent folders, pass `expectedVersion: null`; an existing path is refused with 409.
 
+A call with a field its tool doesn't have is refused before anything runs, and the error names the field and the closest real one: `Unknown field at commands[0].fadein. Did you mean fadeIn?` One such field refuses the whole `timeline_edit`, so nothing in the batch is saved.
+
 If the file has Cutroom's `data-cutroom-track-stacking` stylesheet, `source_write` updates it for the picture tracks in the saved HTML. Authored `z-index` rules still win. A source edit also updates existing generated rules for title fonts, keyframes and regions. Use the returned `content` and `version` for your next edit.
 
 For edits outside Cutroom, `project_lint` reports `stale_track_stacking` with the affected `data-track-index` values. Opening that timeline with `timeline_read` repairs the rules outside Undo. Read the source again before writing to get the updated version.
