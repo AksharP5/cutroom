@@ -525,7 +525,14 @@ test("GPU footage follows a drag and a corner handle before release, and Escape 
   await page.mouse.up();
 
   const corner = page.locator('.edit-select-outline b[data-corner="se"]');
-  await expect(corner).toBeVisible();
+  // The outline follows the picture back a moment later.
+  await expect
+    .poll(async () => {
+      const box = (await corner.boundingBox())!;
+      const [x, y] = at(480, 270);
+      return Math.hypot(box.x + box.width / 2 - x, box.y + box.height / 2 - y);
+    })
+    .toBeLessThan(2);
   await page.mouse.move(...at(480, 270));
   await page.mouse.down();
   await page.mouse.move(...at(608, 342), { steps: 4 });
