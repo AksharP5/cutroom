@@ -375,6 +375,38 @@ test("Find steps through whole words, then selects every one to cut in one edit"
   await expect(panel.locator(".word-cut")).toHaveCount(0);
 });
 
+test("Find points out words said twice in a row, and Select all takes the first of each", async ({
+  page,
+  request,
+}, info) => {
+  const text = "A folder on the, on the big big drive".split(" ");
+  const panel = await openScript(
+    page,
+    request,
+    (index) => text[index]!,
+    text.length,
+    0.5,
+  );
+  await waitForPreview(page);
+  await panel.getByRole("button", { name: "Find in script" }).click();
+  const repeats = panel.getByRole("button", { name: "Repeats", exact: true });
+  await repeats.click();
+  const count = panel.getByRole("search").getByRole("status");
+  await expect(count).toHaveText("2");
+  await expect(panel.locator(".word-found")).toHaveText(["on", "the,", "big"]);
+  await panel.screenshot({ path: info.outputPath("repeats.png") });
+  await panel.getByRole("button", { name: "Next match" }).click();
+  await expect(count).toHaveText("1 of 2");
+  expect(await selectedWords(page)).toEqual(["on", "the,"]);
+  await panel.getByRole("button", { name: "Select all", exact: true }).click();
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+  await expect(panel.locator(".word-cut")).toHaveText(["on", "the,", "big"]);
+  await expect(count).toHaveText("None");
+  await panel.getByRole("searchbox", { name: "Find in script" }).fill("big");
+  await expect(repeats).toHaveCount(0);
+  await expect(count).toHaveText("2");
+});
+
 test("Undo keeps both ends of a selection when earlier words reappear", async ({
   page,
   request,
