@@ -143,6 +143,7 @@ const codexAwaitingApproval = String.raw`
 import { createInterface } from "node:readline";
 import { writeFileSync } from "node:fs";
 writeFileSync(process.argv[2], String(process.pid));
+process.stderr.write("ERROR codex_core: stream disconnected\n".repeat(200));
 const reply = (value) => process.stdout.write(JSON.stringify(value) + "\n");
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method } = JSON.parse(line);
@@ -228,8 +229,11 @@ test.each(["Codex crashes", "Cutroom is stopped"])(
         expect(ended.pendingRequest).toBeUndefined();
         expect(ended.messages.map(({ text }) => text)).toEqual([
           "List the files",
-          "Codex process exited (SIGKILL).",
+          "Codex stopped unexpectedly. Try again.",
         ]);
+        const { detail } = ended.messages[1]!;
+        expect(detail).toStartWith("Codex process exited (SIGKILL).");
+        expect(detail).toContain("ERROR codex_core: stream disconnected");
       }
       child.kill();
       expect(await child.exited).toBe(0);
