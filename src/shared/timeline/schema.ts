@@ -438,6 +438,13 @@ export const ClipSchema = z.object({
     .nonnegative()
     .nullable()
     .describe("Linear clip gain, 1 = 0 dB, null = unity"),
+  /** Projected by the parser, never written back. */
+  holdsFootage: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Set on an element that plays video or audio inside it. When it has no text, a ripple cuts it as it cuts footage",
+    ),
   /** Static inline opacity; null leaves the authored stylesheet in control. */
   opacity: opacity.nullable(),
   x: position.default(null),

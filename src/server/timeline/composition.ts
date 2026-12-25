@@ -441,6 +441,19 @@ const holdsSound = (
       holdsSound(child, silent),
   );
 
+/** Whether an element inside this one plays video or audio, itself or through a scene. */
+const holdsFootage = (
+  element: SourceElement,
+  scenes: ReadonlySet<string> | undefined,
+): boolean =>
+  element.children.some(
+    (child) =>
+      child.tag === "video" ||
+      child.tag === "audio" ||
+      scenes?.has(child.attrs["data-composition-src"] ?? "") ||
+      holdsFootage(child, scenes),
+  );
+
 /**
  * The timing changes for what a clip holds when its content moves by `shift` seconds. HyperFrames
  * counts the start of an element inside a clip from the scene's start, not the clip's, and never
@@ -1846,6 +1859,10 @@ function projectMarkup(
         null,
       ...(kind === "element" &&
         !adjustment && { textPreview: firstTextLine(element.text) }),
+      ...(kind === "element" &&
+        holdsFootage(element, footageScenes) && {
+          holdsFootage: true as const,
+        }),
       ...(authoredGroup &&
         (hasAudio || audioClip) && {
           authoredAudioGroupId: group,
@@ -2062,7 +2079,13 @@ export function timelineContent({
       ),
     }),
     clips: timeline.clips.map(
-      ({ sourceRestrictions, variableBindings, versions, ...clip }) => ({
+      ({
+        sourceRestrictions,
+        variableBindings,
+        holdsFootage: _holdsFootage,
+        versions,
+        ...clip
+      }) => ({
         ...clip,
         ...(versions && {
           versions: versions.map(({ name, src, sourceIn, sourceFps }) => ({

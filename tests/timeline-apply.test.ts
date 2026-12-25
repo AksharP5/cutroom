@@ -333,6 +333,7 @@ for (const [name, command, expected] of [
           clip("restricted", 1, 0, 300, {
             kind,
             label: kind === "audio" ? "Voiceover" : "Lower third",
+            ...(kind === "element" && { holdsFootage: true }),
             sourceRestrictions: { split: "A script finds it by its ID." },
           }),
           clip("later-cue", 1, 420, 60, { kind }),
@@ -2752,13 +2753,18 @@ test("track kinds are stored, so an empty locked audio track stays audio", () =>
 });
 
 test("every piece a command cuts takes the caller's ids in order, and spent ids are refused", () => {
-  // Shots 2 and 4 ripple delete under a title spanning all four: the title is cut twice.
+  // Shots 2 and 4 ripple delete under a framed video spanning all four: it is cut twice.
   const state = timeline([
     clip("s1", 0, 0, 60),
     clip("s2", 0, 60, 60),
     clip("s3", 0, 120, 60),
     clip("s4", 0, 180, 60),
-    clip("title", 1, 30, 240, { kind: "element", src: null, mediaStart: null }),
+    clip("title", 1, 30, 240, {
+      kind: "element",
+      src: null,
+      mediaStart: null,
+      holdsFootage: true,
+    }),
   ]);
   const remove = (ids?: Record<string, string[]>) =>
     CommandSchema.parse({
@@ -3580,6 +3586,7 @@ test("removeRange takes a range off the auto-select tracks, as In and Out with n
         kind: "element",
         src: null,
         mediaStart: null,
+        holdsFootage: true,
         sourceRestrictions: { split: "Animated by id." },
       }),
     ],
