@@ -2946,8 +2946,9 @@ function installPreviewBridge(
   const holdStyle = document.createElement("style");
   holdStyle.textContent =
     // Keep Chromium painting the video beneath the still. A hidden video can report
-    // a decoded frame before its layer is ready to take over on Play.
-    "video[data-cutroom-held]:has(+canvas:is([data-cutroom-playback-hold], [data-cutroom-settled-hold])) { mask-image: linear-gradient(transparent, transparent) !important; }" +
+    // a decoded frame before its layer is ready to take over on Play. One pixel is enough, and
+    // blending the whole masked video on a computer without a GPU would delay that frame.
+    "video[data-cutroom-held]:has(+canvas:is([data-cutroom-playback-hold], [data-cutroom-settled-hold])) { mask-image: linear-gradient(transparent, transparent) !important; clip-path: inset(0 calc(100% - 1px) calc(100% - 1px) 0) !important; }" +
     "video[data-cutroom-held]:not(:has(+canvas:is([data-cutroom-playback-hold], [data-cutroom-settled-hold]))) { visibility: hidden !important; }" +
     "video[data-cutroom-held][data-cutroom-flow] { position: absolute !important; }" +
     // While a video seeks, the runtime shows a still copy and sets the video to display:none,
