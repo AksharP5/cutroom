@@ -1117,6 +1117,8 @@ export function planDirectExport(
 
   type Clip = {
     element: Element;
+    /** The clip as the page writes it. A placement within it gets an `element` of its own. */
+    source: Element;
     start: number;
     end: number;
     order: number;
@@ -1265,6 +1267,7 @@ export function planDirectExport(
     for (const part of parts || whole)
       visual.push({
         ...part,
+        source: element,
         origin: first,
         order: visual.length,
         level: 0,
@@ -1476,7 +1479,7 @@ export function planDirectExport(
     const fading = advanceDissolves(start);
     const place = (clip: Clip): PlacedClipResult => {
       if (clip.cutout && fading.length > 0) {
-        const fade = fading.find((span) => span.element === clip.element);
+        const fade = fading.find((span) => span.element === clip.source);
         if (fade) return fade;
       }
       return basePlacement(clip);
@@ -1531,7 +1534,7 @@ export function planDirectExport(
         let fade: (typeof fading)[number] | undefined;
         if (fading.length > 0) {
           for (const span of fading) {
-            if (span.element !== clip.element) continue;
+            if (span.element !== clip.source) continue;
             // Its dissolves in and out overlap, and the browser runs whichever comes last.
             if (fade) return fade;
             fade = span;
@@ -1570,7 +1573,7 @@ export function planDirectExport(
       const faded = layers.filter((layer) => layer.dissolve);
       // A dissolve needs a picture beneath it to blend with.
       if (faded.length > 1 || bottom.dissolve)
-        return fading.find((span) => span.element === faded[0]!.clip.element)!;
+        return fading.find((span) => span.element === faded[0]!.clip.source)!;
       if (layers.length > 1)
         for (const layer of layers) {
           if (layer.placement?.rotation)
@@ -1659,7 +1662,7 @@ export function planDirectExport(
         !("reason" in base) &&
         fading.length > 0 &&
         fading.find(({ element }) =>
-          base.some((layer) => layer.clip.element === element),
+          base.some((layer) => layer.clip.source === element),
         );
       if ("reason" in base) drawn = base;
       else if (blended) drawn = blended;
