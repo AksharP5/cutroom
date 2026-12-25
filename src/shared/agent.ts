@@ -32,6 +32,8 @@ export const agentCapabilitiesSchema = z.object({
     .array(z.object({ name: z.string(), status: z.string() }))
     .default([]),
   error: z.string().optional(),
+  /** The agent's own output about `error`, shown only when asked for. */
+  detail: z.string().optional(),
 });
 export type AgentCapabilities = z.infer<typeof agentCapabilitiesSchema>;
 
@@ -53,6 +55,8 @@ export const agentMessageSchema = z.object({
   target: z.string().optional(),
   /** What a finished edit did, in the editor's words; it replaces the verb and target. */
   summary: z.string().optional(),
+  /** An agent's own output about a failure, shown only when asked for. */
+  detail: z.string().optional(),
 });
 export type AgentMessage = z.infer<typeof agentMessageSchema>;
 
@@ -240,6 +244,7 @@ export const agentEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("error"),
     message: z.string(),
+    detail: z.string().optional(),
     code: z.literal("native_session_conflict").optional(),
   }),
 ]);
