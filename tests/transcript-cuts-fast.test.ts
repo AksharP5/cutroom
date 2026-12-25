@@ -18,6 +18,7 @@ import {
   transcriptView,
   type PlayedTranscript,
 } from "../src/server/transcript/cuts";
+import type { CutNote } from "../src/server/transcript/cutNotes";
 
 const FPS = { num: 30, den: 1 } as const;
 
@@ -692,6 +693,113 @@ test("tightening after cutting a word leaves no flash of silence beside the cut"
     expect(Math.abs(pause - 0.25)).toBeLessThanOrEqual(1 / 30);
     expect(tightenCommands(transcript, tightened, 0.25).removed).toEqual([]);
   }
+});
+
+test("a cut in a tightened take leaves no scraps of silence, and restoring the words brings the tightened pauses back", () => {
+  const transcript: PlayedTranscript = {
+    id: "take",
+    mediaPath: "take.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words: [0.5, 1.8, 3.2, 3.8, 5.2].map((start, index) => ({
+      id: `w${index}`,
+      text: `word${index}`,
+      start,
+      end: start + 0.3,
+    })),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([["take.mp4", "take.mp4"]]),
+  };
+  const part = {
+    src: "take.mp4",
+    start: 0,
+    duration: 195,
+    mediaStart: 0,
+    sourceDuration: 6.5,
+    link: "take",
+  };
+  const whole = makeTimeline(195, [
+    makeClip({
+      ...part,
+      id: "picture",
+      kind: "video",
+      track: 0,
+      hasAudio: false,
+    }),
+    makeClip({ ...part, id: "sound", kind: "audio", track: 1 }),
+  ]);
+  const tightened = applyAll(
+    whole,
+    tightenCommands(transcript, whole, 0.25, undefined, undefined, ["ending"])
+      .commands,
+  );
+  const layout = (timeline: Timeline) =>
+    timeline.clips
+      .map(({ track, start, duration, mediaStart }) => ({
+        track,
+        start,
+        duration,
+        source: Math.round(mediaStart! * 30),
+      }))
+      .toSorted((a, b) => a.track - b.track || a.start - b.start);
+  const lines = (timeline: Timeline) =>
+    transcriptView(transcript, timeline).clips.map((clip) => clip.words);
+  expect(lines(tightened)).toEqual([[0], [1], [2], [3], [4]]);
+
+  const cut = (timeline: Timeline, ids: string[], notes: CutNote[]) => {
+    const { commands, removed, silences } = cutCommands(
+      transcript,
+      timeline,
+      new Set(ids),
+    );
+    const after = applyAll(timeline, commands);
+    notes.push(...silences, ...cutEdges(timeline, after, removed, new Set()));
+    return after;
+  };
+  const cases: { cuts: string[][]; restores: string[][]; left: number[][] }[] =
+    [
+      { cuts: [["w1"]], restores: [["w1"]], left: [[0], [2], [3], [4]] },
+      { cuts: [["w4"]], restores: [["w4"]], left: [[0], [1], [2], [3]] },
+      {
+        cuts: [["w1", "w2"]],
+        restores: [["w1"], ["w2"]],
+        left: [[0], [3], [4]],
+      },
+      {
+        cuts: [["w3"], ["w4"]],
+        restores: [["w3", "w4"]],
+        left: [[0], [1], [2]],
+      },
+    ];
+  for (const { cuts, restores, left } of cases) {
+    const notes: CutNote[] = [];
+    const short = cuts.reduce(
+      (state, ids) => cut(state, ids, notes),
+      tightened,
+    );
+    expect(lines(short)).toEqual(left);
+    let copies = 0;
+    const restored = restores.reduce(
+      (state, ids) =>
+        applyAll(
+          state,
+          restoreCommands(
+            transcript,
+            state,
+            new Set(ids),
+            (id) => `${id}-${copies++}`,
+            undefined,
+            notes,
+          ),
+        ),
+      short,
+    );
+    expect(layout(restored)).toEqual(layout(tightened));
+  }
+
+  // A take that opens on its recording's first frame keeps its opening, and a longer silence stays.
+  expect(lines(cut(whole, ["w0"], []))).toEqual([[], [1, 2, 3, 4]]);
+  expect(lines(cut(whole, ["w4"], []))).toEqual([[0, 1, 2, 3], []]);
 });
 
 test("cutCommands and tightenCommands enforce locked linked tracks and sourceRestrictions", () => {
