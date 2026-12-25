@@ -1,5 +1,5 @@
-// Modified by Cutroom to let the render host prepare capture pages and frames and leave sounds
-// unfetched.
+// Modified by Cutroom to let the render host prepare capture pages and frames, leave sounds
+// unfetched, and report a page whose process died.
 // fallow-ignore-file complexity code-duplication
 /**
  * Frame Capture Service
@@ -437,6 +437,8 @@ export interface CaptureSession {
    */
   deFrameTimeouts?: number;
   captureStep?: CaptureStep;
+  /** Set when the page's process died. Its pending calls would otherwise wait for the watchdog. */
+  pageCrash?: Error;
   /** Set when the page's main thread stopped answering and the watchdog closed the page. */
   pageUnresponsive?: PageScriptBusyError;
   stopResponsivenessWatch?: () => void;
@@ -1988,6 +1990,14 @@ async function constructCaptureSession(
         void page.close().catch(() => {});
       });
     },
+  });
+  page.once("error", (error) => {
+    session.pageCrash = new Error(`[Render] The page's browser process died: ${error.message}`, {
+      cause: error,
+    });
+    session.browserConsoleBuffer.push(`[Browser:CRASHED] ${session.pageCrash.message}`);
+    watch.stop();
+    void page.close().catch(() => {});
   });
   session.stopResponsivenessWatch = watch.stop;
   session.pageSilence = watch.silence;
@@ -4265,7 +4275,8 @@ async function captureFrameErrorDiagnostics(
     if (!existsSync(diagnosticsDir)) mkdirSync(diagnosticsDir, { recursive: true });
     const base = join(diagnosticsDir, `frame-error-${frameIndex}`);
     // Skip page IPC on an unresponsive or protocol-timed-out page so diagnostics never hang a second timeout.
-    const pageCanAnswer = !session.pageUnresponsive && !isProtocolTimeoutError(error);
+    const pageCanAnswer =
+      !session.pageCrash && !session.pageUnresponsive && !isProtocolTimeoutError(error);
     const pageScreenshotCanResolve = pageCanAnswer && session.launchCaptureMode !== "beginframe";
     if (pageScreenshotCanResolve) {
       await session.page.screenshot({ path: `${base}.png`, type: "png", fullPage: true });

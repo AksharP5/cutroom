@@ -972,7 +972,7 @@ export function createHyperframesApi(
                   if (job.status === "complete") return outputPath;
                   throw new HttpError(
                     500,
-                    `The ${output.filename} layer did not render: ${job.error ?? job.status}.`,
+                    `The ${output.filename} layer did not render: ${(job.error ?? job.status).replace(/\.*$/, ".")}`,
                   );
                 },
                 indexOutput: (path, staged) =>

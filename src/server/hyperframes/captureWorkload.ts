@@ -191,8 +191,8 @@ export function captureDocument(
       continue;
     // An intrinsic size change could otherwise move its siblings even while hidden.
     if (
-      !attribute(clip, "style")?.startsWith(
-        "position:absolute;inset:0;width:100%;height:100%;",
+      !/^position:\s*absolute;\s*inset:\s*0;\s*width:\s*100%;\s*height:\s*100%;/.test(
+        attribute(clip, "style") ?? "",
       )
     )
       continue;
