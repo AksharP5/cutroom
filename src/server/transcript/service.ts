@@ -45,6 +45,9 @@ import {
   keepAnimatedPieces,
   pausesLeft,
   restoreCommands,
+  restoreTake,
+  takePlays,
+  takenPlaces,
   tightenCommands,
   uncuttableClips,
   transcriptView,
@@ -53,7 +56,12 @@ import { playedTranscript } from "./played";
 import { audibleGaps } from "./gaps";
 import { recognize, type Recognizer } from "./recognize";
 import { startMediaWorker } from "../media/process";
-import { readCutNotes, writeCutNotes } from "./cutNotes";
+import {
+  readCutNotes,
+  readCutTakes,
+  writeCutNotes,
+  writeCutTakes,
+} from "./cutNotes";
 import { fileLevels } from "../media/levels";
 import { mediaFingerprint } from "../media/cacheKeys";
 import type { MediaService } from "../media/service";
@@ -441,8 +449,34 @@ export function createTranscriptService(
                 await quietLevels(project, transcript.mediaPath),
               )
             : undefined;
+        const newId = (base: string) => {
+          const id = randomClipId(base, base, used);
+          used.add(id);
+          return id;
+        };
+        // With none of the take's file playing, Restore puts back the clips the last cut took.
+        const take =
+          input.action === "restore" && !takePlays(transcript, timeline)
+            ? (await readCutTakes(project))[transcript.id]
+            : undefined;
+        const saved =
+          take && (await played(project, sourceFile, take.html, document));
+        const back =
+          take &&
+          saved &&
+          Bun.deepEquals(saved.timeline.fps, timeline.fps) &&
+          restoreTake(
+            await playedTranscript(project, stored, saved.timeline.clips),
+            timeline,
+            wordIds,
+            newId,
+            { clips: saved.timeline.clips, places: take.places },
+            await quietLevels(project, transcript.mediaPath),
+            notes[transcript.id],
+          );
         const plan =
           cut ??
+          (back ? { commands: back.commands, removed: [] } : undefined) ??
           (input.action === "tighten"
             ? tightenCommands(
                 transcript,
@@ -458,11 +492,7 @@ export function createTranscriptService(
                   transcript,
                   timeline,
                   wordIds,
-                  (base) => {
-                    const id = randomClipId(base, base, used);
-                    used.add(id);
-                    return id;
-                  },
+                  newId,
                   await quietLevels(project, transcript.mediaPath),
                   notes[transcript.id],
                 ),
@@ -523,6 +553,18 @@ export function createTranscriptService(
           true,
           captionIds,
           keepAnimatedPieces,
+          back && saved
+            ? new Map(
+                [...back.clipboards].map(([id, clips]) => [
+                  id,
+                  {
+                    composition: sourceFile,
+                    clipIds: clips.map((clip) => clip.id),
+                    parsed: saved,
+                  },
+                ]),
+              )
+            : undefined,
         ).catch((error: unknown) => {
           throw error instanceof TimelineError
             ? new HttpError(422, error.message)
@@ -536,13 +578,23 @@ export function createTranscriptService(
         };
         // A cut notes the clip edges it trimmed for Restore, in place of any older notes for
         // these words. Restore leaves notes alone, so undoing it finds them again.
-        if (cut) {
+        const noting = cut
+          ? { ...cut, before: timeline, wordIds }
+          : back
+            ? back.cut
+            : undefined;
+        if (noting) {
           const kept = (notes[transcript.id] ?? []).filter(
-            ({ words }) => !words.some((id) => wordIds.has(id)),
+            ({ words }) => !words.some((id) => noting.wordIds.has(id)),
           );
           const added = [
-            ...cut.silences,
-            ...cutEdges(timeline, edited.timeline, cut.removed, captionIds),
+            ...noting.silences,
+            ...cutEdges(
+              noting.before,
+              edited.timeline,
+              noting.removed,
+              captionIds,
+            ),
           ];
           if (
             added.length ||
@@ -551,6 +603,19 @@ export function createTranscriptService(
             await writeCutNotes(project, {
               ...notes,
               [transcript.id]: [...kept, ...added],
+            });
+        }
+        if (cut && !takePlays(transcript, edited.timeline)) {
+          const places = takenPlaces(
+            transcript,
+            timeline,
+            edited.timeline,
+            cut.removed,
+          );
+          if (places.length)
+            await writeCutTakes(project, {
+              ...(await readCutTakes(project)),
+              [transcript.id]: { html: source.content, places },
             });
         }
         detectAnimation = edited.detectAnimation;

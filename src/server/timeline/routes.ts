@@ -454,6 +454,13 @@ const AgentReplySchema = z.object({
   fullTimeline: z.literal("1").optional(),
 });
 
+/** Clips a paste adds, as they were in the composition they were copied from. */
+export interface CopiedClips {
+  composition: string;
+  clipIds: readonly string[];
+  parsed: ParsedComposition;
+}
+
 export function createTimelineRoutes(
   store: ProjectStore,
   reviews: ReviewService,
@@ -463,15 +470,7 @@ export function createTimelineRoutes(
     string,
     Set<(feedback: z.infer<typeof AnimationFeedbackSchema>) => void>
   >();
-  const clipboards = new Map<
-    string,
-    {
-      projectId: string;
-      composition: string;
-      clipIds: string[];
-      parsed: ParsedComposition;
-    }
-  >();
+  const clipboards = new Map<string, CopiedClips & { projectId: string }>();
   const views = projectViews;
   const read = async (project: Project, composition: string) => {
     const [source, document] = await Promise.all([
@@ -623,6 +622,8 @@ export function createTimelineRoutes(
     /** The composition as the caller read it in the same window. */
     known?: Awaited<ReturnType<typeof read>>,
     rippleTakes?: ReadonlySet<string>,
+    /** Copies the batch pastes, by clipboard id, that only this edit can use. */
+    copies?: ReadonlyMap<string, CopiedClips>,
   ) => {
     const { composition } = batch;
     const current = known ?? (await read(project, composition));
@@ -721,8 +722,11 @@ export function createTimelineRoutes(
     const snapshots = new Map<string, ParsedComposition>();
     for (const command of batch.commands) {
       if (command.type !== "paste") continue;
-      const snapshot = clipboards.get(command.clipboardId);
-      if (!snapshot || snapshot.projectId !== project.id)
+      const copied = clipboards.get(command.clipboardId);
+      const snapshot =
+        copies?.get(command.clipboardId) ??
+        (copied?.projectId === project.id ? copied : undefined);
+      if (!snapshot)
         throw new TimelineError(
           "not_found",
           "The clip clipboard is unavailable in this project. Copy the clips again.",
@@ -1562,6 +1566,7 @@ export function createTimelineRoutes(
         splitClipIds: ReadonlySet<string>;
       },
     ) => void,
+    copies?: ReadonlyMap<string, CopiedClips>,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1575,6 +1580,7 @@ export function createTimelineRoutes(
       undefined,
       current,
       rippleTakes,
+      copies,
     );
     check?.(current.parsed, prepared);
     return {
