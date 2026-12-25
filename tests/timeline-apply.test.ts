@@ -1338,6 +1338,116 @@ test("a slower speed lengthens what plays across its old edge on other tracks wi
   }
 });
 
+test("changing B-roll's speed leaves the talking head under it alone, and names the tracks it opens when another clip is in the way", () => {
+  const face = { src: "face.mp4", sourceDuration: 600 };
+  const voice = { ...face, kind: "audio" as const };
+  const broll = { src: "broll.mp4", sourceDuration: 600, link: "b" };
+  const under = [
+    clip("face", 0, 0, 600, { ...face, link: "f" }),
+    clip("voice", 3, 0, 600, { ...voice, link: "f" }),
+  ];
+  const shot = [
+    clip("broll", 1, 120, 120, broll),
+    clip("broll-sound", 4, 120, 120, { ...broll, kind: "audio" }),
+  ];
+  const later = clip("later", 1, 400, 60, { src: "later.mp4" });
+  const change = (clips: Clip[], ...speeds: number[]) => {
+    const notices: string[] = [];
+    const result = applyAll(
+      timeline(clips),
+      speeds.map((speed) =>
+        CommandSchema.parse({ type: "setSpeed", clipId: "broll", speed }),
+      ),
+      { newId: countingIds, onNotice: (notice) => notices.push(notice) },
+    );
+    return { places: positions(result), notices };
+  };
+  const still = { face: [0, 0, 600], voice: [3, 0, 600], later: [1, 400, 60] };
+
+  expect(change([...under, ...shot, later], 0.5)).toMatchObject({
+    places: {
+      ...still,
+      broll: [1, 120, 240],
+      "broll-sound": [4, 120, 240],
+    },
+    notices: [],
+  });
+  const title = clip("title", 2, 190, 30, {
+    kind: "element",
+    src: null,
+    mediaStart: null,
+    text: "Name",
+  });
+  expect(change([...under, ...shot, later, title], 2)).toMatchObject({
+    places: {
+      ...still,
+      broll: [1, 120, 60],
+      "broll-sound": [4, 120, 60],
+      title: [2, 190, 30],
+    },
+    notices: [],
+  });
+  expect(change([...under, ...shot, later], 2, 1).places).toEqual(
+    positions(timeline([...under, ...shot, later])),
+  );
+
+  const near = { ...later, start: 300 };
+  expect(change([...under, ...shot, near], 0.5)).toMatchObject({
+    places: { broll: [1, 120, 240], later: [1, 420, 60] },
+    notices: [
+      "broll.mp4 had no room to grow on V2, so this also opened 4 s on V1, A1.",
+    ],
+  });
+});
+
+test("a camera and screen over a still background ripple as main footage, while B-roll over them changes in place", () => {
+  const take = (id: string, start: number, mediaStart: number) => {
+    const media = { mediaStart, sourceDuration: 600, link: id };
+    return [
+      clip(`camera-${id}`, 1, start, 120, { ...media, src: "camera.mp4" }),
+      clip(`screen-${id}`, 2, start, 120, { ...media, src: "screen.mp4" }),
+      clip(`voice-${id}`, 4, start, 120, {
+        ...media,
+        src: "camera.mp4",
+        kind: "audio",
+      }),
+    ];
+  };
+  const broll = clip("broll", 3, 30, 40, {
+    src: "broll.mp4",
+    sourceDuration: 600,
+  });
+  for (const kind of ["image", "element"] as const) {
+    const background = clip("background", 0, 0, 240, {
+      kind,
+      src: kind === "image" ? "paper.png" : null,
+      mediaStart: null,
+    });
+    const shots = [background, ...take("a", 0, 0), ...take("b", 120, 20)];
+    for (const [speed, length] of [
+      [2, 60],
+      [0.5, 240],
+    ] as const) {
+      expect(
+        positions(
+          run(timeline(shots), { type: "setSpeed", clipId: "camera-a", speed }),
+        ),
+      ).toMatchObject({
+        "camera-a": [1, 0, length],
+        "screen-a": [2, 0, length],
+        "voice-a": [4, 0, length],
+        "camera-b": [1, length, 120],
+        "screen-b": [2, length, 120],
+        "voice-b": [4, length, 120],
+      });
+      const covered = timeline([...shots, broll]);
+      expect(
+        positions(run(covered, { type: "setSpeed", clipId: "broll", speed })),
+      ).toEqual({ ...positions(covered), broll: [3, 30, 40 / speed] });
+    }
+  }
+});
+
 test("a slower speed plays a bed on only as far as its file and later pieces allow, shifts volume and keyframes, and names gaps", () => {
   const fps = { num: 30, den: 1 } as const;
   const fade = withVolumePoints(
