@@ -41,6 +41,7 @@ import {
   project,
   expectParity,
   titledProject,
+  UNTAGGED_RGB,
 } from "./export-fixture";
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
@@ -421,6 +422,74 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   180_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "frame capture keeps a photo that plays under a look over the whole video",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-graded-photo-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    const fps = { num: 30, den: 1 };
+    try {
+      await source(join(root, "a.mp4"), "640x360", "30", BT709, true);
+      await command([
+        "ffmpeg",
+        ...["-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360"],
+        ...["-vf", `format=rgb24,${UNTAGGED_RGB}`, "-frames:v", "1"],
+        join(root, "photo.png"),
+      ]);
+      const box =
+        "position:absolute;inset:0;width:100%;height:100%;object-fit:contain";
+      const look = JSON.stringify({
+        adjust: { exposure: 0.2, contrast: 0.1 },
+      }).replaceAll('"', "&quot;");
+      // The photo sits over the footage, then holds alone after the footage ends.
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8">
+<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style></head>
+<body><main id="main" data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0" class="stage">
+<video id="a" src="a.mp4" muted style="${box}" data-start="0" data-duration="${20 / 30}" data-media-start="0" data-track-index="0"></video>
+<img id="photo" class="clip" src="photo.png" style="${box};scale:0.5" data-start="${10 / 30}" data-duration="${20 / 30}" data-track-index="1">
+<div id="look" class="clip" data-start="0" data-duration="1" data-track-index="2" data-cutroom-adjustment data-color-grading="${look}"></div>
+<audio id="voice" src="a.mp4" data-start="0" data-duration="1" data-track-index="1"></audio>
+</main></body></html>`,
+      );
+      const outputs = [];
+      for (const [workers, renderer] of [
+        [capture, "capture"],
+        [direct, "direct"],
+      ] as const) {
+        const filename = `${renderer}.mp4`;
+        const state = workers.start(
+          {
+            project: { id: "graded-photo", dir: root },
+            outputPath: join(root, filename),
+            format: "mp4",
+            fps,
+            quality: "high",
+            jobId: filename,
+          },
+          { filename, directory: root, range: null },
+        );
+        const deadline = Date.now() + 90_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(50);
+        expect(state.error).toBeUndefined();
+        expect(state.renderer).toBe(renderer);
+        outputs.push(state.outputPath);
+      }
+      await expectParity(outputs[1]!, outputs[0]!, 30);
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  120_000,
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(

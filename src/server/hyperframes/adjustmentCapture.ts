@@ -205,6 +205,30 @@ export function adjustmentCapture(index: typeof spanIndex) {
     else parent.insertBefore(child, before);
   };
 
+  // The page is sandboxed, so an image from the project counts as another origin's, which a canvas
+  // leaves out of the HTML it draws. The server allows the page to load it with CORS instead.
+  const shareImages = (group: HTMLElement) => {
+    for (const image of group.querySelectorAll(
+      "img:not([crossorigin]), image:not([crossorigin])",
+    ))
+      image.setAttribute("crossorigin", "anonymous");
+    for (const image of group.querySelectorAll("img")) image.loading = "eager";
+  };
+
+  const imagesReady = () =>
+    Promise.all(
+      [...scenes.values()]
+        .flatMap(({ capture }) => [...capture.querySelectorAll("img")])
+        .filter((image) => !image.complete)
+        .map(
+          (image) =>
+            new Promise((resolve) => {
+              image.addEventListener("load", resolve, { once: true });
+              image.addEventListener("error", resolve, { once: true });
+            }),
+        ),
+    );
+
   const companions = (element: Element) => {
     const items = [element];
     for (
@@ -363,6 +387,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
         for (const item of companions(element)) move(group, item, null);
         moved.push({ element, slot });
       }
+      shareImages(group);
     }
     const scene = { root, capture, context, bands, moved };
     capture.addEventListener("paint", () => {
@@ -474,6 +499,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
     play: followPlayback,
     async render(time: number) {
       if (!prepare(time, true)) return;
+      await imagesReady();
       const frame = Promise.withResolvers<void>();
       const pixels = [...scenes.values()].reduce(
         (sum, { capture }) => sum + capture.width * capture.height,
