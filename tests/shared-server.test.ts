@@ -241,9 +241,9 @@ if (process.argv[2] === "auth") setTimeout(() => {}, 1_000);`,
       `${baseUrl}/api/cutroom/agents/capabilities?provider=${provider}&projectId=${id}`,
     );
   const environment = async (run: string) => {
-    const file = Bun.file(join(home, run));
-    while (!(await file.exists())) await Bun.sleep(20);
-    const text = await file.text();
+    const path = join(home, run);
+    while (!(await Bun.file(path).exists())) await Bun.sleep(20);
+    const text = await readFile(path, "utf8");
     return JSON.parse(
       text.replaceAll(home, "/home").replaceAll(new URL(baseUrl).port, "PORT"),
     );
