@@ -1,6 +1,7 @@
 import { createStillImageTracker, type StillImageTracker } from "./imageStillness";
 // Modified by Cutroom to skip media its footage pipeline parked, regrade one clip at a time, redraw a
-// playing video once per frame, and read a captured video's opacity from the video.
+// playing video once per frame, read a captured video's opacity from the video, and keep a playing
+// video's fade and motion on time between its own frames.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
@@ -247,6 +248,7 @@ interface ColorGradingEntry extends ColorGradingRenderer {
   stillImages: StillImageTracker;
   source: EntrySource;
   animationFrame: number | null;
+  appearanceFrame: number | null;
   videoFrameHandle: number | null;
   resizeObserver: ResizeObserver | null;
   cleanup: Array<() => void>;
@@ -4006,11 +4008,35 @@ function cancelScheduledFrame(entry: ColorGradingEntry): void {
     window.cancelAnimationFrame(entry.animationFrame);
     entry.animationFrame = null;
   }
+  if (entry.appearanceFrame !== null) {
+    window.cancelAnimationFrame(entry.appearanceFrame);
+    entry.appearanceFrame = null;
+  }
   if (entry.videoFrameHandle !== null && isVideoElement(entry.element)) {
     const videoFrameHost: VideoFrameCallbackHost = entry.element;
     videoFrameHost.cancelVideoFrameCallback?.(entry.videoFrameHandle);
     entry.videoFrameHandle = null;
   }
+}
+
+/**
+ * Fades and moves the canvas with its playing video on every screen frame. A slowed video shows a
+ * new picture less often than its fade steps, and only a new picture is worth shading again.
+ */
+function followAppearance(entry: ColorGradingEntry): void {
+  if (entry.appearanceFrame !== null) return;
+  entry.appearanceFrame = window.requestAnimationFrame(() => {
+    entry.appearanceFrame = null;
+    const video = entry.element;
+    if (entry.destroyed || !isVideoElement(video) || video.paused || video.ended) return;
+    if (entry.hasDrawn && !entry.contextLost) {
+      const { width, height } = entry.canvas;
+      syncSourceAppearance(entry, video, false);
+      updateCanvasLayout(entry, video);
+      if (entry.canvas.width !== width || entry.canvas.height !== height) drawEntry(entry);
+    }
+    followAppearance(entry);
+  });
 }
 
 function scheduleVideoDraw(entry: ColorGradingEntry): void {
@@ -4019,6 +4045,7 @@ function scheduleVideoDraw(entry: ColorGradingEntry): void {
   const video = entry.element;
   const videoFrameHost: VideoFrameCallbackHost = video;
   if (typeof videoFrameHost.requestVideoFrameCallback === "function") {
+    if (!video.paused) followAppearance(entry);
     entry.videoFrameHandle = videoFrameHost.requestVideoFrameCallback(() => {
       entry.videoFrameHandle = null;
       drawEntry(entry);
@@ -4335,6 +4362,7 @@ export function createColorGradingRuntime(pausedMediaLease?: {
       effectError: null,
       source,
       animationFrame: null,
+      appearanceFrame: null,
       videoFrameHandle: null,
       resizeObserver: null,
       cleanup: [],
