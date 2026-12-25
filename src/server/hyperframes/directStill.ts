@@ -149,10 +149,13 @@ export async function placeStills(
     if (!shown) return `${layer.src} is cropped away`;
     if (!cropsWholePixels(content, shown, still))
       return `${layer.src} is cropped between its pixels`;
+    if (still.translucent && layer.clipMask)
+      return `${layer.src} has a mask over its own transparency`;
     const covers =
       !still.translucent &&
       !layer.dissolve &&
       !layer.blend &&
+      !layer.clipMask &&
       coversFrame(placement, shown, frame);
     // Only the lowest picture may show the page colour; one above it must be opaque or blended.
     if (

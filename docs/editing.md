@@ -63,7 +63,7 @@ For a video named `Walk.mp4`, you can save two more files in the same folder. Bo
 - **Chapters file** writes `Walk.chapters.txt`. Paste the lines into the video description. You need named markers at three or more distinct times in the range. If none sits at the start, Cutroom adds `0:00 Intro`. Leave at least 10 seconds between chapter starts, including Intro. When a cut brings two markers to the same frame, both stay on the ruler. The file uses the later name and Export tells you which name it left out.
 - **Captions file** writes `Walk.srt` from the captions track. Lines that cross In or Out stop at the range boundaries. The file doesn't change what the video shows.
 
-An MP4 draws footage straight from its sources and lays titles, captions and Library blocks over it, each on its own transparent layer. [Remove background](#background-removal) can put a cutout above a title without capturing the whole frame. Up to four pictures placed with Position, Scale and Crop also draw directly, such as the screen beside the camera or the camera in a corner. So do footage and images with a [blend mode](#blend-modes) over other footage. Inset can use the camera directly even when the head box calls for a fractional crop, provided the camera scales down to whole pixel edges. The dialog lists any stretch that still captures the whole frame in the browser, and why: a block that blends with the picture beneath it, a dip, a blur or highlight, a picture rotated, faded or zoomed over another, or a clip whose keyframes do more than punch in or pan across it.
+An MP4 draws footage straight from its sources and lays titles, captions and Library blocks over it, each on its own transparent layer. [Remove background](#background-removal) can put a cutout above a title without capturing the whole frame. Up to four pictures placed with Position, Scale and Crop also draw directly, such as the screen beside the camera or the camera in a corner. So do footage and images with a [blend mode](#blend-modes) or a [mask](#masks) over other footage. Inset can use the camera directly even when the head box calls for a fractional crop, provided the camera scales down to whole pixel edges. The dialog lists any stretch that still captures the whole frame in the browser, and why: a block that blends with the picture beneath it, a dip, a blur or highlight, a picture rotated, faded or zoomed over another, or a clip whose keyframes do more than punch in or pan across it.
 
 If several ranges need whole-frame capture because a crop falls between pixels, expand **Crop edges fall between pixels** to see the timecodes and clip IDs. A single crop notice appears inline.
 
@@ -184,7 +184,7 @@ A video clip's Composite section has a Background row: Keep or Remove. Remove cu
 
 To put text behind a subject, place the clip on V1, the title on V2, and a copy of the clip on V3 with Remove. The copy reuses V1's matte, so its cutout is ready at once.
 
-- The Composite section's Reset button goes back to Auto opacity, Normal blending and Keep. Stop goes back to Keep and keeps the frames already made, so turning Remove on again only makes the rest.
+- The Composite section's Reset button goes back to Auto opacity, Normal blending, no mask and Keep. Stop goes back to Keep and keeps the frames already made, so turning Remove on again only makes the rest.
 - Remove background also needs the ONNX runtime HyperFrames uses. If it is missing, the row says so. Run `npx hyperframes remove-background` on any picture once to install it.
 - A clip with no person in it says so and goes back to Keep, and a clip whose removal failed exports as shot. If the viewer can't draw the cutout, the row says so. A clip with a speed ramp cannot remove its background.
 - Mattes cover what the clip plays plus a second on each side, so small trims and slips need no new work; a longer trim or another version queues the frames it lacks. They are saved in the project's `mattes` folder, and stock HyperFrames shows the original picture.
@@ -200,6 +200,18 @@ The Composite section's Blend menu sets how a clip mixes with the picture on the
 - **Difference** shows where two pictures differ, which helps line up two copies of a shot.
 
 Lower Opacity to weaken the effect. Normal, or the section's Reset button, turns blending off. The viewer and the export draw the same blend. DaVinci Resolve export lists the Composite Mode to set on each blended clip.
+
+### Masks
+
+The Composite section's Mask row shows only part of a clip, such as a round camera over a screen recording. Titles have no Mask row.
+
+1. Select the clip and pick Rectangle or Ellipse. The mask starts in the middle of the clip with a soft edge.
+2. Set Mask box. X and Y are its left and top edges, W and H its size, all as percentages of the clip's own box. Changing W or H keeps the mask centred where it was.
+3. Set Soft edge to how far the edge fades, in pixels, inward from the box. 0 is a hard edge.
+
+The mask belongs to the clip, so Scale, Position and Rotation move the masked picture as one. Fit the mask to the subject first, then scale the clip into its corner. Pick None to show the whole clip again.
+
+An ellipse that is not a circle fades by Soft edge at its left and right, and in proportion at its top and bottom. DaVinci Resolve export lists the masks to rebuild in Fusion.
 
 ### Style
 
@@ -654,7 +666,7 @@ The timeline is a projection of composition HTML in integer frames: a clip start
 - `insert` places a clip, overwrites the range on its own track and its newly linked audio destination when the inserted video has sound, or splits and pushes the targets and tracks with sync lock on. To keep a music bed whole through inserts and ripple deletes, turn sync lock off on its track. `linkedAudio.track` names the audio track for that sound, which is then edited as the picture's track is; without it the engine routes the sound as a drop does. Inserted video and images fill the composition with their aspect ratio preserved and unused space letterboxed. They are positioned so higher video tracks layer above lower ones. An inserted video is written with `data-has-audio` from its file: `true` when ffprobe finds an audio stream, `false` when it finds none. Each clip in the projection carries `hasAudio`: audio clips, and video that is not `muted` and not marked `data-has-audio="false"`.
 - `setClip` with `enabled: false` writes `data-hidden`, which HyperFrames leaves out of preview and render. The clip keeps its place on the timeline.
 - `setClip.opacity` sets static inline opacity from 0 to 1, at six-decimal precision. `null` removes the override. Source styles and animations otherwise remain in control.
-- `setClip.style` restyles any visual clip that is not a title: text style on text elements, fill, radius, shadow, blur, layout size, [blend mode](#blend-modes), and fit on video and images. A title takes only the blend mode. Each field is one inline declaration in the clip's `style`; the others stay as written, and `null` removes one. [Style semantics](mcp.md#style).
+- `setClip.style` restyles any visual clip that is not a title: text style on text elements, fill, radius, shadow, blur, layout size, [blend mode](#blend-modes), [mask](#masks), and fit on video and images. A title takes only the blend mode. Each field is one inline declaration in the clip's `style`; the others stay as written, and `null` removes one. [Style semantics](mcp.md#style).
 - `setClip.x` and `setClip.y` set additive offsets in composition pixels, with positive X moving right and positive Y moving down. Null or zero clears an axis. These edit only the named visual clip, leaving linked audio in place. Preview and export use the same captured native baselines. [Position semantics and runtime limits](mcp.md#timeline).
 - `setClip.scale`, `scaleX`, `scaleY`, `rotation` and `crop` set a visual clip's inline `scale`, `rotate` and `clip-path: inset()`, leaving every other declaration in its `style` as written. 100%, 0° and an empty crop remove the declaration. [Transform semantics](mcp.md#timeline).
 - `setKeyframe`, `removeKeyframe` and `moveKeyframe` animate a visual clip's Position, Scale, Rotation, Crop or Opacity with keyframes at clip-local frames. A keyframed property has no static value, and `setClip` refuses it. Trims, ripples and razors keep each keyframe on its frame of content. [Keyframe semantics](mcp.md#keyframes).

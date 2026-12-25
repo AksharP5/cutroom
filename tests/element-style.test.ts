@@ -255,3 +255,50 @@ test("a blend mode is one line of CSS on any picture, title included, and leaves
   ]);
   expect(normal).not.toContain("mix-blend-mode");
 });
+
+test("a mask is one line of CSS that reads back as it was set, and titles refuse it", () => {
+  const html = page(
+    `${shot}\n<div id="lower" class="clip" data-cutroom-title="1" data-start="0" data-duration="5" data-track-index="4">Name</div>`,
+  );
+  const box = { x: 0.123457, y: 0.1, width: 0.333333, height: 0.8 };
+  for (const mask of [
+    { shape: "ellipse", box, feather: 54 },
+    { shape: "ellipse", box, feather: 0 },
+    { shape: "rectangle", box, feather: 20 },
+    {
+      shape: "rectangle",
+      box: { x: 0, y: 0, width: 1, height: 1 },
+      feather: 0,
+    },
+  ] as const) {
+    const masked = edit(html, [
+      { type: "setClip", clipId: "shot", style: { mask } },
+    ]);
+    expect(clip(masked, "shot").style.mask).toEqual(mask);
+    expect(tag(masked, "shot").match(/; mask: /g)).toHaveLength(1);
+    const whole = edit(masked, [
+      { type: "setClip", clipId: "shot", style: { mask: null } },
+    ]);
+    expect(whole).not.toContain("mask");
+    expect(clip(whole, "shot").style.mask).toBeUndefined();
+  }
+  const mask = { shape: "ellipse", box, feather: 54 } as const;
+  const command = CommandSchema.parse({
+    type: "setClip",
+    clipId: "shot",
+    style: { mask },
+  });
+  expect(editLabel([command], parse(html).timeline, "Edit")).toBe(
+    "Set mask to ellipse",
+  );
+  expect(() =>
+    edit(html, [{ type: "setClip", clipId: "lower", style: { mask } }]),
+  ).toThrow("is a Cutroom title");
+  expect(
+    CommandSchema.safeParse({
+      type: "setClip",
+      clipId: "shot",
+      style: { mask: { ...mask, box: { ...box, x: 0.9 } } },
+    }).success,
+  ).toBe(false);
+});

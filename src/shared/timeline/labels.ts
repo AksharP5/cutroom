@@ -19,6 +19,7 @@ import {
   styleDeclarations,
 } from "./elementStyle";
 import type { StyleField } from "./elementStyle";
+import { MASK_SHAPES } from "./mask";
 
 /** How a summary names each style field, in the inspector's words. */
 const STYLE_NAMES = new Map<string, string>(
@@ -39,6 +40,7 @@ const STYLE_NAMES = new Map<string, string>(
     height: "height",
     objectFit: "fit",
     blend: "blend mode",
+    mask: "mask",
   } satisfies Record<StyleField, string>),
 );
 
@@ -498,6 +500,12 @@ export function editLabel(
                 if (field === "blend" && command.style.blend) {
                   parts.push(
                     `Set ${name} to ${BLEND_MODES[command.style.blend].label}`,
+                  );
+                  continue;
+                }
+                if (field === "mask" && command.style.mask) {
+                  parts.push(
+                    `Set ${name} to ${MASK_SHAPES[command.style.mask.shape].toLowerCase()}`,
                   );
                   continue;
                 }

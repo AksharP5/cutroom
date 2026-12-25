@@ -4,6 +4,8 @@ import type { vignetteParameters } from "../../shared/timeline/grade";
 import { usesPreviewColourMatrix } from "../../shared/videoColour";
 import { BLEND_NAMES } from "../../shared/timeline/elementStyle";
 import type { BlendMode } from "../../shared/timeline/elementStyle";
+import { maskPixels } from "../../shared/timeline/mask";
+import type { Mask } from "../../shared/timeline/mask";
 import { PIXEL_DECIMALS, SCALE_DECIMALS } from "../../shared/timeline/scene";
 
 /** One picture as Cutroom places it: the clip's box fills the composition, then CSS moves it. */
@@ -27,6 +29,8 @@ export interface Layer {
   opacity: number;
   /** How the picture mixes with what is drawn beneath it; null draws it over. */
   blend: BlendMode | null;
+  /** The part of the clip's box that shows; null shows it all. */
+  mask: Mask | null;
   /** A dip's `brightness()` filter. */
   brightness: number;
   grade: DrawGrade | null;
@@ -146,7 +150,7 @@ function meetingEdges(
   pixelY: number,
 ) {
   const edges = layers.flatMap((layer, index) => {
-    if (layer.rotation !== 0 || layer.opacity <= 0) return [];
+    if (layer.rotation !== 0 || layer.opacity <= 0 || layer.mask) return [];
     const {
       fit,
       inset,
@@ -374,6 +378,8 @@ uniform bool matted;
 uniform bool showMatte;
 uniform int blend;
 uniform sampler2D backdrop;
+uniform vec4 maskBox;
+uniform vec3 maskFade;
 out vec4 colour;
 ${BLEND}
 vec3 rgbAt(ivec2 texel) {
@@ -384,6 +390,18 @@ vec3 rgbAt(ivec2 texel) {
     texelFetch(cr, texel / 2, 0).r
   );
   return clamp(toRgb * (ycbcr - offset), 0.0, 1.0);
+}
+/** The clip's mask. maskFade is 1 and a rectangle's fades across and down, or 2 and an ellipse's. */
+float maskAlpha() {
+  if (maskFade.x == 0.0) return 1.0;
+  if (maskFade.x == 2.0) {
+    vec2 radius = (maskBox.zw - maskBox.xy) * 0.5;
+    float edge = 1.0 - length((at - maskBox.xy - radius) / radius);
+    return clamp(edge / maskFade.y, 0.0, 1.0);
+  }
+  vec2 inside = min(at - maskBox.xy, maskBox.zw - at);
+  vec2 ramp = clamp(inside / max(maskFade.yz, 0.00001), 0.0, 1.0);
+  return ramp.x * ramp.y;
 }
 float boxCoverage(vec2 lo, vec2 hi) {
   vec2 halfPixel = pixel * 0.5;
@@ -434,6 +452,7 @@ void main() {
   } else if (any(lessThan(at, edges.xy)) || any(greaterThan(at, edges.zw))) discard;
   // The refined matte is upright at the shown picture's size.
   float alpha = matted ? texture(matte, uv).r : 1.0;
+  float masked = maskAlpha();
   uv = (orient * vec3(uv, 1.0)).xy;
   vec3 rgb;
   if (!planes) rgb = texture(luma, uv).rgb;
@@ -453,7 +472,7 @@ void main() {
     colour = vec4(vec3(alpha), 1.0);
     return;
   }
-  colour = vec4(rgb * brightness * opacity * alpha, opacity * alpha) * coverage;
+  colour = vec4(rgb * brightness * opacity * alpha, opacity * alpha) * coverage * masked;
   if (blend > 0) colour = blended(texelFetch(backdrop, ivec2(gl_FragCoord.xy), 0), colour);
 }`;
 
@@ -654,6 +673,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   const backdropUnit = matteUnit + 1;
   gl.uniform1i(uniform("backdrop"), backdropUnit);
   const blend = uniform("blend");
+  const maskBox = uniform("maskBox");
+  const maskFade = uniform("maskFade");
   const matted = uniform("matted");
   const showMatte = uniform("showMatte");
   const grades = new Map<number, WebGLTexture>();
@@ -1073,6 +1094,12 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       right?.at ?? 0,
       bottom?.at ?? 0,
     );
+    const mask = layer.mask && maskPixels(layer.mask, { width, height });
+    if (mask)
+      gl.uniform4f(maskBox, mask.left, mask.top, mask.right, mask.bottom);
+    if (!mask) gl.uniform3f(maskFade, 0, 0, 0);
+    else if (mask.shape === "ellipse") gl.uniform3f(maskFade, 2, mask.fade, 0);
+    else gl.uniform3f(maskFade, 1, mask.across, mask.down);
     gl.uniform1f(opacity, layer.opacity);
     gl.uniform1f(brightness, layer.brightness);
     if (copied) {

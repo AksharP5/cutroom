@@ -495,7 +495,7 @@ export const ClipSchema = z.object({
       "An adjustment layer: a clip that draws nothing itself and applies its region and grade to the picture on the video tracks below it while it plays",
     ),
   style: ElementStyleSchema.default({}).describe(
-    "The clip's inline look, as setClip.style writes it: text style on text elements, fill, corner radius, shadow, blur, layout size, blend mode, and fit on video and images. A field is left out when the clip sets no inline value Cutroom can read; the composition's stylesheets and animation then decide it.",
+    "The clip's inline look, as setClip.style writes it: text style on text elements, fill, corner radius, shadow, blur, layout size, blend mode, mask, and fit on video and images. A field is left out when the clip sets no inline value Cutroom can read; the composition's stylesheets and animation then decide it.",
   ),
   grade: GradeSchema.nullable()
     .default(null)

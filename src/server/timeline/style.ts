@@ -11,6 +11,7 @@ import {
   ElementStyleSchema,
   styleDeclarations,
 } from "../../shared/timeline/elementStyle";
+import { readMask } from "../../shared/timeline/mask";
 import type {
   ElementStyle,
   StyleProperty,
@@ -253,6 +254,7 @@ const READERS: Record<
   "mix-blend-mode": (value) => ({
     blend: BLEND_NAMES.find((name) => BLEND_MODES[name].css === value),
   }),
+  mask: (value) => ({ mask: readMask(value) }),
 };
 
 const EMPTY_ELEMENT_STYLE: Readonly<ElementStyle> = Object.freeze({});
@@ -296,6 +298,7 @@ export function readElementStyle(style: string | undefined): ElementStyle {
       read = { ...read, ...parsed.data };
   }
   if (read.shadow) Object.freeze(read.shadow);
+  if (read.mask) Object.freeze(read.mask);
   if (read.fill && typeof read.fill === "object") Object.freeze(read.fill);
   const frozen = Object.keys(read).length
     ? Object.freeze(read)

@@ -36,6 +36,8 @@ import {
 } from "../grade/luts.ts";
 import type { CubeLut3D } from "@hyperframes/core/color-luts";
 import type { BlendMode } from "../../shared/timeline/elementStyle.ts";
+import { maskPixels } from "../../shared/timeline/mask.ts";
+import type { Mask } from "../../shared/timeline/mask.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
 import { vignetteMask } from "./vignette.ts";
@@ -534,6 +536,30 @@ function blendFilter(mode: BlendMode, opacity = 1) {
   return `lut2=c0=${channel}:c1=${channel}:c2=${channel}`;
 }
 
+/**
+ * One grey frame of a clip's mask, over a picture `size` pixels large that shows `shown` of the
+ * clip's box: each pixel's centre, through the gradient the browser draws there.
+ */
+function maskFilter(
+  mask: Mask,
+  frame: { width: number; height: number },
+  shown: { left: number; top: number; right: number; bottom: number },
+  size: { width: number; height: number },
+) {
+  const drawn = maskPixels(mask, frame);
+  const x = `(${shown.left}+(X+0.5)*${(shown.right - shown.left) / size.width})`;
+  const y = `(${shown.top}+(Y+0.5)*${(shown.bottom - shown.top) / size.height})`;
+  const ramp = (at: string, from: number, to: number, fade: number) =>
+    fade
+      ? `clip(min(${at}-${from},${to}-${at})/${fade},0,1)`
+      : `gte(${at},${from})*lt(${at},${to})`;
+  const alpha =
+    drawn.shape === "ellipse"
+      ? `clip((1-hypot((${x}-${(drawn.left + drawn.right) / 2})/${(drawn.right - drawn.left) / 2},(${y}-${(drawn.top + drawn.bottom) / 2})/${(drawn.bottom - drawn.top) / 2}))/${drawn.fade},0,1)`
+      : `${ramp(x, drawn.left, drawn.right, drawn.across)}*${ramp(y, drawn.top, drawn.bottom, drawn.down)}`;
+  return `color=black:s=${size.width}x${size.height},trim=end_frame=1,format=gray,geq=lum='255*${alpha}+0.5'`;
+}
+
 /** Pixels of transparent margin around a placed picture, so resampling at its edges blends to nothing. */
 const MARGIN = 2;
 
@@ -571,6 +597,7 @@ function placed({
   stream = "v",
   onto,
   blend,
+  mask,
   opaque = false,
 }: {
   index: number;
@@ -587,6 +614,7 @@ function placed({
   stream?: number | "v";
   onto?: string;
   blend?: BlendMode;
+  mask?: Mask;
   /** The picture has no alpha of its own, as a video hasn't. */
   opaque?: boolean;
 }) {
@@ -660,6 +688,7 @@ function placed({
   const fills =
     !!inside &&
     opaque &&
+    !mask &&
     !inside.left &&
     !inside.top &&
     inside.right === frame.width &&
@@ -685,6 +714,11 @@ function placed({
       : []),
     ...(size.width !== crop.width || size.height !== crop.height
       ? [`scale=${size.width}:${size.height}:flags=bicubic`]
+      : []),
+    ...(mask
+      ? [
+          `format=gbrap[w${index}];${maskFilter(mask, frame, shown, size)}[s${index}];[w${index}][s${index}]alphamerge`,
+        ]
       : []),
     ...(target
       ? []
@@ -767,6 +801,7 @@ function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
     piece.still ||
     piece.cutout ||
     piece.blend ||
+    piece.clipMask ||
     piece.cubes.length ||
     placement.opacity < 1
   )
@@ -968,6 +1003,7 @@ async function encodePartAttempt(
         hold: onto ? hold : [],
         onto,
         blend: piece.blend,
+        mask: piece.clipMask,
       });
     }
     // Resizing first can make older FFmpeg versions infer a different source matrix.
@@ -1093,6 +1129,7 @@ async function encodePartAttempt(
         stream: source.stream,
         onto,
         blend: piece.blend,
+        mask: piece.clipMask,
         opaque: !piece.cutout,
       });
     if (onto) throw new Error(`${piece.src} was planned over another picture.`);
@@ -1112,8 +1149,10 @@ async function encodePartAttempt(
     const [only] = layers;
     if (layers.length === 1)
       return draw(only!.piece, only!.input, adjustments, rgb, onto);
-    // A blend reads finished colours, so grades over the stack wait for the whole of it.
-    const over = layers.some(({ piece }) => piece.blend) ? adjustments : [];
+    // A blend or a soft mask reads finished colours, so grades over the stack wait for all of it.
+    const over = layers.some(({ piece }) => piece.blend || piece.clipMask)
+      ? adjustments
+      : [];
     const each = over.length ? [] : adjustments;
     const yuv =
       !rgb &&
