@@ -276,6 +276,19 @@ test("menu keys wrap at the ends and search labels by what was typed", () => {
     menuStep({ ...key("x"), ctrlKey: true }, labels, 0, search),
   ).toBeNull();
   expect(menuStep(key("Enter"), labels, 0, search)).toBeNull();
+  expect(menuStep(key("ArrowRight"), labels, 0, search)).toBeNull();
+
+  // In a grid of three, up and down keep the column, and the short last row still counts.
+  const step = (name: string, index: number) =>
+    menuStep(key(name), labels, index, search, 3);
+  expect(step("ArrowRight", 2)).toBe(3);
+  expect(step("ArrowLeft", 0)).toBe(4);
+  expect(step("ArrowDown", 1)).toBe(4);
+  expect(step("ArrowDown", 2)).toBe(4);
+  expect(step("ArrowDown", 4)).toBe(1);
+  expect(step("ArrowUp", 4)).toBe(1);
+  expect(step("ArrowUp", 0)).toBe(3);
+  expect(step("ArrowUp", 2)).toBe(4);
 });
 
 test("ducking several selected music clips leaves the music out of the voices", () => {

@@ -56,6 +56,7 @@ import type { CurveChannel, CurvePoint } from "./CurveEditor";
 import { ColourWheel } from "./ColourWheel";
 import type { WheelEdit, WheelRange } from "./ColourWheel";
 import { HslSecondaries } from "./HslSecondaries";
+import { drawPresets } from "./presetPictures";
 
 const WHEELS = {
   shadows: "Shadows",
@@ -486,6 +487,89 @@ function MatchSource({
   );
 }
 
+/** The built-in looks, each drawn on the clip's own picture when the menu opens. */
+function PresetRow({
+  projectId,
+  clip,
+  grade,
+  disabled,
+  onChoose,
+}: {
+  projectId: string;
+  clip: Clip;
+  grade: Grade | null;
+  disabled: boolean;
+  onChoose(preset: (typeof GRADE_PRESETS)[number]): void;
+}) {
+  const [pictures, setPictures] = useState<ReadonlyMap<string, ImageData>>();
+  const tall = useTimeline(({ view }) =>
+    view?.size ? view.size.height > view.size.width : false,
+  );
+  const drawing = useRef<AbortController>(undefined);
+  useEffect(() => () => drawing.current?.abort(), []);
+  const draw = () => {
+    drawing.current?.abort();
+    const { signal } = (drawing.current = new AbortController());
+    drawPresets(projectId, clip, grade, signal)
+      .catch((error: unknown) => {
+        if (!signal.aborted) console.warn("The presets were not drawn.", error);
+        return new Map<string, ImageData>();
+      })
+      .then((drawn) => {
+        if (!signal.aborted) setPictures(drawn);
+      });
+  };
+  const preset = GRADE_PRESETS.find((each) =>
+    BASIC.every(({ key }) => (grade?.adjust?.[key] ?? 0) === each.adjust[key]),
+  );
+  return (
+    <Row label="Preset">
+      <SelectMenu
+        label="Preset"
+        value={preset?.id ?? CUSTOM}
+        disabled={disabled}
+        columns={3}
+        onOpen={draw}
+        options={[
+          ...GRADE_PRESETS.map(({ id, label }) => ({
+            value: id,
+            label,
+            picture: <PresetPicture pixels={pictures?.get(id)} tall={tall} />,
+          })),
+          ...(preset ? [] : [{ value: CUSTOM, label: "Custom" }]),
+        ]}
+        onChange={(id) => {
+          const chosen = GRADE_PRESETS.find((each) => each.id === id);
+          if (chosen) onChoose(chosen);
+        }}
+      />
+    </Row>
+  );
+}
+
+function PresetPicture({
+  pixels,
+  tall,
+}: {
+  pixels?: ImageData;
+  tall: boolean;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (pixels) canvas.current?.getContext("2d")?.putImageData(pixels, 0, 0);
+  }, [pixels]);
+  return (
+    <canvas
+      ref={canvas}
+      className="select-picture"
+      data-tall={tall || undefined}
+      width={pixels?.width}
+      height={pixels?.height}
+      aria-hidden
+    />
+  );
+}
+
 export function ColorSection({
   projectId,
   composition,
@@ -596,9 +680,6 @@ export function ColorSection({
   const lutPath = (src: string) =>
     luts?.find((lut) => sourceUrl(composition, lut.path) === src)?.path ?? src;
   const current = grade?.lut ? lutPath(grade.lut.src) : NONE;
-  const preset = GRADE_PRESETS.find((each) =>
-    BASIC.every(({ key }) => (grade?.adjust?.[key] ?? 0) === each.adjust[key]),
-  );
   const chooseLut = (path: string) => {
     if (path === IMPORT) {
       file.current?.click();
@@ -735,22 +816,16 @@ export function ColorSection({
           disabled={locked}
         />
       )}
-      <Row label="Preset">
-        <SelectMenu
-          label="Preset"
-          value={preset?.id ?? CUSTOM}
-          disabled={locked}
-          options={[
-            ...GRADE_PRESETS.map(({ id, label }) => ({ value: id, label })),
-            ...(preset ? [] : [{ value: CUSTOM, label: "Custom" }]),
-          ]}
-          onChange={(id) => {
-            const chosen = GRADE_PRESETS.find((each) => each.id === id);
-            if (chosen)
-              void save(`Apply ${chosen.label} preset`, { preset: chosen.id });
-          }}
-        />
-      </Row>
+      <PresetRow
+        key={clip.id}
+        projectId={projectId}
+        clip={clip}
+        grade={grade}
+        disabled={locked}
+        onChoose={(chosen) =>
+          void save(`Apply ${chosen.label} preset`, { preset: chosen.id })
+        }
+      />
       <Row label="LUT">
         <SelectMenu
           label="LUT"
