@@ -543,6 +543,39 @@ test("changing the export folder refreshes the suggested name and preserves a ty
   await expect(filename).toHaveValue("My name");
 });
 
+test("edits save while a hidden Resolve export runs", async ({
+  page,
+  request,
+}) => {
+  const { project, errors } = await exportable(page, request);
+  const url = `**/api/projects/${project.id}/export`;
+  let release = () => {};
+  await page.route(url, async (route) => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await route.continue();
+  });
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await dialog.getByRole("combobox", { name: "Format" }).click();
+  await page.getByRole("option", { name: /^DaVinci Resolve/ }).click();
+  const sent = page.waitForRequest(url);
+  await dialog.getByRole("button", { name: "Export for Resolve" }).click();
+  await sent;
+  await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+  await page.keyboard.press("m");
+  await expect
+    .poll(() => readFile(join(project.path, "cutroom.json"), "utf8"))
+    .toMatch(/"markers":\s*\[\s*\{/);
+  const exported = page.waitForResponse(url, { timeout: 60_000 });
+  release();
+  expect((await exported).ok()).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test("Export reports a refused pending edit instead of rendering the saved version", async ({
   page,
   request,
