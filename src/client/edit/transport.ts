@@ -81,6 +81,15 @@ export interface RuntimePlayer {
    * may show a quicker stand-in picture first, as long as the exact frame replaces it at rest.
    */
   seek(seconds: number, moving?: boolean): void;
+  /**
+   * Stops playback on the frame at `seconds`, or on the later one it shows by the time it stops,
+   * up to `last`. `later` hears how many frames later.
+   */
+  settle?(
+    seconds: number,
+    stop: { last: number; step: number },
+    later: (frames: number) => void,
+  ): void;
   /** Seconds on the runtime's own clock, which leads at 1x so audio stays in sync. */
   time(at?: DOMHighResTimeStamp): number;
   /** Continuous playback time paired with the instant it was observed in the preview. */
@@ -269,11 +278,25 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
           : clamp(frame);
     }
     cancelAnimationFrame(tick);
-    player?.pause();
-    set({ state: next, frame, held: false, momentary: false });
     const speed = velocity(next);
+    const settles = !speed && previous.kind === "playing" && player?.settle;
+    if (!settles) player?.pause();
+    set({ state: next, frame, held: false, momentary: false });
     if (!speed) {
-      show(frame);
+      if (!settles) return show(frame);
+      const last =
+        settleWithin && settleWithin.first < settleWithin.end
+          ? Math.max(frame, settleWithin.end - 1)
+          : duration - 1;
+      const { fps } = get();
+      settles(
+        frameTime(frame, fps),
+        { last: frameTime(last, fps), step: frameTime(1, fps) },
+        (frames) => {
+          if (get().state === next && get().frame === frame)
+            set({ frame: frame + frames });
+        },
+      );
       return;
     }
     const { first, end } = bounds();
