@@ -183,6 +183,38 @@ function openVideoTrack(
   ];
 }
 
+/** Moves a clip from above the captions on `captions` to a track of its own just under them. */
+export function putUnderCaptions(
+  timeline: Pick<Timeline, "tracks" | "clips">,
+  clip: Clip,
+  captions: number,
+): CommandInput[] {
+  const own = timeline.tracks.find(({ index }) => index === clip.track);
+  // Opening a track under the captions moves the clip's own track up one too.
+  const raised = Math.min(
+    nextTrackIndex(timeline.tracks),
+    ...timeline.tracks
+      .filter(({ kind, index }) => kind === "video" && index > clip.track)
+      .map(({ index }) => index),
+  );
+  const alone = !timeline.clips.some(
+    ({ id, track }) => id !== clip.id && track === clip.track,
+  );
+  return [
+    ...openVideoTrack(timeline, captions),
+    {
+      type: "move",
+      clipIds: [clip.id],
+      trackBy: captions - raised,
+      linked: false,
+      mode: "place",
+    },
+    ...(alone && own?.name === null
+      ? [{ type: "removeTrack", index: raised } as const]
+      : []),
+  ];
+}
+
 /**
  * Where a clip goes to show over the footage from `at` to `at + duration` without cutting anything:
  * the first enabled, unlocked track above the destination with that range free. A picture never

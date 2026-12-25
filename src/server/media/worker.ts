@@ -3,6 +3,7 @@ import { availableParallelism, setPriority } from "node:os";
 import { join } from "node:path";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
+import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import { z } from "zod";
 import { encodePeaks, peakSampleRate } from "./peaks";
 import {
@@ -179,24 +180,34 @@ async function colourTags(video: { height: number; codec: string }) {
     .parse(JSON.parse(z.string().parse(raw))).streams[0];
   const guess = chromeColourGuess(video.height, video.codec);
   const tag = (value: string | undefined, fallback: string) =>
-    value && value !== "unknown" && /^[a-z0-9-]+$/.test(value)
+    value &&
+    value !== "unknown" &&
+    value !== "reserved" &&
+    /^[a-z0-9-]+$/.test(value)
       ? value
       : fallback;
-  return `setparams=colorspace=${tag(stream.color_space, guess)}:color_primaries=${tag(stream.color_primaries, guess)}:color_trc=${tag(stream.color_transfer, "bt709")}:range=${stream.color_range === "pc" ? "pc" : "tv"}`;
+  const matrix = tag(stream.color_space, guess);
+  const primaries = tag(
+    stream.color_primaries,
+    matrix === "bt709" ? "bt709" : guess,
+  );
+  return `setparams=colorspace=${matrix}:color_primaries=${primaries}:color_trc=${tag(stream.color_transfer, "bt709")}:range=${stream.color_range === "pc" ? "pc" : "tv"}`;
 }
 try {
   if (task.kind === "probe") {
-    const raw = await run([
-      task.ffprobe,
-      "-v",
-      "error",
-      ...localMediaInputOptions,
-      "-show_entries",
-      "format=format_name,start_time,duration:stream=codec_type,codec_name,pix_fmt,color_transfer,channels,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,start_time,duration,bit_rate:stream_tags=alpha_mode,DURATION:stream_disposition=attached_pic:stream_side_data=rotation",
-      "-of",
-      "json",
-      task.source,
-    ]);
+    const raw =
+      task.header ??
+      (await run([
+        task.ffprobe,
+        "-v",
+        "error",
+        ...localMediaInputOptions,
+        "-show_entries",
+        "format=format_name,start_time,duration:stream=codec_type,codec_name,pix_fmt,color_transfer,channels,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,start_time,duration,bit_rate:stream_tags=alpha_mode,DURATION:stream_disposition=attached_pic:stream_side_data=rotation",
+        "-of",
+        "json",
+        task.source,
+      ]));
     const probe = z
       .object({
         streams: z.array(
@@ -361,6 +372,9 @@ try {
       "0:v:0",
       "-c",
       "copy",
+      // The start is written in this clock, whose default of milliseconds is off a frame's time.
+      "-movie_timescale",
+      "48000",
       "-movflags",
       "+faststart",
       "-f",
@@ -741,7 +755,7 @@ try {
             "copy",
             // AAC copies exactly; anything else becomes AAC, which MP4 and every browser hold.
             "-c:a",
-            sound ? "copy" : "aac",
+            ...(sound ? ["copy"] : AAC_ENCODER),
             ...(sound ? [] : ["-b:a", "256k"]),
             "-movflags",
             "+faststart",

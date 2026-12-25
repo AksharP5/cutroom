@@ -8,6 +8,8 @@ import { clipName } from "../../shared/timeline/labels";
 import { canBecomeLook, layerToLook } from "../../shared/timeline/look";
 import { ApiError, api, json } from "../api";
 import { freezeAt } from "./keys";
+import { beatsIn } from "../../shared/timeline/beats";
+import { editBeats, useBeats } from "./beats";
 import { clipMenuItems } from "./clipMenu";
 import { copyGrade, hasCopiedGrade, pasteGrade } from "./copyGrade";
 import { editTimeline, hasClipboard, stillOpen, useTimeline } from "./timeline";
@@ -15,6 +17,7 @@ import { copiedStyle, copyStyle, pasteStyle } from "./copyStyle";
 import { addClipVersion } from "./versions";
 import { useTransport } from "./transport";
 import { silenceUnderRecording } from "../../shared/timeline/sync";
+import { previewMediaPath } from "../../shared/media";
 
 const PlanSchema = z.object({
   label: z.string(),
@@ -124,8 +127,7 @@ async function applyPlan(
     );
   } catch (error) {
     dismiss();
-    if (!(error instanceof ApiError)) throw error;
-    showToast(error.message);
+    showToast(error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -157,8 +159,14 @@ function muteCamera(
 }
 
 /** The Media row listing a clip's file, when the panel shows it. */
-function mediaRow(clip: Clip | undefined) {
-  const path = clip?.src?.replace(/^\.\//, "");
+function mediaRow(composition: string, clip: Clip | undefined) {
+  const path =
+    clip?.src &&
+    previewMediaPath(
+      composition,
+      clip.src,
+      useWorkspace.getState().fileChanges,
+    );
   const row = path
     ? document.querySelector<HTMLElement>(
         `.media-row[data-path="${CSS.escape(path)}"]`,
@@ -181,6 +189,7 @@ export function openClipMenu(
   if (!view) return;
   const { gap } = selection;
   const row = mediaRow(
+    view.composition,
     clicked ?? view.timeline.clips.find((clip) => selection.ids.has(clip.id)),
   );
   openContextMenu(
@@ -253,6 +262,13 @@ export function openClipMenu(
           () => measureBeds(projectId, view.composition, "carve", beds, voices),
           `Carving ${bedNames(beds)}…`,
         ),
+      beats: beatsIn(
+        useBeats.getState().files,
+        view.composition,
+        view.timeline.fps,
+      ),
+      onBeats: (clip, edit) =>
+        void editBeats(projectId, view.composition, clip, edit),
       onSync: (clips) =>
         void applyPlan(
           projectId,

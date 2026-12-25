@@ -1,6 +1,10 @@
 import type { z } from "zod";
 import { withoutFlatHolds } from "./mix";
-import { KEYFRAME_PROPERTIES, KeyframeValueSchemas } from "./schema";
+import {
+  KEYFRAME_PROPERTIES,
+  KeyframeValueSchemas,
+  MAX_KEYFRAMES,
+} from "./schema";
 import type {
   Clip,
   KeyframeEase,
@@ -8,7 +12,8 @@ import type {
   Keyframes,
   NamedEase,
 } from "./schema";
-import { transformStyle } from "./transform";
+import { styleDeclarations } from "./elementStyle";
+import { cropFilter, transformStyle } from "./transform";
 
 export type KeyframeValues = {
   [P in KeyframeProperty]: z.output<(typeof KeyframeValueSchemas)[P]>;
@@ -444,6 +449,65 @@ export function setKeyframe<P extends KeyframeProperty>(
   );
 }
 
+export type PathPoint = Point & { frame: number };
+
+/** Points of a path whose straight moves pass within `tolerance` of all the others. */
+function thinPath(points: readonly PathPoint[], tolerance: number) {
+  const kept = new Set([0, points.length - 1]);
+  const spans: [number, number][] = [[0, points.length - 1]];
+  for (let span = spans.pop(); span; span = spans.pop()) {
+    const [first, last] = span;
+    const from = points[first]!;
+    const to = points[last]!;
+    let far = { index: 0, by: tolerance };
+    for (let index = first + 1; index < last; index++) {
+      const { frame, x, y } = points[index]!;
+      const at = lerpPoint(
+        from,
+        to,
+        (frame - from.frame) / (to.frame - from.frame),
+      );
+      const by = Math.hypot(x - at.x, y - at.y);
+      if (by > far.by) far = { index, by };
+    }
+    if (!far.index) continue;
+    kept.add(far.index);
+    spans.push([first, far.index], [far.index, last]);
+  }
+  return points.filter((_, index) => kept.has(index));
+}
+
+/** Position keyframes along `points`, in place of the ones between the first point and the last. */
+export function recordMove(
+  clip: Clip,
+  points: readonly PathPoint[],
+  tolerance: number,
+): Clip {
+  const track = tracksOf(clip).position ?? [];
+  const start = points[0]!.frame;
+  const end = points.at(-1)!.frame;
+  const others = track.filter(({ frame }) => frame < start || frame > end);
+  let path = thinPath(points, tolerance);
+  for (
+    let reach = tolerance || 0.5;
+    path.length + others.length > MAX_KEYFRAMES && path.length > 2;
+    reach *= 2
+  )
+    path = thinPath(points, reach);
+  return withTrack(
+    clip,
+    "position",
+    [
+      ...others,
+      ...path.map(({ frame, x, y }) => ({
+        frame,
+        value: { x, y },
+        ease: frame === end ? easeInto(track, end) : ("linear" as const),
+      })),
+    ].sort((a, b) => a.frame - b.frame),
+  );
+}
+
 /** Removes the keyframe at `frame`; the last one leaves its value as the static value. */
 export function removeKeyframe<P extends KeyframeProperty>(
   clip: Clip,
@@ -527,7 +591,7 @@ export function shiftKeyframes(
 }
 
 /**
- * Keyframes for the same media at another constant speed: each moves to the nearest whole frame.
+ * Keyframes for the same media at another speed: each moves to the nearest whole frame.
  * Keyframes that would share a frame stay one frame apart, in order.
  */
 export function retimeKeyframes(
@@ -554,7 +618,10 @@ export function retimeKeyframes(
 }
 
 const CSS: {
-  [P in KeyframeProperty]: (value: KeyframeValues[P]) => [string, string];
+  [P in KeyframeProperty]: (
+    value: KeyframeValues[P],
+    filter?: string,
+  ) => [string, string];
 } = {
   position: ({ x, y }) => ["translate", `${x}px ${y}px`],
   scale: ({ x, y }) => [
@@ -562,19 +629,29 @@ const CSS: {
     transformStyle({ scaleX: x, scaleY: y, rotation: null, crop: null }).scale!,
   ],
   rotation: (degrees) => ["rotate", `${degrees}deg`],
-  crop: (crop) => [
-    "clip-path",
-    transformStyle({ scaleX: null, scaleY: null, rotation: null, crop })[
-      "clip-path"
-    ]!,
-  ],
+  crop: (crop, filter) =>
+    filter
+      ? ["filter", `${cropFilter(crop)} ${filter}`]
+      : [
+          "clip-path",
+          transformStyle({ scaleX: null, scaleY: null, rotation: null, crop })[
+            "clip-path"
+          ]!,
+        ],
   opacity: (opacity) => ["opacity", String(opacity)],
 };
-/** The CSS longhand and value that draw a property's value, for the stylesheet and drafts. */
+/**
+ * The CSS longhand and value that draw a property's value, for the stylesheet and drafts. A crop
+ * goes ahead of the clip's shadow when `filter` has one.
+ */
 export const keyframeCss = <P extends KeyframeProperty>(
   property: P,
   value: KeyframeValues[P],
-) => CSS[property](value);
+  filter?: string,
+) => CSS[property](value, filter);
+/** The shadow and blur of a clip with a shadow, which its keyframed crop is drawn ahead of. */
+export const shadowFilter = ({ style }: Pick<Clip, "style">) =>
+  (style.shadow && styleDeclarations(style).filter) ?? undefined;
 
 /**
  * A clip's length in seconds. The runtime takes `data-duration` off a nested composition as it

@@ -331,7 +331,11 @@ const result = <T>(schema: z.ZodType<T>, value: unknown) => {
     .parse(value).structuredContent.result;
 };
 
-/** How far red stands above blue in the caption band: the yellow highlight raises it. */
+/**
+ * How far red stands above blue in the caption band: the yellow highlight raises it. The band turns
+ * to RGB before it shrinks, because some FFmpeg builds read a BT.709 video as BT.601 when one step
+ * does both and shrinks it this far.
+ */
 const warmth = async (path: string, frames: number[] = [0]) => {
   const { stdout } = await promisify(execFile)(
     "ffmpeg",
@@ -341,7 +345,7 @@ const warmth = async (path: string, frames: number[] = [0]) => {
       "-i",
       path,
       "-vf",
-      `select=${frames.map((frame) => `eq(n\\,${frame})`).join("+")},${BAND},scale=1:1:flags=area,format=rgb24`,
+      `select=${frames.map((frame) => `eq(n\\,${frame})`).join("+")},${BAND},format=rgb24,scale=1:1:flags=area`,
       "-fps_mode",
       "passthrough",
       "-f",
@@ -923,6 +927,48 @@ test("a split captions clip shows its lines on both pieces, through a nudge, a t
   await expect
     .poll(() => lines(probes))
     .toEqual([true, true, true, false, true]);
+});
+
+test("a piece of split captions trimmed shorter shows its lines again when it is made longer", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Trimmed captions piece");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  const { clipId } = CaptionsViewSchema.parse(await generated.json());
+  const edit = async (...commands: CommandInput[]) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (await request.get(`${path}/timeline`)).json(),
+    );
+    const saved = await request.post(`${path}/commands`, {
+      data: { expectedRevision: revision, commands },
+    });
+    expect(saved.ok(), await saved.text()).toBe(true);
+  };
+  // The cues play 0.5-2, 2.5-4 and 4.5-6 s.
+  await edit({ type: "split", clipIds: [clipId], at: 4.2 * FPS });
+  await edit({ type: "trim", clipId, edge: "end", to: 2 * FPS });
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const shown = page
+    .frameLocator("iframe[data-live]")
+    .locator(".caption-group:visible");
+  await seek(page, 5 * FPS);
+  await expect(shown).toHaveText("Keep the ending");
+  await seek(page, 3 * FPS);
+  await expect(shown).toHaveCount(0);
+
+  await edit({ type: "trim", clipId, edge: "end", to: 4 * FPS });
+  await expect(shown).toHaveText("Cut these words");
 });
 
 test("each piece of a split captions clip shows its lines in a duplicate of the timeline, where each plays its own file", async ({
@@ -2062,6 +2108,109 @@ test("B-roll placed on top and a new title leave the captions showing, and Undo 
   await page.getByRole("region", { name: "Timeline" }).focus();
   await page.keyboard.press("Control+z");
   await expect.poll(stacked).toEqual([["video"], ["video"], ["captions"]]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).timeline).toEqual(before);
+});
+
+test("footage placed over captions says from when it covers them, and can go under them instead", async ({
+  page,
+  request,
+}, info) => {
+  const captioned = async (
+    name: string,
+    frame: { width: number; height: number },
+  ) => {
+    const project = await footageProject(request, name, { frame });
+    const path = `/api/cutroom/projects/${project.id}`;
+    const imported = await request.post(`${path}/transcripts/subtitles`, {
+      data: {
+        mediaPath: "talk.mp4",
+        elementId: "talk",
+        format: "srt",
+        text: SRT,
+      },
+    });
+    const { id: transcriptId } = z
+      .object({ id: z.string() })
+      .parse(await imported.json());
+    const generated = await request.post(`${path}/captions`, {
+      data: { action: "generate", transcriptId },
+    });
+    expect(generated.ok(), await generated.text()).toBe(true);
+    const read = async () =>
+      TimelineViewSchema.parse(
+        await (await request.get(`${path}/timeline`)).json(),
+      );
+    const place = async (id: string, at: number, duration: number) => {
+      const { timeline, revision } = await read();
+      const track = Math.max(...timeline.tracks.map(({ index }) => index)) + 1;
+      const response = await request.post(`${path}/commands`, {
+        data: {
+          expectedRevision: revision,
+          commands: [
+            { type: "setTrack", index: track, kind: "video" },
+            {
+              type: "insert",
+              track,
+              at,
+              clip: { id, kind: "video", src: "talk.mp4", duration },
+            },
+          ],
+        },
+      });
+      expect(response.ok(), await response.text()).toBe(true);
+      return TimelineViewSchema.parse(await response.json()).notices;
+    };
+    return { project, read, place };
+  };
+
+  // Landscape footage on a portrait frame sits above the caption line.
+  const portrait = await captioned("Portrait", { width: 1080, height: 1920 });
+  expect(await portrait.place("wide", 30, 90)).toBeUndefined();
+
+  const wide = { width: 1920, height: 1080 };
+  const quiet = await captioned("Nothing more to cover", wide);
+  // The last words end at 6 s, frame 180.
+  expect(await quiet.place("after", 185, 20)).toBeUndefined();
+  await quiet.place("cover", 30, 75);
+  expect(await quiet.place("again", 40, 20)).toBeUndefined();
+
+  const { project, read, place } = await captioned("Landscape", wide);
+  expect(await place("cover", 30, 75)).toEqual([
+    "Covers the captions from 00:00:01:00.",
+  ]);
+
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const preview = page.frameLocator("iframe[data-live]");
+  await shownAt(page, preview, 75, "[Cut] these words");
+  const before = (await read()).timeline;
+  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await page
+    .locator('.media-row[data-path="talk.mp4"]')
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Place on top" }).click();
+  await expect(
+    page.getByText("Covers the captions from 00:00:03:15."),
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath("covers-captions.png") });
+  const order = async () => {
+    const { clips } = (await read()).timeline;
+    const added = clips.find(
+      ({ id }) => !before.clips.some((clip) => clip.id === id),
+    );
+    const captions = clips.find((clip) => clip.captions)!;
+    return added && Math.sign(added.track - captions.track);
+  };
+  expect(await order()).toBe(1);
+  const placed = (await read()).timeline;
+  await page.getByRole("button", { name: "Put under captions" }).click();
+  await expect.poll(order).toBe(-1);
+  expect((await read()).timeline.tracks).toHaveLength(placed.tracks.length);
+
+  await page.getByRole("region", { name: "Timeline" }).focus();
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).timeline).toEqual(placed);
   await page.keyboard.press("Control+z");
   await expect.poll(async () => (await read()).timeline).toEqual(before);
 });

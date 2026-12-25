@@ -37,7 +37,7 @@ import {
 } from "../../shared/timeline/loudness.ts";
 
 /** Changes whenever the way a mix is rendered or measured changes. */
-const VERSION = 2;
+const VERSION = 3;
 /** Rendered group WAVs a project keeps, about eight 22-minute tracks. */
 const MAX_UNIT_BYTES = 4 * 1024 ** 3;
 const MAX_REPORTS = 100;
@@ -111,10 +111,11 @@ async function scan() {
   await mkdirWithinProjectAsync(input.projectDir, input.cacheDir);
   const dir = await mkdtemp(join(input.cacheDir, ".work-"));
   work = dir;
+  const downloads = join(dir, "downloads");
   const compiled = await compileForRender(
     input.projectDir,
     join(input.projectDir, input.entryFile),
-    join(dir, "downloads"),
+    downloads,
     {
       entryFile: input.entryFile,
       variables: wav?.variables,
@@ -194,12 +195,18 @@ async function scan() {
   const seconds = samples / AUDIO_SAMPLE_RATE;
   const files = new Map<string, Promise<unknown>>();
   const fileStamp = (src: string) => {
+    const downloaded = compiled.externalAssets.get(src);
     const stamp =
       files.get(src) ??
-      stat(resolveProjectRelativeSrc(src, input.projectDir)).then(
-        ({ size, mtimeMs }) => [size, mtimeMs],
-        () => null,
-      );
+      (downloaded
+        ? // Each scan downloads web media again, so only its contents say whether it changed.
+          readFile(downloaded).then((bytes) =>
+            createHash("sha256").update(bytes).digest("hex"),
+          )
+        : stat(resolveProjectRelativeSrc(src, input.projectDir)).then(
+            ({ size, mtimeMs }) => [size, mtimeMs],
+            () => null,
+          ));
     files.set(src, stamp);
     return stamp;
   };
@@ -248,10 +255,14 @@ async function scan() {
     const after = Math.floor((45 * prepared) / total);
     if (after > before) progress("Rendering tracks", 10 + after);
   };
-  await Promise.all(
+  // Each render is opened as it is chosen: another scan may clear it from the cache before the mix.
+  const reads = await Promise.all(
     planned.map(async (unit, index) => {
-      if (await stat(unitPath(unit.key)).catch(() => null))
-        return advance(unit.elements.length);
+      const cached = await open(unitPath(unit.key)).catch(() => null);
+      if (cached) {
+        advance(unit.elements.length);
+        return cached;
+      }
       const kept = join(dir, `unit-${index}.wav`);
       const lease =
         wav && unit.elements.filter((audio) => audio.fxChain).length > 1
@@ -276,10 +287,13 @@ async function scan() {
             if (stage === "prepare" && done) advance(1);
           },
         },
+        downloads,
       ).finally(() => lease?.release());
       if (!result.success)
         throw new Error(result.error ?? "The mix could not be rendered.");
+      const rendered = await open(kept);
       await rename(kept, unitPath(unit.key));
+      return rendered;
     }),
   );
   signal.throwIfAborted();
@@ -317,9 +331,6 @@ async function scan() {
   progress("Mixing stems", 60);
   const outputs = [...heard, "main"].map((name) => join(dir, `${name}.wav`));
   if (heard.length) {
-    const reads = await Promise.all(
-      planned.map(({ key }) => open(unitPath(key))),
-    );
     const writes = await Promise.all(outputs.map((path) => open(path, "w")));
     try {
       const header = Buffer.alloc(4096);

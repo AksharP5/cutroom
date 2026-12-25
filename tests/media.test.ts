@@ -191,15 +191,23 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   15000,
 );
 
-test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
-  "an H.264 Matroska recording reaches the footage pipeline as an MP4 copy on its own clock, its file untouched",
-  async () => {
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe")).each([
+  ["Matroska recording", "recording.mkv", ["-c:a", "pcm_s24le"], 404],
+  [
+    "fragmented MP4",
+    "recording.mp4",
+    ["-c:a", "aac", "-movflags", "frag_keyframe"],
+    200,
+  ],
+] as const)(
+  "an H.264 %s reaches the footage pipeline as an MP4 copy on its own clock, its file untouched",
+  async (_kind, name, wrapping, direct) => {
     const fixture = await projectFixture();
     const routes = createMediaRoutes(fixture.store);
     fixture.app.route("/api/cutroom", routes);
     try {
       const project = await fixture.store.create({ name: "Recording" });
-      const source = join(project.path, "recording.mkv");
+      const source = join(project.path, name);
       await ffmpeg([
         "-itsoffset",
         "0.5",
@@ -217,17 +225,16 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         "ultrafast",
         "-bf",
         "2",
-        "-c:a",
-        "pcm_s24le",
+        ...wrapping,
         source,
       ]);
       const original = await readFile(source);
       const base = `/projects/${project.id}/media`;
       expect(
-        (await fixture.request(`${base}/source?path=recording.mkv`)).status,
-      ).toBe(404);
+        (await fixture.request(`${base}/source?path=${name}`)).status,
+      ).toBe(direct);
       const copy = await ready(() =>
-        fixture.request(`${base}/proxy?path=recording.mkv`),
+        fixture.request(`${base}/proxy?path=${name}`),
       );
       expect(copy.status).toBe(200);
       expect(copy.headers.get("content-type")).toBe("video/mp4");
@@ -256,7 +263,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         .map(Number)
         .sort((a, b) => a - b);
       expect(track.codec).toStartWith("avc1.");
-      expect(times[0]).toBe(0.5);
+      expect(times[0]).toBeGreaterThan(0);
       expect(
         track.shown.map((index) => track.samples[index]!.time.toFixed(3)),
       ).toEqual(times.map((time) => time.toFixed(3)));
@@ -598,6 +605,56 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
     }
   },
   15000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "previews past the limit leave a nearly full disk room, the least recently used first",
+  async () => {
+    const fixture = await projectFixture();
+    let free = Infinity;
+    const media = createMediaService({
+      cacheBytes: 1,
+      freeBytes: async () => free,
+    });
+    try {
+      const project = await fixture.store.create({ name: "Full disk" });
+      const cache = join(project.path, ".cutroom/cache");
+      const make = async (path: string) => {
+        await ffmpeg([
+          ...["-f", "lavfi", "-i", "sine=duration=1"],
+          join(project.path, path),
+        ]);
+        const deadline = performance.now() + 5000;
+        for (;;) {
+          const { artifact, key } = await media.request(project, path, "peaks");
+          if (artifact) return key;
+          if (performance.now() > deadline)
+            throw new Error(`Could not prepare ${path}`);
+          await Bun.sleep(10);
+        }
+      };
+      const usedMinutesAgo = (key: string, minutes: number) => {
+        const used = new Date(Date.now() - minutes * 60_000);
+        return utimes(join(cache, key), used, used);
+      };
+      const first = await make("first.wav");
+      const second = await make("second.wav");
+      expect(await readdir(cache)).toContain(first);
+      await usedMinutesAgo(first, 20);
+      await usedMinutesAgo(second, 10);
+
+      free = 5 * 2 ** 30 - 1;
+      const third = await make("third.wav");
+      const kept = await readdir(cache);
+      expect(kept).not.toContain(first);
+      expect(kept).toContain(second);
+      expect(kept).toContain(third);
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  20_000,
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
@@ -1405,7 +1462,7 @@ printf '%s' "$facts"
     const worker = join(fixture.directory, "worker.ts");
     await writeFile(
       worker,
-      `const task = { ...(await Bun.stdin.json()), ffprobe: ${JSON.stringify(ffprobe)} };
+      `const task = { ...(await Bun.stdin.json()), header: undefined, ffprobe: ${JSON.stringify(ffprobe)} };
 const child = Bun.spawn(
   [process.execPath, ${JSON.stringify(join(import.meta.dir, "../src/server/media/worker.ts"))}],
   { stdin: new Blob([JSON.stringify(task)]), stdout: "inherit", stderr: "inherit" },

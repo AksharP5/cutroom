@@ -1,4 +1,4 @@
-// Modified by Cutroom to export the exact audio read, the render host and the effect pre-roll.
+// Modified by Cutroom to export the exact audio read, the encoder check, the render host, the effect pre-roll and its HDR colour filters.
 /**
  * @hyperframes/engine
  *
@@ -256,6 +256,7 @@ export {
   packageHls,
   detectGpuEncoder,
   getCachedGpuEncoder,
+  gpuEncoderFor,
   ENCODER_PRESETS,
   getEncoderPreset,
   PRORES_PROFILES,
@@ -346,6 +347,7 @@ export {
   isVideoFrameFormat,
   EXTRACT_CACHE_MIN_AGE_MS,
   sdrCanvasColourFilters,
+  hdrCanvasColourFilters,
   buildVideoLayerInput,
   type VideoLayerInput,
 } from "./services/videoFrameExtractor.js";

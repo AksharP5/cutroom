@@ -1,4 +1,5 @@
 import type { TranscriptView } from "../../shared/project";
+import { SENTENCE_END } from "../../shared/repeats";
 
 export type ScriptWord = TranscriptView["words"][number] & {
   index: number;
@@ -11,8 +12,6 @@ export type ScriptLine = {
   start: number | null;
   words: ScriptWord[];
 };
-
-const SENTENCE_END = /[.!?…。！？]["'”’)\]]*$/;
 
 export function scriptLines(
   view: TranscriptView,

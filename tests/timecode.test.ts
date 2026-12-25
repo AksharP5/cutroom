@@ -4,6 +4,7 @@ import {
   parseTimecode,
   quietTimecode,
 } from "../src/shared/timeline/timecode";
+import { timecode } from "../src/client/api";
 
 const ntsc24 = { num: 24000, den: 1001 };
 const ntsc30 = { num: 30000, den: 1001 };
@@ -18,6 +19,12 @@ test("timecode counts frames at the nominal rate, without drop frames", () => {
   expect(formatTimecode(24, ntsc24)).toBe("00:00:01:00");
   expect(formatTimecode(1799, ntsc30)).toBe("00:00:59:29");
   expect(formatTimecode(1800, ntsc30)).toBe("00:01:00:00");
+});
+
+test("a time in the Script panel shows the hundredth it is on", () => {
+  expect(timecode(8.29)).toBe("00:08.29");
+  expect(timecode(61.13)).toBe("01:01.13");
+  expect(timecode(59.999)).toBe("00:59.99");
 });
 
 test("typed digits fill from the right", () => {

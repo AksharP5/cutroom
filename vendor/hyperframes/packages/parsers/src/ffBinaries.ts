@@ -1,3 +1,5 @@
+// Modified by Cutroom to name the AAC encoder's search method and let a host answer what ffprobe says
+// about a file from one read of its own.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, mkdtempSync, openSync, readSync, rmdirSync } from "node:fs";
@@ -36,6 +38,12 @@ import { assertLiteralMediaInput } from "./literalMediaInput.js";
 
 export const FFMPEG_PATH_ENV = "HYPERFRAMES_FFMPEG_PATH";
 export const FFPROBE_PATH_ENV = "HYPERFRAMES_FFPROBE_PATH";
+
+/**
+ * FFmpeg's AAC encoder and its search method. FFmpeg 9 made another method the default, which never
+ * finishes some 384 kbps sound that follows silence. This one was the default before.
+ */
+export const AAC_ENCODER = ["aac", "-aac_coder", "twoloop"] as const;
 
 export type FfBinaryName = "ffmpeg" | "ffprobe";
 
@@ -445,6 +453,17 @@ export function mediaInputFormatArgs(
   }
   return ["-format_whitelist", allowed(formats)];
 }
+
+let headerReader: ((filePath: string) => Promise<string>) | undefined;
+
+/** Has the host answer probes of a local file: ffprobe's JSON for the format and every stream, tags and dispositions included. */
+export function setMediaHeaderReader(reader: typeof headerReader): void {
+  headerReader = reader;
+}
+
+/** The host's answer for a local file, or undefined when no host reads for this process. */
+export const hostMediaHeader = (filePath: string): Promise<string> | undefined =>
+  headerReader?.(filePath);
 
 export function mediaInputArgs(
   listingBinary: string,

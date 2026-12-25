@@ -57,7 +57,7 @@ test("a font file that takes longer than the wait still arrives once the server 
   }
 });
 
-test("a page keeps its fonts when its words change but not its characters", async () => {
+test("a page keeps its fonts when its words change but not its characters, or lose some it is asked to keep", async () => {
   const cache = await mkdtemp(join(tmpdir(), "cutroom-fonts-"));
   const { HYPERFRAMES_FONT_CACHE_DIR } = process.env;
   process.env.HYPERFRAMES_FONT_CACHE_DIR = cache;
@@ -77,17 +77,22 @@ test("a page keeps its fonts when its words change but not its characters", asyn
     },
     { preconnect: fetch.preconnect },
   );
-  const fonts = async (words: string) =>
+  const fonts = async (words: string, keptCharacters?: Set<string>) =>
     /<style data-hyperframes-deterministic-fonts[^>]*>[^<]*/.exec(
       await injectDeterministicFontFaces(
         `<html><head><style>p{font-family:Inter}</style></head><body><p>${words}</p></body></html>`,
-        { fetchImpl },
+        { fetchImpl, keptCharacters },
       ),
     )?.[0];
   try {
     const first = await fonts("Quick wax");
     expect(first).toContain("font-style: italic");
     expect(await fonts("Wax quick")).toBe(first);
+
+    const kept = new Set<string>();
+    const whole = await fonts("Quick wax, café 東京", kept);
+    expect(await fonts("Wax", kept)).toBe(whole);
+    expect(await fonts("Wax")).not.toBe(whole);
   } finally {
     if (HYPERFRAMES_FONT_CACHE_DIR === undefined)
       delete process.env.HYPERFRAMES_FONT_CACHE_DIR;
@@ -95,3 +100,32 @@ test("a page keeps its fonts when its words change but not its characters", asyn
     await rm(cache, { recursive: true });
   }
 });
+
+test("a font file that stops arriving partway is given up on, and the next one is not waited for", async () => {
+  let asked = 0;
+  const server = Bun.serve({
+    port: 0,
+    fetch() {
+      asked++;
+      return new Response(
+        new ReadableStream({
+          async start(controller) {
+            controller.enqueue(new TextEncoder().encode("first "));
+            await Bun.sleep(100);
+            controller.enqueue(new TextEncoder().encode("second"));
+          },
+        }),
+      );
+    },
+  });
+  try {
+    const fetchFont = createPreviewFontFetch({ stallMs: 300 });
+    const url = server.url.href;
+    const response = await fetchFont(url);
+    await expect(response.text()).rejects.toThrow("did not answer");
+    await expect(fetchFont(url)).rejects.toThrow("a moment ago");
+    expect(asked).toBe(1);
+  } finally {
+    await server.stop(true);
+  }
+}, 2000);

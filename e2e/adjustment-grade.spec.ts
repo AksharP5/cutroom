@@ -195,6 +195,63 @@ async function exportedPixels(
   });
 }
 
+test("a scene that ends while a graded layer plays over it stays off the picture afterwards", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Scene under a look", width, height, duration: 8 },
+      })
+    ).json(),
+  );
+  const scene = (name: string, colour: string) =>
+    writeFile(
+      join(project.path, `${name}.html`),
+      `<template><div data-composition-id="${name}" data-no-timeline data-duration="1" data-fps="30" data-width="640" data-height="360" style="position:relative;width:640px;height:360px;background:${colour}"></div></template>`,
+    );
+  const mount = (name: string, start: number, duration: number) =>
+    `<div id="${name}" class="clip" data-composition-id="${name}" data-composition-src="${name}.html" data-start="${start}" data-duration="${duration}" data-track-index="1" data-width="640" data-height="360" style="position:absolute;inset:0"></div>`;
+  await Promise.all([
+    scene("early", "#90d030"),
+    scene("late", "#ec40a0"),
+    writeFile(
+      join(project.path, "index.html"),
+      `<!doctype html><html><body style="margin:0"><main data-composition-id="main" data-no-timeline data-duration="8" data-fps="30" data-width="640" data-height="360" style="position:relative;width:640px;height:360px">
+  <div id="base" class="clip" data-start="0" data-duration="8" data-track-index="0" style="position:absolute;inset:0;background:#40a0c0"></div>
+  ${mount("early", 0.2, 0.8)}
+  ${mount("late", 6, 1)}
+  <div id="look" class="clip" data-cutroom-adjustment data-start="0" data-duration="7.5" data-track-index="2" data-color-grading='{"adjust":{"exposure":-1}}'></div>
+</main></body></html>`,
+    ),
+  ]);
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  const shown = async () => (await viewerPixels(page, [[0.5, 0.5]]))[0];
+  await seekFrame(page, 15);
+  await expect.poll(shown).toEqual([72, 104, 24]);
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  await expect(
+    page
+      .frameLocator("iframe[data-live]")
+      .locator('[data-composition-id="early"]:empty'),
+  ).toHaveCount(1);
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(shown).toEqual([32, 80, 96]);
+  for (const [frame, pixel] of [
+    [15, [72, 104, 24]],
+    [195, [118, 32, 80]],
+    [230, [64, 160, 192]],
+  ] as const) {
+    await seekFrame(page, frame);
+    await expect.poll(shown).toEqual(pixel);
+  }
+  await expect(page.locator(".toast")).toHaveCount(0);
+});
+
 for (const native of [true, false])
   test(`grades the dissolve${native ? " and lower title in native preview" : " in the GPU pipeline without HTML-in-Canvas, under an ungraded lower title,"} and MP4`, async ({
     page,
@@ -495,6 +552,7 @@ test("grades lower footage in the GPU pipeline without HTML-in-Canvas", async ({
 for (const [kind, photo] of [
   ["photo", '<img src="photo.png"'],
   ["CSS background", "<div data-photo"],
+  ["CSS background from an imported stylesheet", "<div data-imported"],
 ] as const)
   test(`shows a ${kind} that plays under an adjustment graded in the native preview`, async ({
     page,
@@ -512,13 +570,17 @@ for (const [kind, photo] of [
       "1",
       join(project.path, "photo.png"),
     ]);
+    await writeFile(
+      join(project.path, "photo.css"),
+      "[data-imported] { background: url(photo.png); }",
+    );
     const index = join(project.path, "index.html");
     const html = await readFile(index, "utf8");
     await writeFile(
       index,
       html.replace(
         '<div id="look"',
-        `<style>[data-photo] { background: url(photo.png); }</style>${photo} id="photo" class="clip" data-start="0" data-duration="3" data-track-index="1" style="position:absolute;top:0;left:0;width:140px;height:90px">${kind === "photo" ? "" : "</div>"}$&`,
+        `<style>@import "photo.css"; [data-photo] { background: url(photo.png); }</style>${photo} id="photo" class="clip" data-start="0" data-duration="3" data-track-index="1" style="position:absolute;top:0;left:0;width:140px;height:90px">${kind === "photo" ? "" : "</div>"}$&`,
       ),
     );
     await page.goto("/#project/" + project.id);

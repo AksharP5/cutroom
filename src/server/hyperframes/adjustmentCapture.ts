@@ -96,6 +96,9 @@ export function adjustmentCapture(index: typeof spanIndex) {
       };
     };
     __player?: { getTime(): number; isPlaying(): boolean };
+    __HF_VIRTUAL_TIME__?: {
+      originalSetTimeout(callback: () => void, ms: number): number;
+    };
   };
   type CaptureCanvas = HTMLCanvasElement & { requestPaint(): void };
   type CaptureContext = CanvasRenderingContext2D & {
@@ -117,9 +120,9 @@ export function adjustmentCapture(index: typeof spanIndex) {
     value: string;
     grading: { lut?: { src?: string; intensity?: number } };
   };
+  type Looks = Map<number, Grade>;
   type Band = {
     track: number;
-    order: number;
     group: HTMLDivElement;
     output: HTMLDivElement;
     source: HTMLCanvasElement;
@@ -128,20 +131,34 @@ export function adjustmentCapture(index: typeof spanIndex) {
   };
   type Scene = {
     root: HTMLElement;
+    looks: Looks;
     capture: CaptureCanvas;
     context: CaptureContext;
     bands: Band[];
-    moved: { element: Element; slot: Comment }[];
+    /** What follows `mark` in a band belongs back at `slot`. */
+    moved: { mark: Comment; slot: Comment }[];
+    /**
+     * Whether its canvases have been drawn once. Chromium shows a canvas empty in the frame it is
+     * made or resized, so clips move into it a frame later.
+     */
+    drawn: boolean;
   };
   const scenes = new Map<HTMLElement, Scene>();
+  /** Canvases without clips, kept for the next look that needs as many of the same size. */
+  const spare = new Map<HTMLElement, Scene>();
+  /** Seconds before a look starts that playback gets its canvases ready. */
+  const lead = 0.2;
+  let made = 0;
   const fill =
     "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
   let grades: ReturnType<typeof read> | undefined;
   const none: readonly Grade[] = [];
   let prepared = none;
   let preparedOwner: Element | null = null;
-  let drawing = new Map<HTMLElement, Map<number, Grade>>();
+  let wanted = new Map<HTMLElement, Looks>();
   let animation = 0;
+  /** Whether playback is meant to run, which holds while it waits for footage. */
+  let playRequested = () => false;
   let bypassed = false;
   let pipelineRoot: Element | null = null;
   let suspended = false;
@@ -197,7 +214,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
     return next;
   };
 
-  const move = (parent: HTMLElement, child: Element, before: Node | null) => {
+  const move = (parent: HTMLElement, child: ChildNode, before: Node | null) => {
     // A state-preserving move keeps the current decoded frame and running CSS animation.
     const moveBefore: unknown = Reflect.get(parent, "moveBefore");
     if (typeof moveBefore === "function")
@@ -210,7 +227,10 @@ export function adjustmentCapture(index: typeof spanIndex) {
   const loads = new Map<string, Promise<unknown>>();
   // Held, so a style that names a picture again finds it still loaded.
   const pictures: HTMLImageElement[] = [];
-  const sharedSheets = new WeakSet<CSSStyleSheet>();
+  // No event says that a stylesheet imported by another has loaded, and an export holds the page's timers.
+  const wait: (check: () => void, ms: number) => unknown =
+    win.__HF_VIRTUAL_TIME__?.originalSetTimeout ?? setTimeout.bind(window);
+  const sharedStyles = new WeakSet<CSSStyleSheet | CSSRule>();
 
   const load = (url: string) => {
     if (loads.has(url)) return;
@@ -242,24 +262,85 @@ export function adjustmentCapture(index: typeof spanIndex) {
 
   const shareRules = (rules: CSSRuleList, base: string) => {
     for (const rule of rules) {
-      if (rule instanceof CSSStyleRule || rule instanceof CSSKeyframeRule)
+      if (rule instanceof CSSImportRule) {
+        shareImport(rule);
+        continue;
+      }
+      // Reading every style each time is slow, so a script's later change counts for backgrounds alone.
+      if (
+        (rule instanceof CSSStyleRule || rule instanceof CSSKeyframeRule) &&
+        (!sharedStyles.has(rule) || rule.style.backgroundImage)
+      ) {
+        sharedStyles.add(rule);
         shareStyle(rule.style, base);
+      }
       if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList)
         shareRules(rule.cssRules, base);
     }
   };
 
+  /** Swaps an import for one that loads with CORS. The page keeps the first until the other is ready. */
+  function shareImport(rule: CSSImportRule) {
+    const { styleSheet, parentStyleSheet: parent } = rule;
+    try {
+      if (styleSheet) {
+        shareRules(styleSheet.cssRules, styleSheet.href ?? document.baseURI);
+        return;
+      }
+    } catch {
+      // Another origin's, like a linked stylesheet.
+    }
+    if (!parent || sharedStyles.has(rule)) return;
+    sharedStyles.add(rule);
+    if (rule.supportsText && !CSS.supports(rule.supportsText)) return;
+    const text = rule.cssText.replace(
+      /url\("(?:[^"\\]|\\.)*"(?=\))/,
+      "$& cross-origin(anonymous)",
+    );
+    if (text === rule.cssText) return;
+    const at = [...parent.cssRules].indexOf(rule) + 1;
+    parent.insertRule(text, at);
+    const copy = parent.cssRules[at] as CSSImportRule;
+    sharedStyles.add(copy);
+    loads.set(
+      `import ${loads.size}`,
+      new Promise<void>((resolve) => {
+        // One that never loads, such as a stylesheet that imports itself, is given up on.
+        let checks = 1000;
+        const check = () => {
+          if (!copy.styleSheet && checks--) {
+            wait(check, 10);
+            return;
+          }
+          let spare = rule;
+          try {
+            shareRules(copy.styleSheet!.cssRules, copy.styleSheet!.href!);
+          } catch {
+            spare = copy;
+          }
+          const index = [...parent.cssRules].indexOf(spare);
+          if (index >= 0) parent.deleteRule(index);
+          resolve();
+        };
+        wait(check, 0);
+      }),
+    );
+  }
+
   function shareSheet(sheet: CSSStyleSheet) {
-    if (sharedSheets.has(sheet)) return;
-    sharedSheets.add(sheet);
     let rules;
     try {
       rules = sheet.cssRules;
     } catch {
       // A linked stylesheet is another origin's too, so its rules open once it loads with CORS.
       const link = sheet.ownerNode;
-      if (!(link instanceof HTMLLinkElement) || link.crossOrigin !== null)
+      if (
+        sharedStyles.has(sheet) ||
+        !(link instanceof HTMLLinkElement) ||
+        link.crossOrigin !== null
+      )
         return;
+      sharedStyles.add(sheet);
       const copy = document.createElement("link");
       for (const { name, value } of link.attributes)
         copy.setAttribute(name, value);
@@ -284,18 +365,23 @@ export function adjustmentCapture(index: typeof spanIndex) {
     shareRules(rules, sheet.href ?? document.baseURI);
   }
 
+  const shareElements = (parent: ParentNode) => {
+    for (const element of parent.querySelectorAll<HTMLElement | SVGElement>(
+      '[style*="url("]',
+    ))
+      shareStyle(element.style, document.baseURI);
+    for (const image of parent.querySelectorAll("img, image")) {
+      if (!image.hasAttribute("crossorigin"))
+        image.setAttribute("crossorigin", "anonymous");
+      if (image instanceof HTMLImageElement) image.loading = "eager";
+    }
+  };
+
   const shareImages = () => {
     for (const sheet of document.styleSheets) shareSheet(sheet);
+    for (const sheet of document.adoptedStyleSheets) shareSheet(sheet);
     for (const { capture } of scenes.values()) {
-      for (const element of capture.querySelectorAll<HTMLElement | SVGElement>(
-        '[style*="url("]',
-      ))
-        shareStyle(element.style, document.baseURI);
-      for (const image of capture.querySelectorAll("img, image")) {
-        if (!image.hasAttribute("crossorigin"))
-          image.setAttribute("crossorigin", "anonymous");
-        if (image instanceof HTMLImageElement) image.loading = "eager";
-      }
+      shareElements(capture);
     }
   };
 
@@ -331,43 +417,53 @@ export function adjustmentCapture(index: typeof spanIndex) {
     return items;
   };
 
-  const restore = ({ bands, capture, moved }: Scene) => {
-    for (const { element, slot } of moved) {
-      if (slot.parentElement)
-        for (const item of companions(element))
-          move(slot.parentElement, item, slot);
-      slot.remove();
-    }
+  const detach = ({ bands, capture }: Scene) => {
     for (const band of bands) {
       if (band.value !== undefined)
         win.__hf?.colorGrading?.setGrading(band.source.id, null);
+      band.value = undefined;
+      band.output.style.opacity = "0";
       band.output.remove();
     }
     capture.remove();
   };
 
-  const captureSize = (root: HTMLElement) => {
+  /** Moves a scene's clips back to where the page has them. */
+  const empty = (scene: Scene) => {
+    // The runtime can swap a scene for a stand-in while a band holds it, so whatever is there now
+    // goes back. Going backwards, each mark's items run to the end of its band.
+    for (const { mark, slot } of scene.moved.toReversed()) {
+      while (mark.nextSibling) {
+        if (slot.parentElement)
+          move(slot.parentElement, mark.nextSibling, slot);
+        else mark.nextSibling.remove();
+      }
+      mark.remove();
+      slot.remove();
+    }
+    scene.moved = [];
+  };
+
+  const restore = (scene: Scene) => {
+    empty(scene);
+    detach(scene);
+  };
+
+  const captureSize = (root: HTMLElement, required: boolean) => {
     // Use CSS pixels while playing to avoid copying a HiDPI picture every frame.
     const scale =
       displayScale *
-      (!request && win.__player?.isPlaying() ? 1 : devicePixelRatio);
+      (!required && win.__player?.isPlaying() ? 1 : devicePixelRatio);
     return [
       Math.round(root.offsetWidth * scale),
       Math.round(root.offsetHeight * scale),
     ] as const;
   };
 
-  function draw(scene: Scene, selected: Map<number, Grade>) {
-    const { root, bands, capture, context } = scene;
-    const [width, height] = captureSize(root);
+  function draw({ looks, bands, capture, context }: Scene) {
+    const { width, height } = capture;
     if (!width || !height)
       throw new Error("The adjustment layer has no composition size.");
-    if (capture.width !== width || capture.height !== height) {
-      capture.width = width;
-      capture.height = height;
-      capture.requestPaint();
-      return false;
-    }
     const renderer = win.__hf?.colorGrading;
     if (!renderer)
       throw new Error("The adjustment layer's colour renderer is unavailable.");
@@ -375,10 +471,6 @@ export function adjustmentCapture(index: typeof spanIndex) {
     let changedLut = false;
     for (const band of bands) {
       const { source, context: destination } = band;
-      if (source.width !== width || source.height !== height) {
-        source.width = width;
-        source.height = height;
-      }
       destination.clearRect(0, 0, width, height);
       if (below) destination.drawImage(below, 0, 0);
       // Keep the layout canvas transparent on screen. Its HTML paint record can
@@ -386,7 +478,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
       context.drawElementImage(band.group, 0, 0, width, height);
       destination.drawImage(capture, 0, 0);
       context.clearRect(0, 0, width, height);
-      const grade = selected.get(band.track);
+      const grade = looks.get(band.track);
       const value = grade?.value;
       const changed = band.value !== value;
       if (value !== undefined || changed) {
@@ -407,32 +499,22 @@ export function adjustmentCapture(index: typeof spanIndex) {
           if (pending && capture.isConnected) capture.requestPaint();
         });
     }
-    return true;
   }
 
-  function group(root: HTMLElement, selected: Map<number, Grade>): Scene {
-    const children = [...root.children].filter(
-      (node) =>
-        node.hasAttribute("data-track-index") &&
-        !node.matches("audio, img.__render_frame__"),
-    );
+  function build(root: HTMLElement, looks: Looks, required: boolean): Scene {
+    const [width, height] = captureSize(root, required);
     const capture = document.createElement("canvas") as CaptureCanvas;
     // Chromium 155 and 156 use layoutsubtree. The finalized API uses content and drawable.
     capture.setAttribute("layoutsubtree", "");
     capture.setAttribute("content", "drawable");
     capture.setAttribute("data-hf-ignore", "");
     capture.style.cssText = fill;
-    [capture.width, capture.height] = captureSize(root);
+    capture.width = width;
+    capture.height = height;
     const context = capture.getContext("2d") as CaptureContext | null;
     if (!context)
       throw new Error("The adjustment layer's capture canvas is unavailable.");
-    const bands: Band[] = [];
-    const moved: Scene["moved"] = [];
-    const tracks = [...selected.keys()].sort((a, b) => a - b);
-    const highest = selected.get(tracks.at(-1)!)!.element;
-    root.insertBefore(capture, highest);
-    for (const track of tracks) {
-      const { element: boundary, order } = selected.get(track)!;
+    const bands = [...looks.keys()].map((track): Band => {
       const group = document.createElement("div");
       group.setAttribute("drawable", "");
       group.style.cssText = fill;
@@ -440,27 +522,86 @@ export function adjustmentCapture(index: typeof spanIndex) {
       const output = document.createElement("div");
       output.setAttribute("data-hf-ignore", "");
       output.style.cssText = fill;
-      output.style.zIndex = getComputedStyle(boundary).zIndex;
-      if (boundary !== highest) output.style.opacity = "0";
-      root.insertBefore(output, highest);
+      output.style.opacity = "0";
       const source = document.createElement("canvas");
-      source.id = "cutroom-adjustment-source-" + (order + 1);
+      source.id = "cutroom-adjustment-source-" + ++made;
       source.setAttribute("data-hf-ignore", "");
       source.style.cssText = fill;
+      source.width = width;
+      source.height = height;
       output.append(source);
       const destination = source.getContext("2d");
       if (!destination)
         throw new Error("The adjustment layer's output canvas is unavailable.");
-      bands.push({
+      return {
         track,
-        order,
         group,
         output,
         source,
         context: destination,
         value: undefined,
-      });
-      const last = bands.at(-2)?.track ?? -Infinity;
+      };
+    });
+    const scene: Scene = {
+      root,
+      looks,
+      capture,
+      context,
+      bands,
+      moved: [],
+      drawn: false,
+    };
+    capture.addEventListener("paint", () => {
+      if (!capture.isConnected) return;
+      scene.drawn = true;
+      try {
+        draw(scene);
+        request?.drawn(scene);
+      } catch (error) {
+        if (request) request.reject(error);
+        else console.error(error);
+      }
+    });
+    return scene;
+  }
+
+  /** Puts a scene's canvases where these looks belong. */
+  function attach(scene: Scene, looks: Looks) {
+    const { root, capture, bands } = scene;
+    scene.looks = looks;
+    const tracks = [...looks.keys()].sort((a, b) => a - b);
+    const highest = looks.get(tracks.at(-1)!)!.element;
+    // A look on a higher track may hold this one, which leaves its place marked.
+    const place =
+      scenes.get(root)?.moved.find(({ mark }) => mark.nextSibling === highest)
+        ?.slot ?? highest;
+    const put = (element: Element) =>
+      element.isConnected
+        ? move(root, element, place)
+        : root.insertBefore(element, place);
+    put(capture);
+    for (const [index, band] of bands.entries()) {
+      band.track = tracks[index]!;
+      const { element, grading } = looks.get(band.track)!;
+      band.output.style.zIndex = getComputedStyle(element).zIndex;
+      put(band.output);
+      // A grade first set while the canvas paints shows a frame late.
+      win.__hf?.colorGrading?.setGrading(band.source.id, grading);
+    }
+    capture.requestPaint();
+  }
+
+  /** Moves the clips under each look into the scene, and shows it. */
+  function show(scene: Scene, looks: Looks) {
+    attach(scene, looks);
+    const { root, bands, moved } = scene;
+    const children = [...root.children].filter(
+      (node) =>
+        node.hasAttribute("data-track-index") &&
+        !node.matches("audio, img.__render_frame__"),
+    );
+    for (const [at, { track, group }] of bands.entries()) {
+      const last = bands[at - 1]?.track ?? -Infinity;
       for (const element of children) {
         const index = Number(element.getAttribute("data-track-index"));
         const region = element.matches(marker + "[data-cutroom-region]");
@@ -473,24 +614,51 @@ export function adjustmentCapture(index: typeof spanIndex) {
           continue;
         const slot = document.createComment("");
         element.before(slot);
+        const mark = document.createComment("");
+        group.append(mark);
         for (const item of companions(element)) move(group, item, null);
-        moved.push({ element, slot });
+        moved.push({ mark, slot });
       }
     }
-    const scene = { root, capture, context, bands, moved };
-    capture.addEventListener("paint", () => {
-      if (!capture.isConnected) return;
-      try {
-        const selected = drawing.get(root);
-        if (selected && draw(scene, selected)) request?.drawn(scene);
-      } catch (error) {
-        // Layout can change between the first request and the first paint record.
-        if (request) request.reject(error);
-        else console.error(error);
-      }
-    });
-    return scene;
+    bands.at(-1)!.output.style.opacity = "";
+    scenes.set(root, scene);
   }
+
+  const fits = (scene: Scene, looks: Looks, required: boolean) => {
+    const [width, height] = captureSize(scene.root, required);
+    return (
+      scene.bands.length === looks.size &&
+      scene.capture.width === width &&
+      scene.capture.height === height
+    );
+  };
+
+  /** Canvases for these looks that are not in use, made when there are none that fit. */
+  const spareFor = (root: HTMLElement, looks: Looks, required: boolean) => {
+    const kept = spare.get(root);
+    const fitting = kept && fits(kept, looks, required) ? kept : undefined;
+    if (fitting?.drawn || fitting?.capture.isConnected) return fitting;
+    if (kept && !fitting) detach(kept);
+    const scene = fitting ?? build(root, looks, required);
+    attach(scene, looks);
+    spare.set(root, scene);
+    return scene;
+  };
+
+  /** The looks each root shows, by track. */
+  const select = (active: readonly Grade[]) => {
+    const selection = new Map<HTMLElement, Looks>();
+    for (const grade of active) {
+      if (grade.root === pipelineRoot) continue;
+      let tracks = selection.get(grade.root);
+      if (!tracks) selection.set(grade.root, (tracks = new Map()));
+      // An authored overlap on one track takes the layer later in document order.
+      const current = tracks.get(grade.track);
+      if (!current || current.order < grade.order)
+        tracks.set(grade.track, grade);
+    }
+    return selection;
+  };
 
   function prepare(time: number, required: boolean) {
     if (!supported && !required) return false;
@@ -502,53 +670,83 @@ export function adjustmentCapture(index: typeof spanIndex) {
         );
       return false;
     }
-    if (active === prepared && preparedOwner === pipelineRoot)
-      return scenes.size !== 0;
-    prepared = active;
-    preparedOwner = pipelineRoot;
-    const selection = new Map<HTMLElement, Map<number, Grade>>();
-    for (const grade of active) {
-      if (grade.root === pipelineRoot) continue;
-      let tracks = selection.get(grade.root);
-      if (!tracks) selection.set(grade.root, (tracks = new Map()));
-      // An authored overlap on one track takes the layer later in document order.
-      const current = tracks.get(grade.track);
-      if (!current || current.order < grade.order)
-        tracks.set(grade.track, grade);
+    if (active !== prepared || preparedOwner !== pipelineRoot) {
+      prepared = active;
+      preparedOwner = pipelineRoot;
+      wanted = select(active);
     }
-    drawing = selection;
-    for (const [root, scene] of scenes) {
-      const next = selection.get(root);
-      if (
-        next?.size === scene.bands.length &&
-        scene.bands.every(
-          ({ track, order }) => next.get(track)?.order === order,
-        )
-      )
+    for (const [root, scene] of scenes)
+      if (!wanted.has(root)) {
+        restore(scene);
+        scenes.delete(root);
+        spare.set(root, scene);
+      }
+    for (const [root, looks] of wanted) {
+      const current = scenes.get(root);
+      if (current && fits(current, looks, required)) {
+        const same = [...looks].every(
+          ([track, { element }]) =>
+            current.looks.get(track)?.element === element,
+        );
+        if (same) {
+          current.looks = looks;
+          continue;
+        }
+        // The next look on the same track grades the same clips, so they stay where they are.
+        if ([...looks.keys()].every((track) => current.looks.has(track))) {
+          attach(current, looks);
+          continue;
+        }
+        empty(current);
+        show(current, looks);
         continue;
-      restore(scene);
-      scenes.delete(root);
+      }
+      const next = spareFor(root, looks, required);
+      if (!next.drawn && !required) {
+        // A root without a size never paints.
+        if (next.capture.width && next.capture.height) followPlayback();
+        continue;
+      }
+      spare.delete(root);
+      if (current) {
+        restore(current);
+        // The colour renderer's canvas changes size with it.
+        current.drawn = false;
+        spare.set(root, current);
+      }
+      show(next, looks);
     }
-    for (const [root, selected] of selection)
-      if (!scenes.has(root)) scenes.set(root, group(root, selected));
-    return scenes.size !== 0;
+    return wanted.size !== 0;
   }
 
   const update = (time = win.__player?.getTime() ?? 0) => {
-    if (prepare(time, false)) shareImages();
+    prepare(time, false);
+    // Loading a picture again takes a moment, so those a look has yet to reach are ready before it does.
+    if (supported && !bypassed && windows()) {
+      shareImages();
+      shareElements(document);
+    }
     for (const { capture } of scenes.values()) capture.requestPaint();
-    return scenes.size !== 0;
+    return wanted.size !== 0;
   };
 
   const follow = () => {
     animation = 0;
     // During playback, a change of interval also matters over a static picture.
     if (bypassed || !windows()) return;
-    if (!win.__player?.isPlaying()) {
-      if (scenes.size) update();
+    if (win.__player?.isPlaying()) {
+      const time = win.__player.getTime();
+      if (prepare(time, false)) shareImages();
+      for (const [root, looks] of select(windows()?.(time + lead) ?? none)) {
+        const current = scenes.get(root);
+        if (!current || !fits(current, looks, false))
+          spareFor(root, looks, false);
+      }
+    } else if (!playRequested()) {
+      if (scenes.size || wanted.size) update();
+      for (const scene of spare.values()) if (scene.drawn) detach(scene);
       return;
     }
-    prepare(win.__player.getTime(), false);
     animation = requestAnimationFrame(follow);
   };
 
@@ -566,6 +764,10 @@ export function adjustmentCapture(index: typeof spanIndex) {
     suspend() {
       suspended = true;
       if (scenes.size) update();
+      for (const [root, scene] of spare) {
+        detach(scene);
+        if (!root.isConnected) spare.delete(root);
+      }
       return () => {
         suspended = false;
         grades = undefined;
@@ -584,7 +786,10 @@ export function adjustmentCapture(index: typeof spanIndex) {
       update();
       if (!bypassed) followPlayback();
     },
-    play: followPlayback,
+    play(requested: () => boolean) {
+      playRequested = requested;
+      followPlayback();
+    },
     async render(time: number) {
       if (!prepare(time, true)) return;
       shareImages();
@@ -623,10 +828,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
           request.needsLuts &&
           (await win.__hf?.colorGrading?.waitForActiveLuts())
         ) {
-          for (const scene of scenes.values()) {
-            const list = drawing.get(scene.root);
-            if (list) draw(scene, list);
-          }
+          for (const scene of scenes.values()) draw(scene);
         }
       } finally {
         clearTimeout(timer);

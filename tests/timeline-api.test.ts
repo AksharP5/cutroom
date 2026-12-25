@@ -1370,6 +1370,55 @@ test("a scene edit declares the entry layer in the same undo step", async () => 
 });
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "an agent can insert a file and a scene without measuring them first",
+  async () => {
+    const fixture = await timelineFixture();
+    const { path, id } = fixture.project;
+    const made = Bun.spawnSync([
+      "ffmpeg",
+      ...["-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=64x36:r=30:d=2"],
+      join(path, "shot.mp4"),
+    ]);
+    expect(made.exitCode).toBe(0);
+    await writeFile(
+      join(path, "card.html"),
+      `<main data-composition-id="card" data-width="1920" data-height="1080" data-duration="1.5"><p id="line" class="clip" data-start="0" data-duration="1.5" data-track-index="0">Card</p></main>`,
+    );
+    const { revision } = TimelineViewSchema.parse(
+      await (await fixture.request(`/projects/${id}/timeline`)).json(),
+    );
+    const response = await fixture.request(`/projects/${id}/commands`, "POST", {
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "insert",
+          track: 8,
+          at: 0,
+          clip: { id: "shot", kind: "video", src: "shot.mp4", mediaStart: 0.5 },
+        },
+        {
+          type: "insert",
+          track: 9,
+          at: 0,
+          clip: { id: "card", kind: "composition", src: "card.html" },
+        },
+      ],
+    });
+    expect(response.status).toBe(200);
+    const { timeline, notices } = TimelineViewSchema.parse(
+      await response.json(),
+    );
+    const length = (clipId: string) =>
+      timeline.clips.find((clip) => clip.id === clipId)?.duration;
+    expect([length("shot"), length("card")]).toEqual([45, 45]);
+    expect(notices).toEqual([
+      "shot.mp4 was given no duration and takes 45 frames, the rest of the file from mediaStart.",
+      "card.html was given no duration and takes 45 frames, its own length.",
+    ]);
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "ordinary MCP video inserts create linked audio by default, with exact readback and one undo step",
   async () => {
     const fixture = await timelineFixture();
@@ -1912,7 +1961,7 @@ for (const [name, command, expectedPicture] of [
     const client = new Client({ name: "ripple-sync", version: "1" });
     const api = `/projects/${project.id}`;
     const index = join(project.path, "index.html");
-    const html = `<main data-composition-id="main" data-duration="16" data-fps="30"><video id="shot" src="shot.mp4" muted data-start="2" data-duration="2" data-media-start="2" data-track-index="0"></video><video id="later" src="shot.mp4" muted data-start="4" data-duration="12" data-track-index="0"></video><div id="lower" class="clip" data-label="Lower third" data-start="0" data-duration="10" data-track-index="1"></div><div id="later-title" class="clip" data-start="14" data-duration="2" data-track-index="1">Later cue</div><script>gsap.to("#lower", {opacity:1});</script></main>`;
+    const html = `<main data-composition-id="main" data-duration="16" data-fps="30"><video id="shot" src="shot.mp4" muted data-start="2" data-duration="2" data-media-start="2" data-track-index="0"></video><video id="later" src="shot.mp4" muted data-start="4" data-duration="12" data-track-index="0"></video><div id="lower" class="clip" data-label="Lower third" data-start="0" data-duration="10" data-track-index="1"><video src="shot.mp4" muted></video></div><div id="later-title" class="clip" data-start="14" data-duration="2" data-track-index="1">Later cue</div><script>gsap.to("#lower", {opacity:1});</script></main>`;
     const read = async () =>
       TimelineViewSchema.parse(
         await (await fixture.request(`${api}/timeline`)).json(),
@@ -2509,6 +2558,15 @@ test("destination tracks are read and set by themselves, outside history and oth
     expect((await destinations()).body).toMatchObject({
       ...initial,
       audioEnabled: false,
+    });
+    // Choices sent at the same moment are both kept.
+    await Promise.all([
+      destinations("PUT", { videoEnabled: false }),
+      destinations("PUT", { audioEnabled: true }),
+    ]);
+    expect((await destinations()).body).toMatchObject({
+      videoEnabled: false,
+      audioEnabled: true,
     });
   } finally {
     await fixture.close();
@@ -3403,6 +3461,10 @@ test("ripple cuts scenes that play footage, however deep, and shortens the rest"
             { name: "Take", src: "Footage.html" },
           ])}'`,
         ),
+        '  <div id="shape" class="clip" data-start="0" data-duration="10" data-track-index="6"></div>',
+        '  <div id="framed" class="clip" data-start="0" data-duration="10" data-track-index="7"><video src="shot.mp4" muted></video></div>',
+        '  <div id="named" class="clip" data-start="0" data-duration="10" data-track-index="8"><video src="shot.mp4" muted></video><p>Ada</p></div>',
+        '  <div id="whoosh" class="clip" data-start="0" data-duration="10" data-track-index="9"><audio src="bed.wav"></audio><p>Ada</p></div>',
       ].join("\n"),
     );
     const files = {
@@ -3468,6 +3530,16 @@ test("ripple cuts scenes that play footage, however deep, and shortens the rest"
       ]);
     for (const src of ["Graphic.html", "Missing.html"])
       expect(pieces(one, src)).toEqual([[0, 270, 0]]);
+    const onTrack = (track: number) =>
+      one.timeline.clips
+        .filter((clip) => clip.track === track)
+        .map(({ start, duration }) => [start, duration]);
+    for (const track of [6, 9]) expect(onTrack(track)).toEqual([[0, 270]]);
+    for (const track of [7, 8])
+      expect(onTrack(track)).toEqual([
+        [0, 60],
+        [60, 210],
+      ]);
 
     const two = await cut([
       {

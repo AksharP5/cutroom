@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { resolvePreviewCompositionSrc } from "@hyperframes/core/compiler";
 import { lintHyperframeHtml, lintProject } from "@hyperframes/core/lint";
 import { readTextFile } from "@hyperframes/parsers/asset-resolution";
+import { setMediaHeaderReader } from "@hyperframes/parsers/ff-binaries";
 import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import {
@@ -22,12 +23,17 @@ export type LintTask =
   | { task: "project"; args: Parameters<typeof lintProject> }
   | { task: "html"; args: Parameters<typeof lintHyperframeHtml> };
 export type LintRequest = LintTask & { id: number };
+/** The server's own read of a media file, which this thread asks for instead of running ffprobe. */
+export type MediaQuestion = { media: string };
+/** `json` is absent when the file cannot be read. */
+export type MediaAnswer = { media: string; json?: string };
 
 /** HyperFrames code-authoring lints that are expected on a root timeline or captions Cutroom writes. */
 const MANAGED_AUTHORING_LINTS: ReadonlySet<string> = new Set([
   "composition_file_too_large",
   "timeline_track_too_dense",
   "missing_timeline_registry",
+  "nested_structure_needs_subcomposition",
 ]);
 
 /** Ids of Cutroom's adjustment layers, whose grade applies to the tracks beneath them. */
@@ -230,7 +236,28 @@ async function lintTimelineHtml(
   return result;
 }
 
-parentPort?.on("message", async (request: LintRequest) => {
+const asked = new Map<
+  string,
+  ReturnType<typeof Promise.withResolvers<string>>
+>();
+setMediaHeaderReader((media) => {
+  const waiting = asked.get(media);
+  if (waiting) return waiting.promise;
+  const answer = Promise.withResolvers<string>();
+  asked.set(media, answer);
+  parentPort!.postMessage({ media } satisfies MediaQuestion);
+  return answer.promise;
+});
+
+parentPort?.on("message", async (request: LintRequest | MediaAnswer) => {
+  if ("media" in request) {
+    const waiting = asked.get(request.media);
+    asked.delete(request.media);
+    if (request.json === undefined)
+      waiting?.reject(new Error("The file cannot be read."));
+    else waiting?.resolve(request.json);
+    return;
+  }
   try {
     const result = await (request.task === "project"
       ? lintTimelineProject(...request.args)

@@ -15,6 +15,8 @@ declare global {
       exportFile(path: string, action: "open" | "reveal"): Promise<void>;
       /** Shows a file or folder in the system's file manager. */
       reveal(path: string): Promise<void>;
+      /** Says in a dialog why the window stays open. */
+      closeHeld(reason: string): Promise<void>;
       updates?: {
         getState(): Promise<DesktopUpdateState>;
         setEnabled(enabled: boolean): Promise<DesktopUpdateState>;

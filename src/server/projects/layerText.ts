@@ -160,7 +160,7 @@ export function createLayerTextRoutes(
           },
           historyWho(reviews, c, project),
         ),
-      undefined,
+      input.noteId,
       { label },
     );
     return c.json(result);

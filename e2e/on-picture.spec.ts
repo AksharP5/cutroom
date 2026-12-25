@@ -1327,6 +1327,49 @@ test("a tall clip that fills a wide frame keeps handles in view, which scale and
     .toBeGreaterThan(5);
 });
 
+test("a drag from below a bottom corner of a clip that fills the frame turns it, and the line under it still scrubs", async ({
+  page,
+  request,
+}) => {
+  const { commands } = await open(
+    page,
+    request,
+    composition.replace(
+      "</main>",
+      '<div id="full" class="clip" data-start="0" data-duration="4" data-track-index="7" data-label="Full" style="position:absolute;inset:0;background:navy"></div></main>',
+    ),
+  );
+  await page.locator('.tl-lanes [data-clip="full"]').click();
+  const outline = page.locator(".edit-select-outline");
+  await expect(outline).toHaveAttribute("data-outlined", "full");
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  const rotation = positionField(page, "Rotation");
+  for (const [corner, inward] of [
+    ["sw", 1],
+    ["se", -1],
+  ] as const) {
+    const box = (await outline
+      .locator(`b[data-corner="${corner}"]`)
+      .boundingBox())!;
+    const x = box.x + box.width / 2 + inward * 11;
+    const y = box.y + box.height / 2 + 5;
+    const before = await clock.textContent();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 60, { steps: 4 });
+    await expect(rotation, corner).not.toHaveValue("0°");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(rotation, corner).toHaveValue("0°");
+    await expect(clock).toHaveText(before!);
+
+    const rail = (await page.locator(".programme-rail").boundingBox())!;
+    await page.mouse.click(x, rail.y + rail.height / 2);
+    await expect(clock, corner).not.toHaveText(before!);
+  }
+  expect(commands).toHaveLength(0);
+});
+
 for (const release of ["before", "after"] as const)
   test(`a superseded handoff keeps a cancelled drag grabbed when pointerup is ${release} the restore`, async ({
     page,
@@ -1665,9 +1708,10 @@ test("inline pre-line edits retain both lines and uncertain stylesheet whitespac
   await expect(
     page.frameLocator("iframe[data-live]").locator("#title"),
   ).toHaveText("Updated lineSecond line");
-  expect(await readFile(join(project.path, "index.html"), "utf8")).toContain(
-    "Updated line<br>Second line",
-  );
+  // The picture shows the words as they are typed, before they are saved.
+  await expect
+    .poll(() => readFile(join(project.path, "index.html"), "utf8"))
+    .toContain("Updated line<br>Second line");
   const styled = await open(
     page,
     request,

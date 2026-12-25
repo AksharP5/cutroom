@@ -131,6 +131,54 @@ test("owner Undo and Redo keep an agent's rename on a different track", async ()
   }
 });
 
+test("Redo works after the first opacity change on another clip", async () => {
+  const { fixture, agent, edit, clip, step } = await projectWithHistory();
+  try {
+    await edit([{ type: "setClip", clipId: "t0", opacity: 0.4 }]);
+    expect(await step("undo")).toMatchObject({ status: 200 });
+    await edit([{ type: "setClip", clipId: "t1", opacity: 0.7 }], agent);
+    expect(await step("redo")).toMatchObject({ status: 200 });
+    expect(await clip("t0")).toMatchObject({ opacity: 0.4 });
+    expect(await clip("t1")).toMatchObject({ opacity: 0.7 });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("undo and redo of a project's first edit keep a track an agent renamed since", async () => {
+  const { fixture, agent, edit, clip, read, step } = await projectWithHistory();
+  const names = async () =>
+    (await read()).timeline.tracks.map(({ name }) => name);
+  try {
+    const fade = await edit([{ type: "setClip", clipId: "t0", opacity: 0.4 }]);
+    await edit([{ type: "setTrack", index: 0, name: "Titles" }], agent);
+    expect(await step("undo", { entryId: fade })).toMatchObject({
+      status: 200,
+    });
+    expect((await clip("t0"))?.opacity ?? 1).toBe(1);
+    expect(await names()).toEqual(["Titles"]);
+    expect(await step("redo")).toMatchObject({ status: 200 });
+    expect(await clip("t0")).toMatchObject({ opacity: 0.4 });
+    expect(await names()).toEqual(["Titles"]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("Redo still brings back a track name after an agent's first edit", async () => {
+  const { fixture, agent, edit, clip, read, step } = await projectWithHistory();
+  try {
+    await edit([{ type: "setTrack", index: 0, name: "Titles" }]);
+    expect(await step("undo")).toMatchObject({ status: 200 });
+    await edit([{ type: "setClip", clipId: "t1", opacity: 0.7 }], agent);
+    expect(await step("redo")).toMatchObject({ status: 200 });
+    expect((await read()).timeline.tracks[0]?.name).toBe("Titles");
+    expect(await clip("t1")).toMatchObject({ opacity: 0.7 });
+  } finally {
+    await fixture.close();
+  }
+});
+
 test.each([
   { agentClip: "t1", standing: "Title 1", status: 200 },
   { agentClip: "t0", standing: "Owner", status: 409 },
@@ -279,8 +327,11 @@ test("Skip advances past an outside-write conflict and persists after reopening"
   }
 });
 
-/** An owner ripple at 1,038 clips, then `count` agent trims that each depend on it. */
-async function rippleWithDependentTrims(count: number) {
+/**
+ * An owner ripple at 1,038 clips, then `count` agent trims that each depend on it, with `between`
+ * fades of another clip before each.
+ */
+async function rippleWithDependentTrims(count: number, between = 0) {
   const history = await projectWithHistory(historyProjectHtml);
   const { project, agent, edit, read } = history;
   await writeFile(
@@ -291,6 +342,14 @@ async function rippleWithDependentTrims(count: number) {
   expect(original.clips.length).toBe(historyClips);
   await edit([{ type: "remove", clipIds: ["talk-3"], ripple: true }]);
   for (let index = 0; index < count; index++) {
+    for (let fade = 1; fade <= between; fade++)
+      await edit([
+        {
+          type: "setClip",
+          clipId: "title-0",
+          opacity: (index * between + fade) / 100,
+        },
+      ]);
     const clipId = `title-${index + 20}`;
     const { start } = (await read()).timeline.clips.find(
       ({ id }) => id === clipId,
@@ -329,6 +388,34 @@ for (const count of [3, 5, 10])
       await history.fixture.close();
     }
   }, 60_000);
+
+test("ten dependent edits spread among unrelated ones are offered and undone together at 1,038 clips", async () => {
+  const history = await rippleWithDependentTrims(10, 4);
+  const { fixture, agent, edit, ledger, original, read, step } = history;
+  try {
+    await edit([{ type: "setClip", clipId: "title-1", opacity: 0.5 }], agent);
+    const ripple = ledger
+      .list()
+      .find(({ label }) => label === "Ripple deleted clips")!;
+    const { status, body } = await step("undo", { entryId: ripple.id });
+    expect(status).toBe(409);
+    const group = body.conflict.undoTogether;
+    expect(group?.withEntries).toHaveLength(10);
+    expect(await step("undo", group)).toMatchObject({ status: 200 });
+    const faded = new Map([
+      ["title-0", 0.4],
+      ["title-1", 0.5],
+    ]);
+    expect((await read()).timeline.clips).toEqual(
+      original.clips.map((clip) => ({
+        ...clip,
+        opacity: faded.get(clip.id) ?? clip.opacity,
+      })),
+    );
+  } finally {
+    await fixture.close();
+  }
+}, 60_000);
 
 test("three projects find and apply their groups at the same time", async () => {
   const histories = await Promise.all(
@@ -388,6 +475,182 @@ ${Array.from({ length: 4 }, (_, index) => {
   }
 });
 
+test.each<{ field: string; commands: CommandInput[] }>([
+  {
+    field: "opacity",
+    commands: [0.4, 0.6, 0.4].map((opacity) => ({
+      type: "setClip",
+      clipId: "t3",
+      opacity,
+    })),
+  },
+  {
+    field: "place",
+    commands: [40, 20, -20].map((by) => ({
+      type: "move",
+      clipIds: ["t3"],
+      by,
+    })),
+  },
+])(
+  "Undo leaves a $field an agent changed and set back to the same value",
+  async ({ commands: [first, second, third] }) => {
+    const { fixture, agent, edit, step, clip } = await projectWithHistory();
+    try {
+      const original = await clip("t3");
+      const owner = await edit([first!]);
+      const standing = await clip("t3");
+      const away = await edit([second!], agent);
+      const back = await edit([third!], agent);
+      await edit([{ type: "setClip", clipId: "t1", opacity: 0.3 }], agent);
+      expect(await clip("t3")).toEqual(standing);
+      const { status, body } = await step("undo", { entryId: owner });
+      expect(status).toBe(409);
+      expect(await clip("t3")).toEqual(standing);
+      expect(body.conflict.undoTogether.withEntries).toEqual([back, away]);
+      expect(await step("undo", body.conflict.undoTogether)).toMatchObject({
+        status: 200,
+      });
+      expect(await clip("t3")).toEqual(original);
+      expect(await clip("t1")).toMatchObject({ opacity: 0.3 });
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test.each<{ edit: string; command: CommandInput }>([
+  { edit: "a move", command: { type: "move", clipIds: ["t3"], by: 30 } },
+  {
+    edit: "a left trim",
+    command: { type: "trim", clipId: "t3", edge: "start", to: 200 },
+  },
+])(
+  "Undo of $edit goes through after an agent's ripples slid the clip away and back",
+  async ({ command }) => {
+    const { fixture, agent, edit, step, clip } = await projectWithHistory();
+    try {
+      const original = await clip("t3");
+      const owner = await edit([command]);
+      const standing = await clip("t3");
+      await edit([{ ...cut, clipIds: ["t0"] }], agent);
+      await edit(
+        [
+          {
+            type: "insert",
+            track: 0,
+            at: 0,
+            mode: "insert",
+            clip: { kind: "title", id: "intro", text: "Intro", duration: 60 },
+          },
+        ],
+        agent,
+      );
+      expect(await clip("t3")).toEqual(standing);
+      expect(await step("undo", { entryId: owner })).toMatchObject({
+        status: 200,
+      });
+      expect(await clip("t3")).toEqual(original);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test.each<{ change: string; command: CommandInput }>([
+  {
+    change: "opacity",
+    command: { type: "setClip", clipId: "t3", opacity: 0.4 },
+  },
+  { change: "text", command: { type: "setClip", clipId: "t3", text: "Owner" } },
+  { change: "place", command: { type: "move", clipIds: ["t3"], by: 60 } },
+])(
+  "undoing a clip's $change after razoring it changes every piece",
+  async ({ command }) => {
+    const { fixture, edit, step, clip, read } = await projectWithHistory();
+    const pieces = async () =>
+      (await read()).timeline.clips.filter(({ id }) => id.startsWith("t3"));
+    try {
+      const original = (await clip("t3"))!;
+      const change = await edit([command]);
+      const { start } = (await clip("t3"))!;
+      await edit([{ type: "split", at: start + 20, clipIds: ["t3"] }]);
+      const right = (await pieces())[1]!.id;
+      await edit([{ type: "split", at: start + 40, clipIds: [right] }]);
+      const cut = await pieces();
+
+      for (let round = 0; round < 2; round++) {
+        expect(await step("undo", { entryId: change })).toMatchObject({
+          status: 200,
+        });
+        const undone = await pieces();
+        expect(undone).toHaveLength(3);
+        for (const [index, piece] of undone.entries())
+          expect(piece).toMatchObject({
+            start: original.start + index * 20,
+            opacity: original.opacity,
+            text: original.text,
+          });
+        expect(await step("redo")).toMatchObject({ status: 200 });
+        expect(await pieces()).toEqual(cut);
+      }
+      expect(await step("undo", { entryId: change })).toMatchObject({
+        status: 200,
+      });
+      for (let razor = 0; razor < 2; razor++)
+        expect(await step("undo")).toMatchObject({ status: 200 });
+      expect(await clip("t3")).toEqual(original);
+      expect(await pieces()).toHaveLength(1);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test("undoing a move brings back pieces a later ripple slid", async () => {
+  const { fixture, edit, step, read } = await projectWithHistory();
+  const starts = async () =>
+    (await read()).timeline.clips
+      .filter(({ id }) => id.startsWith("t3"))
+      .map(({ start }) => start);
+  try {
+    const move = await edit([{ type: "move", clipIds: ["t3"], by: 60 }]);
+    const [start] = await starts();
+    await edit([{ type: "split", at: start! + 40, clipIds: ["t3"] }]);
+    await edit([{ type: "split", at: start! + 20, clipIds: ["t3"] }]);
+    await edit([
+      { type: "removeRange", from: start! + 5, to: start! + 10, ripple: true },
+    ]);
+    const cut = await starts();
+    expect(cut).toEqual([start!, start! + 15, start! + 35]);
+    expect(await step("undo", { entryId: move })).toMatchObject({
+      status: 200,
+    });
+    expect(await starts()).toEqual(cut.map((at) => at - 60));
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("undoing a fade leaves a razored piece an agent faded since", async () => {
+  const { fixture, agent, edit, step, clip, read } = await projectWithHistory();
+  try {
+    const fade = await edit([{ type: "setClip", clipId: "t0", opacity: 0.4 }]);
+    await edit([{ type: "split", at: 30, clipIds: ["t0"] }]);
+    const right = (await read()).timeline.clips.find(
+      ({ start }) => start === 30,
+    )!.id;
+    await edit([{ type: "setClip", clipId: right, opacity: 0.7 }], agent);
+    expect(await step("undo", { entryId: fade })).toMatchObject({
+      status: 200,
+    });
+    expect((await clip("t0"))?.opacity ?? 1).toBe(1);
+    expect(await clip(right)).toMatchObject({ opacity: 0.7 });
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("an agent's blocked undo names who made the edit in its way", async () => {
   const { fixture, agent, edit, step, read } = await projectWithHistory();
   try {
@@ -417,6 +680,317 @@ test("an agent's blocked undo names who made the edit in its way", async () => {
     await fixture.close();
   }
 });
+
+test("a value an agent set again is kept on a clip whose name has a < in it", async () => {
+  const { fixture, agent, edit, step, clip } = await projectWithHistory(
+    titles.replace('id="t1"', 'id="t1" data-label="1 < 2"'),
+  );
+  try {
+    const fade = await edit([{ type: "setClip", clipId: "t1", opacity: 0.4 }]);
+    await edit([{ type: "setClip", clipId: "t1", opacity: 0.7 }], agent);
+    const back = await edit(
+      [{ type: "setClip", clipId: "t1", opacity: 0.4 }],
+      agent,
+    );
+    await edit([{ type: "setClip", clipId: "t2", opacity: 0.6 }], agent);
+    const { status, body } = await step("undo", { entryId: fade });
+    expect(status).toBe(409);
+    expect(body.conflict.newer).toContain(back);
+    expect(await clip("t1")).toMatchObject({ opacity: 0.4 });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("an undone split isn't taken for the edit in the way of an earlier delete", async () => {
+  const { fixture, edit, ledger, read, step } = await projectWithHistory(
+    titles.replace(
+      /<div (id="t\d")(.*)>Title \d<\/div>/g,
+      '<video $1 src="shot.mp4" muted$2 data-media-start="0"></video>',
+    ),
+  );
+  const change = async (direction: "undo" | "redo", body: object) =>
+    expect(await step(direction, body)).toMatchObject({ status: 200 });
+  try {
+    const first = await edit([
+      { type: "split", at: 174, clipIds: ["t2"], ids: { t2: ["end"] } },
+    ]);
+    const title = await edit([
+      {
+        type: "insert",
+        track: 2,
+        at: 120,
+        clip: { kind: "title", id: "title", text: "Title", duration: 30 },
+      },
+    ]);
+    await change("undo", { entryId: first });
+    await change("undo", { entryId: title });
+    const before = (await read()).timeline.clips;
+    const split = await edit([
+      { type: "split", at: 15, clipIds: ["t0"], ids: { t0: ["piece"] } },
+    ]);
+    await change("redo", {
+      entryId: ledger.list().find(({ undoes }) => undoes === title)!.id,
+    });
+    const removed = await edit([
+      { type: "remove", clipIds: ["t3"], ripple: true },
+    ]);
+    await change("undo", { entryId: split });
+    const move = await edit([
+      { type: "move", clipIds: ["t2"], by: 36, trackBy: 0, mode: "place" },
+    ]);
+    const { status, body } = await step("undo", { entryId: removed });
+    expect(status).toBe(409);
+    expect(body.conflict.undoTogether?.withEntries).toEqual([move]);
+    await change("undo", body.conflict.undoTogether);
+    const clips = (await read()).timeline.clips;
+    expect(clips.filter(({ id }) => id !== "title")).toEqual(before);
+  } finally {
+    await fixture.close();
+  }
+});
+
+const opacity = (clipId: string, value: number): CommandInput => ({
+  type: "setClip",
+  clipId,
+  opacity: value,
+});
+const rename = (index: number, name: string): CommandInput => ({
+  type: "setTrack",
+  index,
+  name,
+});
+const twoTracks: CommandInput[] = [
+  rename(0, "Picture"),
+  { type: "setTrack", index: 1, kind: "audio", name: "Sound" },
+];
+
+test.each([
+  {
+    value: "opacity",
+    start: [opacity("t0", 0.9), opacity("t1", 0.9)],
+    set: [opacity("t0", 0.3), opacity("t0", 0.6)],
+    elsewhere: [opacity("t1", 0.5), opacity("t1", 0.9)],
+  },
+  {
+    value: "track name",
+    start: twoTracks,
+    set: [rename(0, "Interview"), rename(0, "Host")],
+    elsewhere: [rename(1, "Dialogue"), rename(1, "Sound")],
+  },
+])(
+  "undoing one $value with the edit in its way keeps one changed and set back elsewhere",
+  async ({ start, set, elsewhere }) => {
+    const { fixture, edit, read, step } = await projectWithHistory();
+    try {
+      await edit([...start]);
+      const { timeline } = await read();
+      const first = await edit([set[0]!]);
+      const inTheWay = await edit([set[1]!]);
+      for (const command of elsewhere) await edit([command]);
+      const { status, body } = await step("undo", { entryId: first });
+      expect(status).toBe(409);
+      expect(body.conflict.undoTogether?.withEntries).toEqual([inTheWay]);
+      expect(await step("undo", body.conflict.undoTogether)).toMatchObject({
+        status: 200,
+      });
+      expect((await read()).timeline).toEqual(timeline);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test.each([
+  {
+    value: "track name",
+    start: twoTracks,
+    set: [
+      rename(0, "Interview"),
+      rename(0, "Host"),
+      rename(0, "Interview"),
+      rename(1, "Dialogue"),
+    ],
+  },
+  {
+    value: "opacity",
+    start: [opacity("t0", 0.9), opacity("t1", 0.9)],
+    set: [
+      opacity("t0", 0.3),
+      opacity("t0", 0.6),
+      opacity("t0", 0.3),
+      opacity("t1", 0.5),
+    ],
+  },
+])(
+  "undoing an old $value keeps a later one set to the same, also once all were undone and redone",
+  async ({ start, set }) => {
+    const { fixture, edit, read, step } = await projectWithHistory();
+    try {
+      await edit([...start]);
+      const ids: string[] = [];
+      for (const command of set) ids.push(await edit([command]));
+      const [first, between, again] = ids;
+      const saved = await read();
+      const refused = async () => {
+        const { status, body } = await step("undo", { entryId: first });
+        expect(status).toBe(409);
+        expect(body.conflict.undoTogether?.withEntries).toEqual([
+          again,
+          between,
+        ]);
+        expect((await read()).timeline).toEqual(saved.timeline);
+      };
+      await refused();
+      for (const direction of ["undo", "redo"] as const)
+        for (const _ of ids)
+          expect(await step(direction)).toMatchObject({ status: 200 });
+      await refused();
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test("a blocked undo names the edit in its way, not a later one to another clip", async () => {
+  const { fixture, agent, edit, step } = await projectWithHistory();
+  try {
+    const fade = await edit(
+      [{ type: "setClip", clipId: "t0", opacity: 0.3 }],
+      agent,
+    );
+    const inTheWay = await edit([
+      { type: "setClip", clipId: "t0", opacity: 0.6 },
+    ]);
+    await edit([{ type: "setClip", clipId: "t2", opacity: 0.5 }], agent);
+    expect(await step("undo", { entryId: fade }, agent)).toMatchObject({
+      status: 409,
+      body: {
+        error: expect.stringContaining("The owner made a related edit"),
+        conflict: { newer: [inTheWay] },
+      },
+    });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test.each([0, 1, 2, 3, 7])(
+  "Undo both is still offered after the edit in the way was undone and redone (%i edits between)",
+  async (between) => {
+    const { fixture, agent, edit, step, clip } = await projectWithHistory();
+    try {
+      const fade = await edit(
+        [{ type: "setClip", clipId: "t0", opacity: 0.3 }],
+        agent,
+      );
+      const inTheWay = await edit([
+        { type: "setClip", clipId: "t0", opacity: 0.6 },
+      ]);
+      for (let index = 0; index < between; index++)
+        await edit(
+          [{ type: "setClip", clipId: "t2", opacity: 0.5 - index / 20 }],
+          agent,
+        );
+      const elsewhere = (await clip("t2"))?.opacity;
+      expect(await step("undo")).toMatchObject({ status: 200 });
+      expect(await step("redo")).toMatchObject({ status: 200 });
+      const { status, body } = await step("undo", { entryId: fade });
+      expect(status).toBe(409);
+      const group = body.conflict.undoTogether;
+      expect(group).toEqual({ entryId: fade, withEntries: [inTheWay] });
+      expect(await step("undo", group)).toMatchObject({ status: 200 });
+      expect((await clip("t0"))?.opacity ?? 1).toBe(1);
+      expect((await clip("t2"))?.opacity).toBe(elsewhere);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test.each([0, 1, 2, 3, 7])(
+  "a grouped undo leaves out an edit elsewhere that was undone and redone (%i edits between)",
+  async (between) => {
+    const { fixture, edit, step, clip } = await projectWithHistory();
+    try {
+      const fade = await edit([
+        { type: "setClip", clipId: "t0", opacity: 0.6 },
+      ]);
+      const turn = await edit([
+        { type: "setClip", clipId: "t0", x: 7, rotation: 34 },
+      ]);
+      const elsewhere = await edit([
+        { type: "setClip", clipId: "t1", opacity: 0.2 },
+      ]);
+      for (let index = 0; index < between; index++)
+        await edit([
+          { type: "setClip", clipId: "t2", opacity: 0.5 - index / 20 },
+        ]);
+      const again = await edit([
+        { type: "setClip", clipId: "t0", opacity: 0.4 },
+      ]);
+      const undo = await step("undo", { entryId: elsewhere });
+      expect(undo.status).toBe(200);
+      expect(await step("redo", { entryId: undo.body.entry.id })).toMatchObject(
+        { status: 200 },
+      );
+      const { body } = await step("undo", { entryId: fade });
+      expect(body.conflict.undoTogether?.withEntries).toEqual([again, turn]);
+      expect(await step("undo", body.conflict.undoTogether)).toMatchObject({
+        status: 200,
+      });
+      expect((await clip("t0"))?.opacity ?? 1).toBe(1);
+      expect(await clip("t1")).toMatchObject({ opacity: 0.2 });
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test.each([0, 1, 2, 3, 7])(
+  "a blocked undo passes over edits that were undone since (%i edits between)",
+  async (between) => {
+    const { fixture, edit, step, clip } = await projectWithHistory();
+    try {
+      const title = await edit([
+        { type: "setClip", clipId: "t0", text: "One", opacity: 0.3 },
+      ]);
+      const fade = await edit([
+        { type: "setClip", clipId: "t0", opacity: 0.6 },
+      ]);
+      const rename = await edit([
+        { type: "setClip", clipId: "t0", text: "Two" },
+      ]);
+      expect(await step("undo", { entryId: fade })).toMatchObject({
+        status: 200,
+      });
+      for (let index = 0; index <= between; index++)
+        await edit([
+          { type: "setClip", clipId: "t2", opacity: 0.5 - index / 20 },
+        ]);
+      const elsewhere = (await clip("t2"))?.opacity;
+      expect(await step("undo", { entryId: title })).toMatchObject({
+        status: 409,
+        body: { conflict: { undoTogether: { withEntries: [rename] } } },
+      });
+      expect(await step("undo", { entryId: rename })).toMatchObject({
+        status: 200,
+      });
+      const again = await edit([
+        { type: "setClip", clipId: "t0", opacity: 0.8 },
+      ]);
+      const { body } = await step("undo", { entryId: title });
+      expect(body.conflict.undoTogether?.withEntries).toEqual([again]);
+      expect(await step("undo", body.conflict.undoTogether)).toMatchObject({
+        status: 200,
+      });
+      expect(await clip("t0")).toMatchObject({ text: "Title 0" });
+      expect((await clip("t2"))?.opacity).toBe(elsewhere);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
 
 test("history names the owner for agents and says You only to the owner", async () => {
   const { fixture, project, agent, edit, step } = await projectWithHistory();

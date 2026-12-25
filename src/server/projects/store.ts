@@ -8,7 +8,8 @@ import {
 } from "../history/projectHistory";
 import { fpsToFfmpegArg } from "@hyperframes/core";
 import { replaceFileAtomically } from "@hyperframes/core/atomic-file";
-import { statSync } from "node:fs";
+import { isUtf8 } from "node:buffer";
+import { readFileSync, statSync } from "node:fs";
 import { projectEditedAt } from "./edited";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
@@ -18,7 +19,6 @@ import {
   mkdir,
   readFile,
   realpath,
-  rename,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -54,6 +54,7 @@ import type {
   Project,
   ProjectDocument,
 } from "../../shared/project";
+import { writeFileAtomically } from "../atomicWrite";
 import { HttpError } from "../../shared/errors";
 import { PROJECT_FONT } from "../../shared/fonts";
 import { guardFreezeHistory } from "./freezeHistory";
@@ -109,12 +110,14 @@ export async function readSource(
   return { path, content, version: fileContentVersion(content) };
 }
 
-async function atomicJson(path: string, value: unknown) {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
-    mode: 0o600,
-  });
-  await rename(temporary, path);
+/** Reading a file that is not UTF-8 replaces its other letters, so writing that text back would lose them. */
+export function requireUtf8(path: string, absolute: string, content?: string) {
+  if (content !== undefined && !content.includes("\uFFFD")) return;
+  if (isUtf8(readFileSync(absolute))) return;
+  throw new HttpError(
+    422,
+    `${path} is not saved as UTF-8, so editing it here would damage its accented letters. Save it as UTF-8 in a text editor, then try again.`,
+  );
 }
 
 function escapeHtml(value: string): string {
@@ -289,7 +292,11 @@ export async function createProjectStore(options: {
   let registryQueue: Promise<unknown> = Promise.resolve();
   const saveRegistry = () => {
     const pending = registryQueue.then(() =>
-      atomicJson(registryPath, { schemaVersion: 1, projects }),
+      writeFileAtomically(
+        registryPath,
+        `${JSON.stringify({ schemaVersion: 1, projects }, null, 2)}\n`,
+        0o600,
+      ),
     );
     registryQueue = pending.catch(() => undefined);
     return pending;
@@ -450,6 +457,8 @@ export async function createProjectStore(options: {
       category?: HistoryEntry["category"];
       /** The entry's label once the change is done, when what it did changes how it reads. */
       relabel?: () => string;
+      /** False for a change Undo cannot take back, so the editor never offers it next. */
+      step?: false;
     },
   ) => {
     const folder = pinProjectFolder(project.path);
@@ -485,6 +494,8 @@ export async function createProjectStore(options: {
         incomplete: (recorded) => {
           if (!finished && !recorded.size) return false;
           for (const [path, changes] of scope.changes) {
+            // A moved file rewritten in place starts from nothing at its new path.
+            if (options?.moves?.has(path)) continue;
             const before = changes[0]?.before;
             const after = changes.at(-1)?.after;
             if (before === after) continue;
@@ -546,7 +557,12 @@ export async function createProjectStore(options: {
       .then((result) => {
         const committed = editReceipt.getStore();
         // Ordinary Undo skips imports, so they never become the editor's next target.
-        if (committed && result.entry && result.entry.category !== "import")
+        if (
+          committed &&
+          result.entry &&
+          result.entry.category !== "import" &&
+          options?.step !== false
+        )
           committed.id = result.entry.id;
         return result;
       });
@@ -667,6 +683,8 @@ export async function createProjectStore(options: {
               return { ...mutation, absPath: join(directory, path) };
             })
           : mutations;
+      for (const { sourceFile, absPath, before, after } of files)
+        if (after !== before) requireUtf8(sourceFile, absPath, before);
       const applied = applyFileMutations(
         directory,
         files,

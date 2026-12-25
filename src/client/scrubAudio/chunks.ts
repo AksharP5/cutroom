@@ -125,7 +125,8 @@ export function createChunkCache({
   const silent = new Set<string>();
   /** Sources a chunk has arrived from since their last failure. */
   const ready = new Set<string>();
-  const probing = new Set<string>();
+  /** The chunk last asked for to find out whether a source can be read. */
+  const probes = new Map<string, string>();
   const waiting = new Map<string, { until: number; delay: number }>();
   let wanted = new Set<string>();
   let latest: readonly Chunk[] = [];
@@ -180,7 +181,6 @@ export function createChunkCache({
         waiting.delete(source);
         if (ready.has(source)) return;
         ready.add(source);
-        probing.delete(source);
         cache.want(latest);
       })
       .catch((error: unknown) => {
@@ -197,7 +197,6 @@ export function createChunkCache({
       })
       .finally(() => {
         if (loading.get(id) === controller) loading.delete(id);
-        if (!ready.has(source)) probing.delete(source);
       });
   }
 
@@ -226,9 +225,12 @@ export function createChunkCache({
         if (loading.has(id)) continue;
         const source = sourceId(chunk.source);
         if (!ready.has(source)) {
-          if (probing.has(source) || (waiting.get(source)?.until ?? 0) > now)
+          if (
+            loading.has(probes.get(source) ?? "") ||
+            (waiting.get(source)?.until ?? 0) > now
+          )
             continue;
-          probing.add(source);
+          probes.set(source, id);
         }
         fetchChunk(chunk, id, source);
       }

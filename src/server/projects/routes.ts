@@ -8,7 +8,6 @@ import { projectMutationGuard } from "./authorization";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { statSync, writeFileSync } from "node:fs";
-import { realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
@@ -49,6 +48,8 @@ import {
 } from "../../shared/review";
 import type { ReviewActor } from "../../shared/review";
 import { AcceptRowSchema } from "../../shared/timeline/reviewChanges";
+import { CaptionTimesSchema } from "../../shared/captionLines";
+import { nearbyCaptions } from "../captions/nearby";
 import { HttpError } from "../../shared/errors";
 import {
   ExportDefaultsSchema,
@@ -61,11 +62,18 @@ import {
 } from "../../shared/media";
 import type { JobState } from "../../shared/jobs";
 import type { MediaClip, Project } from "../../shared/project";
-import { nextExportName } from "../hyperframes/exportName";
+import { exportFolder, nextExportName } from "../hyperframes/exportName";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { listMedia } from "./media";
-import { mediaUses, relinkMedia, removeMedia, renameMedia } from "./mediaFiles";
+import {
+  emptyTrash,
+  mediaUses,
+  relinkMedia,
+  removeMedia,
+  renameMedia,
+  trashSize,
+} from "./mediaFiles";
 import { ReviewFileError, addAnnotation, reviewPosition } from "./review";
 import type { ReviewService } from "./review";
 import { ProjectFolderChangedError, readSource } from "./store";
@@ -73,9 +81,11 @@ import {
   timelineReplayEffects,
   createTimeline,
   duplicateTimeline,
+  renameScene,
   renameTimeline,
   timelineName,
 } from "./timelines";
+import { playedCompositions } from "./sceneSources";
 import { projectViews } from "./view";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
@@ -185,7 +195,7 @@ export function createProjectRoutes(
     const directory =
       !query.directory || query.directory === defaultDirectory
         ? defaultDirectory
-        : await realpath(query.directory);
+        : await exportFolder(query.directory);
     c.header("Cache-Control", "no-store");
     return c.json({
       directory,
@@ -261,10 +271,17 @@ export function createProjectRoutes(
     for (const file of media)
       if (named.get(`${file.sourceFile}\0${file.label}`)! > 1)
         file.label = file.mediaPath;
+    // Asking for a video's proxy starts making it, so only the open timeline's are asked for.
+    const played = await playedCompositions(
+      project.path,
+      (await projectViews.readOpen(project)) ?? "index.html",
+    );
     const videos = [
       ...new Set(
         media.flatMap((clip) =>
-          clip.kind === "video" ? [clip.mediaPath] : [],
+          clip.kind === "video" && played.has(clip.sourceFile)
+            ? [clip.mediaPath]
+            : [],
         ),
       ),
     ];
@@ -334,6 +351,15 @@ export function createProjectRoutes(
   api.post("/projects/:id/media/rename", async (c) => {
     const project = await store.get(c.req.param("id"));
     const input = parseInput(MediaRenameSchema, await c.req.json());
+    if (/\.html?$/i.test(input.path)) {
+      const { composition, historyId } = await reviews.renameTimeline(
+        project,
+        c.req.header(AGENT_HEADER),
+        canonicalProjectPath(input.path),
+        () => renameScene(store, project, input, agentWho(c, project)),
+      );
+      return c.json({ path: composition, historyId });
+    }
     return c.json(
       await reviews.editAssets(
         project,
@@ -419,6 +445,11 @@ export function createProjectRoutes(
   api.post("/projects/:id/media/remove", async (c) => {
     const project = await store.get(c.req.param("id"));
     const input = parseInput(MediaRemoveSchema, await c.req.json());
+    if (exporting(project) === canonicalProjectPath(input.path))
+      throw new HttpError(
+        409,
+        `${input.path} is exporting. Wait for the export to finish or cancel it, then remove it.`,
+      );
     const result = await reviews.editAssets(
       project,
       c.req.header(AGENT_HEADER),
@@ -444,6 +475,16 @@ export function createProjectRoutes(
         409,
       );
     return c.json(result);
+  });
+  api.get("/projects/:id/media/trash", async (c) =>
+    c.json(await trashSize(await store.get(c.req.param("id")))),
+  );
+  api.delete("/projects/:id/media/trash", async (c) => {
+    if (c.req.header(AGENT_HEADER) !== undefined)
+      throw new HttpError(403, "Only the owner can empty a project's trash.");
+    const project = await store.get(c.req.param("id"));
+    await emptyTrash(store, project);
+    return c.json(await trashSize(project));
   });
   api.get("/projects/:id/source", async (c) =>
     c.json(
@@ -784,7 +825,12 @@ export function createProjectRoutes(
   api.post("/projects/:id/transcripts/:transcriptId/cuts", async (c) => {
     const project = await store.get(c.req.param("id"));
     const transcriptId = c.req.param("transcriptId");
-    const input = parseInput(CutWordsSchema, await c.req.json());
+    const body: unknown = await c.req.json();
+    const input = parseInput(CutWordsSchema, body);
+    const { captionTimes } = parseInput(
+      z.object({ captionTimes: CaptionTimesSchema }),
+      body,
+    );
     const transcript = (await store.document(project)).transcripts.find(
       (item) => item.id === transcriptId,
     );
@@ -801,6 +847,7 @@ export function createProjectRoutes(
           transcriptId,
           input,
           agentWho(c, project),
+          captionTimes,
         );
         review = result.review;
         label = result.label;
@@ -809,7 +856,7 @@ export function createProjectRoutes(
       input.noteId,
       {
         label: () => label,
-        shiftedClipIds: () => review?.shifted,
+        shiftedClips: () => review?.shifted,
         marks: () => review?.marks,
         movement: () => review?.movement,
       },
@@ -906,6 +953,15 @@ export function createProjectRoutes(
         ...result,
         ...effects,
         view: activeView,
+        ...(activeView?.timeline &&
+          input.captionTimes && {
+            nearbyCaptions: await nearbyCaptions(
+              project,
+              composition,
+              activeView.timeline,
+              input.captionTimes,
+            ),
+          }),
         history: await historySummary(project, history.list(), actor.who),
       });
       if (

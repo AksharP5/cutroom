@@ -38,6 +38,16 @@ test("Play never uncovers the page behind the footage", async ({
   await page.addInitScript(() => {
     if (window === window.top)
       localStorage.setItem("cutroom.footagePipeline", "false");
+    const draw = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (
+      ...args: unknown[]
+    ) {
+      if (this.canvas.hasAttribute("data-cutroom-video-hold"))
+        document.documentElement.dataset.stillsDrawn = String(
+          Number(document.documentElement.dataset.stillsDrawn ?? 0) + 1,
+        );
+      Reflect.apply(draw, this, args);
+    };
   });
   await page.goto(`/#project/${project.id}`);
   await waitForPreview(page);
@@ -45,6 +55,10 @@ test("Play never uncovers the page behind the footage", async ({
     .frameLocator("iframe[data-live]")
     .locator("[data-cutroom-video-hold]");
   await expect(hold).toHaveCount(1);
+  // Drawing the whole video under the still would delay the first moving frame without a GPU.
+  await expect(
+    page.frameLocator("iframe[data-live]").locator("#red"),
+  ).toHaveCSS("clip-path", "inset(0px calc(100% - 1px) calc(100% - 1px) 0px)");
   const box = (await page.locator(".edit-picture").boundingBox())!;
   const session = await page.context().newCDPSession(page);
   const shots: string[] = [];
@@ -53,9 +67,19 @@ test("Play never uncovers the page behind the footage", async ({
     void session.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
   });
   await session.send("Page.startScreencast", { format: "png" });
+  const stillsDrawn = async () =>
+    Number(
+      await page
+        .frameLocator("iframe[data-live]")
+        .locator("html")
+        .getAttribute("data-stills-drawn"),
+    );
   for (let press = 0; press < 16; press++) {
+    const drawn = await stillsDrawn();
     await page.keyboard.press("Space");
     await expect(hold).toHaveCount(0);
+    // Drawing a 4K still over itself holds up the first frames of playback.
+    expect(await stillsDrawn()).toBe(drawn);
     await page.waitForTimeout(700);
     await page.keyboard.press("Space");
     await expect(hold).toHaveCount(1);

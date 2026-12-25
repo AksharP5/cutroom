@@ -1,7 +1,8 @@
 /**
  * Just enough ISO BMFF (MP4, MOV) to feed WebCodecs: the first video track's codec, decoder
  * description, colour tags and sample table, read with byte ranges so the media stays on disk.
- * Fragmented files and anything else unusual throw, and the clip stays with HyperFrames.
+ * Anything unusual throws, and the clip stays with HyperFrames. A fragmented file throws too,
+ * and is drawn from a rewrapped copy.
  */
 
 export interface Sample {
@@ -40,6 +41,13 @@ export const LIMITS = {
   samples: 2_000_000,
   sample: 64 << 20,
 };
+
+/** A fragmented file's header lists only its first fragment, if any. */
+export class FragmentedVideoError extends Error {
+  constructor() {
+    super("Fragmented video needs a copy the pipeline can read.");
+  }
+}
 
 class Box {
   constructor(
@@ -196,6 +204,7 @@ export async function readVideoTrack(
   { allowInitialDelay = false } = {},
 ): Promise<VideoTrack> {
   const movie = await readMovie(read, size);
+  if (movie.child("mvex")) throw new FragmentedVideoError();
   const track = movie
     .children()
     .filter((box) => box.type === "trak")

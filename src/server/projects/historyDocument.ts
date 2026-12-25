@@ -2,6 +2,8 @@ import { ZodError } from "zod";
 import type { ProjectDocument } from "../../shared/project";
 import { ProjectDocumentSchema } from "../../shared/project";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import type { Track } from "../../shared/timeline/schema";
+import { newTrack } from "../../shared/timeline/tracks";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Value = Json | undefined;
@@ -90,20 +92,38 @@ function reverse(
   return !before && !c.size ? undefined : [...c.values()];
 }
 
+/**
+ * A timeline's first edit saves every track, so a side with none saved had them at their defaults.
+ * Fills in the ones both others have, or the edit would claim the whole of each track.
+ */
+function unsavedTracks(
+  saved: readonly Track[],
+  other: readonly Track[],
+  current: readonly Track[],
+) {
+  if (saved.length) return [...saved];
+  return other.flatMap((track) =>
+    current.some(
+      ({ index, kind }) => index === track.index && kind === track.kind,
+    )
+      ? [newTrack(track.index, track.kind)]
+      : [],
+  );
+}
+
 export function reverseDocument(
   before: ProjectDocument,
   after: ProjectDocument,
   current: ProjectDocument,
 ) {
   try {
-    const documents = [before, after, current].map((document) => ({
-      ...document,
-      timelines: { ...document.timelines },
-    }));
     const compositions = new Set(
-      documents.flatMap(({ timelines }) => Object.keys(timelines)),
+      [before, after, current].flatMap(({ timelines }) =>
+        Object.keys(timelines),
+      ),
     );
-    for (const { timelines } of documents)
+    const complete = (document: ProjectDocument) => {
+      const timelines = { ...document.timelines };
       for (const composition of compositions)
         if (!Object.hasOwn(timelines, composition))
           Object.defineProperty(timelines, composition, {
@@ -112,11 +132,85 @@ export function reverseDocument(
             writable: true,
             configurable: true,
           });
-    const document = reverse(documents[0], documents[1], documents[2]);
+      return { ...document, timelines };
+    };
+    const was = complete(before);
+    const written = complete(after);
+    const standing = complete(current);
+    for (const composition of compositions) {
+      const b = was.timelines[composition]!;
+      const a = written.timelines[composition]!;
+      const { tracks } = standing.timelines[composition]!;
+      const changed = tracks.filter(
+        (track) => !a.tracks.some((other) => Bun.deepEquals(track, other)),
+      );
+      was.timelines[composition] = {
+        ...b,
+        tracks: unsavedTracks(b.tracks, a.tracks, changed),
+      };
+      written.timelines[composition] = {
+        ...a,
+        tracks: unsavedTracks(a.tracks, b.tracks, tracks),
+      };
+    }
+    const document = reverse(was, written, standing);
     const parsed = ProjectDocumentSchema.parse(document);
     return `${JSON.stringify(parsed, null, 2)}\n`;
   } catch (error) {
     if (error instanceof Overlap || error instanceof ZodError) return null;
     throw error;
   }
+}
+
+type SettingsEdit = { before: ProjectDocument; after: ProjectDocument };
+
+/** The path of each value that differs, with rows named by the key `reverse` matches them on. */
+function changedPaths(
+  before: Value,
+  after: Value,
+  path: (string | number)[] = [],
+): string[] {
+  if (Bun.deepEquals(before, after)) return [];
+  const key = path.at(-1) === "tracks" ? "index" : "id";
+  const rows = (value: Value) =>
+    value === undefined || object(value)
+      ? new Map<string | number, Json>(Object.entries(value ?? {}))
+      : keyed(value, key);
+  const [b, a] = [rows(before), rows(after)];
+  if (!b || !a) return [JSON.stringify(path)];
+  return [...new Set([...b.keys(), ...a.keys()])].flatMap((name) =>
+    changedPaths(b.get(name), a.get(name), [...path, name]),
+  );
+}
+
+/** The first later edit that set what this one had set, whatever it set it to. */
+export function settingsSetAgain<Later extends SettingsEdit>(
+  edit: SettingsEdit,
+  later: readonly Later[],
+) {
+  const changes = ({ before, after }: SettingsEdit) => {
+    const saved = (one: ProjectDocument, other: ProjectDocument) =>
+      Object.fromEntries(
+        Object.entries({ ...other.timelines, ...one.timelines }).map(
+          ([composition]) => {
+            const settings =
+              one.timelines[composition] ?? emptyTimelineSettings();
+            const tracks = other.timelines[composition]?.tracks ?? [];
+            return [
+              composition,
+              {
+                ...settings,
+                tracks: unsavedTracks(settings.tracks, tracks, tracks),
+              },
+            ];
+          },
+        ),
+      );
+    return changedPaths(
+      { ...before, timelines: saved(before, after) },
+      { ...after, timelines: saved(after, before) },
+    );
+  };
+  const set = new Set(changes(edit));
+  return later.find((other) => changes(other).some((path) => set.has(path)));
 }

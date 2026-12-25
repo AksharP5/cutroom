@@ -458,7 +458,13 @@ test("Join keeps an authored outline and joins the unchanged audio cut at the sa
   const timeline = page.getByRole("region", { name: "Timeline" });
   await expect(timeline.locator("[data-clip]")).toHaveCount(4);
   const outline = page.frameLocator("iframe[data-live]").locator("#outlined");
-  await expect(outline).toHaveCSS("outline", "rgb(255, 0, 0) solid 9px");
+  // Browsers order the parts of the whole outline differently, so each is read alone.
+  const keepsOutline = async () => {
+    await expect(outline).toHaveCSS("outline-color", "rgb(255, 0, 0)");
+    await expect(outline).toHaveCSS("outline-style", "solid");
+    await expect(outline).toHaveCSS("outline-width", "9px");
+  };
+  await keepsOutline();
   await page.getByRole("region", { name: "Viewer" }).click();
   await page.keyboard.press("Shift+A");
   await page.getByRole("button", { name: /^Current time/ }).click();
@@ -473,7 +479,7 @@ test("Join keeps an authored outline and joins the unchanged audio cut at the sa
   );
   await expect(timeline.locator("[data-clip]")).toHaveCount(3);
   await expect(timeline.locator('[data-clip="audio-right"]')).toHaveCount(0);
-  await expect(outline).toHaveCSS("outline", "rgb(255, 0, 0) solid 9px");
+  await keepsOutline();
 });
 
 test("Q on a later shot parks at its start before the server answers and preserves a later seek", async ({

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   chmod,
+  link,
   mkdir,
   readFile,
   readdir,
@@ -21,6 +22,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { localMediaPath } from "../src/shared/media";
+import { AGENT_HEADER } from "../src/shared/review";
 import { projectFixture } from "./project-fixture";
 import { projectViews } from "../src/server/projects/view";
 
@@ -252,6 +254,26 @@ test("a rename moves the file and every source reference in one undo step", asyn
   expect(await readFile(at("index.html"), "utf8")).toBe(after);
 });
 
+test("a rename leaves the other pictures in a srcset alone", async () => {
+  await writeFile(at("assets/a$&b.png"), "1x");
+  await writeFile(at("assets/wide.png"), "2x");
+  await writeFile(
+    at("compositions/intro.html"),
+    '<img srcset="../assets/a$&b.png 1x, ../assets/wide.png 2x">',
+  );
+  const response = await post("rename", {
+    path: "assets/wide.png",
+    name: "large.png",
+  });
+  expect(response.status).toBe(200);
+  expect(
+    (await readFile(at("compositions/intro.html"), "utf8")).replaceAll(
+      "&amp;",
+      "&",
+    ),
+  ).toBe('<img srcset="../assets/a$&b.png 1x, ../assets/large.png 2x">');
+});
+
 test("a rename is the owner's edit on every clip that plays the file", async () => {
   expect(
     (await post("rename", { path: "assets/my clip.mp4", name: "talk.mp4" }))
@@ -305,6 +327,24 @@ test("a rename refuses names that would lose or replace a file", async () => {
   expect(await readFile(at("assets/taken.mp4"), "utf8")).toBe("other");
 });
 
+test("a rename that changes only letter case goes through on a disk that ignores it", async () => {
+  // Such a disk answers for the new name with the file itself, as a second link to it does here.
+  await link(at("assets/my clip.mp4"), at("assets/My Clip.mp4")).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    },
+  );
+  const response = await post("rename", {
+    path: "assets/my clip.mp4",
+    name: "My Clip.mp4",
+  });
+  expect(response.status).toBe(200);
+  expect(await readFile(at("index.html"), "utf8")).toContain(
+    'src="assets/My%20Clip.mp4"',
+  );
+  expect(await readFile(at("assets/My Clip.mp4"))).toEqual(VIDEO);
+});
+
 test("remove moves an unused file to the project trash and undo brings it back", async () => {
   const audio = await readFile(at("assets/unused.mp3"));
   const response = await post("remove", { path: "assets/unused.mp3" });
@@ -339,6 +379,65 @@ test("remove moves an unused file to the project trash and undo brings it back",
   expect(await readFile(at("trash/unused 2.mp3"), "utf8")).toBe("second");
 });
 
+test("emptying the trash frees its files, and Undo goes on to the edits before it", async () => {
+  const trash = async (method = "GET") =>
+    (
+      await fixture.request(`/projects/${project.id}/media/trash`, method)
+    ).json();
+  expect(await trash()).toEqual({ files: 0, bytes: 0 });
+  const logo = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  await writeFile(at("assets/logo.svg"), logo);
+  await (await fixture.store.history(project)).checkpoint();
+  for (const path of ["assets/unused.mp3", "assets/logo.svg"])
+    expect((await post("remove", { path })).status).toBe(200);
+  expect(
+    (await post("rename", { path: "assets/my clip.mp4", name: "talk.mp4" }))
+      .status,
+  ).toBe(200);
+  await writeFile(at("trash/.DS_Store"), "finder");
+  expect(await trash()).toEqual({ files: 3, bytes: 2048 + logo.length + 6 });
+
+  const agent = await fixture.app.request(
+    `/api/cutroom/projects/${project.id}/media/trash`,
+    { method: "DELETE", headers: { [AGENT_HEADER]: "external" } },
+  );
+  expect(agent.status).toBe(403);
+  expect(await present("trash/unused.mp3")).toBe(true);
+
+  expect(await trash("DELETE")).toEqual({ files: 0, bytes: 0 });
+  expect(await present("trash")).toBe(false);
+  expect((await entries()).at(-1)?.label).toBe("Empty trash");
+
+  expect((await step("undo")).status).toBe(200);
+  expect(await present("assets/my clip.mp4")).toBe(true);
+  const history = z
+    .object({ canUndo: z.boolean() })
+    .parse(
+      await (await fixture.request(`/projects/${project.id}/history`)).json(),
+    );
+  expect(history.canUndo).toBe(false);
+
+  expect(
+    (await post("remove", { path: "assets/my clip.mp4", confirmUsed: true }))
+      .status,
+  ).toBe(200);
+  expect((await step("undo")).status).toBe(200);
+  expect(await present("assets/my clip.mp4")).toBe(true);
+});
+
+test("a trash folder that is a link is neither counted nor emptied", async () => {
+  await mkdir(at("elsewhere"));
+  await writeFile(at("elsewhere/keep.mp3"), "kept");
+  await symlink(at("elsewhere"), at("trash"));
+  const url = `/projects/${project.id}/media/trash`;
+  expect(await (await fixture.request(url)).json()).toEqual({
+    files: 0,
+    bytes: 0,
+  });
+  await fixture.request(url, "DELETE");
+  expect(await present("elsewhere/keep.mp3")).toBe(true);
+});
+
 test("remove asks before taking a file the timeline still uses", async () => {
   const asked = await post("remove", { path: "assets/my clip.mp4" });
   expect(asked.status).toBe(409);
@@ -364,6 +463,73 @@ test("remove asks before taking a file the timeline still uses", async () => {
   expect(await readFile(at("index.html"), "utf8")).toBe(source);
   expect((await step("undo")).status).toBe(200);
   expect(await readFile(at("assets/my clip.mp4"))).toEqual(VIDEO);
+});
+
+test("a stylesheet, script or scene is renamed and removed like media, each with its references and one undo step", async () => {
+  await writeFile(at("compositions/look.css"), "main { color: red }");
+  await writeFile(at("compositions/spin.js"), 'import("./ease.js");');
+  await writeFile(at("compositions/ease.js"), "export {};");
+  const page = (await readFile(at("index.html"), "utf8")).replace(
+    "</main>",
+    `<link rel="stylesheet" href="compositions/look.css"><script type="module" src="compositions/spin.js"></script><div id="scene" class="clip" data-composition-id="intro" data-composition-src="compositions/intro.html" data-start="0" data-duration="2" data-track-index="2"></div></main>`,
+  );
+  await writeFile(at("index.html"), page);
+  await (await fixture.store.history(project)).checkpoint();
+  const index = () => readFile(at("index.html"), "utf8");
+
+  expect(
+    await (
+      await post("rename", { path: "compositions/look.css", name: "Warm.css" })
+    ).json(),
+  ).toMatchObject({ path: "compositions/Warm.css", sources: ["index.html"] });
+  expect(await index()).toContain('href="compositions/Warm.css"');
+  expect(
+    (
+      await post("rename", {
+        path: "compositions/ease.js",
+        name: "curve.js",
+      })
+    ).status,
+  ).toBe(200);
+  expect(await readFile(at("compositions/spin.js"), "utf8")).toBe(
+    'import("./curve.js");',
+  );
+  expect(
+    await (
+      await post("rename", {
+        path: "compositions/intro.html",
+        name: "opening.html",
+      })
+    ).json(),
+  ).toMatchObject({ path: "compositions/opening.html" });
+  expect(await index()).toContain(
+    'data-composition-src="compositions/opening.html"',
+  );
+  for (let undone = 0; undone < 3; undone++)
+    expect((await step("undo")).status).toBe(200);
+  expect(await index()).toBe(page);
+  expect(await present("compositions/intro.html")).toBe(true);
+  expect(await present("compositions/ease.js")).toBe(true);
+
+  // A file something names asks first, and index.html always stays.
+  expect(
+    await (await post("remove", { path: "compositions/look.css" })).json(),
+  ).toMatchObject({ uses: 1 });
+  expect(await present("compositions/look.css")).toBe(true);
+  expect(
+    await (
+      await post("remove", { path: "compositions/look.css", confirmUsed: true })
+    ).json(),
+  ).toMatchObject({ trash: "trash/look.css" });
+  expect(await present("compositions/look.css")).toBe(false);
+  expect((await step("undo")).status).toBe(200);
+  expect(await readFile(at("compositions/look.css"), "utf8")).toBe(
+    "main { color: red }",
+  );
+  for (const path of ["index.html", "cutroom.json", "package.json"])
+    expect((await post("remove", { path, confirmUsed: true })).status).toBe(
+      400,
+    );
 });
 
 test("removed files leave the project listing and cannot be removed twice", async () => {

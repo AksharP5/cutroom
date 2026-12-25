@@ -400,7 +400,9 @@ test("speed points drag on the clip, with the playhead and viewer following, and
   await page.mouse.down();
   await page.mouse.move(x, y - 8, { steps: 4 });
   await expect(page.locator(".tl-readout")).toContainText("% at 00:00:07:15");
+  await expect(clock).toHaveText("00:00:07:15");
   await page.keyboard.press("Escape");
+  await expect(clock).toHaveText("00:00:00:00");
   await page.mouse.up();
   expect(await savedRamp(page, "broll")).toEqual(before);
 
@@ -509,6 +511,22 @@ test("the speed graph edits points by pointer and by key", async ({
   for (let undo = 0; undo < 4; undo++) await page.keyboard.press("Control+z");
   await expect(graph.locator(".speed-point")).toHaveCount(5);
 
+  await expect
+    .poll(async () => (await savedRamp(page, "broll")).points?.[1])
+    .toEqual({ t: 1.5, v: 1.6 });
+
+  // The first point stops at the clip's start, where it can still be reached.
+  await graph.locator(".speed-point").first().focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowUp");
+  await expect
+    .poll(async () => (await savedRamp(page, "broll")).points?.[0])
+    .toEqual({ t: 0, v: 1.5 });
+  await page.keyboard.press("Control+z");
+  await expect
+    .poll(async () => (await savedRamp(page, "broll")).points?.[0])
+    .toEqual({ t: 0, v: 1 });
+
   // A drag stopped by the end of the source says why, and saves the most it allows.
   const last = graph.locator(".speed-point").nth(3);
   const box = (await last.boundingBox())!;
@@ -555,6 +573,75 @@ test("graph selection clears on an Inspector click and when a drag is cancelled"
     t: 3,
     v: 0.25,
   });
+});
+
+test("an edit made while several undos are still saving is kept", async ({
+  page,
+  request,
+}) => {
+  await rampProject(page, request);
+  await page.locator('[data-clip="broll"]').click();
+  await seekFrame(page, 180 + 45);
+  const points = page.locator(".inspector-timing .speed-point");
+  await points.nth(1).focus();
+  for (const key of ["ArrowUp", "ArrowRight", "Shift+ArrowRight"])
+    await page.keyboard.press(key);
+  await expect
+    .poll(async () => (await savedRamp(page, "broll")).points?.[1])
+    .toEqual({ t: 1.866667, v: 2 });
+  await page.keyboard.press("Delete");
+  await expect(points).toHaveCount(4);
+  for (let undo = 0; undo < 4; undo++) await page.keyboard.press("Control+z");
+  await expect(points).toHaveCount(5);
+  await points.first().focus();
+  await page.keyboard.press("ArrowUp");
+  await expect
+    .poll(async () => (await savedRamp(page, "broll")).points?.slice(0, 2))
+    .toEqual([
+      { t: 0, v: 1.5 },
+      { t: 1.5, v: 1.6 },
+    ]);
+});
+
+test("three quick undos pass an edit and the one that reversed it", async ({
+  page,
+  request,
+}) => {
+  await rampProject(page, request);
+  const enable = page.getByRole("button", { name: "Enable V1", exact: true });
+  const marker = page.locator(".tl-marker");
+  // History answers as it was before these edits, as a read that started before them does.
+  const project = `/api/cutroom/projects/${page.url().split("#project/")[1]!}`;
+  const earlier = await (await request.get(`${project}/history`)).text();
+  let stale = true;
+  await page.route(/\/history$/, (route) =>
+    stale
+      ? route.fulfill({ contentType: "application/json", body: earlier })
+      : route.continue(),
+  );
+  const save = async (edit: () => Promise<void>) => {
+    const saved = page.waitForResponse("**/commands");
+    await edit();
+    expect((await saved).ok()).toBe(true);
+  };
+  await save(() => page.keyboard.press("m"));
+  await expect(marker).toHaveCount(1);
+  await save(() => enable.click());
+  await expect(enable).toHaveAttribute("aria-pressed", "false");
+  await save(() => enable.click());
+  await expect(enable).toHaveAttribute("aria-pressed", "true");
+  for (let undo = 0; undo < 3; undo++) await page.keyboard.press("Control+z");
+  await expect(marker).toHaveCount(0, { timeout: 1000 });
+  stale = false;
+  await expect
+    .poll(async () => {
+      const { timeline } = TimelineViewSchema.parse(
+        await (await request.get(`${project}/timeline`)).json(),
+      );
+      return [timeline.markers.length, timeline.tracks[0]!.enabled];
+    })
+    .toEqual([0, true]);
+  await expect(marker).toHaveCount(0);
 });
 
 test("the timeline fills only the speed point at the playhead", async ({

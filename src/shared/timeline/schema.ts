@@ -153,6 +153,8 @@ export const KeyframeValueSchemas = {
   crop: CropSchema,
   opacity,
 } as const;
+/** Keyframes one property of a clip holds. */
+export const MAX_KEYFRAMES = 1_000;
 const track = <T extends z.ZodType>(value: T) =>
   z
     .array(
@@ -163,7 +165,7 @@ const track = <T extends z.ZodType>(value: T) =>
       }),
     )
     .min(1)
-    .max(1_000)
+    .max(MAX_KEYFRAMES)
     .refine(
       (keyframes) =>
         keyframes.every(
@@ -438,6 +440,13 @@ export const ClipSchema = z.object({
     .nonnegative()
     .nullable()
     .describe("Linear clip gain, 1 = 0 dB, null = unity"),
+  /** Projected by the parser, never written back. */
+  holdsFootage: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Set on an element that holds a video, or sound and no text. A ripple cuts it as it cuts footage, and shortens other elements in place",
+    ),
   /** Static inline opacity; null leaves the authored stylesheet in control. */
   opacity: opacity.nullable(),
   x: position.default(null),
@@ -474,10 +483,13 @@ export const ClipSchema = z.object({
     .object({
       text: z.string().optional(),
       color: z.string().optional(),
+      font: z.string().optional(),
       image: z.string().optional(),
     })
     .optional()
-    .describe("Authored text, inline colour, and image source variable ids"),
+    .describe(
+      "Authored text, inline colour, inline font, and image source variable ids",
+    ),
   title: TitleSchema.nullable()
     .default(null)
     .describe(
@@ -719,6 +731,14 @@ const HeadBoxSchema = z
     "The head box must lie inside the picture.",
   );
 
+const SourceRangesSchema = z.array(z.tuple([z.number(), z.number()]));
+const takenByRipple = z
+  .record(z.string(), SourceRangesSchema)
+  .describe(
+    "What speed changes and ripple trims on other tracks took out of each file with a script, in seconds of the file, by src. Undoing one of them puts it back",
+  );
+export type SourceRanges = z.infer<typeof takenByRipple>;
+
 export const SourceSchema = z.object({
   take: z
     .object({
@@ -791,6 +811,14 @@ export const TimelineSchema = z.object({
     .describe(
       "Font families the project declares; a title's font is one of these or null. Omitted when it declares none.",
     ),
+  /** Projected by the server from the project's scripts, never written back. */
+  cutWords: z
+    .record(z.string(), SourceRangesSchema)
+    .optional()
+    .describe(
+      "Where the words cut from each file with a script lie in it, in seconds, by src. A clip that only follows a ripple never plays into them",
+    ),
+  takenByRipple: takenByRipple.optional(),
   /** Projected by the server from the scene files on disk, never written back. */
   footageScenes: z
     .array(z.string())
@@ -818,7 +846,11 @@ export const InsertClipSchema = z.object({
     .describe(
       "Media path as the composition writes it, from the composition file's folder: media/talk.mp4 in index.html, ../media/talk.mp4 in compositions/scene.html",
     ),
-  duration: frames.describe("Length on the timeline in frames"),
+  duration: frames
+    .optional()
+    .describe(
+      "Length on the timeline in frames; when omitted, the rest of the file from mediaStart, or 5 seconds for an image",
+    ),
   mediaStart: z
     .number()
     .nonnegative()
@@ -846,7 +878,9 @@ export const InsertTitleSchema = z.object({
     ),
   kind: z.literal("title"),
   text: titleText.describe("The title's words; a newline starts a new line"),
-  duration: frames.describe("Length on the timeline in frames"),
+  duration: frames
+    .optional()
+    .describe("Length on the timeline in frames; 5 seconds when omitted"),
   title: TitleEditSchema.default({}).describe(
     "Look and motion. Omitted fields take the defaults: lower-left, the composition's font at weight 600 and a size that suits the frame (64 px on 1920x1080, 104 px on 1080x1920), white, left aligned, no plate, a 0.4 s fade in and a 0.3 s fade out. The entrance stays on the clip's first frame and the exit on the last through every edit; a razor keeps the entrance on the first piece and the exit on the second.",
   ),
@@ -867,9 +901,11 @@ export const InsertCompositionSchema = z.object({
     .describe(
       "The sub-composition's HTML file as this composition writes it, from its folder: compositions/intro.html in index.html",
     ),
-  duration: frames.describe(
-    "Length on the timeline in frames, usually the composition's own length from timeline_read",
-  ),
+  duration: frames
+    .optional()
+    .describe(
+      "Length on the timeline in frames; the composition's own length when omitted",
+    ),
   label: label.optional(),
 });
 
@@ -880,7 +916,9 @@ export const InsertAdjustmentSchema = z.object({
       "Element id, never used before in this project; when omitted, adjustment and a random suffix",
     ),
   kind: z.literal("adjustment"),
-  duration: frames.describe("Length on the timeline in frames"),
+  duration: frames
+    .optional()
+    .describe("Length on the timeline in frames; 3 seconds when omitted"),
   region: RegionEditSchema.extend({
     effect: RegionSchema.shape.effect,
   })
@@ -1189,7 +1227,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       clipIds: z.array(clipId).min(2).max(10_000),
     })
     .describe(
-      "Link two or more different clips so they select, move, trim and cut as one, as a video and its sound are. Partners of clips already linked join the new group.",
+      "Link two or more different clips so they select, move, trim and cut as one, as a video and its sound are. Link a B-roll shot to the sound effect placed under it, or moving the shot leaves the effect behind. Partners of clips already linked join the new group.",
     ),
   z
     .object({
@@ -1208,7 +1246,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe(
           "Defaults to place, which refuses overlaps. Unlike UI media drops, agents must explicitly choose overwrite to replace destination frames. insert splits and shifts participating tracks.",
         ),
-      track: frame,
+      track: frame.describe(
+        "Track index. Audio and voiceover go on an audio track, everything else on a video track; timeline_read gives each track's kind. An index with no track yet makes one of the right kind, and a higher video track draws over a lower one",
+      ),
       at: frame,
       clip: z.discriminatedUnion("kind", [
         InsertClipSchema,
@@ -1244,11 +1284,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
           "Snapshot id returned by timeline_copy, in this project and server session",
         ),
       at: frame,
-      mode: z.enum(["overwrite", "insert"]).default("overwrite"),
+      mode: z.enum(["overwrite", "insert", "restore"]).default("overwrite"),
       ids: pieceIds,
     })
     .describe(
-      "Paste copied clips on their source tracks, preserving relative timing and links. Insert opens the entire copied span once.",
+      "Paste copied clips on their source tracks, preserving relative timing and links. Insert opens the entire copied span once. Restore opens it as a restored Script cut does: music and B-roll playing there play on instead of splitting.",
     ),
   z
     .object({
@@ -1423,6 +1463,37 @@ export const CommandSchema = z.discriminatedUnion("type", [
     .describe("Retime one keyframe, keeping its value and ease."),
   z
     .object({
+      type: z.literal("recordMove"),
+      clipId,
+      points: z
+        .array(z.object({ frame: keyframeFrame, x: offset, y: offset }))
+        .min(2)
+        .max(100_000)
+        .refine(
+          (points) =>
+            points.every(
+              (point, index) =>
+                index === 0 || point.frame > points[index - 1]!.frame,
+            ),
+          "Points are in frame order, one per frame.",
+        )
+        .describe(
+          "The path: Position offsets in composition pixels at clip-local frames inside the clip, in frame order",
+        ),
+      tolerance: z
+        .number()
+        .min(0)
+        .max(1_000)
+        .default(2)
+        .describe(
+          "How far, in composition pixels, the saved motion may stray from a point. 0 keeps every bend",
+        ),
+    })
+    .describe(
+      "Move a clip along a path, as recording a drag on the picture does. Saves only the Position keyframes needed to stay within tolerance of every point, straight between them. They replace the Position keyframes from the first point's frame to the last's and leave the others.",
+    ),
+  z
+    .object({
       type: z.literal("setTransition"),
       from: clipId.describe("The outgoing clip, ending at the cut"),
       to: clipId.describe(
@@ -1491,7 +1562,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe("false leaves linked partners as they are"),
     })
     .describe(
-      "Set the constant speed or source in (seconds) of a clip and its linked partners. Speed preserves the source span to the nearest timeline frame, resizes the clips, and ripples following time on participating tracks; a faster speed that would remove a whole clip on any track is refused, so lift or remove it first. A source in edit alone keeps duration. A speed ramp takes setSpeed. Refuses non-media clips, compositions (captions included) or insufficient source media; a composition already off 100% can only reset to 1, and not when that would shorten it.",
+      "Set the constant speed or source in (seconds) of a clip and its linked partners. Speed preserves the source span to the nearest timeline frame, resizes the clips, and ripples following time on participating tracks, except that a clip over a video or scene on a lower track resizes in place when it has room; a faster ripple that would remove a whole clip on any track is refused, so lift or remove it first. A source in edit alone keeps duration. A speed ramp takes setSpeed. Refuses non-media clips, compositions (captions included) or insufficient source media; a composition already off 100% can only reset to 1, and not when that would shorten it.",
     ),
   z
     .object({
@@ -1500,7 +1571,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       speed: playbackRate
         .optional()
         .describe(
-          "A constant speed with no points. On a constant clip it is setTiming.playbackRate, which resizes and ripples; on a ramp it replaces the points and keeps the clip's length",
+          "A constant speed with no points. On a constant clip it is setTiming.playbackRate, which resizes and ripples, or resizes in place over a video or scene; on a ramp it replaces the points and keeps the clip's length",
         ),
       points: z
         .array(
@@ -1908,6 +1979,8 @@ export type CutMark = z.infer<typeof CutMarkSchema>;
 
 export const TimelineViewSchema = z.object({
   audioTail: z.object({ clipIds, pictureEnd: frame }).optional(),
+  /** The clip this edit added over captions that would otherwise show, and their track. */
+  coversCaptions: z.object({ clipId, track: frame }).optional(),
   notices: z.array(z.string()).optional(),
   rippleCuts: RippleCutsSchema.optional(),
   skippedClips: z
@@ -1954,6 +2027,7 @@ export const TimelineSettingsSchema = z.object({
     .default([])
     .describe("Soloed authored audio buses, by id"),
   sources: z.record(z.string(), SourceSchema).optional(),
+  takenByRipple: takenByRipple.optional(),
 });
 
 export type Fps = z.infer<typeof FpsSchema>;

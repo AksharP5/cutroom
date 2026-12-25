@@ -37,6 +37,7 @@ import { projectPath, readSource } from "../projects/store";
 import { canonicalAssetPath, projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
+import { nearbyCaptions } from "../captions/nearby";
 import { followTranscript, placedCaptions } from "../captions/project";
 import {
   cutCommands,
@@ -44,6 +45,9 @@ import {
   keepAnimatedPieces,
   pausesLeft,
   restoreCommands,
+  restoreTake,
+  takePlays,
+  takenPlaces,
   tightenCommands,
   uncuttableClips,
   transcriptView,
@@ -52,7 +56,12 @@ import { playedTranscript } from "./played";
 import { audibleGaps } from "./gaps";
 import { recognize, type Recognizer } from "./recognize";
 import { startMediaWorker } from "../media/process";
-import { readCutNotes, writeCutNotes } from "./cutNotes";
+import {
+  readCutNotes,
+  readCutTakes,
+  writeCutNotes,
+  writeCutTakes,
+} from "./cutNotes";
 import { fileLevels } from "../media/levels";
 import { mediaFingerprint } from "../media/cacheKeys";
 import type { MediaService } from "../media/service";
@@ -96,7 +105,7 @@ export async function transcriptionAvailability() {
   const models = [...new Set(preferred)].filter(
     (name) => /^ggml-[a-z0-9.-]+\.bin$/.test(name) && installed.includes(name),
   );
-  // These sizes match the pinned HyperFrames 0.9.26 models; partial files must never trigger its downloader.
+  // These sizes match the models HyperFrames 0.10.69 pins; partial files must never trigger its downloader.
   const sizes: Readonly<Record<string, number>> = {
     tiny: 77_691_713,
     "tiny.en": 77_704_715,
@@ -106,6 +115,10 @@ export async function transcriptionAvailability() {
     "small.en": 487_614_201,
     medium: 1_533_763_059,
     "medium.en": 1_533_774_781,
+    "large-v1": 3_094_623_691,
+    "large-v2": 3_094_623_691,
+    "large-v3": 3_095_033_483,
+    "large-v3-turbo": 1_624_555_275,
   };
   const complete: string[] = [];
   for (const name of models) {
@@ -369,10 +382,11 @@ export function createTranscriptService(
     transcriptId: string,
     input: CutWords,
     who?: HistoryWho,
+    captionTimes?: readonly number[],
   ) => {
     // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
     let review: {
-      shifted?: ReadonlySet<string>;
+      shifted?: ReadonlyMap<string, number>;
       marks?: CutMark[];
       movement?: Awaited<ReturnType<typeof editInWindow>>["movement"];
     } = {};
@@ -435,8 +449,34 @@ export function createTranscriptService(
                 await quietLevels(project, transcript.mediaPath),
               )
             : undefined;
+        const newId = (base: string) => {
+          const id = randomClipId(base, base, used);
+          used.add(id);
+          return id;
+        };
+        // With none of the take's file playing, Restore puts back the clips the last cut took.
+        const take =
+          input.action === "restore" && !takePlays(transcript, timeline)
+            ? (await readCutTakes(project))[transcript.id]
+            : undefined;
+        const saved =
+          take && (await played(project, sourceFile, take.html, document));
+        const back =
+          take &&
+          saved &&
+          Bun.deepEquals(saved.timeline.fps, timeline.fps) &&
+          restoreTake(
+            await playedTranscript(project, stored, saved.timeline.clips),
+            timeline,
+            wordIds,
+            newId,
+            { clips: saved.timeline.clips, places: take.places },
+            await quietLevels(project, transcript.mediaPath),
+            notes[transcript.id],
+          );
         const plan =
           cut ??
+          (back ? { commands: back.commands, removed: [] } : undefined) ??
           (input.action === "tighten"
             ? tightenCommands(
                 transcript,
@@ -452,11 +492,7 @@ export function createTranscriptService(
                   transcript,
                   timeline,
                   wordIds,
-                  (base) => {
-                    const id = randomClipId(base, base, used);
-                    used.add(id);
-                    return id;
-                  },
+                  newId,
                   await quietLevels(project, transcript.mediaPath),
                   notes[transcript.id],
                 ),
@@ -517,6 +553,18 @@ export function createTranscriptService(
           true,
           captionIds,
           keepAnimatedPieces,
+          back && saved
+            ? new Map(
+                [...back.clipboards].map(([id, clips]) => [
+                  id,
+                  {
+                    composition: sourceFile,
+                    clipIds: clips.map((clip) => clip.id),
+                    parsed: saved,
+                  },
+                ]),
+              )
+            : undefined,
         ).catch((error: unknown) => {
           throw error instanceof TimelineError
             ? new HttpError(422, error.message)
@@ -524,22 +572,30 @@ export function createTranscriptService(
         });
         ripples = edited.ripples;
         review = {
-          shifted: edited.shiftedClipIds,
+          shifted: edited.shiftedClips,
           marks: edited.marks,
           movement: edited.movement,
         };
         // A cut notes the clip edges it trimmed for Restore, in place of any older notes for
         // these words. Restore leaves notes alone, so undoing it finds them again.
-        if (cut) {
+        const noting = cut
+          ? { ...cut, before: timeline, wordIds }
+          : back
+            ? back.cut
+            : undefined;
+        if (noting) {
           const kept = (notes[transcript.id] ?? []).filter(
-            ({ words }) => !words.some((id) => wordIds.has(id)),
+            ({ words }) => !words.some((id) => noting.wordIds.has(id)),
           );
-          const added = cutEdges(
-            timeline,
-            edited.timeline,
-            cut.removed,
-            captionIds,
-          );
+          const added = [
+            ...noting.silences,
+            ...cutEdges(
+              noting.before,
+              edited.timeline,
+              noting.removed,
+              captionIds,
+            ),
+          ];
           if (
             added.length ||
             kept.length !== (notes[transcript.id]?.length ?? 0)
@@ -549,8 +605,31 @@ export function createTranscriptService(
               [transcript.id]: [...kept, ...added],
             });
         }
+        if (cut && !takePlays(transcript, edited.timeline)) {
+          const places = takenPlaces(
+            transcript,
+            timeline,
+            edited.timeline,
+            cut.removed,
+          );
+          if (places.length)
+            await writeCutTakes(project, {
+              ...(await readCutTakes(project)),
+              [transcript.id]: { html: source.content, places },
+            });
+        }
         detectAnimation = edited.detectAnimation;
-        return result(edited.timeline, edited.revision, edited.notices);
+        return {
+          ...result(edited.timeline, edited.revision, edited.notices),
+          ...(captionTimes && {
+            nearbyCaptions: await nearbyCaptions(
+              project,
+              sourceFile,
+              edited.timeline,
+              captionTimes,
+            ),
+          }),
+        };
       },
       who,
       { relabel: label },

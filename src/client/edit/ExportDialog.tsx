@@ -43,12 +43,14 @@ import { useWorkspace } from "../workspace";
 import {
   cachedExportGpuAvailable,
   cancelExport,
+  cancelResolveExport,
   checkingExport,
   exportActive,
   exportForResolve,
   exportGpuAvailable,
   exportProject,
   observeExports,
+  settleResolveExport,
   useExport,
 } from "./export";
 import type { ExportJob } from "./export";
@@ -102,6 +104,8 @@ function exportFailure(raw: string) {
     /This folder can't receive the export \(([A-Z]+)\)/.exec(raw)?.[1];
   if (code === "ENOSPC" || /no space left on device/i.test(raw))
     return "The disk is full. Free up space or choose another location.";
+  if (/^This (?:folder does not exist|is not a folder):/.test(raw))
+    return "This folder does not exist. Choose another location.";
   const folder =
     /, (?:realpath|mkdir) /.test(raw) ||
     (raw.includes("mkdtemp ") && raw.includes(".cutroom-render-")) ||
@@ -121,7 +125,7 @@ const multipleByProject = new Map<
   { selected: ExportAngle[]; includeOverlays: boolean }
 >();
 
-function angleProgress(job: ExportJob | null) {
+function angleProgress(job: Pick<ExportJob, "angles"> | null) {
   const current = job?.angles?.find(({ status }) => status === "rendering");
   if (!current || !job?.angles) return;
   return `${angleNames[current.angle]} · ${job.angles.filter(({ status }) => status === "waiting").length} left`;
@@ -149,7 +153,21 @@ function humanDuration(ms: number) {
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
 }
 
-function JobProgress({ job }: { job: ExportJob }) {
+function JobProgress({
+  job,
+}: {
+  job: Pick<
+    ExportJob,
+    | "angles"
+    | "status"
+    | "progress"
+    | "stage"
+    | "stageProgress"
+    | "estimate"
+    | "startedAt"
+    | "finishedAt"
+  >;
+}) {
   const [now, setNow] = useState(Date.now());
   const active = exportActive(job);
   const angle = angleProgress(job);
@@ -232,9 +250,14 @@ export function ExportControl({
     (state) => state.projectId === projectId && state.view !== null,
   );
   const job = useExport((state) => state.job);
-  const active = exportActive(job);
+  const resolveJob = useExport(({ resolveJob }) =>
+    resolveJob?.projectId === projectId ? resolveJob : null,
+  );
+  const resolveOutcome = useExport((state) => state.resolveExports[projectId]);
+  const resolving = resolveJob !== null || resolveOutcome === "working";
+  const active = resolving || exportActive(job);
   const observedProject =
-    job && (active || checkingExport(job))
+    job && (exportActive(job) || checkingExport(job))
       ? job.projectId
       : ready
         ? projectId
@@ -252,12 +275,16 @@ export function ExportControl({
   }, []);
   const show = () => setDialog("open");
   const capture = () => void captureFrame(projectId);
-  const percent = Math.floor(job?.progress ?? 0);
-  const angle = angleProgress(job);
-  const complete = !active && job?.status === "complete";
-  const failed = !active && job?.status === "failed";
+  const percent = Math.floor(
+    (resolving ? resolveJob?.progress : job?.progress) ?? 0,
+  );
+  const angle = resolving ? undefined : angleProgress(job);
+  const failed =
+    !active && (job?.status === "failed" || resolveOutcome instanceof Error);
+  const complete =
+    !active && !failed && (job?.status === "complete" || !!resolveOutcome);
   const missed = complete
-    ? job.angles?.filter(({ status }) => status === "failed")
+    ? job?.angles?.filter(({ status }) => status === "failed")
     : undefined;
   const partial = missed?.length
     ? `${missed.map(({ angle }) => angleNames[angle]).join(" and ")} failed`
@@ -457,7 +484,13 @@ function ExportDialog({
     useTimeline((state) => state.composition),
   );
   const composition = useWorkspace((state) => state.composition);
-  const current = useExport((state) => state.job);
+  const resolveJob = useExport(({ resolveJob }) =>
+    resolveJob?.projectId === projectId ? resolveJob : null,
+  );
+  const resolveOutcome = useExport((state) => state.resolveExports[projectId]);
+  const resolving = resolveJob !== null || resolveOutcome === "working";
+  // A Resolve export's own progress covers the layer it is rendering.
+  const current = useExport((state) => (resolving ? null : state.job));
   const dismissedFailure = useRef<string | null>(null);
   const failed =
     current?.status === "failed" &&
@@ -479,7 +512,6 @@ function ExportDialog({
   const [choice, setChoice] = useState<typeof defaultChoice>(defaultChoice);
   if (!choice && defaultChoice) setChoice(defaultChoice);
   const [quality, setQuality] = useState<ExportQuality>("standard");
-  const resolveOutcome = useExport((state) => state.resolveExports[projectId]);
   const [target, setTarget] = useState<ExportFormat | "resolve">(
     resolveOutcome ? "resolve" : "mp4",
   );
@@ -505,8 +537,12 @@ function ExportDialog({
   const hasScenes =
     video && timeline?.clips.some((clip) => clip.scene || clip.sceneSteps);
   const [copyMedia, setCopyMedia] = useState(false);
-  const resolveExport =
-    resolveOutcome instanceof Error ? null : (resolveOutcome ?? null);
+  const [stopping, setStopping] = useState<string | null>(null);
+  const resolveExport = resolving
+    ? "working"
+    : resolveOutcome instanceof Error
+      ? null
+      : (resolveOutcome ?? null);
   const setResolveExport = (
     outcome: "working" | ResolveExport | Error | null,
   ) =>
@@ -643,14 +679,6 @@ function ExportDialog({
   const outputSize = sizeOptions.find(
     (option) => option.value === sizeChoice,
   )?.size;
-  const outputFps =
-    timeline &&
-    exportFps(
-      format,
-      !video || rate === "project"
-        ? timeline.fps
-        : { num: Number(rate), den: 1 },
-    );
   const rateOptions = timeline
     ? [
         {
@@ -669,6 +697,18 @@ function ExportDialog({
           })),
       ]
     : [];
+  // A rate the format can't have, such as 60 fps in a GIF, gives way to the project's.
+  const shownRate = rateOptions.some((option) => option.value === rate)
+    ? rate
+    : "project";
+  const outputFps =
+    timeline &&
+    exportFps(
+      format,
+      !video || shownRate === "project"
+        ? timeline.fps
+        : { num: Number(shownRate), den: 1 },
+    );
   // A range that can't export is shown in the dialog, never thrown during render.
   const range = ((): {
     frames: { start: number; end: number } | null;
@@ -793,6 +833,7 @@ function ExportDialog({
     );
   const submit = () => {
     if (cannotExport) return;
+    setFileError("");
     if (forResolve) {
       const folder = directory ?? destination?.directory;
       if (!folder) return;
@@ -809,10 +850,16 @@ function ExportDialog({
         directory: folder,
         copyMedia,
         variables,
-      }).then(setResolveExport, (problem: unknown) =>
-        setResolveExport(
-          problem instanceof Error ? problem : new Error(String(problem)),
-        ),
+      }).then(
+        (result) => settleResolveExport(projectId, result),
+        (problem: unknown) => {
+          // Stop settles the export before this request fails.
+          if (useExport.getState().resolveExports[projectId] === "working")
+            settleResolveExport(
+              projectId,
+              problem instanceof Error ? problem : new Error(String(problem)),
+            );
+        },
       );
       return;
     }
@@ -870,14 +917,14 @@ function ExportDialog({
       setError(error instanceof Error ? error.message : String(error)),
     );
   };
-  const openFile = (action: "open" | "reveal", path = job?.outputPath) => {
-    if (!path) return;
+  const showFile = (shown: Promise<void> | undefined) => {
     setFileError("");
-    void window.cutroomDesktop
-      ?.exportFile(path, action)
-      .catch((error: unknown) =>
-        setFileError(error instanceof Error ? error.message : String(error)),
-      );
+    void shown?.catch((error: unknown) =>
+      setFileError(error instanceof Error ? error.message : String(error)),
+    );
+  };
+  const openFile = (action: "open" | "reveal", path = job?.outputPath) => {
+    if (path) showFile(window.cutroomDesktop?.exportFile(path, action));
   };
   const changeDirectory = (next: string) => {
     if (current?.status === "failed") {
@@ -939,10 +986,10 @@ function ExportDialog({
           }}
         >
           <div className="export-body">
-            {(job || resolved) && (
+            {(job || resolved || resolveJob) && (
               <div className="export-title">
                 {job && !resolved ? job.name : name}
-                {resolved && <span>DaVinci Resolve</span>}
+                {(resolved || resolveJob) && <span>DaVinci Resolve</span>}
                 {job && !resolved && (
                   <span>
                     {formatNames[job.format]} ·{" "}
@@ -1023,7 +1070,9 @@ function ExportDialog({
                   </p>
                 ))}
               </div>
-            ) : resolveExport === "working" && !job ? (
+            ) : resolveJob ? (
+              <JobProgress job={{ ...resolveJob, estimate: null }} />
+            ) : resolving ? (
               <div role="status" className="export-result">
                 Writing the Resolve folder.
               </div>
@@ -1177,11 +1226,7 @@ function ExportDialog({
                       <span className="export-label">Frame rate</span>
                       <SelectMenu<RateChoice>
                         label="Frame rate"
-                        value={
-                          rateOptions.some((option) => option.value === rate)
-                            ? rate
-                            : "project"
-                        }
+                        value={shownRate}
                         onChange={setRate}
                         options={rateOptions}
                       />
@@ -1584,7 +1629,7 @@ function ExportDialog({
                           : "Export cancelled. Partial output removed."}
                     </div>
                   )}
-                {job.captureNotes && (
+                {job.status !== "complete" && job.captureNotes && (
                   <CaptureNotes
                     key={job.jobId}
                     notes={job.captureNotes}
@@ -1598,12 +1643,12 @@ function ExportDialog({
                     {controlError}
                   </p>
                 )}
-                {fileError && (
-                  <p className="export-error" role="alert">
-                    {fileError}
-                  </p>
-                )}
               </div>
+            )}
+            {fileError && (
+              <p className="export-error" role="alert">
+                {fileError}
+              </p>
             )}
             {error && (
               <p className="export-error" role="alert">
@@ -1629,15 +1674,7 @@ function ExportDialog({
                     type="button"
                     className="secondary-button"
                     onClick={() =>
-                      void window.cutroomDesktop
-                        ?.reveal(resolved.timeline)
-                        .catch((problem: unknown) =>
-                          setFileError(
-                            problem instanceof Error
-                              ? problem.message
-                              : String(problem),
-                          ),
-                        )
+                      showFile(window.cutroomDesktop?.reveal(resolved.timeline))
                     }
                   >
                     Reveal in folder
@@ -1651,14 +1688,38 @@ function ExportDialog({
                   Done
                 </button>
               </>
-            ) : resolveExport === "working" && !job ? (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={onClose}
-              >
-                Hide
-              </button>
+            ) : resolving ? (
+              <>
+                {resolveJob && (
+                  <button
+                    type="button"
+                    className="secondary-button export-stop"
+                    disabled={stopping === resolveJob.jobId}
+                    onClick={() => {
+                      setStopping(resolveJob.jobId);
+                      void cancelResolveExport(resolveJob).catch(
+                        (problem: unknown) => {
+                          setStopping(null);
+                          setError(
+                            problem instanceof Error
+                              ? problem.message
+                              : String(problem),
+                          );
+                        },
+                      );
+                    }}
+                  >
+                    {stopping === resolveJob.jobId ? "Stopping" : "Stop"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={onClose}
+                >
+                  Hide
+                </button>
+              </>
             ) : job ? (
               active ? (
                 <>

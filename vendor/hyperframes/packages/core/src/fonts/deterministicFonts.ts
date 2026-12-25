@@ -1,5 +1,5 @@
 // Modified by Cutroom to ask Google Fonts for a page's characters in one order, so words that use the
-// same characters reuse the same font.
+// same characters reuse the same font, and to let a caller keep characters a page no longer holds.
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -2244,6 +2244,8 @@ export interface InjectDeterministicFontFacesOptions {
    */
   fontFetchRetryPolicy?: Partial<FontFetchRetryPolicy>;
   projectFontFamilies?: readonly string[];
+  /** Characters to embed besides the page's own, which are added to it for the next page. */
+  keptCharacters?: Set<string>;
   /**
    * When `true` (default for local renders), fonts that aren't resolved by
    * the bundled alias map or Google Fonts are located on the local filesystem,
@@ -2435,14 +2437,16 @@ function hasTextTransformKeyword(html: string, keyword: RegExp): boolean {
   }
 }
 
-function extractGoogleFontsText(html: string): PageText | undefined {
+function extractGoogleFontsText(
+  html: string,
+  uniqueCharacters: Set<string> = new Set(),
+): PageText | undefined {
   const document = readPage(html);
   const decodedBodyText = document.body?.textContent ?? "";
   const locales = collectLangAttributes(document);
 
   // Intentional over-approximation: raw html includes base64, scripts, and
   // class names, but they collapse in the Set; text past one request is split by pageTextRuns.
-  const uniqueCharacters = new Set<string>();
   const seen = new Set<string>();
   for (const text of [html, decodedBodyText]) {
     for (const character of text) {
@@ -2543,7 +2547,7 @@ export async function injectDeterministicFontFaces(
     pendingFamilies,
     fetchOptions,
     () => (declaredFamilies ??= collectDeclaredFontFamilies(html)),
-    extractGoogleFontsText(html),
+    extractGoogleFontsText(html, options.keptCharacters),
   ).finally(() =>
     fetchOptions.log.info(
       `[Compiler] font_resolution ${summarizeFontDiagnostics(diag.snapshot(), failClosedFontFetch ? "closed" : "open", diag.refusalSummary())}`,

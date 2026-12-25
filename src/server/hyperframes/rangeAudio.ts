@@ -1,5 +1,5 @@
-import { copyFile, rename } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { copyFile } from "node:fs/promises";
+import { dirname, extname, join } from "node:path";
 import { MAX_FX_TAIL_SECONDS } from "@hyperframes/core/audio-fx-tail";
 import {
   enabledAudioFxNodes,
@@ -10,6 +10,7 @@ import type { HfAudioFxChain } from "@hyperframes/core/audio-fx";
 import { runFfmpeg, windowPrerollSeconds } from "@hyperframes/engine";
 import type { AudioElement } from "@hyperframes/engine";
 import { renderHost } from "@hyperframes/engine/render-host";
+import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import type {
   AudioProgress,
   RenderProgress,
@@ -174,11 +175,10 @@ export function rangeMix(input: {
   };
 }
 
-let planned:
-  { startSample: number; pcmPath?: string; silent: boolean } | undefined;
+let planned: { startSample: number; soundPath?: string } | undefined;
 
-/** Runs the planner's audio stage over the range's mix and keeps its PCM for
- * `alignRangeAudio`. */
+/** Runs the planner's audio stage over the range's mix and encodes the range's
+ * sound for `alignRangeAudio` to join with the picture. */
 export async function mixRangeAudio<
   Result extends { deliverySourcePath?: string },
 >(
@@ -186,6 +186,7 @@ export async function mixRangeAudio<
     composition: { audios: AudioElement[]; masterFxChain?: string };
     totalFrames: number;
     workDir: string;
+    abortSignal?: AbortSignal;
   },
   range: { fps: Fps; frames: Frames },
   run: (stage: {
@@ -195,6 +196,7 @@ export async function mixRangeAudio<
     keepDeliverySource: true;
     loudnessWindow: { start: number; end: number };
   }) => Promise<Result>,
+  container: "m4a" | "webm" = "m4a",
 ) {
   const mix = rangeMix({
     audios: plan.composition.audios,
@@ -216,24 +218,74 @@ export async function mixRangeAudio<
       end: second(range.frames.end),
     },
   });
-  // The planner removes its work folder before the stitch. renderSpan's own
-  // work folder, two levels up, lasts until the export is written.
-  let pcmPath: string | undefined;
-  if (result.deliverySourcePath) {
-    pcmPath = join(dirname(dirname(plan.workDir)), "cutroom-range-audio.wav");
-    await rename(result.deliverySourcePath, pcmPath);
+  const silent = !mix.audios.length && plan.composition.audios.length > 0;
+  // The audio stage's folder can go before the stitch. The export's own work folder, two levels
+  // up, lasts until the file is written.
+  let soundPath: string | undefined;
+  if (result.deliverySourcePath || silent) {
+    soundPath = join(
+      dirname(dirname(plan.workDir)),
+      `cutroom-range-sound.${container}`,
+    );
+    await encodeRangeSound({
+      ...range,
+      source: result.deliverySourcePath,
+      startSample: mix.startSample,
+      outputPath: soundPath,
+      signal: plan.abortSignal,
+    });
   }
-  planned = {
-    startSample: mix.startSample,
-    pcmPath,
-    silent: mix.audios.length === 0 && plan.composition.audios.length > 0,
-  };
+  planned = { startSample: mix.startSample, soundPath };
   return result;
 }
 
-/** AAC packet ownership can omit part of either boundary. Trim the range from
- * the mix's PCM at sample precision, encode it once, and copy the already
- * encoded video. */
+/** WebM carries Opus, as HyperFrames' own WebM exports do. MP4 and MOV carry AAC. */
+const isWebm = (path: string) => path.toLowerCase().endsWith(".webm");
+// An edit list uses the movie clock, which defaults to milliseconds.
+const movieClock = ["-movie_timescale", String(AUDIO_SAMPLE_RATE)];
+
+/** Trims the range from the mix at sample precision and encodes it, with no picture beside it. */
+async function encodeRangeSound(input: {
+  /** Absent when no clip is heard in the range, though the full mix has audio there. */
+  source: string | undefined;
+  startSample: number;
+  outputPath: string;
+  fps: Fps;
+  frames: Frames;
+  signal?: AbortSignal;
+}) {
+  const sample = (frame: number) =>
+    audioFrameSample(frame, input.fps) - input.startSample;
+  const first = sample(input.frames.start);
+  const end = sample(input.frames.end);
+  const result = await runFfmpeg(
+    [
+      ...(input.source
+        ? ["-i", input.source]
+        : ["-f", "lavfi", "-i", `anullsrc=r=${AUDIO_SAMPLE_RATE}:cl=stereo`]),
+      ...["-map", "0:a:0"],
+      ...(isWebm(input.outputPath)
+        ? ["-c:a", "libopus", "-b:a", "128k"]
+        : ["-c:a", ...AAC_ENCODER, "-b:a", renderHost().aacBitrate ?? "192k"]),
+      ...(isWebm(input.outputPath) ? [] : movieClock),
+      // A shared time limit can cut a sample when the two absolute edges round in opposite
+      // directions.
+      "-af",
+      `atrim=start_sample=${first}:end_sample=${end},asetpts=PTS-STARTPTS,apad=whole_len=${end - first}`,
+      "-y",
+      input.outputPath,
+    ],
+    { signal: input.signal },
+  );
+  if (!result.success)
+    throw new Error(`Encoding the range's audio failed: ${result.stderr}`);
+}
+
+/**
+ * Joins the encoded video with the range's sound. AAC packets can own samples on either side of
+ * the range's edges, so the sound is encoded from the mix's PCM, once: beside the picture when the
+ * mix ran here, or now from the plan's AAC mix.
+ */
 export async function alignRangeAudio(input: {
   videoPath: string;
   /** The plan's AAC mix, read only when its PCM source went stale. */
@@ -244,71 +296,38 @@ export async function alignRangeAudio(input: {
   signal?: AbortSignal;
 }) {
   input.signal?.throwIfAborted();
-  const source = planned?.pcmPath ?? input.audioPath;
+  let soundPath = planned?.soundPath;
+  if (!soundPath && input.audioPath) {
+    soundPath = `${input.videoPath}.sound${extname(input.outputPath)}`;
+    await encodeRangeSound({
+      ...input,
+      source: input.audioPath,
+      startSample: planned?.startSample ?? 0,
+      outputPath: soundPath,
+    });
+  }
   // FFmpeg labels the joined parts "left" or "center", by what drew each, though all keep the
   // footage's own chroma samples.
   const relabel = input.outputPath.toLowerCase().endsWith(".mp4")
     ? ["-bsf:v", "h264_metadata=chroma_sample_loc_type=0"]
     : [];
-  if (!source && !planned?.silent) {
-    if (!relabel.length) {
-      await copyFile(input.videoPath, input.outputPath);
-      return;
-    }
-    const result = await runFfmpeg(
-      [
-        ...["-i", input.videoPath, "-map", "0:v:0", "-c", "copy", ...relabel],
-        ...["-movflags", "+faststart", "-y", input.outputPath],
-      ],
-      { signal: input.signal },
-    );
-    if (!result.success)
-      throw new Error(`Labelling the video failed: ${result.stderr}`);
+  if (!soundPath && !relabel.length) {
+    await copyFile(input.videoPath, input.outputPath);
     return;
   }
-  const sample = (frame: number) =>
-    audioFrameSample(frame, input.fps) - (planned?.startSample ?? 0);
-  const webm = input.outputPath.toLowerCase().endsWith(".webm");
-  const first = sample(input.frames.start);
-  const end = sample(input.frames.end);
   const result = await runFfmpeg(
     [
-      "-i",
-      input.videoPath,
-      // No clip is heard in the range, though the full mix has audio there.
-      ...(source
-        ? ["-i", source]
-        : ["-f", "lavfi", "-i", `anullsrc=r=${AUDIO_SAMPLE_RATE}:cl=stereo`]),
-      "-map",
-      "0:v:0",
-      "-map",
-      "1:a:0",
-      "-c:v",
-      "copy",
-      ...relabel,
-      // WebM carries Opus, as HyperFrames' own WebM exports do; MP4 and MOV carry AAC.
-      ...(webm
-        ? ["-c:a", "libopus", "-b:a", "128k"]
-        : [
-            "-c:a",
-            "aac",
-            "-b:a",
-            renderHost().aacBitrate ?? "192k",
-            // The edit list uses the movie clock, which defaults to milliseconds.
-            "-movie_timescale",
-            String(AUDIO_SAMPLE_RATE),
-            "-movflags",
-            "+faststart",
-          ]),
-      // The video already contains the selected frames. A shared time limit
-      // can cut a sample when the two absolute edges round in opposite directions.
-      "-af",
-      `atrim=start_sample=${first}:end_sample=${end},asetpts=PTS-STARTPTS,apad=whole_len=${end - first}`,
+      ...["-i", input.videoPath, ...(soundPath ? ["-i", soundPath] : [])],
+      ...["-map", "0:v:0", ...(soundPath ? ["-map", "1:a:0"] : [])],
+      ...["-c", "copy", ...relabel],
+      ...(isWebm(input.outputPath)
+        ? []
+        : [...(soundPath ? movieClock : []), ...["-movflags", "+faststart"]]),
       "-y",
       input.outputPath,
     ],
     { signal: input.signal },
   );
   if (!result.success)
-    throw new Error(`Range audio alignment failed: ${result.stderr}`);
+    throw new Error(`Joining the picture and sound failed: ${result.stderr}`);
 }

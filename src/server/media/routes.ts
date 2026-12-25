@@ -9,6 +9,7 @@ import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { createMediaService } from "./service";
 import type { MediaService } from "./service";
+import { isFragmented } from "./filmstrip";
 import { peakRange } from "./range";
 import { piecePlaylist } from "./pieces";
 import { pictureSourceWire, sourcePictures } from "./pictureIndex";
@@ -109,17 +110,19 @@ export function createMediaRoutes(
         .request(project, path, kind, time)
         .catch(async (error: unknown) => {
           if (
-            kind === "proxy" &&
-            extname(path).toLowerCase() === ".mkv" &&
-            error instanceof HttpError &&
-            error.status === 422
+            kind !== "proxy" ||
+            !(error instanceof HttpError) ||
+            error.status !== 422
           )
-            return media.request(
-              project,
-              await projectVideo(project, path),
-              "copy",
-            );
-          throw error;
+            throw error;
+          // A file the browser decodes but the pipeline cannot read as it is wrapped.
+          const video = await projectVideo(project, path);
+          if (
+            extname(path).toLowerCase() !== ".mkv" &&
+            !(await isFragmented(await projectPath(project, video)))
+          )
+            throw error;
+          return media.request(project, video, "copy");
         });
       if (!result.artifact && result.state.status === "failed")
         return c.json({ key: result.key, job: result.state }, 422);

@@ -12,6 +12,7 @@ import { REGION_NAMES } from "../../shared/timeline/labels";
 import { destinationTracks } from "../../shared/timeline/tracks";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip } from "../../shared/timeline/schema";
+import { moveRadio } from "../components/radioKeys";
 import { blurPointerButton } from "../keymap";
 import { useViewSettings } from "../timeline/viewSettings";
 import { showToast } from "../workspace";
@@ -159,7 +160,11 @@ export function RegionLayer({
   const readout = useRef<HTMLSpanElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const draft = useRef<RegionBox | null>(null);
-  const wheel = useRef<{ timer: number; box: RegionBox } | null>(null);
+  const wheel = useRef<{
+    timer: number;
+    box: RegionBox;
+    target: typeof target;
+  } | null>(null);
   const frameRequest = useRef(0);
   const latest = useRef({ target, saved, aiming });
   latest.current = { target, saved, aiming };
@@ -219,6 +224,8 @@ export function RegionLayer({
         next && zoom ? `${Math.round(100 / next.width)}%` : "";
   };
   const show = (next: RegionBox | null) => {
+    // An edit can answer after the tool is put down, when zooms must stay as they play.
+    if (!surface.current) return;
     draft.current = next;
     place(next ?? latest.current.saved);
     if (frameRequest.current) return;
@@ -242,14 +249,12 @@ export function RegionLayer({
   useEffect(
     () => () => {
       cancelAnimationFrame(frameRequest.current);
-      if (wheel.current) window.clearTimeout(wheel.current.timer);
       previewRegion(null, true);
     },
     [],
   );
 
-  const commit = (next: RegionBox) => {
-    const current = latest.current.target;
+  const commit = (next: RegionBox, current = latest.current.target) => {
     const final = rounded(next);
     if (current) {
       if (sameBox(final, current.region.box)) return show(null);
@@ -307,6 +312,23 @@ export function RegionLayer({
         select(commands.find((command) => command.type === "insert")?.clip.id),
     ).finally(() => show(null));
   };
+
+  /** Saves a wheel resize to the clip that was scrolled. */
+  const settleWheel = () => {
+    if (!wheel.current) return;
+    const { timer, box: settled, target: scrolled } = wheel.current;
+    window.clearTimeout(timer);
+    wheel.current = null;
+    commit(settled, scrolled);
+  };
+  // Choosing another clip or leaving the tool saves the resize at once.
+  useLayoutEffect(
+    () => () => {
+      settleWheel();
+      if (!gesture.current) draft.current = null;
+    },
+    [target?.id],
+  );
 
   const fraction = (event: { clientX: number; clientY: number }) => {
     const bounds = surface.current!.getBoundingClientRect();
@@ -481,11 +503,8 @@ export function RegionLayer({
           // Notches in a row are one edit.
           wheel.current = {
             box: next,
-            timer: window.setTimeout(() => {
-              const settled = wheel.current?.box;
-              wheel.current = null;
-              if (settled) commit(settled);
-            }, WHEEL_COMMIT_MS),
+            target,
+            timer: window.setTimeout(settleWheel, WHEEL_COMMIT_MS),
           };
           show(next);
         }}
@@ -519,13 +538,19 @@ function Choice<T extends string>({
   onChange(value: T): void;
 }) {
   return (
-    <div className="edit-region-choice" role="radiogroup" aria-label={label}>
+    <div
+      className="edit-region-choice"
+      role="radiogroup"
+      aria-label={label}
+      onKeyDown={moveRadio}
+    >
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           role="radio"
           aria-checked={option.value === value}
+          tabIndex={option.value === value ? 0 : -1}
           onClick={() => onChange(option.value)}
         >
           {option.label}

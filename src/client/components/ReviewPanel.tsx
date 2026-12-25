@@ -19,7 +19,7 @@ import { unfinishedStatuses } from "../../shared/review";
 import { FpsSchema } from "../../shared/timeline/schema";
 import type { Timeline } from "../../shared/timeline/schema";
 import { clipName } from "../../shared/timeline/labels";
-import { api, frameTimecode } from "../api";
+import { api, frameTimecode, subscribeProjectEvents } from "../api";
 import {
   noteNumbers,
   readCurrentReviewFrame,
@@ -54,6 +54,7 @@ const groups = [
 ] as const satisfies ReadonlyArray<
   readonly [string, ReadonlyArray<ReviewStatus>]
 >;
+const FileChangeSchema = z.object({ path: z.string() });
 const timelineFpsSchema = z.object({
   timeline: z.object({ fps: FpsSchema }),
 });
@@ -251,15 +252,22 @@ function ReviewFrames({
 /**
  * Each note's timecode uses its own composition's frame rate, so opening another
  * composition never changes it. Unknown rates show no timecode rather than a guess.
+ * While Review shows, a rate is read again whenever its file changes or the server comes back.
  */
-function useNoteFps(projectId: string, items: ReviewItem[]) {
+function useNoteFps(projectId: string, items: ReviewItem[], visible: boolean) {
   const [rates, setRates] = useState(new Map<string, number | Error>());
-  const paths = [...new Set(items.map((item) => item.compositionPath))];
-  const missing = paths.filter((path) => !rates.has(path)).join("\n");
+  const open = useTimeline((state) => state.view?.composition);
+  const openFps = useTimeline(
+    (state) =>
+      state.view && state.view.timeline.fps.num / state.view.timeline.fps.den,
+  );
+  const others = [...new Set(items.map((item) => item.compositionPath))]
+    .filter((path) => path !== open)
+    .join("\n");
   useEffect(() => {
-    if (!missing) return;
+    if (!visible || !others) return;
     let cancelled = false;
-    for (const path of missing.split("\n"))
+    const read = (path: string) =>
       void api(
         `/projects/${projectId}/timeline?composition=${encodeURIComponent(path)}`,
         timelineFpsSchema,
@@ -272,13 +280,31 @@ function useNoteFps(projectId: string, items: ReviewItem[]) {
         )
         .then((rate) => {
           if (!cancelled)
-            setRates((current) => new Map(current).set(path, rate));
+            setRates((current) =>
+              // A file that goes missing keeps the rate it had.
+              rate instanceof Error && typeof current.get(path) === "number"
+                ? current
+                : new Map(current).set(path, rate),
+            );
         });
+    const paths = others.split("\n");
+    paths.forEach(read);
+    const stops = [
+      subscribeProjectEvents(projectId, "ready", () => paths.forEach(read)),
+      subscribeProjectEvents(projectId, "file-change", (event) => {
+        const { path } = FileChangeSchema.parse(JSON.parse(event.data));
+        if (paths.includes(path)) read(path);
+      }),
+    ];
     return () => {
       cancelled = true;
+      stops.forEach((stop) => stop());
     };
-  }, [projectId, missing]);
-  return (item: ReviewItem) => rates.get(item.compositionPath);
+  }, [projectId, visible, others]);
+  return (item: ReviewItem) =>
+    item.compositionPath === open && openFps
+      ? openFps
+      : rates.get(item.compositionPath);
 }
 
 function noteTimecode(item: ReviewItem, rate: number | Error | undefined) {
@@ -339,13 +365,20 @@ export function ReviewPanel({
   const [pointerInside, setPointerInside] = useState(false);
   const [focusInside, setFocusInside] = useState(false);
   const hold = pointerInside || focusInside;
-  const [held, setHeld] = useState<ReviewPass[] | null>(null);
+  const composition = useTimeline((state) => state.composition);
+  const [heldRows, setHeldRows] = useState<{
+    composition: string;
+    passes: ReviewPass[];
+  } | null>(null);
+  const setHeld = (passes: ReviewPass[]) =>
+    setHeldRows({ composition, passes });
+  const held = heldRows?.passes;
   const [outcomes, setOutcomes] = useState(new Map<string, string>());
-  if (hold && !held && reviewChanges) setHeld(changes);
-  if (!hold && held) {
-    setHeld(null);
+  // Another timeline has its own passes; the ones held here still wait on theirs.
+  if (heldRows && (!hold || heldRows.composition !== composition)) {
+    setHeldRows(null);
     setOutcomes(new Map());
-  }
+  } else if (hold && !held && reviewChanges) setHeld(changes);
   const settle = (groupIds: string[], outcome: string) =>
     setOutcomes((current) => {
       const next = new Map(current);
@@ -415,7 +448,7 @@ export function ReviewPanel({
     closing.current = controller;
     return () => controller.abort();
   }, [projectId]);
-  const noteFps = useNoteFps(projectId, items);
+  const noteFps = useNoteFps(projectId, items, visible);
   const [error, setError] = useState("");
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const details = items.find((item) => item.id === detailsId);
@@ -425,6 +458,21 @@ export function ReviewPanel({
     note: string;
   } | null>(null);
   const answerOpener = useRef<HTMLButtonElement | null>(null);
+  const answerHeld =
+    !!answer?.note.trim() && items.some(({ id }) => id === answer.id);
+  useEffect(() => {
+    if (!answerHeld) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      event.returnValue = "";
+      void window.cutroomDesktop?.closeHeld(
+        "Send or cancel your answer to the agent before closing Cutroom.",
+      );
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [answerHeld]);
   const fresh = items.filter((item) => item.review.status === "open");
   const queued = items.filter((item) =>
     unfinishedStatuses.some((status) => status === item.review.status),
@@ -804,7 +852,7 @@ export function ReviewPanel({
                             await acceptChangeRow(
                               projectId,
                               edit,
-                              edit.composition,
+                              useTimeline.getState().composition,
                             );
                             settle([row.groupId], "Accepted");
                           } finally {

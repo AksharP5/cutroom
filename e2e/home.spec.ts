@@ -1,10 +1,15 @@
-import { rename, rm, utimes } from "node:fs/promises";
+import { mkdir, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test } from "./fixtures";
+import { waitForPreview } from "./preview-ready";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { ProjectSchema, SourceSchema } from "../src/shared/project";
+import {
+  DuplicateJobSchema,
+  ProjectSchema,
+  SourceSchema,
+} from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 
 const create = async (request: APIRequestContext, data: object) =>
@@ -426,6 +431,72 @@ test("a project whose folder could not be read recovers when Home is looked at a
   await expect(card).toHaveAttribute("data-poster", "ready");
 });
 
+test("Go reads a folder again once its drive is connected", async ({
+  page,
+  request,
+}) => {
+  const project = await create(request, { name: `Drive ${Date.now()}` });
+  const drive = `${project.path}-drive`;
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open folder", exact: true }).click();
+  const field = page.getByLabel("Folder path", { exact: true });
+  await field.fill(drive);
+  await field.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await rename(project.path, drive);
+  await dialog.getByRole("button", { name: "Go", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Open this folder" }),
+  ).toBeEnabled();
+});
+
+test("a copy's progress goes on after a request that failed, on one tile", async ({
+  page,
+  request,
+}) => {
+  const project = await create(request, { name: `Copied ${Date.now()}` });
+  const started = DuplicateJobSchema.parse(
+    await (
+      await request.post(`/api/cutroom/projects/${project.id}/duplicate`)
+    ).json(),
+  );
+  const copy = (name: string, progress: number) => ({
+    ...started,
+    id: name,
+    name,
+    state: { status: "running", progress },
+  });
+  let jobs = [copy("First copy", 0.2)];
+  let answers = 0;
+  await page.route("**/api/cutroom/duplicates", (route) =>
+    ++answers === 3
+      ? route.fulfill({ status: 500, json: { error: "Restarting" } })
+      : route.fulfill({ json: { jobs } }),
+  );
+  await page.goto("/");
+  const copies = page.locator(".home-duplicate");
+  await expect.poll(() => answers).toBeGreaterThanOrEqual(3);
+  jobs = [copy("First copy", 0.7)];
+  await expect(copies).toContainText("Copying 70%");
+
+  // The list names the second copy before the request that started it answers.
+  await page.route("**/projects/*/duplicate", async (route) => {
+    jobs = [copy("First copy", 0.7), copy("Second copy", 0.1)];
+    await expect(copies).toHaveCount(2);
+    // The list stays as it is, so a second tile would stay too.
+    await page.route("**/api/cutroom/duplicates", () => {});
+    await route.fulfill({ json: copy("Second copy", 0.1) });
+  });
+  await tile(page, project.name).click({ button: "right" });
+  const answered = page.waitForResponse("**/projects/*/duplicate");
+  await page.getByRole("menuitem", { name: "Duplicate" }).click();
+  await answered;
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(copies).toHaveCount(2);
+});
+
 test("a project whose folder moved asks where it went, and one that is gone comes off the list", async ({
   page,
   request,
@@ -439,6 +510,16 @@ test("a project whose folder moved asks where it went, and one that is gone come
   const question = page.getByRole("dialog", {
     name: `Where did ${project.name} go?`,
   });
+  // Closing the question leaves the rest of Home working.
+  await expect(question).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "New project", exact: true }).click();
+  await page.getByLabel("Project name").fill(`Next ${Date.now()}`);
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page).toHaveURL(/#project\//);
+  await page.goto("/");
+  await tile(page, project.name).click();
+
   const choose = async (path: string) => {
     await question.getByRole("button", { name: "Choose folder" }).click();
     const open = page.getByRole("button", { name: "Open this folder" });
@@ -470,4 +551,49 @@ test("a project whose folder moved asks where it went, and one that is gone come
   );
   await expect(tile(page, project.name)).toHaveCount(0);
   await expect(tile(page, other.name)).toBeVisible();
+});
+
+test("a project open in the editor asks where its folder went as soon as it moves", async ({
+  page,
+  request,
+}, testInfo) => {
+  const shelf = testInfo.outputPath(`shelf-${Date.now()}`);
+  const folder = join(shelf, "project");
+  await mkdir(folder, { recursive: true });
+  await writeFile(
+    join(folder, "index.html"),
+    '<!doctype html><html><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="3"></main></body></html>',
+  );
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects/import", {
+        data: { path: folder, name: `Open ${Date.now()}` },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const question = page.getByRole("dialog", {
+    name: `Where did ${project.name} go?`,
+  });
+  const choose = async (path: string) => {
+    await question.getByRole("button", { name: "Choose folder" }).click();
+    const open = page.getByRole("button", { name: "Open this folder" });
+    await expect(open).toBeEnabled();
+    await page.getByLabel("Folder path", { exact: true }).fill(path);
+    await page.getByLabel("Folder path", { exact: true }).press("Enter");
+    await open.click();
+    await waitForPreview(page);
+    await expect(page).toHaveURL(new RegExp(project.id));
+  };
+
+  await rename(folder, `${folder}-away`);
+  await expect(question).toBeVisible({ timeout: 5000 });
+  await choose(`${folder}-away`);
+
+  // The move of a folder above it is seen when the window is looked at again.
+  await rename(shelf, `${shelf}-away`);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(question).toBeVisible({ timeout: 5000 });
+  await choose(join(`${shelf}-away`, "project-away"));
 });

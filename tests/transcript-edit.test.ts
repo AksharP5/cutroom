@@ -7,6 +7,7 @@ import {
   rename,
   rm,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -18,12 +19,16 @@ import {
   TranscriptViewSchema,
 } from "../src/shared/project";
 import { NotebookSchema } from "../src/shared/review";
-import { createTranscriptService } from "../src/server/transcript/service";
+import {
+  createTranscriptService,
+  transcriptionAvailability,
+} from "../src/server/transcript/service";
 import { createMediaService } from "../src/server/media/service";
 import { encodePeaks, peakSampleRate } from "../src/server/media/peaks";
 import { createCaptionRoutes } from "../src/server/captions/routes";
 import { transcriptsReply } from "../src/server/mcp/transcriptReply";
 import { cutMarks } from "../src/server/transcript/cuts";
+import { missingWords } from "../src/server/transcript/gaps";
 import { volumePoints } from "../src/shared/timeline/mix";
 import { listMedia } from "../src/server/projects/media";
 import {
@@ -679,6 +684,66 @@ for (const finish of [
     }
   });
 }
+
+test("a large Whisper model on its own is enough to transcribe", async () => {
+  const fixture = await projectFixture();
+  const { HYPERFRAMES_CACHE_DIR, HYPERFRAMES_WHISPER_PATH } = process.env;
+  try {
+    process.env.HYPERFRAMES_CACHE_DIR = fixture.directory;
+    process.env.HYPERFRAMES_WHISPER_PATH = process.execPath;
+    const { modelsDir } = await transcriptionAvailability();
+    await mkdir(modelsDir, { recursive: true });
+    const model = join(modelsDir, "ggml-large-v3-turbo.bin");
+    await writeFile(model, "");
+    expect(await transcriptionAvailability()).toMatchObject({
+      available: false,
+    });
+    await truncate(model, 1_624_555_275);
+    expect(await transcriptionAvailability()).toMatchObject({
+      available: true,
+      model: "large-v3-turbo",
+    });
+  } finally {
+    for (const [name, value] of Object.entries({
+      HYPERFRAMES_CACHE_DIR,
+      HYPERFRAMES_WHISPER_PATH,
+    }))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    await fixture.close();
+  }
+});
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "the search for missing words never reports more than the whole",
+  async () => {
+    const fixture = await projectFixture();
+    try {
+      const recording = join(fixture.directory, "recording.wav");
+      execFileSync("ffmpeg", [
+        ...["-v", "error", "-f", "lavfi", "-i", "sine=d=22", recording],
+      ]);
+      const reported: number[] = [];
+      await missingWords(
+        recording,
+        fixture.directory,
+        [
+          { start: 2, end: 2.01 },
+          { start: 20, end: 20.1 },
+        ],
+        new AbortController().signal,
+        async (_file, progress) => {
+          reported.push(progress(Infinity));
+          return [];
+        },
+      );
+      expect(reported).toHaveLength(2);
+      expect(reported[1]).toBe(1);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
 
 test("transcription admission is exclusive and shutdown prevents a late start", async () => {
   const fixture = await projectFixture();
@@ -1635,7 +1700,7 @@ test("a script maps through every clip of its file, and importing it leaves the 
   }
 });
 
-test("a fully cut take's script stays listed, and restoring its words asks for the file back", async () => {
+test("a fully cut take's script stays listed and Restore brings the take back, while one taken off the timeline asks for its file", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow);
   try {
@@ -1653,6 +1718,18 @@ test("a fully cut take's script stays listed, and restoring its words asks for t
         { id: "last", text: "last", start: 2, end: 4 },
       ],
     });
+    const restoreAll = () =>
+      service.cutWords(project, transcript.id, {
+        wordIds: ["first", "last"],
+        action: "restore",
+      });
+    // Script never cut this take, so it has no clips of it to put back.
+    const index = join(project.path, "index.html");
+    await writeFile(index, html.replace(/<audio.*<\/audio>/, ""));
+    await expect(restoreAll()).rejects.toThrow(
+      "Place the file again to restore them.",
+    );
+    await writeFile(index, html);
     await service.cutWords(project, transcript.id, {
       wordIds: ["first"],
       action: "cut",
@@ -1672,13 +1749,10 @@ test("a fully cut take's script stays listed, and restoring its words asks for t
     expect(
       (await service.list(project)).transcripts[0]!.words.map(({ cut }) => cut),
     ).toEqual([true, true]);
-    // Nothing of the file is left to lengthen; undo is how the whole take comes back.
-    await expect(
-      service.cutWords(project, transcript.id, {
-        wordIds: ["first", "last"],
-        action: "restore",
-      }),
-    ).rejects.toThrow("Place the file again to restore them.");
+    const { value } = await restoreAll();
+    expect(value.words.map(({ cut }) => cut)).toEqual([false, false]);
+    expect(value.clips).toMatchObject([{ start: 0 }]);
+    expect((await listMedia(project)).map(({ uses }) => uses)).toEqual([1]);
   } finally {
     await service.dispose();
     await fixture.close();
@@ -2384,7 +2458,7 @@ test("Script refuses a locked track, a clip styled by its place, and a ramp it w
       "<head><style>#take:first-child{opacity:0.9}</style>",
     );
     await writeFile(index, styled);
-    await expect(edit("cut", "w3")).rejects.toThrow(/take/);
+    await expect(edit("cut", "w3")).rejects.toThrow(/footage\.mp4/);
     expect(await readFile(index, "utf8")).toBe(styled);
     await writeFile(index, html);
     // w4 stays cut, so w3 can only come back from the piece before it.
@@ -2420,7 +2494,7 @@ test("a clip styled by its place takes a Script cut at its head, and one inside 
     );
     await edit("cut", "w0");
     expect(await track(0)).toEqual([[0, 873, 27]]);
-    await expect(edit("cut", "w5")).rejects.toThrow(/take/);
+    await expect(edit("cut", "w5")).rejects.toThrow(/footage\.mp4/);
     await writeFile(
       index,
       (await readFile(index, "utf8")).replace(":first-child", ""),
@@ -2707,7 +2781,7 @@ test("a Script cut keeps a ducked bed continuous and moves its volume points wit
       ),
     ).toEqual([0, 290, 543, 553]);
     // Review marks the clips the cut changed, not the B-roll and title it only moved.
-    expect([...(cut.review.shifted ?? [])]).toEqual(
+    expect([...(cut.review.shifted?.keys() ?? [])]).toEqual(
       expect.arrayContaining(["broll", "title"]),
     );
     expect(cut.review.shifted?.has("bed")).toBe(false);
@@ -2773,6 +2847,71 @@ test("a Script cut reports only outside changes, even if track settings changed 
         ["fixed", "moved"],
       ]),
     );
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a Script restore reports only outside changes, not the clips it moves along", async () => {
+  const { service, fixture, project, index } = await wordsProject(
+    "Restore attribution",
+    '<div id="title" class="clip" data-start="22" data-duration="2" data-track-index="2">Title</div>',
+  );
+  const base = `/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await fixture.request(`${base}/timeline`)).json(),
+    );
+  const [transcript] = (await service.list(project)).transcripts;
+  const script = async (action: "cut" | "restore", ...wordIds: string[]) => {
+    const response = await fixture.request(
+      `${base}/transcripts/${transcript!.id}/cuts`,
+      "POST",
+      { action, wordIds },
+    );
+    expect(response.ok).toBe(true);
+  };
+  try {
+    await script("cut", "w3");
+    await script("cut", "w5");
+    const before = await read();
+    await script("restore", "w3");
+    await script("restore", "w5");
+    const restored = await read();
+    const start = ({ timeline }: typeof before) =>
+      timeline.clips.find(({ id }) => id === "title")!.start;
+    expect(start(restored)).toBeGreaterThan(start(before));
+    const added = restored.reviewEntries!.filter(
+      (id) => !before.reviewEntries!.includes(id),
+    );
+    const details = await fixture.review.entryChanges(
+      project,
+      restored.composition,
+      new Set(added),
+      true,
+    );
+    expect(
+      outsideChanges(before, { ...restored, ...details }).timelineChanged,
+    ).toBe(false);
+    // A long history drops the owner's older entries and keeps an agent's unreviewed ones.
+    expect(
+      outsideChanges(
+        {
+          ...before,
+          reviewEntries: ["agent", "dropped", ...before.reviewEntries!],
+        },
+        {
+          ...restored,
+          ...details,
+          reviewEntries: ["agent", ...restored.reviewEntries!],
+        },
+      ).timelineChanged,
+    ).toBe(false);
+    const html = await readFile(index, "utf8");
+    await writeFile(index, html.replace('data-start="22"', 'data-start="21"'));
+    const change = outsideChanges(before, { ...(await read()), ...details });
+    expect(change.changes).toEqual(new Map([["title", "moved"]]));
   } finally {
     await service.dispose();
     await fixture.close();
@@ -3039,6 +3178,82 @@ test("restoring words under an offline bed leaves it as long as it was, never pa
   }
 });
 
+test("words cut over several goes until none of the take is left come back where they were, with no gap in the music or B-roll", async () => {
+  // The take plays from 4 s to 34 s between two other shots, under music, with B-roll across it.
+  const { service, fixture, project, commands, view, edit } =
+    await wordsProject(
+      "Emptied take",
+      '<video id="opening" src="broll.mp4" muted data-start="0" data-duration="4" data-track-index="0" data-media-start="1"></video><video id="closing" src="broll.mp4" muted data-start="34" data-duration="4" data-track-index="0" data-media-start="9"></video><audio id="bed" src="bed.m4a" data-start="0" data-duration="38" data-track-index="5" data-media-start="0"></audio><video id="broll" src="broll.mp4" muted data-start="2" data-duration="34" data-track-index="2" data-media-start="0"></video>',
+      Array.from({ length: 30 }, (_, i) => ({
+        id: `w${i}`,
+        text: "word",
+        start: i,
+        end: i < 29 ? i + 0.9 : 30,
+      })),
+      4,
+    );
+  try {
+    for (const file of ["broll.mp4", "bed.m4a"])
+      execFileSync("ffmpeg", [
+        ...["-v", "error", "-f", "lavfi", "-i", "color=s=32x32:r=30"],
+        ...["-f", "lavfi", "-i", "sine", "-t", "60"],
+        ...(file === "bed.m4a" ? ["-vn"] : ["-c:v", "libx264"]),
+        join(project.path, file),
+      ]);
+    await commands([
+      { type: "setClip", clipId: "take", scale: 1.2, opacity: 0.9 },
+      { type: "setClip", clipId: "take-sound", volume: 0.5 },
+    ]);
+    const settled = async () =>
+      (await view()).clips
+        .map(({ id: _, link, ...clip }) => ({ ...clip, linked: !!link }))
+        .toSorted((a, b) => a.track - b.track || a.start - b.start);
+    const original = await settled();
+    const all = Array.from({ length: 30 }, (_, i) => `w${i}`);
+    await edit("cut", ...all.slice(10, 20));
+    await edit("cut", ...all.slice(0, 10));
+    await edit("cut", ...all.slice(20));
+    const played = (await view()).clips.map(({ src }) => src);
+    expect(played).not.toContain("footage.mp4");
+
+    const some = await edit("restore", "w12", "w13");
+    expect(
+      some.value.words.flatMap(({ id, cut }) => (cut ? [] : [id])),
+    ).toEqual(["w12", "w13"]);
+    const lane = async (track: number) =>
+      (await view()).clips
+        .filter((clip) => clip.track === track)
+        .toSorted((a, b) => a.start - b.start);
+    const [opening, ...rest] = await lane(0);
+    const closing = rest.pop()!;
+    expect([opening!.src, closing.src]).toEqual(["broll.mp4", "broll.mp4"]);
+    expect(rest.map(({ src }) => src)).toEqual(["footage.mp4"]);
+    expect(rest[0]!.start).toBe(opening!.duration);
+    expect(closing.start).toBe(rest[0]!.start + rest[0]!.duration);
+    expect(rest[0]).toMatchObject({ scaleX: 1.2, opacity: 0.9 });
+    const sound = (await lane(1))[0]!;
+    expect(sound).toMatchObject({
+      start: rest[0]!.start,
+      duration: rest[0]!.duration,
+      mediaStart: rest[0]!.mediaStart,
+      link: rest[0]!.link,
+      volume: 0.5,
+    });
+    expect(await lane(5)).toHaveLength(1);
+    const broll = await lane(2);
+    broll.slice(1).forEach((clip, index) => {
+      const before = broll[index]!;
+      expect(clip.start).toBe(before.start + before.duration);
+    });
+
+    await edit("restore", ...all);
+    expect(await settled()).toEqual(original);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("a restore never plays a moment of the bed twice, wherever its later pieces pick up", async () => {
   const { service, fixture, index, edit, track } =
     await wordsProject("No repeats");
@@ -3089,6 +3304,44 @@ test("a restore never plays a moment of the bed twice, wherever its later pieces
       [0, 460, 0],
       [477, 420, 460],
     ]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("words cut in Script stay cut when B-roll over them gets longer, until Script restores them", async () => {
+  const { service, fixture, project, commands, view, edit, track } =
+    await wordsProject(
+      "B-roll over a cut",
+      `<video id="roll" src="broll.mp4" muted data-start="8" data-duration="2" data-track-index="2" data-media-start="2"></video>`,
+    );
+  const end = (to: number) =>
+    commands([{ type: "trim", clipId: "roll", edge: "end", to, ripple: true }]);
+  try {
+    await writeFile(join(project.path, "broll.mp4"), "media");
+    await edit("cut", "w10", "w11");
+    const cut = [
+      [0, 300, 0],
+      [300, 543, 357],
+    ];
+    expect(await track(0)).toEqual(cut);
+    expect((await view()).cutWords).toEqual({ "footage.mp4": [[10, 11.9]] });
+
+    // What a trim takes is saved with the project, so a later one can give it back.
+    await end(270);
+    expect((await view()).takenByRipple).toEqual({ "footage.mp4": [[9, 10]] });
+    await end(300);
+    expect(await track(0)).toEqual(cut);
+    expect((await view()).takenByRipple).toBeUndefined();
+
+    await end(345);
+    expect(await track(1)).toEqual([
+      [0, 300, 0],
+      [345, 543, 357],
+    ]);
+    await edit("restore", "w10", "w11");
+    expect((await track(1))[0]).toEqual([0, 357, 0]);
   } finally {
     await service.dispose();
     await fixture.close();

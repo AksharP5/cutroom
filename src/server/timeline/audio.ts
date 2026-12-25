@@ -2,6 +2,7 @@ import { loudness, silence } from "@hyperframes/core/audio-analysis";
 import {
   MAX_AUTOMATION_POINTS,
   VOLUME_TARGET,
+  isBentSegment,
   parseAutomation,
   sampleAutomationLane,
 } from "@hyperframes/core/audio-automation";
@@ -33,7 +34,11 @@ import {
   subtract,
 } from "../../shared/timeline/piece";
 import { clipName } from "../../shared/timeline/labels";
-import { volumePointGain, volumePoints } from "../../shared/timeline/mix";
+import {
+  linearRun,
+  volumePointGain,
+  volumePoints,
+} from "../../shared/timeline/mix";
 import { MAX_BATCH_COMMANDS } from "../../shared/timeline/schema";
 import type {
   Clip,
@@ -70,7 +75,7 @@ async function sourceOf(
   return projectPath(project, path);
 }
 
-const probe = (path: string) =>
+export const probeSound = (path: string) =>
   extractAudioMetadata(path).catch((error: unknown) => {
     throw new HttpError(
       422,
@@ -117,11 +122,19 @@ async function run(
 }
 
 /**
- * The source a clip's sound plays, mono at the analysis rate and at the source's own speed.
+ * The source a clip's sound plays, mono at `rate` and at the source's own speed.
  * Paths and numbers are the only things FFmpeg is given.
  */
-async function decode(path: string, sound: SourceWindow) {
-  const read = exactAudioRead(sound.from, sound.seconds, await probe(path));
+export async function decodeSound(
+  path: string,
+  sound: SourceWindow,
+  rate = ANALYSIS_RATE,
+) {
+  const read = exactAudioRead(
+    sound.from,
+    sound.seconds,
+    await probeSound(path),
+  );
   const { stdout } = await run(
     [
       "-v",
@@ -136,7 +149,7 @@ async function decode(path: string, sound: SourceWindow) {
       "-ac",
       "1",
       "-ar",
-      String(ANALYSIS_RATE),
+      String(rate),
       "-f",
       "f32le",
       "pipe:1",
@@ -193,7 +206,7 @@ async function decodeClips(
   }
   const samples: Float32Array[] = [];
   await pooled(reads, async ({ path, from, to, pieces }) => {
-    const all = await decode(path, { from, seconds: to - from });
+    const all = await decodeSound(path, { from, seconds: to - from });
     for (const { index, sound } of pieces) {
       const start = Math.round((sound.from - from) * ANALYSIS_RATE);
       samples[index] = all.subarray(
@@ -260,7 +273,7 @@ async function measureLevels(
     const outputs: string[] = [];
     for (const [i, clip] of batch.entries()) {
       const path = await sourceOf(project, composition, clip);
-      const file = await probe(path);
+      const file = await probeSound(path);
       const { from, seconds } = soundWindow(clip, fps);
       const read = exactAudioRead(from, seconds, file);
       inputs.push(...localMediaInputOptions, ...read.input, "-i", path);
@@ -435,10 +448,10 @@ export async function loudnessPlan(
     return clip;
   });
   const even = request.mode === "even";
-  if (even && clips.length > MAX_BATCH_COMMANDS)
+  if (clips.length > MAX_BATCH_COMMANDS)
     throw new HttpError(
       422,
-      `Select at most ${MAX_BATCH_COMMANDS} clips to even out levels in one edit.`,
+      `Select at most ${MAX_BATCH_COMMANDS} clips to ${even ? "even out levels" : "normalize"} in one edit.`,
     );
   const levels = await measureLevels(
     project,
@@ -567,7 +580,18 @@ export function duckPoints(
         end,
         end + release,
       ]),
-      ...(lane?.points.map((point) => point.t) ?? []),
+      // The duck is written in straight runs: a held level needs a point just before its step,
+      // and a curve needs points along it.
+      ...(lane?.points.flatMap((point, index) => {
+        const next = lane.points[index + 1];
+        if (!next || !isBentSegment(point)) return [point.t];
+        return point.ease === "hold"
+          ? [point.t, next.t - frameTime(0.01, fps)]
+          : [
+              point.t,
+              ...linearRun(own, point.t, next.t, 0.005).map(({ t }) => t),
+            ];
+      }) ?? []),
     ]),
   ]
     .filter((time) => time >= 0 && time <= length)
@@ -653,8 +677,15 @@ function voicesFor(
   const isVoice = (clip: Clip) => {
     const role = roles.get(clip.track);
     if (role) return role === "dialogue" || role === "voiceover";
-    return !/music|bgm|bed|score|song|sfx|whoosh|ambien/i.test(
-      `${clip.id} ${clip.label ?? ""} ${clip.src ?? ""}`,
+    // Short words count only by themselves: "bed" is no part of "Bedroom interview".
+    return !/music|bgm|sfx|whoosh|ambien|(?<![a-z])(bed|score|song)s?(?![a-z])/i.test(
+      [
+        clip.id,
+        clip.label ?? "",
+        clip.src ? (localMediaPath("index.html", clip.src) ?? clip.src) : "",
+      ]
+        .join(" ")
+        .replace(/([a-z])([A-Z])/g, "$1 $2"),
     );
   };
   return timeline.clips.filter(

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { findInScript } from "../src/client/components/scriptFind";
 import type { ScriptWord } from "../src/client/components/scriptLines";
+import { findRepeats } from "../src/shared/repeats";
 
 const script = (text: string): ScriptWord[] =>
   text.split(" ").map((word, index) => ({
@@ -42,4 +43,15 @@ test("a phrase is found across words cut from its middle, and cut words are foun
     "I think",
   ]);
   expect(found("so I [um] think", "um")).toEqual(["um"]);
+});
+
+test("words said twice in a row are found by their first saying, and words said once are not", () => {
+  const repeats = (text: string) =>
+    findRepeats(script(text).filter((word) => !word.cut)).map((match) =>
+      match.map((word) => word.id).join(" "),
+    );
+  expect(repeats("a folder on the, on the big drive")).toEqual(["w2 w3"]);
+  expect(repeats("I [um] I think the the the end")).toEqual(["w0", "w4", "w5"]);
+  expect(repeats("I went to. I went to the shop")).toEqual(["w0 w1 w2"]);
+  expect(repeats("Yes. Yes. On the drive, on a drive")).toEqual([]);
 });

@@ -87,6 +87,7 @@ export async function captureFixture({ longTemp = false } = {}) {
       );
       expect(await profiles()).toHaveLength(1);
       expect((await processes()).length).toBeGreaterThan(0);
+      return project.id;
     },
     async expectStopped() {
       await waitForCaptureState(

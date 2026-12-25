@@ -11,9 +11,14 @@ import { createHyperframesApi } from "../src/server/hyperframes/api";
 import {
   SceneVariablesSchema,
   VariablesStateSchema,
+  renderCommand,
 } from "../src/shared/variables";
-import { elementAttributes } from "../src/server/timeline/composition";
+import {
+  elementAttributes,
+  parseComposition,
+} from "../src/server/timeline/composition";
 import { readColourVariable } from "../src/server/timeline/style";
+import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 
 const DECLARATIONS = [
@@ -401,6 +406,159 @@ test("declaring a variable binds a text element's words or colour, one undo step
   }
 });
 
+test("a font variable takes a project family, binds a clip's font and quotes a name CSS would misread", async () => {
+  const f = await fixture();
+  try {
+    const added = await f.json(
+      await f.declare({
+        variable: { id: "face", type: "font", label: "Face", default: "Inter" },
+        bind: { clipId: "caption", to: "font" },
+      }),
+    );
+    expect(added.declarations.at(-1)).toMatchObject({ default: "Inter" });
+    expect(await f.source()).toContain(
+      'style="color: #00ff00; font-family: var(--face), sans-serif"',
+    );
+    const timeline = parseComposition(
+      await f.source(),
+      emptyTimelineSettings(),
+    ).timeline;
+    expect(
+      timeline.clips.find(({ id }) => id === "caption")?.variableBindings,
+    ).toEqual({ font: "face" });
+
+    const shown = await f.json(await f.preview({ face: "Source Sans 3" }));
+    expect(shown.preview).toEqual({ face: '"Source Sans 3"' });
+    expect((await f.preview({ face: "Inter; color: red" })).status).toBe(422);
+    await f.json(await f.setDefault("face", "Source Sans 3"));
+    expect((await f.read()).declarations.at(-1)).toMatchObject({
+      default: '"Source Sans 3"',
+    });
+
+    await f.request(`/projects/${f.project.id}/variables/remove`, "POST", {
+      id: "face",
+    });
+    expect(
+      parseComposition(
+        await f.source(),
+        emptyTimelineSettings(),
+      ).timeline.clips.find(({ id }) => id === "caption")?.style.fontFamily,
+    ).toBe("Source Sans 3");
+
+    await writeFile(
+      join(f.project.path, "index.html"),
+      `<html data-composition-variables='[{"id":"face","type":"font","label":"Face","default":{"name":"Lora","source":"google"}}]'><body><main data-composition-id="main" data-duration="2"></main></body></html>`,
+    );
+    await f.json(await f.setDefault("face", "Inter"));
+    expect((await f.read()).declarations.at(-1)).toMatchObject({
+      default: { name: "Inter", source: "google" },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("removing a variable leaves its value where it was used, as one undo step", async () => {
+  const f = await fixture();
+  try {
+    const remove = (id: string) =>
+      f.request(`/projects/${f.project.id}/variables/remove`, "POST", { id });
+    const used = SOURCE.replace(
+      "color: #00ff00",
+      "color: var(--accent, #000); width: calc(var(--size) * 1px)",
+    ).replace(
+      "</head>",
+      "<style>h1 { border-color: var(--accent); outline: 1px solid var( --accent , rgb(0, 0, 0) ); color: var(--accent-2) }</style></head>",
+    );
+    await writeFile(join(f.project.path, "index.html"), used);
+    const [title, accent] = (await f.read()).declarations;
+    await f.json(await f.preview({ title: "Seen", accent: "#111111" }));
+
+    const left = await f.json(await remove("accent"));
+    expect(left.declarations.map(({ id }) => id)).toEqual(["title", "size"]);
+    expect(left.preview).toEqual({ title: "Seen" });
+    expect(await f.source()).toContain(
+      `style="color: ${accent!.default}; width: calc(var(--size) * 1px)"`,
+    );
+    expect(await f.source()).toContain(
+      `border-color: ${accent!.default}; outline: 1px solid ${accent!.default}; color: var(--accent-2)`,
+    );
+    await f.json(await remove("title"));
+    expect(await f.source()).toContain(
+      `data-track-index="0">${title!.default}</h1>`,
+    );
+    expect((await f.undo()).ok).toBe(true);
+    expect((await f.undo()).ok).toBe(true);
+    expect(await f.source()).toBe(used);
+
+    // A value cannot close the rule it lands in, as when HyperFrames applies it.
+    await writeFile(
+      join(f.project.path, "index.html"),
+      used.replace("var(--accent-2)", "var(--title)"),
+    );
+    await f.json(await f.setDefault("title", "red } </style><b>"));
+    await f.json(await remove("title"));
+    expect(await f.source()).toContain("color: red  /styleb }</style>");
+    expect(await f.source()).toContain("red } &lt;/style&gt;&lt;b&gt;</h1>");
+
+    // A script would lose the value, so it goes first.
+    const read = used.replace(
+      "</body>",
+      "<script>const { size } = window.__hyperframes.getVariables();</script></body>",
+    );
+    await writeFile(join(f.project.path, "index.html"), read);
+    const refused = await remove("size");
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("script here reads size");
+    expect(await f.source()).toBe(read);
+    expect((await remove("missing")).status).toBe(404);
+
+    // A scene file can declare on its <html>, outside the template it renders.
+    const composition = "scene.html";
+    const scene = `<html data-composition-variables='[{"id":"title","type":"string","label":"Title","default":"Kept"}]'><body><template><main data-composition-id="scene" data-duration="1"><p data-var-text="title">Old</p></main></template></body></html>`;
+    await mkdir(join(f.project.path, "scenes"));
+    await writeFile(join(f.project.path, "scenes", composition), scene);
+    const response = await f.request(
+      `/projects/${f.project.id}/variables/remove`,
+      "POST",
+      { composition: `scenes/${composition}`, id: "title" },
+    );
+    expect(response.status).toBe(200);
+    expect(
+      await readFile(join(f.project.path, "scenes", composition), "utf8"),
+    ).toBe(
+      `<html><body><template><main data-composition-id="scene" data-duration="1"><p>Kept</p></main></template></body></html>`,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("the render command carries the shown values and survives quotes in them", async () => {
+  const command = renderCommand("/films/It's here", {
+    composition: "scenes/card.html",
+    declarations: [
+      { id: "title", type: "string", label: "Title", default: "Q3" },
+      { id: "size", type: "number", label: "Size", default: 40 },
+    ],
+    preview: { title: "Don't" },
+  });
+  const words = Bun.spawnSync([
+    "sh",
+    "-c",
+    command.replace(/^npx/, "printf '%s\\n'"),
+  ]).stdout.toString();
+  expect(words.trimEnd().split("\n")).toEqual([
+    "hyperframes",
+    "render",
+    "/films/It's here",
+    "--composition",
+    "scenes/card.html",
+    "--variables",
+    '{"title":"Don\'t","size":40}',
+  ]);
+});
+
 test("agents list, preview, default and declare variables through typed tools, and export them", async () => {
   const f = await fixture();
   const server = createMcpServer({
@@ -477,6 +635,13 @@ test("agents list, preview, default and declare variables through typed tools, a
     expect(
       (await call("variables_preview", { values: { accent: "blue" } })).isError,
     ).toBe(true);
+    const removed = await call("variables_remove", { id: "title" });
+    expect(
+      VariablesStateSchema.parse(
+        removed.structuredContent?.result,
+      ).declarations.map(({ id }) => id),
+    ).not.toContain("title");
+    expect((await call("history_undo", {})).isError).not.toBe(true);
     await call("variables_set_default", { id: "size", value: 96 });
     expect(
       (writtenDeclarations(await f.source()) as { default: unknown }[])[2]

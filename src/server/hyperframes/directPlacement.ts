@@ -1,4 +1,4 @@
-import type { Placement } from "./directSchema.ts";
+import type { Placement, SourceLayer } from "./directSchema.ts";
 
 export type Size = { width: number; height: number };
 /** A rectangle in the clip box's CSS pixels, from its left and top edges to its right and bottom. */
@@ -131,8 +131,17 @@ export function wholePixels(placement: Placement, rect: Rect, frame: Size) {
  * browser antialiases blends with what lies beneath, so a rotated edge must clear the frame by a
  * pixel and an unrotated one must lie on or outside it.
  */
-export function coversFrame(placement: Placement, rect: Rect, frame: Size) {
-  if (placement.opacity < 1) return false;
+export function coversFrame(placement: Placement, box: Rect, frame: Size) {
+  if (placement.opacity < 1 || placement.radius) return false;
+  // A blur thins the picture near its edges, so only what lies farther in hides anything.
+  const reach = 3 * (placement.blur ?? 0);
+  const rect = {
+    left: box.left + reach,
+    top: box.top + reach,
+    right: box.right - reach,
+    bottom: box.bottom - reach,
+  };
+  if (rect.left >= rect.right || rect.top >= rect.bottom) return false;
   const place = placeOnFrame(placement, frame);
   const corners = [
     place({ x: rect.left, y: rect.top }),
@@ -171,3 +180,34 @@ export function coversFrame(placement: Placement, rect: Rect, frame: Size) {
     }),
   );
 }
+
+/**
+ * How much of each pixel of a `size` picture of `rect` its box's rounded corners leave, from 0 to
+ * 255, as a `geq` expression.
+ */
+export function roundedCorners(
+  radius: number,
+  rect: Rect,
+  size: Size,
+  frame: Size,
+) {
+  const r = Math.min(radius, frame.width / 2, frame.height / 2);
+  const across = (rect.right - rect.left) / size.width;
+  const down = (rect.bottom - rect.top) / size.height;
+  const beyond = (at: string, from: number, step: number, length: number) =>
+    `max(0,abs((${at}+0.5)*${step}+${from - length / 2})-${length / 2 - r})`;
+  const x = beyond("X", rect.left, across, frame.width);
+  const y = beyond("Y", rect.top, down, frame.height);
+  return `255*clip(0.5-(hypot(${x},${y})-${r})/${Math.sqrt(across * down)},0,1)`;
+}
+
+/** Whether what lies beneath shows through a picture in any frame. */
+export const seeThrough = ({
+  placement,
+  moves,
+  still,
+}: Pick<SourceLayer, "placement" | "moves" | "still">) =>
+  !!still?.translucent ||
+  !!placement?.shadow ||
+  !!placement?.blur ||
+  (moves ?? (placement ? [placement] : [])).some(({ opacity }) => opacity < 1);

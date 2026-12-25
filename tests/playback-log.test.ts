@@ -1,5 +1,12 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, readFile, stat, writeFile, mkdir } from "node:fs/promises";
+import { afterEach, expect, test } from "bun:test";
+import {
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+  mkdir,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPlaybackCount } from "../src/client/edit/playbackCount";
@@ -109,8 +116,19 @@ const post = (app: ReturnType<typeof createPlaybackLogRoutes>) =>
     body: JSON.stringify(sample),
   });
 
+const folders: string[] = [];
+const dataFolder = async () => {
+  const folder = await mkdtemp(join(tmpdir(), "cutroom-playback-"));
+  folders.push(folder);
+  return folder;
+};
+afterEach(async () => {
+  for (const folder of folders.splice(0))
+    await rm(folder, { recursive: true, force: true });
+});
+
 test("each sample becomes one line of the data folder's playback log", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "cutroom-playback-"));
+  const dataDir = await dataFolder();
   const app = createPlaybackLogRoutes(dataDir, (ms) => ms === 5000);
   expect((await post(app)).status).toBe(204);
   expect((await post(app)).status).toBe(204);
@@ -123,7 +141,7 @@ test("each sample becomes one line of the data folder's playback log", async () 
 });
 
 test("past 2 MB the log moves to playback.1.jsonl and starts again", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "cutroom-playback-"));
+  const dataDir = await dataFolder();
   const logs = join(dataDir, "logs");
   await mkdir(logs);
   await writeFile(join(logs, "playback.jsonl"), "x".repeat(2 * 1024 * 1024));

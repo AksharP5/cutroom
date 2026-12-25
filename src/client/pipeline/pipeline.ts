@@ -1,3 +1,4 @@
+import { api } from "../api";
 import { fetchPictureSource, mediaAssetUrl } from "../mediaAsset";
 import {
   FOOTAGE_PIXEL_LIMIT,
@@ -38,9 +39,10 @@ import { createCompositor, pictureLayer } from "./compositor";
 import type { FootagePicture } from "../edit/preview";
 import type { DrawGrade, Layer } from "./compositor";
 import { SourceDecoder, nextDraw } from "./decoder";
-import { openRanges, readVideoTrack } from "./mp4";
+import { FragmentedVideoError, openRanges, readVideoTrack } from "./mp4";
 import {
   appearances,
+  handBacks,
   clipOwner,
   coversFrame,
   frameLayersAt,
@@ -422,6 +424,10 @@ export function attachPipeline(
     return lifetime;
   };
 
+  const forgetMatteFailures = () =>
+    [...lifetimes.values()].filter(({ mattes }) => mattes.forgetFailures())
+      .length > 0;
+
   /** Files whose editing proxy is being made, each asked after again until it exists. */
   const preparing = new Set<AbortSignal>();
   const proxyReady = async (url: string, signal: AbortSignal) => {
@@ -473,7 +479,9 @@ export function attachPipeline(
       }
       if (!response.ok) throw error;
       return openSource(url, signal, {
-        allowInitialDelay: /\.mkv$/i.test(path),
+        // A rewrapped copy starts when its source does.
+        allowInitialDelay:
+          /\.mkv$/i.test(path) || error instanceof FragmentedVideoError,
       });
     });
     // A long recording's first scan takes seconds. Draw its frames at their own times until
@@ -1472,6 +1480,7 @@ export function attachPipeline(
     from: number;
     to: number;
     list: Appearance[];
+    handBacks: number[];
   } | null = null;
   /**
    * Decodes the openings of clips that come into view within `span` frames, whether they start
@@ -1497,8 +1506,14 @@ export function attachPipeline(
         from: frame,
         to,
         list: appearances(view.timeline, plan, frame, to, drawsHtml),
+        handBacks: handBacks(view.timeline, plan, frame, to, drawsHtml),
       };
     }
+    const handsBackAt =
+      upcoming.handBacks.find((at) => at > frame && at <= frame + LOOKAHEAD) ??
+      null;
+    if (handsBackAt !== usePipeline.getState().handsBackAt)
+      usePipeline.setState({ handsBackAt });
     const sources = new Set<string>();
     let preparedGrade = false;
     for (const { frame: at, layer } of upcoming.list) {
@@ -1572,11 +1587,11 @@ export function attachPipeline(
               : "")
           : "";
       checkingPlacement = !!page;
-      const request = await fetch(
-        `/api/cutroom/projects/${encodeURIComponent(projectId)}/pipeline?composition=${encodeURIComponent(view.composition)}${page}`,
+      response = await api(
+        `/projects/${encodeURIComponent(projectId)}/pipeline?composition=${encodeURIComponent(view.composition)}${page}`,
+        PipelineResponseSchema,
         { signal: closing.signal },
       );
-      response = PipelineResponseSchema.parse(await request.json());
     } catch (error) {
       if (!isCurrent()) return;
       return giveBack(error instanceof Error ? error.message : String(error));
@@ -1701,6 +1716,7 @@ export function attachPipeline(
     }
     media.forgetFailures();
     sources.forgetFailures();
+    forgetMatteFailures();
     // Read the index now: opening one mid-playback costs the clock a few frames.
     for (const clip of view.timeline.clips) {
       if (!clip.enabled || !clip.src || !next.drawable[clip.id]) continue;
@@ -1733,15 +1749,20 @@ export function attachPipeline(
       else void draw();
     }),
     useMatteView.subscribe(() => void draw()),
-    // A matte that becomes ready, or goes, changes the picture; progress alone does not.
+    // A matte that becomes ready, goes or can be tried again changes the picture; progress alone
+    // does not. A matte can be listed before its job ends, and is ready only then.
     useMattes.subscribe((state, previous) => {
       if (state.projectId !== projectId) return;
+      // The status is read again when the server comes back, so a cutout that failed is too.
+      const retry = forgetMatteFailures();
       const changed = refreshMatteFootage(state.status?.revisions ?? {});
       const before = previous.projectId === projectId ? previous.status : null;
-      if (
-        changed ||
-        JSON.stringify(state.status?.mattes) !== JSON.stringify(before?.mattes)
-      )
+      const readiness = (status: MatteStatus | null) =>
+        JSON.stringify([
+          status?.mattes,
+          status?.jobs.map(({ id, status }) => [id, status]),
+        ]);
+      if (changed || retry || readiness(state.status) !== readiness(before))
         void draw();
     }),
     useGradeBypass.subscribe(() => void draw()),

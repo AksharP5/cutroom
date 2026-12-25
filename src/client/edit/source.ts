@@ -256,7 +256,9 @@ export function placeSource(projectId: string, mode: SourcePlacement) {
       mode,
       (range.out ?? duration) - start,
       start,
-    ).then((placed) => placed !== "placed" && showSource(false));
+    ).then((placed) => {
+      if (placed === "selected" || placed === "opened") showSource(false);
+    });
     return;
   }
   const { composition } = useTimeline.getState();

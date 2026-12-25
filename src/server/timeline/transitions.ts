@@ -58,7 +58,7 @@ export const transitionStyle = () =>
 
 // The runtime seeks every named animation, even on audio without visible controls.
 // Tie the generated selector's specificity and keep any following author rules last.
-const hiddenAudio = `:where(audio:not([controls])):is(${selector}){animation-name:none}`;
+export const HIDDEN_AUDIO_RULE = `\n:where(audio:not([controls])):is(${selector}){animation-name:none}`;
 const sheets = [TRANSITION_CSS, RULES.join("\r\n")];
 export function previewTransitionCss(
   text: string,
@@ -74,7 +74,7 @@ export function previewTransitionCss(
       !prefix.trim();
   if (!generated) return null;
   return {
-    text: text.replace(rules, `${rules}\n${hiddenAudio}`),
+    text: text.replace(rules, `${rules}${HIDDEN_AUDIO_RULE}`),
     before: prefix,
     after: text.slice(prefix.length + rules.length),
   };

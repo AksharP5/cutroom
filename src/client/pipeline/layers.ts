@@ -367,12 +367,12 @@ function layerQuery(
     const pictures = sorted(lower);
     const above = upper.length ? sorted(upper) : undefined;
     if (!adjustmentCandidates) return { pictures, above };
-    if (above) return null;
 
     let graded: ShownAdjustment[] | undefined;
     let htmlUngraded: string[] | undefined;
     for (const { clip, first, end } of adjustmentCandidates) {
       if (frame < first || frame >= end) continue;
+      if (above) return null;
       if (clip.region || fractional.has(clip.id)) return null;
       // An HTML layer beneath the adjustment needs the native compositor where it can grade
       // HTML. Elsewhere a title or image shows ungraded above the graded footage, but a video
@@ -394,7 +394,7 @@ function layerQuery(
       (graded ??= []).push({ clip, after });
     }
     graded?.sort((a, b) => a.clip.track - b.clip.track);
-    return { pictures, adjustments: graded, htmlUngraded };
+    return { pictures, above, adjustments: graded, htmlUngraded };
   };
 }
 
@@ -493,6 +493,25 @@ export function frameLayersAt(
   );
 }
 
+/** The frames in a range from which the preview draws the footage again, after the pipeline did. */
+export function handBacks(
+  timeline: Timeline,
+  plan: Plan,
+  from: number,
+  to: number,
+  drawsHtml: boolean,
+): number[] {
+  const at = layerQuery(timeline, plan, from, to, drawsHtml);
+  const found: number[] = [];
+  let drawn = at(from) !== null;
+  for (let frame = from + 1; frame <= to; frame++) {
+    const draws = at(frame) !== null;
+    if (drawn && !draws) found.push(frame);
+    drawn = draws;
+  }
+  return found;
+}
+
 /** The page takes its video off up to this many frames before the canvas draws the next picture. */
 const HANDOVER = 2;
 
@@ -522,14 +541,9 @@ export function playingLayersAt(
       timeline.tracks.some(
         ({ index, enabled }) => index === clip.track && enabled,
       ) &&
-      (!shown.pictures.length ||
-        (!clip.keyframes &&
-          !clip.transitionOut &&
-          coversFrame({
-            clip,
-            opacity: clip.opacity ?? 1,
-            brightness: 1,
-          }))),
+      !clip.keyframes &&
+      !clip.transitionOut &&
+      coversFrame({ clip, opacity: clip.opacity ?? 1, brightness: 1 }),
   );
   if (!last) return shown;
   const next = layersAt(clipEnd(last));

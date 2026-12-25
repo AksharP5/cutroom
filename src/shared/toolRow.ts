@@ -256,8 +256,7 @@ const cutroomTools: Record<
   layer_text_update: {
     verb: edited,
     kind: "edit",
-    object: (target) =>
-      target ? `text in layer ${target}` : "text in a layer",
+    object: (target) => (target ? `text in ${target}` : "text in a layer"),
   },
   motion_read: {
     verb: read,
@@ -267,7 +266,8 @@ const cutroomTools: Record<
   motion_update: {
     verb: ["Edited", "Editing", "Edit"],
     kind: "edit",
-    object: (target) => (target ? `${target} motion` : "authored motion"),
+    object: (target) =>
+      target ? `the motion of ${target}` : "authored motion",
   },
   motion_add_fade: {
     verb: ["Added", "Adding", "Add"],
@@ -276,6 +276,11 @@ const cutroomTools: Record<
   },
   variables_bind: {
     verb: ["Bound", "Binding", "Bind"],
+    kind: "edit",
+    object: (target) => (target ? `the variable ${target}` : "a variable"),
+  },
+  variables_remove: {
+    verb: ["Removed", "Removing", "Remove"],
     kind: "edit",
     object: (target) => (target ? `the variable ${target}` : "a variable"),
   },
@@ -517,6 +522,16 @@ const cutroomTools: Record<
     verb: ["Normalized", "Normalizing", "Normalize"],
     kind: "edit",
     object: () => "loudness",
+  },
+  beats_read: {
+    verb: read,
+    kind: "project",
+    object: () => "the beats in the music",
+  },
+  beats_edit: {
+    verb: edited,
+    kind: "edit",
+    object: () => "the beats in the music",
   },
   clip_versions_set: {
     verb: ["Added versions to", "Adding versions to", "Add versions to"],

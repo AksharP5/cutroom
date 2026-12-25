@@ -1,4 +1,5 @@
-// Modified by Cutroom to write WebM with tagged BT.709 capture colors and bound H.264 VBV start.
+// Modified by Cutroom to write WebM with tagged BT.709 capture colors, bound H.264 VBV start and name
+// the AAC search method.
 // fallow-ignore-file code-duplication complexity
 /**
  * Chunk Encoder Service
@@ -69,6 +70,7 @@ import {
 import { appendRenderProvenanceArgs } from "../utils/renderProvenance.js";
 import { createStagingDir, toWin32LongPath } from "@hyperframes/core/atomic-file";
 import {
+  AAC_ENCODER,
   concatListInputArgs,
   concatListText,
   localContainerInputArgs,
@@ -246,7 +248,12 @@ export function getEncoderPreset(
 }
 
 // Re-export GPU utilities so existing consumers that import from chunkEncoder still work.
-export { detectGpuEncoder, getCachedGpuEncoder, type GpuEncoder } from "../utils/gpuEncoder.js";
+export {
+  detectGpuEncoder,
+  getCachedGpuEncoder,
+  gpuEncoderFor,
+  type GpuEncoder,
+} from "../utils/gpuEncoder.js";
 
 /** The `lockGopForChunkConcat` / `gopSize` pair, shared by every encoder entry point. */
 export interface LockedGopOptions {
@@ -953,7 +960,7 @@ export async function muxVideoWithAudio(
     if (shouldCopyAudio) {
       args.push("-c:a", "copy");
     } else {
-      args.push("-c:a", "aac", "-b:a", "192k");
+      args.push("-c:a", ...AAC_ENCODER, "-b:a", "192k");
     }
   } else {
     // processCompositionAudio (audioMixer.ts) performs the AAC encode and
@@ -964,7 +971,7 @@ export async function muxVideoWithAudio(
     if (shouldCopyAudio) {
       args.push("-c:a", "copy", "-movflags", "+faststart");
     } else {
-      args.push("-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart");
+      args.push("-c:a", ...AAC_ENCODER, "-b:a", "192k", "-movflags", "+faststart");
     }
   }
   // No `-avoid_negative_ts` here, in any mode. ffmpeg's default is `auto`,

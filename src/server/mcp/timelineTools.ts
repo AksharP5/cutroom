@@ -46,6 +46,7 @@ import {
   commandSummaries,
 } from "./timelineCommands";
 import { registerVersionTools } from "./versionTools";
+import { CAPTURE_COPIES_HEADER } from "../hyperframes/captureCopies";
 
 type JsonRequest = (
   path: string,
@@ -491,6 +492,7 @@ export function registerTimelineTools(
     composition: string,
     kind: "duck" | "carve" | "loudness",
     body: object,
+    noteId: string | undefined,
   ) => {
     const before = await readView(projectId, composition);
     if (!before.ok) return before.failure;
@@ -512,7 +514,7 @@ export function registerTimelineTools(
       label: z.string(),
       commands: z.array(CommandSchema),
     }).parse(await planned.json());
-    return commit(projectId, before.view, label, commands, measured);
+    return commit(projectId, before.view, label, commands, measured, noteId);
   };
   registerVersionTools(server, readView, request);
   const edits = {
@@ -638,23 +640,38 @@ export function registerTimelineTools(
     {
       description:
         "Duck a clip, such as a music bed, under the voice: its volume comes down by depth dB while any voice speaks, over attack seconds before speech and back over release seconds after, staying down through pauses too short to come back up in. Speech is found in what each voice clip plays. The result is the bed's volume points (timeline_read automation.volume), multiplied into any it had, as one undo step; the owner can drag them. Reply: measured.voices (the clips listened to, or voiceCount when there are many), measured.speech (spans found), and the edit's changes. Run it again after moving the voice, or undo it first, since it multiplies into the points that are there.",
-      inputSchema: { ...input, ...DuckRequestSchema.shape },
+      inputSchema: {
+        ...input,
+        ...DuckRequestSchema.shape,
+        noteId: CommandBatchSchema.shape.noteId,
+      },
       annotations: edits,
     },
-    ({ projectId, composition, ...duck }) =>
-      applyPlan(projectId, composition, "duck", duck),
+    ({ projectId, composition, noteId, ...duck }) =>
+      applyPlan(projectId, composition, "duck", duck, noteId),
   );
   server.registerTool(
     "audio_carve",
     {
       description:
         "Carve a clip, such as a music bed, under the voice: cut the bed only in the frequency bands the voices speak in, so it keeps its low end and air instead of dropping whole. The bands are measured from what each voice clip plays and written as peaking effects on the bed (timeline_read fx entries marked carve), replacing any an earlier carve wrote, with the settings in HyperFrames' data-fx-carve. They are static, so they hold when the voice moves. One undo step. Reply: measured.voices (the clips listened to, or voiceCount when there are many), measured.bands (each cut's freq, gainDb and q), and the edit's changes.",
-      inputSchema: { ...input, ...CarveRequestSchema.shape },
+      inputSchema: {
+        ...input,
+        ...CarveRequestSchema.shape,
+        noteId: CommandBatchSchema.shape.noteId,
+      },
       annotations: edits,
     },
-    ({ projectId, composition, ...carve }) =>
-      applyPlan(projectId, composition, "carve", carve),
+    ({ projectId, composition, noteId, ...carve }) =>
+      applyPlan(projectId, composition, "carve", carve, noteId),
   );
+  const measurement = async (response: Response) => {
+    const result: unknown = await response.json();
+    return {
+      content: [{ type: "text" as const, text: JSON.stringify(result) }],
+      structuredContent: { result },
+    };
+  };
   server.registerTool(
     "audio_loudness",
     {
@@ -670,16 +687,26 @@ export function registerTimelineTools(
           .min(1)
           .optional()
           .describe("A finished export whose file to measure"),
+        noteId: CommandBatchSchema.shape.noteId,
       },
       annotations: edits,
     },
-    async ({ projectId, composition, mode, target, clipIds, jobId }) => {
+    async (
+      { projectId, composition, mode, target, clipIds, jobId, noteId },
+      { signal },
+    ) => {
       if (clipIds && !jobId)
-        return applyPlan(projectId, composition, "loudness", {
-          clipIds,
-          mode,
-          target,
-        });
+        return applyPlan(
+          projectId,
+          composition,
+          "loudness",
+          {
+            clipIds,
+            mode,
+            target,
+          },
+          noteId,
+        );
       if (clipIds && jobId)
         return failed(
           400,
@@ -689,23 +716,17 @@ export function registerTimelineTools(
       while (!jobId) {
         const scan = await fetchLocal(
           `/api/projects/${id(projectId)}/loudness?composition=${id(composition)}`,
+          { signal },
         );
         if (!scan.ok) return failedResponse(scan);
-        if (scan.status === 200)
-          return {
-            content: [
-              { type: "text", text: JSON.stringify(await scan.json()) },
-            ],
-          };
+        if (scan.status === 200) return measurement(scan);
         await scan.body?.cancel();
       }
-      const measuring = await fetchLocal(`/api/render/${id(jobId)}/loudness`);
+      const measuring = await fetchLocal(`/api/render/${id(jobId)}/loudness`, {
+        signal,
+      });
       if (!measuring.ok) return failedResponse(measuring);
-      return {
-        content: [
-          { type: "text", text: JSON.stringify(await measuring.json()) },
-        ],
-      };
+      return measurement(measuring);
     },
   );
   server.registerTool(
@@ -734,7 +755,7 @@ export function registerTimelineTools(
     "timeline_copy",
     {
       description:
-        "Copy selected clips and linked partners into a project-scoped in-app clipboard snapshot. No history write. Pass its id as clipboardId to a timeline_edit paste command. The snapshot survives cuts and timeline switches until this server restarts. Source-restricted clips refuse the whole copy.",
+        "Copy selected clips and linked partners into a project-scoped in-app clipboard snapshot. No history write. Pass its id as clipboardId to a timeline_edit paste command. The snapshot survives cuts and timeline switches until this server restarts or 32 newer copies replace it. Source-restricted clips refuse the whole copy.",
       inputSchema: CopyClipsSchema.extend({ projectId: input.projectId }),
       annotations: readOnly,
     },
@@ -744,7 +765,7 @@ export function registerTimelineTools(
   server.registerTool(
     "timeline_view",
     {
-      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. A clip with its background removed shows the cutout an export draws; until its matte is ready it shows the original picture, and a line after the frame says so. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame. levels adds a JSON line after each frame number with the full frame's red, green and blue levels, what the RGB parade shows: {levels: {red: {p1, p50, p99, mean}, green, blue}}, 0 to 255.`,
+      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. A width up to 960, or 540 for upright video, is much quicker and suits most checks: once Cutroom has made a video's smaller editing copy, the picture is read from it, from the same frame, and a last line names those files. Fine detail is softer; pass source: true to read the original files, as larger widths and levels do. Captures work while editing copies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. A clip with its background removed shows the cutout an export draws; until its matte is ready it shows the original picture, and a line after the frame says so. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame. levels adds a JSON line after each frame number with the full frame's red, green and blue levels, what the RGB parade shows: {levels: {red: {p1, p50, p99, mean}, green, blue}}, 0 to 255.`,
       inputSchema: {
         ...input,
         frame: z.number().int().nonnegative().optional(),
@@ -761,6 +782,10 @@ export function registerTimelineTools(
           .max(3840)
           .optional()
           .describe("Image width in pixels; never larger than the composition"),
+        source: z
+          .boolean()
+          .default(false)
+          .describe("Always read the original files, to judge fine detail"),
         levels: z
           .boolean()
           .default(false)
@@ -772,7 +797,7 @@ export function registerTimelineTools(
       annotations: readOnly,
     },
     async (
-      { projectId, composition, frame, frames, width, levels },
+      { projectId, composition, frame, frames, width, source, levels },
       extra,
     ): Promise<CallToolResult> => {
       const wanted =
@@ -789,6 +814,7 @@ export function registerTimelineTools(
       const removed = timeline.clips.filter(
         (clip) => clip.enabled && clip.background,
       );
+      const copied = new Set<string>();
       // One at a time: captures share one renderer queue, and the first failure answers.
       for (const at of wanted) {
         // Full precision: the renderer floors seek times onto frames.
@@ -802,10 +828,28 @@ export function registerTimelineTools(
           ? await readBackgrounds(projectId, composition)
           : undefined;
         const image = await fetchLocal(
-          `/api/projects/${id(projectId)}/thumbnail/${composition.split("/").map(id).join("/")}?t=${seconds}&format=jpeg&output=source`,
+          `/api/projects/${id(projectId)}/thumbnail/${composition.split("/").map(id).join("/")}?t=${seconds}&format=jpeg&output=source${width && !source && !levels ? `&copies=${width}` : ""}`,
           { signal: extra.signal },
         );
         if (!image.ok) return failedResponse(image);
+        const copies = image.headers.get(CAPTURE_COPIES_HEADER);
+        if (copies) {
+          const paths = z
+            .array(z.string())
+            .parse(JSON.parse(decodeURIComponent(copies)));
+          for (const clip of timeline.clips) {
+            const { start, end } = elementBounds(clip);
+            if (
+              clip.enabled &&
+              clip.kind === "video" &&
+              clip.src &&
+              start <= at &&
+              at < end &&
+              paths.includes(clip.src)
+            )
+              copied.add(clip.src);
+          }
+        }
         const offline = await fetchLocal(
           `/api/cutroom/projects/${id(projectId)}/timeline/offline?composition=${id(composition)}&frame=${at}`,
           { signal: extra.signal },
@@ -853,6 +897,11 @@ export function registerTimelineTools(
           }),
         );
       }
+      if (copied.size)
+        content.push({
+          type: "text",
+          text: `Read from smaller editing copies: ${[...copied].join(", ")}. Pass source: true for the original files.`,
+        });
       return { content };
     },
   );

@@ -304,32 +304,56 @@ export function steepness({ size, data }: CubeLut3D) {
 }
 
 /**
- * Half an 8-bit level, in the millionths a cube is written in. FFmpeg's lut3d truncates its 8-bit
- * output (`av_clip_uintp2` of value × 255, in every release from 4.4 through 9.1), so a cube as
- * baked draws 0.4 levels dark on average and only a fifth of colours exactly. Raised by half a
- * level, lut3d rounds. FFmpeg clips its output, so 255 needs no clamp and the offset comes off
- * exactly.
+ * FFmpeg looks colours up at 16 bits over three times faster than at 8, but its 16-bit RGB holds
+ * white as 65283, not 65535, and turns back into 8 bits by dividing by 256. So a cube written for
+ * it answers in those units, and its lattice is stretched to meet white exactly.
  */
-const HALF_LEVEL = 1961;
+const WHITE_IN = 65283 / 65535;
+const WHITE_OUT = (255 * 256) / 65535;
 
 /**
- * The cube with every value raised by HALF_LEVEL, read and written digit by digit: as numbers, a
- * 65-point cube takes three times as long. Header lines pass through.
+ * The cube in FFmpeg's 16-bit units, read and written digit by digit: as numbers, a 65-point cube
+ * takes three times as long. lut3d ignores a domain narrower than 0 to 1, so the stretch comes from
+ * one more point on each axis, a repeat of the last, and a domain widened to suit.
  */
-function raised(cube: string) {
+function sixteenBit(cube: string) {
   const text = Buffer.from(cube, "latin1");
-  const out = Buffer.allocUnsafe(text.length * 2);
-  let at = 0;
+  const size = Number(/^LUT_3D_SIZE (\d+)$/m.exec(cube)![1]);
+  const domain = ((WHITE_IN * size) / (size - 1)).toFixed(6);
+  const header = `LUT_3D_SIZE ${size + 1}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX ${domain} ${domain} ${domain}\n`;
+  const out = Buffer.allocUnsafe(
+    header.length + Math.ceil(text.length * 2 * (1 + 1 / size) ** 3),
+  );
+  let at = out.write(header, 0, "latin1");
+  let points = 0;
+  let point = at;
+  let row = at;
+  let plane = at;
+  const digit = (index: number) => text[index]! >= 48 && text[index]! <= 57;
   for (let i = 0; i < text.length;) {
     const first = text[i]!;
     if (first >= 65) {
       const line = text.indexOf(10, i);
-      const end = line < 0 ? text.length : line + 1;
-      at += text.copy(out, at, i, end);
-      i = end;
+      i = line < 0 ? text.length : line + 1;
       continue;
     }
-    const digit = (index: number) => text[index]! >= 48 && text[index]! <= 57;
+    if (first === 10) {
+      i++;
+      if (at === point) continue;
+      out[at++] = 10;
+      points++;
+      if (points % size === 0) {
+        at += out.copy(out, at, point, at);
+        if (points % size ** 2 === 0) {
+          at += out.copy(out, at, row, at);
+          if (points === size ** 3) at += out.copy(out, at, plane, at);
+          plane = at;
+        }
+        row = at;
+      }
+      point = at;
+      continue;
+    }
     if (first !== 45 && !digit(i)) {
       out[at++] = first;
       i++;
@@ -345,11 +369,8 @@ function raised(cube: string) {
         value = value * 10 + text[i]! - 48;
         scale /= 10;
       }
-    let millionths = Math.round(sign * value * scale) + HALF_LEVEL;
-    if (millionths < 0) {
-      out[at++] = 45;
-      millionths = -millionths;
-    }
+    const millionths = Math.round(value * scale * WHITE_OUT);
+    if (sign < 0 && millionths) out[at++] = 45;
     const whole = Math.floor(millionths / 1e6);
     let fraction = millionths - whole * 1e6;
     // A colour's whole part is one digit; writing it as a string costs more than the rest.
@@ -365,14 +386,31 @@ function raised(cube: string) {
   return out.subarray(0, at);
 }
 
-/** Writes a cube where FFmpeg's lut3d reads it during an export, raised so lut3d rounds. */
+/** Writes a cube where FFmpeg's lut3d reads it during an export, on 16-bit pictures. */
 export async function writeBakedGrade(path: string, cube: string) {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, raised(cube));
+  await writeFile(path, sixteenBit(cube));
 }
 
-/** A cube writeBakedGrade wrote, with the values it was given: what a fold composes. */
-export async function readBakedGrade(path: string) {
-  const lut = parseCubeLut(await readFile(path, "utf8"));
-  return { ...lut, data: lut.data.map((value) => value - HALF_LEVEL / 1e6) };
+/** A cube writeBakedGrade wrote, as it was given: what a fold composes. */
+export async function readBakedGrade(path: string): Promise<CubeLut3D> {
+  const lut = parseCubeLut(await readFile(path, "utf8"), {
+    maxSize: Math.max(...BAKE_SIZES) + 1,
+  });
+  const size = lut.size - 1;
+  const data = new Float32Array(3 * size ** 3);
+  for (let b = 0; b < size; b++)
+    for (let g = 0; g < size; g++) {
+      const row = 3 * lut.size * (g + lut.size * b);
+      data.set(
+        lut.data.subarray(row, row + 3 * size),
+        3 * size * (g + size * b),
+      );
+    }
+  return {
+    ...lut,
+    size,
+    data: data.map((value) => value / WHITE_OUT),
+    domainMax: [1, 1, 1],
+  };
 }

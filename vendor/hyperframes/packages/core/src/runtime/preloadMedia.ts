@@ -1,5 +1,5 @@
-// Modified by Cutroom to decide on a proxy when a clip is loaded, not when it is discovered, and to
-// leave audio unloaded on a capture page that holds it.
+// Modified by Cutroom to decide on a proxy when a clip is loaded, not when it is discovered, to
+// leave audio unloaded on a capture page that holds it, and to place a clip once its own load() is under way.
 import { parseStrictFiniteTimingNumber, readMediaStart } from "./playbackRate";
 import {
   authoredSrcOf,
@@ -119,8 +119,12 @@ export function prepareUpcomingMedia(media: HTMLMediaElement, isUpcoming: () => 
   const cancel = () => {
     media.removeEventListener("loadedmetadata", loaded);
     media.removeEventListener("error", cancel);
-    media.removeEventListener("abort", cancel);
+    media.removeEventListener("abort", aborted);
     pendingPlaybackStart.delete(media);
+  };
+  // load() aborts the element's empty resource as it starts this one; only a removed source ends the wait.
+  const aborted = () => {
+    if (media.networkState === media.NETWORK_EMPTY) cancel();
   };
   const loaded = () => {
     cancel();
@@ -129,7 +133,7 @@ export function prepareUpcomingMedia(media: HTMLMediaElement, isUpcoming: () => 
   pendingPlaybackStart.set(media, cancel);
   media.addEventListener("loadedmetadata", loaded);
   media.addEventListener("error", cancel);
-  if (isWebKit()) media.addEventListener("abort", cancel);
+  media.addEventListener("abort", aborted);
 }
 
 /** Ends a fetch in flight for good, which preload none alone does not. */

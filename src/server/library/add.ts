@@ -530,7 +530,7 @@ export async function addLibraryItem({
       );
       return { entry, value: { ...value, historyId: entry?.id } };
     },
-    undefined,
+    input.noteId,
     { label },
   );
 }

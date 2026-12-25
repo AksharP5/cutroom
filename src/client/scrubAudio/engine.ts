@@ -196,7 +196,7 @@ export function startScrubAudio() {
       const samplesPerFrame = (SAMPLE_RATE * fps.den) / fps.num;
       plan = {
         from,
-        // Frame n of a source is n frames into the file, which is where its samples start.
+        // A source's frame 0 is its first picture, which can come after its sound begins.
         segments:
           file.hasAudio && version !== null
             ? [
@@ -207,7 +207,10 @@ export function startScrubAudio() {
                     start: 0,
                     end: Math.ceil(duration * samplesPerFrame),
                   },
-                  map: { kind: "line", offset: 0 },
+                  map: {
+                    kind: "line",
+                    offset: Math.round((file.start ?? 0) * SAMPLE_RATE),
+                  },
                   gain: [{ at: 0, gain: 1 }],
                 },
               ]

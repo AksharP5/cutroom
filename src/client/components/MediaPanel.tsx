@@ -1,6 +1,5 @@
 import { canAddVersion } from "../../shared/timeline/versions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DragEvent } from "react";
 import { flushSync } from "react-dom";
 import {
   FolderOpen,
@@ -12,6 +11,7 @@ import { z } from "zod";
 import {
   MEDIA_TRASH,
   MediaImportResultSchema,
+  MediaTrashSchema,
   isHeic,
   isMediaItem,
   mediaKind,
@@ -20,12 +20,22 @@ import {
   needsVideoProxy,
   previewMediaPath,
 } from "../../shared/media";
-import type { MediaImportResult, MediaInfo } from "../../shared/media";
+import type {
+  MediaImportResult,
+  MediaInfo,
+  MediaTrash,
+} from "../../shared/media";
 import type { TimelineView } from "../../shared/timeline/schema";
 import { trackLabel } from "../../shared/timeline/apply";
 import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
-import { RunningWorkSchema } from "../../shared/project";
-import { api, json, mediaUrl, reportCommittedEntry } from "../api";
+import { PROJECT_DOCUMENT_PATH, RunningWorkSchema } from "../../shared/project";
+import {
+  announceMissedChange,
+  api,
+  json,
+  mediaUrl,
+  subscribeProjectEvents,
+} from "../api";
 import {
   fetchMediaReady,
   fetchMediaVersion,
@@ -36,6 +46,7 @@ import {
 import { useOfflineMedia } from "../edit/offlineMedia";
 import { usePreparation } from "../edit/preparation";
 import { newTimeline } from "../edit/compositions";
+import { formatBytes } from "../edit/RendersList";
 import { placeAtPlayhead, playheadPlacementFrame } from "../edit/placeMedia";
 import { addMediaVersion, versionMediaTarget } from "../edit/versions";
 import { clipName } from "../../shared/timeline/labels";
@@ -46,9 +57,10 @@ import {
   useSource,
 } from "../edit/source";
 import {
+  ROOT_COMPOSITION,
   currentCompositionEpoch,
   isNavigatingComposition,
-  stepHistory,
+  loadTimeline,
   useTimeline,
 } from "../edit/timeline";
 import { durationLabel, listStep } from "../home";
@@ -62,12 +74,14 @@ import {
 } from "../keymap";
 import {
   MEDIA_DRAG_TYPE,
+  hasFiles,
   STILL_SECONDS,
   mediaFormat,
   setMediaDrag,
 } from "../timeline/mediaDrag";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { useViewSettings } from "../timeline/viewSettings";
+import { ConfirmRemove, removeFile } from "../removeFile";
 import { showToast, useWorkspace } from "../workspace";
 import { openContextMenu, revealRows } from "./ContextMenu";
 import { closeModal, Modal } from "./Modal";
@@ -279,6 +293,10 @@ function MediaRow({
     };
   };
   const dragged = () => dragFromProbe(probe);
+  const tell = (problem: string) => {
+    if (useTimeline.getState().projectId === projectId)
+      showToast(`${fileName(path)} ${problem}`);
+  };
   const resolveDragged = async (): Promise<{
     item: MediaDrag;
     fileVersion: string | null | undefined;
@@ -297,19 +315,11 @@ function MediaRow({
         fileVersion,
         probeEtag: latestProbe?.etag ?? null,
       };
-    if (latestProbe === null) return null;
-    if (latestProbe !== undefined) {
-      return latestProbe.info.video && latestProbe.info.video.duration > 0
-        ? {
-            item: dragFromProbe(latestProbe.info),
-            fileVersion,
-            probeEtag: latestProbe.etag,
-          }
-        : null;
-    }
-    if (!pendingProbe || !probeUrl) return null;
-    const probed = await resolveMediaProbe(probeUrl);
-    if (!probed?.info.video || !(probed.info.video.duration > 0)) return null;
+    if (latestProbe === undefined && (!pendingProbe || !probeUrl)) return null;
+    const probed =
+      latestProbe === undefined && probeUrl
+        ? await resolveMediaProbe(probeUrl)
+        : latestProbe;
     const timeline = useTimeline.getState();
     if (
       goneRef.current ||
@@ -318,11 +328,28 @@ function MediaRow({
       useWorkspace.getState().fileChanges[path] !== fileVersion
     )
       return null;
+    if (!probed?.info.video || !(probed.info.video.duration > 0)) {
+      tell("could not be read.");
+      return null;
+    }
     return {
       item: dragFromProbe(probed.info),
       fileVersion,
       probeEtag: probed.etag,
     };
+  };
+  const isUnchanged = async (
+    resolved: NonNullable<Awaited<ReturnType<typeof resolveDragged>>>,
+  ) => {
+    const version = await fetchMediaVersion(projectId, path);
+    if (isFreshVersion(version, resolved.fileVersion, resolved.probeEtag))
+      return true;
+    tell(
+      version?.version
+        ? "changed while Cutroom was reading it. Try again."
+        : "could not be read.",
+    );
+    return false;
   };
   // The source viewer needs a timeline: its playhead counts the timeline's frames.
   const open = () => {
@@ -366,10 +393,7 @@ function MediaRow({
         );
       };
       if (!isLive()) return;
-      const version = await fetchMediaVersion(projectId, path);
-      if (!isFreshVersion(version, resolved.fileVersion, resolved.probeEtag))
-        return;
-      if (!isLive()) return;
+      if (!(await isUnchanged(resolved)) || !isLive()) return;
       openSource(resolved.item);
       row.current?.blur();
     });
@@ -499,16 +523,7 @@ function MediaRow({
                 );
               };
               if (!isLive()) return;
-              const version = await fetchMediaVersion(projectId, path);
-              if (
-                !isFreshVersion(
-                  version,
-                  resolved.fileVersion,
-                  resolved.probeEtag,
-                )
-              )
-                return;
-              if (!isLive()) return;
+              if (!(await isUnchanged(resolved)) || !isLive()) return;
               await placeAtPlayhead(
                 projectId,
                 resolved.item,
@@ -699,6 +714,8 @@ export function MediaPanel({
     uses: number;
     keyboard: boolean;
   }>();
+  const [trash, setTrash] = useState<MediaTrash>();
+  const [emptying, setEmptying] = useState(false);
   const keepButton = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -706,7 +723,7 @@ export function MediaPanel({
   const list = useRef<HTMLUListElement>(null);
   /** The row that takes focus once the list shows it: a renamed file, or a removed one's neighbour. */
   const focusNext = useRef<string | null>(undefined);
-  const busy = useRef(false);
+  const changes = useRef(Promise.resolve());
   const pendingRename = useRef<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -773,6 +790,28 @@ export function MediaPanel({
   const loaded = useRef(false);
   /** The files of the last listing, to tell which ones a new listing no longer has. */
   const listed = useRef({ projectUrl, files: [] as string[] });
+  /** The versions this tab had when its events stopped, before its own changes were listed. */
+  const dropped = useRef(useWorkspace.getState().fileChanges);
+  const reconnected = useRef(false);
+  useEffect(() => {
+    const stopDropped = subscribeProjectEvents(projectId, "dropped", () => {
+      dropped.current = useWorkspace.getState().fileChanges;
+    });
+    const stopReconnected = subscribeProjectEvents(
+      projectId,
+      "reconnected",
+      () => {
+        reconnected.current = true;
+        useWorkspace.setState((state) => ({
+          mediaRevision: state.mediaRevision + 1,
+        }));
+      },
+    );
+    return () => {
+      stopDropped();
+      stopReconnected();
+    };
+  }, [projectId]);
 
   const load = useCallback(async () => {
     const id = ++latestLoad.current;
@@ -810,6 +849,19 @@ export function MediaPanel({
         : { ...fileListingCompositions, [composition]: true },
     }));
     listed.current = { projectUrl, files };
+    if (reconnected.current) {
+      reconnected.current = false;
+      const known = dropped.current;
+      for (const [path, version] of Object.entries(
+        useWorkspace.getState().fileChanges,
+      ))
+        // The timeline's own files are compared by its revision.
+        if (
+          known[path] !== version &&
+          ![composition, ROOT_COMPOSITION, PROJECT_DOCUMENT_PATH].includes(path)
+        )
+          announceMissedChange(projectId, path, version);
+    }
     const source = useSource.getState().file;
     if (
       source &&
@@ -843,6 +895,26 @@ export function MediaPanel({
   }, [load, revision]);
 
   useEffect(() => {
+    const request = new AbortController();
+    const timer = setTimeout(
+      () =>
+        void api(`${cutroomUrl}/media/trash`, MediaTrashSchema, {
+          signal: request.signal,
+        })
+          .then(setTrash)
+          .catch((error: unknown) => {
+            if (!request.signal.aborted)
+              console.warn("The trash size could not be read", error);
+          }),
+      150,
+    );
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [cutroomUrl, revision]);
+
+  useEffect(() => {
     const path = focusNext.current;
     if (
       path === undefined ||
@@ -863,16 +935,14 @@ export function MediaPanel({
     setMessage(error instanceof Error ? error.message : String(error));
 
   /** One file action at a time, each ending with the list read again. */
-  async function change(work: () => Promise<void>) {
-    if (busy.current) return;
-    busy.current = true;
-    setMessage("");
-    try {
+  function change(work: () => Promise<void>) {
+    const next = changes.current.then(async () => {
+      setMessage("");
       await work();
       await load();
-    } finally {
-      busy.current = false;
-    }
+    });
+    changes.current = next.catch(() => {});
+    return next;
   }
 
   /** False when the name was refused after Enter, which leaves the field open to correct. */
@@ -927,53 +997,26 @@ export function MediaPanel({
     const neighbour =
       visibleMedia?.[index + 1]?.path ?? visibleMedia?.[index - 1]?.path;
     await change(async () => {
-      if (!confirmUsed) {
-        const { uses } = await api(
-          `${cutroomUrl}/media/uses?path=${encodeURIComponent(path)}`,
-          z.object({ uses: z.number() }),
-        );
-        if (uses) return setUsed({ path, uses, keyboard });
-      }
-      const response = await fetch(`/api/cutroom${cutroomUrl}/media/remove`, {
-        ...json("POST", { path, confirmUsed }),
-        headers: { "content-type": "application/json" },
-      });
-      const body: unknown = await response.json();
-      const asked = z.object({ uses: z.number().positive() }).safeParse(body);
-      if (response.status === 409 && asked.success && !confirmUsed) {
-        setUsed({ path, uses: asked.data.uses, keyboard });
-        return;
-      }
-      if (!response.ok)
-        throw new Error(
-          z.object({ error: z.string() }).safeParse(body).data?.error ??
-            `The file could not be removed (${response.status}).`,
-        );
-      reportCommittedEntry(`${cutroomUrl}/media/remove`, response.headers);
+      // A second Delete on the row waits for the first, which took the file.
+      if (!listed.current.files.includes(path)) return;
+      const uses = await removeFile(projectId, path, confirmUsed);
+      if (uses) return setUsed({ path, uses, keyboard });
       if (useSource.getState().file?.path === path) closeSource();
       if (keyboard) focusNext.current = neighbour ?? null;
-      // A remove history could not record still moved the file; it just has no Undo.
-      const { historyId } = z
-        .object({ historyId: z.string().optional() })
-        .parse(body);
-      const dismiss = showToast(
-        `Moved ${fileName(path)} to the project's ${MEDIA_TRASH} folder.`,
-        historyId
-          ? {
-              label: "Undo",
-              run: () => {
-                dismiss();
-                void stepHistory(projectId, "undo", historyId).catch(
-                  (error: unknown) =>
-                    showToast(
-                      error instanceof Error ? error.message : String(error),
-                    ),
-                );
-              },
-            }
-          : null,
-        { tone: "info", transient: true },
+    }).catch(failed);
+  }
+
+  function emptyTrash() {
+    return change(async () => {
+      setTrash(
+        await api(
+          `${cutroomUrl}/media/trash`,
+          MediaTrashSchema,
+          json("DELETE"),
+        ),
       );
+      // Undo now passes over the removals, so its next step is read again.
+      await loadTimeline(projectId, new AbortController().signal);
     }).catch(failed);
   }
 
@@ -1151,9 +1194,6 @@ export function MediaPanel({
     if (searchOpen && showing === "media") search.current?.focus();
   }, [searchOpen, showing]);
 
-  const acceptsFiles = (event: DragEvent) =>
-    event.dataTransfer.types.includes("Files");
-
   return (
     <section
       ref={panel}
@@ -1161,7 +1201,7 @@ export function MediaPanel({
       aria-label="Media"
       data-dragging={dragging || undefined}
       onDragOver={(event) => {
-        if (!acceptsFiles(event)) return;
+        if (!hasFiles(event.dataTransfer)) return;
         event.preventDefault();
         setDragging(true);
       }}
@@ -1171,7 +1211,7 @@ export function MediaPanel({
           setDragging(false);
       }}
       onDrop={(event) => {
-        if (!acceptsFiles(event)) return;
+        if (!hasFiles(event.dataTransfer)) return;
         event.preventDefault();
         setDragging(false);
         void importFiles(event.dataTransfer.files);
@@ -1302,8 +1342,8 @@ export function MediaPanel({
       {ffmpeg !== "ready" && (
         <div className="media-import-status" role="status">
           <span>
-            Cutroom needs FFmpeg to read video and export. Install it with your
-            package manager.
+            Cutroom needs FFmpeg 5.1 or newer to read video and export. Install
+            or update it with your package manager.
           </span>
           <button
             className="text-button"
@@ -1458,14 +1498,28 @@ export function MediaPanel({
           </ul>
         )}
       </div>
-      {used && (
+      {showing === "media" && !!trash?.files && (
+        <div className="media-trash">
+          <span>
+            Trash <span className="mono">{formatBytes(trash.bytes)}</span>
+          </span>
+          <button
+            className="text-button quiet"
+            aria-label="Empty trash"
+            onClick={() => setEmptying(true)}
+          >
+            Empty
+          </button>
+        </div>
+      )}
+      {emptying && trash && (
         <Modal
-          title={`Remove ${fileName(used.path)}?`}
-          onClose={() => setUsed(undefined)}
+          title="Empty trash?"
+          onClose={() => setEmptying(false)}
           initialFocus={keepButton}
         >
           <p className="media-confirm">
-            {`This file has ${used.uses} ${used.uses === 1 ? "use" : "uses"} in the project. Removing it leaves existing clips and references offline until you undo.`}
+            {`This deletes ${trash.files === 1 ? "1 file" : `${trash.files} files`} (${formatBytes(trash.bytes)}) from the project's ${MEDIA_TRASH} folder. Undo cannot bring ${trash.files === 1 ? "it" : "them"} back.`}
           </p>
           <footer className="modal-actions">
             <button
@@ -1473,19 +1527,27 @@ export function MediaPanel({
               className="secondary-button"
               onClick={closeModal}
             >
-              Keep file
+              Keep files
             </button>
             <button
               className="secondary-button media-confirm-remove"
               onClick={() => {
-                setUsed(undefined);
-                void remove(used.path, used.keyboard, true);
+                setEmptying(false);
+                void emptyTrash();
               }}
             >
-              Remove
+              Empty trash
             </button>
           </footer>
         </Modal>
+      )}
+      {used && (
+        <ConfirmRemove
+          path={used.path}
+          uses={used.uses}
+          onClose={() => setUsed(undefined)}
+          onRemove={() => void remove(used.path, used.keyboard, true)}
+        />
       )}
     </section>
   );

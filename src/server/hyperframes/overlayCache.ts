@@ -12,12 +12,12 @@ import {
 import hyperframes from "hyperframes/package.json" with { type: "json" };
 import { defaultTreeAdapter, parse, serialize } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import type { ExportQuality } from "../../shared/export.ts";
 import { MEDIA_TRASH } from "../../shared/media.ts";
 import { projectSourceTypes } from "../../shared/sourcePaths.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import { sourceReferences } from "../projects/edited.ts";
 import { projectPath, projectStatePath } from "../projects/path.ts";
+import { capturedFrames } from "./holdProRes.ts";
 import { APP_STATE_DIR, previewTimingPolicy } from "./previewTimingPolicy.ts";
 import { restoreSourcePart, saveSourcePart } from "./sourcePartCache.ts";
 
@@ -41,7 +41,6 @@ export type Overlay = {
   projectDir: string;
   entryFile: string;
   fps: Fps;
-  quality: ExportQuality;
 };
 
 type TrackedFile = {
@@ -192,6 +191,8 @@ async function overlayKey(input: Overlay, batch?: OverlayCacheBatch) {
             MEDIA_TRASH,
             ".git",
             "node_modules",
+            // Where Cutroom saves exports, the last one included.
+            "renders",
           ].includes(path)
         )
           continue;
@@ -214,7 +215,6 @@ async function overlayKey(input: Overlay, batch?: OverlayCacheBatch) {
       layer.end,
       layer.holds,
       layer.fps,
-      layer.quality,
     ]),
   );
   return { key: hash.digest("hex"), tracked, contract };
@@ -549,7 +549,9 @@ export async function overlayCache(
     }
     return true;
   };
-  const valid = (path: string) =>
+  // An overlay with holds stores each held picture once, unless its scene needed the full renderer.
+  const valid = async (path: string) =>
+    (await validProResMov(path, capturedFrames(layer).length, signal)) ||
     validProResMov(path, layer.end - layer.start, signal);
   return {
     key: computed.key,

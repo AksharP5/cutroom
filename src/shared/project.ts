@@ -8,6 +8,7 @@ import { z } from "zod";
 import { TimelineSettingsSchema } from "./timeline/schema";
 import { JobStateSchema } from "./jobs";
 import { CaptionHandEditSchema } from "./captions";
+import { NearbyCaptionsSchema } from "./captionLines";
 
 export const PROJECT_DOCUMENT_PATH = "cutroom.json";
 
@@ -110,6 +111,8 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
       timelineEnd: z.number().nullable(),
       /** Another clip, such as a title, plays between the word before and this one, so they have no pause to tighten. */
       afterInsert: z.boolean().optional(),
+      /** On the last word before the timeline cuts away from the file and back: where another clip with sound then starts. */
+      cutAwayAt: z.number().optional(),
     }),
   ),
   duration: z.number().nonnegative(),
@@ -134,6 +137,7 @@ export const TranscriptEditSchema = TranscriptViewSchema.extend({
     }),
   ),
   notices: z.array(z.string()).optional(),
+  nearbyCaptions: NearbyCaptionsSchema.optional(),
   /** The pauses Tighten kept, because a clip over them can't be cut there. */
   left: z.number().optional(),
 });
@@ -426,7 +430,7 @@ export const MediaClipSchema = z.object({
   uses: z.number().int().positive(),
   /**
    * The editing proxy the preview plays for a video the browser cannot decode, such as HEVC or
-   * ProRes. Absent for a video that plays as it is.
+   * ProRes. Absent for a video that plays as it is, or that the open timeline does not play.
    */
   proxy: JobStateSchema.optional(),
   /** A video's timeline filmstrip, done once every tile is made. */
@@ -437,8 +441,12 @@ export const MediaListSchema = z.object({ media: z.array(MediaClipSchema) });
 export const MediaSourcesPageSchema = z.object({
   limit: z.number().int().min(1).max(100).default(25),
   offset: z.number().int().nonnegative().default(0),
-  /** Only the media this composition file places. Asking for a video's proxy starts making it. */
-  composition: z.string().min(1).optional(),
+  /** Asking for a video's proxy starts making it. */
+  composition: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Only the media this composition file places"),
 });
 
 export const HistoryPageSchema = z.object({

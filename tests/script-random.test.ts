@@ -26,7 +26,8 @@ import { projectFixture } from "./project-fixture";
  * Two kinds of clip are left out of that last check, since a restore can't tell what the cut did
  * from manual edits: a clip with an edge inside a stretch a cut took (its head or
  * tail went with the cut, or was trimmed), and captions once every word was cut (they went with the
- * words, or were deleted).
+ * words, or were deleted). A cut that leaves nothing of the take is undone and the case goes on, since
+ * Restore needs a piece of the take to lengthen or copy.
  *
  * SCRIPT_RANDOM_CASES and SCRIPT_RANDOM_SEED run more cases, or one case again. 1,000 seeds pass;
  * the default runs the first 60 and every later seed that once found a bug.

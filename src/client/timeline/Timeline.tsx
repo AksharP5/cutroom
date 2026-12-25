@@ -4,7 +4,7 @@ import { syncOffsets } from "../../shared/timeline/sync";
 import { setRowHeight, useTrackResize } from "./heights";
 import { MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
-import { useWorkspace } from "../workspace";
+import { showToast, useWorkspace } from "../workspace";
 import { offlineMediaPath } from "../edit/offlineMedia";
 import { isWebAddress } from "../../shared/media";
 import { clipVideoPath, usePreparation } from "../edit/preparation";
@@ -106,6 +106,8 @@ import type {
   TickStep,
 } from "./math";
 import { clipLook, createBodies } from "./bodies";
+import { beatsIn } from "../../shared/timeline/beats";
+import { useBeats } from "../edit/beats";
 import { useCaptionLines } from "./captions";
 import type { Bodies } from "./bodies";
 import type { Tool } from "./gesture";
@@ -123,7 +125,7 @@ import { useLaneGestures } from "./lanes";
 import { mediaDrag, subscribeMediaDrag } from "./mediaDrag";
 import { syncMotion } from "./motion";
 import type { LaneGestureOptions } from "./lanes";
-import { selectedEditEdges } from "./selection";
+import { selectedEditEdges, selectedSpan } from "./selection";
 import type { Selection } from "./selection";
 import { createViewport } from "./view";
 import { endSeams, useSeams } from "./seams";
@@ -136,7 +138,7 @@ import type { TimelineViewport } from "./view";
 import { leavePlace, placeOf } from "./places";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
-import { hint, keymap, useKeymap } from "../keymap";
+import { blurPointerButton, hint, keymap, useKeymap } from "../keymap";
 import { FramePreview } from "../edit/FramePreview";
 import type { FramePreviewControl } from "../edit/FramePreview";
 import { useTimeline } from "../edit/timeline";
@@ -535,6 +537,9 @@ const ClipLabel = memo(function ClipLabel({
   );
 });
 
+/** Longer than any mark's fade, which ends only a mark on a track in view. */
+const MARK_MS = 1000;
+
 /**
  * A 3 px paper line where the last keyboard edit, Undo or Redo changed each lane, faded by CSS.
  * The marks go once their fade ends, so a later project or composition never shows them.
@@ -551,9 +556,12 @@ const SeamMarks = memo(function SeamMarks({
   const marks = useSeams((state) => state.marks);
   const shown =
     marks?.projectId === projectId && marks.composition === composition;
-  // Marks never wait for a timeline to come back.
+  // Marks never wait for a timeline to come back, nor for a track to scroll into view.
   useEffect(() => {
-    if (marks && !shown) endSeams(marks.edit);
+    if (!marks) return;
+    if (!shown) return endSeams(marks.edit);
+    const timer = setTimeout(() => endSeams(marks.edit), MARK_MS);
+    return () => clearTimeout(timer);
   }, [marks, shown]);
   useEffect(
     () => () => {
@@ -604,7 +612,10 @@ const RefusalMarks = memo(function RefusalMarks({
   const shown =
     refusal?.projectId === projectId && refusal.composition === composition;
   useEffect(() => {
-    if (refusal && !shown) endRefusal(refusal.id);
+    if (!refusal) return;
+    if (!shown) return endRefusal(refusal.id);
+    const timer = setTimeout(() => endRefusal(refusal.id), MARK_MS);
+    return () => clearTimeout(timer);
   }, [refusal, shown]);
   useEffect(
     () => () => {
@@ -945,31 +956,40 @@ const FLASH_MS = 600;
  * The switches whose setting just changed, as `index:setting`. A header shows its default-state
  * buttons only while pointed at or focused, so a toggle from the menu would otherwise go unseen.
  */
-function useSwitchFlash(rows: readonly Row[]) {
-  const previous = useRef(new Map<number, Track>());
+function useSwitchFlash(rows: readonly Row[], timeline: string) {
+  const previous = useRef({ timeline, tracks: new Map<number, Track>() });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [flash, setFlash] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
+    // Another timeline's tracks are not these ones changed.
+    const before =
+      previous.current.timeline === timeline
+        ? previous.current.tracks
+        : new Map<number, Track>();
     const changed = rows.flatMap(({ track }) => {
-      const before = previous.current.get(track.index);
-      return before
+      const was = before.get(track.index);
+      return was
         ? TRACK_SWITCHES.filter(
-            (setting) => before[setting] !== track[setting],
+            (setting) => was[setting] !== track[setting],
           ).map((setting) => `${track.index}:${setting}`)
         : [];
     });
-    previous.current = new Map(rows.map(({ track }) => [track.index, track]));
+    previous.current = {
+      timeline,
+      tracks: new Map(rows.map(({ track }) => [track.index, track])),
+    };
     if (!changed.length) return;
     setFlash(new Set(changed));
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setFlash(new Set()), FLASH_MS);
-  }, [rows]);
+  }, [rows, timeline]);
   useEffect(() => () => clearTimeout(timer.current), []);
   return (track: Track, setting: (typeof TRACK_SWITCHES)[number]) =>
     flash.has(`${track.index}:${setting}`) || undefined;
 }
 
 const TrackHeads = memo(function TrackHeads({
+  timeline,
   rows,
   destinations,
   onDestination,
@@ -982,6 +1002,8 @@ const TrackHeads = memo(function TrackHeads({
   resize,
   onHeight,
 }: {
+  /** Which timeline the rows are of. */
+  timeline: string;
   rows: readonly Row[];
   destinations: TimelineProps["destinations"];
   onDestination: TimelineProps["onDestination"];
@@ -994,7 +1016,7 @@ const TrackHeads = memo(function TrackHeads({
   resize: ReturnType<typeof useTrackResize>;
   onHeight(row: Row, height: number): void;
 }) {
-  const flashing = useSwitchFlash(rows);
+  const flashing = useSwitchFlash(rows, timeline);
   return rows.map((row) => {
     const { track, id, top, height } = row;
     const roleLabel =
@@ -1105,7 +1127,7 @@ const TrackHeads = memo(function TrackHeads({
             />
           )}
         </div>
-        <div className="tl-head-buttons">
+        <div className="tl-head-buttons" onClick={blurPointerButton}>
           <button
             className={`tl-track-button optional track-lock${track.locked ? " exception" : ""}`}
             data-flash={flashing(track, "locked")}
@@ -1378,6 +1400,12 @@ export function Timeline({
   useEffect(() => () => scrubbing.current?.moves.abort(), []);
 
   const { fps } = timeline;
+  const beatFiles = useBeats(({ files }) => files);
+  const { num, den } = fps;
+  const beats = useMemo(
+    () => beatsIn(beatFiles, source.composition, { num, den }),
+    [beatFiles, source.composition, num, den],
+  );
   const frames = timelineFrames(timeline);
   const totalFramesRef = useRef(frames);
   totalFramesRef.current = frames;
@@ -1778,6 +1806,7 @@ export function Timeline({
     linkedSelection,
     tool,
     snapping,
+    beats,
     lanes,
     viewport,
     bodies,
@@ -1817,6 +1846,9 @@ export function Timeline({
     timeline.clips,
     (lines) => bodies.current?.captions(lines),
   );
+  useLayoutEffect(() => {
+    bodies.current?.beats(beats);
+  }, [source.projectId, source.composition, beats]);
   useLayoutEffect(() => {
     bodies.current?.scene({
       rows: layout.rows,
@@ -2104,6 +2136,15 @@ export function Timeline({
     viewZoomSubZoomIn: () => stepZoom(ZOOM_STEP),
     viewZoomSubZoomOut: () => stepZoom(1 / ZOOM_STEP),
     viewZoomSubZoomToFit: () => viewport.current?.toggleFit(clock.frame()),
+    cutroomZoomToSelection: () => {
+      const span = selectedSpan(timeline, selection);
+      if (span) viewport.current?.zoomToRange(span);
+      else
+        showToast("Select clips to zoom to.", null, {
+          tone: "info",
+          transient: true,
+        });
+    },
   });
   function zoomKey(event: KeyboardEvent) {
     const view = viewport.current;
@@ -2440,6 +2481,7 @@ export function Timeline({
             }}
           >
             <TrackHeads
+              timeline={`${source.projectId}/${source.composition}`}
               rows={headRows}
               destinations={destinations}
               onDestination={onDestination}

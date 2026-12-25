@@ -257,6 +257,19 @@ test("files dragged from outside onto the Agent open Media and import there, and
   await composer.dispatchEvent("dragstart", { dataTransfer: image });
   await composer.dispatchEvent("dragenter", { dataTransfer: image });
   await expect(media).toBeHidden();
+  expect(
+    await page.locator(".media-panel").evaluate(
+      (panel, dataTransfer) =>
+        panel.dispatchEvent(
+          new DragEvent("dragover", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer,
+          }),
+        ),
+      image,
+    ),
+  ).toBe(true);
   await composer.dispatchEvent("dragend", { dataTransfer: image });
 
   const files = await page.evaluateHandle((data) => {

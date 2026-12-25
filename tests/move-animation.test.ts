@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
+import { toSeconds } from "../src/shared/timeline/apply";
 import { projectFixture } from "./project-fixture";
 
 const page = (script: string) => `<!doctype html>
@@ -24,13 +25,12 @@ ${script}
   </body>
 </html>`;
 
-async function fixture(script: string) {
+async function fixture(script: string, html = page(script)) {
   const base = await projectFixture();
   const routes = createTimelineRoutes(base.store, base.review);
   base.app.route("/api/cutroom", routes);
   const project = await base.store.create({ name: "Moved animation" });
   const file = join(project.path, "index.html");
-  const html = page(script);
   await writeFile(file, html);
   const api = `/projects/${project.id}`;
   const source = () => readFile(file, "utf8");
@@ -38,6 +38,8 @@ async function fixture(script: string) {
     ...base,
     html,
     source,
+    path: project.path,
+    reset: () => writeFile(file, html),
     /** The script's own lines after an edit, and the clips whose animation stayed behind. */
     edit: async (...commands: CommandInput[]) => {
       const { revision } = TimelineViewSchema.parse(
@@ -115,6 +117,65 @@ test("a tween on several clips moves only when they all moved alike", async () =
   }
 });
 
+test("a start counted from a label moves, and the label stays for the rest", async () => {
+  const f = await fixture(`      tl.addLabel("in", 4).add('end', "in+=6");
+      tl.from("#two", { x: 80, duration: 0.5 }, "in"); // enter
+      tl.to("#two .word", { y: 9, duration: 1 }, 'in+=1');
+      tl.to("#three", { x: 80, duration: 1 }, "in+=6");
+      tl.addLabel("last");
+      tl.to("#two .word", { opacity: 0, duration: 0.5 }, "last-=4");
+      tl.to("#three", { y: 9, duration: 1 }, "end");`);
+  try {
+    expect(await f.edit(move(-30, "two"))).toEqual({
+      script: `      tl.addLabel("in", 4).add('end', "in+=6");
+      tl.from("#two", { x: 80, duration: 0.5 }, "in-=1"); // enter
+      tl.to("#two .word", { y: 9, duration: 1 }, 'in');
+      tl.to("#three", { x: 80, duration: 1 }, "in+=6");
+      tl.addLabel("last");
+      tl.to("#two .word", { opacity: 0, duration: 0.5 }, "last-=5");
+      tl.to("#three", { y: 9, duration: 1 }, "end");`,
+      behind: [],
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("a start counted from a label at the end isn't moved twice", async () => {
+  const f = await fixture(`      tl.to("#one", { x: 9, duration: 2 }, 1);
+      tl.to("#two", { x: 9, duration: 1 }, "next+=1");
+      tl.to("#three", { x: 9, duration: 1 }, 10);`);
+  try {
+    expect(await f.edit(move(15, "one", "two"))).toEqual({
+      script: `      tl.to("#one", { x: 9, duration: 2 }, 1.5);
+      tl.to("#two", { x: 9, duration: 1 }, "next+=1");
+      tl.to("#three", { x: 9, duration: 1 }, 10);`,
+      behind: [],
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("a tween that is over before a piece shows stays in order with the rest", async () => {
+  const f = await fixture(`      tl.from("#two", { width: 90, duration: 3 }, 4);
+      tl.set("#two", { width: 90 }, 4);`);
+  try {
+    await f.edit({
+      type: "split",
+      clipIds: ["two"],
+      at: 150,
+      ids: { two: ["end"] },
+    });
+    expect((await f.edit(move(150, "end"))).behind).toEqual([]);
+    const script = await f.source();
+    expect(script).toContain('tl.from("#end", { width: 90, duration: 3 }, 9)');
+    expect(script).toContain('tl.set("#end", { width: 90 }, 9)');
+  } finally {
+    await f.close();
+  }
+});
+
 test("a tween stays where moving it would drag another clip's animation along", async () => {
   const script = `      tl.to("#one", { x: 9, duration: 1 }, 1);
       tl.to("#three", { x: 9, duration: 1 }, "<9");
@@ -131,7 +192,7 @@ test("a tween stays where moving it would drag another clip's animation along", 
 });
 
 for (const [name, script] of Object.entries({
-  "a label": `tl.addLabel("in", 4); tl.to("#two", { x: 9, duration: 1 }, "in"); tl.to("#two", { y: 9, duration: 1 }, 5);`,
+  "a condition": `if (tl) tl.to("#two", { x: 9, duration: 1 }, 4); tl.to("#two", { y: 9, duration: 1 }, 5);`,
   "a function": `const add = () => tl.to("#two", { x: 9, duration: 1 }, 4); add(); tl.to("#two", { y: 9, duration: 1 }, 5);`,
   "something outside the clips": `tl.to("#two, #note", { x: 9, duration: 1 }, 4);`,
   "a start before 0": `tl.to("#two", { x: 9, duration: 5 }, 0.5);`,
@@ -170,3 +231,129 @@ test("a piece cut earlier carries its animation when it moves, however far in it
     await f.close();
   }
 });
+
+/** Nine clips a frame further into a second each time, with a tween a quarter second into each. */
+const grid = (fps: { num: number; den: number }) => {
+  const ids = Array.from({ length: 9 }, (_, index) => `clip${index}`);
+  const starts = ids.map((_, index) => toSeconds(300 + index * 301, fps));
+  return {
+    ids,
+    html: page(
+      ids
+        .map(
+          (id, index) =>
+            `      tl.to("#${id}", { x: 9, duration: 0.5 }, ${toSeconds(300 + index * 301, fps) + 0.25});`,
+        )
+        .join("\n"),
+    )
+      .replace('data-fps="30"', `data-fps="${fps.num}/${fps.den}"`)
+      .replace('data-duration="20"', 'data-duration="200"')
+      .replace(
+        /<p id="note">[^]*(?=\n    <\/main>)/,
+        ids
+          .map(
+            (id, index) =>
+              `<div id="${id}" class="clip" data-start="${starts[index]}" data-duration="2" data-track-index="0">${id}</div>`,
+          )
+          .join("\n"),
+      ),
+  };
+};
+
+/** Where each clip starts, and how far into it its tween does. */
+const placesIn = (html: string, ids: readonly string[]) =>
+  ids.map((id) => {
+    const start = Number(
+      new RegExp(`id="${id}"[^>]*data-start="([^"]+)"`).exec(html)![1],
+    );
+    const tween = Number(
+      new RegExp(`"#${id}".*, ([\\d.]+)\\);`).exec(html)![1],
+    );
+    return { start, into: tween - start };
+  });
+
+test.each([
+  { rate: "24", fps: { num: 24, den: 1 } },
+  { rate: "30", fps: { num: 30, den: 1 } },
+  { rate: "60", fps: { num: 60, den: 1 } },
+  { rate: "23.976", fps: { num: 24000, den: 1001 } },
+])(
+  "animation keeps its place in its clip over every short move and ripple at $rate fps",
+  async ({ fps }) => {
+    const { ids, html } = grid(fps);
+    const f = await fixture("", html);
+    try {
+      for (let by = 1; by <= 9; by++)
+        for (const { command, frames } of [
+          { command: move(by, ...ids), frames: by },
+          { command: move(-by, ...ids), frames: -by },
+          {
+            command: {
+              type: "removeRange",
+              from: 0,
+              to: by,
+              ripple: true,
+            } as const,
+            frames: -by,
+          },
+        ]) {
+          await f.reset();
+          const { behind } = await f.edit(command);
+          expect(behind).toEqual([]);
+          for (const [index, { start, into }] of placesIn(
+            await f.source(),
+            ids,
+          ).entries()) {
+            expect(start).toBe(toSeconds(300 + index * 301 + frames, fps));
+            expect(into).toBeCloseTo(0.25, 4);
+          }
+        }
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.each<{ change: string; command: CommandInput; ripples: boolean }>([
+  {
+    change: "slips",
+    command: { type: "slip", clipId: "two", by: 1 },
+    ripples: false,
+  },
+  {
+    change: "changes speed",
+    command: { type: "setTiming", clipId: "two", playbackRate: 2 },
+    ripples: true,
+  },
+  {
+    change: "is on a timeline that changes frame rate",
+    command: {
+      type: "setFormat",
+      width: 640,
+      height: 360,
+      fps: { num: 24, den: 1 },
+    },
+    ripples: false,
+  },
+])(
+  "animation stays as written on a clip that $change",
+  async ({ command, ripples }) => {
+    const script = `      tl.to("#two", { x: 9, duration: 1 }, 4.25);
+      tl.to("#three", { x: 9, duration: 1 }, 10.25);`;
+    const f = await fixture(
+      script,
+      page(script).replace(
+        /<div id="two"[^]*?<\/div>/,
+        '<video id="two" src="two.mp4" muted data-start="4" data-duration="4" data-media-start="2" data-track-index="0"></video>',
+      ),
+    );
+    try {
+      await writeFile(join(f.path, "two.mp4"), "video");
+      expect((await f.edit(command)).script).toBe(
+        ripples ? script.replace("10.25", "8.25") : script,
+      );
+    } finally {
+      await f.close();
+    }
+  },
+);

@@ -341,6 +341,93 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   20_000,
 );
 
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "sped up, slowed and cut ramped clips show the source frames frame capture shows",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-speed-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    const fps = { num: 30, den: 1 };
+    const ramp = JSON.stringify({
+      version: 1,
+      lanes: [
+        {
+          target: "rate",
+          offset: 0.2,
+          points: [
+            { t: 0, v: 3, ease: "in-out" },
+            { t: 0.5, v: 0.4 },
+          ],
+        },
+      ],
+    });
+    const speeds = [
+      'data-playback-rate="2.5"',
+      'data-playback-rate="0.4"',
+      `data-automation='${ramp}'`,
+    ];
+    try {
+      await Promise.all([
+        source(join(root, "a.mp4"), "640x360", "24", BT709, true),
+        command([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i"],
+          "aevalsrc=0.2*sin(2*PI*(150*t+40*t*t)):s=48000:c=stereo:d=3",
+          join(root, "bed.wav"),
+        ]),
+      ]);
+      const html = project(
+        fps,
+        speeds.map((_, index) => ({
+          src: "a.mp4",
+          start: index * 20,
+          frames: 20,
+          mediaStart: index,
+        })),
+      );
+      await writeFile(
+        join(root, "index.html"),
+        speeds.reduce(
+          (page, speed, index) =>
+            page.replace(`<video id="v${index}"`, `$& ${speed}`),
+          html,
+        ),
+      );
+      const outputs = [];
+      for (const [workers, renderer] of [
+        [direct, "direct"],
+        [capture, "capture"],
+      ] as const) {
+        const filename = `${renderer}.mp4`;
+        const state = workers.start(
+          {
+            project: { id: "speed", dir: root },
+            outputPath: join(root, filename),
+            format: "mp4",
+            fps,
+            quality: "high",
+            jobId: filename,
+          },
+          { filename, directory: root, range: null },
+        );
+        const deadline = Date.now() + 90_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(50);
+        expect(state.error).toBeUndefined();
+        expect(state.renderer).toBe(renderer);
+        outputs.push(state.outputPath);
+      }
+      await expectParity(outputs[0]!, outputs[1]!, 60);
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  180_000,
+);
+
 /**
  * Lossless frames take about ten times a JPEG's disk, so only the videos a grade changes take
  * them: graded themselves or inside a graded element, or under a graded layer while it shows.
@@ -553,7 +640,11 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         ),
         writeFile(
           join(root, "css", "scene.css"),
-          "#linked { background: url(../picture.png); }",
+          '@import "imported.css"; #linked { background: url(../picture.png); }',
+        ),
+        writeFile(
+          join(root, "css", "imported.css"),
+          "#imported { background: url(../picture.png); }",
         ),
       ]);
       const boxes = [
@@ -561,16 +652,18 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         "<div style=\"background-image:url('picture.png')\"></div>",
         '<div id="before"></div>',
         '<div id="linked"></div>',
+        '<div id="imported"></div>',
         '<div style="border:40px solid;border-image:url(picture.png) 40% fill"></div>',
         '<div id="changing" style="background:url(earlier.png)"></div>',
+        '<div id="added"></div>',
       ];
-      // When the last box changes, and a clip beside it starts.
+      // When the last two boxes change, and a clip below them starts.
       const later = 3;
       await writeFile(
         join(root, "index.html"),
         `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8"><link rel="stylesheet" href="css/scene.css"><script src="gsap.min.js"></script>
-<style>body { margin: 0; background: #111111; } #scene { display: flex; } #scene > * { box-sizing: border-box; width: 80px; height: 80px; } #late { position: absolute; top: 0; left: 480px; width: 80px; height: 80px; background: url("picture.png?late"); } #before::before { content: ""; display: block; height: 100%; background: url("picture.png"); }</style></head>
+<style>body { margin: 0; background: #111111; } #scene { display: flex; } #scene > * { box-sizing: border-box; width: 80px; height: 80px; } #late { position: absolute; top: 80px; left: 0; width: 80px; height: 80px; background: url("picture.png?late"); } #before::before { content: ""; display: block; height: 100%; background: url("picture.png"); }</style></head>
 <body><main id="main" data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0.2">
 <div id="scene" class="clip" data-start="0" data-duration="0.2" data-track-index="0">${boxes.join("")}</div>
 <div id="late" class="clip" data-start="0.1" data-duration="0.1" data-track-index="0"></div>
@@ -578,6 +671,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 </main><script>
 const tl = gsap.timeline({ paused: true });
 tl.set("#changing", { backgroundImage: "url(picture.png)" }, 0.1);
+const added = document.createElement("style");
+document.head.append(added);
+tl.call(() => added.sheet.insertRule("#added { background: url(picture.png); }"), null, 0.1);
 window.__timelines = { main: tl };
 </script></body></html>`,
       );
@@ -598,7 +694,8 @@ window.__timelines = { main: tl };
       expect(state.error).toBeUndefined();
       const pixels = await decode(state.outputPath);
       const middle = (frame: number, box: number) => {
-        const at = ((frame * HEIGHT + 40) * WIDTH + box * 80 + 40) * 3;
+        const [x, y] = [(box % 8) * 80 + 40, Math.floor(box / 8) * 80 + 40];
+        const at = ((frame * HEIGHT + y) * WIDTH + x) * 3;
         return [...pixels.subarray(at, at + 3)];
       };
       const picture = middle(0, 0);
@@ -612,7 +709,7 @@ window.__timelines = { main: tl };
             ),
           );
           const shown = `box ${box} in frame ${frame}`;
-          if (box >= 5 && frame < later)
+          if (box >= 6 && frame < later)
             expect(error, shown).toBeGreaterThan(50);
           else expect(error, shown).toBeLessThan(4);
         }
@@ -1037,12 +1134,61 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
   15_000,
 );
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "an export drawn only from footage is refused when its encoder can't fit in memory",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-footage-memory-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({
+      scratchDir,
+      freeMemory: 0.5 * 1024 ** 3,
+    });
+    const fps = { num: 30, den: 1 };
+    try {
+      await source(join(root, "a.mp4"), "640x360", "30", BT709, true);
+      await writeFile(
+        join(root, "index.html"),
+        project(fps, [{ src: "a.mp4", start: 0, frames: 60, mediaStart: 0 }]),
+      );
+      const state = workers.start(
+        {
+          project: { id: "footage", dir: root },
+          outputPath: join(root, "out.mp4"),
+          format: "mp4",
+          fps,
+          quality: "draft",
+          jobId: "footage",
+        },
+        { filename: "out.mp4", directory: root, range: null },
+      );
+      while (state.status === "rendering") await Bun.sleep(20);
+      expect(state.error).toMatch(
+        /^This export needs about 0\.7 GB of free memory and 0\.5 GB is free\. Close other apps and try again\.$/,
+      );
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a mixed export reports audio work and encodes against the full output length",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-mixed-progress-"));
     const scratchDir = root + "-scratch";
     const workers = createRenderWorkers({ scratchDir });
+    // Room for the browser or the footage's encoder, not both.
+    const short = createRenderWorkers({
+      scratchDir,
+      freeMemory: 3 * 1024 ** 3,
+      workload: async () => ({
+        durationFrames: 90,
+        fps: { num: 30, den: 1 },
+      }),
+    });
     try {
       await source(join(root, "shot.mp4"), "640x360", "30", BT709, true);
       await writeFile(
@@ -1091,8 +1237,38 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(new Set(labels.toString().match(/[a-z]+/g))).toEqual(
         new Set(["left"]),
       );
+      const slower = short.start(
+        {
+          project: { id: "mixed-short", dir: root },
+          outputPath: join(root, "short.mp4"),
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "draft",
+          jobId: "mixed-short",
+        },
+        { filename: "short.mp4", directory: root, range: null },
+      );
+      const order: string[] = [];
+      while (slower.status === "rendering") {
+        const code = slower.stageProgress?.code;
+        if (code && code !== order.at(-1)) order.push(code);
+        await Bun.sleep(5);
+      }
+      expect(slower.error).toBeUndefined();
+      expect(slower.renderer).toBe("mixed");
+      expect(order.indexOf("encode")).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf("encode")).toBeLessThan(order.indexOf("capture"));
+      const pictures = (path: string) =>
+        command([
+          ...["ffmpeg", "-v", "error", "-i", path, "-map", "0:v"],
+          ...["-f", "framemd5", "-"],
+        ]);
+      expect((await pictures(slower.outputPath)).toString()).toBe(
+        (await pictures(state.outputPath)).toString(),
+      );
     } finally {
       await workers.cancelAll();
+      await short.cancelAll();
       await rm(root, { recursive: true, force: true });
       await rm(scratchDir, { recursive: true, force: true });
     }

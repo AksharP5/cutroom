@@ -21,6 +21,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { defaultTitle } from "../src/shared/timeline/title";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 import { readTimeline, timelinePick } from "./timeline-picks";
 
@@ -122,10 +123,10 @@ async function edit(
  */
 async function settledShot(page: Page) {
   const picture = page.locator(".edit-picture");
-  let shot = (await picture.screenshot()).toString("base64");
+  let shot = (await capture(picture)).toString("base64");
   for (let tries = 0; tries < 20; tries++) {
     await page.waitForTimeout(300);
-    const next = (await picture.screenshot()).toString("base64");
+    const next = (await capture(picture)).toString("base64");
     if (next === shot) break;
     shot = next;
   }
@@ -337,6 +338,24 @@ for (const rate of [
     );
   });
 
+test("the footage pipeline draws the frames HyperFrames draws at a changed speed and along a ramp", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const rate = { num: 30, den: 1 };
+  const ramp = `data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":2.5,"ease":"in-out"},{"t":1,"v":0.4}]}]}'`;
+  const created = await project(request, rate, (seconds) =>
+    [
+      `<video id="slow" src="a.mp4" muted data-start="0" data-duration="${seconds(30)}" data-media-start="${seconds(7)}" data-playback-rate="0.4" data-track-index="0" style="${fill}"></video>`,
+      `<video id="fast" src="a.mp4" muted data-start="${seconds(30)}" data-duration="${seconds(30)}" data-media-start="${seconds(10)}" data-playback-rate="3" data-track-index="0" style="${fill}"></video>`,
+      `<video id="ramp" src="a.mp4" muted data-start="${seconds(60)}" data-duration="${seconds(50)}" data-media-start="${seconds(13)}" ${ramp} data-track-index="0" style="${fill};scale:0.5"></video>`,
+    ].join("\n"),
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  await parity(browser, created, 30, [0, 14, 29, 30, 41, 59, 60, 71, 83, 109]);
+});
+
 /** Two cuts on V1 with media offsets, the second of a different file and size. */
 async function cutsProject(
   request: APIRequestContext,
@@ -525,7 +544,14 @@ test("GPU footage follows a drag and a corner handle before release, and Escape 
   await page.mouse.up();
 
   const corner = page.locator('.edit-select-outline b[data-corner="se"]');
-  await expect(corner).toBeVisible();
+  // The outline follows the picture back a moment later.
+  await expect
+    .poll(async () => {
+      const box = (await corner.boundingBox())!;
+      const [x, y] = at(480, 270);
+      return Math.hypot(box.x + box.width / 2 - x, box.y + box.height / 2 - y);
+    })
+    .toBeLessThan(2);
   await page.mouse.move(...at(480, 270));
   await page.mouse.down();
   await page.mouse.move(...at(608, 342), { steps: 4 });
@@ -1091,6 +1117,16 @@ test("an edit or a jump at rest shows the right frame at once and settles on Hyp
     };
     // W at frame 20, inside v0, brings v1 to the playhead: a.mp4 from its frame 47.
     await page.keyboard.press("KeyW");
+    // The picture from before the edit is frame 20 too, so wait for the edit to draw.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { pipelineDrawn: unknown[] }).pipelineDrawn
+              .length,
+        ),
+      )
+      .toBeGreaterThan(0);
     const trimmed = await settled(20);
     expect(trimmed.length).toBeGreaterThan(0);
     expect(new Set(trimmed.map(({ number }) => number))).toEqual(new Set([47]));

@@ -63,13 +63,18 @@ export interface HfProtocol {
   setAudioRun?: (run: AudioRun | null) => void;
   /**
    * Cutroom: takes saved sounds in one step. What plays now is neither stopped nor seeked, so while
-   * playing it refuses, changing nothing, unless all of it stays the same for `steadySeconds`. With
-   * null it takes them whatever plays, restarting the mix where the playhead is.
+   * playing it refuses, changing nothing, unless all of it stays the same for `steadySeconds`. With 0
+   * a sound that moved stops at once, so what replaces it should already roll. With null it takes them
+   * whatever plays, restarting the mix where the playhead is.
    */
   joinSounds?: (update: SoundUpdate, steadySeconds: number | null) => boolean;
+  /** Captures a sound for the mix and plays it unheard until it joins; false when it cannot. */
+  rollSound?: (el: HTMLMediaElement) => boolean;
   /** Lets media play while the transport is paused, out of the runtime's reach; always release. */
   leasePausedMedia?: (el: HTMLMediaElement) => void;
   releasePausedMedia?: (el: HTMLMediaElement) => void;
+  /** Cutroom: fades all of the page's sound, heard from page time `at`; false when it cannot. */
+  fadePage?: (level: 0 | 1, at: number) => boolean;
   setPausedVideoFrameProvider?: (provider: PausedVideoFrameProvider | null) => void;
   setLoopStart?: (seconds: number | null) => void;
   redraws?: number;
@@ -83,6 +88,8 @@ export interface HfProtocol {
     };
     /** Cutroom: a group's fader, or Main's trim when the id is null. */
     fade(groupId: string | null, gain: number): void;
+    /** Cutroom: mutes a group without moving its fader. */
+    silence(groupId: string, silent: boolean): void;
     /** Cutroom: where automation holds each of these groups' faders now. */
     faders(groupIds: string[]): Record<string, number>;
     /** Cutroom: peaks of clips entering a bus, by their track index. */

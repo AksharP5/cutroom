@@ -1,4 +1,5 @@
-// Modified by Cutroom to add the denoise DSP processor shared by AudioWorklet and in-process Node rendering.
+// Modified by Cutroom to add the denoise DSP processor shared by AudioWorklet and in-process Node
+// rendering, and to hold every sample under the limiter's ceiling.
 /** Pure-JS DSP factories shared by the browser AudioWorklet module and Node renderer. */
 
 import {
@@ -41,7 +42,7 @@ class EnvBank {
   }
 
   set(attackMs: number, releaseMs: number): void {
-    this.a = Math.exp(-1 / (this.sampleRate * Math.max(1e-5, attackMs / 1000)));
+    this.a = Math.exp(-1 / (this.sampleRate * (attackMs / 1000)));
     this.r = Math.exp(-1 / (this.sampleRate * Math.max(1e-5, releaseMs / 1000)));
   }
 
@@ -98,11 +99,11 @@ function createLimiterDsp(
   options: Record<string, unknown>,
 ): AudioFxDspProcessor {
   let params: Record<string, unknown> = { ...options };
-  const env = new EnvBank(sampleRate, numOpt(params, "attack", 5), numOpt(params, "release", 50));
+  const env = new EnvBank(sampleRate, 0, numOpt(params, "release", 50));
   return {
     update(next) {
       params = { ...params, ...next };
-      env.set(numOpt(params, "attack", 5), numOpt(params, "release", 50));
+      env.set(0, numOpt(params, "release", 50));
     },
     process(inputs, outputs) {
       const ceiling = dbToLin(numOpt(params, "limit", -1));

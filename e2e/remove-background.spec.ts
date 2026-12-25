@@ -334,6 +334,64 @@ test("removes a replacement take's background in the viewer and the MP4, and kee
     .toBe(false);
 });
 
+test("a cutout shows when its job ends, even if its matte was listed first", async ({
+  page,
+  request,
+}) => {
+  type Status = {
+    observation: number;
+    jobs: { id: string; status: string }[];
+    mattes: object[];
+  };
+  // The server can list a finished matte while its job still reads as running.
+  let running: Status["jobs"] = [];
+  let ended = false;
+  await page.routeWebSocket(/\/projects\/[^/]+\/events/, (socket) => {
+    let text = "";
+    socket.connectToServer().onMessage((message) => {
+      const events = (text + message).split("\n\n");
+      text = events.pop() ?? "";
+      for (const event of events) {
+        const send = (sent: string) => socket.send(`${sent}\n\n`);
+        const data = /^data: (.*)$/m.exec(event)?.[1];
+        if (!data || !/^event: matte$/m.test(event)) {
+          send(event);
+          continue;
+        }
+        const status = JSON.parse(data) as Status;
+        if (!status.mattes.length) {
+          running = status.jobs.filter((job) => job.status === "running");
+          send(event);
+          continue;
+        }
+        if (status.jobs.some((job) => job.status === "running")) continue;
+        const early = {
+          ...status,
+          observation: status.observation - 1,
+          jobs: running,
+        };
+        send(event.replace(data, () => JSON.stringify(early)));
+        setTimeout(() => {
+          send(event);
+          ended = true;
+        }, 2_000);
+      }
+    });
+  });
+  const project = await projectWithSubject(request, { behind: true });
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  await seekFrame(page, at);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  await expect.poll(() => ended, { timeout: 30_000 }).toBe(true);
+  await expect
+    .poll(async () => near((await viewerPixels(page))[1]!, lower))
+    .toBe(true);
+});
+
 for (const holdMask of [false, true]) {
   test(
     holdMask
@@ -619,9 +677,21 @@ test("text behind a cutout: the title on V2 shows around the subject on V3, in t
     [0.9, 0.85],
   ] as const;
   const words: [number, number, number] = [224, 64, 64];
+  // The cutout's first read fails, as when the server restarts, and an edit reads it again.
+  const cutout = (url: URL) =>
+    url.pathname.endsWith("/media/source") &&
+    url.searchParams.get("path")!.includes("matte");
+  let failed = 0;
+  await page.route(cutout, (route) => {
+    failed++;
+    return route.abort();
+  });
   await page.goto("/#project/" + project.id);
   await waitForPreview(page, { timing: true });
   await seekFrame(page, at);
+  await expect.poll(() => failed, { timeout: 30_000 }).toBeGreaterThan(0);
+  await page.unroute(cutout);
+  await page.keyboard.press("m");
   await expect
     .poll(
       async () => {
@@ -752,6 +822,22 @@ test("Shrink and Soften draw while they move, save once, and match the MP4; Show
   await page.locator(".tl-scroll").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Control+z");
   await expect.poll(saved).toEqual({ shrink: 1, soften: 1 });
+
+  // A drag let go where it began leaves no draft over the edge Redo brings back.
+  await page.locator('.tl-clip[data-clip="subject"]').click();
+  await page.mouse.move(toward(1.5), track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(toward(4), track.y + track.height / 2, { steps: 4 });
+  await page.mouse.move(toward(1.5), track.y + track.height / 2, { steps: 4 });
+  await expect(shrink).toHaveValue("1");
+  await page.mouse.up();
+  await page.locator(".tl-scroll").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+Shift+z");
+  await expect.poll(saved).toEqual({ shrink: dragged, soften: 1 });
+  await page.locator('.tl-clip[data-clip="subject"]').click();
+  await expect(page.locator(".matte-slider output").first()).toHaveText(
+    `${dragged} px`,
+  );
 
   // Show matte draws the clip's matte in black and white until the selection moves.
   await page.locator('.tl-clip[data-clip="subject"]').click();

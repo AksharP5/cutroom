@@ -318,7 +318,7 @@ const Turn = memo(
     const first = turn[0];
     const last = turn.at(-1);
     const from = first?.role === "user" ? Date.parse(first.createdAt) : 0;
-    const to = last ? Date.parse(last.createdAt) : 0;
+    const to = last ? Date.parse(last.completedAt ?? last.createdAt) : 0;
     const seconds = Math.floor((to - from) / 1000);
     const stepBlockCount = blocks.filter(
       (block) => block[0]?.role === "tool",

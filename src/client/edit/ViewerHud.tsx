@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef } from "react";
-import { Play, SpeakerHigh, SpeakerSlash } from "@phosphor-icons/react";
+import { Play, Record, SpeakerHigh, SpeakerSlash } from "@phosphor-icons/react";
 import { followTransportHud } from "./hud";
 import type { HudReading } from "./hud";
 import type { Transport } from "./transport";
@@ -27,7 +27,8 @@ export const ViewerHud = memo(function ViewerHud({
       }
 
       const isRefusal = reading.kind === "refusal";
-      if (isRefusal) badge.removeAttribute("aria-hidden");
+      if (isRefusal || reading.kind === "record")
+        badge.removeAttribute("aria-hidden");
       else badge.setAttribute("aria-hidden", "true");
 
       const { icon, text, symbol } = hudContent(reading);
@@ -66,6 +67,7 @@ export const ViewerHud = memo(function ViewerHud({
           weight="fill"
         />
         <Play data-icon="play" weight="fill" />
+        <Record data-icon="record" weight="fill" />
         <SpeakerHigh data-icon="speaker" weight="fill" />
         <SpeakerSlash data-icon="muted" weight="fill" />
       </span>
@@ -100,6 +102,14 @@ function hudContent(reading: HudReading) {
       const amount = Number(Math.abs(reading.amount).toFixed(2));
       return { icon: "none", text: sign + amount, symbol: reading.unit };
     }
+    case "record":
+      return {
+        icon: "record",
+        text: reading.recording
+          ? "Recording, release to save"
+          : "Drag the clip to record its move",
+        symbol: "",
+      };
     case "confirmation":
     case "refusal":
       return { icon: "none", text: reading.text, symbol: "" };

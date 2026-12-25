@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   keyframeShift,
   moveKeyframes,
+  positionPath,
 } from "../src/client/timeline/keyframeGroup";
 import { trackRows } from "../src/client/timeline/math";
 import type { KeyframeKey } from "../src/client/timeline/selection";
@@ -50,6 +51,29 @@ test("a group stops at the clip's ends and beside a keyframe that stays", () => 
   expect(keyframeShift(logo, keys("scale:20", "opacity:10"), 20)).toBe(19);
   // A keyframe of another property is no obstacle.
   expect(keyframeShift(logo, keys("scale:20"), 10)).toBe(10);
+});
+
+test("a path covers only what plays, from where a trimmed clip starts and to where it ends", () => {
+  const point = (frame: number, x: number) => ({
+    frame,
+    value: { x, y: 0 },
+    ease: "linear" as const,
+  });
+  const spots = (...position: ReturnType<typeof point>[]) =>
+    positionPath({ ...logo, keyframes: { position } }).map(
+      ({ frame, value, keyed }) => [frame, Math.round(value.x), keyed],
+    );
+  expect(spots(point(-10, 0), point(10, 200), point(69, 790))).toEqual([
+    [0, 100, false],
+    [10, 200, true],
+    [59, 690, false],
+  ]);
+  expect(spots(point(0, 0), point(59, 590))).toEqual([
+    [0, 0, true],
+    [59, 590, true],
+  ]);
+  expect(spots(point(10, 5))).toEqual([]);
+  expect(spots(point(70, 0), point(80, 5))).toEqual([]);
 });
 
 test("an open clip's rows push the lanes under it down and take their height from the room all lanes share", () => {

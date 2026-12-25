@@ -8,7 +8,7 @@ import {
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { DiagnosticWindow } from "./diagnostics";
 import type { Page } from "puppeteer-core";
-import { studioRenderScripts } from "./render";
+import { studioMotionScript } from "./render";
 import { isolateCapturePage } from "./isolation";
 import { launchCaptureBrowser } from "./captureBrowser";
 
@@ -23,7 +23,6 @@ interface PreviewWindow extends DiagnosticWindow {
   __cutroomSeekFrame?: (time: number) => Promise<void>;
   __renderReady?: boolean;
   __hfStartupError?: string;
-  __hfStudioManualEditsApply?: () => number;
   __hfStudioMotionApply?: () => number;
 }
 
@@ -46,6 +45,8 @@ interface LoadedPage {
 export function createThumbnailRenderer() {
   let browser: ReturnType<typeof launchCaptureBrowser> | undefined;
   let closing: Promise<void> | undefined;
+  let releasing: Promise<void> | undefined;
+  let capturing = 0;
   let idle:
     { loaded: LoadedPage; timer: ReturnType<typeof setTimeout> } | undefined;
   const takeIdle = () => {
@@ -69,26 +70,34 @@ export function createThumbnailRenderer() {
     timer.unref();
     idle = { loaded, timer };
   };
-  const getBrowser = () =>
-    (browser ??= (async () => {
+  const getBrowser = () => {
+    if (browser) return browser;
+    // A released browser can still be closing when the next one starts.
+    const forget = () => {
+      if (browser !== started) return;
+      browser = undefined;
+      takeIdle();
+    };
+    const started = (async () => {
       const instance = await launchCaptureBrowser();
       void instance.closed
-        .finally(() => {
-          browser = undefined;
-          takeIdle();
-        })
+        .finally(forget)
         .catch((error: unknown) =>
           console.error("Capture cleanup failed:", error),
         );
       return instance;
     })().catch((error: unknown) => {
-      browser = undefined;
+      forget();
       throw error;
-    }));
+    });
+    browser = started;
+    return started;
+  };
 
   return {
     async capture(options: ThumbnailOptions): Promise<Buffer | null> {
       if (closing || options.signal.aborted) return null;
+      capturing++;
       const viewport = JSON.stringify([
         options.width,
         options.height,
@@ -215,19 +224,16 @@ export function createThumbnailRenderer() {
         );
         if ("failure" in seeked) throw new Error(seeked.failure);
         const { signature } = seeked;
-        // The render scripts wrap seeking and expose re-apply hooks, so a loaded page keeps them.
-        if (!loaded)
-          for (const content of await studioRenderScripts(
-            options.project.dir,
-            options.compPath,
-          ))
-            await page.addScriptTag({ content });
+        // The motion script wraps seeking and exposes a re-apply hook, so a loaded page keeps it.
+        const content = loaded
+          ? null
+          : await studioMotionScript(options.project.dir, options.compPath);
+        if (content) await page.addScriptTag({ content });
         await page.evaluate(async () => {
           const preview = window as PreviewWindow;
           await new Promise<void>((done) =>
             requestAnimationFrame(() => requestAnimationFrame(() => done())),
           );
-          preview.__hfStudioManualEditsApply?.();
           preview.__hfStudioMotionApply?.();
           const diagnostics = preview.__cutroomReadDiagnostics?.() ?? [];
           if (diagnostics.length)
@@ -267,10 +273,25 @@ export function createThumbnailRenderer() {
         // Failures, diagnostics, and cancellation discard the page instead of keeping it.
         if (loaded && !closing && !options.signal.aborted) keepIdle(loaded);
         else await page?.close().catch(() => {});
+        capturing--;
       }
+    },
+    /** Closes the browser unless a capture is using it; the next capture starts another. */
+    async release() {
+      if (closing || capturing || !browser) return releasing;
+      const current = browser;
+      browser = undefined;
+      takeIdle();
+      releasing = current
+        .then((instance) => instance.close())
+        .catch((error: unknown) =>
+          console.error("Capture cleanup failed:", error),
+        );
+      return releasing;
     },
     close() {
       closing ??= (async () => {
+        await releasing;
         await takeIdle()
           ?.page.close()
           .catch(() => {});

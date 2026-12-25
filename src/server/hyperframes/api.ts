@@ -28,6 +28,7 @@ import {
   StillFrameRequestSchema,
   StillRequestSchema,
 } from "../../shared/export";
+import type { ResolveExportJob } from "../../shared/export";
 import { projectMutationGuard } from "../projects/authorization";
 import { historyActor } from "../projects/historyActor";
 import { uploadGuard } from "./source-guard";
@@ -45,7 +46,7 @@ import {
   rebaseSceneMediaSources,
 } from "../projects/sceneSources";
 import { watch } from "node:fs";
-import { readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import {
   dirname,
   extname,
@@ -78,6 +79,7 @@ import {
   rebaseSceneImageDeclarations,
 } from "./imageVariables";
 import type { lintHyperframeHtml } from "@hyperframes/core/lint";
+import { setMediaHeaderReader } from "@hyperframes/parsers/ff-binaries";
 import { createLinter } from "./lint";
 import { declaredFonts } from "../timeline/titles";
 import {
@@ -108,6 +110,7 @@ import {
 } from "../projects/store";
 import type { ReviewService } from "../projects/review";
 import { HttpError } from "../../shared/errors";
+import { ffmpegReady } from "../ffmpeg";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   createThumbnailRenderer,
@@ -118,12 +121,19 @@ import { STAGING_PREFIX, createRenderWorkers } from "./jobs";
 import { createRenderIndex, projectOutputs } from "./renders";
 import { renderCacheConfig } from "./renderCache";
 import type { ExportRequest } from "./jobs";
+import {
+  CAPTURE_COPIES_HEADER,
+  CAPTURE_COPY_PARAM,
+  captureCopies,
+  drawFromCopies,
+} from "./captureCopies";
 import { captureStill } from "./captureStill";
 import { timedCaptureMedia } from "./captureWorkload";
 import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
-import { nextExportName, sidecarNames } from "./exportName";
+import { exportFolder, nextExportName, sidecarNames } from "./exportName";
 import { chaptersText } from "../timeline/chapters";
+import { mountedCaptions } from "../captions/mounted";
 import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
 import { exportResolve } from "../resolve/export";
@@ -213,6 +223,7 @@ import {
   proxySamplesPreview,
   scrubPreview,
 } from "../media/routes";
+import { mediaHeader } from "../media/header";
 import { convertHeicUploads } from "../media/heic";
 import type { MediaService, OriginalSounds, RampPins } from "../media/service";
 
@@ -263,8 +274,27 @@ export function createHyperframesApi(
   mattes?: MatteService,
 ) {
   const api = new Hono();
+  // Copies are named by their contents, so a set never changes.
+  const copySets = new Map<string, ReadonlyMap<string, string>>();
+  const captureSet = new AsyncLocalStorage<string>();
   api.use("/projects/:id/thumbnail/*", async (c, next) => {
     const url = new URL(c.req.url);
+    const copyWidth = Number(url.searchParams.get("copies"));
+    const composition = requestSubPath(c.req.url, "projects/:id/thumbnail");
+    const copies =
+      media && copyWidth > 0 && composition
+        ? await (async () => {
+            const project = await store.get(c.req.param("id"));
+            const { content } = await readSource(project, composition);
+            return captureCopies(media, project, content, copyWidth);
+          })().catch(() => null)
+        : null;
+    const copySet = copies?.size
+      ? createHash("sha256")
+          .update(JSON.stringify([...copies]))
+          .digest("hex")
+      : "";
+    if (copies && copySet) copySets.set(copySet, copies);
     const time = Number.parseFloat(url.searchParams.get("t") ?? "");
     // Studio rounds time in its disk cache key. Include the exact seek in its version key so
     // nearby captures cannot reuse the wrong side of a cut, even with the cache already warm.
@@ -276,13 +306,19 @@ export function createHyperframesApi(
           LIBRARY_RELEASE.version,
           url.searchParams.get("v") ?? "",
           Number.isFinite(time) ? time : 0.5,
+          ...(copySet ? [copySet] : []),
         ]),
       )
       .digest("base64url")
       .slice(0, 22);
     url.searchParams.set("v", version);
     c.req.raw = new Request(url, c.req.raw);
-    await next();
+    await captureSet.run(copySet, next);
+    if (copies && copySet)
+      c.res.headers.set(
+        CAPTURE_COPIES_HEADER,
+        encodeURIComponent(JSON.stringify([...copies.keys()])),
+      );
   });
   // Internal export forwarding must preserve errors for the application's HTTP boundary.
   api.onError((error) => {
@@ -356,6 +392,8 @@ export function createHyperframesApi(
   let pendingPlacement:
     (Placement & { confirm: () => Promise<boolean> }) | undefined;
   const timingDocuments = new Map<string, TimingDocument>();
+  /** The documents still being compiled for a page that opens. */
+  const openingDocuments = new Map<string, Promise<unknown>>();
   /** Each project's newest preview document, whose ramp runs and sound copies are pinned. */
   const rampPreviews = new Map<string, TimingDocument>();
   type SourceTiming = {
@@ -487,6 +525,9 @@ export function createHyperframesApi(
   const timingBuild = new AsyncLocalStorage<TimingBuild>();
   const timingPolicies = new Set<string>();
   const eligiblePreviews = new Set<string>();
+  /** Each use renews an approval: the compiled cache keeps the pages it serves and never approves them again. */
+  const approved = (approvals: Set<string>, key: string) =>
+    approvals.delete(key) && !!approvals.add(key);
   const previewContext: MiddlewareHandler = (_c, next) =>
     timingBuild.getStore() ? next() : timingBuild.run({}, next);
   api.use("/projects/:id/preview", previewContext);
@@ -603,8 +644,10 @@ export function createHyperframesApi(
   const signatures = new Map<string, Promise<string>>();
   const thumbnails = createThumbnailRenderer();
   const renderIndex = createRenderIndex();
+  let openWindows = 0;
   const renders = createRenderWorkers({
     ...renderCacheConfig(),
+    releaseMemory: () => thumbnails.release(),
     prepareMattes: async ({ projectId, ...input }) =>
       mattes
         ? prepareMatteExport({
@@ -670,6 +713,7 @@ export function createHyperframesApi(
   const exportRequest = new AsyncLocalStorage<ExportRequest>();
   /** The timeline the editor shows while it asks for lint; unset lints every timeline in full. */
   const lintScope = new AsyncLocalStorage<string>();
+  setMediaHeaderReader(mediaHeader);
   const linter = createLinter();
   const timelineLints = new Map<
     string,
@@ -936,7 +980,13 @@ export function createHyperframesApi(
       );
       if (c.req.query("background") === "1")
         return c.json({ jobId: job.state.jobId }, 202);
-      return c.json(await job.done);
+      return c.json(
+        await job.done.catch((error: unknown) => {
+          if (job.state.status === "cancelled")
+            throw new HttpError(409, "The Resolve export was stopped.");
+          throw error;
+        }),
+      );
     }
     const { timeline, size, variables } = await readComposition(
       project.id,
@@ -1242,7 +1292,7 @@ export function createHyperframesApi(
     const defaultDirectory = await projectStatePath(project, "renders", true);
     if (cutroom.directory === defaultDirectory)
       await mkdirWithinProjectAsync(project.path, defaultDirectory);
-    const directory = await realpath(cutroom.directory);
+    const directory = await exportFolder(cutroom.directory);
     const frames = cutroom.range ?? { start: 0, end: timeline.duration };
     const names = sidecarNames(cutroom.filename, cutroom);
     const sidecars = [];
@@ -1426,6 +1476,7 @@ export function createHyperframesApi(
                   : retimeFrames(frames, timeline.fps, fps).end,
               }),
         size: { width: size.width, height: size.height },
+        closableWindow: openWindows > 0 && !!c.req.header(AGENT_HEADER),
         retimed: fps.num * timeline.fps.den !== timeline.fps.num * fps.den,
       },
       next,
@@ -1653,6 +1704,7 @@ export function createHyperframesApi(
   };
 
   const fontFetch = createPreviewFontFetch();
+  const fontCharacters = new Map<string, Set<string>>();
   const adapter: StudioApiAdapter & {
     previewDocuments: ReturnType<typeof createPreviewDocumentStore>;
   } = {
@@ -1670,6 +1722,7 @@ export function createHyperframesApi(
       const html = await bundleToSingleHtml(dir, {
         ...PREVIEW_BUNDLE_OPTIONS,
         ...options,
+        transformMount: mountedCaptions,
         onRead: (path) => {
           options?.onRead?.(path);
           policy.read(path);
@@ -1740,6 +1793,16 @@ export function createHyperframesApi(
         lengths,
       );
       html = mixSceneSound(html);
+      // Embedding only the page's own characters would change its fonts, and so reload it, when an
+      // edit removes or adds the only word or generated id with a letter.
+      const keptCharacters =
+        fontCharacters.get(project.dir) ??
+        new Set(
+          Array.from({ length: 95 }, (_, index) =>
+            String.fromCharCode(0x20 + index),
+          ),
+        );
+      fontCharacters.set(project.dir, keptCharacters);
       return injectDeterministicFontFaces(
         withPreviewClipIdentities(
           rebaseCompiledImageVariables(
@@ -1751,7 +1814,7 @@ export function createHyperframesApi(
           scope,
           lengths,
         ),
-        { fetchImpl: fontFetch },
+        { fetchImpl: fontFetch, keptCharacters },
       );
     },
     async getProjectSignature(dir) {
@@ -1891,6 +1954,8 @@ export function createHyperframesApi(
           options.project.id,
           decodeURIComponent(url.pathname.slice(scene.length)),
         );
+      const copySet = captureSet.getStore();
+      if (copySet) url.searchParams.set(CAPTURE_COPY_PARAM, copySet);
       return thumbnails.capture({
         ...options,
         previewUrl: isolatedPreview(options.project.id, url.href),
@@ -1941,6 +2006,14 @@ export function createHyperframesApi(
         "Access-Control-Max-Age": "600",
       },
     });
+  });
+  api.use("/isolated/:key/*", async (c, next) => {
+    const documentId = c.req.query("document");
+    if (!documentId || c.req.header("sec-fetch-dest") !== "iframe")
+      return next();
+    const opened = next();
+    openingDocuments.set(documentId, opened);
+    await opened.finally(() => openingDocuments.delete(documentId));
   });
   api.get("/isolated/:key/*", async (c) => {
     const key = c.req.param("key");
@@ -2132,6 +2205,8 @@ export function createHyperframesApi(
             };
         }
       }
+      // Asked before the page has its document, this answers once that is compiled.
+      await openingDocuments.get(documentId ?? "")?.catch(() => {});
       const record = timingDocuments.get(documentId ?? "");
       return c.json({
         allowed: record?.projectId === projectId && record.allowed,
@@ -2264,6 +2339,7 @@ export function createHyperframesApi(
     ) {
       const unchanged = dependenciesBefore === prior.dependencies;
       const sameSource = sourceBefore.version === prior.version;
+      const titled = prior.compiled.clips.some(({ title }) => title);
       const captionData = () =>
         captionDataUpdate(
           project,
@@ -2284,7 +2360,8 @@ export function createHyperframesApi(
           : previewSourceTiming(
               sourceBefore.content,
               prior.ids,
-              prior.authored.shapes,
+              prior.authored,
+              titled,
             );
       const timing =
         authored &&
@@ -2315,7 +2392,7 @@ export function createHyperframesApi(
           : undefined);
       const retimed =
         captions &&
-        previewSourceTiming(captions.page, prior.ids, prior.authored.shapes);
+        previewSourceTiming(captions.page, prior.ids, prior.authored, titled);
       const rebuilt =
         retimed &&
         updatePreviewSourceTiming(
@@ -2429,6 +2506,17 @@ export function createHyperframesApi(
           isolate(result.headers);
           return result;
         }
+        const copy = url.searchParams.get(CAPTURE_COPY_PARAM);
+        if (media && !composition && copy) {
+          const response = await scrubPreview(
+            media,
+            project,
+            `scrub/${copy}`,
+            null,
+          );
+          isolate(response.headers);
+          return response;
+        }
         const sound =
           media && !composition && url.searchParams.has(SOUND_PARAM)
             ? await soundResponse(
@@ -2487,6 +2575,12 @@ export function createHyperframesApi(
       if (!(error instanceof HttpError)) throw error;
       response = c.text(error.message, error.status);
     }
+    // The runtime asks every page with captions for this file. A project without one has no overrides.
+    if (
+      response.status === 404 &&
+      /^preview\/(?:.*\/)?caption-overrides\.json$/.test(path)
+    )
+      response = c.json([]);
     const headers = new Headers(response.headers);
     if (response.ok && assetContentType)
       headers.set("Content-Type", assetContentType);
@@ -2499,6 +2593,7 @@ export function createHyperframesApi(
     // Reuse that build's source policy by input signature for guarded comparisons only.
     // Approval of an executing document still requires a finalized response.
     const audition = indexPage ? url.searchParams.get(AUDITION_PARAM) : null;
+    const eligiblePreview = approved(eligiblePreviews, compiled);
     // A document carrying a clip's other versions differs from the source, so it always reloads.
     const eligible =
       !audition &&
@@ -2507,8 +2602,11 @@ export function createHyperframesApi(
         ? timingRead.allowed === true ||
           (timingRead.allowed !== false &&
             !!timingRead.signature &&
-            timingPolicies.has(`${project.path}\0${timingRead.signature}`))
-        : eligiblePreviews.has(compiled));
+            approved(
+              timingPolicies,
+              `${project.path}\0${timingRead.signature}`,
+            ))
+        : eligiblePreview);
     const rewritten = rewriteIsolatedPreviewUrls(
       compiled,
       projectId,
@@ -2516,8 +2614,18 @@ export function createHyperframesApi(
       project.path,
       activeCompositionPath,
     );
-    const html =
-      audition && response.ok && audition.length <= 200
+    const copies =
+      url.searchParams.has("hf-capture") && page
+        ? copySets.get(url.searchParams.get(CAPTURE_COPY_PARAM) ?? "")
+        : undefined;
+    const html = copies
+      ? drawFromCopies(
+          rewritten,
+          activeCompositionPath,
+          `${url.origin}${prefix}preview/`,
+          copies,
+        )
+      : audition && response.ok && audition.length <= 200
         ? await auditionDocument(
             rewritten,
             project,
@@ -2530,7 +2638,7 @@ export function createHyperframesApi(
       response.ok &&
       !audition &&
       !entry &&
-      eligiblePreviews.has(compiled) &&
+      eligiblePreview &&
       !timingOnly &&
       !url.searchParams.has("cutroom-native-ramp") &&
       !url.searchParams.has("hf-capture") &&
@@ -2803,7 +2911,12 @@ export function createHyperframesApi(
       )
         return;
       const ids = new Set(compiled.clips.map(({ id }) => id));
-      const authored = previewSourceTiming(sourceBefore.content, ids);
+      const authored = previewSourceTiming(
+        sourceBefore.content,
+        ids,
+        undefined,
+        compiled.clips.some(({ title }) => title),
+      );
       if (authored?.timing.clips.length !== ids.size) return;
       const timing: SourceTiming = {
         version: sourceVersion,
@@ -3042,14 +3155,14 @@ export function createHyperframesApi(
       },
     });
   });
-  api.get("/environment/ffmpeg", (c) =>
+  api.get("/environment/ffmpeg", async (c) =>
     c.json(
-      Bun.which("ffmpeg")
+      (await ffmpegReady())
         ? { ok: true }
         : {
             ok: false,
-            title: "FFmpeg not found",
-            hint: "Install FFmpeg to export video locally.",
+            title: "Cutroom needs FFmpeg 5.1 or newer to export",
+            hint: "Install or update it with your package manager.",
           },
     ),
   );
@@ -3371,7 +3484,7 @@ export function createHyperframesApi(
     },
     subscribeExports(
       projectId: string,
-      listener: (job: ReturnType<typeof snapshot>) => void,
+      listener: (job: ReturnType<typeof snapshot> | ResolveExportJob) => void,
     ) {
       let current = renders.active();
       if (current?.projectId !== projectId) current = undefined;
@@ -3382,13 +3495,25 @@ export function createHyperframesApi(
         listener(snapshot(job));
       };
       const stop = renders.subscribe(notify);
+      openWindows++;
       if (current) notify(current);
+      let packageJob: ResolveExportJob | undefined;
+      const followPackage = () => {
+        const running = resolveJobs.active()?.state;
+        if (running?.projectId === projectId) packageJob = running;
+        if (!packageJob) return;
+        listener(packageJob);
+        if (packageJob.status !== "rendering") packageJob = undefined;
+      };
+      followPackage();
       // Share progress with the project connection rather than consuming another HTTP slot per tab.
       const timer = setInterval(() => {
+        followPackage();
         if (!current) return;
         listener(snapshot(current));
       }, 500);
       return () => {
+        openWindows--;
         clearInterval(timer);
         stop();
       };

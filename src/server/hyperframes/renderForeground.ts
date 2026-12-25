@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { ExportStageSchema, type ExportQuality } from "../../shared/export.ts";
+import { ExportStageSchema } from "../../shared/export.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import {
   createOverlayCacheBatch,
@@ -159,7 +159,6 @@ export async function renderForegroundBatch(input: {
   projectDir: string;
   entryFile: string;
   fps: Fps;
-  quality: ExportQuality;
   cache: boolean;
   browsers: number;
   scratchDir: string;
@@ -168,8 +167,7 @@ export async function renderForegroundBatch(input: {
   progress: (index: number, event: ForegroundProgress) => void;
   onOverlayDone?: (index: number, result: ForegroundResult) => void;
 }): Promise<ForegroundResult[]> {
-  const { projectDir, entryFile, fps, quality, signal, browsers, spans } =
-    input;
+  const { projectDir, entryFile, fps, signal, browsers, spans } = input;
   signal.throwIfAborted();
   if (!spans.length) return [];
 
@@ -207,7 +205,6 @@ export async function renderForegroundBatch(input: {
             projectDir,
             entryFile,
             fps,
-            quality,
           },
           signal,
           cacheBatch,
@@ -261,7 +258,7 @@ export async function renderForegroundBatch(input: {
         projectDir,
         entryFile,
         fps,
-        quality,
+        browsers,
         scratchDir: batchScratchDir,
         overlays: uncached.map(({ index, span, outputPath }) => ({
           index,
@@ -383,7 +380,6 @@ export async function renderForeground(
     projectDir: input.projectDir,
     entryFile: input.entryFile,
     fps: input.fps,
-    quality: input.quality,
     cache: input.cache,
     browsers: input.browsers,
     scratchDir: input.scratchDir,

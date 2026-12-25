@@ -30,6 +30,8 @@ export function picturePiece(
   const start = decodeLocal(attrMicros(video.start), fps);
   const end = decodeLocal(attrMicros(video.end), fps);
   const window = { start, end };
+  const { playbackRate } = video;
+  const ramp = typeof playbackRate === "object" ? playbackRate : undefined;
   return resolvePiece(
     {
       id: video.id,
@@ -41,12 +43,12 @@ export function picturePiece(
       local: window,
       stored: {
         mediaStart: Number(attrMicros(video.mediaStart)),
-        ...(typeof video.playbackRate === "object" &&
-          video.playbackRate.offset !== undefined && {
-            offset: Number(attrMicros(video.playbackRate.offset)),
-          }),
+        ...(ramp?.offset !== undefined && {
+          offset: Number(attrMicros(ramp.offset)),
+        }),
       },
-      curve: video.playbackRate,
+      // A cut ramp's offset belongs to its in-point. On the curve too, it would count twice.
+      curve: ramp ? { target: ramp.target, points: ramp.points } : playbackRate,
       loop: video.loop,
     },
     fps,

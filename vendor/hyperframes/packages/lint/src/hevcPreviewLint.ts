@@ -1,8 +1,9 @@
+// Modified by Cutroom to take a video's codec and length from the host's own read when it has one.
 import { execFile } from "node:child_process";
 import { rewriteAssetPath } from "@hyperframes/parsers/asset-paths";
 import { parseNumeric } from "@hyperframes/parsers/composition-contract";
 import { templateContent } from "@hyperframes/parsers/sub-composition-validity";
-import { findFfBinary, mediaInputArgs } from "@hyperframes/parsers/ff-binaries";
+import { findFfBinary, hostMediaHeader, mediaInputArgs } from "@hyperframes/parsers/ff-binaries";
 import {
   readPlaybackRate,
   resolveNaturalDurationSeconds,
@@ -38,6 +39,36 @@ function execFileAsync(file: string, args: string[]): Promise<string> {
       else resolvePromise(stdout.toString());
     });
   });
+}
+
+/** ffprobe's JSON for the file's first video stream, with only `entries` when no host reads for this process. */
+async function readFirstVideo(
+  ffprobePath: string,
+  filePath: string,
+  entries: string,
+): Promise<string> {
+  const hosted = await hostMediaHeader(filePath);
+  if (hosted !== undefined) {
+    const { streams = [], format } = JSON.parse(hosted) as {
+      streams?: { codec_type?: string }[];
+      format?: unknown;
+    };
+    const video = streams.find((stream) => stream.codec_type === "video");
+    return JSON.stringify({ streams: video ? [video] : [], format });
+  }
+  return execFileAsync(ffprobePath, [
+    "-v",
+    "error",
+    ...mediaInputArgs(ffprobePath, filePath),
+    "-select_streams",
+    "v:0",
+    "-show_entries",
+    entries,
+    "-of",
+    "json",
+    "--",
+    filePath,
+  ]);
 }
 
 async function mapWithProbeConcurrency<T, R>(
@@ -89,20 +120,9 @@ function hasHevcStream(json: unknown): boolean {
 // must never fail lint/check just because ffprobe isn't installed.
 async function probeIsHevc(ffprobePath: string, filePath: string): Promise<boolean> {
   try {
-    const stdout = await execFileAsync(ffprobePath, [
-      "-v",
-      "error",
-      ...mediaInputArgs(ffprobePath, filePath),
-      "-select_streams",
-      "v:0",
-      "-show_entries",
-      "stream=codec_name",
-      "-of",
-      "json",
-      "--",
-      filePath,
-    ]);
-    return hasHevcStream(JSON.parse(stdout));
+    return hasHevcStream(
+      JSON.parse(await readFirstVideo(ffprobePath, filePath, "stream=codec_name")),
+    );
   } catch {
     return false;
   }
@@ -263,19 +283,7 @@ async function probePlayableVideoDuration(
 ): Promise<number | null> {
   try {
     return readPlayableVideoDuration(
-      await execFileAsync(ffprobePath, [
-        "-v",
-        "error",
-        ...mediaInputArgs(ffprobePath, filePath),
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=duration:format=duration",
-        "-of",
-        "json",
-        "--",
-        filePath,
-      ]),
+      await readFirstVideo(ffprobePath, filePath, "stream=duration:format=duration"),
     );
   } catch {
     return null;

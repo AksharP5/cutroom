@@ -50,13 +50,22 @@ test("desktop validates the local origin and reports a missing Bun runtime witho
   });
   const baseUrl = probe.url.origin;
   await probe.stop(true);
-  await expect(
-    connectLocalServer({
-      root: process.cwd(),
-      baseUrl,
-      env: { ...process.env, CUTROOM_BUN_PATH: "/cutroom-test-no-such-bun" },
-    }),
-  ).rejects.toThrow("could not start Bun");
+  const data = await mkdtemp(join(tmpdir(), "cutroom-desktop-"));
+  try {
+    await expect(
+      connectLocalServer({
+        root: process.cwd(),
+        baseUrl,
+        env: {
+          ...process.env,
+          CUTROOM_BUN_PATH: "/cutroom-test-no-such-bun",
+          CUTROOM_DATA_DIR: data,
+        },
+      }),
+    ).rejects.toThrow("could not start Bun");
+  } finally {
+    await rm(data, { recursive: true, force: true });
+  }
 });
 
 test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
@@ -270,23 +279,31 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
       await page.getByRole("button", { name: "Arm A1", exact: true }).click();
       await page.getByRole("button", { name: "Record voiceover" }).click();
       await page.getByRole("button", { name: "Stop voiceover" }).waitFor();
-      const notice = await application.evaluate(
-        ({ app, dialog }) =>
-          new Promise<string>((resolve) => {
-            const original = dialog.showMessageBox;
-            Object.defineProperty(dialog, "showMessageBox", {
-              value: (_window: unknown, options: { message: string }) => {
-                Object.defineProperty(dialog, "showMessageBox", {
-                  value: original,
-                });
-                resolve(options.message);
-                return Promise.resolve({ response: 0, checkboxChecked: false });
-              },
-            });
-            app.quit();
-          }),
-      );
-      expect(notice).toBe(
+      await page
+        .getByRole("status")
+        .filter({ hasText: /^Recording$/ })
+        .waitFor();
+      const quitNotice = () =>
+        application.evaluate(
+          ({ app, dialog }) =>
+            new Promise<string>((resolve) => {
+              const original = dialog.showMessageBox;
+              Object.defineProperty(dialog, "showMessageBox", {
+                value: (_window: unknown, options: { message: string }) => {
+                  Object.defineProperty(dialog, "showMessageBox", {
+                    value: original,
+                  });
+                  resolve(options.message);
+                  return Promise.resolve({
+                    response: 0,
+                    checkboxChecked: false,
+                  });
+                },
+              });
+              app.quit();
+            }),
+        );
+      expect(await quitNotice()).toBe(
         "Save or discard the voiceover take before closing Cutroom.",
       );
       expect((await fetch(`${origin}/health`)).ok).toBe(true);
@@ -304,6 +321,12 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
             '[aria-label="Record voiceover"]',
           )?.disabled,
       );
+      const name = page.getByRole("textbox", { name: "Name V1", exact: true });
+      await name.fill("Half a name");
+      expect(await quitNotice()).toBe(
+        "Your last edit is still saving. Close Cutroom again in a moment.",
+      );
+      expect(await name.inputValue()).toBe("Half a name");
       if (packaged) {
         const status = z
           .object({ mcpCommand: z.string() })

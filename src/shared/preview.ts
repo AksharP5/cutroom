@@ -133,6 +133,11 @@ export const PictureBoxSchema = z.object({
   height: z.number().positive().finite(),
   /** Left out for a clip with no box of its own, or one turned out of the picture's plane. */
   plane: PicturePlaneSchema.optional(),
+  /**
+   * The clip's Position as drawn here. Left out where a step of Position is not the same step
+   * across the picture: under a zoom, or inside a layer that is itself scaled or turned.
+   */
+  offset: z.object({ x: FiniteSchema, y: FiniteSchema }).optional(),
 });
 export type PictureBox = z.infer<typeof PictureBoxSchema>;
 
@@ -204,8 +209,8 @@ export const PreviewTimingSchema = z.object({
       /** The whitespace text just before the clip, which comes and goes with it. */
       space: z.string(),
       /**
-       * The captions host just before the clip's gap, when nothing else sits between them, so
-       * a clip added to an otherwise empty gap goes right after it in place.
+       * The captions or scene host just before the clip's gap, when nothing else sits between
+       * them, so a clip added to an otherwise empty gap goes right after it in place.
        */
       follows: z.string().optional(),
       /** The clip's served markup, for adding it to a loaded document. */

@@ -342,6 +342,9 @@ test("the worklet fades out to idle after stop and reports its first audible blo
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const until = async (done: () => boolean) => {
+  while (!done()) await Bun.sleep(1);
+};
 const chunks = (...indices: number[]) =>
   indices.map((index) => ({ source, index }));
 
@@ -388,12 +391,16 @@ test("the cache fetches what is wanted nearest first and lets go of the least re
 
 test("a source being made or failing is read one chunk at a time until it answers", async () => {
   const fetched: number[] = [];
+  let failures = 0;
   let answer: "pending" | "fail" | "samples" = "pending";
   const cache = createChunkCache({
     retryMs: 5,
     load: async ({ index }) => {
       fetched.push(index);
-      if (answer === "fail") throw new Error("connection reset");
+      if (answer === "fail") {
+        failures++;
+        throw new Error("connection reset");
+      }
       return answer === "pending"
         ? { kind: "pending" }
         : { kind: "samples", samples: new Int16Array(8) };
@@ -404,14 +411,14 @@ test("a source being made or failing is read one chunk at a time until it answer
   const warn = console.warn;
   console.warn = () => {};
   cache.want(chunks(0, 1, 2));
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await until(() => fetched.length > 1);
   // Only the nearest chunk is asked again while the file is being made.
   expect(new Set(fetched)).toEqual(new Set([0]));
-  expect(fetched.length).toBeGreaterThan(1);
   answer = "fail";
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await until(() => failures > 1);
+  expect(new Set(fetched)).toEqual(new Set([0]));
   answer = "samples";
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await until(() => cache.held().length > 2);
   console.warn = warn;
   // A failed read is retried, and once one chunk arrives the rest follow.
   expect(cache.held().toSorted()).toEqual([
@@ -439,6 +446,23 @@ test("a read for a chunk that leaves the window is cancelled", async () => {
   cache.want(chunks(0, 2));
   expect(signals.get(1)!.aborted).toBe(true);
   expect(signals.get(2)!.aborted).toBe(false);
+  cache.close();
+});
+
+test("a jump during a source's first read asks for the sound at the new place", async () => {
+  const fetched: number[] = [];
+  const cache = createChunkCache({
+    load: ({ index }) => {
+      fetched.push(index);
+      return new Promise(() => {});
+    },
+    send() {},
+    drop() {},
+  });
+  cache.want(chunks(0, 1));
+  cache.want(chunks(8, 9));
+  await settle();
+  expect(fetched).toEqual([0, 8]);
   cache.close();
 });
 

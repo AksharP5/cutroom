@@ -124,6 +124,24 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
       ),
     );
 
+    // Both cues say the same, so the first is named as the one to cut. A long read names only some.
+    expect(stretch.result).toMatchObject({
+      transcripts: [
+        {
+          repeats: [
+            {
+              at: 10,
+              text: "so this is what we keep saying here",
+              wordIds: words!.words.slice(0, 8).map(({ id }) => id),
+            },
+          ],
+        },
+      ],
+    });
+    expect(whole.result).toMatchObject({
+      transcripts: [{ repeats: { length: 50 }, repeatCount: 299 }],
+    });
+
     // A cut answers with the counts and the timeline revision, not the transcript.
     const cut = await call("transcript_edit", {
       transcriptId: transcript.id,
@@ -159,6 +177,46 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     expect(Lines.parse(marked.result).transcripts[0]!.lines[0]).toMatch(
       /^10\.00-\d+\.\d\d cue-6-1\.\.cue-6-8 so \[this is\] what we keep saying here$/,
     );
+
+    // Its captions answer the same way: settings for the whole, lines for a stretch.
+    const generated = await call("captions_edit", {
+      edit: { action: "generate", transcriptId: transcript.id },
+    });
+    expect(generated.bytes).toBeLessThan(2048);
+    const captions = await call("captions_list", {});
+    expect(captions.bytes).toBeLessThan(2048);
+    expect(captions.result).toMatchObject({
+      captions: [
+        {
+          layout: { hold: false, wordsPerLine: null },
+          lineCount: 300,
+          linesLeftOut: expect.stringContaining("from and to"),
+        },
+      ],
+    });
+    const lines = async () =>
+      z.object({ captions: z.array(CaptionsViewSchema) }).parse(
+        (
+          await call("captions_list", {
+            transcriptId: transcript.id,
+            from: 100,
+            to: 101,
+          })
+        ).result,
+      ).captions[0]!;
+    const stretchOf = await lines();
+    expect(stretchOf.layout.lines).toHaveLength(1);
+    const [line] = stretchOf.layout.lines;
+    // Sending back only that line, split, leaves the other 299 alone.
+    const split = await call("captions_edit", {
+      edit: {
+        action: "layout",
+        transcriptId: transcript.id,
+        lines: [line!.slice(0, 4), line!.slice(4)],
+      },
+    });
+    expect(split.result).toMatchObject({ lineCount: 301, stale: false });
+    expect((await lines()).cues[0]?.text).toBe("so this is what");
   } finally {
     await client.close();
     server.stop(true);

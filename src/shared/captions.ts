@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fontFamily } from "./timeline/elementStyle";
 import { KeyframeValueSchemas } from "./timeline/schema";
+import type { TranscriptView } from "./project";
 
 export const CaptionWordTransformSchema = z.strictObject({
   x: KeyframeValueSchemas.position.shape.x
@@ -124,6 +125,8 @@ export const CaptionGroupSchema = z
   .object({
     start: seconds,
     end: seconds,
+    /** The line ends early, where the timeline cuts away to another clip. */
+    cutAway: z.boolean().optional(),
     words: z.array(CaptionWordSchema).min(1).max(100),
   })
   .refine(
@@ -192,6 +195,26 @@ export const CaptionsViewSchema = z.object({
   edits: z.record(z.string(), z.string()),
   /** Geometry overrides by transcript word ID. */
   wordTransforms: wordTransforms.default({}),
+  /** What an agent should know about how these captions sit on the picture. */
+  notices: z.array(z.string()).optional(),
+});
+
+/** The captions to read, and the seconds of the composition to read their lines from. */
+export const CaptionsRangeSchema = z.object({
+  transcriptId: z
+    .string()
+    .optional()
+    .describe("One transcript's captions; omit for all"),
+  from: z.coerce
+    .number()
+    .nonnegative()
+    .optional()
+    .describe("Composition seconds; lines ending after it are returned"),
+  to: z.coerce
+    .number()
+    .positive()
+    .optional()
+    .describe("Composition seconds; lines starting before it are returned"),
 });
 
 const noteId = z.string().min(1).optional();
@@ -225,7 +248,7 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       .nullable()
       .optional()
       .describe(
-        "layout.lines from captions_list, split or joined: the same word IDs in the same order, including temporarily cut words.",
+        "Lines from captions_list, split or joined: every word ID between the first and last, in order, cut words too. Other lines stay.",
       ),
     noteId,
   }),
@@ -338,6 +361,43 @@ export type CaptionWord = z.infer<typeof CaptionWordSchema>;
 export type CaptionGroup = z.infer<typeof CaptionGroupSchema>;
 export type Captions = z.infer<typeof CaptionsSchema>;
 export type CaptionsView = z.infer<typeof CaptionsViewSchema>;
+export type CaptionsRange = z.infer<typeof CaptionsRangeSchema>;
 export type CaptionsEdit = z.infer<typeof CaptionsEditSchema>;
 export type SubtitleFormat = z.infer<typeof SubtitleFormatSchema>;
 export type SubtitleImport = z.infer<typeof SubtitleImportSchema>;
+
+/**
+ * A transcript's words wherever captions show them: each at its place in the script, then again
+ * at each other place it plays, such as a quote the video opens on. A clip that repeats words
+ * while others are spoken adds none, since only one line fits at once.
+ */
+export function captionedWords({
+  words,
+  clips,
+}: Pick<TranscriptView, "words" | "clips">) {
+  const shown = words.flatMap(({ timelineStart }) => timelineStart ?? []);
+  const repeats: TranscriptView["words"] = [];
+  let reached = -Infinity;
+  for (const clip of clips) {
+    const own = new Set<number | null>();
+    const plays = clip.words
+      .flatMap((word) => {
+        if (typeof word !== "number") return [word];
+        own.add(words[word]!.timelineStart);
+        return [];
+      })
+      .sort((a, b) => a.timelineStart - b.timelineStart);
+    if (!plays.length) continue;
+    const first = plays[0]!.timelineStart;
+    const last = plays.at(-1)!.timelineStart;
+    if (
+      first <= reached ||
+      shown.some((at) => at >= first && at <= last && !own.has(at))
+    )
+      continue;
+    reached = last;
+    for (const { index, ...play } of plays)
+      repeats.push({ ...words[index]!, ...play });
+  }
+  return repeats.length ? [...words, ...repeats] : words;
+}

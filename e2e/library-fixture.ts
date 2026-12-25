@@ -30,7 +30,7 @@ const fragment = `<div class="fx-word">Library</div>
   tl.fromTo('.fx-word', { opacity: 0 }, { opacity: 1, duration: 0.2 }, startTime);
 -->
 `;
-/** A transition: a full-frame wipe, 1 second, for dropping on a cut. */
+/** A transition: a full-frame wipe, 1 second, for dropping on a cut, by the name of a real one. */
 const wipe = `<!doctype html>
 <html><head><meta charset="UTF-8" /></head>
 <body><div id="root" data-composition-id="tr-fixture" data-start="0" data-duration="1" data-width="640" data-height="360">
@@ -61,7 +61,7 @@ const fixtures = [
     ],
   },
   {
-    name: "tr-fixture",
+    name: "fade-through",
     type: "hyperframes:block",
     title: "Fixture Wipe",
     description: "A full-frame wipe",
@@ -72,8 +72,8 @@ const fixtures = [
     online: false,
     files: [
       {
-        path: "tr-fixture.html",
-        target: "compositions/tr-fixture.html",
+        path: "fade-through.html",
+        target: "compositions/fade-through.html",
         type: "hyperframes:composition",
       },
     ],
@@ -113,7 +113,13 @@ const synthetic = Array.from({ length: LIBRARY_SIZE - 3 }, (_, index) => {
     type: "hyperframes:block",
     title: `Synthetic ${index + 1}`,
     description: "A generated scene",
-    tags: [category.id === "lower-thirds" ? "scene" : category.id],
+    tags: [
+      category.id === "lower-thirds"
+        ? "scene"
+        : category.id === "demos"
+          ? "transition"
+          : category.id,
+    ],
     dimensions: { width: 640, height: 360 },
     duration: 1 + (index % 5),
     variables: [],
@@ -152,7 +158,7 @@ export async function seedLibrary() {
   for (const [name, target, content] of [
     ["lt-fixture", "compositions/lt-fixture.html", bar],
     ["fx-fixture", "compositions/components/fx-fixture.html", fragment],
-    ["tr-fixture", "compositions/tr-fixture.html", wipe],
+    ["fade-through", "compositions/fade-through.html", wipe],
   ] as const) {
     await write(`items/${name}/${target}`, content);
     await write(

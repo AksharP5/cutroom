@@ -47,24 +47,28 @@ export function focusLibraryRow(element: HTMLElement | null | undefined) {
 
 /**
  * One observer for the whole list tells each row when it first comes into view, so opening 448
- * rows sets up one observer instead of one per row.
+ * rows sets up one observer instead of one per row. A search with no matches removes the list, so
+ * the next one gets an observer of its own.
  */
 function posterObserver(list: RefObject<HTMLUListElement | null>) {
   const waiting = new Map<Element, () => void>();
   let observer: IntersectionObserver | null = null;
   return {
     observe(element: Element, seen: () => void) {
-      observer ??= new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            waiting.get(entry.target)?.();
-            waiting.delete(entry.target);
-            observer?.unobserve(entry.target);
-          }
-        },
-        { root: list.current },
-      );
+      if (!observer || observer.root !== list.current) {
+        observer?.disconnect();
+        observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue;
+              waiting.get(entry.target)?.();
+              waiting.delete(entry.target);
+              observer?.unobserve(entry.target);
+            }
+          },
+          { root: list.current },
+        );
+      }
       waiting.set(element, seen);
       observer.observe(element);
       return () => {
@@ -215,11 +219,16 @@ const LibraryRow = memo(function LibraryRow({
       {adding ? (
         <span className="library-status">Adding</span>
       ) : (
-        item.duration !== undefined && (
-          <span className="media-duration mono">
-            {durationLabel(item.duration)}
-          </span>
-        )
+        <>
+          {item.category === "demos" && (
+            <span className="library-status">Demo</span>
+          )}
+          {item.duration !== undefined && (
+            <span className="media-duration mono">
+              {durationLabel(item.duration)}
+            </span>
+          )}
+        </>
       )}
     </div>
   );
@@ -259,12 +268,21 @@ export function LibraryList({
     loadLibrary();
     loadUsedLibrary(projectId);
     // Undo, redo and agents change which items the project has; cutroom.json records them.
-    return subscribeProjectEvents(projectId, "message", (event) => {
+    const stop = subscribeProjectEvents(projectId, "message", (event) => {
       const changed = z
         .object({ changed: z.string() })
         .safeParse(JSON.parse(event.data)).data?.changed;
       if (changed === "cutroom.json") loadUsedLibrary(projectId);
     });
+    const stopReconnected = subscribeProjectEvents(
+      projectId,
+      "reconnected",
+      () => loadUsedLibrary(projectId),
+    );
+    return () => {
+      stop();
+      stopReconnected();
+    };
   }, [hidden, projectId]);
 
   const groups = useMemo(() => {

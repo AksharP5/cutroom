@@ -424,6 +424,46 @@ test("Main's fader is heard while it moves, Esc puts a drag back, and a refused 
   await page.getByRole("button", { name: "Play", exact: true }).click();
 });
 
+for (const routed of [false, true])
+  test(`mute and solo are heard before they save, and a refused one gives the sound back, ${routed ? "through a bus" : "on a track"}`, async ({
+    page,
+    request,
+  }) => {
+    const { project, source } = await bench(request, "Mute at once");
+    if (!routed)
+      await writeFile(
+        join(project.path, "index.html"),
+        source.replace(' data-audio-group="voices"', ""),
+      );
+    const mixer = await openMixer(page, project.id);
+    await seekFrame(page, 60);
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await expect.poll(() => level(page)).toBeCloseTo(0, 1);
+    for (const name of [routed ? "Mute Voices" : "Mute A2", "Solo A1"]) {
+      let refuse = () => {};
+      const held = new Promise<void>((resolve) => (refuse = resolve));
+      await page.route("**/api/cutroom/projects/*/commands", async (route) => {
+        await held;
+        await route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "The timeline changed. Read it again.",
+            code: "stale_revision",
+          }),
+        });
+      });
+      const button = mixer.getByRole("button", { name, exact: true });
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(() => level(page)).toBeLessThan(-60);
+      refuse();
+      await expect(button).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(() => level(page)).toBeCloseTo(0, 1);
+      await page.unroute("**/api/cutroom/projects/*/commands");
+    }
+  });
+
 test("a strip's rack stays open while an effect is chosen from its menu, and closes on a press outside", async ({
   page,
   request,
@@ -623,7 +663,12 @@ test("a strip that reaches 0 dBFS lights its clip mark until it is clicked", asy
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(mark).toBeEnabled();
   await page.getByRole("button", { name: "Play", exact: true }).click();
-  // It stays lit after a stop, as the meter column's does, until it is clicked.
+  // It stays lit after a stop, as the meter column's does, and after a bus joins the
+  // mixer, until it is clicked.
+  await expect(mark).toBeEnabled();
+  await page.locator('[data-clip="a"]').click({ position: { x: 20, y: 5 } });
+  await mixer.getByRole("button", { name: "New bus" }).click();
+  await expect(mixer.getByRole("textbox", { name: "Bus name" })).toBeFocused();
   await expect(mark).toBeEnabled();
   await mark.click();
   await expect(mark).toBeDisabled();

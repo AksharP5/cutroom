@@ -14,6 +14,7 @@ import { realpath } from "node:fs/promises";
 import { dirname, relative, sep } from "node:path";
 import { z } from "zod";
 import { HttpError } from "../../shared/errors";
+import { CaptionTimesSchema } from "../../shared/captionLines";
 import {
   inFreezeAssets,
   inMediaTrash,
@@ -33,11 +34,17 @@ import { protectedPath } from "../../shared/sourcePaths";
 import { reverseComposition } from "../timeline/composition";
 import { ownerWho } from "./historyActor";
 import type { historyActor } from "./historyActor";
-import { reverseDocument } from "./historyDocument";
-import { reverseTimeline, timelineReplayCache } from "./historyTimeline";
+import { reverseDocument, settingsSetAgain } from "./historyDocument";
+import {
+  piecesSince,
+  reverseTimeline,
+  setAgain,
+  timelineReplayCache,
+} from "./historyTimeline";
+import { sceneElements } from "./sceneSources";
 import { mediaRemoveLabel } from "./mediaTrash";
 import { projectPath, projectWritePath } from "./path";
-import { readHistorySkips, recordHistorySkip } from "./historySkips";
+import { readHistorySkips, recordHistorySkips } from "./historySkips";
 import type { ReviewService } from "./review";
 import { HISTORY_UNAVAILABLE } from "./store";
 
@@ -48,6 +55,7 @@ export const HistoryRequestSchema = z.strictObject({
   requestId: z.uuid().optional(),
   withEntries: z.array(z.string().min(1).max(128)).min(1).max(100).optional(),
   composition: z.string().min(1).max(1024).optional(),
+  captionTimes: CaptionTimesSchema,
 });
 
 type Direction = "undo" | "redo";
@@ -288,11 +296,8 @@ class HistoryAdvanced extends HttpError {
   }
 }
 
-/**
- * Uncached composition inverses one group search may compute. Finding a group of k edits takes
- * about k; pruning it takes about k²/2, so groups up to 5 are pruned fully.
- */
-const GROUP_PLAN_STEPS = 24;
+/** Compositions one search for the edits in the way may parse. */
+const GROUP_PLAN_STEPS = 80;
 
 const appSidecars = new Set([
   ...STUDIO_SIGNATURE_MANIFEST_PATHS,
@@ -357,13 +362,8 @@ async function mountingEntries(
   return new Set(mounting.flat());
 }
 
-function relatedEdits(
-  entries: readonly Entry[],
-  target: Entry,
-  original: Entry,
-  direction: Direction,
-  mounting: ReadonlySet<string> = new Set(),
-) {
+/** Where each entry sits, and the edit it applies, undoes or redoes. */
+function lineage(entries: readonly Entry[]) {
   const byId = new Map<string, { index: number; root: Entry; entry: Entry }>();
   for (const [index, entry] of entries.entries())
     byId.set(entry.id, {
@@ -371,6 +371,17 @@ function relatedEdits(
       root: (entry.undoes && byId.get(entry.undoes)?.root) || entry,
       entry,
     });
+  return byId;
+}
+
+function relatedEdits(
+  entries: readonly Entry[],
+  target: Entry,
+  original: Entry,
+  direction: Direction,
+  mounting: ReadonlySet<string> = new Set(),
+) {
+  const byId = lineage(entries);
   const redoOf = (entry: Entry) =>
     entry.undoes && byId.get(entry.undoes)?.entry.undoes;
   const activeRedo =
@@ -411,6 +422,7 @@ function relatedEdits(
     const category = root.category;
     const files = entry.files.filter(({ path, before, after }) => {
       if (paths.has(path)) return true;
+      if (inMediaTrash(path)) return false;
       if (category === "marker")
         return (
           structural &&
@@ -436,7 +448,7 @@ type ReplayStep = {
   files: HistoryFileChange[];
 };
 
-function replayCache(history: ProjectHistory) {
+function replayCache(project: Project, history: ProjectHistory) {
   const sources = new Map<string, Promise<string>>();
   const text = (hash: string, bytes?: Buffer) => {
     let source = sources.get(hash);
@@ -469,14 +481,36 @@ function replayCache(history: ProjectHistory) {
   // A group search replans the same file inverses many times. Keyed by the hashes and settings they read.
   const reversals = new Map<
     string,
-    {
-      source: string;
-      structural: boolean;
-      content?: Buffer;
-      hash?: string;
-    } | null
+    | { source: string; structural: boolean; content?: Buffer; hash?: string }
+    | { clips: string[][] }
+    | null
   >();
-  return { text, document, timeline: timelineReplayCache(), reversals };
+  const timeline = timelineReplayCache();
+  /** What an edit changed on a page, or null when that can't be told. */
+  const changes = async ({ before, after }: Entry["files"][number]) =>
+    before && after
+      ? timeline.changes(await text(before), await text(after))
+      : null;
+  const entries = history.list();
+  const byId = lineage(entries);
+  return {
+    entries,
+    /** Every undo, and each redo of an edit that was undone again: none of them sets a value of its own. */
+    undos: new Set(
+      entries.flatMap(({ id, undoes }) =>
+        undoes && (!byId.get(undoes)?.entry.undoes || byId.get(id)!.root.undone)
+          ? [id]
+          : [],
+      ),
+    ),
+    text,
+    document,
+    timeline,
+    reversals,
+    changes,
+    scenes: (path: string) => (sources: string[]) =>
+      sceneElements(project.path, path, sources),
+  };
 }
 
 function replayPlan(
@@ -511,6 +545,8 @@ function replayPlan(
       const currentDocument = hashOf(PROJECT_DOCUMENT_PATH);
       let restoredDocument = document ? document.before : currentDocument;
       const conflict = new Set<string>();
+      const clips: string[][] = [];
+      let setAgainBy: Entry | undefined;
       const checkedReferences = new Set<string>();
       const movingMedia = isMediaOperation(original);
       if (
@@ -524,62 +560,51 @@ function replayPlan(
         for (const row of later)
           for (const { path } of row.files) conflict.add(path);
       }
-      if (document && document.after === currentDocument) {
-        // Compare the authored inverse with both sides of later edits. Returning to
-        // the same bytes still claims any fields those edits changed along the way.
-        for (const { entry, files } of later) {
-          if (entry.undoes || entry.who.kind === "outside") continue;
-          const newer = files.find(({ path }) => path === document.path);
-          if (!newer) continue;
+      if (document) {
+        const read = async (hash: string | null) => {
+          const value = hash
+            ? await cache.document(hash, blobs.get(hash))
+            : undefined;
+          return value?.success ? value.data : undefined;
+        };
+        const versions = async (file: HistoryFileChange, entry: Entry) => {
+          const [before, after] = await Promise.all([
+            read(file.before),
+            read(file.after),
+          ]);
+          return before && after ? { before, after, entry } : undefined;
+        };
+        const newer = later.flatMap(({ entry, files }) => {
+          if (cache.undos.has(entry.id) || entry.who.kind === "outside")
+            return [];
+          const file = files.find(({ path }) => path === document.path);
+          if (!file) return [];
+          return entry.incomplete ? [undefined] : [versions(file, entry)];
+        });
+        const [edit, current, edits] = await Promise.all([
+          versions(document, target),
+          read(currentDocument),
+          Promise.all(newer),
+        ]);
+        const known = edits.filter((version) => version !== undefined);
+        // Returning to the same settings still claims any that later edits changed along the way.
+        setAgainBy = edit && settingsSetAgain(edit, known)?.entry;
+        if (document.after === currentDocument) {
           if (
-            movingMedia ||
-            entry.incomplete ||
-            !document.before ||
-            !document.after ||
-            !newer.before ||
-            !newer.after
-          ) {
+            edits.length &&
+            (movingMedia || !edit || known.length < edits.length || setAgainBy)
+          )
             conflict.add(document.path);
-            break;
-          }
-          const [before, after, ...versions] = await Promise.all(
-            [document.before, document.after, newer.before, newer.after].map(
-              (hash) => cache.document(hash, blobs.get(hash)),
-            ),
-          );
-          if (
-            !before?.success ||
-            !after?.success ||
-            versions.some(
-              (version) =>
-                !version?.success ||
-                reverseDocument(before.data, after.data, version.data) === null,
-            )
-          ) {
-            conflict.add(document.path);
-            break;
-          }
-        }
-      } else if (document) {
-        if (
-          !movingMedia &&
-          document.before &&
-          document.after &&
-          currentDocument
-        ) {
-          const [before, after, current] = await Promise.all(
-            [document.before, document.after, currentDocument].map((hash) =>
-              cache.document(hash, blobs.get(hash)),
-            ),
-          );
+        } else {
           const merged =
-            before?.success && after?.success && current?.success
-              ? reverseDocument(before.data, after.data, current.data)
+            !movingMedia && edit && current && !setAgainBy
+              ? reverseDocument(edit.before, edit.after, current)
               : null;
           if (merged !== null) restoredDocument = remember(merged);
           else conflict.add(document.path);
-        } else conflict.add(document.path);
+        }
       }
+      const settingsClash = conflict.has(PROJECT_DOCUMENT_PATH);
       for (const file of target.files) {
         const standing = hashOf(file.path);
         let restored = file.before;
@@ -632,6 +657,22 @@ function replayPlan(
             text(file.after),
             text(standing),
           ]);
+          const at = cache.entries.findIndex(({ id }) => id === target.id);
+          const editsSince = cache.entries
+            .slice(at + 1)
+            .flatMap(({ files, undone, undoes }) => {
+              const newer = files.find(({ path }) => path === file.path);
+              return newer?.before && newer.after && !undone && !undoes
+                ? [{ before: newer.before, after: newer.after }]
+                : [];
+            });
+          const pieces = await piecesSince(
+            cache.timeline,
+            file.path,
+            { after: written, current: now },
+            editsSince,
+            text,
+          );
           const key = JSON.stringify([
             file.path,
             file.before,
@@ -641,18 +682,40 @@ function replayPlan(
             after,
             current,
             result,
+            [...pieces],
           ]);
           let merged = cache.reversals.get(key);
           if (merged === undefined) {
-            merged = reverseTimeline(
+            merged = await reverseTimeline(
               cache.timeline,
               file.path,
               { before: old, after: written, current: now },
               { before, after, current, restored: result },
+              pieces,
+              cache.scenes(file.path),
             );
             cache.reversals.set(key, merged);
           }
-          if (merged === null) {
+          const versions = later.flatMap(({ entry, files }) => {
+            const newer = files.find(({ path }) => path === file.path);
+            if (cache.undos.has(entry.id) || entry.who.kind === "outside")
+              return [];
+            if (!newer?.before || !newer.after) return [];
+            return [{ before: newer.before, after: newer.after }];
+          });
+          if (merged && "clips" in merged) clips.push(...merged.clips);
+          if (
+            merged === null ||
+            "clips" in merged ||
+            (await setAgain(
+              cache.timeline,
+              file.path,
+              { before: old, after: written, current: now },
+              after,
+              versions,
+              text,
+            ))
+          ) {
             conflict.add(file.path);
             if (
               later.some(({ files }) =>
@@ -678,7 +741,8 @@ function replayPlan(
           // Later writes can return the same bytes. Compare their versions with
           // the authored inverse so a write to another clip does not claim it.
           for (const { entry, files } of later) {
-            if (entry.undoes || entry.who.kind === "outside") continue;
+            if (cache.undos.has(entry.id) || entry.who.kind === "outside")
+              continue;
             const newer = files.find(({ path }) => path === file.path);
             if (!newer) continue;
             if (
@@ -701,11 +765,18 @@ function replayPlan(
             if (
               !before ||
               !after ||
-              versions.some(
+              (versions.some(
                 (version) =>
                   !version ||
                   !reverseComposition(before, after, version, () => false),
-              )
+              ) &&
+                // Those versions can hold an edit undone since, so ask what this one changed itself.
+                (before.outside === null ||
+                  after.outside === null ||
+                  sharesChange(
+                    await cache.changes(file),
+                    await cache.changes(newer),
+                  )))
             ) {
               conflict.add(file.path);
               break;
@@ -715,7 +786,8 @@ function replayPlan(
         if (restored !== standing)
           changes.push({ path: file.path, before: standing, after: restored });
       }
-      if (conflict.size) return [...conflict];
+      if (conflict.size)
+        return { files: [...conflict], clips, settingsClash, setAgainBy };
       for (const file of later.length ? changes : []) {
         if (
           !file.after ||
@@ -742,14 +814,142 @@ function replayPlan(
               }
             ).after !== null;
           if (path && !exists(path) && !(rootPath && exists(rootPath)))
-            return [file.path, path];
+            return {
+              files: [file.path, path],
+              clips,
+              settingsClash,
+              setAgainBy,
+            };
         }
       }
       for (const change of changes) current.set(change.path, change.after);
       steps.push({ id: target.id, replay, files: changes });
-      return [];
+      return null;
     },
   };
+}
+
+type Changes = Awaited<ReturnType<ReturnType<typeof replayCache>["changes"]>>;
+
+/** Whether two edits changed the same part of a page, or that can't be told. */
+const sharesChange = (one: Changes, other: Changes) =>
+  !one ||
+  !other ||
+  [...other].some(([id, names]) => {
+    const mine = one.get(id);
+    return (
+      !!mine &&
+      (mine.has("clip") ||
+        names.has("clip") ||
+        [...names].some((name) => mine.has(name)))
+    );
+  });
+
+type Conflict = NonNullable<
+  Awaited<ReturnType<ReturnType<typeof replayPlan>["add"]>>
+>;
+
+/** What a clip's place on the timeline is made of, as `historyChanges` names it. */
+const PLACE =
+  /^(?:clip|data-(?:start|duration|track-index|link|transition-.*))$/;
+
+/**
+ * The later edits that changed what `step` changed, or a clip its undo would collide with. Each is
+ * marked with whether the step is sure to stay blocked while that edit stands.
+ */
+async function editsInTheWay(
+  cache: ReturnType<typeof replayCache>,
+  step: Entry,
+  later: ReturnType<typeof relatedEdits>,
+  { files, clips, settingsClash, setAgainBy }: Conflict,
+) {
+  const found = new Map<Entry, boolean>();
+  const add = (entry: Entry, sure = false) =>
+    found.set(entry, sure || found.get(entry) === true);
+  const moves: Entry[] = [];
+  for (const path of files) {
+    const own = step.files.find((file) => file.path === path);
+    const rows = later.flatMap(({ entry, files }) => {
+      const file = files.find((file) => file.path === path);
+      return file ? [{ entry, file }] : [];
+    });
+    if (path === PROJECT_DOCUMENT_PATH) {
+      if (!settingsClash) continue;
+      const read = async (hash: string | null | undefined) => {
+        const document = hash ? await cache.document(hash) : undefined;
+        return document?.success ? document.data : undefined;
+      };
+      const before = await read(own?.before);
+      const after = await read(own?.after);
+      const works = async (hash: string | null) => {
+        const standing = await read(hash);
+        return (
+          !!before &&
+          !!after &&
+          !!standing &&
+          reverseDocument(before, after, standing) !== null
+        );
+      };
+      // Without an edit that set them again, only the last one to break the undo counts.
+      let broke = rows.find(({ entry }) => entry === setAgainBy)?.entry;
+      for (const { entry, file } of broke ? [] : rows)
+        if ((await works(file.before)) && !(await works(file.after)))
+          broke = entry;
+      if (broke) add(broke, true);
+      continue;
+    }
+    if (!own || !/\.html?$/i.test(path)) {
+      for (const { entry } of rows) add(entry);
+      continue;
+    }
+    const changed = await cache.changes(own);
+    const cuts =
+      !!changed && [...changed.values()].some((names) => names.has("clip"));
+    // An edit is surely in the way when no other one changed the same start or collision.
+    const sharing = new Map<string | string[], Entry[]>();
+    const share = (key: string | string[], entry: Entry) =>
+      sharing.set(key, [...(sharing.get(key) ?? []), entry]);
+    for (const { entry, file } of rows) {
+      const changes = await cache.changes(file);
+      if (!changed || !changes) {
+        add(entry);
+        continue;
+      }
+      for (const [id, names] of changes) {
+        const mine = changed.get(id);
+        if (!mine) continue;
+        const shared = [...names].filter((name) => mine.has(name));
+        if (id && names.has("clip")) add(entry, true);
+        else if (shared.length === 1 && shared[0] === "data-start")
+          share(id, entry);
+        else if (shared.length) add(entry, !shared.includes("outside"));
+        // A cut shortens a clip, and is only joined again when its pieces still match.
+        else if (mine.has("clip") || (cuts && mine.has("data-duration")))
+          add(entry);
+      }
+      const places = new Map(
+        [...changes].filter(([, names]) =>
+          [...names].some((name) => PLACE.test(name)),
+        ),
+      );
+      if (places.size) moves.push(entry);
+      for (const collision of clips) {
+        const placed = collision.flatMap((id) => places.get(id) ?? []);
+        // A clip it added can be a piece of one that was already in the way.
+        if (placed.some((names) => names.has("clip"))) add(entry);
+        if (placed.length) share(collision, entry);
+      }
+    }
+    for (const entries of sharing.values())
+      for (const entry of entries)
+        add(entry, entries.length === 1 && !found.has(entry));
+  }
+  if (!found.size) for (const entry of moves) add(entry);
+  // An edit that changed the page around its clips can need every later one undone.
+  if (!found.size)
+    for (const row of later)
+      if (row.files.some(({ path }) => files.includes(path))) add(row.entry);
+  return found;
 }
 
 type Actor = ReturnType<typeof historyActor>;
@@ -793,13 +993,10 @@ export async function replayHistory(
             return hash;
           };
           const prepare = async () => {
-            if (
-              input.withEntries &&
-              (!isOwner(who) || direction !== "undo" || !input.entryId)
-            )
+            if (input.withEntries && (direction !== "undo" || !input.entryId))
               throw new HttpError(
                 409,
-                "Only the owner can confirm a grouped undo.",
+                "Undoing edits together needs the entryId of the edit to undo.",
               );
             const next = historyCandidate(entries, direction, who, skipped);
             if (
@@ -847,7 +1044,7 @@ export async function replayHistory(
             skipEntryId = ordinaryOwnerUndo ? target.id : undefined;
             const skip = skipEntryId ? { skipEntryId } : {};
             if (input.skip) {
-              await recordHistorySkip(project, skipped, target.id, entries);
+              await recordHistorySkips(project, skipped, [target.id], entries);
               skipped.add(target.id);
               const after = historyCandidate(entries, "undo", who, skipped);
               skippedEdit = {
@@ -881,23 +1078,24 @@ export async function replayHistory(
               );
             label = original.label;
             originalId = original.id;
-            const cache = replayCache(history);
+            const cache = replayCache(project, history);
             const plan = replayPlan(cache, currentHash);
             const replay =
               !input.entryId || next?.id === target.id
                 ? "ordinary"
                 : "explicit";
+            const mounting = await mountingEntries(entries, original, (hash) =>
+              cache.text(hash),
+            );
             const later = relatedEdits(
               entries,
               target,
               original,
               direction,
-              await mountingEntries(entries, original, (hash) =>
-                cache.text(hash),
-              ),
+              mounting,
             );
-            const conflicts = await plan.add(target, original, replay, later);
-            if (!conflicts.length) {
+            const conflict = await plan.add(target, original, replay, later);
+            if (!conflict) {
               if (input.withEntries)
                 throw new HttpError(
                   409,
@@ -911,11 +1109,15 @@ export async function replayHistory(
                 );
               return plan;
             }
-            const related = (rows: typeof later, files: string[]) =>
-              rows.filter((row) =>
-                row.files.some(({ path }) => files.includes(path)),
-              );
-            const blocking = related(later, conflicts);
+            const byId = lineage(entries);
+            const rootOf = (entry: Entry) => byId.get(entry.id)!.root;
+            /** Where a standing edit was last applied: by its own entry or its latest redo. */
+            const appliedAt = (edit: Entry) =>
+              entries.findLastIndex((entry) => rootOf(entry) === edit);
+            const positionOf = (entry: Entry) =>
+              rootOf(entry).undone
+                ? entries.indexOf(entry)
+                : appliedAt(rootOf(entry));
             const describe = ({ id, label, who: author }: Entry) => ({
               id,
               label,
@@ -923,6 +1125,7 @@ export async function replayHistory(
             });
             const canGroup = (entry: Entry) =>
               editable(entry) &&
+              (isOwner(who) || belongsTo(entry, who)) &&
               !isMediaOperation(entry) &&
               entry.files.every(
                 ({ before, after, path }) =>
@@ -931,37 +1134,52 @@ export async function replayHistory(
                   !protectedPath(path) &&
                   !isMediaItem(path),
               );
-            let together: ReturnType<typeof replayPlan> | undefined;
-            let timedOut = false;
-            // Test the proposed inverses against a virtual project, newest first. Inverses are
-            // cached by the files they read, so a replan only pays for the steps that changed.
-            // The search is bounded by computed inverses, not time, so a loaded machine finds the same group.
+            // The search is bounded by parsed compositions, not time, so a loaded machine finds the same group.
             let steps = GROUP_PLAN_STEPS;
             const validated = new Set<string>();
-            const planGroup = async (selected: ReadonlySet<string>) => {
+            /**
+             * Undoes the selected edits, newest first, then the target, against a virtual project.
+             * Inverses are cached by the files they read. Undefined once the search is out of steps.
+             */
+            const planGroup = async (selected: ReadonlySet<Entry>) => {
               const combined = replayPlan(cache, currentHash);
-              const inverse = entries
-                .filter(({ id }) => selected.has(id))
-                .reverse();
-              const reverted = new Set<string>();
-              for (const entry of [...inverse, target]) {
+              const reverted = new Set<Entry>();
+              const order = [...selected].toSorted(
+                (a, b) => appliedAt(b) - appliedAt(a),
+              );
+              for (const edit of [...order, target]) {
                 if (steps <= 0) return;
-                if (!validated.has(entry.id)) {
-                  await validatePaths(project, entry);
-                  validated.add(entry.id);
+                if (edit !== target && !validated.has(edit.id)) {
+                  await validatePaths(project, edit);
+                  validated.add(edit.id);
                 }
-                const active = entries.filter(({ id }) => !reverted.has(id));
-                const rows = relatedEdits(active, entry, entry, "undo");
-                const computed = cache.reversals.size;
-                const files = await combined.add(entry, entry, "group", rows);
-                steps -= cache.reversals.size - computed;
-                if (files.length) return { rows, files };
-                reverted.add(entry.id);
+                const active = entries.filter(
+                  (entry) => !reverted.has(rootOf(entry)),
+                );
+                const rows =
+                  edit === target
+                    ? relatedEdits(
+                        active,
+                        target,
+                        original,
+                        direction,
+                        mounting,
+                      )
+                    : relatedEdits(active, edit, edit, "undo");
+                const computed = cache.timeline.parsed();
+                const conflict = await combined.add(
+                  edit,
+                  edit === target ? original : edit,
+                  "group",
+                  rows,
+                );
+                steps -= cache.timeline.parsed() - computed;
+                if (conflict) return { edit, rows, conflict };
+                reverted.add(edit);
               }
               return { combined };
             };
-            const groupable =
-              isOwner(who) && direction === "undo" && canGroup(original);
+            const groupable = direction === "undo" && canGroup(original);
             if (input.withEntries) {
               // The user confirmed this exact group, so plan it once instead of searching again.
               const confirmed = input.withEntries.flatMap(
@@ -973,10 +1191,10 @@ export async function replayHistory(
                 confirmed.every(
                   (entry) =>
                     !entry.undone &&
-                    entries.indexOf(entry) > entries.indexOf(target) &&
+                    appliedAt(entry) > appliedAt(original) &&
                     canGroup(entry),
                 )
-                  ? await planGroup(new Set(input.withEntries))
+                  ? await planGroup(new Set(confirmed))
                   : undefined;
               const planned = attempt?.combined?.steps
                 .slice(0, -1)
@@ -991,46 +1209,116 @@ export async function replayHistory(
                 "The edits in the way changed. Use Undo again.",
               );
             }
-            if (groupable) {
-              const selected = new Set<string>();
-              let candidates = blocking;
-              while (selected.size < 100) {
-                const row = candidates.at(-1);
-                if (!row || !canGroup(row.entry) || selected.has(row.entry.id))
-                  break;
-                selected.add(row.entry.id);
-                const attempt = await planGroup(selected);
-                if (!attempt) {
-                  timedOut = true;
-                  break;
-                }
-                if (attempt.combined) {
-                  together = attempt.combined;
-                  break;
-                }
-                candidates = related(attempt.rows, attempt.files);
+            let together: ReturnType<typeof replayPlan> | undefined;
+            let timedOut = false;
+            const inTheWay = new Set<Entry>();
+            const selected = new Set<Entry>();
+            /** The edits that can't be undone while each of these stands. */
+            const needed = new Map<Entry, Set<Entry>>();
+            const isSure = (edit: Entry) =>
+              [...(needed.get(edit) ?? [])].some(
+                (other) => other === target || selected.has(other),
+              );
+            const canUndo = (entry: Entry) =>
+              !rootOf(entry).undone && editable(rootOf(entry));
+            let blocked: NonNullable<Awaited<ReturnType<typeof planGroup>>> = {
+              edit: target,
+              rows: later,
+              conflict,
+            };
+            const ruledOut = new Set<Entry>();
+            let named: Entry[] | undefined;
+            while (blocked.conflict) {
+              const stuck = blocked.edit;
+              const found = await editsInTheWay(
+                cache,
+                stuck,
+                blocked.rows.filter(
+                  ({ entry }) =>
+                    !ruledOut.has(rootOf(entry)) &&
+                    !selected.has(rootOf(entry)),
+                ),
+                blocked.conflict,
+              );
+              const all = [...found.keys()];
+              const sure = all.filter((entry) => found.get(entry));
+              const unsure = all.filter(canUndo);
+              // An older edit that was redone since is rarely in the way, and undoing it can add a conflict.
+              const newer = unsure.filter(
+                (entry) =>
+                  byId.get(rootOf(entry).id)!.index >
+                  byId.get(rootOf(stuck).id)!.index,
+              );
+              const next =
+                [sure, newer, unsure, all].find((entries) => entries.length) ??
+                [];
+              const end = next.findIndex((entry) => !canUndo(entry)) + 1;
+              for (const entry of end ? next.slice(0, end) : next) {
+                const edit = rootOf(entry);
+                inTheWay.add(edit.undone ? entry : edit);
+                if (!canUndo(entry)) continue;
+                selected.add(edit);
+                if (sure.length)
+                  needed.set(edit, (needed.get(edit) ?? new Set()).add(stuck));
               }
-              // A newer row can touch the same file without contributing to the conflict.
-              // Remove it if the remaining inverses still resolve the block. Out of steps,
-              // the group found so far still resolves it, so it is offered as it is.
-              if (together && selected.size > 1) {
-                for (const id of [...selected]) {
-                  selected.delete(id);
-                  const attempt = await planGroup(selected);
-                  if (attempt?.combined) together = attempt.combined;
-                  else selected.add(id);
-                  if (!attempt) break;
+              if (end || !next.length) {
+                // Others were only tried. When nothing is left to undo first, the edit that started it is named.
+                const names = [...inTheWay].toSorted(
+                  (a, b) => positionOf(a) - positionOf(b),
+                );
+                named ??= end
+                  ? names.filter((entry) => !canUndo(entry) || isSure(entry))
+                  : names.slice(0, 1);
+                if (end && !sure.length) {
+                  // None of these can be undone, and one of the others may be in the way instead.
+                  for (const entry of next) ruledOut.add(rootOf(entry));
+                  continue;
+                }
+                if (stuck === target || isSure(stuck)) break;
+                // The edit that can't be undone may not be in the way at all.
+                ruledOut.add(stuck);
+                selected.delete(stuck);
+              }
+              const attempt =
+                selected.size <= steps ? await planGroup(selected) : undefined;
+              if (!attempt) {
+                timedOut = true;
+                break;
+              }
+              blocked = attempt;
+            }
+            if (blocked.combined) {
+              let { combined } = blocked;
+              // Changing the same clip doesn't always put an edit in the way, so try without the
+              // unsure ones, oldest first. Leaving one out can free another.
+              for (let left = 0; left !== selected.size;) {
+                left = selected.size;
+                for (const edit of [...selected].toSorted(
+                  (a, b) => appliedAt(a) - appliedAt(b),
+                )) {
+                  if (!selected.has(edit) || isSure(edit)) continue;
+                  // One it stood in the way of may have been undone only for its sake.
+                  const kept = new Set(selected);
+                  let attempt: Awaited<ReturnType<typeof planGroup>>;
+                  let blocked: Entry | undefined = edit;
+                  while (blocked && blocked !== target) {
+                    kept.delete(blocked);
+                    attempt = kept.size ? await planGroup(kept) : undefined;
+                    blocked = attempt?.edit;
+                  }
+                  if (!attempt?.combined) continue;
+                  combined = attempt.combined;
+                  for (const other of selected)
+                    if (!kept.has(other)) selected.delete(other);
                 }
               }
+              named = [...selected].toSorted(
+                (a, b) => appliedAt(a) - appliedAt(b),
+              );
+              if (groupable && named.every(canGroup)) together = combined;
             }
             const ids = together?.steps.slice(0, -1).map(({ id }) => id);
-            const blockers = ids?.length
-              ? ids
-                  .flatMap(
-                    (id) => entries.find((entry) => entry.id === id) ?? [],
-                  )
-                  .reverse()
-              : blocking.map(({ entry }) => entry);
+            const blockers = named ?? [...inTheWay];
             const latest = blockers.at(-1);
             throw new ReplayConflict(
               timedOut
@@ -1039,9 +1327,9 @@ export async function replayHistory(
                   ? `Can't ${direction} ${original.label}. The project changed since. You can move the file from Media.`
                   : latest
                     ? `Can't ${direction} ${shownLabel(original.label)} by itself. ${actorName(latest.who, who)} made a related edit: ${shownLabel(latest.label)}.`
-                    : `Can't ${direction} ${shownLabel(original.label)}. Newer changes affect ${conflicts.join(", ")}.`,
+                    : `Can't ${direction} ${shownLabel(original.label)}. Newer changes affect ${conflict.files.join(", ")}.`,
               {
-                files: conflicts,
+                files: conflict.files,
                 newer: blockers.map(({ id }) => id),
                 blocking: blockers.map(describe),
                 ...(ids?.length

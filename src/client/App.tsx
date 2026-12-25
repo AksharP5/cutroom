@@ -35,6 +35,7 @@ import type {
 } from "../shared/editor";
 import type { DesktopUpdateState } from "../desktop/updater";
 import { ApiError, api, json, subscribeProjectEvents } from "./api";
+import { EventStream } from "./eventStream";
 import { toFrames } from "../shared/timeline/apply";
 import { version } from "../shared/version";
 import { ChatPanel } from "./components/ChatPanel";
@@ -69,7 +70,9 @@ import type { MenuItem } from "./components/menu";
 import { useProblems } from "./lint";
 import { ROOT_COMPOSITION, useTimeline } from "./edit/timeline";
 import { useHoldShuttle } from "./edit/holdKey";
+import { transport } from "./edit/transport";
 import { usePipeline } from "./pipeline/setting";
+import { hasFiles, pageDrag } from "./timeline/mediaDrag";
 import "./edit/shell.css";
 
 const EditPage = lazy(() =>
@@ -111,6 +114,19 @@ class EditorBoundary extends Component<
       );
     return this.props.children;
   }
+}
+
+/** Hears Play before the editor is there to, so the project plays once it can. */
+function PlayWhileOpening() {
+  useEffect(() => {
+    transport.open();
+  }, []);
+  useKeymap({
+    controlPlayToggle: () => transport.dispatch({ type: "toggle" }),
+    controlPlayForward: () =>
+      transport.dispatch({ type: "shuttle", dir: "forward", fast: false }),
+  });
+  return null;
 }
 
 function projectFromHash() {
@@ -218,8 +234,6 @@ export function App() {
     leftLayout === "split" && chosenPanel === "media" ? "agent" : chosenPanel;
   const showPanel = (panel: typeof chosenPanel) =>
     useWorkspace.setState({ left: true, leftPanel: panel });
-  // Chromium offers an image dragged within the page as Files too; only a drag from outside imports.
-  const pageDrag = useRef(false);
   useEffect(() => {
     const start = () => (pageDrag.current = true);
     const end = () => (pageDrag.current = false);
@@ -236,8 +250,8 @@ export function App() {
   useEffect(() => {
     const takes = (event: DragEvent) =>
       !event.defaultPrevented &&
-      !pageDrag.current &&
-      !!event.dataTransfer?.types.includes("Files");
+      !!event.dataTransfer &&
+      hasFiles(event.dataTransfer);
     const over = (event: DragEvent) => {
       if (!takes(event)) return;
       event.preventDefault();
@@ -361,7 +375,10 @@ export function App() {
   useEffect(() => {
     const closing = new AbortController();
     projectRequests.current = closing;
-    return () => closing.abort();
+    return () => {
+      closing.abort();
+      transport.close();
+    };
   }, [projectId]);
   const project = projects?.find((item) => item.id === projectId);
   const title = project ? `${project.name} · Cutroom` : "Cutroom";
@@ -427,7 +444,7 @@ export function App() {
 
   useEffect(() => {
     if (projectId) return;
-    const open = new EventSource("/api/cutroom/events");
+    const open = new EventStream("/api/cutroom/events");
     return () => open.close();
   }, [projectId]);
 
@@ -448,6 +465,7 @@ export function App() {
         );
         return;
       }
+      if (next !== current) clearToasts();
       setProjectId(next);
     };
     window.addEventListener("hashchange", change);
@@ -461,29 +479,43 @@ export function App() {
     attachmentResolve.current = null;
     setPicker((current) => (current === "directory" ? current : null));
     context.current = null;
+    let told = false;
+    /** Leaves a project whose folder is gone and asks where it went, or says so once over unsaved work. */
+    const askIfGone = async () => {
+      if (told || !projectId || !(await folderGone(projectId))) return false;
+      const listed = await loadProjects().catch(() => []);
+      const gone = listed.find((item) => item.id === projectId);
+      if (told || !gone || activeProjectId.current !== projectId) return false;
+      const unsaved = useWorkspace.getState().unsavedWork?.();
+      if (unsaved) {
+        told = true;
+        showToast(
+          `This project's folder was moved. ${unsaved}, then open the project from Home.`,
+        );
+        return true;
+      }
+      window.location.hash = "";
+      setProjectId(null);
+      clearToasts();
+      setLost(gone);
+      return true;
+    };
     void refreshDocument().catch(async (error: unknown) => {
       if (
-        projectId &&
         error instanceof ApiError &&
         error.status === 404 &&
-        (await folderGone(projectId))
-      ) {
-        const listed = await loadProjects().catch(() => []);
-        const gone = listed.find((item) => item.id === projectId);
-        if (gone && activeProjectId.current === projectId) {
-          window.location.hash = "";
-          setProjectId(null);
-          clearToasts();
-          setLost(gone);
-          return;
-        }
-      }
+        (await askIfGone())
+      )
+        return;
       showToast(error instanceof Error ? error.message : String(error));
     });
     useWorkspace.setState({ fileChanges: {}, fileListingCompositions: {} });
     if (!projectId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline = 0;
+    const checkFolder = () => void askIfGone();
+    const stopGone = subscribeProjectEvents(projectId, "gone", checkFolder);
+    window.addEventListener("focus", checkFolder);
     const stop = subscribeProjectEvents(projectId, "message", (event) => {
       try {
         const payload = z
@@ -547,9 +579,17 @@ export function App() {
         Math.max(0, Math.min(100, deadline - now)),
       );
     });
+    const stopReconnected = subscribeProjectEvents(
+      projectId,
+      "reconnected",
+      () => void refreshDocument().catch(() => {}),
+    );
     return () => {
       clearTimeout(timer);
+      window.removeEventListener("focus", checkFolder);
+      stopGone();
       stop();
+      stopReconnected();
     };
   }, [projectId, refreshDocument, loadProjects]);
 
@@ -595,8 +635,9 @@ export function App() {
     projectOpening.current = operation;
     const gone = await folderGone(next.id);
     if (projectOpening.current !== operation) return;
-    if (gone) setLost(next);
-    else openProject(next);
+    if (!gone) return openProject(next);
+    projectOpening.current = null;
+    setLost(next);
   }
   async function removeProject(item: Project) {
     const gone = await folderGone(item.id);
@@ -848,6 +889,7 @@ export function App() {
           </div>
         </header>
       )}
+      {projectId && !projects && <PlayWhileOpening />}
       {!project ? (
         projects &&
         homeListed &&
@@ -933,11 +975,7 @@ export function App() {
             aria-label="Project workspace"
             // Files dragged from outside open Media, which takes them with its own checks.
             onDragEnter={(event) => {
-              if (
-                leftLayout === "focus" &&
-                !pageDrag.current &&
-                event.dataTransfer.types.includes("Files")
-              )
+              if (leftLayout === "focus" && hasFiles(event.dataTransfer))
                 showPanel("media");
             }}
           >
@@ -1145,6 +1183,7 @@ export function App() {
                   fallback={
                     <>
                       {editorHead}
+                      <PlayWhileOpening />
                       <div className="editor-loading">
                         <span>Opening editor</span>
                         <div className="loading-line" />

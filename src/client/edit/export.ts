@@ -5,6 +5,7 @@ import {
   ExportJobSchema,
   exportRange,
   RendersSchema,
+  ResolveExportJobSchema,
   ResolveExportSchema,
   retimeFrames,
 } from "../../shared/export";
@@ -13,6 +14,7 @@ import type {
   ExportOptions,
   ExportQuality,
   ResolveExport,
+  ResolveExportJob,
 } from "../../shared/export";
 import { useWorkspace } from "../workspace";
 import { trackRows } from "../timeline/math";
@@ -62,13 +64,15 @@ export interface ExportJob {
 export const useExport = create(() => ({
   job: null as ExportJob | null,
   controlError: "",
+  /** The Resolve export running in the open project. Its layers also run as `job`, one at a time. */
+  resolveJob: null as ResolveExportJob | null,
   /** Each project's Resolve export: running, its result or why it failed. */
   resolveExports: {} as Record<
     string,
     "working" | ResolveExport | Error | null | undefined
   >,
 }));
-export const exportActive = (job: ExportJob | null) =>
+export const exportActive = (job: Pick<ExportJob, "status"> | null) =>
   job !== null && ["starting", "rendering", "cancelling"].includes(job.status);
 export const checkingExport = (job: ExportJob) =>
   job.checks?.status === "checking" ||
@@ -157,6 +161,30 @@ function receiveExport(job: z.infer<typeof ExportJobSchema>) {
   useWorkspace.setState({ exporting: job.status === "rendering" });
 }
 
+/** Ends a project's Resolve export with its result or why it failed; null when it was stopped. */
+export const settleResolveExport = (
+  projectId: string,
+  outcome: ResolveExport | Error | null,
+) =>
+  useExport.setState(({ job, resolveJob, resolveExports }) => ({
+    job: job?.projectId === projectId ? null : job,
+    resolveJob: resolveJob?.projectId === projectId ? null : resolveJob,
+    resolveExports: { ...resolveExports, [projectId]: outcome },
+  }));
+
+function receiveResolveExport(job: ResolveExportJob) {
+  if (job.status === "rendering") {
+    useExport.setState({ resolveJob: job });
+    return;
+  }
+  // The request that started this export may have settled it already.
+  if (useExport.getState().resolveJob?.jobId !== job.jobId) return;
+  settleResolveExport(
+    job.projectId,
+    job.result ?? (job.error === null ? null : new Error(job.error)),
+  );
+}
+
 /** Discover jobs created by another editor or MCP client, including on reconnect. */
 export function observeExports(projectId: string) {
   const closing = new AbortController();
@@ -164,8 +192,11 @@ export function observeExports(projectId: string) {
     if (!closing.signal.aborted) receiveExport(job);
   };
   const stop = subscribeProjectEvents(projectId, "export", (event) => {
-    const parsed = ExportJobSchema.safeParse(JSON.parse(String(event.data)));
+    const value: unknown = JSON.parse(String(event.data));
+    const parsed = ExportJobSchema.safeParse(value);
     if (parsed.success) observe(parsed.data);
+    const resolving = ResolveExportJobSchema.safeParse(value);
+    if (resolving.success) receiveResolveExport(resolving.data);
   });
   const refresh = async () => {
     const current = useExport.getState().job;
@@ -203,6 +234,10 @@ export function observeExports(projectId: string) {
     closing.abort();
     stop();
     stopReady();
+    // An export that ends while nothing follows it would otherwise show as running for good.
+    useExport.setState(({ resolveJob }) =>
+      resolveJob?.projectId === projectId ? { resolveJob: null } : {},
+    );
   };
 }
 
@@ -450,6 +485,16 @@ export async function exportProject(
       });
     }
   }
+}
+
+/** Stops the whole Resolve export, not only the layer it is rendering. */
+export async function cancelResolveExport(job: ResolveExportJob) {
+  const stopped = await renderApi(
+    `/render/${encodeURIComponent(job.jobId)}/cancel`,
+    ResolveExportJobSchema,
+    { method: "POST" },
+  );
+  if (stopped.status === "cancelled") settleResolveExport(job.projectId, null);
 }
 
 export async function cancelExport() {

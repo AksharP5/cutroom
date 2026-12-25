@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   CallToolRequestSchema,
   CancelledNotificationSchema,
+  ErrorCode,
   isJSONRPCRequest,
 } from "@modelcontextprotocol/sdk/types.js";
 import type {
@@ -70,6 +71,7 @@ import { registerLayerTextTools } from "./layerTextTools";
 import { registerFontTools } from "./fontTools";
 import { registerLibraryTools } from "./libraryTools";
 import { registerWebMediaTools } from "./webMediaTools";
+import { registerBeatTools } from "./beatTools";
 import { registerGradeTools } from "./gradeTools";
 import { registerMatteTools } from "./matteTools";
 import {
@@ -430,9 +432,9 @@ export function createMcpServer(options: McpOptions = {}) {
       inputSchema: { ...project, ...MediaSourcesPageSchema.shape },
       annotations: readOnly,
     },
-    ({ projectId, limit, offset }) =>
+    ({ projectId, limit, offset, composition }) =>
       request(
-        `/projects/${id(projectId)}/media/sources?${new URLSearchParams({ limit: String(limit), offset: String(offset) })}`,
+        `/projects/${id(projectId)}/media/sources?${new URLSearchParams({ limit: String(limit), offset: String(offset), ...(composition !== undefined && { composition }) })}`,
       ),
   );
   registry.registerTool(
@@ -661,7 +663,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_rename",
     {
       description:
-        "Rename a media file in its folder and point every reference in the project's sources at the new name, as one undo step. Keep the file extension. Agent instructions, tool configuration, and hidden files are never rewritten.",
+        "Rename a media, CSS, script or JSON file, or a scene in a folder, and point every reference in the project's sources at the new name, as one undo step. Keep the file extension. Agent instructions, tool configuration, and hidden files are never rewritten.",
       inputSchema: MediaRenameSchema.extend(project),
       annotations: edit,
     },
@@ -716,7 +718,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_remove",
     {
       description:
-        "Move a media file to the project's trash folder, where it stays recoverable; history_undo moves it back. A file used by clips or composition CSS/scripts is refused with its use count unless confirmUsed is true. Those clips stay on the timeline and play nothing until the file is back.",
+        "Move a media or source file to the project's trash folder, where it stays recoverable; history_undo moves it back. A file used by clips or composition CSS/scripts is refused with its use count unless confirmUsed is true. Those clips stay on the timeline and play nothing until the file is back.",
       inputSchema: MediaRemoveSchema.extend(project),
       annotations: edit,
     },
@@ -788,7 +790,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcripts_list",
     {
       description:
-        "Read each transcript's words with their source timings, cut state and timeline positions in seconds. Pass transcriptId for one transcript and from/to for a stretch of the timeline. detail words lists each word: id, text, source start and end, cut, timelineStart and timelineEnd (null when cut). detail lines gives one line of text per subtitle cue, or per sentence and wherever the recording pauses for 0.8 seconds or more, so a false start and its retake read apart, as \"12.40-15.10 cue-5-1..cue-5-7 So [um] we keep going\": its timeline span (cut when every word is), its first and last word ids, and its words, cut ones in brackets. A line's ids run in transcript order; read the line's stretch with detail words for the ids between. auto, the default, lists words while they stay under 64 KB, about 400 words, and gives lines past that. A cut word sits where restoring it would put it. wordCount, cutCount and duration cover the whole transcript.",
+        'Read each transcript\'s words with their source timings, cut state and timeline positions in seconds. Pass transcriptId for one transcript and from/to for a stretch of the timeline. detail words lists each word: id, text, source start and end, cut, timelineStart and timelineEnd (null when cut). detail lines gives one line of text per subtitle cue, or per sentence and wherever the recording pauses for 0.8 seconds or more, so a false start and its retake read apart, as "12.40-15.10 cue-5-1..cue-5-7 So [um] we keep going": its timeline span (cut when every word is), its first and last word ids, and its words, cut ones in brackets. A line\'s ids run in transcript order; read the line\'s stretch with detail words for the ids between. auto, the default, lists words while they stay under 64 KB, about 400 words, and gives lines past that. A cut word sits where restoring it would put it. repeats lists words that play twice in a row in the stretch, such as "on the, on the", each with its time and the wordIds of the first saying, ready for transcript_edit to cut; some are meant, such as "very, very", so read each one first. It names 50 at most, with repeatCount for the total past that. wordCount, cutCount and duration cover the whole transcript.',
       inputSchema: {
         ...project,
         transcriptId: z
@@ -833,7 +835,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_edit",
     {
       description:
-        "Cut or restore selected word IDs, or tighten pauses. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. Tighten with `leave` seconds shortens every pause longer than that between two neighbouring words to `leave`, within a frame, as one ripple delete and one undo step: the pauses between the given wordIds, or the whole script without them. Leave a word out to keep the pauses either side of it. Where the shortened pause's edge would land on sound, the stretch it removes slides to the quietest place in the pause. Tightening again changes nothing. Its reply gives `tightened`, the number of pauses shortened, and `removedSeconds` in place of `removed`. It keeps a pause where a clip that can't be cut plays, such as a title the page animates, and gives the number kept as `left`. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
+        "Cut or restore selected word IDs, or tighten pauses. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Silence under 0.5 s that a cut would leave as a clip with no words goes with it, and a restore brings it back. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. Tighten with `leave` seconds shortens every pause longer than that between two neighbouring words to `leave`, within a frame, as one ripple delete and one undo step: the pauses between the given wordIds, or the whole script without them. Leave a word out to keep the pauses either side of it. Where the shortened pause's edge would land on sound, the stretch it removes slides to the quietest place in the pause. Tightening again changes nothing. Its reply gives `tightened`, the number of pauses shortened, and `removedSeconds` in place of `removed`. It keeps a pause where a clip that can't be cut plays, such as a title the page animates, and gives the number kept as `left`. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
       inputSchema: ScriptEditFieldsSchema.extend(transcript),
       annotations: edit,
     },
@@ -899,6 +901,7 @@ export function createMcpServer(options: McpOptions = {}) {
   registerWebMediaTools(registry, request);
   registerFontTools(registry, request);
   registerGradeTools(registry, request);
+  registerBeatTools(registry, request);
   registerJoinTools(registry, request);
   registerLibraryTools(registry, request);
   registerMatteTools(registry, request);
@@ -921,12 +924,21 @@ export function createMcpServer(options: McpOptions = {}) {
       {
         description:
           action === "undo"
-            ? "Undo this session's most recent applied edit, or select one of its edits by entryId."
+            ? "Undo this session's most recent applied edit, or select one of its edits by entryId. When later edits of this session are in the way, the refusal has conflict.undoTogether: pass its entryId and withEntries to undo them all together. Another author's edit in the way is named, and never undone."
             : "Redo this session's most recently undone edit, or pass the exact undo entryId.",
         inputSchema: {
           ...project,
           entryId: z.string().optional(),
           requestId: z.uuid().optional(),
+          ...(action === "undo" && {
+            withEntries: z
+              .array(z.string())
+              .min(1)
+              .optional()
+              .describe(
+                "The later edits to undo with entryId, exactly as conflict.undoTogether lists them",
+              ),
+          }),
         },
         annotations: edit,
       },
@@ -961,6 +973,12 @@ const sessionClock = {
   },
 };
 
+/** How to end each call that has no answer yet. `batched` when others share its request. */
+type OpenCalls = Map<
+  RequestId,
+  { end(response: Response): void; batched: boolean }
+>;
+
 export function createMcpHttpHandler(
   options: McpOptions = {},
   clock = sessionClock,
@@ -971,8 +989,7 @@ export function createMcpHttpHandler(
       server: ReturnType<typeof createMcpServer>;
       transport: WebStandardStreamableHTTPServerTransport;
       active: number;
-      /** How to end each call that has no answer yet. */
-      calls: Map<RequestId, (response: Response) => void>;
+      calls: OpenCalls;
       cancelExpiry(): void;
     }
   >();
@@ -989,7 +1006,7 @@ export function createMcpHttpHandler(
           sessions.set(id, created);
         },
       });
-      const calls = new Map<RequestId, (response: Response) => void>();
+      const calls: OpenCalls = new Map();
       const created = {
         server,
         transport,
@@ -999,7 +1016,7 @@ export function createMcpHttpHandler(
       };
       transport.onclose = () => {
         created.cancelExpiry();
-        for (const end of calls.values()) end(sessionNotFound());
+        for (const { end } of calls.values()) end(sessionNotFound());
         if (transport.sessionId) sessions.delete(transport.sessionId);
       };
       await server.connect(transport);
@@ -1027,7 +1044,10 @@ export function createMcpHttpHandler(
         });
       for (const { id } of requested) {
         ids.push(id);
-        current.calls.set(id, ended.resolve);
+        current.calls.set(id, {
+          end: ended.resolve,
+          batched: requested.length > 1,
+        });
       }
       const response = await Promise.race([
         current.transport.handleRequest(request, { parsedBody }),
@@ -1036,10 +1056,19 @@ export function createMcpHttpHandler(
       // The library never answers a cancelled call, whose request would stay open for good.
       for (const message of messages) {
         const { data } = CancelledNotificationSchema.safeParse(message);
-        if (data?.params.requestId !== undefined)
-          current.calls.get(data.params.requestId)?.(
-            new Response(null, { status: 202 }),
-          );
+        const id = data?.params.requestId;
+        if (id === undefined) continue;
+        const call = current.calls.get(id);
+        if (!call?.batched) {
+          call?.end(new Response(null, { status: 202 }));
+          continue;
+        }
+        // The rest of its batch still gets answers, once every call in it has one.
+        await current.transport.send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: ErrorCode.ConnectionClosed, message: "Cancelled." },
+        });
       }
       if (!current.transport.sessionId || request.method === "DELETE")
         await current.server.close();

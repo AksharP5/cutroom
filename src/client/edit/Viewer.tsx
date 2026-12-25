@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { z } from "zod";
 import { flushSync } from "react-dom";
 import {
   PREVIEW_FRAME_TIMEOUT,
@@ -51,6 +52,7 @@ import {
 import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
 import { transport, useTransport } from "./transport";
+import { captionLinesAt, savedCaptionLines } from "./nearbyCaptions";
 import { EmptyProject } from "./EmptyProject";
 import { useSource } from "./source";
 import { actionFor } from "../keymap";
@@ -68,12 +70,16 @@ import {
 import {
   createPageSeparation,
   createViewerWait,
+  HANDOFF_AHEAD_SECONDS,
+  HANDOFF_FADE_LEAD_MS,
+  HANDOFF_REST_MS,
   LOADING_FRAME,
   paintViewerWait,
   PLAYBACK_START_LEAD_SECONDS,
   transitionHandoff,
 } from "./viewerHandoff";
 import { editPicture, followEditPicture } from "./editFrame";
+import { followSilence } from "./silence";
 import { previewSettled } from "../lint";
 import { usePipeline } from "../pipeline/setting";
 import type { attachPipeline } from "../pipeline/pipeline";
@@ -197,14 +203,12 @@ export function Viewer({
     };
   }, [projectId, pipelineEnabled]);
   useEffect(() => recordPlayback(projectId), [projectId]);
+  useEffect(() => followSilence(projectId), [projectId]);
   useEffect(() => {
     let lastActivity = -Infinity;
     const closing = new AbortController();
-    const unsubscribe = useTransport.subscribe((state, previous) => {
-      if (state.frame === previous.frame && state.state === previous.state)
-        return;
-      if (state.state.kind === "stopped" && !usePipeline.getState().active)
-        return;
+    // Encoding previews waits while the viewer needs the processor.
+    const active = () => {
       const now = performance.now();
       if (now - lastActivity < 1000) return;
       lastActivity = now;
@@ -212,7 +216,29 @@ export function Viewer({
         method: "POST",
         signal: closing.signal,
       }).catch(() => {});
+    };
+    const unsubscribe = useTransport.subscribe((state, previous) => {
+      if (state.frame === previous.frame && state.state === previous.state)
+        return;
+      if (state.state.kind === "stopped" && !usePipeline.getState().active)
+        return;
+      active();
     });
+    const listening = { capture: true, signal: closing.signal };
+    window.addEventListener(
+      "pointermove",
+      ({ buttons }) => {
+        if (buttons) active();
+      },
+      listening,
+    );
+    window.addEventListener(
+      "keydown",
+      ({ repeat }) => {
+        if (repeat) active();
+      },
+      listening,
+    );
     return () => {
       unsubscribe();
       closing.abort();
@@ -334,6 +360,21 @@ export function Viewer({
     restoring,
     handoff.retiring,
   ]);
+
+  useEffect(() => {
+    const picture = handoff.confirmed;
+    const preview = picture && connections.current.get(picture.gen);
+    if (!preview || !pipelineActive) return;
+    const send = (frame: number | null) =>
+      preview.handBack(
+        frame === null ? null : frameTime(frame, useTransport.getState().fps),
+      );
+    send(usePipeline.getState().handsBackAt);
+    return usePipeline.subscribe(({ active, handsBackAt }, previous) => {
+      // Once it has handed back, the videos loaded for it are the ones on screen.
+      if (active && handsBackAt !== previous.handsBackAt) send(handsBackAt);
+    });
+  }, [pipelineActive, handoff.confirmed]);
 
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
@@ -532,6 +573,63 @@ export function Viewer({
       if (kind !== "loading" && kind !== "promoting") resolve();
       else settled.current = resolve;
     });
+  /** Settles once the server has said whether the page that connected last takes edits in place. */
+  const authorizing = useRef<Promise<void> | null>(null);
+  /** Called when the page being loaded connects, before it is shown. */
+  const connected = useRef<(() => void) | null>(null);
+  /**
+   * Waits for the project's first page and says whether it can take an edit made while it loads.
+   * Loading another page in its stead would start the wait again. The canvas has to cover it, as
+   * the page shows the picture from before the edit.
+   */
+  const openingPageTakesEdit = async (signal: AbortSignal) => {
+    const gen = latest.current;
+    if (
+      !pipeline.current ||
+      shownHandoff.current.confirmed ||
+      documentCompositions.current.get(gen) !== ROOT_COMPOSITION
+    )
+      return false;
+    const kept = await new Promise<boolean>((resolve) => {
+      const check = () => {
+        const { active, stopped } = usePipeline.getState();
+        if (
+          signal.aborted ||
+          stopped !== null ||
+          useTransport.getState().state.kind !== "stopped" ||
+          (!active && connections.current.has(gen))
+        )
+          done(false);
+      };
+      const stops = [
+        usePipeline.subscribe(check),
+        useTransport.subscribe(check),
+      ];
+      const done = (kept: boolean) => {
+        for (const stop of stops) stop();
+        signal.removeEventListener("abort", check);
+        connected.current = null;
+        resolve(kept);
+      };
+      signal.addEventListener("abort", check);
+      connected.current = check;
+      check();
+      // An edit saved while the server compiled the page leaves it unable to take edits.
+      void fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/isolated-preview?document=${documentId.current}-${gen}&cutroom-status=1`,
+        { signal },
+      )
+        .then((response) => response.json())
+        .then((status) => {
+          if (!z.object({ allowed: z.boolean() }).parse(status).allowed)
+            done(false);
+        })
+        .catch(() => done(false));
+      void waitForPicture().then(() => done(!!shownHandoff.current.confirmed));
+    });
+    if (kept) await authorizing.current;
+    return kept;
+  };
   /**
    * A stopped pipeline draws a saved edit from footage it reads from the server, and reading the
    * edit's document keeps a long timeline's server busy, so the picture goes first. Ends as soon as
@@ -754,6 +852,7 @@ export function Viewer({
         if (!pipeline.current?.loadedRevision)
           await pipelineDrawsEdit(closing.signal);
         if (
+          !(await openingPageTakesEdit(closing.signal)) &&
           timingEligible.current &&
           useTransport.getState().state.kind === "stopped"
         )
@@ -811,12 +910,13 @@ export function Viewer({
               PREVIEW_TIMING_TIMEOUT_MS,
             );
             let started = false;
-            const stop = useTransport.subscribe((state, previous) => {
+            const stop = useTransport.subscribe((state) => {
               // The page finishes an update it has started, even once Play stops waiting for it.
               if (started && state.state.kind === "playing") return;
+              // It finishes one before the playhead moves too.
               if (
-                state.state.kind !== "stopped" ||
-                state.frame !== previous.frame
+                state.state.kind !== "stopped" &&
+                state.state.kind !== "scrubbing"
               )
                 timing.abort();
             });
@@ -830,10 +930,12 @@ export function Viewer({
               return true;
             };
             try {
-              const { frame, fps } = useTransport.getState();
               if (
                 await preview.updateTiming(
-                  frameTime(frame, fps),
+                  () => {
+                    const { frame, fps } = useTransport.getState();
+                    return frameTime(frame, fps);
+                  },
                   timingSignal,
                   isLatest,
                   landed,
@@ -847,6 +949,7 @@ export function Viewer({
               ) {
                 // The update drew the playhead's frame, so this document is current.
                 pins.current.delete(picture.gen);
+                showCaptionLine.current?.();
                 transition({
                   type: "updated",
                   gen: picture.gen,
@@ -1184,7 +1287,13 @@ export function Viewer({
       joining.current.revision === revision
     )
       return joining.current.done;
-    preview.dropLoadingSounds();
+    const played = beneathTimeline.current;
+    const undone =
+      preview.beneath &&
+      played?.preview === preview &&
+      sameValue(savedView()?.timeline, played.timeline);
+    // An Undo's sounds may be loading already.
+    if (!undone) preview.dropLoadingSounds();
     const join = async () => {
       const read = readSavedSounds(preview);
       await pipeline.current?.planning;
@@ -1220,6 +1329,61 @@ export function Viewer({
     const preview = gen !== undefined && connections.current.get(gen);
     return preview ? { gen, preview } : null;
   };
+  // The page takes an edit after the canvas has drawn it, so the edit's caption line goes ahead
+  // with the picture.
+  const showCaptionLine = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    let last: {
+      preview: ReturnType<typeof connectPreview>;
+      lines: string;
+    } | null = null;
+    const show = () => {
+      const { byRevision } = savedCaptionLines.getState();
+      if (!last && !byRevision.size) return;
+      const preview =
+        shownPreview()?.preview ?? connections.current.get(latest.current);
+      if (last && last.preview !== preview) last = null;
+      if (!preview) return;
+      const { frame, state } = useTransport.getState();
+      const view = savedView();
+      const still = pipeline.current?.still;
+      const stopped = state.kind === "stopped" && usePipeline.getState().active;
+      // The last picture and its line stay until the canvas draws the next one.
+      if (
+        stopped &&
+        (!view || still?.revision !== view.revision || still.frame !== frame)
+      )
+        return;
+      const captions =
+        stopped &&
+        view &&
+        preview.shownSource !== pipeline.current?.drawnSource &&
+        byRevision.get(view.revision);
+      const lines = (captions && captionLinesAt(captions, view, frame)) || [];
+      const next = JSON.stringify(lines);
+      if (next === (last?.lines ?? "[]")) return;
+      last = lines.length ? { preview, lines: next } : null;
+      preview.showCaptionLines(lines);
+    };
+    const stops = [
+      savedCaptionLines.subscribe(show),
+      useTransport.subscribe(show),
+      usePipeline.subscribe(show),
+    ];
+    let attached: typeof pipeline.current = null;
+    const follow = () => {
+      if (attached === pipeline.current) return;
+      attached = pipeline.current;
+      if (attached) stops.push(attached.onChange(show));
+    };
+    stops.push(usePipeline.subscribe(follow));
+    follow();
+    showCaptionLine.current = show;
+    return () => {
+      showCaptionLine.current = null;
+      for (const stop of stops) stop();
+    };
+  }, [projectId]);
   // A paused update can outlast the time Play waits for it. Its sounds alone are ready sooner.
   useLayoutEffect(() => {
     transport.beforeWaitedStart(() => {
@@ -1406,6 +1570,17 @@ export function Viewer({
       }),
     [],
   );
+  // The browser's Back button can bring this page back from memory with its preview shut down.
+  useEffect(() => {
+    const show = ({ persisted }: PageTransitionEvent) => {
+      if (!persisted) return;
+      transport.dispatch({ type: "stop" });
+      checking.current?.abort();
+      reload(shownRevision.current);
+    };
+    window.addEventListener("pageshow", show);
+    return () => window.removeEventListener("pageshow", show);
+  }, []);
   // A clip's versions load with a new document, over the last picture, when its list opens or
   // it is selected; switching between them afterwards needs no load.
   useEffect(() => {
@@ -1540,6 +1715,11 @@ export function Viewer({
     }, delay);
     return () => clearTimeout(timer);
   }, [handoff, revision, composition]);
+
+  useLayoutEffect(() => {
+    if (handoff.confirmed) return transport.block(false);
+    if (handoff.kind !== "showing") transport.block(handoff.kind === "failed");
+  }, [handoff]);
 
   const failHandoff = (
     gen: number,
@@ -1720,6 +1900,7 @@ export function Viewer({
     const reloaded = connections.current.has(gen);
     connections.current.get(gen)?.dispose();
     connections.current.set(gen, preview);
+    connected.current?.();
     try {
       const inspection = await preview.inspect();
       preview.resize();
@@ -1736,6 +1917,7 @@ export function Viewer({
               console.debug("Ramp audio could not be prepared:", error);
           });
       }
+      showCaptionLine.current?.();
       const { active, drawn, native } = usePipeline.getState();
       const holding = pipeline.current?.holding;
       if (active && !holding) preview.pipeline(true, drawn, native);
@@ -1747,6 +1929,7 @@ export function Viewer({
         // A bridge hint can start authorization, never grant it. Painting does not wait.
         const permission = preview.authorizeTiming();
         if (owner.current.retained) await permission;
+        authorizing.current = permission.catch(() => {});
         void permission
           .then(() => {
             if (gen !== latest.current || preview.signal.aborted) return;
@@ -1871,7 +2054,16 @@ export function Viewer({
         });
       };
       const outgoing = attached.current;
-      if (outgoing && outgoing !== preview && !outgoing.signal.aborted) {
+      const { confirmed } = shownHandoff.current;
+      // Another timeline's page is not what Play started, so it has no clock to take over from.
+      if (
+        outgoing &&
+        outgoing !== preview &&
+        !outgoing.signal.aborted &&
+        confirmed &&
+        documentCompositions.current.get(confirmed.gen) ===
+          documentCompositions.current.get(gen)
+      ) {
         // Start the candidate from a painted frame ahead of playback. The old
         // document owns the picture, clock and audio until the candidate is running.
         const currentDocument = () => {
@@ -1993,7 +2185,7 @@ export function Viewer({
           let silencing = false;
           let committed = false;
           try {
-            const started = await preview.startForHandoff(
+            let started = await preview.startForHandoff(
               signal,
               performance.timeOrigin + performance.now() + early * 1000,
             );
@@ -2025,10 +2217,29 @@ export function Viewer({
                 );
               return true;
             };
-            if (fellBehind(missedBy())) continue;
-            // Only a replacement still caught up after the old sound is muted is shown.
+            // Heard ahead of the old sound, the replacement would skip some of it.
+            for (let tries = 0; tries < 4; tries += 1) {
+              const late = missedBy();
+              if (late === null || (late <= 0 && late > -HANDOFF_AHEAD_SECONDS))
+                break;
+              // Changing speed costs a moment of its own, so aim for the most it may be ahead.
+              const by = late + HANDOFF_AHEAD_SECONDS;
+              if (Math.abs(by) >= 0.5) break;
+              started = await preview.nudge(by, signal);
+              signal.throwIfAborted();
+              if (!samePass() || !beforeRangeEnd()) break;
+            }
+            if (!samePass() || !beforeRangeEnd() || fellBehind(missedBy()))
+              continue;
+            preview.player.setVolume?.(useTransport.getState().volume);
+            // Only a replacement still caught up once it is heard is shown.
             silencing = true;
-            await outgoing.silenceForHandoff(signal);
+            const at = now() + HANDOFF_FADE_LEAD_MS;
+            const fading = AbortSignal.any([signal, AbortSignal.timeout(500)]);
+            await Promise.all([
+              outgoing.fadeSound(0, at, fading),
+              preview.fadeSound(1, at, fading),
+            ]);
             signal.throwIfAborted();
             if (!samePass() || !beforeRangeEnd() || fellBehind(missedBy()))
               continue;
@@ -2047,7 +2258,14 @@ export function Viewer({
             if (!committed) {
               shown = -1;
               preview.player.pause();
-              if (silencing) outgoing.restoreAudio();
+              const now = performance.timeOrigin + performance.now();
+              const restore = (page: typeof preview, at: number) =>
+                page.fadeSound(1, at).catch((reason: unknown) => {
+                  console.debug("The preview kept its sound down:", reason);
+                });
+              if (silencing) void restore(outgoing, now);
+              // What a paused page still had to play stays unheard.
+              void restore(preview, now + HANDOFF_REST_MS);
             }
           }
         }
