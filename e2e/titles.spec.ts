@@ -131,11 +131,11 @@ const opacityAt = async (
         opacity = await preview
           .locator(`#${id}`)
           .evaluate((title) => Number(getComputedStyle(title).opacity));
-        return settled(opacity);
+        return settled(opacity) ? "settled" : `opacity ${opacity}`;
       },
-      { message: `${id} at frame ${frame}: opacity ${opacity}` },
+      { message: `${id} at frame ${frame}` },
     )
-    .toBe(true);
+    .toBe("settled");
   return opacity;
 };
 const hidden = (opacity: number) => opacity === 0;
