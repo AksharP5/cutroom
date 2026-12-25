@@ -6,6 +6,7 @@ import { resolveClip } from "../../shared/timeline/clipTiming";
 import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import type { Clip, Fps } from "../../shared/timeline/schema";
 import { TimelinePlaceSchema } from "../../shared/timeline/view";
+import type { ScenePlace } from "../../shared/preview";
 import { emptySelection } from "../timeline/selection";
 import type { Selection } from "../timeline/selection";
 import { api, json } from "../api";
@@ -19,6 +20,8 @@ import {
   showComposition,
   useTimeline,
 } from "./timeline";
+import { selectPart } from "./parts";
+import { pickWhenShown } from "./preview";
 import { transport, useTransport } from "./transport";
 import { keepPlace, placeOf, readPlaces } from "../timeline/places";
 
@@ -238,7 +241,12 @@ export function hostedComposition(clip: Clip, composition: string) {
  * Opens the composition a host clip plays, at the frame under the playhead when the playhead is
  * on the clip. False when the clip hosts none.
  */
-export function openHost(projectId: string, clip: Clip) {
+export function openHost(
+  projectId: string,
+  clip: Clip,
+  /** What was pressed in it, which the open scene shows at the same moment and picks. */
+  place?: ScenePlace,
+) {
   const { composition, parents, view } = useTimeline.getState();
   const path = hostedComposition(clip, composition);
   if (!path || !view) return false;
@@ -252,7 +260,7 @@ export function openHost(projectId: string, clip: Clip) {
   const at = useTransport.getState().frame;
   // A level opened before keeps its playhead; the first visit starts at the frame the parent shows.
   const first =
-    !levels.has(level(projectId, path)) &&
+    (place || !levels.has(level(projectId, path))) &&
     at >= clip.start &&
     at < clipEnd(clip);
   // The scene's own time the parent shows, read on the scene's grid.
@@ -262,6 +270,16 @@ export function openHost(projectId: string, clip: Clip) {
         frames(at, view.timeline.fps),
       )
     : null;
+  if (place)
+    pickWhenShown({
+      scope: { projectId, composition: path },
+      place,
+      pick: (part) => {
+        const state = useTimeline.getState();
+        if (state.projectId === projectId && state.composition === path)
+          selectPart(part.clipId, part.id);
+      },
+    });
   go(
     projectId,
     path,

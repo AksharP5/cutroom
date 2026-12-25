@@ -281,7 +281,7 @@ test("an edit is refused when another element has taken the part's place, and a 
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   const picture = page.frameLocator("iframe[data-live]");
   const name = inspector.locator(".inspector-clip strong");
-  const notice = page.getByText("This graphic changed meanwhile.");
+  const notice = page.getByText("This part changed meanwhile.");
   const before = html(sizes.landscape);
   const added = before.replace(
     '<p class="label">',
