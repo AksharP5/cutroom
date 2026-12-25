@@ -230,6 +230,35 @@ for (const { name, url, method, start, message } of edits)
       ).toContain("warm.cube");
   });
 
+test("Undo pressed while a cut or paste is still copying takes back that cut or paste", async ({
+  page,
+  request,
+}) => {
+  const { read, select } = await twoTimelines(page, request);
+  const saved = async () => (await read())[0]!;
+  await select(["line0"]);
+  await page.keyboard.press("m");
+  await expect.poll(async () => (await saved()).markers.length).toBe(1);
+  const before = await saved();
+  const undone = () =>
+    page.waitForResponse((response) =>
+      response.url().endsWith("/history/undo"),
+    );
+  for (const keys of [["Control+x"], ["Control+c", "Control+v"]]) {
+    await select(["line2"]);
+    const release = await hold(page, "**/timeline/copy", "POST");
+    const asked = page.waitForRequest("**/timeline/copy");
+    for (const key of keys) await page.keyboard.press(key);
+    await asked;
+    const answer = undone();
+    await page.keyboard.press("Control+z");
+    release();
+    expect((await answer).ok()).toBe(true);
+    await page.unroute("**/timeline/copy");
+    expect(await saved()).toEqual(before);
+  }
+});
+
 test("Mute camera sound is offered only on the timeline that was synced", async ({
   page,
   request,
