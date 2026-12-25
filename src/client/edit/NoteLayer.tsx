@@ -260,6 +260,11 @@ export function NoteLayer({
     );
   };
 
+  // Esc or another tool can take Draw away in the middle of a stroke, which then never ends.
+  useEffect(() => {
+    if (mode !== "draw") endLive();
+  }, [mode]);
+
   const drawLive = () => {
     paint.current = null;
     const d = live.current ? strokePath(live.current.points) : "";
