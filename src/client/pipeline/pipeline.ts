@@ -186,6 +186,8 @@ export function attachPipeline(
   /** The draw waiting for a drag to rest. */
   let resting: number | undefined;
   const grades = acquireGrades(projectId);
+  /** LUT files the viewer has drawn with. */
+  const looks = new Set<string>();
   // A GPU under memory pressure can drop the context; HyperFrames draws until it comes back.
   canvas.addEventListener(
     "webglcontextlost",
@@ -1040,6 +1042,7 @@ export function attachPipeline(
           ? vignetteParameters(grade.details)
           : undefined;
       if (!key) return vignette ? { cube: null, vignette } : null;
+      if (key.lutPath) looks.add(key.lutPath);
       return grades.get(key).then((cube) => ({ cube, vignette }));
     };
     const textures = Promise.all(layers!.map(textureOf)).catch(
@@ -1755,6 +1758,13 @@ export function attachPipeline(
           replaced = true;
         }
         if (replaced) return void refresh();
+        // Drawn now, a look whose version just arrived or changed does not wait for the next edit.
+        if (
+          [...looks].some(
+            (path) => state.fileChanges[path] !== previous.fileChanges[path],
+          )
+        )
+          return void draw();
       }
       if (state.inspector !== previous.inspector && scopesShown()) void draw();
     }),
