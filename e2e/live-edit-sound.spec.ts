@@ -213,6 +213,39 @@ test("a ripple delete during Play leaves its sound out before a new preview arri
   );
 });
 
+test("a ripple delete behind the playhead moves the sound during Play, and Undo moves it back", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const { select, seek, heard, playPast, next } = await open(page, request);
+  await select("b");
+  await seek("00001130");
+  await page.keyboard.press("Space");
+  await playPast(11.7);
+  await page.keyboard.press("Delete");
+  const moved = await next(4_000);
+  expect(
+    misplaced(moved, () => 3),
+    "sound follows the picture to its new place",
+  ).toEqual([]);
+
+  await page.keyboard.press("Control+z");
+  const restored = await next(3_000);
+  expect(
+    misplaced(restored, () => 0),
+    "sound follows the restored edit",
+  ).toEqual([]);
+  const [first, last] = [(await heard())[0]!, restored.at(-1)!];
+  expect(
+    (last.at - first.at) / 1000 - (last.time - first.time),
+    "playback never stops to wait for the sound",
+  ).toBeLessThan(0.4);
+  expect(new Set((await heard()).map((sample) => sample.page))).toEqual(
+    new Set(["1"]),
+  );
+});
+
 test("Mute and Unmute are heard during Play without a new preview", async ({
   page,
   request,

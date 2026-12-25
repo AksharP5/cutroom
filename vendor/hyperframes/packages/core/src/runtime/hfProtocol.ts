@@ -63,10 +63,13 @@ export interface HfProtocol {
   setAudioRun?: (run: AudioRun | null) => void;
   /**
    * Cutroom: takes saved sounds in one step. What plays now is neither stopped nor seeked, so while
-   * playing it refuses, changing nothing, unless all of it stays the same for `steadySeconds`. With
-   * null it takes them whatever plays, restarting the mix where the playhead is.
+   * playing it refuses, changing nothing, unless all of it stays the same for `steadySeconds`. With 0
+   * a sound that moved stops at once, so what replaces it should already roll. With null it takes them
+   * whatever plays, restarting the mix where the playhead is.
    */
   joinSounds?: (update: SoundUpdate, steadySeconds: number | null) => boolean;
+  /** Captures a sound for the mix and plays it unheard until it joins; false when it cannot. */
+  rollSound?: (el: HTMLMediaElement) => boolean;
   /** Lets media play while the transport is paused, out of the runtime's reach; always release. */
   leasePausedMedia?: (el: HTMLMediaElement) => void;
   releasePausedMedia?: (el: HTMLMediaElement) => void;

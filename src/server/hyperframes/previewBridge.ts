@@ -89,6 +89,8 @@ interface PreviewWindow extends DiagnosticWindow {
     /** The runtime's resolved window of a clip, in composition seconds. */
     clipWindow?: (element: Element) => { start: number; end: number } | null;
     setAudioRun?: (run: AudioRun | null) => void;
+    /** Captures a sound for the mix and plays it unheard until it joins. */
+    rollSound?: (element: HTMLAudioElement) => boolean;
     joinSounds?: (
       update: {
         removed: HTMLAudioElement[];
@@ -2514,6 +2516,8 @@ function installPreviewBridge(
   let undoneMix: string | null = null;
   /** Those of them this page no longer has, loaded where an Undo would play them. */
   const spareSounds = new Map<string, HTMLAudioElement>();
+  /** Sounds rolling unheard until they join, which nothing else may seek. */
+  let rollingSounds: ReadonlyMap<string, HTMLAudioElement> = new Map();
   const parseSound = ({ id, values, html }: PreviewSound) => {
     const template = document.createElement("template");
     template.innerHTML = html;
@@ -2541,12 +2545,12 @@ function installPreviewBridge(
   const STEADY_SECONDS = 0.5;
   /**
    * Plays the saved timeline's sounds from here on, without stopping what plays. False, with
-   * nothing changed, when the page must keep its own. Going back to what the page played before may
-   * restart the mix: an Undo behind the playhead changes what is heard now.
+   * nothing changed, when the page must keep its own. An edit behind the playhead changes what is
+   * heard now, so it `mayRestart` the mix. A `loaded` sound replaces the page's own.
    */
   const joinSounds = (
     sounds: readonly PreviewSound[],
-    goesBack: boolean,
+    mayRestart: boolean,
     loaded: ReadonlyMap<string, HTMLAudioElement>,
   ) => {
     const root = document.querySelector(ROOT_COMPOSITION);
@@ -2644,7 +2648,7 @@ function installPreviewBridge(
     for (const { id, values: saved, html } of sounds) {
       if (coveredIds.has(id)) continue;
       const values = joinedValues.get(id) ?? saved;
-      let element = current.get(id);
+      let element = loaded.has(id) ? undefined : current.get(id);
       if (element) {
         const old = element;
         const differ = Object.entries(values).filter(
@@ -2655,7 +2659,7 @@ function installPreviewBridge(
       } else {
         const made =
           loaded.get(id) ??
-          ((goesBack && spareSounds.get(id)) ||
+          ((mayRestart && spareSounds.get(id)) ||
             parseSound({ id, values, html }));
         if (!made) return false;
         element = made;
@@ -2698,8 +2702,10 @@ function installPreviewBridge(
         end = same ? window.end : Math.min(window.end, window.start + cut);
         if (!same) break;
       }
-      if (!kept.length) return false;
-      run = { ...run, followers: new Set(kept.slice(1)), end };
+      if (!kept.length && !mayRestart) return false;
+      run = kept.length
+        ? { ...run, followers: new Set(kept.slice(1)), end }
+        : null;
     }
     const wasRecording = recording;
     if (wasRecording) stopRecording();
@@ -2712,7 +2718,8 @@ function installPreviewBridge(
     );
     const update = { removed, added, changed, covered, run };
     const joined =
-      join(update, STEADY_SECONDS) || (goesBack && join(update, null));
+      join(update, STEADY_SECONDS) ||
+      (mayRestart && (join(update, 0) || join(update, null)));
     if (joined) {
       audioRun = run;
       for (const [id, place] of places) soundPlaces.set(id, place);
@@ -2736,6 +2743,9 @@ function installPreviewBridge(
   };
   /** The newest request to take sounds, which an older one still loading gives way to. */
   let soundRequest = 0;
+  /** What that request asks for, so asking for it again waits instead of loading it again. */
+  let takingSounds: { signature: unknown; done: Promise<boolean> } | null =
+    null;
   /**
    * Loads the new sounds playback is about to reach, away from the page: the runtime stops its
    * clock at a sound that is not loaded. Null when playback gets there first or a newer request
@@ -2778,6 +2788,157 @@ function installPreviewBridge(
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     return request === soundRequest ? loaded : null;
+  };
+  /** How far ahead of playback a restart's sounds first rest, which gives them time to load. */
+  const RESTART_LEAD = 0.3;
+  /** How long playback may run on while a restart's sounds load, before the fresh page takes over. */
+  const RESTART_LIMIT = 5;
+  /**
+   * Loads the sounds an edit behind the playhead moved, away from the page, and returns once those
+   * heard now play along, unheard, so the restart never waits for them. Null when they never do or a
+   * newer request arrives.
+   */
+  const loadMovedSounds = async (sounds: readonly PreviewSound[]) => {
+    const request = soundRequest;
+    const time = () => win.__player?.getTime() ?? 0;
+    const began = time();
+    const current = new Map(
+      [...rootMedia("audio")].map((element) => [clipId(element), element]),
+    );
+    const moved = sounds.flatMap((sound) => {
+      const { id, values } = sound;
+      const element = current.get(id);
+      const start = Number(values["data-start"]);
+      const end = start + Number(values["data-duration"]);
+      const playedEnd =
+        Number(element?.dataset.start) + Number(element?.dataset.duration);
+      const inRun =
+        !!element &&
+        (audioRun?.owner === element || audioRun?.followers.has(element));
+      // One that grows from an end already played, or from its place in a run, cannot play on.
+      const plays =
+        element?.dataset.start === values["data-start"] &&
+        (element.dataset.mediaStart ?? null) === values["data-media-start"] &&
+        (end <= playedEnd ||
+          (!inRun && playedEnd > began + STEADY_SECONDS + RESTART_LEAD));
+      return plays || end <= began || start >= began + AUDIO_AHEAD
+        ? []
+        : [{ sound, start, end }];
+    });
+    const loaded = new Map<string, HTMLAudioElement>();
+    rollingSounds = loaded;
+    // Each load holds one of the browser's few connections, so only what is about to play loads.
+    const load = (sound: PreviewSound, at: number) => {
+      const audio = spareSounds.get(sound.id) ?? parseSound(sound);
+      if (!audio || !win.__hf?.rollSound?.(audio)) return null;
+      spareSounds.delete(sound.id);
+      audio.preload = "auto";
+      restBeneath(audio, sound, at);
+      loaded.set(sound.id, audio);
+      return audio;
+    };
+    const inPlace = ({ sound, start, end }: (typeof moved)[number]) => {
+      const now = time();
+      if (end <= now || start > now + STEADY_SECONDS + RESTART_LEAD)
+        return true;
+      const audio = loaded.get(sound.id) ?? load(sound, now + RESTART_LEAD);
+      if (!audio) return false;
+      if (audio.error) return true;
+      if (audio.seeking || audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)
+        return false;
+      if (start > now) return true;
+      const rate = Number(audio.getAttribute("data-playback-rate") ?? 1);
+      const late =
+        now -
+        start -
+        (audio.currentTime - Number(sound.values["data-media-start"] ?? 0)) /
+          rate;
+      if (Math.abs(late) > RESTART_LEAD * 2) {
+        audio.pause();
+        restBeneath(audio, sound, now + RESTART_LEAD);
+        return false;
+      }
+      if (audio.paused) {
+        if (late >= 0) void audio.play().catch(() => {});
+        return false;
+      }
+      audio.playbackRate = rate * Math.min(2, Math.max(0.5, 1 + late * 5));
+      return Math.abs(late) < 0.03;
+    };
+    while (
+      !retired &&
+      playRequested &&
+      request === soundRequest &&
+      time() <= began + RESTART_LIMIT
+    ) {
+      if (moved.map(inPlace).every(Boolean)) return loaded;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    for (const audio of loaded.values()) {
+      audio.removeAttribute("src");
+      audio.load();
+    }
+    if (rollingSounds === loaded) rollingSounds = new Map();
+    return null;
+  };
+  /** Takes the sounds a request names, or those an Undo goes back to; false when the page keeps its own. */
+  const takeSounds = async (data: object, signature: unknown) => {
+    const request = (soundRequest += 1);
+    const loaded =
+      "sounds" in data &&
+      Array.isArray(data.sounds) &&
+      pipelineActive &&
+      signature !== undoneMix
+        ? await loadNewSounds(data.sounds as PreviewSound[])
+        : new Map<string, HTMLAudioElement>();
+    const shown = state().mixSignature;
+    const sounds =
+      "sounds" in data && Array.isArray(data.sounds)
+        ? (data.sounds as PreviewSound[])
+        : signature === soundsBeneath?.signature
+          ? soundsBeneath?.sounds
+          : undefined;
+    const names = Object.keys(sounds?.[0]?.values ?? {});
+    const before =
+      soundsBeneath ??
+      (typeof shown === "string" && names.length
+        ? { signature: shown, sounds: playedSounds(names) }
+        : null);
+    const goesBack =
+      signature === soundsBeneath?.signature || signature === undoneMix;
+    const take = (
+      loaded: ReadonlyMap<string, HTMLAudioElement> | null,
+      mayRestart: boolean,
+    ) =>
+      !!sounds &&
+      !!loaded &&
+      pipelineActive &&
+      !updatingTiming &&
+      !rampFiles.size &&
+      !audioFailed &&
+      confirmedStructure !== null &&
+      "shown" in data &&
+      data.shown === state().mixSignature &&
+      typeof signature === "string" &&
+      joinSounds(sounds, mayRestart, loaded);
+    let applied = take(loaded, goesBack && !playRequested);
+    if (!applied && sounds && playRequested && request === soundRequest) {
+      const moved = await loadMovedSounds(sounds);
+      if (request === soundRequest) {
+        applied = take(moved ?? (goesBack ? loaded : null), true);
+        rollingSounds = new Map();
+      }
+    }
+    if (applied) {
+      const wentBack = before?.signature === signature;
+      soundsBeneath = wentBack ? null : before;
+      undoneMix = wentBack && typeof shown === "string" ? shown : null;
+      residentAudio(false);
+      document
+        .querySelector('meta[name="cutroom-mix-signature"]')
+        ?.setAttribute("content", String(signature));
+    }
+    return applied;
   };
   /** Sound near the playhead stays loaded; the rest waits until the playhead comes near. */
   const AUDIO_BEHIND = 2;
@@ -2832,7 +2993,7 @@ function installPreviewBridge(
     if (!beneath.size) return;
     const present = new Set([...rootMedia("audio")].map(clipId));
     for (const [id, sound] of beneath) {
-      if (present.has(id)) continue;
+      if (present.has(id) || rollingSounds.has(id)) continue;
       let spare = spareSounds.get(id);
       if (!spare) {
         const made = parseSound(sound);
@@ -5056,53 +5217,13 @@ function installPreviewBridge(
           return;
         }
         case "sounds": {
-          soundRequest += 1;
           const signature = "signature" in data ? data.signature : null;
-          const loaded =
-            "sounds" in data &&
-            Array.isArray(data.sounds) &&
-            pipelineActive &&
-            signature !== undoneMix
-              ? await loadNewSounds(data.sounds as PreviewSound[])
-              : new Map<string, HTMLAudioElement>();
-          const shown = state().mixSignature;
-          const sounds =
-            "sounds" in data && Array.isArray(data.sounds)
-              ? (data.sounds as PreviewSound[])
-              : signature === soundsBeneath?.signature
-                ? soundsBeneath?.sounds
-                : undefined;
-          const names = Object.keys(sounds?.[0]?.values ?? {});
-          const before =
-            soundsBeneath ??
-            (typeof shown === "string" && names.length
-              ? { signature: shown, sounds: playedSounds(names) }
-              : null);
-          const applied =
-            !!sounds &&
-            !!loaded &&
-            pipelineActive &&
-            !updatingTiming &&
-            !rampFiles.size &&
-            !audioFailed &&
-            confirmedStructure !== null &&
-            "shown" in data &&
-            data.shown === shown &&
-            typeof signature === "string" &&
-            joinSounds(
-              sounds,
-              signature === soundsBeneath?.signature || signature === undoneMix,
-              loaded,
-            );
-          if (applied) {
-            const wentBack = before?.signature === signature;
-            soundsBeneath = wentBack ? null : before;
-            undoneMix = wentBack && typeof shown === "string" ? shown : null;
-            residentAudio(false);
-            document
-              .querySelector('meta[name="cutroom-mix-signature"]')
-              ?.setAttribute("content", String(signature));
-          }
+          if (!takingSounds || takingSounds.signature !== signature)
+            takingSounds = { signature, done: takeSounds(data, signature) };
+          const taking = takingSounds;
+          const applied = await taking.done.finally(() => {
+            if (takingSounds === taking) takingSounds = null;
+          });
           reply(id, undefined, { mixApplied: applied });
           return;
         }

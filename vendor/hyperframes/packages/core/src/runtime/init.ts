@@ -164,6 +164,7 @@ import {
   resolveNaturalMediaTimelineDuration,
   resolveRuntimeMediaClipDuration,
   silenceRuntimeMedia,
+  joinInStep,
   syncRuntimeMedia,
   MEDIA_PRESEEK_SECONDS,
   type RuntimeMediaClip,
@@ -7672,7 +7673,7 @@ export function initSandboxRuntimeModular(): void {
     );
     if (playing && !restarts) {
       // A run plays its clips through one element, which its new end alone can cut short.
-      if (audioRun && (!run || run.owner !== audioRun.owner)) return false;
+      if (audioRun && !run && until > now) return false;
       if (audioRun && run && audioRun.end !== run.end && Math.min(audioRun.end, run.end) < until)
         return false;
       const inRun = (el: HTMLMediaElement) => audioRun?.owner === el || audioRun?.followers.has(el);
@@ -7700,6 +7701,13 @@ export function initSandboxRuntimeModular(): void {
         const window = playedMediaWindow(element, resolveAbsoluteMediaStartSeconds(element));
         if (now < window.start || now >= window.end) continue;
         const next = nextOf.get(element)!;
+        // Moved, it stops here and is scheduled again where it now plays.
+        if (
+          ["data-start", "data-media-start"].some(
+            (name) => next.getAttribute(name) !== element.getAttribute(name),
+          )
+        )
+          continue;
         // Its automation is booked already, so an edit must leave what is still to play of it.
         if (
           !followed(element) &&
@@ -7749,7 +7757,10 @@ export function initSandboxRuntimeModular(): void {
       else if (dataHiddenDisplayNodes.delete(element)) restoreDisplay(element);
     }
     for (const el of removed) el.remove();
-    for (const { place } of added) place();
+    for (const { element, place } of added) {
+      place();
+      if (!element.paused) joinInStep(element);
+    }
     const left = [...(audioRun?.followers ?? [])].filter((el) => el.isConnected && !followed(el));
     if (audioRun || run) {
       audioRun = run;
@@ -7769,7 +7780,8 @@ export function initSandboxRuntimeModular(): void {
     }
     for (const el of reshaped) webAudio.retimeEnd(el, Number(el.dataset.duration), clock.now());
     const due = new Set<HTMLMediaElement>(
-      [...[...changed, ...added].map(({ element }) => element), ...left].filter(
+      // Added first: one may take over from a sound that just stopped.
+      [...[...added, ...changed].map(({ element }) => element), ...left].filter(
         (el) => toggled.has(el) || (!followed(el) && !sounding.has(el)),
       ),
     );
@@ -7781,6 +7793,7 @@ export function initSandboxRuntimeModular(): void {
     return true;
   };
   window.__hf.joinSounds = joinSounds;
+  window.__hf.rollSound = (el) => openWebAudio() && webAudio.rollSilently(el);
 
   // Apply a new playback rate to the WebAudio transport. Unbounded sources are
   // rescaled in place; but a bounded source's window was baked into start()'s
