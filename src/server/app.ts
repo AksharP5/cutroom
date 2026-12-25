@@ -1,6 +1,5 @@
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
@@ -38,7 +37,7 @@ import { createSyncRoutes } from "./media/sync";
 import { createMatteRoutes } from "./matte/routes";
 import { sweepDownloads } from "./matte/model";
 import { createMatteService } from "./matte/service";
-import { EXPORT_FOLDER } from "./matte/export";
+import { sweepCutouts } from "./matte/export";
 import { createFontRoutes } from "./fonts/routes";
 import { createGradeRoutes } from "./grade/routes";
 import { createLibrary } from "./library/registry";
@@ -75,13 +74,12 @@ export async function createApp(
   await Promise.all(listed.map(sweepMediaImports));
   // Cutouts of exports a closed server never finished.
   await Promise.all(
-    listed.map(({ path }) =>
-      rm(join(path, EXPORT_FOLDER), { recursive: true, force: true }).catch(
-        (error: unknown) =>
-          console.warn(
-            `Could not clean up unfinished cutouts in ${path}:`,
-            error,
-          ),
+    listed.map((project) =>
+      sweepCutouts(project).catch((error: unknown) =>
+        console.warn(
+          `Could not clean up unfinished cutouts in ${project.path}:`,
+          error,
+        ),
       ),
     ),
   );
