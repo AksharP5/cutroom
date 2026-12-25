@@ -244,6 +244,46 @@ export async function compositionHosts(
   return [...hosts];
 }
 
+/** One opening tag of a scene, read only for what a selector can ask about it. */
+export interface SceneElement {
+  tag: string;
+  attrs: Record<string, string>;
+}
+
+/** The elements of each scene `owner` names by `src`, and of the scenes inside it. */
+export async function sceneElements(
+  projectDir: string,
+  owner: string,
+  sources: readonly string[],
+) {
+  const found = await Promise.all(
+    sources.map(async (src) => {
+      const selected = resolvePreviewCompositionSrc(projectDir, owner, src);
+      if (!selected) return [src, []] as const;
+      const path = relative(projectDir, selected.file).split(sep).join("/");
+      const pages = await Promise.all(
+        [...(await playedCompositions(projectDir, path))].map((played) =>
+          readFile(join(projectDir, played), "utf8").catch(() => ""),
+        ),
+      );
+      const elements = pages.flatMap((html) =>
+        scanHtmlOpeningTags(html).map(({ name, attributes }): SceneElement => ({
+          tag: name,
+          attrs: Object.fromEntries(
+            attributes.flatMap((attr) =>
+              attr.kind === "value"
+                ? [[attr.name, decodeAuthoredAttribute(attr.value)]]
+                : [],
+            ),
+          ),
+        })),
+      );
+      return [src, elements] as const;
+    }),
+  );
+  return new Map<string, readonly SceneElement[]>(found);
+}
+
 /** Which of the scenes `owner` names by `src` play video or audio, through their own scenes too. */
 export async function scenesWithFootage(
   projectDir: string,

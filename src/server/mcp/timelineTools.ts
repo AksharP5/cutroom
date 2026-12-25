@@ -1,4 +1,4 @@
-import { ClipBackgroundSchema } from "../../shared/matte";
+import { ClipBackgroundSchema, cutoutWait } from "../../shared/matte";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {
   CallToolResult,
@@ -7,7 +7,12 @@ import type {
 import { z } from "zod";
 import { ProjectFormatSchema } from "../../shared/projectFormat";
 import type { AnimationFeedback } from "../../shared/timeline/schema";
-import { frameTime, planBatchTransitions } from "../../shared/timeline/apply";
+import {
+  frameTime,
+  planBatchTransitions,
+  trackLabel,
+} from "../../shared/timeline/apply";
+import { elementBounds } from "../../shared/timeline/clipTiming";
 import { TimelineDestinationsSchema } from "../../shared/timeline/view";
 import { OfflinePicturesSchema } from "../../shared/preview";
 import type { RequestOptions } from "./server";
@@ -20,6 +25,7 @@ import {
   readTimelineReply,
 } from "./timelineReply";
 import {
+  MAX_BATCH_COMMANDS,
   CommandBatchSchema,
   CommandSchema,
   CopyClipsSchema,
@@ -32,6 +38,13 @@ import {
   LoudnessRequestSchema,
   SyncRequestSchema,
 } from "../../shared/timeline/audioRequests";
+import {
+  CommandNameSchema,
+  commandGuide,
+  commandInput,
+  commandNames,
+  commandSummaries,
+} from "./timelineCommands";
 import { registerVersionTools } from "./versionTools";
 
 type JsonRequest = (
@@ -220,7 +233,14 @@ export function registerTimelineTools(
     "timeline_read",
     {
       description:
-        "Read the timeline in integer frames at the composition's fps: tracks (including empty ones), clips, markers, the in/out range, and the revision to pass to timeline_edit. Clips come in full while their JSON stays under 64 KiB, about 120 clips. Past that, an unfiltered read returns timeline.clipSummary with per-track counts and half-open frame spans in place of timeline.clips, and a read filtered by from/to or tracks returns compact clips. Pass from/to and tracks for exact clip details. Frame filters also narrow markers; tracks and the revision cover the whole timeline. Compact clips omit null fields, playbackRate 1, hasAudio and adjustment false, enabled true, fadeIn and fadeOut 0, style {} and fx []. Authored values such as opacity 1 and volume 0 stay. agentChanges lists the returned clips still awaiting the owner's review, and agentMarks where pending agent ripples closed inside from/to (clipSummary counts both instead), each with frame, its edit's label and, for a single ripple removeRange or removeRanges such as a Script cut, length (frames removed) and words (script words cut); pass clipEdits: true for the owner and agent edit ledger behind it. Clip fields: x/y are additive offsets in composition CSS pixels on top of authored CSS and animation, not coordinates; positive x is right, positive y is down, null is none. scaleX/scaleY (1 = own size), rotation (degrees clockwise about the centre) and crop (pixels off each edge of the clip's own box) apply on top of authored transforms; null is none, and sourceRestrictions.transform says why setClip would refuse them. The composition's own animation can override all of these, so check with timeline_view; they never move linked audio. keyframes animates position, scale, rotation, crop and opacity: per property, keyframes {frame, value, ease} at clip-local frames (0 is the clip's first frame), in the static fields' units, which read null while their property has keyframes; ease (linear, ease-in, ease-out, ease-in-out, hold) shapes the motion to the next keyframe, and the value holds before the first and after the last. Edit them with setKeyframe, removeKeyframe and moveKeyframe, or move a clip along a path of points with recordMove. text holds a text element's words, with <br> and preserved source line breaks as newlines; sourceRestrictions.text says why setClip text would be refused. title holds a Cutroom title's look and motion. style holds any other visual clip's inline look as setClip.style writes it (text style, fill, radius, shadow, blur, width, height, objectFit, blend), with only the fields set inline in that form; the composition's stylesheets decide the rest. volume is linear clip gain (1 = 0 dB, null = unity). A track's volume is a separate gain stage on top; clips with trackGainWarning keep their authored audio group and skip it. authoredAudioGroupId names the clip's authored bus. timeline.authoredAudioGroups lists this composition's buses, including empty ones: id, label, linear volume, muted, solo, fx, automated (an automation lane owns its gain) and members (clips routed to it). setAudioGroup {group, label, volume, muted, solo, fx, automation: null} changes one bus, only the fields given; {clipId} instead of group names a member's bus. removeAudioGroup {group} deletes a bus and returns its clips to track mixing. Both refuse missing or source-restricted buses and locked member tracks. While anything is soloed, a clip sounds when its track or its bus is soloed; mute wins. Each stage goes up to +12 dB. automation is null or the clip's volume envelope: volume lists points {frame, gain} at clip-local frames, gain being linear on top of the clip's gain (1 = no change), straight between points and held before the first and after the last; set it with setClip.automation {volume: [...]}. lanes names effect-parameter lanes, which setClip.automation keeps. A baked ramp may bend between points; writing points back makes straight runs. fx on a clip or a track is its audio effect chain in signal order: {id, type, params} with params left out at their defaults, enabled false when bypassed, and preset naming the preset that added it. A track's chain processes every clip on it except those with trackGainWarning. timeline.main is the master bus over the whole mix: volume (linear, -60 to +12 dB, after its effects) and fx, its chain; set either with setMaster. timeline.look is the picture's counterpart: one grade over every frame of the whole timeline, titles included, after every clip and track; set it with setLook. Edits never split or shorten it, and it is not listed as a clip or track. To set a loudness target without changing Main, pass loudness to export_start. Change them with setClip.fx and setTrack.fx, which take the whole chain; an entry with an existing id keeps the values it leaves out, {preset} adds a preset's effects, and {job} adds one effect named for the problem it fixes (tame-boominess, reduce-mud, add-clarity and so on). fadeIn/fadeOut are authored frame lengths; playback scales both by min(1, duration / (fadeIn + fadeOut)). transitionIn/transitionOut hold a cut's transition on both clips that meet there; clip start and duration stay at the cut, and the media running past it under the transition is not counted. link groups clips that edit as one; link and unlink change it. syncOffset, present only when linked picture and sound of one file have drifted apart, is how many frames this clip plays its source later than its partner (negative is earlier); moving it by -syncOffset frames or slipping it by syncOffset resyncs it. A speed-ramped clip has speed {points: [{frame, speed, ease}]}: speed multipliers at clip-local frames, fractional where the lane was authored in seconds, changing on a log scale to the next point as ease says (linear, ease-in, ease-out, ease-in-out, hold, or custom for a shape authored in the source), and holding before the first and after the last. Its playbackRate does not apply; change it with setSpeed. sourceOut is the source frame on its last frame. Describe a ramp to the user in their words, such as slowed to 25% on the punch, not as points. region is a zoom on that clip, or an adjustment layer's zoom, blur or highlight: {effect, box {x, y, width, height} in fractions of the frame from the top left, in and out ramp frames at the clip's edges, ease, blur px, dim, area, radius px, feather px}. A piece split from a clip during its own zoom can also have region.zoomWindow {offset, duration, in, out}: where the piece sits in the original zoom, so the motion runs on through the cut. It is read-only and follows trims and ramp edits. A speed change leaves it counted on the piece's frames before the change, so setting the speed back restores the motion. A clip with adjustment true is an adjustment layer: it draws nothing itself and applies its region to every picture on the video tracks below it while it plays. background is null when a video keeps its background; when it is removed, {mode: \"remove\", state, progress, error, shrink, soften}: state is ready (the cutout shows), waiting, running (progress 0 to 1), needs-model (matte_download first) or failed (error says why); shrink and soften are edge pixels. Set it with setClip.background and poll matte_status until ready before a render that needs the cutout.",
+        "Read the timeline in integer frames at the composition's fps: tracks (including empty ones), clips, markers, the in/out range, and the revision to pass to timeline_edit. Clips come in full while their JSON stays under 64 KiB, about 120 clips. Past that, an unfiltered read returns timeline.clipSummary with per-track counts and half-open frame spans in place of timeline.clips, and a read filtered by from/to or tracks returns compact clips. Pass from/to and tracks for exact clip details. " +
+        "A field means what the field of the same name in timeline_edit's setClip, setTrack, setAudioGroup, setMaster, setLook, setKeyframe and setSpeed says (see timeline_commands), with null for none: x and y are additive offsets, not coordinates, volume is linear gain (1 = 0 dB), and keyframe, automation and speed frames are clip-local. The rest can only be read. " +
+        "sourceRestrictions.transform, .text and .grade say why setClip would refuse that change. While a property has keyframes, its static field reads null. text holds a text element's words, with <br> and preserved source line breaks as newlines. title holds a Cutroom title's look and motion; style holds any other visual clip's inline look, with only the fields set inline, and the composition's stylesheets decide the rest. " +
+        "authoredAudioGroupId names the clip's bus. timeline.authoredAudioGroups lists every bus, including empty ones, with automated (an automation lane owns its gain) and members (clips routed to it). Clips with trackGainWarning keep their authored audio group and skip their track's gain and effects. automation.lanes names effect-parameter lanes, which setClip.automation keeps. Each fx entry leaves out params at their defaults, has enabled false when bypassed, and preset names the preset that added it. timeline.main is the master bus and timeline.look the grade over the whole timeline; neither is listed as a track or clip. " +
+        "link groups clips that edit as one. transitionIn and transitionOut hold a cut's transition on both clips that meet there; clip start and duration stay at the cut, and the media running past it under the transition is not counted. syncOffset, present only when linked picture and sound of one file have drifted apart, is how many frames this clip plays its source later than its partner (negative is earlier); moving it by -syncOffset frames or slipping it by syncOffset resyncs it. " +
+        "A speed-ramped clip has speed.points, and its playbackRate does not apply. A point's frame can be fractional where the lane was authored in seconds, and ease custom is a shape authored in the source. Describe a ramp to the user in their words, such as slowed to 25% on the punch, not as points. sourceOut is the source frame on the clip's last frame. " +
+        "A clip with adjustment true draws nothing itself and applies its region to every picture on the video tracks below it while it plays. region.zoomWindow {offset, duration, in, out}, on a piece split from a clip during its zoom, is where the piece sits in the original zoom, so the motion runs on through the cut. It follows trims and ramp edits; a speed change leaves it counted on the piece's frames before the change, so setting the speed back restores the motion. " +
+        "background is null when a video keeps its background; once removed it has state: ready (the cutout shows), waiting, running (progress 0 to 1), needs-model (matte_download first) or failed (error says why).",
       inputSchema: {
         ...input,
         from: z
@@ -229,7 +249,7 @@ export function registerTimelineTools(
           .nonnegative()
           .optional()
           .describe(
-            "First frame of interest; clips ending after it are returned",
+            "First frame of interest; clips ending after it are returned. from and to also narrow markers; tracks and the revision cover the whole timeline",
           ),
         to: z
           .number()
@@ -243,12 +263,14 @@ export function registerTimelineTools(
           .optional()
           .describe("Track indexes whose clips to return; omit for all"),
         replyFormat: TimelineReplyFormatSchema.default("auto").describe(
-          "auto keeps the original shape until the clips pass 64 KiB of JSON; compact omits clip defaults; legacy always includes the original clip fields and whole clip list unless filtered",
+          "auto keeps the original shape until the clips pass 64 KiB of JSON; compact omits null fields, playbackRate 1, hasAudio and adjustment false, enabled true, fadeIn and fadeOut 0, style {} and fx [], and keeps authored values such as opacity 1 and volume 0; legacy always includes the original clip fields and whole clip list unless filtered",
         ),
         clipEdits: z
           .boolean()
           .default(false)
-          .describe("Include the clip edit ledger"),
+          .describe(
+            "Include the owner and agent edit ledger behind agentChanges and agentMarks. Every read has those two: agentChanges lists the returned clips still awaiting the owner's review, and agentMarks where pending agent ripples closed inside from/to (clipSummary counts both instead), each with frame, its edit's label and, for a single ripple removeRange or removeRanges such as a Script cut, length (frames removed) and words (script words cut)",
+          ),
       },
       annotations: readOnly,
     },
@@ -308,20 +330,50 @@ export function registerTimelineTools(
       request(`/projects/${id(projectId)}/format-preview`, "POST", body),
   );
   server.registerTool(
+    "timeline_commands",
+    {
+      description:
+        "Read the fields and notes of timeline_edit commands. Name every command you are about to use in one call; one lookup lasts the session. Without commands, lists them all with a line each.",
+      inputSchema: {
+        commands: z
+          .array(CommandNameSchema)
+          .min(1)
+          .optional()
+          .describe("Command types, such as insert and setClip"),
+      },
+      annotations: readOnly,
+    },
+    ({ commands }) => ({
+      content: [
+        {
+          type: "text",
+          text: commands ? commandGuide(commands) : commandSummaries(),
+        },
+      ],
+    }),
+  );
+  server.registerTool(
     "timeline_edit",
     {
       description:
-        "Apply a batch of timeline commands as one undo step, in order and atomically: a command that cannot apply exactly fails the whole batch, naming its index. Pass the revision from timeline_read; stale revisions are refused. Fields mean what timeline_read says. Use setFormat {width, height, fps: {num, den}} on its own to change picture size and snap each clip edge to the new grid while preserving source timing, or preview it with timeline_format_preview. setFormat always returns the complete timeline at the new rate, with every clip field. " +
-        "The reply has the next revision and only what changed: changes.clips, changes.tracks, changes.markers and changes.authoredAudioGroups each list added (complete, so new clip IDs from razor, insert and paste and generated audio group IDs are here), changed (the id or index with the new values of changed fields; null means cleared) and removed (ids or indexes), plus range, duration, fps, size and main when they change. skippedClips names clips an auto-select razor left whole, with the reason. notices explains adjustments such as a Slow-mo hit limited by the source. warnings names clips on an edited track that track gain skips; tell the user, and keep their authored group. The default can return a summary with changeCounts and addedClipIds when they fit. Read the affected windows with timeline_read for details. Use replyFormat: compact for the full compact delta. In a compact reply, clip additions omit defaults as in timeline_read, and moved clips may not be in changes.clips.changed: 16 or more clips whose only change is the same shift in start are listed in changes.clips.shifted as {by, ids}, so read both lists, adding by frames to each listed clip's previous start. Other changes give the new values, including explicit resets. When the edit made a history entry, the text line after the JSON reads historyId: <id>; pass that ID as entryId to history_undo to undo this edit. The last text line says what the edit did, or Changed nothing when the timeline already matched; the revision then stays the same. Pass fullTimeline: true to also get every clip, or use replyFormat: legacy if you need the original delta shape. " +
-        "Linked clips edit together. Ripple edits move their targets and unlocked tracks with syncLock on. Auto-select controls targeting. Read syncLock and audio track role (dialogue, voiceover, music, effects) on the timeline's tracks and change them with setTrack (pass role: null to return to auto). The reply and Changes row name every other track that was cut. rippleCuts gives each track index and name, cut count, and framesRemoved. A ripple refuses when a participating clip cannot be cut exactly. A ripple that would remove a whole clip outside its targets also refuses with \"Would also remove N clips on V2...\", and the error's clipIds names those clips: for remove, add them to its clipIds; for a trim, a setTiming or a speed that shortens, remove or move them first, or send a trim with ripple: false. When the error's reason is long_selected, clipIds names long clips in the remove, such as a bed sent with a shot: drop them instead. A ripple removeRange can remove whole clips on autoSelect tracks, but not on tracks that only follow through syncLock. Turn autoSelect on to include them, or turn both switches off to exclude the track. A lift cannot leave a linked partner behind, and a ripple cannot break linked sync. For several ranges, send one removeRanges with each range as the timeline is now. Removing time through the middle of a text element or still image shortens it; video, audio and sub-compositions split. Tracks stay when emptied; removeTrack removes an unlocked empty one. A cutting command's ids names its new pieces, keyed by source clip id in cut order (a ripple through several ranges cuts last range first); an id ever used in the project is refused with duplicate_id. " +
-        "Use freeze {clipId, at} to insert a silent, two-second still at an interior frame of a local video. Linked audio resumes with the right half. " +
-        'For a lower third, name or heading, insert a title: clip {kind: "title", text, duration, title}. Without title.size it gets one that suits the frame: 64 px on 1920x1080, 104 px on 1080x1920. Its entrance stays on the clip\'s first frame and its exit on the last through every edit; a razor keeps the entrance on the first piece and the exit on the second. Verify setClip text with timeline_view, since other scripts can replace the words. ' +
-        'To zoom into part of the picture ("zoom into the button"), blur it or highlight it, look first with timeline_view, then turn the region you saw into fractions of the frame: x and width divided by the image width, y and height by its height, with some margin around it. For a zoom over everything at that moment, insert an adjustment layer on a video track above the pictures: clip {kind: "adjustment", duration, region: {effect: "zoom", box}}; it ramps in over region.in frames and back out over region.out (0 holds it to the end), shaped by region.ease (ease-in-out by default; linear, ease, ease-in, ease-out, expo-in, expo-out). To zoom only one clip, setClip {clipId, region: {effect: "zoom", box}}. A zoom\'s box keeps the frame\'s shape around the box you give and magnifies 1/width, up to 10x. Blur (area inside or outside) and highlight (dim and optional blur outside the box, with radius and feather) go on an adjustment layer. setClip.region changes only the fields it names, and null removes it. Check the result with timeline_view at the ramp\'s end. ' +
-        "Cutting a clip that the page's styles or tweens name by ID gives the second piece its own copies of them, so both pieces play as before; when Cutroom can't be sure of that, it refuses and says why. Other edits never touch animation scripts, and root tweens sit at absolute composition seconds, so moving a clip can leave its animation behind. The reply never says so; afterwards the server may send a notifications/message warning from logger cutroom.animation with event animation-left-behind, projectId, the originating requestId, revision, composition and the clips' ids and labels. Detection is best-effort. Put bespoke animation in clip-local sub-composition files, which follow their host clips.",
+        "Apply a batch of timeline commands as one undo step, in order and atomically: a command that cannot apply exactly fails the whole batch, naming its index. Pass the revision from timeline_read; stale revisions are refused. " +
+        `The commands: ${commandNames.join(", ")}. Before using one not shown here, or another of its fields, read it with timeline_commands. The most used, with ? marking optional fields: ` +
+        '{type: "insert", track, at, clip: {kind: "video" | "audio" | "image", src, duration, mediaStart?}, mode?: "place" | "overwrite" | "insert"}, {type: "remove", clipIds, ripple?}, {type: "split", at, clipIds?}, {type: "removeRanges", ranges: [{from, to}], ripple?}, {type: "setTiming", clipId, playbackRate?, mediaStart?}, {type: "setClip", clipId, volume?, opacity?, x?, y?, scale?, rotation?, text?}. Times are frames, mediaStart seconds. ' +
+        "The reply has the next revision and only what changed: changes.clips, changes.tracks, changes.markers and changes.authoredAudioGroups each list added (complete, with new IDs), changed (new values of changed fields; null means cleared) and removed. skippedClips names clips an auto-select razor left whole, with the reason. notices explains adjustments. warnings names clips on an edited track that track gain skips; tell the user, and keep their authored group. When the edit made a history entry, the line after the JSON reads historyId: <id>; pass it to history_undo as entryId to undo this edit. The last text line says what the edit did, or Changed nothing when the timeline already matched; the revision then stays the same. " +
+        'Linked clips edit together. Ripple edits move their targets and unlocked tracks with syncLock on; auto-select controls targeting. rippleCuts gives every other track that was cut: index, name, cut count and framesRemoved. A ripple refuses when a participating clip cannot be cut exactly, or when it would remove a whole clip outside its targets ("Would also remove N clips on V2..."). The error\'s clipIds names those clips: for remove, add them to its clipIds; for a trim, a setTiming or a speed that shortens, remove or move them first, or send a trim with ripple: false. A lift cannot leave a linked partner behind, and a ripple cannot break linked sync. For several ranges, send one removeRanges with each range as the timeline is now. Tracks stay when emptied. ' +
+        'For a lower third, name or heading, insert a clip {kind: "title", text, duration}. To zoom into part of the picture ("zoom into the button"), blur it or highlight it, look first with timeline_view and turn what you saw into a region box. For everything on screen at that moment, insert a clip of kind adjustment with that region on a video track above the pictures; to zoom one clip, use setClip.region. Check the result with timeline_view at the ramp\'s end. ' +
+        "Cutting a clip that the page's styles or tweens name by ID gives the second piece its own copies of them, so both pieces play as before; when Cutroom can't be sure of that, it refuses and says why. Moving a clip moves the start times of the page's GSAP tweens on it too, when they are plain numbers in a script without labels, loops or functions; otherwise its animation stays behind. The reply never says so; afterwards the server may send a notifications/message warning from logger cutroom.animation with event animation-left-behind, projectId, the originating requestId, revision, composition and the clips' ids and labels. Put bespoke animation in clip-local sub-composition files, which follow their host clips.",
       inputSchema: CommandBatchSchema.extend({
         projectId: input.projectId,
+        commands: z
+          .array(CommandSchema.meta(commandInput))
+          .min(1)
+          .max(MAX_BATCH_COMMANDS)
+          .describe(
+            "Each command is its type with its own fields beside it, which timeline_commands gives",
+          ),
         replyFormat: TimelineReplyFormatSchema.default("auto").describe(
-          "auto (default) keeps the reply small, with a summary if needed; compact returns the entire compact delta; legacy returns the entire original delta",
+          "auto (default) keeps the reply small: when the changes do not fit, a summary with changeCounts and, if they fit, addedClipIds, so read the affected windows with timeline_read. compact returns the entire compact delta; legacy the entire original delta. In a compact reply, added clips omit defaults as in timeline_read, and 16 or more clips whose only change is the same shift in start are in changes.clips.shifted as {by, ids} instead of changed: read both, adding by frames to each listed clip's previous start. Other changes give the new values, including explicit resets",
         ),
         fullTimeline: z
           .boolean()
@@ -692,7 +744,7 @@ export function registerTimelineTools(
   server.registerTool(
     "timeline_view",
     {
-      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame. levels adds a JSON line after each frame number with the full frame's red, green and blue levels, what the RGB parade shows: {levels: {red: {p1, p50, p99, mean}, green, blue}}, 0 to 255.`,
+      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. A clip with its background removed shows the cutout an export draws; until its matte is ready it shows the original picture, and a line after the frame says so. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame. levels adds a JSON line after each frame number with the full frame's red, green and blue levels, what the RGB parade shows: {levels: {red: {p1, p50, p99, mean}, green, blue}}, 0 to 255.`,
       inputSchema: {
         ...input,
         frame: z.number().int().nonnegative().optional(),
@@ -734,10 +786,21 @@ export function registerTimelineTools(
       if (!read.ok) return read.failure;
       const { timeline } = read.view;
       const content: CallToolResult["content"] = [];
+      const removed = timeline.clips.filter(
+        (clip) => clip.enabled && clip.background,
+      );
       // One at a time: captures share one renderer queue, and the first failure answers.
       for (const at of wanted) {
         // Full precision: the renderer floors seek times onto frames.
         const seconds = frameTime(at, timeline.fps);
+        const cutouts = removed.filter((clip) => {
+          const { start, end } = elementBounds(clip);
+          return start <= at && at < end;
+        });
+        // Read before the capture, so a matte finished meanwhile is never left unsaid.
+        const backgrounds = cutouts.length
+          ? await readBackgrounds(projectId, composition)
+          : undefined;
         const image = await fetchLocal(
           `/api/projects/${id(projectId)}/thumbnail/${composition.split("/").map(id).join("/")}?t=${seconds}&format=jpeg&output=source`,
           { signal: extra.signal },
@@ -775,6 +838,19 @@ export function registerTimelineTools(
               ? `Not downloaded on ${track}: ${path} is on the web and draws nothing in this frame. Get it with web_media_download.`
               : `Media offline on ${track}: ${path} is missing and draws nothing in this frame.`,
           })),
+          ...cutouts.flatMap((clip) => {
+            const background = backgrounds?.get(clip.id);
+            if (background?.state === "ready") return [];
+            const wait = background && cutoutWait(background);
+            return {
+              type: "text" as const,
+              text: `Background still shown on ${trackLabel(timeline, clip.track)}: ${clip.src} is not cut out in this frame. ${
+                wait
+                  ? `Not ready: ${wait}. Poll matte_status until ${clip.id} is ready, then view the frame again.`
+                  : (background?.error ?? "See matte_status.")
+              }`,
+            };
+          }),
         );
       }
       return { content };

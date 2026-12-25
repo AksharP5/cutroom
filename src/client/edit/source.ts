@@ -13,7 +13,7 @@ import { showToast } from "../workspace";
 import type { SourcePlacement } from "./placeMedia";
 import { placeLibraryAtPlayhead } from "./library";
 import { placeAtPlayhead } from "./placeMedia";
-import { ROOT_COMPOSITION } from "./timeline";
+import { ROOT_COMPOSITION, stillOpen, useTimeline } from "./timeline";
 import { createTransport, transport, useTransport } from "./transport";
 
 type Marks = Timeline["range"];
@@ -259,6 +259,7 @@ export function placeSource(projectId: string, mode: SourcePlacement) {
     ).then((placed) => placed !== "placed" && showSource(false));
     return;
   }
+  const { composition } = useTimeline.getState();
   // A history or MCP move can finish before the debounced Media listing refreshes.
   void fetch(
     `/api/projects/${encodeURIComponent(projectId)}/preview/${media.path.split("/").map(encodeURIComponent).join("/")}`,
@@ -270,6 +271,7 @@ export function placeSource(projectId: string, mode: SourcePlacement) {
         closeSource();
         throw new Error("Source media is no longer available.");
       }
+      if (!stillOpen(composition)) return;
       return placeAtPlayhead(
         projectId,
         media,

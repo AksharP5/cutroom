@@ -2,6 +2,12 @@ import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { isZ4Schema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { safeParse, toDotPath } from "zod/v4/core";
 import type { $ZodIssue, $ZodType, $ZodTypes } from "zod/v4/core";
+import {
+  CommandNameSchema,
+  commandGuide,
+  commandNames,
+  commandSummaries,
+} from "./timelineCommands";
 
 type Path = (string | number)[];
 type UnknownField = { path: Path; known: string[] };
@@ -90,19 +96,56 @@ function distance(from: string, to: string) {
   return rows[a.length]![b.length]!;
 }
 
+/** The known names that may have been meant, all equally close, or none when none is close. */
+function meant<Name extends string>(name: string, known: readonly Name[]) {
+  const near = known.map((field) => ({
+    field,
+    changes: distance(name, field),
+  }));
+  const least = Math.min(...near.map(({ changes }) => changes));
+  return least <= Math.max(1, Math.floor(name.length / 3))
+    ? near.flatMap(({ field, changes }) => (changes === least ? [field] : []))
+    : [];
+}
+
 function suggestion(name: string, known: string[]) {
-  const [closest] = known
-    .map((field) => ({ field, changes: distance(name, field) }))
-    .sort((a, b) => a.changes - b.changes);
-  if (!closest) return "It takes no fields.";
-  return closest.changes <= Math.max(1, Math.floor(name.length / 3))
-    ? `Did you mean ${closest.field}?`
+  if (!known.length) return "It takes no fields.";
+  const [field] = meant(name, known);
+  return field
+    ? `Did you mean ${field}?`
     : `The fields are ${known.join(", ")}.`;
+}
+
+/** What a client that never saw the commands' fields needs to correct its mistakes in one step. */
+function commandHelp(
+  input: unknown,
+  mistakes: readonly { path: PropertyKey[] }[],
+) {
+  const commands = isRecord(input) && input.commands;
+  if (!Array.isArray(commands)) return [];
+  const types = new Set(
+    mistakes.flatMap(({ path: [field, index] }) => {
+      const command: unknown =
+        field === "commands" && typeof index === "number" && commands[index];
+      return isRecord(command) ? [String(command.type)] : [];
+    }),
+  );
+  const names = new Set(
+    [...types].flatMap((type) => meant(type, commandNames)),
+  );
+  const unknown = [...types].some(
+    (type) => !CommandNameSchema.safeParse(type).success,
+  );
+  return [
+    ...(unknown ? [`The commands:\n${commandSummaries()}`] : []),
+    ...(names.size ? [commandGuide(names)] : []),
+  ];
 }
 
 /**
  * Why a tool cannot take this input, or undefined when it can. A mistake made in many items of a
- * list is told once, at its first place, with a count.
+ * list is told once, at its first place, with a count. The fields of each timeline command with a
+ * mistake follow as texts of their own.
  */
 export function inputProblem(
   tool: string,
@@ -137,5 +180,8 @@ export function inputProblem(
     ({ text, hint, count }) =>
       text + (count > 1 ? `, and ${count - 1} more like it` : "") + hint,
   );
-  return `Input validation error: Invalid arguments for tool ${tool}: ${lines.join("\n")}`;
+  return [
+    `Input validation error: Invalid arguments for tool ${tool}: ${lines.join("\n")}`,
+    ...(tool === "timeline_edit" ? commandHelp(input, mistakes) : []),
+  ];
 }

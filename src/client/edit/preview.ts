@@ -386,12 +386,21 @@ export async function commitKeyframePreview(commit: () => Promise<boolean>) {
   keyframeDraft = null;
 }
 
-type TextDraft = { clipId: string; text: string | null };
+type TextDraft = {
+  clipId: string;
+  text: string | null;
+  /** The element inside the clip that holds the words; the clip itself when omitted. */
+  layerId?: string;
+};
 const textTargets = new Set<(draft: TextDraft) => void>();
 let textDraft: TextDraft | null = null;
 /** A text clip's words while they are typed; null puts the saved words back. */
-export function previewText(clipId: string, text: string | null) {
-  const draft = { clipId, text };
+export function previewText(
+  clipId: string,
+  text: string | null,
+  layerId?: string,
+) {
+  const draft = { clipId, text, layerId };
   textDraft = text === null ? null : draft;
   for (const target of textTargets) target(draft);
 }
@@ -401,7 +410,7 @@ export async function commitTextPreview(commit: () => Promise<boolean>) {
   const accepted = await commit();
   // The saved document has the drafted words; an earlier commit never clears a later draft.
   if (textDraft !== draft) return;
-  if (!accepted && draft) previewText(draft.clipId, null);
+  if (!accepted && draft) previewText(draft.clipId, null, draft.layerId);
   textDraft = null;
 }
 
@@ -1063,7 +1072,7 @@ export function connectPreview(
   /** The saved source whose sounds this page plays, once it is not the one it loaded. */
   let heard: string | undefined;
   /** The mix of the page's last whole update, while it plays newer sounds than that. */
-  let beneath: Omit<PreviewSounds, "sounds"> | undefined;
+  let beneath: Pick<PreviewSounds, "version" | "signature"> | undefined;
   let savedSounds: PreviewSounds | null = null;
   let soundReads = 0;
   return {

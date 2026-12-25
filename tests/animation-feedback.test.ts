@@ -21,13 +21,17 @@ const composition = (script: string, extra = "") =>
   `<!doctype html><html><body><main id="main" data-composition-id="main" data-fps="30" data-duration="48"><div id="cta" class="clip title cta" data-start="36" data-duration="8" data-track-index="0">CTA</div><div id="shot-b" class="clip" data-start="36" data-duration="8" data-track-index="1">Shot${extra}</div></main><script>${script}</script></body></html>`;
 const simple =
   'const tl=gsap.timeline({paused:true});tl.to("#cta",{opacity:1,duration:1},36);window.__timelines.main=tl;';
+/** Timed from a label, which Cutroom leaves where it is. */
+const labelled = simple
+  .replace("{opacity:1,duration:1},36)", '{opacity:1,duration:1},"late")')
+  .replace(";tl.to", ';tl.addLabel("late",36);tl.to');
 
 for (const command of [
   { type: "remove", clipIds: ["shot"], ripple: true },
   { type: "trim", clipId: "shot", edge: "start", to: 75, ripple: true },
   { type: "trim", clipId: "shot", edge: "end", to: 75, ripple: true },
 ] satisfies CommandInput[]) {
-  test(`${command.type}${"edge" in command ? ` ${command.edge}` : ""} keeps a spanning title's animation origin and warns only for the displaced title`, async () => {
+  test(`${command.type}${"edge" in command ? ` ${command.edge}` : ""} keeps a spanning title's animation and moves the displaced title's with it`, async () => {
     const f =
       await fixture(`<main id="main" data-composition-id="main" data-fps="30" data-duration="6">
 <div id="shot" class="clip" data-start="2" data-duration="1" data-track-index="0">Interview</div>
@@ -35,10 +39,11 @@ for (const command of [
 <div id="later" class="clip" data-start="5" data-duration="1" data-track-index="2">Later title</div>
 </main><script>const tl=gsap.timeline({paused:true});tl.to('#lower',{opacity:1},1);tl.to('#later',{opacity:1},5);window.__timelines.main=tl;</script>`);
     try {
-      const result = await f.edit([command]);
-      expect(result.animationLeftBehind?.map((clip) => clip.clipId)).toEqual([
-        "later",
-      ]);
+      const result = await f.edit(
+        [command],
+        `tl.to('#later',{opacity:1},${command.type === "remove" ? 4 : 4.5})`,
+      );
+      expect(result.animationLeftBehind).toBeUndefined();
       expect(
         result.timeline.clips.find((clip) => clip.id === "lower"),
       ).toMatchObject({
@@ -66,7 +71,9 @@ async function fixture(html: string) {
     TimelineViewSchema.parse(
       await (await fixture.request(`${base}/timeline`)).json(),
     );
-  const edit = async (commands: CommandInput[]) => {
+  /** Applies commands that leave the page's scripts alone, or change only one tween to `moved`. */
+  const edit = async (commands: CommandInput[], moved?: string) => {
+    const before = scripts(await readFile(file, "utf8"));
     const done = Promise.withResolvers<{ clips: AnimationLeftBehind[] }>();
     const stop = routes.subscribeAnimationFeedback(project.id, done.resolve);
     try {
@@ -76,7 +83,11 @@ async function fixture(html: string) {
       });
       const body: unknown = await response.json();
       expect(response.status, JSON.stringify(body)).toBe(200);
-      expect(scripts(await readFile(file, "utf8"))).toEqual(scripts(html));
+      const written = scripts(await readFile(file, "utf8"));
+      if (moved) {
+        expect(written).not.toEqual(before);
+        expect(written?.join("")).toContain(moved);
+      } else expect(written).toEqual(before);
       expect(body).not.toHaveProperty("animationLeftBehind");
       const feedback = await done.promise;
       return {
@@ -139,14 +150,17 @@ test("pure head/tail trims and a batch returning to its original origin stay qui
   }
 });
 
-test("head trim plus displacement in one batch warns, without leaking source offsets", async () => {
+test("head trim plus displacement in one batch moves the animation by the displacement alone, without leaking source offsets", async () => {
   const f = await fixture(composition(simple));
   try {
-    const result = await f.edit([
-      { type: "trim", clipId: "cta", edge: "start", to: 1110 },
-      { type: "move", clipIds: ["cta"], by: -60, mode: "place" },
-    ]);
-    expect(result.animationLeftBehind?.map((c) => c.clipId)).toEqual(["cta"]);
+    const result = await f.edit(
+      [
+        { type: "trim", clipId: "cta", edge: "start", to: 1110 },
+        { type: "move", clipIds: ["cta"], by: -60, mode: "place" },
+      ],
+      'tl.to("#cta",{opacity:1,duration:1},34)',
+    );
+    expect(result.animationLeftBehind).toBeUndefined();
     expect(
       await readFile(join(f.project.path, "cutroom.json"), "utf8"),
     ).not.toContain("animation");
@@ -157,7 +171,7 @@ test("head trim plus displacement in one batch warns, without leaking source off
 
 for (const [name, script] of Object.entries({
   ...reviewTweenScripts,
-  laterInline: 'const hint="gsap.timeline";</script><script>' + simple,
+  laterInline: 'const hint="gsap.timeline";</script><script>' + labelled,
   loop: 'const tl=gsap.timeline({paused:true});for(let i=0;i<2;i++)tl.to("#cta",{x:i*100},36+i);window.__timelines.main=tl;',
 }))
   test(`R1 ${name} is toast-only`, async () => {
@@ -367,9 +381,10 @@ test("sub-composition hosts never warn, even when a root tween names the host", 
   try {
     expect(
       (
-        await f.edit([
-          { type: "move", clipIds: ["cta"], by: 30, mode: "place" },
-        ])
+        await f.edit(
+          [{ type: "move", clipIds: ["cta"], by: 30, mode: "place" }],
+          'tl.to("#cta",{opacity:1,duration:1},37)',
+        )
       ).animationLeftBehind,
     ).toBeUndefined();
   } finally {
@@ -378,7 +393,7 @@ test("sub-composition hosts never warn, even when a root tween names the host", 
 });
 
 test("MCP acknowledges an edit before its warning follow-up", async () => {
-  const f = await fixture(composition(simple));
+  const f = await fixture(composition(labelled));
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } =
     await import("@modelcontextprotocol/sdk/inMemory.js");
@@ -438,9 +453,10 @@ test("media elements carrying composition-host attributes never warn", async () 
   try {
     expect(
       (
-        await f.edit([
-          { type: "move", clipIds: ["cta"], by: 30, mode: "place" },
-        ])
+        await f.edit(
+          [{ type: "move", clipIds: ["cta"], by: 30, mode: "place" }],
+          'tl.to("#cta",{opacity:1,duration:1},37)',
+        )
       ).animationLeftBehind,
     ).toBeUndefined();
   } finally {
@@ -453,7 +469,7 @@ for (const unrelated of [
   'const byId=new Map();byId.set("#shot-b",{label:"Shot"});',
 ])
   test(`resolved GSAP target ignores unrelated lookup ${unrelated}`, async () => {
-    const f = await fixture(composition(unrelated + simple));
+    const f = await fixture(composition(unrelated + labelled));
     try {
       expect(
         (
@@ -476,7 +492,7 @@ for (const unrelated of [
 
 for (const script of [
   'gsap["to"]("#cta",{x:100,duration:1,delay:36});',
-  'const tl=gsap["timeline"]({paused:true});tl["to"]("#cta",{x:100},36);window.__timelines.main=tl;',
+  'const tl=gsap["timeline"]({paused:true});tl["to"]("#cta",{x:100},"36");window.__timelines.main=tl;',
 ])
   test(`literal computed GSAP member warns: ${script}`, async () => {
     const f = await fixture(composition(script));
@@ -501,7 +517,7 @@ for (const script of [
   });
 
 test("rapid MCP edit notifications identify their request and saved revision", async () => {
-  const f = await fixture(composition(simple));
+  const f = await fixture(composition(labelled));
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } =
     await import("@modelcontextprotocol/sdk/inMemory.js");
@@ -581,7 +597,7 @@ test("rapid MCP edit notifications identify their request and saved revision", a
 });
 
 test("project SSE delivers animation feedback only to the command's tab origin", async () => {
-  const f = await fixture(composition(simple));
+  const f = await fixture(composition(labelled));
   const { createWorkspaceRoutes } = await import("../src/server/workspace");
   f.app.route(
     "/api/cutroom",
