@@ -1977,6 +1977,111 @@ test("a Script cut that rewrites generated captions swaps their scene as a fresh
   }
 });
 
+test("correcting caption words swaps in the scene a fresh preview serves, without compiling", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-caption-word-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  const signature = spyOn(hyperframes, "createProjectSignatureAsync");
+  try {
+    const project = await store.create({
+      name: "Caption word",
+      width: 320,
+      height: 240,
+      duration: 4,
+    });
+    const load = async (document: string) => {
+      const redirect = await app.request(
+        `/api/projects/${project.id}/isolated-preview?document=${document}`,
+      );
+      const url = redirect.headers.get("location")!;
+      const response = await app.request(url, {
+        headers: {
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      expect(response.status).toBe(200);
+      return url;
+    };
+    const read = async (url: string) => {
+      const response = await app.request(`${url}&cutroom-timing=1`);
+      expect(response.status).toBe(200);
+      return z
+        .object({
+          timing: PreviewTimingSchema,
+          scenes: z.record(z.string(), z.string()),
+        })
+        .parse(await response.json());
+    };
+    await mkdir(join(project.path, "compositions"), { recursive: true });
+    const page = `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4" data-fps="30">\n<div id="shot" class="clip" data-start="0" data-duration="4" data-track-index="0">Words</div>\n<div id="captions" class="clip" data-composition-id="captions" data-composition-src="compositions/captions.html" data-start="0" data-duration="4" data-track-index="1" data-width="320" data-height="240" data-track-kind="captions"></div></main></body></html>`;
+    await writeFile(join(project.path, "index.html"), page);
+    const correct = (edits: Record<string, string>, moved = false) =>
+      writeFile(
+        join(project.path, "compositions", "captions.html"),
+        renderCaptions(
+          {
+            style: "karaoke",
+            font: null,
+            transcriptId: "t1",
+            layout: {},
+            edits,
+            wordTransforms: moved ? { w0: { x: 10 } } : {},
+            groups: [
+              {
+                start: 0,
+                end: 1.6,
+                words: [
+                  { id: "w0", text: edits.w0 ?? "Ones", start: 0 },
+                  { id: "w1", text: edits.w1 ?? "ate", start: 0.5 },
+                ],
+              },
+            ],
+          },
+          { id: "captions", width: 320, height: 240 },
+          4,
+          page,
+        ),
+      );
+    await correct({});
+    const loaded = await load("caption-word");
+    await read(loaded);
+    for (const [name, change, shown] of [
+      ["first", () => correct({ w1: "eaten" }), ">eaten<"],
+      ["second", () => correct({ w0: "Onset", w1: "eaten" }), ">Onset<"],
+      ["moved", () => correct({ w0: "Onset", w1: "eaten" }, true), ">Onset<"],
+      ["put back", () => correct({ w1: "eaten" }), ">Ones<"],
+    ] as const) {
+      await change();
+      signature.mockClear();
+      const live = await read(loaded);
+      expect(signature, name).not.toHaveBeenCalled();
+      expect(live.scenes.captions, name).toContain(shown);
+      const fresh = await read(await load(`caption-word-${name}`));
+      expect(live.timing.scenes, name).toEqual(fresh.timing.scenes);
+      expect(live.scenes.captions, name).toBe(fresh.scenes.captions!);
+    }
+
+    // A page opened on corrected captions takes the next correction too.
+    const corrected = await load("caption-word-corrected");
+    await read(corrected);
+    await correct({ w0: "Onset", w1: "eaten" });
+    signature.mockClear();
+    const next = await read(corrected);
+    expect(signature).not.toHaveBeenCalled();
+    expect(next.scenes.captions).toContain(">Onset<");
+  } finally {
+    signature.mockRestore();
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("each Script cut on one loaded preview swaps in the caption scene a fresh preview serves, serving only the new scene", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-caption-cuts-"));
   const store = await createProjectStore({
