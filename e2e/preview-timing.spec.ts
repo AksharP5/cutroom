@@ -350,6 +350,8 @@ test("an edit after the playhead leaves or comes back to a scene keeps the page,
     await expect.poll(start).toBeCloseTo(from + 1001 / 30000, 5);
     expect(await live(page)).toBe(original);
   };
+  const picture = page.locator(".edit-picture");
+  // Stopping can seek a video inside the frame it already shows, so count moves from there.
   const playPastCard = async () => {
     await seek(page, 60);
     await expect(words).toHaveText("Card");
@@ -358,9 +360,14 @@ test("an edit after the playhead leaves or comes back to a scene keeps the page,
     await expect(words).toHaveCount(0);
     await play.click();
     await expect(play).toHaveAttribute("aria-pressed", "false");
+    await waitForPreview(page);
+    return {
+      stopped: await capture(picture),
+      priorCorrections: await corrections(page),
+    };
   };
 
-  await playPastCard();
+  const undone = await playPastCard();
   const saved = await start();
   await nudge();
   await page.keyboard.press("Control+z");
@@ -368,13 +375,21 @@ test("an edit after the playhead leaves or comes back to a scene keeps the page,
   expect(await live(page)).toBe(original);
   await expect(words).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await matchesFresh(page, project.id, [200, 15, 45], "undone past a scene");
+  await waitForPreview(page);
+  expect((await capture(picture)).equals(undone.stopped)).toBe(true);
+  await matchesFresh(page, project.id, [200, 15, 45], "undone past a scene", {
+    priorCorrections: undone.priorCorrections,
+  });
 
   await nudge();
-  await playPastCard();
+  const edited = await playPastCard();
   await nudge();
   await page.keyboard.press("Escape");
-  await matchesFresh(page, project.id, [200, 15, 45], "edited past a scene");
+  await waitForPreview(page);
+  expect((await capture(picture)).equals(edited.stopped)).toBe(true);
+  await matchesFresh(page, project.id, [200, 15, 45], "edited past a scene", {
+    priorCorrections: edited.priorCorrections,
+  });
 });
 
 /** The preview's structure string as it was built before it walked the page: a copy's markup. */
