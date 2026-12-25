@@ -35,6 +35,7 @@ import type {
 } from "../shared/editor";
 import type { DesktopUpdateState } from "../desktop/updater";
 import { ApiError, api, json, subscribeProjectEvents } from "./api";
+import { EventStream } from "./eventStream";
 import { toFrames } from "../shared/timeline/apply";
 import { version } from "../shared/version";
 import { ChatPanel } from "./components/ChatPanel";
@@ -427,7 +428,7 @@ export function App() {
 
   useEffect(() => {
     if (projectId) return;
-    const open = new EventSource("/api/cutroom/events");
+    const open = new EventStream("/api/cutroom/events");
     return () => open.close();
   }, [projectId]);
 

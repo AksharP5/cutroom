@@ -68,8 +68,8 @@ for (const kind of [
         join(project.path, "payload.html"),
         await fixture("payload"),
       );
-    const connected = page.waitForRequest((r) =>
-      r.url().includes(`/projects/${project.id}/events`),
+    const connected = page.waitForEvent("websocket", (socket) =>
+      socket.url().includes(`/projects/${project.id}/events`),
     );
     await page.goto(`/#project/${project.id}`);
     const origin =

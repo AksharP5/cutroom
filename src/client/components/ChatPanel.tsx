@@ -34,6 +34,7 @@ import {
 import type { Project } from "../../shared/project";
 import type { ReviewItem } from "../../shared/review";
 import { ApiError, api, json } from "../api";
+import { EventStream } from "../eventStream";
 import { useWorkspace } from "../workspace";
 import { EditorToolsContext } from "../edit/editorTools";
 import { keymap, runAction } from "../keymap";
@@ -488,7 +489,7 @@ export function ChatPanel({
   useEffect(() => {
     if (!sessionId) return;
     const openedView = view.current;
-    const source = new EventSource(
+    const source = new EventStream(
       `/api/cutroom/agents/sessions/${encodeURIComponent(sessionId)}/events`,
     );
     let pending: AgentEvent[] = [];
@@ -514,7 +515,7 @@ export function ChatPanel({
       if (events.some((event) => event.type === "status"))
         void loadSessions().catch(() => {});
     };
-    source.onmessage = (message) => {
+    source.listen("message", (message) => {
       if (closed) return;
       let value: unknown;
       try {
@@ -540,7 +541,7 @@ export function ChatPanel({
       frame = requestAnimationFrame(flush);
       // Background windows can suspend animation frames; still consume native output.
       timer = setTimeout(flush, 50);
-    };
+    });
     return () => {
       closed = true;
       source.close();

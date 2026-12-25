@@ -1,3 +1,4 @@
+import { routeEvents, snapshotEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import type { Locator, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
@@ -40,13 +41,10 @@ async function openWaiting(
   await page.route("**/api/cutroom/agents/sessions?**", (route) =>
     route.fulfill({ json: { sessions: [session] } }),
   );
-  await page.route(
+  await routeEvents(
+    page,
     `**/api/cutroom/agents/sessions/${session.id}/events`,
-    (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: `retry: 600000\ndata: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-      }),
+    snapshotEvent(session),
   );
   await page.goto(`/#project/${projectId}`);
 }
