@@ -160,6 +160,28 @@ test("generated Unicode labels fit the command request's existing 120-character 
   }
 });
 
+test("an agent's change to volume automation is named in its review summary", async () => {
+  const f = await setup();
+  try {
+    const { timeline } = await f.read();
+    const summary = (
+      automation: { volume: { frame: number; gain: number }[] } | null,
+    ) =>
+      editLabel(
+        [CommandSchema.parse({ type: "setClip", clipId: "card", automation })],
+        timeline,
+        "Edited timeline",
+        "done",
+      );
+    expect(summary({ volume: [{ frame: 0, gain: 1 }] })).toBe(
+      "Edited volume automation for Card",
+    );
+    expect(summary(null)).toBe("Cleared audio automation for Card");
+  } finally {
+    await f.close();
+  }
+});
+
 test("an adjustment layer goes by its effect in summaries, never by its id", async () => {
   const f = await setup();
   try {
