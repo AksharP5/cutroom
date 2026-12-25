@@ -362,27 +362,41 @@ export function syncCommands(
     const spanning = all.find((clip) => startOf(clip) < at && at < endOf(clip));
     if (spanning) commands.push({ type: "split", at, clipIds: [spanning.id] });
   }
-  const earliest = Math.min(0, ...offsets);
   const taken = new Set(
     Object.values(timeline.sources ?? {}).flatMap(({ take }) =>
       take ? [take.id] : [],
     ),
   );
-  let id = timeline.sources?.[camera.src]?.take?.id;
+  const current = timeline.sources?.[camera.src]?.take;
+  let id = current?.id;
   for (let count = taken.size + 1; !id; count++)
     if (!taken.has(`take${count}`)) id = `take${count}`;
-  [camera, ...others].forEach(({ src, clips }, index) => {
-    const offset = (index ? offsets[index - 1]! : 0) - earliest;
+  const synced = [camera, ...others].map(({ src, clips }, index) => ({
+    src,
+    offset: (current?.offset ?? 0) + (index ? offsets[index - 1]! : 0),
+    role:
+      !timeline.sources?.[src]?.role && pictures(clips).length
+        ? index
+          ? ("screen" as const)
+          : ("camera" as const)
+        : undefined,
+  }));
+  // The take's other files keep their place against the camera when the take's start moves.
+  const rest = Object.entries(timeline.sources ?? {}).flatMap(
+    ([src, { take }]) =>
+      take?.id === id && !synced.some((file) => file.src === src)
+        ? [{ src, offset: take.offset, role: undefined }]
+        : [],
+  );
+  const take = [...synced, ...rest];
+  const earliest = Math.min(...take.map(({ offset }) => offset));
+  for (const { src, offset, role } of earliest ? take : synced)
     commands.push({
       type: "setSource",
       src,
-      take: { id, offset: Math.round(offset * 1e6) / 1e6 },
-      ...(!timeline.sources?.[src]?.role &&
-        pictures(clips).length && {
-          role: index ? "screen" : "camera",
-        }),
+      take: { id, offset: Math.round((offset - earliest) * 1e6) / 1e6 },
+      ...(role && { role }),
     });
-  });
   return commands;
 }
 
