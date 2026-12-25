@@ -24,6 +24,7 @@ export interface PlainScript {
   /** The compositions the timeline is registered for. */
   registered: { name: string; start: number; end: number }[];
   tweens: ScriptTween[];
+  labels: ScriptLabel[];
   /** Each selector the script finds elements by. */
   lookups: ScriptLookup[];
   /** Whether it runs inside a function, so its names stay out of the page's other scripts. */
@@ -43,17 +44,27 @@ export interface ScriptLookup {
   tween: ScriptTween | null;
 }
 
+/** A name the script gives a point in the timeline. */
+interface ScriptLabel {
+  name: string;
+  place: Place;
+  /** How many of the script's tweens are written before it. */
+  after: number;
+}
+
+/** A start as GSAP reads it: a number, words such as "<" or "+=1", null for none given, or undefined for what only runs. */
+type Place = number | string | null | undefined;
+
 export interface ScriptTween {
   method: string;
   /** The values as written, or null when they are more than plain numbers and text. */
   values: string[] | null;
-  /** Null when the start depends on a label or another tween. */
+  /** Null when the start depends on another tween. */
   position: number | null;
   positionText: string;
-  /** The start as GSAP reads it: a number, words such as "<" or "+=1", "unread" for what only runs, or null for none given. */
-  place: number | string | null;
-  /** Where its start is written, when that is a plain number. */
-  numberAt: Span | null;
+  place: Place;
+  /** Where its start is written, when that is a plain number or counts from a label. */
+  placeAt: Span | null;
   /** The selectors it finds what it moves by. */
   targets: readonly string[];
   /** Seconds it waits after its start, NaN when Cutroom can't tell. */
@@ -113,6 +124,15 @@ export const seconds = (value: number) => Number(value.toFixed(6)) + 0;
 /** Rounded down, so a tween that starts on a frame never waits for the next one. */
 export const secondsBefore = (value: number) =>
   Math.floor(value * 1e6 + 1e-3) / 1e6;
+
+/** The label a start counts from and the seconds after it, as in "intro+=0.5", or null for any other start. */
+export function labelStart(place: Place) {
+  const [, name, sign, amount] =
+    /^([^<>+=-][^=]*?)(?:([+-])=(\d*\.?\d+))?$/.exec(String(place ?? "")) ?? [];
+  return typeof place !== "string" || !name || !isNaN(Number(name))
+    ? null
+    : { name, offset: Number(amount ?? 0) * (sign === "-" ? -1 : 1) };
+}
 
 /** The text of a string written whole, as a quoted string or a template without values. */
 const textOf = (node: AnyNode | undefined): string | null =>
@@ -244,11 +264,14 @@ class Reader {
   /** What a tween that gives no duration lasts. */
   private duration = 0.5;
   private delay = 0;
+  /** Where each label is, or null when that depends on a tween. */
+  private readonly labels = new Map<string, number | null>();
   readonly script: PlainScript = {
     timelineVar: null,
     defaults: "none",
     registered: [],
     tweens: [],
+    labels: [],
     lookups: [],
     scoped: false,
     end: 0,
@@ -426,26 +449,66 @@ class Reader {
     return selector === null ? null : [selector];
   }
 
+  /** Seconds into the timeline, or null when they depend on a tween. GSAP adds a label it doesn't know at the end. */
+  private secondsAt(place: Place): number | null {
+    if (typeof place === "number") return place >= 0 ? place : null;
+    const start = labelStart(place);
+    if (!start) return null;
+    const from = this.labels.get(start.name) ?? null;
+    this.labels.set(start.name, from);
+    const at = from === null ? -1 : seconds(from + start.offset);
+    return at >= 0 ? at : null;
+  }
+
+  /** A start, or false when Cutroom can't follow what giving it does. */
+  private placeOf(node: AnyNode | undefined): Place | false {
+    if (!node) return null;
+    if (!this.inert(node)) return false;
+    const place = this.constant(node) ?? undefined;
+    if (typeof place !== "string" || /^[<>+-]/.test(place)) return place;
+    const start = labelStart(place);
+    return start ? !(start.name in {}) && place : !place.includes("=") && place;
+  }
+
+  private label(call: CallExpression): boolean {
+    const [text, position, ...extra] = call.arguments;
+    const name = this.constant(text);
+    const place = this.placeOf(position);
+    if (
+      extra.length ||
+      place === false ||
+      typeof name !== "string" ||
+      this.placeOf(text) === false ||
+      labelStart(name)?.name !== name
+    )
+      return false;
+    this.labels.set(name, this.secondsAt(place));
+    this.script.labels.push({ name, place, after: this.script.tweens.length });
+    return true;
+  }
+
   private tween(call: CallExpression, clock: Clock, global: boolean): boolean {
     const method = nameOf(call.callee);
     if (!method || !TWEEN_METHODS.has(method)) return false;
     const [target, ...rest] = call.arguments;
     const objects = rest.slice(0, method === "fromTo" ? 2 : 1);
     const [position, ...extra] = rest.slice(objects.length);
+    const place = this.placeOf(position);
     if (
       extra.length ||
+      place === false ||
       (global && position) ||
       !objects.length ||
       !objects.every(
         (vars) => vars.type === "ObjectExpression" && this.inert(vars),
-      ) ||
-      (position && !this.inert(position))
+      )
     )
       return false;
     const values = objects.map((vars) =>
       this.plainValues(vars as ObjectExpression),
     );
-    const at = this.constant(position);
+    const at = this.secondsAt(place);
+    const labelled = labelStart(place) !== null;
     const timing = (name: string, unread = 0) => {
       for (const vars of objects)
         for (const property of (vars as ObjectExpression).properties)
@@ -458,13 +521,15 @@ class Reader {
     const tween: ScriptTween = {
       method,
       values: values.includes(null) ? null : (values as string[]),
-      position: global ? 0 : typeof at === "number" && at >= 0 ? at : null,
-      positionText: position
-        ? this.code.slice(position.start, position.end)
-        : "",
-      place: position ? (at ?? "unread") : null,
-      numberAt:
-        position?.type === "Literal" && typeof position.value === "number"
+      position: global ? 0 : at,
+      positionText: labelled
+        ? String(at)
+        : position
+          ? this.code.slice(position.start, position.end)
+          : "",
+      place,
+      placeAt:
+        position?.type === "Literal" && (typeof place === "number" || labelled)
           ? { start: position.start, end: position.end }
           : null,
       targets: [],
@@ -561,7 +626,9 @@ class Reader {
     const nested = readNested(statement, timelineVar, this.code);
     const clock = nested?.clock ?? AUTHORED;
     return (nested?.tweens ?? calls).every((call) =>
-      this.tween(call, clock, false),
+      !nested && /^add(?:Label)?$/.test(nameOf(call.callee) ?? "")
+        ? this.label(call)
+        : this.tween(call, clock, false),
     );
   }
 

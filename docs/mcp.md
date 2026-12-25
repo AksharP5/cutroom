@@ -710,7 +710,7 @@ Only the active version plays and exports. Names are 1 to 60 characters, distinc
 
 For motion the title presets do not cover, write the animation yourself as below.
 
-Animation in the root script sits at times on the whole video. Cutroom moves those times with a clip where it can be sure of them, but not in scripts with labels, loops or functions, and pasted copies get new IDs those tweens do not target. Give each animated title its own scene file instead. HyperFrames places a scene's timeline at its host clip's start, so every edit carries the animation with it.
+Animation in the root script sits at times on the whole video. Cutroom moves those times with a clip where it can be sure of them, but not in scripts with loops or functions, and pasted copies get new IDs those tweens do not target. Give each animated title its own scene file instead. HyperFrames places a scene's timeline at its host clip's start, so every edit carries the animation with it.
 
 Keep the `<script src="assets/vendor/gsap.min.js"></script>` a new project's `index.html` carries, so preview, thumbnails and export work offline. Imported projects may have no local copy, and their titles stay static. To fix one, copy `node_modules/gsap/dist/gsap.min.js` from the Cutroom install to `assets/vendor/gsap.min.js` in the project, and add that script tag to `index.html` before any script that uses GSAP.
 

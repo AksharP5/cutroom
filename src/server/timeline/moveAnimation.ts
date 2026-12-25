@@ -12,7 +12,7 @@ import {
   selectorsOf,
 } from "./splitPage";
 import type { PageUses } from "./splitPage";
-import { secondsBefore } from "./splitScript";
+import { labelStart, seconds, secondsBefore } from "./splitScript";
 import type { PlainScript, ScriptTween } from "./splitScript";
 
 /**
@@ -183,6 +183,7 @@ function offsetOf(place: string): number | null {
 interface Start {
   tweens: ScriptTween[];
   at: { start: number; end: number };
+  /** The second it comes to, NaN when Cutroom can't tell. */
   value: number;
   /** How far its tweens should go. */
   by: number;
@@ -198,6 +199,11 @@ interface Moment {
 
 const STILL: Moment = { at: 0, shift: 0, causes: () => [] };
 
+/** When a tween starts, and the point its start counts from. */
+interface Played extends Moment {
+  from: Moment;
+}
+
 /** How far each tween goes when some starts are rewritten. */
 function playedBy(script: PlainScript, moving: ReadonlySet<Start>) {
   const starts = new Map(
@@ -205,7 +211,7 @@ function playedBy(script: PlainScript, moving: ReadonlySet<Start>) {
       start.tweens.map((t) => [t, start] as const),
     ),
   );
-  const shifts = new Map<ScriptTween, Moment>();
+  const shifts = new Map<ScriptTween, Played>();
   /** The ends of the tweens so far that moved, and where all of them end the timeline. */
   const moved: Moment[] = [];
   let before: number | null = 0;
@@ -227,14 +233,46 @@ function playedBy(script: PlainScript, moving: ReadonlySet<Start>) {
     };
   };
   let previous = { start: STILL, end: STILL };
+  const labels = new Map<string, Moment>();
+  /** The point a start counts from, and how many seconds after it. */
+  const countsFrom = (place: ScriptTween["place"]) => {
+    if (typeof place === "number") return { from: STILL, offset: place };
+    const label = labelStart(place);
+    if (label) {
+      if (!labels.has(label.name)) labels.set(label.name, atEnd());
+      return { from: labels.get(label.name)!, offset: label.offset };
+    }
+    const offset = offsetOf(place ?? "");
+    if (place?.startsWith("<")) return { from: previous.start, offset };
+    if (place?.startsWith(">")) return { from: previous.end, offset };
+    const from = atEnd();
+    return place === null || place?.match(/^[+-]=/)
+      ? { from, offset }
+      : { from: { ...from, shift: from.shift && null }, offset: null };
+  };
+  const pending = [...script.labels];
+  const placeLabels = (count: number) => {
+    while (pending[0] && pending[0].after <= count) {
+      const { name, place } = pending.shift()!;
+      const { from, offset } = countsFrom(place);
+      const at = from.at === null || offset === null ? null : from.at + offset;
+      labels.set(name, { ...from, at });
+    }
+  };
   const clocks = new Set<unknown>();
-  for (const tween of script.tweens) {
+  for (const [index, tween] of script.tweens.entries()) {
+    placeLabels(index);
     if (tween.global) continue;
-    const { clock, place } = tween;
+    const { clock } = tween;
     const own = starts.get(tween);
     const causes = () => (own ? [own] : []);
     if (clock.nested) {
-      shifts.set(tween, { at: null, shift: own?.by ?? 0, causes });
+      shifts.set(tween, {
+        at: null,
+        shift: own?.by ?? 0,
+        causes,
+        from: STILL,
+      });
       if (clocks.has(clock)) continue;
       clocks.add(clock);
       const inside = script.tweens.filter((item) => item.clock === clock);
@@ -248,32 +286,25 @@ function playedBy(script: PlainScript, moving: ReadonlySet<Start>) {
         end: { at: end + clock.offset, shift: own?.by ?? 0, causes },
       };
     } else {
-      const from: Moment =
-        typeof place === "number"
-          ? { at: 0, shift: own?.by ?? 0, causes }
-          : place?.startsWith("<")
-            ? previous.start
-            : place?.startsWith(">")
-              ? previous.end
-              : place === null || /^[+-]=/.test(place)
-                ? atEnd()
-                : { ...atEnd(), at: null };
-      const offset = typeof place === "number" ? place : offsetOf(place ?? "");
+      const { from, offset } = countsFrom(tween.place);
       const at =
         from.at === null || offset === null
           ? null
           : from.at + offset + tween.delay;
-      const unsure =
-        from.shift !== 0 &&
-        ((typeof place === "string" && !/^[<>+-]/.test(place)) ||
-          (at !== null && at + (from.shift ?? 0) < -1e-6));
-      const start = { ...from, at, shift: unsure ? null : from.shift };
+      const shift = from.shift === null ? null : (own?.by ?? from.shift);
+      const early =
+        !!shift && (at === null ? !!own && shift < 0 : at + shift < -1e-6);
+      const start = {
+        at,
+        shift: early ? null : shift,
+        causes: () => [...causes(), ...(own && !early ? [] : from.causes())],
+      };
       const lasts = tween.values && script.defaults !== "other";
       previous = {
         start,
         end: { ...start, at: at === null || !lasts ? null : at + tween.length },
       };
-      shifts.set(tween, start);
+      shifts.set(tween, { ...start, from });
     }
     const { end } = previous;
     if (end.shift !== 0) moved.push(end);
@@ -317,7 +348,7 @@ export function moveAnimation(
     uses!.registered.some((entry) => entry.name === name),
   );
   if (main.length !== 1) return NOTHING;
-  const { element, uses: script } = main[0]!;
+  const { element, text, uses: script } = main[0]!;
   if (!element || script?.registered.length !== 1) return NOTHING;
   let program = false;
   visit(pasted, ({ tag }) => (program ||= tag === "script"));
@@ -397,17 +428,18 @@ export function moveAnimation(
   const moving = new Set<Start>();
   const clocks = new Set<unknown>();
   for (const [tween, { by }] of tweens) {
-    if (!by || spare(tween) > 1e-6) continue;
-    const { clock, numberAt, position } = tween;
+    if (!by) continue;
+    const { clock, place, placeAt, position } = tween;
     if (!clock.nested) {
-      if (!numberAt || position === null) continue;
-      const value = position + by;
+      if (!placeAt) continue;
+      const value = (position ?? NaN) + by;
       if (
-        value > -1e-6 &&
-        value + tween.delay > -1e-6 &&
-        near(written(value) - position, by)
+        labelStart(place) ||
+        (value > -1e-6 &&
+          value + tween.delay > -1e-6 &&
+          near(written(value) - position!, by))
       )
-        moving.add({ tweens: [tween], at: numberAt, value, by });
+        moving.add({ tweens: [tween], at: placeAt, value, by });
       continue;
     }
     if (clocks.has(clock)) continue;
@@ -474,12 +506,35 @@ export function moveAnimation(
         if (!tween.global)
           for (const id of targetsOf(tween).ids)
             if (!inside(other, clips.get(id)!)) behind.add(id);
+  /** A start as it is to be written: seconds, or a label and the seconds after it. */
+  const textOf = ({ tweens: [tween], at, value, by }: Start) => {
+    const label = labelStart(tween!.place);
+    if (!label) return String(Math.max(0, written(value)));
+    const { from } = played.get(tween!)!;
+    const offset = label.offset + by - from.shift!;
+    const base = from.at === null ? 0 : from.at + from.shift!;
+    const after = seconds(written(base + offset) - base);
+    return text
+      .slice(at.start, at.end)
+      .replace(
+        /(?:[+-]=[\d.]+)?(["'])$/,
+        `${after ? `${after < 0 ? "-" : "+"}=${Math.abs(after)}` : ""}$1`,
+      );
+  };
   return {
-    edits: [...moving].map(({ at, value }) => ({
-      start: element.openEnd + at.start,
-      end: element.openEnd + at.end,
-      text: String(Math.max(0, written(value))),
-    })),
+    edits: [...moving].flatMap((start) => {
+      const { at } = start;
+      const next = textOf(start);
+      return next === text.slice(at.start, at.end)
+        ? []
+        : [
+            {
+              start: element.openEnd + at.start,
+              end: element.openEnd + at.end,
+              text: next,
+            },
+          ];
+    }),
     followed: new Set(
       [...moved].filter(
         (id) => shifts.get(id) && inStep.has(id) && !behind.has(id),
