@@ -10,7 +10,17 @@ import {
 } from "../src/server/timeline/keyframes";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
-import type { Keyframes } from "../src/shared/timeline/schema";
+import {
+  parseComposition,
+  patchComposition,
+} from "../src/server/timeline/composition";
+import { applyAll } from "../src/shared/timeline/apply";
+import type { ClipOrigin } from "../src/shared/timeline/apply";
+import {
+  CommandSchema,
+  emptyTimelineSettings,
+} from "../src/shared/timeline/schema";
+import type { CommandInput, Keyframes } from "../src/shared/timeline/schema";
 import {
   BT709,
   HEIGHT,
@@ -48,6 +58,18 @@ function clip(
 const look = (track: number, start: number, end: number) =>
   `<div id="look" data-start="${seconds(start)}" data-duration="${seconds(end - start)}" data-track-index="${track}" data-cutroom-adjustment data-color-grading='{"adjust":{"contrast":0.3}}'></div>`;
 
+/** The page after these edits, as the editor saves it. */
+function edited(html: string, commands: CommandInput[]) {
+  const parsed = parseComposition(html, emptyTimelineSettings());
+  const origins = new Map<string, ClipOrigin>();
+  const timeline = applyAll(
+    parsed.timeline,
+    commands.map((command) => CommandSchema.parse(command)),
+    { onCreate: (id, origin) => origins.set(id, origin) },
+  );
+  return patchComposition(parsed, timeline, origins);
+}
+
 /** Exports the clips from their sources and through the browser, and compares every frame. */
 async function compare(
   end: number,
@@ -56,6 +78,8 @@ async function compare(
     head = "",
     drawn = "direct" as "direct" | "layered",
     prepare = async (_root: string) => {},
+    commands = [] as CommandInput[],
+    limit = 3,
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "export-move-"));
@@ -96,7 +120,10 @@ ${clips.join("\n")}
 <audio id="voice" src="a.mp4" data-start="0" data-duration="${seconds(end)}" data-track-index="9"></audio>
 </main></body></html>`;
     motions.clear();
-    await writeFile(join(root, "index.html"), html);
+    await writeFile(
+      join(root, "index.html"),
+      commands.length ? edited(html, commands) : html,
+    );
     const outputs = [];
     for (const [workers, renderer] of [
       [capture, "capture"],
@@ -130,7 +157,7 @@ ${clips.join("\n")}
       let difference = 0;
       for (let at = frame * size; at < (frame + 1) * size; at++)
         difference += Math.abs(a![at]! - b![at]!);
-      expect(difference / size, `frame ${frame}`).toBeLessThan(3);
+      expect(difference / size, `frame ${frame}`).toBeLessThan(limit);
     }
   } finally {
     await Promise.all([direct.cancelAll(), capture.cancelAll()]);
@@ -306,6 +333,57 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             join(root, "logo.svg"),
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 32"><rect x="4" y="4" width="16" height="24" rx="4" fill="#e4572e"/><circle cx="34" cy="16" r="10" fill="none" stroke="#17bebb" stroke-width="3"/></svg>',
           ),
+      },
+    ),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a zoom over an inset, a photo and a moving picture exports from the sources as frame capture draws it",
+  () =>
+    compare(
+      80,
+      [
+        clip("under", "a.mp4", 0, [0, 80]),
+        clip("inset", "b.mp4", 1, [0, 40]),
+        clip("photo", "photo.png", 1, [40, 60]),
+        clip("moving", "b.mp4", 1, [60, 80], {
+          position: [
+            { frame: 0, value: { x: 200, y: 100 }, ease: "ease-out" },
+            { frame: 12, value: { x: -150, y: 40 }, ease: "linear" },
+          ],
+        }),
+      ],
+      {
+        // Magnified edges are softer or sharper by a shade, all along this pattern of hard edges.
+        limit: 4.5,
+        commands: [
+          {
+            type: "setClip",
+            clipId: "inset",
+            x: 170,
+            y: 85,
+            scaleX: 0.3,
+            scaleY: 0.3,
+            crop: { top: 0, right: 60, bottom: 0, left: 60 },
+          },
+          ...([5, 45, 62] as const).map((at) => ({
+            type: "insert" as const,
+            track: 3,
+            at,
+            clip: {
+              kind: "adjustment" as const,
+              id: `zoom-${at}`,
+              duration: at === 5 ? 30 : 14,
+              region: {
+                effect: "zoom" as const,
+                box: { x: 0.4, y: 0.35, width: 0.5, height: 0.5 },
+                in: 5,
+                out: 5,
+              },
+            },
+          })),
+        ],
       },
     ),
   300_000,
