@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
+import { sampleAutomationLane } from "@hyperframes/core/audio-automation";
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import {
@@ -380,6 +381,32 @@ test("a duck with more pauses than a clip has points holds through the shortest 
   expect(up.some((frame) => frame > 120 && frame < 180)).toBe(true);
   expect(up.some((frame) => frame > 60 && frame < 96)).toBe(false);
   expect(up.some((frame) => frame > 210 && frame < 255)).toBe(false);
+});
+
+test("a duck keeps a bed's held and curved volume away from the speech", () => {
+  const bed = parseComposition(voice(), emptyTimelineSettings(), {
+    mediaLengths,
+  }).timeline.clips[0]!;
+  const fps = { num: 30, den: 1 };
+  for (const shape of [{ ease: "hold" }, { curve: 0.8 }] as const) {
+    const lane = {
+      target: "volume",
+      points: [
+        { t: 0, v: 1, ...shape },
+        { t: 6, v: 0.2 },
+      ],
+    };
+    const points = duckPoints(
+      { ...bed, automation: JSON.stringify({ version: 1, lanes: [lane] }) },
+      fps,
+      [{ start: 8, end: 9 }],
+      { depth: -12, attack: 0.1, release: 0.1 },
+    ).map(({ frame, gain }) => ({ t: frame / 30, v: gain }));
+    for (const time of [1, 3, 5, 5.9, 7])
+      expect(
+        sampleAutomationLane({ target: "volume", points }, time),
+      ).toBeCloseTo(sampleAutomationLane(lane, time), 1.5);
+  }
 });
 
 test("a bed at +12 dB keeps its points within the limit with or without speech to duck under", () => {

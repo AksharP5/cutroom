@@ -2,6 +2,7 @@ import { loudness, silence } from "@hyperframes/core/audio-analysis";
 import {
   MAX_AUTOMATION_POINTS,
   VOLUME_TARGET,
+  isBentSegment,
   parseAutomation,
   sampleAutomationLane,
 } from "@hyperframes/core/audio-automation";
@@ -33,7 +34,11 @@ import {
   subtract,
 } from "../../shared/timeline/piece";
 import { clipName } from "../../shared/timeline/labels";
-import { volumePointGain, volumePoints } from "../../shared/timeline/mix";
+import {
+  linearRun,
+  volumePointGain,
+  volumePoints,
+} from "../../shared/timeline/mix";
 import { MAX_BATCH_COMMANDS } from "../../shared/timeline/schema";
 import type {
   Clip,
@@ -567,7 +572,18 @@ export function duckPoints(
         end,
         end + release,
       ]),
-      ...(lane?.points.map((point) => point.t) ?? []),
+      // The duck is written in straight runs: a held level needs a point just before its step,
+      // and a curve needs points along it.
+      ...(lane?.points.flatMap((point, index) => {
+        const next = lane.points[index + 1];
+        if (!next || !isBentSegment(point)) return [point.t];
+        return point.ease === "hold"
+          ? [point.t, next.t - frameTime(0.01, fps)]
+          : [
+              point.t,
+              ...linearRun(own, point.t, next.t, 0.005).map(({ t }) => t),
+            ];
+      }) ?? []),
     ]),
   ]
     .filter((time) => time >= 0 && time <= length)
