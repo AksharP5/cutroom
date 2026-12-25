@@ -1,3 +1,5 @@
+// Modified by Cutroom to take the readiness its footage pipeline reports for a clip it draws itself,
+// whose element holds no media.
 import { recordRuntimeAttribute } from "./runtimeAttributes";
 
 export const MEDIA_ELEMENT_LEAD_SECONDS = 1e-5;
@@ -39,8 +41,15 @@ const readyStateBeforeThePageRedefinesIt =
 
 export const pageReadyState = (el: Pick<HTMLMediaElement, "readyState">): number => el.readyState;
 
+const drawnByCutroom = (el: unknown): boolean =>
+  (
+    window as Window & { __cutroomParkedMedia?: ReadonlyMap<unknown, unknown> }
+  ).__cutroomParkedMedia?.has(el) ?? false;
+
 export const browserReadyState = (el: Pick<HTMLMediaElement, "readyState">): number =>
-  readyStateBeforeThePageRedefinesIt?.call(el) ?? el.readyState;
+  drawnByCutroom(el)
+    ? el.readyState
+    : (readyStateBeforeThePageRedefinesIt?.call(el) ?? el.readyState);
 
 export function freezesIfSoughtBeforeFirstPicture(el: HTMLMediaElement): boolean {
   return el.tagName === "VIDEO" && startsSoundOnlyInsideATap() && browserReadyState(el) < 2;
