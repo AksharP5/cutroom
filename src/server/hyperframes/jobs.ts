@@ -30,7 +30,6 @@ import {
 } from "./exportMemory";
 import { captureDocument, timedCaptureMedia } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
-import { toFrames } from "../../shared/timeline/apply";
 import { frameTime } from "../../shared/timeline/time";
 import { LIBRARY_SCRIPTS, planDirectExport } from "./directPlan";
 import { foregroundSpans } from "./directSchema";
@@ -73,6 +72,7 @@ import {
   ExportDeliveryGainSchema,
   ExportStageSchema,
   compositionExportName,
+  retimeFrames,
 } from "../../shared/export";
 import {
   estimateExportStage,
@@ -490,6 +490,8 @@ function renderAngles(
           loudness: state?.loudness,
           audioLoweredDb: state?.audioLoweredDb,
           captureNotes: state?.captureNotes,
+          encoder: state?.encoder,
+          gpuFailure: state?.gpuFailure,
           error: state?.error,
         };
       });
@@ -811,6 +813,8 @@ export function createRenderWorkers(configuration: {
               status: "complete",
               durationMs: Math.round(performance.now() - started),
             }),
+          ).catch((error: unknown) =>
+            console.warn("Could not save the export's details:", error),
           );
         state.stage = "Finished";
       };
@@ -1026,10 +1030,11 @@ export function createRenderWorkers(configuration: {
           if (!workload) return;
           const frames = ranges
             ? ranges.reduce((total, { start, end }) => total + end - start, 0)
-            : toFrames(
-                frameTime(workload.durationFrames, workload.fps ?? options.fps),
+            : retimeFrames(
+                { start: 0, end: workload.durationFrames },
+                workload.fps ?? options.fps,
                 options.fps,
-              );
+              ).end;
           return planCaptureBrowsers({
             available,
             frames,
@@ -1125,16 +1130,13 @@ export function createRenderWorkers(configuration: {
               ({ start, end, reason }) => ({ start, end, reason }),
             );
           else {
-            const frames = output?.range ?? {
-              start: 0,
-              end: toFrames(
-                frameTime(
-                  workload?.durationFrames ?? 0,
-                  workload?.fps ?? options.fps,
-                ),
+            const frames =
+              output?.range ??
+              retimeFrames(
+                { start: 0, end: workload?.durationFrames ?? 0 },
+                workload?.fps ?? options.fps,
                 options.fps,
-              ),
-            };
+              );
             state.captureNotes = [{ ...frames, reason: planned.reason }];
           }
         }

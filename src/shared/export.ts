@@ -459,6 +459,8 @@ const ExportChecksSchema = z.discriminatedUnion("status", [
 ]);
 export type ExportChecks = z.infer<typeof ExportChecksSchema>;
 
+const ExportEncoderSchema = z.enum(["libx264", "h264_nvenc"]);
+
 export const AngleResultSchema = z.object({
   angle,
   status: z.enum(["waiting", "rendering", "complete", "failed", "cancelled"]),
@@ -471,6 +473,8 @@ export const AngleResultSchema = z.object({
   loudness: ExportDeliveredLoudnessSchema.optional(),
   audioLoweredDb: z.number().optional(),
   captureNotes: z.array(ExportCaptureNoteSchema).optional(),
+  encoder: ExportEncoderSchema.optional(),
+  gpuFailure: z.string().optional(),
 });
 export type AngleResult = z.infer<typeof AngleResultSchema>;
 
@@ -508,7 +512,7 @@ export const ExportJobSchema = z.object({
   /** In the export's own frames, at `fps`. */
   range: ExportRangeSchema.nullable(),
   /** Set once an export drawn from its sources finishes. */
-  encoder: z.enum(["libx264", "h264_nvenc"]).optional(),
+  encoder: ExportEncoderSchema.optional(),
   /** Why NVENC failed, when libx264 encoded the export instead. */
   gpuFailure: z.string().optional(),
 });

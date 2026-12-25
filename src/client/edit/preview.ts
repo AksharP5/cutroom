@@ -1035,6 +1035,7 @@ export function connectPreview(
           transformDraft?.clipId ??
           keyframeDraft?.clipId ??
           null,
+        gradeDraftClipId: usePreviewGrade.getState().draft?.clipId ?? null,
       },
       signal,
     );
