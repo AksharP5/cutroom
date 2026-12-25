@@ -7,7 +7,7 @@ import {
 } from "../../shared/timeline/schema";
 import type { Clip, Command } from "../../shared/timeline/schema";
 import { CUTROOM_SERVER, parseTool } from "../../shared/toolRow";
-import { mediaName } from "../../shared/media";
+import { sourceName } from "../../shared/timeline/labels";
 import type { ReviewService } from "../projects/review";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
@@ -114,7 +114,9 @@ async function editedClips(input: unknown, names?: ToolNames) {
     : undefined;
   const labels = ids.map((id) => {
     const clip = known?.get(id);
-    return clip?.label?.trim() || (clip?.src ? mediaName(clip.src) : undefined);
+    return (
+      clip?.label?.trim() || (clip?.src ? sourceName(clip.src) : undefined)
+    );
   });
   const named = [
     ...new Set([
@@ -129,7 +131,7 @@ async function editedClips(input: unknown, names?: ToolNames) {
                     ? command.clip.region
                       ? `${command.clip.region.effect} layer`
                       : "adjustment layer"
-                    : mediaName(command.clip.src)),
+                    : sourceName(command.clip.src)),
             ]
           : [],
       ),

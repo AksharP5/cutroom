@@ -843,31 +843,29 @@ input.tl-track-gain {
   background: var(--selection);
 }
 /* Full-bleed filmstrips can be pure white, so picture durations sit on a dark pill like the name. */
-.tl-label:is([data-kind="video"], [data-kind="image"]):not(
-    .tag,
-    .titled,
-    [data-held]
-  )
+.tl-label:is(
+    [data-kind="video"],
+    [data-kind="image"],
+    [data-kind="composition"]
+  ):not(.tag, .titled, [data-held])
   > .tl-length {
   border-radius: 0 0 0 var(--radius-clip);
   padding: 0 clamp(0px, (100% - 189px) * 9999, 4px);
   line-height: var(--size-clip-name);
 }
-.tl-label:is([data-kind="video"], [data-kind="image"]):not(
-    .tag,
-    .titled,
-    [data-held]
-  )
+.tl-label:is(
+    [data-kind="video"],
+    [data-kind="image"],
+    [data-kind="composition"]
+  ):not(.tag, .titled, [data-held])
   > .tl-length.tl-preparing {
   padding: 0 clamp(0px, (100% - 129px) * 9999, 4px);
 }
-.tl-label:is([data-kind="video"], [data-kind="image"]):not(
-    .tag,
-    .titled,
-    .selected,
-    [data-held],
-    [data-name-strip]
-  )
+.tl-label:is(
+    [data-kind="video"],
+    [data-kind="image"],
+    [data-kind="composition"]
+  ):not(.tag, .titled, .selected, [data-held], [data-name-strip])
   > .tl-length {
   --text-quiet: var(--text-tertiary);
   background: var(--surface-hud);

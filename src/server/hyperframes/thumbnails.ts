@@ -17,7 +17,10 @@ export const thumbnailRendererVersion = "capture-provenance-v10";
 
 type ThumbnailOptions = Parameters<
   NonNullable<StudioApiAdapter["generateThumbnail"]>
->[0];
+>[0] & {
+  /** Without the page behind the scene, which an edit that mounts it does not show. */
+  mounted?: boolean;
+};
 
 interface PreviewWindow extends DiagnosticWindow {
   __cutroomSeekFrame?: (time: number) => Promise<void>;
@@ -102,6 +105,7 @@ export function createThumbnailRenderer() {
         options.width,
         options.height,
         thumbnailDeviceScaleFactor(options),
+        options.mounted,
       ]);
       let page: Page | undefined;
       let loaded: LoadedPage | undefined;
@@ -229,6 +233,10 @@ export function createThumbnailRenderer() {
           ? null
           : await studioMotionScript(options.project.dir, options.compPath);
         if (content) await page.addScriptTag({ content });
+        if (options.mounted && !loaded)
+          await page.addStyleTag({
+            content: "html, body { background: transparent !important; }",
+          });
         await page.evaluate(async () => {
           const preview = window as PreviewWindow;
           await new Promise<void>((done) =>
@@ -253,7 +261,11 @@ export function createThumbnailRenderer() {
         if (closing || options.signal.aborted) return null;
         const image = await page.screenshot(
           options.format === "png"
-            ? { type: "png", ...(clip ? { clip } : {}) }
+            ? {
+                type: "png",
+                omitBackground: options.mounted,
+                ...(clip ? { clip } : {}),
+              }
             : { type: "jpeg", quality: 80, ...(clip ? { clip } : {}) },
         );
         // The route stamps the signature before the compiler reads the files, so an edit

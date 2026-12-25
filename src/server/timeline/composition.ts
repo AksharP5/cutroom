@@ -1865,6 +1865,10 @@ function projectMarkup(
       ...(kind === "composition" &&
         src &&
         element.attrs["data-track-kind"] === "captions" && { captions: true }),
+      ...(kind === "composition" &&
+        element.attrs[INSTANCE_VALUES_ATTRIBUTE] && {
+          sceneValues: element.attrs[INSTANCE_VALUES_ATTRIBUTE],
+        }),
       sourceDuration: lengthOf(element),
       ...((kind === "video" || isAudioKind(kind)) &&
         element.attrs.loop !== undefined && { loop: true }),

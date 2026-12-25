@@ -94,6 +94,23 @@ export const REGION_NAMES = {
   highlight: "Highlight",
 } as const;
 
+/** An id or file name in plain words: "lower-third" is "Lower third". */
+export const plainWords = (text: string) =>
+  text
+    .replaceAll(/[-_]+/g, " ")
+    .trim()
+    .replace(/^./, (letter) => letter.toUpperCase());
+
+/** What a clip's file is called: a scene in plain words, other media by file name. */
+export const sourceName = (src: string) => {
+  const file = mediaName(src);
+  return (
+    (/\.html?$/i.test(file) &&
+      plainWords(file.slice(0, file.lastIndexOf(".")))) ||
+    file
+  );
+};
+
 /**
  * A clip's name as the timeline shows it. A title without a label goes by its first line, and an
  * adjustment layer by its effect when it has one.
@@ -104,7 +121,7 @@ export function clipName(
 ) {
   const { label, src } = clip;
   if (label !== null) return label;
-  if (src !== null) return mediaName(src);
+  if (src !== null) return sourceName(src);
   return (
     (clip.title && clip.textPreview) ||
     (clip.adjustment &&
@@ -212,7 +229,7 @@ export function editLabel(
       const clip = clips.find((clip) => clip.id === id);
       return clip
         ? (clip.label ??
-            (clip.src === null ? undefined : mediaName(clip.src)) ??
+            (clip.src === null ? undefined : sourceName(clip.src)) ??
             ((clip.title && clip.textPreview) ||
               (clip.adjustment && clipName(clip)) ||
               `a ${clip.kind === "element" ? "text" : clip.kind} clip`))
@@ -347,7 +364,7 @@ export function editLabel(
                     ? `${REGION_NAMES[command.clip.region.effect].toLowerCase()} layer`
                     : "adjustment layer"))
                 : (command.clip.label ??
-                  mediaName(command.clip.src) ??
+                  sourceName(command.clip.src) ??
                   command.clip.kind);
           if (pending && command.mode === "overwrite") {
             const tracks = [trackName(command.track)];

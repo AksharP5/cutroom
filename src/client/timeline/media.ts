@@ -8,6 +8,7 @@ import { waveformPeak } from "./math";
 import { fetchMediaReady } from "../mediaAsset";
 import { filmGrades } from "./filmGrades";
 import type { Grade } from "../../shared/timeline/grade";
+import type { Clip, Fps } from "../../shared/timeline/schema";
 
 /** Waveform buckets fetched per request: 16 seconds at the finest level, 18 hours at the coarsest. */
 export const PEAK_CHUNK = 8192;
@@ -18,6 +19,7 @@ export const PEAK_CHUNK = 8192;
 const SHEET_BYTES = 192 * 2 ** 20;
 const FRAME_BYTES = 32 * 2 ** 20;
 const STILL_BYTES = 16 * 2 ** 20;
+const SCENE_BYTES = 16 * 2 ** 20;
 /** Single frames asked for at once; the rest wait, newest first. */
 const FRAME_REQUESTS = 4;
 /** A frame is one FFmpeg seek, so it is asked for again sooner than the server's one second. */
@@ -136,7 +138,8 @@ export function createTimelineMedia(
   const project = `/api/cutroom/projects/${encodeURIComponent(projectId)}/media`;
   const closing = new AbortController();
   const grades = filmGrades(projectId, onLoad);
-  const looks = new Set<string>();
+  /** LUTs and scenes drawn, whose changes redraw what is held instead of replacing it. */
+  const redrawn = new Set<string>();
   // Every clip asks on every paint, so a source's path is resolved and encoded once.
   const paths = new Map<
     string,
@@ -283,6 +286,45 @@ export function createTimelineMedia(
     (url) => loadPicture(url, FRAME_POLL_MS, closing.signal),
     FRAME_BYTES,
   );
+  const scenes = cache(
+    (url) =>
+      loadPicture(url, POLL_MS, closing.signal, {
+        resizeHeight: mediaSettings.tileHeight,
+        resizeQuality: "high",
+      }),
+    SCENE_BYTES,
+  );
+  /** The picture each scene showed last, which stays until a newer one arrives. */
+  const lastScenes = new Map<string, string>();
+  // Every scene clip asks on every paint, and an edit replaces the clips it changes.
+  let sceneAddresses = new WeakMap<Clip, { url: string | null; key: string }>();
+  function sceneAddress(clip: Clip, src: string, fps: Fps) {
+    const known = sceneAddresses.get(clip);
+    if (known) return known;
+    const path = previewMediaPath(composition, src, versions);
+    if (path !== null) redrawn.add(path);
+    // A third of the way in, a scene has usually finished arriving and not begun to leave.
+    const time =
+      (clip.mediaStart ?? 0) +
+      ((clip.duration * fps.den) / fps.num) * (clip.playbackRate / 3);
+    const address = {
+      url:
+        path &&
+        `/api/projects/${encodeURIComponent(projectId)}/thumbnail/${encodeURIComponent(path)}?${new URLSearchParams(
+          {
+            t: time.toFixed(3),
+            format: "png",
+            output: "preview",
+            host: composition,
+            edited: versions[path] ?? "",
+            ...(clip.sceneValues && { variables: clip.sceneValues }),
+          },
+        )}`,
+      key: `${path}\0${clip.sceneValues ?? ""}`,
+    };
+    sceneAddresses.set(clip, address);
+    return address;
+  }
   const peaks = cache(async (url) => {
     const response = await fetchMediaReady(url, closing.signal, POLL_MS);
     if (!response) return null;
@@ -298,19 +340,29 @@ export function createTimelineMedia(
 
   const firstPeaks = new Map<string, string>();
 
-  let wanted: string[] = [];
-  let fetching = 0;
-  function pump() {
-    while (fetching < FRAME_REQUESTS) {
-      const url = wanted.find((candidate) => !frames.known(candidate));
-      if (!url) return;
-      fetching++;
-      void frames.start(url).then(() => {
-        fetching--;
-        pump();
-      });
-    }
+  /** Loads the pictures last asked for, `limit` at a time. */
+  function requests(pictures: Cache<ImageBitmap>, limit: number) {
+    let wanted: readonly string[] = [];
+    let fetching = 0;
+    const pump = () => {
+      while (fetching < limit) {
+        const url = wanted.find((candidate) => !pictures.known(candidate));
+        if (!url) return;
+        fetching++;
+        void pictures.start(url).then(() => {
+          fetching--;
+          pump();
+        });
+      }
+    };
+    return (urls: readonly string[]) => {
+      wanted = urls;
+      pump();
+    };
   }
+  const requestFrames = requests(frames, FRAME_REQUESTS);
+  // Each one is a browser drawing the scene, so they never take more than one core from editing.
+  const requestScenes = requests(scenes, 1);
 
   const frameUrl = (src: string, time: number) =>
     route("frame", src, `&time=${time}`);
@@ -334,11 +386,12 @@ export function createTimelineMedia(
           (file !== null && (versions[file] ?? null) !== (next[file] ?? null))
         );
       });
-      const lookChanged = [...looks].some(
+      const redraw = [...redrawn].some(
         (path) => (next[path] ?? null) !== (versions[path] ?? null),
       );
       versions = next;
-      return { mediaChanged, lookChanged };
+      sceneAddresses = new WeakMap();
+      return { mediaChanged, redraw };
     },
     /** Call when a paint begins: what it reads from here on is what the view shows. */
     beginPaint(settled: boolean) {
@@ -354,7 +407,7 @@ export function createTimelineMedia(
     grades,
     grade(grade: Grade) {
       const key = grades.identify(grade, composition, versions);
-      if (key?.lutPath) looks.add(key.lutPath);
+      if (key?.lutPath) redrawn.add(key.lutPath);
       return key;
     },
     /** A video's sprite sheets: one tile every `filmstripInterval` seconds. */
@@ -401,9 +454,25 @@ export function createTimelineMedia(
      * the list are not started, so an empty list stops everything not already on its way.
      */
     wantFrames(list: readonly { src: string; time: number }[]) {
-      wanted = list.flatMap(({ src, time }) => frameUrl(src, time) ?? []);
-      pump();
+      requestFrames(list.flatMap(({ src, time }) => frameUrl(src, time) ?? []));
     },
+    /**
+     * The picture of a scene clip. Until it arrives, `missing` is what to pass to `wantScenes`, and
+     * the last one the scene showed stands in.
+     */
+    scene(clip: Clip, src: string, fps: Fps) {
+      const { url, key } = sceneAddress(clip, src, fps);
+      if (url === null) return {};
+      const picture = scenes.peek(url);
+      if (picture) {
+        lastScenes.set(key, url);
+        return { picture };
+      }
+      const last = lastScenes.get(key);
+      return { picture: last ? scenes.peek(last) : undefined, missing: url };
+    },
+    /** As `wantFrames`, for the scene pictures `scene` reports missing. */
+    wantScenes: requestScenes,
     /**
      * Minimum and maximum pairs of one chunk of a waveform level, bucket `chunk * PEAK_CHUNK`
      * onward. With `fetch` false it only answers from memory.
@@ -420,10 +489,12 @@ export function createTimelineMedia(
     dispose() {
       closing.abort();
       grades.dispose();
-      wanted = [];
+      requestFrames([]);
+      requestScenes([]);
       firstPeaks.clear();
       paths.clear();
-      for (const held of [films, pictures, stills, frames, peaks]) held.clear();
+      for (const held of [films, pictures, stills, scenes, frames, peaks])
+        held.clear();
     },
   };
 }
