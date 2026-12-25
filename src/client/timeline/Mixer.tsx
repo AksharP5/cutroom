@@ -44,7 +44,7 @@ import type { MixScope } from "../edit/preview";
 import { editTimeline, useTimeline } from "../edit/timeline";
 import { transport } from "../edit/transport";
 import { openFile } from "../edit/code/code";
-import { focusByKeyboard } from "../keymap";
+import { blurPointerButton, focusByKeyboard } from "../keymap";
 import { showToast, useWorkspace } from "../workspace";
 import { meterHeight, meterPainter } from "./meters";
 import { trackName } from "./math";
@@ -578,7 +578,7 @@ function Strip({
           )}
         </div>
       )}
-      <div className="mixer-switches">
+      <div className="mixer-switches" onClick={blurPointerButton}>
         {model.onMute && (
           <button
             type="button"

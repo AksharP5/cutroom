@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures";
+import { menuRow } from "./menus";
 import { ProjectSchema } from "../src/shared/project";
 
 test.beforeEach(async ({ page, request }) => {
@@ -59,6 +60,31 @@ test("Space plays after mouse activation of toolbar and transport buttons", asyn
   await expect(play).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Space");
   await expect(play).toHaveAttribute("aria-pressed", "false");
+});
+
+test("Space plays after a click on a track's Mute, in its header and in the Mixer", async ({
+  page,
+}) => {
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await (await menuRow(page, "More", "Mixer")).click();
+  const header = page.locator(".tl-head.audio").first();
+  await header.hover();
+  for (const mute of [
+    header.getByRole("button", { name: /^Mute / }),
+    page
+      .getByRole("region", { name: "Mixer" })
+      .getByRole("button", { name: /^Mute / })
+      .first(),
+  ]) {
+    const pressed = (await mute.getAttribute("aria-pressed")) !== "true";
+    await mute.click();
+    await expect(mute).toHaveAttribute("aria-pressed", String(pressed));
+    await page.keyboard.press("Space");
+    await expect(play).toHaveAttribute("aria-pressed", "true");
+    await expect(mute).toHaveAttribute("aria-pressed", String(pressed));
+    await page.keyboard.press("Space");
+    await expect(play).toHaveAttribute("aria-pressed", "false");
+  }
 });
 
 test("Space stays native in text fields, dialogs and viewer menus", async ({
