@@ -1,6 +1,5 @@
 .vo-arm.armed,
-.vo-arm.armed:disabled,
-.vo-record-mark {
+.vo-arm.armed:disabled {
   color: var(--danger);
 }
 .vo-arm.armed:disabled {
@@ -17,7 +16,11 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  color: var(--text-secondary);
   font: var(--weight-semibold) var(--type-xs) var(--font-sans);
+}
+.vo-record-mark.recording {
+  color: var(--danger);
 }
 .vo-take-region {
   position: absolute;
