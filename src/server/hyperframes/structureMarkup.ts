@@ -1,11 +1,11 @@
 /**
  * The live document as the preview compares it between edits: `documentElement.outerHTML` of a
- * copy whose attributes are in name order, without Cutroom's own marks or the runtime's grading
- * canvases, and with saved values in place of the runtime's seek writes and of grade drafts. It
- * walks the page rather than copying it, which took most of the comparison's time on a large
- * timeline. Template contents are written as they are, as the copy left them. Processing
- * instructions and prefixed elements throw, so the update reloads. Runs inside the preview too,
- * so it uses nothing outside itself.
+ * copy whose attributes are in name order, without Cutroom's own marks or the grading canvases
+ * and rules the runtime adds, and with saved values in place of the runtime's seek writes and of
+ * grade drafts. It walks the page rather than copying it, which took most of the comparison's
+ * time on a large timeline. Template contents are written as they are, as the copy left them.
+ * Processing instructions and prefixed elements throw, so the update reloads. Runs inside the
+ * preview too, so it uses nothing outside itself.
  */
 export function structureMarkup(
   root: Element,
@@ -98,6 +98,15 @@ export function structureMarkup(
     )
       return null;
     const name = element.namespaceURI === HTML ? element.localName : null;
+    // The runtime adds these rules when a seek first holds the old picture and when it first draws
+    // a graded clip, and keeps them.
+    if (
+      name === "style" &&
+      element.parentElement === element.ownerDocument.head &&
+      (attributes.has("data-hf-color-grading-hide") ||
+        element.textContent.startsWith("@layer hf-seek-hold {"))
+    )
+      return null;
     if (name === "video") {
       attributes.delete("data-cutroom-held");
       attributes.delete("data-cutroom-flow");
