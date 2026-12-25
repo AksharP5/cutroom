@@ -25,11 +25,12 @@ export function registerLibraryTools(
         openWorldHint: true,
       },
     },
-    ({ projectId: id, query, category, limit }) => {
+    ({ projectId: id, query, category, limit, composition }) => {
       const search = new URLSearchParams({
         ...(query !== undefined && { query }),
         ...(category !== undefined && { category }),
         ...(limit !== undefined && { limit: String(limit) }),
+        ...(composition !== undefined && { composition }),
       });
       return request(`${library(id)}?${search}`);
     },
