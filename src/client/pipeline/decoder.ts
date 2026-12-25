@@ -386,10 +386,10 @@ export class SourceDecoder {
     const key = this.#keyFor(target, retried);
     let gopEnd = target + 1;
     while (gopEnd < samples.length && !samples[gopEnd]!.key) gopEnd++;
-    this.#heading = Math.max(this.#heading, index);
     // A sample in flight comes out on its own; one ahead in the same run is fed forward.
     // Anything else starts at its keyframe, which the decoder takes at any point.
     if (!this.reaches(index)) this.#restart(key);
+    this.#heading = Math.max(this.#heading, index);
     let got: VideoFrame | null = null;
     let wake!: (frame: VideoFrame) => void;
     const arrived = new Promise<void>((resolve) => {

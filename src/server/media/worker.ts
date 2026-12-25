@@ -372,6 +372,9 @@ try {
       "0:v:0",
       "-c",
       "copy",
+      // The start is written in this clock, whose default of milliseconds is off a frame's time.
+      "-movie_timescale",
+      "48000",
       "-movflags",
       "+faststart",
       "-f",
