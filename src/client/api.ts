@@ -166,7 +166,8 @@ export function frameTimecode(seconds: number, fps: number): string {
 }
 
 export function timecode(seconds: number): string {
-  const value = Math.max(0, seconds);
-  const minutes = Math.floor(value / 60);
-  return `${String(minutes).padStart(2, "0")}:${String(Math.floor(value % 60)).padStart(2, "0")}.${String(Math.floor((value % 1) * 100)).padStart(2, "0")}`;
+  // 8.29 * 100 is 828.9999999999999, which is still 829 hundredths.
+  const hundredths = Math.floor(Math.max(0, seconds) * 100 + 1e-6);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(Math.floor(hundredths / 6000))}:${pad(Math.floor(hundredths / 100) % 60)}.${pad(hundredths % 100)}`;
 }

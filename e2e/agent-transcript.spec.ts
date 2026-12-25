@@ -198,7 +198,10 @@ test("a finished reply shows the turn time and its code can be copied with the k
   const reply = {
     ...turn.reply,
     text: "```js\n" + code + "```",
-    createdAt: new Date(Date.parse(turn.ask.createdAt) + 72_000).toISOString(),
+    createdAt: new Date(Date.parse(turn.ask.createdAt) + 5_000).toISOString(),
+    completedAt: new Date(
+      Date.parse(turn.ask.createdAt) + 72_000,
+    ).toISOString(),
   };
   const stream = await playSession(page, [
     turn.session([turn.ask, { ...reply, status: "streaming" }], "running"),

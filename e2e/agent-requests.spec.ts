@@ -95,6 +95,50 @@ test("a long agent question keeps its answer and the composer in a short window"
   await expectInWindow(page.getByLabel("Message your agent"), page);
 });
 
+test("a question that takes several answers sends the ticked ones and the typed one", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Several answers" },
+      })
+    ).json(),
+  );
+  await openWaiting(page, project.id, {
+    id: "question-1",
+    kind: "question",
+    title: "Claude has a question",
+    tool: "AskUserQuestion",
+    input: {},
+    questions: [
+      {
+        id: "changes",
+        question: "What should change in the opening?",
+        options: ["Music", "Title"],
+        multiple: true,
+      },
+    ],
+  });
+  let sent: unknown;
+  await page.route("**/api/cutroom/agents/sessions/*/responses", (route) => {
+    sent = route.request().postDataJSON().answers;
+    return route.fulfill({ json: { accepted: true } });
+  });
+  const question = page.getByRole("region", { name: "Agent question" });
+  const written = question.getByLabel(/^Answer: /);
+  await question.getByLabel("Music").check();
+  await written.fill("The pace");
+  await question.getByLabel("Title").check();
+  await expect(question.getByLabel("Music")).toBeChecked();
+  await expect(written).toHaveValue("The pace");
+  await question.getByRole("button", { name: "Answer", exact: true }).click();
+  await expect
+    .poll(() => sent)
+    .toEqual({ changes: ["Music", "Title", "The pace"] });
+});
+
 test("an approval shows the full target and scoped Always allow in a short window", async ({
   page,
   request,

@@ -80,12 +80,12 @@ export function menuStep(
   const prefix = [...search.text].every((letter) => letter === search.text[0])
     ? search.text[0]!
     : search.text;
+  // More letters keep the item they already reached while it still matches.
+  const from = prefix.length > 1 ? Math.max(0, index) : index + 1;
   const offset = labels.findIndex((_, offset) =>
-    labels[(index + 1 + offset) % count]!.toLocaleLowerCase().startsWith(
-      prefix,
-    ),
+    labels[(from + offset) % count]!.toLocaleLowerCase().startsWith(prefix),
   );
-  return offset < 0 ? null : (index + 1 + offset) % count;
+  return offset < 0 ? null : (from + offset) % count;
 }
 
 /**
