@@ -1,9 +1,6 @@
 import { api } from "../api";
 import { fetchPictureSource, mediaAssetUrl } from "../mediaAsset";
-import {
-  FOOTAGE_PIXEL_LIMIT,
-  PipelineResponseSchema,
-} from "../../shared/pipeline";
+import { PipelineResponseSchema } from "../../shared/pipeline";
 import type { FootageColour, PipelinePlan } from "../../shared/pipeline";
 import type {
   Clip,
@@ -19,7 +16,7 @@ import {
 import { framesBefore } from "../../shared/timeline/transition";
 import { angleOf, SCENE_LAYOUT, sceneSpans } from "../../shared/timeline/scene";
 import { startReadyAudition, useVersions } from "../edit/versions";
-import { localMediaPath } from "../../shared/media";
+import { FOOTAGE_PIXEL_LIMIT, localMediaPath } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   useGradeBypass,
@@ -82,6 +79,12 @@ interface Source {
   /** The all-intra scrub proxy, whose frame N is the source's frame N, once it exists. */
   proxy: SourceDecoder | null;
   askProxy: () => Promise<void> | null;
+  /** The file itself, while a still picture of its smaller editing proxy is shown enlarged. */
+  original: SourceDecoder | null;
+  /** Draws a frame again from the file itself, once the playhead has rested on it. */
+  sharpen: (index: number) => void;
+  /** Stops that, and frees the pictures it holds. */
+  soften: () => void;
   intrinsic: { width: number; height: number };
   /** The file's pictures as export selects them, or null to show them at their own times. */
   pictures: PictureSource | null;
@@ -186,17 +189,17 @@ async function openSource(
   signal: AbortSignal,
   {
     colour,
-    scrubProxy = false,
+    anySize = false,
     allowInitialDelay = false,
   }: {
     colour?: FootageColour;
-    scrubProxy?: boolean;
+    anySize?: boolean;
     allowInitialDelay?: boolean;
   } = {},
 ) {
   const { read, size } = await openRanges(url, signal);
   const track = await readVideoTrack(read, size, { allowInitialDelay });
-  if (!scrubProxy && track.width * track.height > FOOTAGE_PIXEL_LIMIT)
+  if (!anySize && track.width * track.height > FOOTAGE_PIXEL_LIMIT)
     throw new Error(
       `The playing file is ${track.width} × ${track.height}, above the pipeline's 1080p limit.`,
     );
@@ -473,6 +476,8 @@ export function attachPipeline(
     [...lifetimes.values()].filter(({ mattes }) => mattes.forgetFailures())
       .length > 0;
 
+  const proxyUrl = (path: string) =>
+    `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/proxy?path=${encodeURIComponent(path)}`;
   /** Files whose editing proxy is being made, each asked after again until it exists. */
   const preparing = new Set<AbortSignal>();
   const proxyReady = async (url: string, signal: AbortSignal) => {
@@ -488,9 +493,6 @@ export function attachPipeline(
         await new Promise((done) => setTimeout(done, 2000));
       }
       signal.throwIfAborted();
-      media.forgetFailures();
-      sources.forgetFailures();
-      void draw();
     } finally {
       preparing.delete(signal);
     }
@@ -507,11 +509,12 @@ export function attachPipeline(
     const pictures = pictureSources.get(path);
     // A file this browser cannot decode or read, such as HEVC, ProRes or Matroska, plays from
     // its editing proxy: the same frames at the same times. HyperFrames draws until it exists.
+    let fromProxy = false;
     const opened = await openSource(mediaUrl(projectId, path), signal, {
       colour: sourceColours.get(path),
     }).catch(async (error: unknown) => {
       signal.throwIfAborted();
-      const url = `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/proxy?path=${encodeURIComponent(path)}`;
+      const url = proxyUrl(path);
       const response = await fetch(url, {
         headers: { range: "bytes=0-0" },
         signal,
@@ -519,10 +522,18 @@ export function attachPipeline(
       await response.body?.cancel();
       if (response.status === 202) {
         if (!preparing.has(signal))
-          void proxyReady(url, signal).catch(() => {});
+          void proxyReady(url, signal).then(
+            () => {
+              media.forgetFailures();
+              sources.forgetFailures();
+              void draw();
+            },
+            () => {},
+          );
         throw new Error("a video is being prepared for editing");
       }
       if (!response.ok) throw error;
+      fromProxy = true;
       return openSource(url, signal, {
         // A rewrapped copy starts when its source does.
         allowInitialDelay:
@@ -536,27 +547,54 @@ export function attachPipeline(
       new Promise<undefined>((resolve) => setTimeout(resolve, 400)),
     ]);
     signal.throwIfAborted();
-    return { ...opened, pictures: ready ?? null, indexed: pictures };
+    return { ...opened, fromProxy, pictures: ready ?? null, indexed: pictures };
   });
   const scrubs = sourceCache((path) =>
     openSource(
       `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/scrub?path=${encodeURIComponent(path)}`,
       footage(path).controller.signal,
-      { scrubProxy: true },
+      { anySize: true },
     ),
+  );
+  const originals = sourceCache((path) =>
+    openSource(mediaUrl(projectId, path), footage(path).controller.signal, {
+      colour: sourceColours.get(path),
+      anySize: true,
+    }),
   );
   const sources = sourceCache(async (path): Promise<Source> => {
     const signal = footage(path).controller.signal;
-    const { createDecoder, intrinsic, pictures, indexed } =
+    const { createDecoder, intrinsic, fromProxy, pictures, indexed } =
       await media.get(path);
     signal.throwIfAborted();
     let askedAt = -Infinity;
     let asking: Promise<void> | null = null;
     const decoder = createDecoder();
+    let sharpening: number | undefined;
     const found: Source = {
       lanes: [decoder, createDecoder()],
       playing: decoder,
       proxy: null,
+      original: null,
+      sharpen(index) {
+        if (!fromProxy || found.original?.has(index)) return;
+        found.soften();
+        const waiting = window.setTimeout(async () => {
+          const file = await originals.get(path).catch(() => null);
+          if (!file || sharpening !== waiting) return;
+          const original = (found.original ??= file.createDecoder("scrub"));
+          const frame = await original.frame(index).catch(() => null);
+          frame?.close();
+          if (frame && found.original === original) void draw();
+        }, REST_MS);
+        sharpening = waiting;
+      },
+      soften() {
+        clearTimeout(sharpening);
+        sharpening = undefined;
+        found.original?.close();
+        found.original = null;
+      },
       intrinsic,
       pictures,
       // A proxy still being made answers 202. Moving seeks use the source until it exists, and
@@ -594,14 +632,16 @@ export function attachPipeline(
   /** The sources that are ready to draw. */
   const opened = new Map<string, Source>();
 
-  const closeSource = ({ lanes, proxy }: Source) => {
+  const closeSource = ({ lanes, proxy, soften }: Source) => {
     for (const lane of lanes) lane.close();
     proxy?.close();
+    soften();
   };
   const evictFootage = (path: string) => {
     pictureSources.remove(path);
     media.remove(path);
     scrubs.remove(path);
+    originals.remove(path);
     opened.delete(path);
     void sources.remove(path)?.then(closeSource, () => {});
   };
@@ -1101,6 +1141,7 @@ export function attachPipeline(
       });
     const moving = state.kind === "scrubbing" || state.kind === "shuttle";
     const playing = state.kind === "playing";
+    if (moving || playing) for (const { soften } of opened.values()) soften();
     const { fileChanges } = useWorkspace.getState();
     const textureOf = ({ clip }: Pick<Shown, "clip">) => {
       const editing = draft?.clipId === clip.id;
@@ -1171,7 +1212,8 @@ export function attachPipeline(
         );
         const lane = laneFor(found, index);
         // Moving seeks draw the proxy, whose frame N is the source's frame N.
-        const decoder = (moving ? found.proxy : null) ?? lane;
+        const sharp = found.original?.has(index) ? found.original : null;
+        const decoder = (moving ? found.proxy : sharp) ?? lane;
         return { intrinsic: found.intrinsic, index, lane, decoder, found };
       };
       let original:
@@ -1191,6 +1233,7 @@ export function attachPipeline(
       const exact = requested.then(
         async ({ request, decoder, ...picture }) => ({
           ...picture,
+          decoder,
           rotation: decoder.rotation,
           frame: await request,
         }),
@@ -1252,7 +1295,11 @@ export function attachPipeline(
     const paint = async (
       frames: Picture[],
       standIn: boolean,
-      decoded?: readonly { lane: object; index: number }[],
+      decoded?: readonly {
+        decoder: object;
+        found: Source | null;
+        index: number;
+      }[],
     ) => {
       const target = compositor;
       const canPaint = () =>
@@ -1334,10 +1381,10 @@ export function attachPipeline(
                   ]),
               drawn.map((layer, at) => {
                 if (!layer) return null;
-                const { lane, index } = decoded[at]!;
+                const { decoder, index } = decoded[at]!;
                 return {
                   ...layer,
-                  frame: [identity(lane), index],
+                  frame: [identity(decoder), index],
                   grade: [layer.grade?.cube?.key, layer.grade?.vignette],
                   matte: layer.matte && {
                     ...layer.matte,
@@ -1379,6 +1426,15 @@ export function attachPipeline(
         state.kind === "stopped" && !standIn
           ? { revision: view.revision, frame }
           : null;
+      if (decoded && state.kind === "stopped" && !wanted)
+        for (const [at, layer] of drawn.entries()) {
+          if (!layer) continue;
+          const { found, index } = decoded[at]!;
+          const { width, height } = drawingPlan;
+          const { box } = pictureLayer("", layer, width, height);
+          if ((box.width / width) * canvas.width > layer.intrinsic.width)
+            found?.sharpen(index);
+        }
       if (loaded && drawingPlan.boxes) {
         const reserved = drawingPlan.boxes;
         loaded.publish({
@@ -1712,6 +1768,11 @@ export function attachPipeline(
     }
     if (!isCurrent()) return;
     const { plan: next, colours, sourceRefusals: refusals } = response;
+    for (const path of response.preparing) {
+      const { signal } = footage(path).controller;
+      if (!preparing.has(signal))
+        void proxyReady(proxyUrl(path), signal).then(refresh, () => {});
+    }
     // Which videos HyperFrames keeps, and why, for whoever tries the setting, each said once.
     for (const reason of Object.values(next.hyperframes ?? {}))
       if (!explained.has(reason)) {

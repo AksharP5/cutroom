@@ -54,6 +54,8 @@ Cutroom edits the colour controls in HyperFrames' `data-color-grading` attribute
 
 When the browser cannot decode the source video for playback, Cutroom can build an H.264 editing proxy. The proxy preserves source frame times and leaves the original file alone. Exports and saved frames use the source.
 
+Opaque SDR footage above 1080p that the browser can decode gets a 1080p editing proxy too, once a timeline using it is open in the viewer. HyperFrames plays the source until the proxy is ready. The proxy is made after filmstrips, waveforms and scrub proxies, at the lowest priority, and on Linux and macOS it pauses while the viewer plays or scrubs. It takes about 90 to 150 MB for each minute of footage. Cutroom does not make one that would leave the disk with less than 5 GB free. When the playhead stops on a clip shown larger than its proxy, the viewer draws that frame again from the source.
+
 The footage pipeline reads MP4 and QuickTime files. For an opaque SDR H.264 recording in Matroska (MKV), Cutroom copies the video stream into an MP4 in the project's cache without re-encoding it. The copy keeps the original frame times. HyperFrames draws the clip while the copy is being made.
 
 ## Export dialog

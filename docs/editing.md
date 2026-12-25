@@ -9,7 +9,7 @@ The left column holds one panel at full height: the Agent, with its conversation
 
 Media above and Left panel stay as you set them in this browser, and the editor remembers whether the inspector is open. Timeline edits, Script edits and annotations share the project's history.
 
-**Draw footage on the GPU**, under **Settings > Playback**, is on by default. Footage the GPU cannot draw, such as sources above 1080p, plays through HyperFrames.
+**Draw footage on the GPU**, under **Settings > Playback**, is on by default. Footage the GPU cannot draw, such as HDR and transparent video, plays through HyperFrames. So does footage above 1080p, until Cutroom has made a [1080p editing proxy](architecture.md#editing-proxies) of it.
 
 ## Project format
 

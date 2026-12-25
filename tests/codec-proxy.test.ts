@@ -25,6 +25,7 @@ import { createMediaService } from "../src/server/media/service";
 import { createReviewService } from "../src/server/projects/review";
 import { createProjectRoutes } from "../src/server/projects/routes";
 import { createProjectStore } from "../src/server/projects/store";
+import { HttpError } from "../src/shared/errors";
 import { MediaListSchema } from "../src/shared/project";
 import { projectFixture } from "./project-fixture";
 
@@ -49,7 +50,7 @@ async function numbered(
     path.endsWith(".mkv") || codec === "h264"
       ? ["-c:a", "aac"]
       : ["-c:a", "pcm_s16le"];
-  const [width] = size.split("x");
+  const [width, height] = size.split("x");
   const child = Bun.spawn(
     [
       ...["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i"],
@@ -58,7 +59,7 @@ async function numbered(
       `nullsrc=size=16x1:rate=30000/1001:duration=${seconds}`,
       ...["-f", "lavfi", "-i", `sine=duration=${seconds}`],
       "-filter_complex",
-      `[1:v]format=gray,geq=lum='255*mod(floor(N/pow(2\\,X))\\,2)',scale=${width}:36:flags=neighbor[bar];[0:v][bar]overlay=0:0,format=yuv422p10le`,
+      `[1:v]format=gray,geq=lum='255*mod(floor(N/pow(2\\,X))\\,2)',scale=${width}:${Number(height) / 20}:flags=neighbor[bar];[0:v][bar]overlay=0:0,format=yuv422p10le`,
       ...["-map", "2:a", ...encoder, ...sound, "-shortest"],
       ...(start ? ["-output_ts_offset", String(start)] : []),
       path,
@@ -287,6 +288,69 @@ test.skipIf(!tools)(
     }
   },
   60_000,
+);
+
+test.skipIf(!tools)(
+  "a video above 1080p that plays by itself gets a 1080p editing proxy after other work, unlisted, and only with disk space to spare",
+  async () => {
+    const fixture = await projectFixture();
+    let free = 2 ** 40;
+    const media = createMediaService({
+      nvenc: async () => false,
+      freeBytes: async () => free,
+    });
+    try {
+      const project = await fixture.store.create({ name: "Large footage" });
+      const source = join(project.path, "large.mp4");
+      await numbered(source, "h264", { size: "3840x2160" });
+      await numbered(join(project.path, "camera.mov"), "prores");
+      const until = async (done: () => Promise<boolean>) => {
+        const deadline = performance.now() + 60_000;
+        while (!(await done())) {
+          if (performance.now() > deadline) throw new Error("It never ended.");
+          await Bun.sleep(20);
+        }
+      };
+      const proxyOf = (path: string) => media.request(project, path, "proxy");
+
+      await until(
+        async () => (await media.proxyState(project, "large.mp4")) === null,
+      );
+      free = 5 * 2 ** 30;
+      // Its pieces are planned first, which only reads the file.
+      await until(() =>
+        proxyOf("large.mp4").then(
+          ({ artifact }) => {
+            if (artifact) throw new Error("It filled the disk.");
+            return false;
+          },
+          (error: unknown) =>
+            error instanceof HttpError && error.status === 503,
+        ),
+      );
+
+      free = 2 ** 40;
+      await until(async () => !!(await proxyOf("camera.mov")).job?.work);
+      let made: string | null | undefined;
+      await until(async () => {
+        made = (await proxyOf("large.mp4")).artifact;
+        return !!made;
+      });
+      expect((await proxyOf("camera.mov")).artifact).toBeTruthy();
+      const size = Bun.spawnSync([
+        ...["ffprobe", "-v", "error", "-select_streams", "v:0"],
+        ...["-show_entries", "stream=codec_name,width,height"],
+        ...["-of", "csv=p=0", made!],
+      ]);
+      expect(size.stdout.toString().trim()).toBe("h264,1920,1080");
+      expect(await frames(made!)).toEqual(await frames(source));
+      expect(await media.proxyState(project, "large.mp4")).toBeNull();
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  120_000,
 );
 
 test.skipIf(!tools)(
