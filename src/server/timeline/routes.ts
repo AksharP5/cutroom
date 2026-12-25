@@ -44,7 +44,7 @@ import type { Context } from "hono";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
-import type { OfflinePictures } from "../../shared/preview";
+import type { OfflinePictures, PreviewRevision } from "../../shared/preview";
 import type { Annotation, Project, ProjectSummary } from "../../shared/project";
 import {
   TimelineError,
@@ -1635,6 +1635,24 @@ export function createTimelineRoutes(
       c.req.query("clipEdits") === "1",
     );
     return c.json(snapshot, snapshot.error === undefined ? 200 : 422);
+  });
+  // What a tab compares with the timeline it shows, without the timeline being read.
+  api.get("/projects/:id/timeline/revision", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
+    const [source, document] = await Promise.all([
+      readSource(project, composition),
+      store.document(project),
+    ]);
+    return c.json({
+      source: source.version,
+      timeline: revisionOf(
+        source.version,
+        document.timelines[composition] ?? emptyTimelineSettings(),
+      ),
+    } satisfies PreviewRevision);
   });
   // The picture clips at a frame whose file is missing or on the web. The frame itself draws without them.
   api.get("/projects/:id/timeline/offline", async (c) => {

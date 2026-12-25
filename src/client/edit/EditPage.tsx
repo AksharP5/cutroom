@@ -41,7 +41,8 @@ import {
 import type { FrameRange } from "../timeline/math";
 import { agentSpans } from "../timeline/math";
 import type { AgentSpan } from "../timeline/math";
-import { subscribeProjectEvents } from "../api";
+import { PreviewRevisionSchema } from "../../shared/preview";
+import { announceMissedChange, api, subscribeProjectEvents } from "../api";
 import { scriptEdits } from "./noteStore";
 import type { ScriptRevision } from "./noteStore";
 import {
@@ -78,6 +79,7 @@ import {
   loadTimeline,
   openTimeline,
   refreshTimeline,
+  savedView,
   showKeyRefusal,
   stepHistory,
   editsLanding,
@@ -441,6 +443,30 @@ export function EditPage({
           refreshPreview(change.data.path, change.data.version);
       },
     );
+    let shown: string | undefined;
+    const stopDropped = subscribeProjectEvents(projectId, "dropped", () => {
+      shown = useTimeline.getState().failedRead
+        ? undefined
+        : savedView()?.revision;
+    });
+    const stopReconnected = subscribeProjectEvents(
+      projectId,
+      "reconnected",
+      () => {
+        const { composition } = useTimeline.getState();
+        void api(
+          `/projects/${encodeURIComponent(projectId)}/timeline/revision?composition=${encodeURIComponent(composition)}`,
+          PreviewRevisionSchema,
+          { signal: closing.signal },
+        ).then(
+          ({ source, timeline }) => {
+            if (timeline !== shown && !closing.signal.aborted)
+              announceMissedChange(projectId, composition, source, true);
+          },
+          () => refreshTimeline(projectId, closing.signal),
+        );
+      },
+    );
     return () => {
       closing.abort();
       closeSource();
@@ -448,6 +474,8 @@ export function EditPage({
       stopProject();
       stopScript();
       stopPreview();
+      stopDropped();
+      stopReconnected();
       stopAnimationFeedback();
       unsubscribe();
     };
