@@ -124,6 +124,24 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
       ),
     );
 
+    // Both cues say the same, so the first is named as the one to cut. A long read names only some.
+    expect(stretch.result).toMatchObject({
+      transcripts: [
+        {
+          repeats: [
+            {
+              at: 10,
+              text: "so this is what we keep saying here",
+              wordIds: words!.words.slice(0, 8).map(({ id }) => id),
+            },
+          ],
+        },
+      ],
+    });
+    expect(whole.result).toMatchObject({
+      transcripts: [{ repeats: { length: 50 }, repeatCount: 299 }],
+    });
+
     // A cut answers with the counts and the timeline revision, not the transcript.
     const cut = await call("transcript_edit", {
       transcriptId: transcript.id,
