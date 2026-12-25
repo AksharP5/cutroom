@@ -119,6 +119,50 @@ test("an edit made while the tab was disconnected reaches the picture", async ({
   await expect(headline(page)).toHaveCount(0);
 });
 
+test("a missing file found while the tab was disconnected reaches the picture", async ({
+  page,
+  request,
+}) => {
+  const { project, drop, back, edit } = await openProject(
+    page,
+    request,
+    "Before",
+  );
+  await edit("index.html", (html) =>
+    html.replace(
+      "</main>",
+      '<img id="logo" class="clip" src="assets/logo.svg" data-start="0" data-duration="60" data-track-index="5" /></main>',
+    ),
+  );
+  const row = page.locator('[data-path="assets/logo.svg"]');
+  await expect(row).toContainText("Offline");
+  const width = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#logo")
+      .evaluate((logo: HTMLImageElement) => logo.naturalWidth)
+      .catch(() => null);
+  await expect.poll(width).toBe(0);
+
+  await drop();
+  const chooser = page.waitForEvent("filechooser");
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Find missing file…" }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "found.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(svg),
+  });
+  await expect(row).not.toContainText("Offline");
+  expect(await readFile(join(project.path, "assets/logo.svg"), "utf8")).toBe(
+    svg,
+  );
+  await back();
+  await expect.poll(width).toBe(9);
+});
+
 test("a tab that reconnects while playing reads the timeline and picture only if they changed", async ({
   page,
   request,

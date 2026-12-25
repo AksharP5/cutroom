@@ -461,7 +461,7 @@ export function EditPage({
         ).then(
           ({ source, timeline }) => {
             if (timeline !== shown && !closing.signal.aborted)
-              announceMissedChange(projectId, composition, source, true);
+              announceMissedChange(projectId, composition, source);
           },
           () => refreshTimeline(projectId, closing.signal),
         );
