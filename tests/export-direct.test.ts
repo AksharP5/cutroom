@@ -113,37 +113,42 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   30_000,
 );
 
-test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
-  "repeated direct exports restore verified source parts and miss when source or quality changes",
-  async () => {
-    const root = await mkdtemp(join(tmpdir(), "export-source-cache-"));
-    const projectDir = join(root, "project");
-    const cache = join(root, "frames");
-    const scratchDir = join(root, "scratch");
-    const workers = createRenderWorkers({
-      scratchDir,
-      frameCache: { dir: cache, maxBytes: 1024 ** 2 },
-    });
-    const uncached = createRenderWorkers({
-      scratchDir: join(root, "uncached"),
-      frameCache: { dir: join(root, "disabled"), maxBytes: 0 },
-    });
-    const blockedCache = join(root, "blocked");
-    await writeFile(blockedCache, "This file blocks the cache directory.");
-    const unavailable = createRenderWorkers({
-      scratchDir: join(root, "unavailable"),
-      frameCache: { dir: blockedCache, maxBytes: 1024 ** 2 },
-    });
-    const fps = { num: 30, den: 1 };
-    const original = join(projectDir, "source.mp4");
-    const alternate = join(projectDir, "replacement.mp4");
-    const run = async (
+/** A half-second project that exports straight from its source, through the frame cache it is given. */
+async function cachedExports() {
+  const root = await mkdtemp(join(tmpdir(), "export-source-cache-"));
+  const projectDir = join(root, "project");
+  const cache = join(root, "frames");
+  const fps = { num: 30, den: 1 };
+  const active: ReturnType<typeof createRenderWorkers>[] = [];
+  await mkdir(projectDir);
+  const original = join(projectDir, "source.mp4");
+  await source(original, "640x360", "30", BT709, true);
+  await writeFile(
+    join(projectDir, "index.html"),
+    project(fps, [
+      { src: "source.mp4", start: 0, frames: 15, mediaStart: 0.3 },
+    ]).replace(/^<audio id="bed".*$/m, ""),
+  );
+  return {
+    root,
+    cache,
+    projectDir,
+    original,
+    workers(scratch: string, dir = cache, maxBytes = 1024 ** 2) {
+      const workers = createRenderWorkers({
+        scratchDir: join(root, scratch),
+        frameCache: { dir, maxBytes },
+      });
+      active.push(workers);
+      return workers;
+    },
+    async run(
+      workers: ReturnType<typeof createRenderWorkers>,
       filename: string,
       quality: "standard" | "high" = "standard",
-      active = workers,
-    ) => {
+    ) {
       const outputPath = join(root, filename);
-      const state = active.start(
+      const state = workers.start(
         {
           project: { id: "direct", dir: projectDir },
           outputPath,
@@ -160,67 +165,95 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(state.error).toBeUndefined();
       expect(state.renderer).toBe("direct");
       return outputPath;
-    };
-    const entries = async () =>
-      (await readdir(cache)).filter((name) =>
+    },
+    async entries() {
+      return (await readdir(cache)).filter((name) =>
         /^cutroom-source-v\d+-.*\.mp4$/.test(name),
       );
+    },
+    async close() {
+      await Promise.all(active.map((workers) => workers.cancelAll()));
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a repeated direct export restores its source part, and matches exports without the cache",
+  async () => {
+    const f = await cachedExports();
     try {
-      await mkdir(projectDir);
-      await source(original, "640x360", "30", BT709, true);
-      await writeFile(
-        join(projectDir, "index.html"),
-        project(fps, [
-          { src: "source.mp4", start: 0, frames: 15, mediaStart: 0.3 },
-        ]).replace(/^<audio id="bed".*$/m, ""),
-      );
-      const first = await run("first.mp4");
-      const [name] = await entries();
+      const workers = f.workers("scratch");
+      const first = await f.run(workers, "first.mp4");
+      const picture = await decode(first);
+      const tone = await sound(first);
+      const [name] = await f.entries();
       expect(name).toBeDefined();
-      const path = join(cache, name!);
+      const path = join(f.cache, name!);
       const old = new Date(1_000);
       await utimes(path, old, old);
       const before = await stat(path);
-      const repeat = await run("repeat.mp4");
+      const repeat = await f.run(workers, "repeat.mp4");
       const after = await stat(path);
       expect(after.ino).toBe(before.ino);
       expect(after.mtimeMs).toBeGreaterThan(before.mtimeMs);
-      expect(await entries()).toEqual([name!]);
-      expect(await decode(repeat)).toEqual(await decode(first));
-      expect(await sound(repeat)).toEqual(await sound(first));
+      expect(await f.entries()).toEqual([name!]);
+      expect(await decode(repeat)).toEqual(picture);
+      expect(await sound(repeat)).toEqual(tone);
 
-      await truncate(path, Math.floor(after.size / 2));
-      const repaired = await run("repaired.mp4");
-      expect((await stat(path)).size).toBe(after.size);
-      expect(await decode(repaired)).toEqual(await decode(first));
+      const disabled = join(f.root, "disabled");
+      const uncached = await f.run(
+        f.workers("uncached", disabled, 0),
+        "uncached.mp4",
+      );
+      expect(await decode(uncached)).toEqual(picture);
+      expect(await sound(uncached)).toEqual(tone);
+      expect(await readdir(disabled)).toEqual([]);
 
-      const high = await run("high.mp4", "high");
-      expect(await entries()).toHaveLength(2);
-      expect(await decode(high)).not.toEqual(await decode(first));
+      const blockedCache = join(f.root, "blocked");
+      await writeFile(blockedCache, "This file blocks the cache directory.");
+      const blocked = await f.run(
+        f.workers("unavailable", blockedCache),
+        "blocked.mp4",
+      );
+      expect(await decode(blocked)).toEqual(picture);
+    } finally {
+      await f.close();
+    }
+  },
+  35_000,
+);
 
-      const originalTime = await stat(original);
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "direct exports make a source part again when it is damaged, or the source or quality changes",
+  async () => {
+    const f = await cachedExports();
+    try {
+      const workers = f.workers("scratch");
+      const picture = await decode(await f.run(workers, "first.mp4"));
+      const [name] = await f.entries();
+      expect(name).toBeDefined();
+      const path = join(f.cache, name!);
+      const { size } = await stat(path);
+      await truncate(path, Math.floor(size / 2));
+      const repaired = await f.run(workers, "repaired.mp4");
+      expect((await stat(path)).size).toBe(size);
+      expect(await decode(repaired)).toEqual(picture);
+
+      const high = await f.run(workers, "high.mp4", "high");
+      expect(await f.entries()).toHaveLength(2);
+      expect(await decode(high)).not.toEqual(picture);
+
+      const alternate = join(f.projectDir, "replacement.mp4");
+      const originalTime = await stat(f.original);
       await source(alternate, "640x360", "30", `hue=h=180,${BT709}`, true);
       await utimes(alternate, originalTime.atime, originalTime.mtime);
-      await rename(alternate, original);
-      const replacement = await run("replacement.mp4");
-      expect(await entries()).toHaveLength(3);
-      expect(await decode(replacement)).not.toEqual(await decode(first));
-
-      const independent = await run("uncached.mp4", "standard", uncached);
-      expect(await decode(independent)).toEqual(await decode(replacement));
-      expect(await sound(independent)).toEqual(await sound(replacement));
-      expect(await readdir(join(root, "disabled"))).toEqual([]);
-
-      const blocked = await run("blocked.mp4", "standard", unavailable);
-      expect(await decode(blocked)).toEqual(await decode(replacement));
+      await rename(alternate, f.original);
+      const replacement = await f.run(workers, "replacement.mp4");
+      expect(await f.entries()).toHaveLength(3);
+      expect(await decode(replacement)).not.toEqual(picture);
     } finally {
-      await Promise.all([
-        workers.cancelAll(),
-        uncached.cancelAll(),
-        unavailable.cancelAll(),
-      ]);
-      await rm(root, { recursive: true, force: true });
+      await f.close();
     }
   },
   35_000,
