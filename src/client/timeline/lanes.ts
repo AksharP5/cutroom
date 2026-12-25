@@ -906,10 +906,15 @@ export function useLaneGestures(options: LaneGestureOptions) {
       for (const curve of mix.querySelectorAll("path"))
         curve.setAttribute("d", path);
       const points = mix.querySelectorAll<HTMLElement>("[data-point]");
-      drawnPoints(clip, shown.fps, body).forEach(({ at, level }, index) => {
-        points[index]?.style.setProperty("--at", `${at}%`);
-        points[index]?.style.setProperty("--level", String(level));
-      });
+      drawnPoints(clip, shown.fps, body).forEach(
+        ({ at, level, hidden }, index) => {
+          const point = points[index];
+          if (!point) return;
+          point.style.setProperty("--at", `${at}%`);
+          point.style.setProperty("--level", String(level));
+          point.hidden = hidden;
+        },
+      );
       const fades = clipFades(clip);
       for (const edge of ["fadeIn", "fadeOut"] as const) {
         const handle = mix.querySelector<HTMLElement>(`[data-mix="${edge}"]`);
