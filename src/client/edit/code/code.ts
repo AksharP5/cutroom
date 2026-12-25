@@ -85,7 +85,8 @@ export function startCode(projectId: string) {
   });
   return () => {
     stop();
-    if (get().projectId === projectId) set({ projectId: null, file: null });
+    if (get().projectId === projectId)
+      set({ projectId: null, file: null, edited: false });
   };
 }
 
@@ -217,6 +218,7 @@ export function resolveOutside(keep: "theirs" | "mine") {
             version: outside.version,
             load: ++loads,
           },
+    edited: false,
     outside: null,
   }));
 }
