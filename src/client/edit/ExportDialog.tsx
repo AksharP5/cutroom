@@ -643,14 +643,6 @@ function ExportDialog({
   const outputSize = sizeOptions.find(
     (option) => option.value === sizeChoice,
   )?.size;
-  const outputFps =
-    timeline &&
-    exportFps(
-      format,
-      !video || rate === "project"
-        ? timeline.fps
-        : { num: Number(rate), den: 1 },
-    );
   const rateOptions = timeline
     ? [
         {
@@ -669,6 +661,18 @@ function ExportDialog({
           })),
       ]
     : [];
+  // A rate the format can't have, such as 60 fps in a GIF, gives way to the project's.
+  const shownRate = rateOptions.some((option) => option.value === rate)
+    ? rate
+    : "project";
+  const outputFps =
+    timeline &&
+    exportFps(
+      format,
+      !video || shownRate === "project"
+        ? timeline.fps
+        : { num: Number(shownRate), den: 1 },
+    );
   // A range that can't export is shown in the dialog, never thrown during render.
   const range = ((): {
     frames: { start: number; end: number } | null;
@@ -1178,11 +1182,7 @@ function ExportDialog({
                       <span className="export-label">Frame rate</span>
                       <SelectMenu<RateChoice>
                         label="Frame rate"
-                        value={
-                          rateOptions.some((option) => option.value === rate)
-                            ? rate
-                            : "project"
-                        }
+                        value={shownRate}
                         onChange={setRate}
                         options={rateOptions}
                       />
