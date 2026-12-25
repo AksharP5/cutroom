@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { runFfmpeg, usableCpuCount } from "@hyperframes/engine";
+import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { RenderRequestOptions } from "@hyperframes/producer";
@@ -206,7 +207,7 @@ async function checkDelivery(
         "-af",
         `volume=-${reduction}dB`,
         "-c:a",
-        webm ? "libopus" : "aac",
+        ...(webm ? ["libopus"] : AAC_ENCODER),
         "-b:a",
         webm ? "128k" : state.quality === "draft" ? "192k" : "384k",
         ...(webm

@@ -1,3 +1,4 @@
+// Modified by Cutroom to name the AAC encoder's search method.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, mkdtempSync, openSync, readSync, rmdirSync } from "node:fs";
@@ -36,6 +37,12 @@ import { assertLiteralMediaInput } from "./literalMediaInput.js";
 
 export const FFMPEG_PATH_ENV = "HYPERFRAMES_FFMPEG_PATH";
 export const FFPROBE_PATH_ENV = "HYPERFRAMES_FFPROBE_PATH";
+
+/**
+ * FFmpeg's AAC encoder and its search method. FFmpeg 9 made another method the default, which never
+ * finishes some 384 kbps sound that follows silence. This one was the default before.
+ */
+export const AAC_ENCODER = ["aac", "-aac_coder", "twoloop"] as const;
 
 export type FfBinaryName = "ffmpeg" | "ffprobe";
 

@@ -3,6 +3,7 @@ import { availableParallelism, setPriority } from "node:os";
 import { join } from "node:path";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
+import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import { z } from "zod";
 import { encodePeaks, peakSampleRate } from "./peaks";
 import {
@@ -741,7 +742,7 @@ try {
             "copy",
             // AAC copies exactly; anything else becomes AAC, which MP4 and every browser hold.
             "-c:a",
-            sound ? "copy" : "aac",
+            ...(sound ? ["copy"] : AAC_ENCODER),
             ...(sound ? [] : ["-b:a", "256k"]),
             "-movflags",
             "+faststart",
