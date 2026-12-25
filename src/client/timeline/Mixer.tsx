@@ -426,7 +426,6 @@ export function Mixer({
         setRack({ key: model.key, open, keyboard: event.detail === 0 })
       }
       onClose={model.kind === "main" ? onClose : undefined}
-      rootRef={root}
     />
   );
   const fxRows = Math.max(
@@ -488,8 +487,7 @@ export function Mixer({
 }
 
 /** Members of a bus get the hover outline on the timeline; nothing is stored. */
-function outline(root: HTMLElement | null, ids: readonly string[]) {
-  const lanes = root?.closest(".tl")?.querySelector(".tl-lanes");
+function outline(lanes: Element | null, ids: readonly string[]) {
   if (!lanes) return;
   for (const element of lanes.querySelectorAll("[data-bus-member]"))
     element.removeAttribute("data-bus-member");
@@ -506,7 +504,6 @@ function Strip({
   onRenaming,
   onRack,
   onClose,
-  rootRef,
 }: {
   model: StripModel;
   scope: MixScope;
@@ -514,9 +511,16 @@ function Strip({
   onRenaming(active: boolean): void;
   onRack(event: MouseEvent, open?: string): void;
   onClose?(): void;
-  rootRef: RefObject<HTMLDivElement | null>;
 }) {
   const { shown, more } = visibleFx(model.fx);
+  /** The lanes this strip outlines its clips on while the pointer is over it. */
+  const outlined = useRef<Element | null>(null);
+  const clearOutline = () => {
+    outline(outlined.current, []);
+    outlined.current = null;
+  };
+  // A strip that goes away under the pointer never sees it leave.
+  useEffect(() => clearOutline, []);
   return (
     <div
       className={`mixer-strip${model.kind === "main" ? " main" : ""}`}
@@ -526,11 +530,12 @@ function Strip({
       data-bus-drop={model.bus && !model.locked ? model.bus.id : undefined}
       data-muted={model.muted ? "" : undefined}
       data-quiet={model.quiet ? "" : undefined}
-      onPointerEnter={() => {
-        if (model.memberIds) outline(rootRef.current, model.memberIds);
-      }}
-      onPointerLeave={() => {
-        if (model.bus) outline(rootRef.current, []);
+      onPointerEnter={(event) => {
+        if (!model.memberIds) return;
+        outlined.current =
+          event.currentTarget.closest(".tl")?.querySelector(".tl-lanes") ??
+          null;
+        outline(outlined.current, model.memberIds);
       }}
     >
       {renaming && model.onRename ? (
