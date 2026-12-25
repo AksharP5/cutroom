@@ -4,6 +4,8 @@ import {
 } from "../timeline/versions";
 import { transform, transformStyleAttribute } from "lightningcss";
 import type { Declaration, Rule, SelectorComponent } from "lightningcss";
+import { readElementRateSpec } from "@hyperframes/core";
+import type { RateSpec } from "@hyperframes/core/speed-ramp";
 import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import type { Fps } from "../../shared/timeline/schema.ts";
@@ -251,6 +253,12 @@ const VIDEO_ATTRIBUTES = new Set([
   VERSION_INDEX_ATTRIBUTE,
   "data-hf-id",
   ...POSITION_ATTRIBUTES,
+]);
+/** Attributes Cutroom writes on a clip whose speed was changed. */
+const SPEED_ATTRIBUTES = new Set([
+  "data-playback-rate",
+  "data-automation",
+  "data-cutroom-speed-span",
 ]);
 /** Attributes Cutroom writes on a placed image. */
 const IMAGE_ATTRIBUTES = new Set([
@@ -1393,23 +1401,22 @@ export function planDirectExport(
   const advanceZooms = createIntervalSweep(zoomSpans, frames.start, frames.end);
 
   type PlacedClipResult =
-    | (PlacedPicture & {
-        src: string;
-        mediaStart: number;
-      })
+    | (PlacedPicture & Pick<SourceLayer, "src" | "mediaStart" | "playbackRate">)
     | Refusal;
   const placedCache = new Map<Element, PlacedClipResult>();
   const basePlacement = (clip: Clip): PlacedClipResult => {
     const kept = placedCache.get(clip.element);
     if (kept) return kept;
+    const playbackRate = clip.cutout ? undefined : speedOf(clip.element);
     const element =
-      regions || transitions
+      regions || transitions || playbackRate !== undefined
         ? {
             ...clip.element,
             attrs: clip.element.attrs.filter(
               ({ name }) =>
                 !(regions && name === REGION_ATTRIBUTE) &&
-                !(transitions && TRANSITION_ATTRIBUTE.test(name)),
+                !(transitions && TRANSITION_ATTRIBUTE.test(name)) &&
+                !(playbackRate !== undefined && SPEED_ATTRIBUTES.has(name)),
             ),
           }
         : clip.element;
@@ -1432,6 +1439,7 @@ export function planDirectExport(
             mediaStart: seconds(
               attribute(clip.element, "data-media-start") ?? "0",
             )!,
+            ...(playbackRate !== undefined && { playbackRate }),
             ...placed,
           };
     placedCache.set(clip.element, result);
@@ -1802,6 +1810,23 @@ export function isKeyframeSheet(style: Element, root: Element, fps: Fps) {
       fps,
     )
   );
+}
+
+/**
+ * A video's constant speed or its ramp, as the browser reads them. Undefined for a clip without one,
+ * and for automation of anything else, which stays on the element and sends it to the browser.
+ */
+function speedOf(element: Element): RateSpec | undefined {
+  if (
+    element.tagName !== "video" ||
+    !element.attrs.some(({ name }) => SPEED_ATTRIBUTES.has(name))
+  )
+    return;
+  const automation = attribute(element, "data-automation");
+  const rate = readElementRateSpec({
+    getAttribute: (name) => attribute(element, name) ?? null,
+  });
+  if (automation === undefined || typeof rate === "object") return rate;
 }
 
 /** A full-frame picture scaled about the frame's top left, then moved by `x` and `y` pixels. */

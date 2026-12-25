@@ -305,6 +305,92 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   20_000,
 );
 
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "sped up, slowed and ramped clips show the source frames frame capture shows",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-speed-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    const fps = { num: 30, den: 1 };
+    const ramp = JSON.stringify({
+      version: 1,
+      lanes: [
+        {
+          target: "rate",
+          points: [
+            { t: 0, v: 3, ease: "in-out" },
+            { t: 0.5, v: 0.4 },
+          ],
+        },
+      ],
+    });
+    const speeds = [
+      'data-playback-rate="2.5"',
+      'data-playback-rate="0.4"',
+      `data-automation='${ramp}'`,
+    ];
+    try {
+      await Promise.all([
+        source(join(root, "a.mp4"), "640x360", "24", BT709, true),
+        command([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i"],
+          "aevalsrc=0.2*sin(2*PI*(150*t+40*t*t)):s=48000:c=stereo:d=3",
+          join(root, "bed.wav"),
+        ]),
+      ]);
+      const html = project(
+        fps,
+        speeds.map((_, index) => ({
+          src: "a.mp4",
+          start: index * 20,
+          frames: 20,
+          mediaStart: index,
+        })),
+      );
+      await writeFile(
+        join(root, "index.html"),
+        speeds.reduce(
+          (page, speed, index) =>
+            page.replace(`<video id="v${index}"`, `$& ${speed}`),
+          html,
+        ),
+      );
+      const outputs = [];
+      for (const [workers, renderer] of [
+        [direct, "direct"],
+        [capture, "capture"],
+      ] as const) {
+        const filename = `${renderer}.mp4`;
+        const state = workers.start(
+          {
+            project: { id: "speed", dir: root },
+            outputPath: join(root, filename),
+            format: "mp4",
+            fps,
+            quality: "high",
+            jobId: filename,
+          },
+          { filename, directory: root, range: null },
+        );
+        const deadline = Date.now() + 90_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(50);
+        expect(state.error).toBeUndefined();
+        expect(state.renderer).toBe(renderer);
+        outputs.push(state.outputPath);
+      }
+      await expectParity(outputs[0]!, outputs[1]!, 60);
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  180_000,
+);
+
 /**
  * Lossless frames take about ten times a JPEG's disk, so only the videos a grade changes take
  * them: graded themselves or inside a graded element, or under a graded layer while it shows.

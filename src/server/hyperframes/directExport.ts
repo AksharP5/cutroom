@@ -443,7 +443,7 @@ function directPiece(segment: Picture, fps: Fps, source: SourcePictures) {
       start: seconds(segment.clipStart ?? segment.start),
       end: seconds(segment.end),
       mediaStart: segment.mediaStart,
-      playbackRate: 1,
+      playbackRate: segment.playbackRate ?? 1,
     },
     fps,
     source,
