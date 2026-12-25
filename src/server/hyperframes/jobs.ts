@@ -798,6 +798,8 @@ export function createRenderWorkers(configuration: {
               status: "complete",
               durationMs: Math.round(performance.now() - started),
             }),
+          ).catch((error: unknown) =>
+            console.warn("Could not save the export's details:", error),
           );
         state.stage = "Finished";
       };

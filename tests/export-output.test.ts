@@ -208,6 +208,39 @@ test("a finished export moves into place and leaves no scratch beside it", async
   }
 });
 
+test("an export saved elsewhere finishes when the project's own renders folder cannot be written", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-export-elsewhere-"));
+  const workerPath = join(root, "worker.mjs");
+  await writeFile(
+    workerPath,
+    `import {writeFile} from 'node:fs/promises';let raw='';for await(const chunk of process.stdin)raw+=chunk;await writeFile(JSON.parse(raw).outputPath,'video');console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
+  );
+  const workers = createRenderWorkers({
+    scratchDir: join(root, "scratch"),
+    workerPath,
+  });
+  try {
+    const state = workers.start(
+      {
+        project: { id: "test", dir: root },
+        outputPath: join(root, "deleted", "internal.mp4"),
+        format: "mp4",
+        fps: { num: 30, den: 1 },
+        quality: "standard",
+        jobId: "test",
+      },
+      { filename: "Cut.mp4", directory: root, range: null },
+    );
+    await until(() => state.status !== "rendering");
+    expect(state.error).toBeUndefined();
+    expect(state.status).toBe("complete");
+    expect(await readFile(join(root, "Cut.mp4"), "utf8")).toBe("video");
+  } finally {
+    await workers.cancelAll();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 for (const ending of ["finish", "cancel"] as const)
   test(`a file that appears at the destination during an export is kept when it ${ending}s`, async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-export-replaced-"));
