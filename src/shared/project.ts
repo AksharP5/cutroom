@@ -110,6 +110,8 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
       timelineEnd: z.number().nullable(),
       /** Another clip, such as a title, plays between the word before and this one, so they have no pause to tighten. */
       afterInsert: z.boolean().optional(),
+      /** On the last word before the timeline cuts away from the file and back: where another clip with sound then starts. */
+      cutAwayAt: z.number().optional(),
     }),
   ),
   duration: z.number().nonnegative(),
