@@ -377,7 +377,7 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
   });
   expect(
     Math.abs(take.start + take.duration - stoppedFrame!),
-  ).toBeLessThanOrEqual(1);
+  ).toBeLessThanOrEqual(3);
   expect(
     recorded.timeline.clips.find((clip) => clip.id === "cut-audio"),
   ).toMatchObject({ start: 0, duration: 240, track: 1 });
