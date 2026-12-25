@@ -1149,7 +1149,13 @@ export function initSandboxRuntimeModular(): void {
   const applyClipLayout = () => {
     const rootEl = resolveRootCompositionElement();
     if (!rootEl) return;
-    if (!rootEl.style.position) {
+    // A root with no declared size can take it from its own `position: absolute; inset: 0`, which
+    // `relative` would collapse to nothing.
+    const sized = rootEl.hasAttribute("data-width") && rootEl.hasAttribute("data-height");
+    if (
+      !rootEl.style.position &&
+      (sized || window.getComputedStyle(rootEl).position === "static")
+    ) {
       rootEl.style.position = "relative";
     }
     setStyleIfChanged(rootEl, "overflow", "hidden");
