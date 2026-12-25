@@ -377,6 +377,11 @@ export const keymap = {
     label: "Fit the timeline, or return to the last zoom",
     keys: ["Shift+Z"],
   },
+  cutroomZoomToSelection: {
+    area: "View",
+    label: "Zoom to selection",
+    keys: ["Alt+Z"],
+  },
   viewZoomSubZoomIn: {
     area: "View",
     label: "Zoom the timeline in",
