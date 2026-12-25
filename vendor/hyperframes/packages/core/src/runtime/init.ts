@@ -8,7 +8,8 @@
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 // A Play from where nothing has played yet waits for the media there to have data before the
-// clock starts. Saved sounds join a playing mix without restarting it.
+// clock starts. Saved sounds join a playing mix without restarting it. A scene the playhead comes
+// back to waits a second at most for its caption overrides, and takes later ones once they arrive.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -5199,6 +5200,19 @@ export function initSandboxRuntimeModular(): void {
       clips.length > 0 && !state.nativeMediaSyncDisabled && !state.webAudioMediaDisabled;
     if (mayRoute && openWebAudio()) scheduleWebAudioFor(clips, webAudio.currentGeneration());
   };
+  const overrideCaptionsIn = (
+    captionHosts: Element[],
+    captionOverrides: Awaited<ReturnType<typeof fetchCaptionOverrides>>,
+  ) =>
+    // Rewound before the rewrite, so each rewritten tween re-reads its start from the reset word.
+    applyFetchedCaptionOverrides(captionOverrides, captionHosts, () => {
+      for (const host of captionHosts) {
+        for (const el of [host, ...host.querySelectorAll("[data-composition-id]")]) {
+          const id = el.getAttribute("data-composition-id");
+          if (id) window.__timelines?.[id]?.totalTime?.(0, true);
+        }
+      }
+    });
   // What a load does after scene markup changed: bindings, media, captions, the root timeline, then a redraw.
   const settleChangedScenes = (
     swappedHosts: Element[],
@@ -5209,18 +5223,9 @@ export function initSandboxRuntimeModular(): void {
     // Boot's order: bindings settle each src before media binding proxies and loads it.
     for (const host of swappedHosts) applyVariableBindings(document, host);
     bindMediaMetadataListeners();
-    // Rewound before the rewrite, so each rewritten tween re-reads its start from the reset word.
-    const rewindCaptionTimelines = () => {
-      for (const host of captionHosts) {
-        for (const el of [host, ...host.querySelectorAll("[data-composition-id]")]) {
-          const id = el.getAttribute("data-composition-id");
-          if (id) window.__timelines?.[id]?.totalTime?.(0, true);
-        }
-      }
-    };
     initVfx(document.body ?? document.documentElement, state.canonicalFps);
     initMotionBlur();
-    applyFetchedCaptionOverrides(captionOverrides, captionHosts, rewindCaptionTimelines);
+    overrideCaptionsIn(captionHosts, captionOverrides);
     releaseDetachedMedia();
     childrenBound = false;
     bindRootTimelineIfAvailable();
@@ -5514,15 +5519,27 @@ export function initSandboxRuntimeModular(): void {
     recordAuthoredMedia(host);
     refreshSvgSelectorAliases();
     const captionHosts = host.querySelector(".caption-group") ? [host] : [];
-    const captionOverrides = captionHosts.length > 0 ? await fetchCaptionOverrides() : [];
+    const fetched = captionHosts.length > 0 ? fetchCaptionOverrides() : Promise.resolve([]);
     await nextTask();
+    // Play and seeks wait for this scene, so a request that never settles must not hold it.
+    const captionOverrides = await Promise.race([
+      fetched,
+      new Promise<null>((resolve) => wallSetTimeout(() => resolve(null), SEEK_HOLD_CAP_MS)),
+    ]);
     await runSceneScripts(
       [host],
       scripts.map((el) => document.body.appendChild(el)),
     );
     await nextTask();
     parkedNames.delete(name);
-    if (!state.tornDown) settleChangedScenes([host], captionHosts, captionOverrides, true);
+    if (state.tornDown) return;
+    settleChangedScenes([host], captionHosts, captionOverrides ?? [], true);
+    if (captionOverrides) return;
+    void fetched.then((late) => {
+      if (state.tornDown || late.length === 0 || !host.isConnected) return;
+      overrideCaptionsIn(captionHosts, late);
+      if (!clock.isPlaying()) transport.seek(state.currentTime, { keepPlaying: true });
+    });
   };
   // Unmounting stops a scene's timelines but would leave one it also published under another id registered there.
   const timelinePublishedElsewhere = (host: Element) => {
