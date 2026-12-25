@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { timelineWorkload } from "../scripts/timeline-performance";
 import { expect, test } from "./fixtures";
 import { positionField, waitFrames } from "./position-helpers";
+import { waitForPreview } from "./preview-ready";
 import {
   readTimeline,
   showWholeTimeline,
@@ -295,12 +296,12 @@ test(
           boxReads: sum(runs.map((result) => result.boxes.length)),
           maxBoxRead: Math.max(0, ...runs.flatMap((result) => result.boxes)),
           observationMaxima: runs.map((result) => result.maxObservation),
-          medianMaxObservation: median(
-            runs.map((result) => result.maxObservation),
+          leastMaxObservation: Math.min(
+            ...runs.map((result) => result.maxObservation),
           ),
           boxMaxima: runs.map((result) => Math.max(0, ...result.boxes)),
-          medianMaxBoxRead: median(
-            runs.map((result) => Math.max(0, ...result.boxes)),
+          leastMaxBoxRead: Math.min(
+            ...runs.map((result) => Math.max(0, ...result.boxes)),
           ),
           lateFrames: runs.map((result) => result.lateFrames),
           // Late frames over every frame played: what a viewer sees across all runs.
@@ -384,17 +385,19 @@ test(
         }
       }
     }
-    // Tolerate one scheduling outlier without hiding a repeated expensive read.
+    // A runner busy elsewhere pauses a read for several milliseconds, now and then in most of the
+    // runs, and never makes one faster. A read that got slower is slow in every run, so the run
+    // whose slowest read was quickest is the one that shows what a read costs.
     // Keep every raw sample and the overall maximum in the attachment.
     for (const result of summary.filter((result) => result.selected)) {
       expect(
-        result.medianMaxObservation,
+        result.leastMaxObservation,
         `${result.mode}: observer budget`,
-      ).toBeLessThan(5);
+      ).toBeLessThan(4);
       expect(
-        result.medianMaxBoxRead,
+        result.leastMaxBoxRead,
         `${result.mode}: outline box budget`,
-      ).toBeLessThan(5);
+      ).toBeLessThan(4);
     }
     const rates = playback(true).observationsPerSecond;
     // The bridge polls every 350 ms and also checks at transport changes.
@@ -442,11 +445,8 @@ test(
     for (let run = 0; run < 3; run++) {
       await page.goto("about:blank");
       await page.goto(`/#project/${project.id}`);
-      await expect(
-        page.locator(".edit-stage[data-preview-ready]"),
-      ).toBeVisible();
+      await waitForPreview(page, { timing: true });
       await waitForTimelineBodies(page);
-      await page.waitForTimeout(4500);
       const boxes = await page
         .frameLocator("iframe[data-live]")
         .locator("#title-0")

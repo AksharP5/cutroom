@@ -33,6 +33,7 @@ import type { ScriptRevision } from "./noteStore";
 import { POPOVER_WIDTH } from "./notes";
 import { NoteLayer } from "./NoteLayer";
 import { RegionLayer } from "./RegionLayer";
+import { FillFrame } from "./FillFrame";
 import { PictureSelect } from "./PictureSelect";
 import { ProgrammeRail } from "./ProgrammeRail";
 import { ViewerGuides } from "./ViewerGuides";
@@ -73,6 +74,7 @@ import {
   transitionHandoff,
 } from "./viewerHandoff";
 import { editPicture, followEditPicture } from "./editFrame";
+import { previewSettled } from "../lint";
 import { usePipeline } from "../pipeline/setting";
 import type { attachPipeline } from "../pipeline/pipeline";
 
@@ -417,6 +419,7 @@ export function Viewer({
       if (ready || handoff.kind === "failed") {
         replacement.current?.resolve(ready);
         replacement.current = null;
+        previewSettled(projectId);
       }
       if (needsPage)
         showWait(
@@ -476,6 +479,7 @@ export function Viewer({
     pipelineActive,
     preparationMessage,
     showWait,
+    projectId,
   ]);
 
   useLayoutEffect(() => {
@@ -2357,6 +2361,9 @@ export function Viewer({
           active={mode === "select"}
           onToggleFullscreen={onToggleFullscreen}
         />
+      )}
+      {live && width > 0 && !fullscreen && mode === "select" && (
+        <FillFrame projectId={projectId} box={box} frame={live} />
       )}
       {live && width > 0 && !fullscreen && mode === "region" && (
         <RegionLayer projectId={projectId} box={box} frame={live} />

@@ -12,7 +12,7 @@ import { openContextMenu } from "../components/ContextMenu";
 import { tracksOf } from "../../shared/timeline/keyframes";
 import { formatTimecode } from "../../shared/timeline/timecode";
 
-const EASES = [
+export const EASES = [
   ["linear", "Linear"],
   ["ease-in", "Ease in"],
   ["ease-out", "Ease out"],
@@ -21,7 +21,7 @@ const EASES = [
 ] as const satisfies readonly (readonly [KeyframeEase, string])[];
 
 /** Pixels a press travels before it drags a keyframe instead of seeking to it. */
-const DRAG_PX = 3;
+export const DRAG_PX = 3;
 
 /** Each frame with keyframes inside the clip, with the properties keyed there. */
 export function keyframeStops(clip: Clip) {

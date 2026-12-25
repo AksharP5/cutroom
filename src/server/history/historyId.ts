@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   statSync,
   utimesSync,
@@ -98,6 +99,42 @@ export function projectHistoryId(
   }
   recordProject(join(historyRoot, id), dir, folder);
   return id;
+}
+
+/** Where this same folder was when its history last opened, if it has moved since. A copy has not moved. */
+export function movedFrom(
+  projectDir: string,
+  historyRoot: string,
+): string | null {
+  const id = readId(projectDir);
+  if (!id) return null;
+  const home = join(historyRoot, id);
+  const was = readRecord(home);
+  if (typeof was?.dir !== "string" || typeof was.ino !== "number") return null;
+  return was.dir !== resolve(projectDir) &&
+    isRecordedFolder(home, statSync(projectDir))
+    ? was.dir
+    : null;
+}
+
+/**
+ * Lets the folder at `to` keep the history of the project that was at `from`, on its owner's word:
+ * a move to another disk is a copy to the file system. False when it holds another project's.
+ */
+export function followFolder(
+  from: string,
+  to: string,
+  historyRoot: string,
+): boolean {
+  const id = readId(to);
+  if (!id || !readRecord(join(historyRoot, id))) return true;
+  const known = readdirSync(historyRoot).filter(
+    (name) =>
+      isHistoryId(name) && readRecord(join(historyRoot, name))?.dir === from,
+  );
+  if (known.length && !known.includes(id)) return false;
+  recordProject(join(historyRoot, id), resolve(to), statSync(to));
+  return true;
 }
 
 export class HistoryIdError extends Error {

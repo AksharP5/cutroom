@@ -13,7 +13,7 @@ export const DuckRequestSchema = z.object({
     .max(MAX_CLIPS)
     .optional()
     .describe(
-      "The voice clips to duck under. Omit to use every other clip with sound that plays over the bed and is not named like music or effects",
+      "The voice clips to duck under. Omit to use every other clip with sound that plays over the bed, on a track whose role is dialogue or voiceover, or on a track without a role when it is not named like music or effects",
     ),
   depth: z
     .number()

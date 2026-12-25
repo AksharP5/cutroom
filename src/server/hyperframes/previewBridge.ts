@@ -1240,6 +1240,46 @@ function installPreviewBridge(
     }, 350);
   };
   type Box = { x: number; y: number; width: number; height: number };
+  /** An element's transform with every ancestor's, without their origins: right but for its place. */
+  const transformOf = (
+    element: Element,
+    styleOf: (element: Element) => CSSStyleDeclaration,
+  ) => {
+    let matrix = new DOMMatrix();
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const css = styleOf(node);
+      let transform = new DOMMatrix(
+        css.transform === "none" ? undefined : css.transform,
+      );
+      if (css.scale !== "none") {
+        const scales = css.scale
+          .split(/\s+/)
+          .map(
+            (value) =>
+              Number.parseFloat(value) / (value.endsWith("%") ? 100 : 1),
+          );
+        transform = new DOMMatrix()
+          .scale(scales[0]!, scales[1] ?? scales[0]!)
+          .multiply(transform);
+      }
+      if (css.rotate !== "none") {
+        const angle = css.rotate.split(/\s+/).at(-1)!;
+        const degrees =
+          Number.parseFloat(angle) *
+          (angle.endsWith("grad")
+            ? 0.9
+            : angle.endsWith("rad")
+              ? 180 / Math.PI
+              : angle.endsWith("turn")
+                ? 360
+                : 1);
+        transform = new DOMMatrix().rotate(degrees).multiply(transform);
+      }
+      const zoom = css.zoom === "normal" ? 1 : Number.parseFloat(css.zoom);
+      matrix = new DOMMatrix().scale(zoom).multiply(transform).multiply(matrix);
+    }
+    return matrix;
+  };
   /** The part of a fitted video or image that its picture fills, without the bars beside it. */
   const pictureIn = (
     element: Element,
@@ -1255,22 +1295,39 @@ function installPreviewBridge(
           : element instanceof HTMLCanvasElement
             ? element
             : null;
-    if (!drawn?.width || !drawn.height || !(element instanceof HTMLElement))
+    if (
+      !drawn?.width ||
+      !drawn.height ||
+      right <= left ||
+      bottom <= top ||
+      !(element instanceof HTMLElement)
+    )
       return { left, top, right, bottom };
     const style = getComputedStyle(element);
     const { offsetWidth: width, offsetHeight: height } = element;
     if (
       style.objectFit !== "contain" ||
       style.objectPosition !== "50% 50%" ||
-      style.rotate !== "none" ||
-      /^matrix\([^,]+, (?!0,)|^matrix3d/.test(style.transform) ||
       !width ||
       !height
     )
       return { left, top, right, bottom };
+    const { a, b, c, d, m13, m14, m23, m24 } = transformOf(
+      element,
+      getComputedStyle,
+    );
+    // Tilted out of the page, the picture and its box no longer share a centre.
+    if (m13 || m14 || m23 || m24) return { left, top, right, bottom };
     const scale = Math.min(width / drawn.width, height / drawn.height);
-    const across = ((1 - (drawn.width * scale) / width) / 2) * (right - left);
-    const down = ((1 - (drawn.height * scale) / height) / 2) * (bottom - top);
+    const [w, h] = [drawn.width * scale, drawn.height * scale];
+    // The bounds of a turned rectangle take in part of its other side.
+    const bars = (along: number, across: number) =>
+      (1 -
+        (Math.abs(along) * w + Math.abs(across) * h) /
+          (Math.abs(along) * width + Math.abs(across) * height)) /
+      2;
+    const across = bars(a, c) * (right - left);
+    const down = bars(b, d) * (bottom - top);
     return {
       left: left + across,
       top: top + down,
@@ -1464,39 +1521,7 @@ function installPreviewBridge(
           );
     const width = number("width") + extra("width");
     const height = number("height") + extra("height");
-    let matrix = new DOMMatrix();
-    for (let node: Element | null = element; node; node = node.parentElement) {
-      const css = styleOf(node);
-      let transform = new DOMMatrix(
-        css.transform === "none" ? undefined : css.transform,
-      );
-      if (css.scale !== "none") {
-        const scales = css.scale
-          .split(/\s+/)
-          .map(
-            (value) =>
-              Number.parseFloat(value) / (value.endsWith("%") ? 100 : 1),
-          );
-        transform = new DOMMatrix()
-          .scale(scales[0]!, scales[1] ?? scales[0]!)
-          .multiply(transform);
-      }
-      if (css.rotate !== "none") {
-        const angle = css.rotate.split(/\s+/).at(-1)!;
-        const degrees =
-          Number.parseFloat(angle) *
-          (angle.endsWith("grad")
-            ? 0.9
-            : angle.endsWith("rad")
-              ? 180 / Math.PI
-              : angle.endsWith("turn")
-                ? 360
-                : 1);
-        transform = new DOMMatrix().rotate(degrees).multiply(transform);
-      }
-      const zoom = css.zoom === "normal" ? 1 : Number.parseFloat(css.zoom);
-      matrix = new DOMMatrix().scale(zoom).multiply(transform).multiply(matrix);
-    }
+    const matrix = transformOf(element, styleOf);
     // Translations are supplied by the painted rect, so retain only the combined linear part.
     const linear = new DOMMatrix([
       matrix.a,
@@ -3107,7 +3132,7 @@ function installPreviewBridge(
       const named =
         video.hasAttribute("data-hf-cutroom-clip-id") &&
         video.parentElement?.closest("[data-composition-id]") === root;
-      if (web && capturePage)
+      if (web && capturePage && !named)
         throw new Error(
           `${failure(video.getAttribute("src"))} It is on the web, which the preview never loads. Download it into the project first.`,
         );
@@ -5108,6 +5133,14 @@ function installPreviewBridge(
               await paint();
             }
           }
+          let unkeyed = false;
+          for (const element of [...keyframeOriginals.keys()]) {
+            const clipId = element.getAttribute("data-hf-cutroom-clip-id");
+            if (!clipId || clipId === data.positionDraftClipId) continue;
+            writeKeyframe(clipId, null);
+            unkeyed = true;
+          }
+          if (unkeyed) await paint();
           if (positions.size) {
             if (positionDraft?.clipId !== data.positionDraftClipId) {
               cancelAnimationFrame(positionFrame);

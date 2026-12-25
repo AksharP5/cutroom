@@ -385,3 +385,93 @@ test("the drop preview stays while a drag crosses the new track band into the la
   await expect(page.locator(".tl-ghost")).toContainText("Overwrite:");
   await page.mouse.up();
 });
+
+test("files from outside land where they are dropped on the timeline, and in Media anywhere else", async ({
+  page,
+  request,
+}) => {
+  const project = await createMediaProject(request);
+  const clips = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips;
+  const drag = async (...names: string[]) =>
+    page.evaluateHandle(
+      (files) => {
+        const data = new DataTransfer();
+        for (const { name, type, base64 } of files)
+          data.items.add(
+            new File(
+              [Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))],
+              `Outside ${name}`,
+              { type },
+            ),
+          );
+        return data;
+      },
+      await Promise.all(
+        names.map(async (name) => ({
+          name,
+          type: name.endsWith("wav") ? "audio/wav" : "video/mp4",
+          base64: await readFile(join(project.path, name), "base64"),
+        })),
+      ),
+    );
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.locator('[data-clip="interview"]')).toBeVisible();
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const ghost = timeline.locator(".tl-ghost");
+  const end = (await timeline
+    .locator('[data-clip="interview"]')
+    .boundingBox())!;
+  const at = { clientX: end.x + end.width + 2, clientY: end.y + 20 };
+  const lane = timeline.locator(".tl-lane.video");
+  const before = await clips();
+
+  const pair = await drag("B-roll.mp4", "Music.wav");
+  await lane.first().dispatchEvent("dragover", { ...at, dataTransfer: pair });
+  await expect(ghost).toBeVisible();
+  await expect(ghost).toHaveText("Overwrite: 2 files");
+  await lane.first().dispatchEvent("dragleave", { ...at, dataTransfer: pair });
+  await expect(ghost).toBeHidden();
+
+  await lane.first().dispatchEvent("dragover", { ...at, dataTransfer: pair });
+  await lane.first().dispatchEvent("drop", { ...at, dataTransfer: pair });
+  await expect.poll(async () => (await clips()).length).toBe(before.length + 3);
+  const added = (await clips()).filter(({ src }) => src?.includes("Outside"));
+  // The picture starts at the end it was dropped beside, with its sound; the music takes a free track.
+  expect(
+    added.map(({ kind, start, duration }) => ({ kind, start, duration })),
+  ).toEqual(
+    expect.arrayContaining([
+      { kind: "video", start: 360, duration: 60 },
+      { kind: "audio", start: 360, duration: 60 },
+      { kind: "audio", start: 360, duration: 600 },
+    ]),
+  );
+  expect(new Set(added.map(({ track }) => track)).size).toBe(3);
+  for (const clip of before)
+    expect(await clips()).toContainEqual(expect.objectContaining(clip));
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await clips()).length).toBe(before.length);
+
+  const single = await drag("Interview.mp4");
+  const header = page.getByRole("banner").first();
+  await header.dispatchEvent("dragover", { dataTransfer: single });
+  await header.dispatchEvent("drop", { dataTransfer: single });
+  await expect(media.getByText("Outside Interview.mp4")).toBeVisible();
+  expect(await clips()).toHaveLength(before.length);
+
+  // On an empty timeline the first file starts the video, as one from Media does.
+  await timeline.locator('[data-clip="interview"]').click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await expect.poll(async () => (await clips()).length).toBe(0);
+  await lane.first().dispatchEvent("dragover", { ...at, dataTransfer: single });
+  await lane.first().dispatchEvent("drop", { ...at, dataTransfer: single });
+  await expect.poll(async () => (await clips()).length).toBe(2);
+  expect((await clips()).map(({ start }) => start)).toEqual([0, 0]);
+});

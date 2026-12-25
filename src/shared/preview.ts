@@ -133,9 +133,9 @@ export const ShownClipSchema = z.object({
 });
 export type ShownClip = z.infer<typeof ShownClipSchema>;
 
-/** The picture clips at a frame whose file is missing, by track label and project path. */
+/** The picture clips at a frame that draw nothing: a project path that is missing, or a web address. */
 export const OfflinePicturesSchema = z.array(
-  z.object({ track: z.string(), path: z.string() }),
+  z.object({ track: z.string(), path: z.string(), web: z.boolean() }),
 );
 export type OfflinePictures = z.infer<typeof OfflinePicturesSchema>;
 

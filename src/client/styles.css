@@ -3132,12 +3132,35 @@ button.chat-steps[data-finished]:hover {
 .script-layout {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
   position: sticky;
   top: 0;
   z-index: 1;
   background: var(--surface-panel);
   padding: 6px 0 12px;
+}
+.script-layout .script-full {
+  margin-left: auto;
+}
+.script-find {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+.script-find input {
+  flex: 1;
+  min-width: 0;
+  height: var(--size-row);
+  font-size: var(--type-sm);
+}
+.script-find [role="status"] {
+  padding: 0 6px;
+  color: var(--text-secondary);
+  font-family: var(--font-num);
+  font-size: var(--type-xs);
+  white-space: nowrap;
 }
 .script-full,
 .script-ends label {
@@ -3216,6 +3239,10 @@ button.chat-steps[data-finished]:hover {
 .transcript-words button.word-selected:focus-visible {
   outline: var(--stroke-hair) solid var(--surface-ground);
   outline-offset: calc(-1 * var(--stroke-hair));
+}
+.transcript-words button.word-found:not(.word-selected) {
+  border-radius: 0;
+  box-shadow: inset 0 -2px var(--text-tertiary);
 }
 .transcript-words button[data-current]:not(.word-selected) {
   background: var(--surface-active);
@@ -3488,6 +3515,17 @@ button.chat-steps[data-finished]:hover {
 }
 .project-form .modal-actions {
   margin: 0 calc(-1 * var(--modal-inset));
+}
+.lost-project {
+  margin: 0;
+  padding: var(--space-4) var(--modal-inset) 0;
+  color: var(--text-secondary);
+  line-height: var(--leading-body);
+
+  > span {
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
 }
 .field-help {
   margin: 8px 0 0;

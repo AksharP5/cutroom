@@ -9,6 +9,7 @@ import type { FootageColour } from "../../shared/pipeline";
 import type { Project } from "../../shared/project";
 import {
   fileFingerprint,
+  isWebAddress,
   localMediaPath,
   makesProxy,
   mediaKind,
@@ -45,6 +46,9 @@ const ProbeSchema = z.object({
         color_range: z.string().optional(),
         color_transfer: z.string().optional(),
         tags: z.object({ alpha_mode: z.string().optional() }).optional(),
+        side_data_list: z
+          .array(z.object({ rotation: z.number().optional() }))
+          .optional(),
       }),
     )
     .default([]),
@@ -56,7 +60,7 @@ interface Probe {
   /** The file was read and holds no audio stream. */
   silent: boolean;
   rate?: number;
-  /** The first moving picture stream, leaving out cover art. */
+  /** The first moving picture stream as it plays, turned as a phone's rotation flag says. */
   picture: { width: number; height: number; fps: number | null } | null;
   footageRefusal?: string;
   colour?: FootageColour;
@@ -85,7 +89,7 @@ async function probe(ffprobe: string, path: string): Promise<Probe | null> {
       "error",
       ...localMediaInputOptions,
       "-show_entries",
-      "format=duration:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,pix_fmt,color_primaries,color_space,color_transfer,color_range:stream_tags=alpha_mode:stream_disposition=attached_pic",
+      "format=duration:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,pix_fmt,color_primaries,color_space,color_transfer,color_range:stream_tags=alpha_mode:stream_disposition=attached_pic:stream_side_data=rotation",
       "-of",
       "json",
       path,
@@ -133,6 +137,10 @@ async function probe(ffprobe: string, path: string): Promise<Probe | null> {
     (stream) =>
       stream.codec_type === "video" && !stream.disposition?.attached_pic,
   );
+  const turn = picture?.side_data_list?.find(
+    ({ rotation }) => rotation !== undefined,
+  )?.rotation;
+  const sideways = Math.abs(turn ?? 0) % 180 === 90;
   const [num, den] = (picture?.avg_frame_rate ?? "").split("/").map(Number);
   // Versions count source frames, so keep the stream's exact rate.
   const rate = [picture?.avg_frame_rate, picture?.r_frame_rate]
@@ -146,8 +154,8 @@ async function probe(ffprobe: string, path: string): Promise<Probe | null> {
     picture:
       picture?.width && picture.height
         ? {
-            width: picture.width,
-            height: picture.height,
+            width: sideways ? picture.height : picture.width,
+            height: sideways ? picture.width : picture.height,
             fps: num && den ? Math.round((num / den) * 1000) / 1000 : null,
           }
         : null,
@@ -337,10 +345,11 @@ export async function missingMediaPaths(
 }
 
 /**
- * The missing files of these enabled clips. A clip bound to an image variable shows its value
- * in `values`, or else its default.
+ * The files of these enabled clips the preview draws nothing for: `missing` from the project, or
+ * still on the `web`. A clip bound to an image variable shows its value in `values`, or else its
+ * default.
  */
-export function offlineClipFiles(
+export async function undrawnClipFiles(
   project: Project,
   composition: string,
   clips: readonly Clip[],
@@ -354,16 +363,16 @@ export function offlineClipFiles(
       const value = values?.[variable.id] ?? variableDefaultValue(variable);
       if (typeof value === "string" && value) images.set(variable.id, value);
     }
-  return missingMediaPaths(
-    project,
-    composition,
-    clips.flatMap((clip) => {
-      if (!clip.enabled || clip.kind === "composition") return [];
-      const image = clip.variableBindings?.image;
-      const src = (image ? images.get(image) : undefined) ?? clip.src;
-      return src ? [src] : [];
-    }),
-  );
+  const sources = clips.flatMap((clip) => {
+    if (!clip.enabled || clip.kind === "composition") return [];
+    const image = clip.variableBindings?.image;
+    const src = (image ? images.get(image) : undefined) ?? clip.src;
+    return src ? [src] : [];
+  });
+  return {
+    missing: await missingMediaPaths(project, composition, sources),
+    web: [...new Set(sources.filter(isWebAddress))].sort(),
+  };
 }
 
 /** The enabled picture clips drawn at `frame`, transition handles included. */

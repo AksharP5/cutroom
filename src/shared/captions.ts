@@ -44,6 +44,15 @@ export const SubtitleFormatSchema = z.enum(["srt", "vtt"]);
 /** Caption text is plain words on one line; markup in it is shown as written, never parsed. */
 export const captionText = (text: string) => text.replace(/\s+/g, " ").trim();
 
+const WORD = /^([^\p{L}\p{N}]*)(.*?)([^\p{L}\p{N}]*)$/su;
+/** A word without the punctuation around it. */
+export const bareWord = (text: string) => WORD.exec(text)?.[2] ?? text;
+export const replaceBareWord = (text: string, word: string) =>
+  text.replace(
+    WORD,
+    (_, before: string, _word: string, after: string) => before + word + after,
+  );
+
 const seconds = z.number().finite().nonnegative();
 const wordId = z.string().min(1).max(200);
 const wordText = z.string().min(1).max(2_000);
@@ -287,6 +296,22 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       noteId,
     })
     .describe("Change one caption word's text."),
+  z
+    .object({
+      action: z.literal("words"),
+      transcriptId,
+      wordIds: z.array(wordId).min(1).max(200_000),
+      text: z
+        .string()
+        .max(200)
+        .overwrite(captionText)
+        .refine((text) => text.length > 0, "A caption word cannot be empty.")
+        .describe("The word to show, without the punctuation around it"),
+      noteId,
+    })
+    .describe(
+      "Show the same corrected word for several transcript words, such as a name misheard throughout. Each keeps the punctuation around it. Cut words take the correction too.",
+    ),
   z
     .object({
       action: z.literal("transform"),

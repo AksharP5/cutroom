@@ -11,7 +11,6 @@ import {
 } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { runFfprobe } from "@hyperframes/engine";
 import { z } from "zod";
 import { isMissing, projectStatePath } from "../projects/path.ts";
 import {
@@ -1785,13 +1784,16 @@ export async function sourcePictures(
 
   const probe =
     options.probe ??
-    ((args, abort, packets) =>
-      runFfprobe(
+    (async (args, abort, packets) => {
+      // Media workers bring their own probe; loading the engine would double what a short job costs.
+      const { runFfprobe } = await import("@hyperframes/engine");
+      return runFfprobe(
         original,
         args,
         abort,
         packets ? { maxChars: 64 * 1024 * 1024 } : undefined,
-      ));
+      );
+    });
   const read = async () => {
     let data: PictureData | null;
     if (options.probe) {

@@ -19,7 +19,7 @@ import type { Clip } from "./schema.ts";
 /**
  * A clip's colour grade: the colour stages of HyperFrames' `data-color-grading`, which its runtime
  * draws in the preview and in frame capture, and which `bakeHfColorGradingCube` turns into a 3D LUT
- * for FFmpeg and other editors. Only stages a LUT can hold are here: no grain, vignette or effects.
+ * for FFmpeg and other editors, except for the vignette which follows the LUT and intensity mix.
  * The runtime works on the picture as the browser decodes it, display-referred BT.709 RGB from 0 to
  * 1, in this order: basic, wheels, curves, hue curves, secondaries, then the look LUT, all mixed
  * with the source by `intensity`.
@@ -205,14 +205,30 @@ const LutSchema = z
   })
   .strict()
   .describe(
-    "A look LUT, applied after every other stage. Import a .cube with lut_import first",
+    "A look LUT, applied after other colour corrections and before vignette. Import a .cube with lut_import first",
   );
+
+export const VignetteSchema = z
+  .object({
+    vignette: unit.optional().describe("Darken the edges, 0 (off) to 1"),
+    vignetteMidpoint: unit
+      .optional()
+      .describe("Size of the clear centre, default 0.5"),
+    vignetteRoundness: signed
+      .optional()
+      .describe("Shape from square (-1) to round (1), default 0"),
+    vignetteFeather: unit
+      .optional()
+      .describe("Width of the soft edge, default 0.65"),
+  })
+  .strict();
+export type Vignette = z.infer<typeof VignetteSchema>;
 
 const gradeFields = {
   intensity: unit
     .optional()
     .describe(
-      "Mix of the whole grade with the ungraded picture; 1 when left out",
+      "Mix of the colour correction with the ungraded picture before vignette; 1 when left out",
     ),
   adjust: AdjustSchema.optional(),
   wheels: WheelsSchema.optional(),
@@ -226,6 +242,7 @@ const gradeFields = {
       "Qualified corrections: each changes only the pixels its key selects",
     ),
   lut: LutSchema.optional(),
+  details: VignetteSchema.optional(),
 };
 
 /** HyperFrames' own contract checks what the shape cannot: duplicate points, min below max. */
@@ -247,6 +264,34 @@ export const GradeSchema = z
 export type Grade = z.infer<typeof GradeSchema>;
 
 const neutral = HF_COLOR_GRADING_PRESETS.find(({ id }) => id === "neutral")!;
+export const vignetteDefaults = {
+  vignette: neutral.details.vignette,
+  vignetteMidpoint: neutral.details.vignetteMidpoint,
+  vignetteRoundness: neutral.details.vignetteRoundness,
+  vignetteFeather: neutral.details.vignetteFeather,
+};
+const detailKeys = Object.keys(vignetteDefaults) as (keyof Vignette)[];
+
+export function vignetteParameters(details: Vignette) {
+  const { vignette, vignetteMidpoint, vignetteRoundness, vignetteFeather } = {
+    ...vignetteDefaults,
+    ...details,
+  };
+  return [
+    vignette * 0.75,
+    0.22 + 0.86 * vignetteMidpoint,
+    4.9 - 3.1 * vignetteRoundness,
+    0.08 + 0.64 * vignetteFeather,
+  ] as const;
+}
+
+export function colourOnly(grade: Grade) {
+  if (!grade.details) return grade;
+  if (grade.intensity === 0) return null;
+  const { details: _, ...colour } = grade;
+  return Object.keys(colour).length ? colour : null;
+}
+
 const sameValues = (a: Record<string, number>, b: Record<string, number>) =>
   Object.entries(a).every(([key, value]) => b[key] === value);
 /** HyperFrames' built-in looks that differ from Neutral only in basic correction, which a grade holds. */
@@ -266,6 +311,9 @@ export const GradeEditSchema = z
         "A built-in look: sets every basic correction to the preset's values, with adjust in the same edit applied on top. Other stages keep their values",
       ),
     intensity: gradeFields.intensity,
+    details: gradeFields.details.describe(
+      "Vignette controls. Omitted fields keep their values. Set vignette to 0 to turn it off.",
+    ),
     adjust: AdjustSchema.optional().describe(
       "Basic correction to change; fields left out keep their values, 0 resets one",
     ),
@@ -310,7 +358,7 @@ export const GradeEditSchema = z
     lut: LutSchema.nullable()
       .optional()
       .describe(
-        "The look LUT, applied after every other stage; null removes it",
+        "The look LUT, applied after other colour corrections and before vignette; null removes it",
       ),
   })
   .strict()
@@ -345,6 +393,13 @@ export function tidyGrade(grade: Grade): Grade | null {
   const secondaries = (grade.secondaries ?? []).filter(
     (secondary) => secondary.enabled !== false,
   );
+  const details: Vignette = {};
+  if (grade.details)
+    for (const key of detailKeys) {
+      const value = grade.details[key];
+      if (value !== undefined && value !== vignetteDefaults[key])
+        details[key] = value;
+    }
   const tidy: Grade = {
     ...(grade.intensity !== undefined &&
       grade.intensity !== 1 && { intensity: grade.intensity }),
@@ -354,6 +409,7 @@ export function tidyGrade(grade: Grade): Grade | null {
     ...(Object.keys(hueCurves).length && { hueCurves }),
     ...(secondaries.length && { secondaries }),
     ...(grade.lut && { lut: grade.lut }),
+    ...(Object.keys(details).length && { details }),
   };
   return Object.keys(tidy).length ? tidy : null;
 }
@@ -394,6 +450,9 @@ export function editGrade(
     hueCurves: replaced(current.hueCurves, edit.hueCurves),
     secondaries: edit.secondaries ?? current.secondaries,
     lut: edit.lut === undefined ? current.lut : (edit.lut ?? undefined),
+    details: edit.details
+      ? { ...current.details, ...edit.details }
+      : current.details,
   };
   const checked = GradeSchema.safeParse(next);
   if (!checked.success)
@@ -415,6 +474,7 @@ type GradeExtras = z.infer<typeof GradeExtrasSchema>;
 export const gradeDefaults = {
   keys: Object.keys(gradeFields),
   adjust: neutral.adjust,
+  details: vignetteDefaults,
 };
 
 export function mergeGrade(
@@ -427,6 +487,10 @@ export function mergeGrade(
     ? JSON.parse(original)
     : { preset: original.trim() };
   const grade: Grade = edited ? JSON.parse(edited) : {};
+  const details =
+    saved.details && typeof saved.details === "object"
+      ? saved.details
+      : undefined;
   for (const key of defaults.keys) {
     if (key === "lut" && (extras === "lut" || saved.lut === null)) continue;
     delete saved[key];
@@ -435,6 +499,8 @@ export function mergeGrade(
     grade.adjust = { ...defaults.adjust, ...grade.adjust };
     grade.intensity ??= 1;
   }
+  if (details || saved.preset)
+    grade.details = { ...details, ...defaults.details, ...grade.details };
   return JSON.stringify({ ...saved, ...grade });
 }
 
@@ -442,12 +508,9 @@ export const needsGradeCapture = (extras: GradeExtras | undefined) =>
   extras === "effect" || extras === "lut";
 
 export function gradeForPaste(target: Clip, grade: Grade | null) {
-  if (
-    !grade?.lut ||
-    !target.gradeExtras ||
-    (target.gradeExtras !== "lut" && !target.grade?.lut)
-  )
-    return grade;
+  if (target.gradeExtras && target.grade?.lut)
+    return { ...grade, lut: target.grade.lut };
+  if (!grade?.lut || target.gradeExtras !== "lut") return grade;
   const { lut: _, ...corrections } = grade;
   return tidyGrade(corrections);
 }
@@ -502,9 +565,22 @@ export function readGrade(
       extras = "lut";
       delete record.lut;
     }
-    if (Object.keys(record).some((key) => !Object.hasOwn(gradeFields, key))) {
+    const details = record.details;
+    const otherDetails =
+      details &&
+      typeof details === "object" &&
+      !Array.isArray(details) &&
+      Object.keys(details).some((key) => !Object.hasOwn(vignetteDefaults, key));
+    if (
+      otherDetails ||
+      Object.keys(record).some((key) => !Object.hasOwn(gradeFields, key))
+    ) {
       preset = presets.get(record.preset?.trim() ?? "");
-      const independent = normalizeHfColorGrading({ ...record, intensity: 0 });
+      const independent = normalizeHfColorGrading({
+        ...record,
+        intensity: 0,
+        details: { ...(typeof details === "object" && details), vignette: 0 },
+      });
       const variable = [record.details, record.effects].some(
         (section) =>
           isHfColorGradingVariableRef(section) ||
@@ -514,6 +590,12 @@ export function readGrade(
       );
       extras ??=
         variable || isHfColorGradingActive(independent) ? "effect" : "settings";
+      if (otherDetails)
+        record.details = Object.fromEntries(
+          Object.entries(details).filter(([key]) =>
+            Object.hasOwn(vignetteDefaults, key),
+          ),
+        );
       raw = Object.fromEntries(
         Object.entries(record).filter(([key]) =>
           Object.hasOwn(gradeFields, key),
@@ -526,6 +608,12 @@ export function readGrade(
     const grade = parsed.data;
     if (preset) {
       grade.adjust = { ...preset.adjust, ...grade.adjust };
+      grade.details = {
+        ...Object.fromEntries(
+          detailKeys.map((key) => [key, preset.details[key]]),
+        ),
+        ...grade.details,
+      };
       grade.intensity ??= preset.intensity;
     }
     return { grade: tidyGrade(grade), ...(extras && { extras }) };
