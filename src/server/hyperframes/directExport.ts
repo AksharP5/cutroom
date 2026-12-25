@@ -7,6 +7,7 @@ import {
   displaySize,
   extractMediaMetadata,
   getEncoderPreset,
+  hdrCanvasColourFilters,
   isHdrColorSpace,
   parseMasterFxChain,
   runFfmpeg,
@@ -86,6 +87,8 @@ type MediaInput = {
   video?: {
     metadata: VideoMetadata;
     source: SourcePictures;
+    /** The filters that tone map HDR as the browser path does. */
+    toneMap?: string[];
     revision?: string;
   };
 };
@@ -229,13 +232,17 @@ export async function prepareDirectExport(
     if (size.width * height !== size.height * width)
       return { reason: `${src} is not the shape it was planned at` };
     if (
-      isHdrColorSpace(metadata.colorSpace) ||
-      (cutout
+      cutout
         ? !metadata.hasAlpha || metadata.videoCodec !== "prores"
         : metadata.hasAlpha ||
-          ["vp8", "vp9", "prores"].includes(metadata.videoCodec))
+          ["vp8", "vp9", "prores"].includes(metadata.videoCodec)
     )
-      return { reason: `${src} needs HDR or alpha compositing` };
+      return { reason: `${src} needs alpha compositing` };
+    const toneMap = isHdrColorSpace(metadata.colorSpace)
+      ? await hdrCanvasColourFilters(path, metadata)
+      : undefined;
+    if (toneMap === null)
+      return { reason: `${src} is HDR, and this FFmpeg cannot tone map it` };
     const source = await sourcePictures(path, {
       projectDir: cutout ? undefined : projectDir,
       signal,
@@ -247,7 +254,7 @@ export async function prepareDirectExport(
       before && before.revision === after?.revision
         ? before.revision
         : undefined;
-    return { path, video: { metadata, source, revision } };
+    return { path, video: { metadata, source, toneMap, revision } };
   };
   const sources = new Map<string, MediaInput>();
   const uses = new Map(layers.map((layer) => [layer.src, layer]));
@@ -1235,8 +1242,15 @@ async function encodePartAttempt(
     // For plain footage, do the colour conversion at source size and resize afterwards.
     if (!piece.video)
       throw new Error(`${piece.src} was planned without a presentation index.`);
-    const { metadata, source } = piece.video;
-    const size = displaySize(metadata);
+    const { metadata, source, toneMap } = piece.video;
+    const stored = displaySize(metadata);
+    const fitted =
+      piece.placement && fittedPicture(piece, piece.placement, frame);
+    // Tone mapping is slow, so a larger HDR picture shrinks first, as the preview's copy of it does.
+    const drawn = fitted?.picture ?? frame;
+    const shrunk =
+      toneMap && drawn.width <= stored.width && drawn.height <= stored.height;
+    const size = shrunk ? drawn : stored;
     const slots = picturesAt(
       directPiece(piece, fps, source),
       source,
@@ -1286,11 +1300,12 @@ async function encodePartAttempt(
       `settb=1/${fps.num}`,
       `setpts=(${slot})*${fps.den}`,
       `fps=${rate}:start_time=0`,
-      ...sdrCanvasColourFilters(metadata),
+      ...(shrunk
+        ? [`scale=${drawn.width}:${drawn.height}:flags=bicubic,setsar=1`]
+        : []),
+      ...(toneMap ?? sdrCanvasColourFilters(metadata)),
     ];
     const sampleSize = piece.placement ? frame : size;
-    const fitted =
-      piece.placement && fittedPicture(piece, piece.placement, frame);
     if (
       fitted &&
       (size.width !== fitted.picture.width ||
