@@ -48,6 +48,8 @@ let spliced:
       capture: { start: number; end: number }[];
       parts: Promise<EncodedPart[]>;
       nvenc?: NvencSettings;
+      /** Captured runs encoding at once. */
+      encoders: number;
     }
   | undefined;
 
@@ -71,10 +73,11 @@ export function spliceSourceParts(
   capture: { start: number; end: number }[],
   parts: Promise<EncodedPart[]>,
   nvenc?: NvencSettings,
+  encoders = PARALLEL_ENCODES,
 ) {
   // A failure is reported where the span awaits the parts, after its captures.
   parts.catch(() => {});
-  spliced = { capture, parts, nvenc };
+  spliced = { capture, parts, nvenc, encoders };
 }
 
 /**
@@ -165,7 +168,9 @@ async function encodeCaptured<Input extends ChunkEncode>(
   let next = 0;
   await Promise.all(
     Array.from(
-      { length: Math.min(PARALLEL_ENCODES, runs.length) },
+      {
+        length: Math.min(spliced?.encoders ?? PARALLEL_ENCODES, runs.length),
+      },
       async () => {
         while (next < runs.length) {
           const index = next++;
