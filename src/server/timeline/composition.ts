@@ -1229,11 +1229,13 @@ export function compositionClipLocations(
   mediaLengths: ReadonlyMap<string, number> = new Map(),
 ) {
   const markup = compositionMarkup(html, scope);
-  const { rows } = projectComposition(markup, { mediaLengths });
+  const { root, rows } = projectComposition(markup, { mediaLengths });
   const counts = idCounts(markup.all);
-  const parts = rows.flatMap(({ element }) =>
-    isGraphic(element) ? graphicParts(element, counts) : [],
-  );
+  const clips = new Set(rows.map(({ element }) => element));
+  const parts = [...clips]
+    .filter(isGraphic)
+    .concat(root)
+    .flatMap((owner) => partsIn(owner, counts, clips));
   return {
     clips: new Map(rows.map(({ id, element }) => [element.start, id])),
     parts: new Map(parts.map(({ id, element }) => [element.start, id])),
@@ -1267,17 +1269,20 @@ const UNDRAWN = new Set([
   "audio",
   "br",
   "wbr",
+  "hf-audio-group",
 ]);
 /** Elements drawn as one picture, whose insides are not HTML boxes. */
 const WHOLE = new Set(["svg", "math", "canvas", "iframe"]);
 
 /**
- * The elements inside a graphic that are not clips or scenes of their own, in source order. One is
- * addressed by its id when no other element has it, otherwise by its place in the graphic.
+ * The elements inside a graphic, or loose in the composition, that are not clips or scenes of their
+ * own, in source order. One is addressed by its id when no other element has it, otherwise by its
+ * place in its owner.
  */
-function graphicParts(
-  graphic: SourceElement,
+function partsIn(
+  owner: SourceElement,
   counts: ReadonlyMap<string, number>,
+  clips: ReadonlySet<SourceElement>,
 ) {
   const parts: {
     id: string;
@@ -1295,9 +1300,8 @@ function graphicParts(
     for (const [index, element] of parent.children.entries()) {
       if (
         isSubCompositionHost(element) ||
-        ["data-start", "data-duration", "data-end"].some(
-          (timing) => element.attrs[timing] !== undefined,
-        ) ||
+        clips.has(element) ||
+        element.attrs[LOOK_ATTRIBUTE] !== undefined ||
         UNDRAWN.has(element.tag)
       )
         continue;
@@ -1314,7 +1318,7 @@ function graphicParts(
       if (!WHOLE.has(element.tag)) visit(element, `${at}.`, depth + 1, bound);
     }
   };
-  visit(graphic, "", 0, graphic.attrs["data-var-text"] !== undefined);
+  visit(owner, "", 0, owner.attrs["data-var-text"] !== undefined);
   return parts;
 }
 
@@ -1329,23 +1333,26 @@ function partName({ tag, attrs }: SourceElement, text: string | null) {
   );
 }
 
-/** Plain authored descendants are addresses within one timed source owner, not timeline clips. */
+/**
+ * Plain authored descendants are addresses within one timed source owner, not timeline clips.
+ * With no clip, they are the composition's own elements outside its clips.
+ */
 export function inspectLayerText(
   html: string,
   composition: string,
   lockedTracks: ReadonlySet<number>,
-  clipId: string,
-  staticSource: boolean,
+  clipId: string | undefined,
 ) {
   const scope = compositionScope(composition);
   const markup = compositionMarkup(html, scope);
   const { all, roots, nodes, owned } = markup;
-  const { rows } = projectComposition(markup);
-  const owner = rows.find(({ id }) => id === clipId);
-  if (!owner) throw new TimelineError("not_found", `No clip ${clipId}.`);
-  const locked = lockedTracks.has(owner.read.trackIndex);
+  const { root, rows } = projectComposition(markup);
+  const clip = rows.find(({ id }) => id === clipId);
+  if (!clip && clipId !== undefined)
+    throw new TimelineError("not_found", `No clip ${clipId}.`);
+  const locked = !!clip && lockedTracks.has(clip.read.trackIndex);
   const layers: LayerTextSnapshot["layers"] = [];
-  const parts: ClipPart[] = [];
+  const parts: Omit<ClipPart, "replaced" | "scripted">[] = [];
   const elements = new Map<string, SourceElement>();
   const write = (
     id: string,
@@ -1381,30 +1388,35 @@ export function inspectLayerText(
         : []),
     ]);
   };
-  const graphic = owner.element;
-  if (owner.end === null || !isGraphic(graphic))
-    return { locked, layers, parts, write };
+  const scripts: { src: string | null; code: string }[] = [];
+  const found = { locked, layers, parts, elements, scripts, write };
+  if (clip && (clip.end === null || !isGraphic(clip.element))) return found;
 
-  const counts = idCounts(all);
   // HyperFrames can use declarations outside a scene's first template when it compiles it.
-  const sourceElements =
-    scope === "sub-composition"
-      ? [...all, ...scopeElements(roots, "document")]
-      : all;
-  const hasCustomBase = sourceElements.some(
-    ({ tag, attrs }) => tag === "base" && attrs.href !== undefined,
-  );
+  for (const { tag, attrs, openEnd, index } of scope === "sub-composition"
+    ? [...all, ...scopeElements(roots, "document")]
+    : all)
+    if (
+      tag === "script" &&
+      /^$|javascript$|^module$/i.test(attrs.type?.trim() ?? "")
+    )
+      scripts.push({
+        src: attrs.src ?? null,
+        code: html.slice(openEnd, nodes[index]!.own[1]?.[0] ?? openEnd),
+      });
+  const counts = idCounts(all);
   const restriction = (
     element: SourceElement,
     id: string,
     bound: boolean,
     text: string,
   ) => {
-    if (graphic.attrs.id !== clipId || counts.get(clipId) !== 1)
+    if (
+      clip &&
+      (clip.element.attrs.id !== clip.id || counts.get(clip.id) !== 1)
+    )
       return "The graphic needs a unique authored ID. Edit it in Source.";
     if (bound) return "A variable controls this text. Edit it in Source.";
-    if (!staticSource || hasCustomBase)
-      return "This composition can change its contents at runtime. Edit layer text in Source.";
     const reason = textMarkupRestriction(nodes, element);
     if (reason) return reason;
     if (!plainLayerRange(nodes, element))
@@ -1429,7 +1441,11 @@ export function inspectLayerText(
     return null;
   };
   const seen = new Set<string>();
-  for (const { id, element, depth, bound } of graphicParts(graphic, counts)) {
+  for (const { id, element, depth, bound } of partsIn(
+    clip?.element ?? root,
+    counts,
+    new Set(rows.map(({ element }) => element)),
+  )) {
     const text = WHOLE.has(element.tag)
       ? null
       : (elementText(element)?.text ?? null);
@@ -1465,7 +1481,7 @@ export function inspectLayerText(
           : "This layer ID appears more than once. Edit it in Source.",
     });
   }
-  return { locked, layers, parts, write };
+  return found;
 }
 
 /** Confirm that parsing placed exactly the text and bare line breaks inside these tags. */

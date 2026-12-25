@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CaretLeft, CaretRight } from "@phosphor-icons/react";
+import { scriptedLookReason } from "../../../shared/layerText";
 import type { ClipPart } from "../../../shared/layerText";
 import {
   editStyle,
@@ -87,12 +88,13 @@ const declarationsOf = (style: ElementStyle, change: ElementStyleEdit) =>
     styleDeclarations(editStyle(style, change)),
   );
 
-/** One element inside a graphic: its words, its look and how it mixes. */
+/** One element inside a graphic, or of a scene outside its clips: its words, its look and how it mixes. */
 export function PartSection({
   projectId,
   clipId,
   clipName,
   partId,
+  built,
   parts: { snapshot, error, retry, codeBusy, save },
   fps,
   fonts,
@@ -103,6 +105,8 @@ export function PartSection({
   clipId: string;
   clipName: string;
   partId: string;
+  /** A script made what was pressed in it. */
+  built?: true;
   parts: ClipParts;
   fps: Fps;
   fonts: readonly string[];
@@ -115,9 +119,10 @@ export function PartSection({
   const blocked = snapshot?.locked
     ? "This graphic is on a locked track."
     : codeBusy
-      ? "Save or discard Source changes before editing this graphic."
+      ? "Save or discard Source changes before editing this part."
       : undefined;
   const disabled = blocked !== undefined;
+  const scripted = part?.scripted ?? [];
   const kind = part && kindOf(part);
   const draft = (style: Parameters<typeof previewLook>[2]) =>
     previewLook(clipId, partId, style);
@@ -166,6 +171,12 @@ export function PartSection({
           {blocked}
         </p>
       )}
+      {part && part.text === null && (built || part.reason) && (
+        <p className="inspector-warning inspector-part-blocked" role="note">
+          {part.reason ??
+            "A script draws what you clicked. Only the part that holds it can change here."}
+        </p>
+      )}
       {part && part.text !== null && (
         <details
           open={textOpen}
@@ -186,7 +197,18 @@ export function PartSection({
               void commitTextPreview(() => save(partId, { text }))
             }
           />
+          {part.replaced && !part.reason && (
+            <p className="inspector-warning" role="note">
+              A script shows other words in its place later on. Edit those in
+              Source.
+            </p>
+          )}
         </details>
+      )}
+      {part && scripted.length > 0 && (
+        <p className="inspector-warning inspector-part-blocked" role="note">
+          {scriptedLookReason(scripted)}
+        </p>
       )}
       {part && (
         <>
@@ -207,6 +229,7 @@ export function PartSection({
             fps={fps}
             fonts={fonts}
             disabled={disabled}
+            scripted={scripted}
             open={styleOpen}
             onToggle={setStyleOpen}
             onEdit={setStyle}
@@ -234,7 +257,7 @@ export function PartSection({
               bounded
               half
               fps={fps}
-              disabled={disabled}
+              disabled={disabled || scripted.includes("opacity")}
               onReset={() => setOpacity(null)}
               onPreview={(opacity) => draft({ opacity: String(opacity) })}
               onCancel={() => draft(null)}
@@ -242,7 +265,7 @@ export function PartSection({
             />
             <BlendRow
               value={part.style.blend}
-              disabled={disabled}
+              disabled={disabled || scripted.includes("blend")}
               onChange={(blend) => setStyle({ blend })}
             />
           </details>

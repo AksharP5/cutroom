@@ -1698,7 +1698,7 @@ test("the inspector edits a title's words in one undo step and refuses text with
   await expect(text).toBeDisabled();
   await expect(text).toHaveValue("Ada Park Editor");
   await expect(inspector).toContainText(
-    "This text has markup inside it. Edit it in the source.",
+    "These words are in several parts. Choose one below to edit it.",
   );
   expect(await source()).toContain("<b>Ada Park</b> <span>Editor</span>");
 });

@@ -149,12 +149,29 @@ export const PictureBoxSchema = z.object({
 });
 export type PictureBox = z.infer<typeof PictureBoxSchema>;
 
-/** A clip under a point on the picture. `painted` is false where only its empty box is. */
+/** Stands for the clip where an element of the composition is in none, as most of a scene's are. */
+export const NO_CLIP = "cutroom-composition";
+
+/** A place inside a scene: its position among the elements its file holds, and its tag to check. */
+export const ScenePlaceSchema = z.object({
+  index: z.number().int().nonnegative(),
+  tag: z.string(),
+});
+export type ScenePlace = z.infer<typeof ScenePlaceSchema>;
+
+/**
+ * A clip under a point on the picture, or `NO_CLIP` and a part outside every clip. `painted` is
+ * false where only its empty box is.
+ */
 export const PictureHitSchema = z.object({
   clipId: z.string(),
   painted: z.boolean(),
   /** The part of the clip drawn on top there, when it is not the clip itself. */
   part: z.object({ id: z.string(), box: PictureBoxSchema }).optional(),
+  /** A script made what is drawn on top there, so the file does not hold it. */
+  built: z.literal(true).optional(),
+  /** What is drawn on top there, for a clip that plays a scene. */
+  scene: ScenePlaceSchema.optional(),
   box: PictureBoxSchema,
 });
 export type PictureHit = z.infer<typeof PictureHitSchema>;
@@ -301,6 +318,8 @@ export const PreviewReplySchema = z.object({
   error: z.string().optional(),
   hits: z.array(PictureHitSchema).optional(),
   boxes: z.array(ShownClipSchema).optional(),
+  /** The part at a place asked for, or null when the page holds none there. */
+  part: z.object({ clipId: z.string(), id: z.string() }).nullable().optional(),
   timingRevision: z.string().optional(),
   timingScenes: z.record(z.string(), z.string()).optional(),
   mixApplied: z.boolean().optional(),

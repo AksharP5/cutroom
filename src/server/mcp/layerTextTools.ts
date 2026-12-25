@@ -34,7 +34,7 @@ export function registerLayerTextTools(
     "layer_text_list",
     {
       description:
-        "List what is inside one timed graphic, and the exact version required by layer_text_update. parts holds every element in source order with its words and look, and layers only the text ones with an authored ID. reason says why words can only change in Source. Use the containing timeline's HTML composition and clip ID.",
+        "List what is inside one timed graphic, or, without clipId, the elements of a scene or timeline outside its clips, and the exact version required by layer_text_update. parts holds every element in source order with its words and look, and layers only the text ones with an authored ID. reason says why words can only change in Source, and scripted names the look fields a script sets. Use the HTML composition that holds them.",
       inputSchema: LayerTextQuerySchema.extend({ projectId }),
       outputSchema,
       annotations: {
@@ -43,14 +43,16 @@ export function registerLayerTextTools(
         openWorldHint: false,
       },
     },
-    ({ projectId, ...input }) =>
-      request(`${path(projectId)}?${new URLSearchParams(input)}`),
+    ({ projectId, composition, clipId }) =>
+      request(
+        `${path(projectId)}?${new URLSearchParams({ composition, ...(clipId && { clipId }) })}`,
+      ),
   );
   server.registerTool(
     "layer_text_update",
     {
       description:
-        "Change one part of a timed graphic as one editor Undo step: its words (text), its look (style) or its opacity. Use a part's or layer's id as layerId, and expectedVersion, from layer_text_list. The parent clip must be unlocked. Newlines become line breaks. Read again after a conflict.",
+        "Change one part of a timed graphic, or of a scene outside its clips, as one editor Undo step: its words (text), its look (style) or its opacity. Use a part's or layer's id as layerId, and expectedVersion, from layer_text_list, with the same clipId or none. The parent clip must be unlocked. Newlines become line breaks. Read again after a conflict.",
       inputSchema: LayerTextUpdateSchema.extend({
         projectId,
         style: styleInput.optional(),
