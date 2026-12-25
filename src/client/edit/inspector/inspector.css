@@ -590,6 +590,9 @@ details.inspector-section:not([open]) {
   height: 100%;
   padding-left: 0;
   background: transparent;
+}
+.inspector-field .inspector-cell input[type="text"],
+.inspector-field .inspector-cell input[type="text"]:hover {
   box-shadow: none;
 }
 .inspector-timing input {

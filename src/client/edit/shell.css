@@ -801,7 +801,7 @@
 
 /*
  * Splitters are the gaps. Each takes the 6px gap and 3px of each neighbour, and shows a 2px line
- * in the middle of the gap on hover, paper while it is dragged.
+ * in the middle of the gap on hover, paper while it is dragged or has keyboard focus.
  */
 .cutroom-app > .workspace > .workspace-divider {
   grid-area: 2 / 2 / 4 / 3;
@@ -828,6 +828,12 @@
 .cutroom-app > .workspace > :is(.workspace-divider, .media-divider)::before,
 .edit-page > .edit-split::before {
   background: var(--line-strong);
+}
+.cutroom-app
+  > .workspace
+  > :is(.workspace-divider, .media-divider):focus-visible::before {
+  background: var(--focus-ring-color);
+  opacity: 1;
 }
 .cutroom-app
   > .workspace

@@ -267,6 +267,11 @@ test("menu keys wrap at the ends and search labels by what was typed", () => {
   search.at = 0;
   expect(menuStep(key("c"), labels, 4, search)).toBe(0);
   expect(menuStep(key("o"), labels, 0, search)).toBe(1);
+  // More letters stay on the item they reached, though a later one matches too.
+  search.at = 0;
+  const copies = ["Paste", "Copy", "Copy style"];
+  expect(menuStep(key("c"), copies, 0, search)).toBe(1);
+  expect(menuStep(key("o"), copies, 1, search)).toBe(1);
   expect(
     menuStep({ ...key("x"), ctrlKey: true }, labels, 0, search),
   ).toBeNull();
