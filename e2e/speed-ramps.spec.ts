@@ -509,6 +509,22 @@ test("the speed graph edits points by pointer and by key", async ({
   for (let undo = 0; undo < 4; undo++) await page.keyboard.press("Control+z");
   await expect(graph.locator(".speed-point")).toHaveCount(5);
 
+  await expect
+    .poll(async () => (await savedRamp(page, "broll")).points?.[1])
+    .toEqual({ t: 1.5, v: 1.6 });
+
+  // The first point stops at the clip's start, where it can still be reached.
+  await graph.locator(".speed-point").first().focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowUp");
+  await expect
+    .poll(async () => (await savedRamp(page, "broll")).points?.[0])
+    .toEqual({ t: 0, v: 1.5 });
+  await page.keyboard.press("Control+z");
+  await expect
+    .poll(async () => (await savedRamp(page, "broll")).points?.[0])
+    .toEqual({ t: 0, v: 1 });
+
   // A drag stopped by the end of the source says why, and saves the most it allows.
   const last = graph.locator(".speed-point").nth(3);
   const box = (await last.boundingBox())!;

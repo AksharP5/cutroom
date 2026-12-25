@@ -430,7 +430,12 @@ function SpeedGraph({
     const after = points[index + 1];
     const clamped = {
       ...next[index]!,
-      frame: clampSpeedPointFrame(frame, before?.frame, after?.frame),
+      frame: clampSpeedPointFrame(
+        // The graph shows only the clip's own length, so a point past it could not be reached.
+        Math.max(0, Math.min(clip.duration, frame)),
+        before?.frame,
+        after?.frame,
+      ),
       speed: Math.round(speed * 1e4) / 1e4,
     };
     next[index] = clamped;
