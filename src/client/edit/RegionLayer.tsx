@@ -219,6 +219,8 @@ export function RegionLayer({
         next && zoom ? `${Math.round(100 / next.width)}%` : "";
   };
   const show = (next: RegionBox | null) => {
+    // An edit can answer after the tool is put down, when zooms must stay as they play.
+    if (!surface.current) return;
     draft.current = next;
     place(next ?? latest.current.saved);
     if (frameRequest.current) return;
