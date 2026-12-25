@@ -2305,7 +2305,14 @@ function run(
               : ". Lower the speed or slip the source earlier."),
         );
       }
-      const changed = new Map(fitted.clips.map((clip) => [clip.id, clip]));
+      const changed = new Map(
+        fitted.clips.map((clip) => [
+          clip.id,
+          clip.versions
+            ? { ...clip, versions: shownVersionAt(clip, clip.mediaStart, fps) }
+            : clip,
+        ]),
+      );
       return {
         ...timeline,
         clips: clips.map((clip) => changed.get(clip.id) ?? clip),
