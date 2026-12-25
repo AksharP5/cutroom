@@ -270,6 +270,15 @@ export const PreviewSoundsSchema = z.object({
     }),
   ),
 });
+/** The scene layouts that take a page to a saved timeline that changed nothing else. */
+export const PreviewScenesSchema = z.object({
+  /** The saved source this was read from, and the mix signature of a page showing it. */
+  version: z.string(),
+  signature: z.string(),
+  layout: SceneLayoutUpdateSchema,
+});
+export type PreviewScenes = z.infer<typeof PreviewScenesSchema>;
+
 export type PreviewSounds = z.infer<typeof PreviewSoundsSchema>;
 export type PreviewSound = PreviewSounds["sounds"][number];
 
