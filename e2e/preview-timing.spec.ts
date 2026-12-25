@@ -1500,6 +1500,37 @@ for (const replacement of [false, true])
       );
   });
 
+test("Play pressed right after each of two Script cuts keeps the document", async ({
+  page,
+  request,
+}) => {
+  const { play, cut, picture, panel } = await scriptCut(request, page);
+  const original = await live(page);
+  // The cut's sounds arrive before the rest of it.
+  await page.route("**/isolated-preview?*cutroom-timing=1*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await route.continue();
+  });
+  for (const [word, start] of [
+    ["First", /^0\.[4-6]/],
+    ["Second", /^(0\.9|1)/],
+  ] as const) {
+    await panel.getByRole("button", { name: word, exact: true }).click();
+    const before = await token(page);
+    await cut.click();
+    await play.click();
+    await waitForPreview(page, { after: before });
+    await expect(play).toHaveAttribute("aria-pressed", "true");
+    await expect(picture.locator("#a1")).toHaveAttribute(
+      "data-media-start",
+      start,
+    );
+    expect(await live(page), `the page after cutting ${word}`).toBe(original);
+    await play.click();
+    await waitForPreview(page);
+  }
+});
+
 test("Play after a Script cut whose reply is lost waits for the cut the server saved", async ({
   page,
   request,

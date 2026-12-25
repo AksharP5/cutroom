@@ -198,7 +198,7 @@ test("a person's speed change names the sync-locked track it also cut in their C
   try {
     await writeFile(
       `${f.project.path}/index.html`,
-      `<main data-composition-id="main" data-fps="30" data-duration="8"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video><video id="roll" src="roll.mp4" muted data-start="1" data-duration="5" data-track-index="1"></video></main>`,
+      `<main data-composition-id="main" data-fps="30" data-duration="8"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video><video id="roll" src="roll.mp4" muted data-start="1" data-duration="8" data-track-index="1"></video></main>`,
     );
     const response = await f.app.request(
       `/api/cutroom/projects/${f.project.id}/commands`,
@@ -207,18 +207,18 @@ test("a person's speed change names the sync-locked track it also cut in their C
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           expectedRevision: (await f.read()).revision,
-          commands: [{ type: "setSpeed", clipId: "roll", speed: 2 }],
+          commands: [{ type: "setSpeed", clipId: "talk", speed: 2 }],
           label: "Set speed to 200%",
         }),
       },
     );
     expect(response.status, await response.clone().text()).toBe(200);
     const view = await f.read();
-    expect(view.timeline.clips.filter(({ track }) => track === 0)).toHaveLength(
+    expect(view.timeline.clips.filter(({ track }) => track === 1)).toHaveLength(
       2,
     );
     expect(view.clipEdits?.find((edit) => edit.clipId === null)).toMatchObject({
-      label: "Set speed to 200% for roll.mp4, also cut V1 in 1 place",
+      label: "Set speed to 200% for talk.mp4, also cut V2 in 1 place",
       by: "human",
     });
     expect((await f.store.history(f.project)).list().at(-1)?.label).toBe(

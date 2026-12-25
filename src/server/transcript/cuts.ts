@@ -191,25 +191,74 @@ function overlapLength(
   return total;
 }
 
+/**
+ * The clips a file's words play in. `heard` are those whose own sound the mix lets through. A clip
+ * without one still carries its words while the sound of another recording linked to it plays, such
+ * as a separate microphone, whether or not its picture shows; of a picture and its sound that do so
+ * together, the longer one counts. Only when no clip is heard either way do the pictures the file
+ * plays count, including those a scene hides.
+ */
+function speechClips(timeline: Timeline, ofFile: (clip: Clip) => boolean) {
+  // A disabled track plays nothing; a muted or soloed-out one plays no sound.
+  const mix = trackMix(timeline);
+  const sounds = (clip: Clip) =>
+    clip.enabled &&
+    clip.hasAudio &&
+    !mixHides(mix, clip) &&
+    !mixSilences(mix, clip);
+  const own: Clip[] = [];
+  const recordings: Clip[] = [];
+  for (const clip of timeline.clips) {
+    if (
+      (clip.kind === "video" || isAudioKind(clip.kind)) &&
+      clip.mediaStart !== null &&
+      ofFile(clip)
+    )
+      own.push(clip);
+    else if (clip.link !== null && isAudioKind(clip.kind) && sounds(clip))
+      recordings.push(clip);
+  }
+  const heard = own.filter(sounds);
+  const chosen = [...heard];
+  if (recordings.length) {
+    const recorded = groupByLink(recordings);
+    const taken = groupByLink(heard);
+    const over = (clip: Clip) => (other: Clip) =>
+      other.start < clipEnd(clip) && clip.start < clipEnd(other);
+    for (const clip of own.toSorted(
+      (a, b) =>
+        b.duration - a.duration ||
+        Number(isAudioKind(a.kind)) - Number(isAudioKind(b.kind)),
+    )) {
+      if (
+        clip.link === null ||
+        !recorded.get(clip.link)?.some(over(clip)) ||
+        taken.get(clip.link)?.some(over(clip))
+      )
+        continue;
+      chosen.push(clip);
+      taken.set(clip.link, [...(taken.get(clip.link) ?? []), clip]);
+    }
+  }
+  return {
+    heard,
+    clips: chosen.length
+      ? chosen
+      : own.filter(
+          (clip) =>
+            !mixHides(mix, clip) &&
+            (clip.enabled || (!clip.hasAudio && !!clip.scene)),
+        ),
+  };
+}
+
 /** Active timeline pieces playing `transcript`'s file, sorted by source start. */
 function collectPieces(transcript: PlayedTranscript, timeline: Timeline) {
   const { fps } = timeline;
-  // A disabled track plays nothing; a muted or soloed-out one plays no sound.
-  const mix = trackMix(timeline);
-  const ofFile = timeline.clips.filter(
-    (clip) =>
-      clip.enabled &&
-      !mixHides(mix, clip) &&
-      (clip.kind === "video" || isAudioKind(clip.kind)) &&
-      clip.mediaStart !== null &&
-      ofTranscriptFile(clip, transcript),
+  const { heard, clips } = speechClips(timeline, (clip) =>
+    ofTranscriptFile(clip, transcript),
   );
-  // Words are heard where the file's sound plays and the mix lets it through. A muted picture
-  // plays them only when the file is heard nowhere, as when a separate recording carries it.
-  const heard = ofFile.filter(
-    (clip) => clip.hasAudio && !mixSilences(mix, clip),
-  );
-  const pieces = (heard.length ? heard : ofFile)
+  const pieces = clips
     .map((clip) => {
       const line = resolveClip(clip, fps);
       const start = frames(clip.start, fps);
@@ -1899,27 +1948,10 @@ export function restoreCommands(
     return cached;
   };
   type LightPiece = SourceBounds & { clip: Clip };
-  const activePieces = (current: Timeline): LightPiece[] => {
-    const mix = trackMix(current);
-    const ofFile: Clip[] = [];
-    const heard: Clip[] = [];
-    for (const clip of current.clips) {
-      if (
-        !clip.enabled ||
-        mixHides(mix, clip) ||
-        !(clip.kind === "video" || isAudioKind(clip.kind)) ||
-        clip.mediaStart === null ||
-        !isTranscriptClip(clip)
-      )
-        continue;
-      ofFile.push(clip);
-      if (clip.hasAudio && !mixSilences(mix, clip)) heard.push(clip);
-    }
-    const chosen = heard.length ? heard : ofFile;
-    return chosen
-      .map((clip) => ({ clip, ...boundsOf(clip) }))
+  const activePieces = (current: Timeline): LightPiece[] =>
+    speechClips(current, isTranscriptClip)
+      .clips.map((clip) => ({ clip, ...boundsOf(clip) }))
       .sort((a, b) => a.from - b.from);
-  };
   const materializePiece = (light: LightPiece): Placed => {
     const { clip, source, from, to } = light;
     const line = resolveClip(clip, fps);

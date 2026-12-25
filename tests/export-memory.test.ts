@@ -112,25 +112,42 @@ test("a 1,000-clip timeline of one take captures its whole 25 minutes like a 2-c
 
 test("an export that would exhaust memory is refused with what it needs", () => {
   const plan = planCaptureBrowsers({
-    available: 4 * GiB,
+    available: 2.8 * GiB,
     frames: 150,
   });
   expect(plan).toEqual({
     refusal:
-      "This export needs about 4.4 GB of free memory and 4.0 GB is free. Close other apps and try again.",
+      "This export needs about 2.9 GB of free memory and 2.8 GB is free. Close other apps and try again.",
   });
 });
 
 test("the need is rounded up and the free memory down, so a refusal never reads as enough", () => {
   // 3.76 GiB needed with 3.75 GiB free once read as "3.8 GB ... and 3.8 GB is free".
   const plan = planCaptureBrowsers({
-    available: 4.251 * GiB,
+    available: 2.751 * GiB,
     frames: 10,
   });
   expect(plan).toEqual({
     refusal:
-      "This export needs about 4.3 GB of free memory and 4.2 GB is free. Close other apps and try again.",
+      "This export needs about 2.8 GB of free memory and 2.7 GB is free. Close other apps and try again.",
   });
+});
+
+test("an agent's refused export is told to close the window only when that frees enough", () => {
+  const refusal = (available: number, closableWindow: boolean) =>
+    planCaptureBrowsers({
+      available: available * GiB,
+      frames: 150,
+      closableWindow,
+    });
+  expect(refusal(2.5, true)).toEqual({
+    refusal:
+      "This export needs about 2.9 GB of free memory and 2.5 GB is free. Close the Cutroom window and start it again. The export runs without the window.",
+  });
+  for (const plan of [refusal(2.5, false), refusal(2, true)])
+    expect(plan).toMatchObject({
+      refusal: expect.stringContaining("Close other apps and try again."),
+    });
 });
 
 test("short memory runs fewer source encoders beside the browser before it refuses", () => {
@@ -149,15 +166,15 @@ test("short memory runs fewer source encoders beside the browser before it refus
   };
   expect(encoders(7.6)).toBe(Math.min(PARALLEL_ENCODES, 4));
   expect(encoders(6.7)).toBe(Math.min(PARALLEL_ENCODES, 2));
-  expect(encoders(5.2)).toBe(1);
-  expect(encoders(5.1)).toBe(
-    "This export needs about 5.2 GB of free memory and 5.1 GB is free. Close other apps and try again.",
+  expect(encoders(3.7)).toBe(1);
+  expect(encoders(3.6)).toBe(
+    "This export needs about 3.7 GB of free memory and 3.6 GB is free. Close other apps and try again.",
   );
 });
 
-test("a 90-second 1080p export starts on an 8 GB machine, and one at 4K is still refused", () => {
-  // Refused as needing 6.6 GB with 6.2 GB free, where the same capture peaked at 1.6 GB.
-  const plan = { available: 6.2 * GiB, frames: 2700 };
+test("a 1080p export starts on an 8 GB machine with the editor open, and one at 4K is still refused", () => {
+  // Refused as needing 5.4 GB with 5.3 GB free, where the same export took 1.6 GB.
+  const plan = { available: 5.3 * GiB, frames: 1620 };
   const hd = 1920 * 1080;
   const uhd = 3840 * 2160;
   expect(
@@ -182,7 +199,7 @@ test("a short range uses two browsers, a long one more", () => {
 
 test("browsers capturing beside FFmpeg's source encoders leave room for them", () => {
   // A 1080p timeline where some frames draw from the sources.
-  const plan = { available: 5 * GiB, frames: 150 };
+  const plan = { available: 3.5 * GiB, frames: 150 };
   expect(planCaptureBrowsers(plan)).toMatchObject({ browsers: 1 });
   expect(
     planCaptureBrowsers({ ...plan, sourcePixels: 1920 * 1080 }),
@@ -201,7 +218,7 @@ test("a 4K export leaves room for its encoder, which ProRes needs most of", () =
     }),
   ).toMatchObject({ browsers: 2 });
   expect(
-    planCaptureBrowsers({ ...plan, available: 6.5 * GiB, outputPixels: uhd }),
+    planCaptureBrowsers({ ...plan, available: 5.1 * GiB, outputPixels: uhd }),
   ).toHaveProperty("refusal");
   expect(
     planCaptureBrowsers({ ...plan, available: 9.3 * GiB, outputPixels: uhd }),
@@ -227,6 +244,10 @@ test("titles capture beside the encode only when it costs them no browsers", () 
   expect(
     planTitleCapture({ available: 5.75 * GiB, frames: 120, pixels }),
   ).toEqual({ browsers: 1, overlap: PARALLEL_ENCODES === 1 });
+  // Short of the full reserve, one browser runs and then one encoder, never both.
+  expect(planTitleCapture({ available: 5 * GiB, frames: 120, pixels })).toEqual(
+    { browsers: 1, overlap: false },
+  );
   // A title over most of a 3:00 cut gets more browsers first than the encoders leave room for,
   // and beside the encode nothing would hide the slower capture.
   expect(
