@@ -459,6 +459,27 @@ test("files from outside land where they are dropped on the timeline, and in Med
   await expect.poll(async () => (await clips()).length).toBe(before.length);
 
   const single = await drag("Interview.mp4");
+  // Over a clip, the preview and its words sit in front of that clip.
+  const over = { clientX: end.x + 40, clientY: end.y + 20 };
+  await lane
+    .first()
+    .dispatchEvent("dragover", { ...over, dataTransfer: single });
+  await expect(ghost).toHaveText("Overwrite: 1 file");
+  expect(
+    await ghost.evaluate((element) => {
+      const hittable = document.createElement("style");
+      hittable.textContent = ".tl-lanes * { pointer-events: auto !important }";
+      document.head.append(hittable);
+      const box = element.getBoundingClientRect();
+      const front = document.elementFromPoint(box.x + 60, box.y + 10);
+      hittable.remove();
+      return front === element;
+    }),
+  ).toBe(true);
+  await lane
+    .first()
+    .dispatchEvent("dragleave", { ...over, dataTransfer: single });
+
   const header = page.getByRole("banner").first();
   await header.dispatchEvent("dragover", { dataTransfer: single });
   await header.dispatchEvent("drop", { dataTransfer: single });
