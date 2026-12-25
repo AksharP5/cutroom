@@ -6608,7 +6608,7 @@ function keyframeValue<P extends KeyframeProperty>(
   if (!parsed.success)
     throw new TimelineError(
       "unsupported",
-      `That is not a ${property} value: ${parsed.error.issues[0]?.message ?? "invalid"}. position and scale take {x, y}, crop takes {top, right, bottom, left}, rotation and opacity take a number.`,
+      `That is not ${property === "opacity" ? "an" : "a"} ${property} value: ${parsed.error.issues[0]?.message ?? "invalid"}. position and scale take {x, y}, crop takes {top, right, bottom, left}, rotation and opacity take a number.`,
     );
   return parsed.data;
 }
