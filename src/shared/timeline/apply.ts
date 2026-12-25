@@ -2736,6 +2736,14 @@ function run(
             `${clipName(target)} has no background to remove. Only video clips do.`,
           );
         if (
+          editBackground(target.background, command.background) &&
+          hasRamp(target)
+        )
+          throw new TimelineError(
+            "unsupported",
+            `Clip ${target.id} has a speed ramp. Set a constant speed before removing its background.`,
+          );
+        if (
           command.background &&
           !command.background.mode &&
           !target.background
