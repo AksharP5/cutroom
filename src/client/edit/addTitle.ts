@@ -11,8 +11,9 @@ import { higherPlacementTrack } from "../../shared/timeline/tracks";
 const TITLE_WORDS = "Title";
 
 /**
- * A new title at `at`, drawn over the picture: on the first unlocked, enabled video track above the
- * video destination with those five seconds free, or on a new track at the top when there is none.
+ * A new title at `at`, drawn over everything that shows in its five seconds except captions and
+ * cutouts: on the first unlocked, enabled video track above those and the video destination with
+ * that time free, or on a new track when there is none.
  * It never lands on a clip, so adding a title cuts nothing. It has no entrance, so the words being
  * typed are visible at the playhead; the exit keeps its default.
  */
@@ -27,6 +28,7 @@ export function addTitleCommands(
     destination,
     at,
     duration,
+    true,
   );
   return [
     ...prepare,
