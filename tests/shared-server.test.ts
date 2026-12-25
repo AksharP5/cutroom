@@ -437,6 +437,71 @@ async function packaged(home: string, version: string) {
   return source;
 }
 
+test("agents on two versions share the newer one's server", async () => {
+  const { home, baseUrl, env, log } = await workspace();
+  const versions = await Promise.all(
+    ["0.1.2", "0.1.3"].map(async (version) => {
+      const client = new Client({ name: version, version: "1" });
+      cleanups.push(() => client.close());
+      const app = join(await packaged(home, version), "resources/app");
+      await client.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: [join(app, "src/server/mcp/stdio.ts")],
+          env,
+          stderr: "ignore",
+        }),
+      );
+      return client;
+    }),
+  );
+  for (let turn = 0; turn < 3; turn++)
+    for (const client of versions)
+      expect(
+        (await client.callTool({ name: "projects_list", arguments: {} }))
+          .isError,
+      ).toBeFalsy();
+  expect(await (await fetch(`${baseUrl}/health`)).json()).toMatchObject({
+    version: "0.1.3",
+  });
+  // The older agent's server, then the newer one's for both.
+  expect((await log()).match(/Cutroom is ready/g)).toHaveLength(2);
+}, 30_000);
+
+test("an agent still replaces a newer server whose version is no longer installed", async () => {
+  const { home, baseUrl, env } = await workspace();
+  const dataHome = join(home, "share");
+  const binHome = env.CUTROOM_BIN_HOME;
+  const installRoot = join(dataHome, "cutroom/app");
+  await installDesktop({
+    source: await packaged(home, "0.1.3"),
+    dataHome,
+    binHome,
+  });
+  await stageInstallVersion({
+    source: await packaged(home, "0.1.2"),
+    installRoot,
+  });
+  const openServer = (version: string) =>
+    connectLocalServer({
+      root: join(installRoot, version, "resources/app"),
+      runtimeBin: join(installRoot, version, "resources/runtime/bin"),
+      expectedVersion: version,
+      joinNewer: true,
+      baseUrl,
+      env,
+    });
+  expect((await openServer("0.1.3")).version).toBe("0.1.3");
+  await activateInstallVersion({
+    installRoot,
+    version: "0.1.2",
+    previousVersion: "0.1.3",
+    dataHome,
+    binHome,
+  });
+  expect((await openServer("0.1.2")).version).toBe("0.1.2");
+}, 30_000);
+
 test.skipIf(process.platform !== "linux")(
   "cutroom mcp starts the server without a window and carries on through an update",
   async () => {
