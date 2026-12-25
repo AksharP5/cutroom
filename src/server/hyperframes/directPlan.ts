@@ -1658,14 +1658,7 @@ export function planDirectExport(
         )
           ? "a colour adjustment lies between overlays"
           : undefined);
-      const blended =
-        !("reason" in base) &&
-        fading.length > 0 &&
-        fading.find(({ element }) =>
-          base.some((layer) => layer.clip.source === element),
-        );
       if ("reason" in base) drawn = base;
-      else if (blended) drawn = blended;
       else if (unsupported)
         drawn = {
           reason: `"${label}" needs the whole frame because ${unsupported}`,

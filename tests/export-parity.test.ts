@@ -121,6 +121,20 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           ranges: [null, { start: 16, end: 30 }],
           renderer: "direct",
         },
+        {
+          // A title stays up across a dissolve, which a look grades with it for the first half.
+          fps: { num: 30000, den: 1001 },
+          clips: [
+            { src: "ntsc.mp4", start: 0, frames: 21, mediaStart: 1.2 },
+            { src: "dark.mp4", start: 12, frames: 22, mediaStart: 0.5 },
+          ],
+          look: { adjust: { temperature: 0.3, saturation: -0.2 } },
+          lookEnd: 17,
+          dissolve: { clip: 1, frames: 9 },
+          titles: [{ start: 8, frames: 18 }],
+          ranges: [null],
+          renderer: "layered",
+        },
       ] as const;
       const vendor = join(root, "assets", "vendor");
       await mkdir(vendor, { recursive: true });
@@ -243,6 +257,6 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       await rm(scratchDir, { recursive: true, force: true });
     }
   },
-  // Fourteen exports, or twenty-one with NVENC, seven of them capturing up to 54 frames in Chromium.
+  // Sixteen exports, or twenty-four with NVENC, eight of them capturing up to 54 frames in Chromium.
   420_000,
 );
