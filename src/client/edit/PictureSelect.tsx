@@ -7,6 +7,7 @@ import type {
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import { SNAP_PX } from "../timeline/gesture";
+import { isWholePath, movePath } from "../timeline/keyframeGroup";
 import { clickSelection, emptySelection } from "../timeline/selection";
 import { useWorkspace } from "../workspace";
 import { sameValue } from "./anchors";
@@ -232,10 +233,17 @@ const playheadIn = (clip: Clip) =>
     Math.min(clip.duration - 1, useTransport.getState().frame - clip.start),
   );
 
+const pathSelected = (clip: Clip) => {
+  const { keyframes } = useTimeline.getState().selection;
+  return keyframes?.clip === clip.id && isWholePath(clip, keyframes.keys);
+};
+
 /** One Position change in flight: where the clip was and where the gesture has put it. */
 interface Move {
   timeline: Timeline;
   clip: Clip;
+  /** Every Position keyframe is selected, so the whole path moves. */
+  path: boolean;
   from: Offset;
   to: Offset;
 }
@@ -560,6 +568,17 @@ export function PictureSelect({
     const { projectId } = latest.current;
     // The timeline already shows the edit, so the fields go straight to the new value.
     usePictureMove.setState({ move: null });
+    if (move.path) {
+      void commitKeyframePreview(() =>
+        editTimeline(
+          projectId,
+          { name: "Move path" },
+          () => movePath(clip, { x: to.x - from.x, y: to.y - from.y }),
+          move.timeline,
+        ),
+      );
+      return;
+    }
     // A keyframed position saves as the keyframe at the playhead.
     if (isKeyed(clip, "position")) {
       void commitKeyframe(projectId, clip, "position", playheadIn(clip), to);
@@ -750,6 +769,7 @@ export function PictureSelect({
       const drag: NonNullable<Press["drag"]> = {
         timeline: current.timeline,
         clip: target,
+        path: pathSelected(target),
         from,
         to: from,
         box: hit.box,
@@ -795,10 +815,12 @@ export function PictureSelect({
       },
     );
     // A drag leaves the clip on a whole pixel. An axis it did not move keeps a typed fraction.
-    drag.to = {
-      x: dx ? Math.round(drag.from.x + dx) : drag.from.x,
-      y: dy ? Math.round(drag.from.y + dy) : drag.from.y,
+    // A path moves by whole pixels instead, since the playhead can rest between two keyframes.
+    const placed = (from: number, by: number) => {
+      if (!by) return from;
+      return drag.path ? from + Math.round(by) : Math.round(from + by);
     };
+    drag.to = { x: placed(drag.from.x, dx), y: placed(drag.from.y, dy) };
     drag.take?.placed.push({ ...drag.to, at: pointer.at });
     show(drag);
     if (current.released) end(false);
@@ -1326,6 +1348,7 @@ export function PictureSelect({
         const current = (nudge.current ??= {
           timeline: view.timeline,
           clip,
+          path: pathSelected(clip),
           from,
           to: from,
           keys: new Set(),

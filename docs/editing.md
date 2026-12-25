@@ -151,6 +151,7 @@ To work on one property at a time, open the clip: press the arrow beside its nam
 - Drag a selected keyframe to move the selection together. It stops at the clip's ends and beside a keyframe that stays, and with snapping on it lands on the playhead or another keyframe.
 - Comma and period move the selection a frame, or five with Shift.
 - Ctrl+C and Ctrl+V paste the selection at the playhead with its spacing, on this clip or another selected one. Ctrl+X cuts it.
+- To move a whole path across the picture, press Position to select its row, then drag the clip on the picture. Every Position keyframe moves by the same amount in one undo step, and the arrow keys then nudge the path.
 - Delete removes it, and right-click sets its ease. While keyframes are selected these keys leave the clip alone; Esc goes back to the clip.
 
 To shape the motion between two keyframes, press the line between them, or choose Edit curve from the first one's right-click menu. Pick an ease, or drag either handle to draw your own curve: across for time, up for how far it has moved. A handle past the upper line overshoots and comes back. The picture follows as you drag, Esc puts the curve back, and a change shapes every selected keyframe.
