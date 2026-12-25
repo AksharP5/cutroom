@@ -1,12 +1,21 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { placeStills } from "../src/server/hyperframes/directStill";
+import { basename, join } from "node:path";
+import { placeStills as placeWith } from "../src/server/hyperframes/directStill";
 import type { DirectPlan } from "../src/server/hyperframes/directSchema";
+import { stillPainter } from "../src/server/hyperframes/redrawStill";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { pngWith, withOrientation } from "./export-fixture";
 
+async function placeStills(plan: DirectPlan, root: string) {
+  const painter = stillPainter(root);
+  try {
+    return await placeWith(plan, root, painter);
+  } finally {
+    await painter.release();
+  }
+}
 const placement = {
   x: 0,
   y: 0,
@@ -125,6 +134,40 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         segments: [{ kind: "source" }, { kind: "capture" }],
       });
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(!browserExecutable())(
+  "a redrawn picture stays until every export that draws from it ends, however full the cache is",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "direct-still-"));
+    const square = (fill: string) =>
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" width="9" height="9"><rect width="9" height="9" fill="${fill}"/></svg>`,
+      );
+    const size = { fills: false, width: 90, height: 90 };
+    const kept = async () =>
+      (await readdir(join(root, ".cutroom/cache/stills"))).toSorted();
+    const first = stillPainter(root, undefined, 1);
+    const second = stillPainter(root, undefined, 1);
+    try {
+      const red = await first.paint(square("red"), size);
+      const blue = await first.paint(square("blue"), size);
+      const green = await second.paint(square("green"), size);
+      expect(await second.paint(square("red"), size)).toEqual(red);
+
+      await first.release();
+      expect(await kept()).toEqual(
+        [red, green].map(({ path }) => basename(path)).toSorted(),
+      );
+      expect(await Bun.file(blue.path).exists()).toBe(false);
+
+      await second.release();
+      expect(await kept()).toEqual([]);
+    } finally {
+      await Promise.all([first.close(), second.close()]);
       await rm(root, { recursive: true, force: true });
     }
   },
