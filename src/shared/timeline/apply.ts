@@ -6472,8 +6472,8 @@ function playOn(
     next &&
     gap > 0 &&
     sameVersions(clip, next, gap, fps) &&
-    !clip.sourceRestrictions?.copy &&
-    !next.sourceRestrictions?.copy &&
+    !clip.sourceRestrictions?.ownIds &&
+    !next.sourceRestrictions?.ownIds &&
     !next.sourceRestrictions?.remove &&
     (!canRejoin || canRejoin(clip, next))
       ? { next, gap }

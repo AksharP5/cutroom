@@ -328,8 +328,8 @@ test.each(["fade", "slide", "scale", "wipe", "center"])(
       `<head><style>#${id}{color:red}</style>`,
     );
     expect(
-      clips(authored).find((clip) => clip.id === id)?.sourceRestrictions?.copy,
-    ).toContain("styled or animated by its id");
+      clips(authored).find((clip) => clip.id === id)?.sourceRestrictions,
+    ).toEqual({ ownIds: true });
   },
 );
 

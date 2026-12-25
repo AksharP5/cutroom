@@ -598,6 +598,8 @@ export const ClipSchema = z.object({
   sourceRestrictions: z
     .object({
       copy: z.string().optional(),
+      /** The page's code names the clip or something in it, so each new piece needs names of its own. */
+      ownIds: z.literal(true).optional(),
       split: z.string().optional(),
       words: z.string().optional(),
       remove: z.string().optional(),

@@ -87,6 +87,25 @@ const razor: CommandInput = {
   at: 90,
   ids: { card: ["second"] },
 };
+/** Copies clips and gives the edit that pastes them. */
+const copy = async (
+  f: Awaited<ReturnType<typeof fixture>>,
+  clipIds: string[],
+) => {
+  const response = await f.request(`${f.api}/timeline/copy`, "POST", {
+    expectedRevision: (await f.read()).revision,
+    clipIds,
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const { id } = await response.json();
+  return (at: number, copied: string): CommandInput => ({
+    type: "paste",
+    clipboardId: id,
+    at,
+    mode: "overwrite",
+    ids: { card: [copied] },
+  });
+};
 /** The lines of `after` that `before` did not have, once every line of `before` is found in order. */
 function addedLines(before: string, after: string) {
   const added: string[] = [];
@@ -235,6 +254,119 @@ window.__timelines["scene"] = inner;
     const line = /<p id="(line-[\w-]+)"/.exec(second)![1]!;
     expect(second).toContain(`window.__timelines["${name}"] = inner;`);
     expect(second).toContain(`inner.to("#${line}", { x: 9, duration: 4 }, 0);`);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a pasted copy keeps the clip's styles and animation, at its own time, after the clip moves or goes", async () => {
+  const html = page({
+    body: clip('<b id="word">Hi</b><label for="word"></label>'),
+    style: `      #card, .plain { color: red; }
+      #card #word { color: blue; }`,
+    script: `      gsap.set("#card", { y: 5 });
+      tl.to("#card", { x: 100, duration: 4 }, 1);`,
+  });
+  const f = await fixture(html);
+  try {
+    const paste = await copy(f, ["card"]);
+    const edit = async (command: CommandInput) => {
+      const response = await f.edit(command);
+      expect(response.status, await response.clone().text()).toBe(200);
+      return f.source();
+    };
+    const pasted = async (at: number, id: string) => {
+      const before = scriptOf(await f.source());
+      const after = await edit(paste(at, id));
+      return { after, script: addedLines(before, scriptOf(after)) };
+    };
+    const first = await pasted(300, "second");
+    expect(first.script).toEqual([
+      'gsap.set("#second", { y: 5 });',
+      'tl.to("#second", { x: 100, duration: 4 }, 11);',
+    ]);
+    expect(first.after).toMatch(/#card, \.plain,\s+#second \{ color: red; \}/);
+    const word =
+      /id="second"[^]*?<b id="(word-[\w-]+)">Hi<\/b><label for="\1">/.exec(
+        first.after,
+      )![1]!;
+    expect(first.after).toMatch(
+      new RegExp(`#card #word,\\s+#second #${word} \\{ color: blue; \\}`),
+    );
+    expect((await f.request(`${f.api}/history/undo`, "POST", {})).status).toBe(
+      200,
+    );
+    expect(await f.source()).toBe(html);
+
+    await edit({ type: "move", clipIds: ["card"], by: 30, mode: "overwrite" });
+    expect((await pasted(300, "third")).script).toEqual([
+      'gsap.set("#third", { y: 5 });',
+      'tl.to("#third", { x: 100, duration: 4 }, 11);',
+    ]);
+    await edit({ type: "remove", clipIds: ["card"], ripple: false });
+    const last = await pasted(600, "fourth");
+    expect(last.script).toEqual([
+      'gsap.set("#fourth", { y: 5 });',
+      'tl.to("#fourth", { x: 100, duration: 4 }, 21);',
+    ]);
+    expect(last.after).toMatch(/#third,\s+#fourth \{ color: red; \}/);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a copy pastes into another timeline that has its styles, and is refused where they are missing", async () => {
+  const styled = page({ style: "      #card { color: red; }" });
+  const f = await fixture(styled, {
+    "same.html": styled.replace(clip(), ""),
+    "plain.html": page({ body: "", style: "      #card { color: blue; }" }),
+  });
+  try {
+    const paste = await copy(f, ["card"]);
+    const into = async (composition: string, id: string) => {
+      const { revision } = TimelineViewSchema.parse(
+        await (
+          await f.request(`${f.api}/timeline?composition=${composition}`)
+        ).json(),
+      );
+      return f.request(`${f.api}/commands`, "POST", {
+        composition,
+        expectedRevision: revision,
+        commands: [paste(0, id)],
+      });
+    };
+    expect((await into("same.html", "second")).status).toBe(200);
+    expect(await readFile(join(f.project.path, "same.html"), "utf8")).toMatch(
+      /#card,\s+#second \{ color: red; \}/,
+    );
+    const refused = await into("plain.html", "third");
+    expect(refused.status).toBe(422);
+    expect((await refused.json()).error).toContain(
+      "This timeline doesn't have the code that styles or animates",
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("a clip that can't be split can still be copied when only a cut partway through would show", async () => {
+  const f = await fixture(
+    page({
+      body: clip(
+        '<video id="inner" src="talk.mp4" muted data-start="2" data-duration="3" data-track-index="0"></video>',
+      ),
+      style: "      #card { color: red; }",
+      script: `      tl.to("#card", { x: 100, duration: 4 }, 1);
+      tl.to("#card", { x: 50, duration: 2 }, 2);`,
+    }),
+  );
+  try {
+    expect((await f.edit(razor)).status).toBe(422);
+    const paste = await copy(f, ["card"]);
+    expect((await f.edit(paste(300, "second"))).status).toBe(200);
+    expect((await f.source()).split('id="second"')[1]).toMatch(
+      /<video id="inner-[\w-]+"[^>]* data-start="12"/,
+    );
   } finally {
     await f.close();
   }
