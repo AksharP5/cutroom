@@ -199,7 +199,7 @@ async function pictures(
 }
 
 /**
- * The export parity test's tolerances (tests/export-direct.test.ts): the same frame number, mean
+ * The export parity test's tolerances (tests/export-fixture.ts): the same frame number, mean
  * difference under 4/255 and each channel's bias under 1.5/255. A wrong frame, matrix, range,
  * placement or opacity moves the picture far more.
  */
