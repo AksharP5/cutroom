@@ -10,6 +10,7 @@ import {
   valueAt,
 } from "../../shared/timeline/keyframes";
 import { closeOnOutsidePress } from "../components/menu";
+import { moveRadio } from "../components/radioKeys";
 import { EASE_ICONS, EASE_NAMES } from "../edit/inspector/SpeedRows";
 import { commitKeyframePreview, previewKeyframe } from "../edit/preview";
 import { editTimeline } from "../edit/timeline";
@@ -202,7 +203,12 @@ export function KeyframeCurve({
         event.stopPropagation();
       }}
     >
-      <div className="inspector-segments" role="radiogroup" aria-label="Ease">
+      <div
+        className="inspector-segments"
+        role="radiogroup"
+        aria-label="Ease"
+        onKeyDown={moveRadio}
+      >
         {KEYFRAME_EASES.map((name) => (
           <button
             key={name}

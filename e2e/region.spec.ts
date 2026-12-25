@@ -161,6 +161,18 @@ test("the inspector edits a layer's effect, ramps and ease, and a blur follows i
   await expect
     .poll(async () => (await layer())?.region?.effect)
     .toBe("highlight");
+  // The arrow keys move the choice, not the playhead.
+  const time = page.getByRole("button", {
+    name: "Current time. Click to type a time.",
+  });
+  const parked = await time.textContent();
+  await inspector.getByRole("radio", { name: "Ease", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await layer())?.region?.ease).toBe("ease-in");
+  await expect(
+    inspector.getByRole("radio", { name: "Ease in", exact: true }),
+  ).toBeFocused();
+  await expect(time).toHaveText(parked!);
   // The highlight keeps the box the blur had.
   expect((await layer())?.region?.box).toEqual({
     x: 0.6,

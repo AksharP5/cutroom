@@ -19,6 +19,7 @@ import { CaretDown } from "@phosphor-icons/react";
 import { KEYFRAME_EASES } from "../../../shared/timeline/schema";
 import type { CommandInput, NamedEase } from "../../../shared/timeline/schema";
 import { openContextMenu } from "../../components/ContextMenu";
+import { moveRadio } from "../../components/radioKeys";
 import { useTimeline, editTimeline } from "../timeline";
 import { resettable } from "../keys";
 import { TimecodeText } from "../../components/TimecodeText";
@@ -291,6 +292,7 @@ export function SpeedRows({
               className="inspector-segments"
               role="radiogroup"
               aria-label="Ease"
+              onKeyDown={moveRadio}
               title={
                 eased.ease === "custom"
                   ? "Custom shape. Choose an ease to replace it."
