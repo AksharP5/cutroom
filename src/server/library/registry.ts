@@ -62,7 +62,6 @@ const ASSET_PREFIXES = [
   "https://static.heygen.ai/hyperframes/templates/",
 ];
 
-const TIMEOUT_MS = 10_000;
 const CONCURRENCY = 16;
 const MANIFEST_BYTES = 4 * 1024 * 1024;
 const ITEM_BYTES = 512 * 1024;
@@ -267,6 +266,7 @@ export function createLibrary({
   ref = LIBRARY_REF,
   commit = LIBRARY_RELEASE.commit,
   retryMs = 30_000,
+  timeoutMs = 10_000,
 }: {
   dataDir: string;
   fetchImpl?: typeof fetch;
@@ -274,6 +274,8 @@ export function createLibrary({
   commit?: string;
   /** How long an unreachable registry or a partly read list waits before it is asked again. */
   retryMs?: number;
+  /** How long a request waits for an answer, or for more of a file, before it fails. */
+  timeoutMs?: number;
 }) {
   const base = REGISTRY(commit);
   const root = join(dataDir, "library", ref);
@@ -296,36 +298,45 @@ export function createLibrary({
         422,
         `The HyperFrames library refers to a file outside it: ${url.origin}.`,
       );
-    let response: Response;
+    const stalled = new AbortController();
+    const timer = setTimeout(
+      () => stalled.abort(new Error("The connection timed out.")),
+      timeoutMs,
+    );
     try {
-      response = await fetchImpl(url.href, {
+      const response = await fetchImpl(url.href, {
         redirect: "manual",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: stalled.signal,
       });
+      timer.refresh();
+      down = response.status >= 500;
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel();
+        throw unreachable(`${url.href} redirected, which the library refuses.`);
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw unreachable(`${url.href} answered ${response.status}.`);
+      }
+      if (Number(response.headers.get("content-length")) > limit)
+        throw unreachable(`${url.href} is larger than ${limit} bytes.`);
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of response.body ?? []) {
+        timer.refresh();
+        size += chunk.byteLength;
+        if (size > limit)
+          throw unreachable(`${url.href} is larger than ${limit} bytes.`);
+        chunks.push(chunk);
+      }
+      return { bytes: new Uint8Array(Buffer.concat(chunks)), response };
     } catch (error) {
+      if (error instanceof HttpError) throw error;
       down = true;
       throw unreachable(error instanceof Error ? error.message : String(error));
+    } finally {
+      clearTimeout(timer);
     }
-    down = response.status >= 500;
-    if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel();
-      throw unreachable(`${url.href} redirected, which the library refuses.`);
-    }
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw unreachable(`${url.href} answered ${response.status}.`);
-    }
-    if (Number(response.headers.get("content-length")) > limit)
-      throw unreachable(`${url.href} is larger than ${limit} bytes.`);
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for await (const chunk of response.body ?? []) {
-      size += chunk.byteLength;
-      if (size > limit)
-        throw unreachable(`${url.href} is larger than ${limit} bytes.`);
-      chunks.push(chunk);
-    }
-    return { bytes: new Uint8Array(Buffer.concat(chunks)), response };
   }
   const getJson = async (href: string, limit: number) => {
     const { bytes } = await get(href, limit);

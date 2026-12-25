@@ -737,6 +737,54 @@ test("an item the list missed on a bad connection appears once the registry answ
   }
 });
 
+test("a slow download goes on while its file keeps arriving, and stops when it stalls", async () => {
+  const fixture = await projectFixture();
+  try {
+    const registry = registryFetch();
+    let chunks = 8;
+    const library = createLibrary({
+      dataDir: join(fixture.directory, "data"),
+      fetchImpl: Object.assign(
+        async (...[input, init]: Parameters<typeof fetch>) => {
+          if (!String(input).endsWith("bar.png"))
+            return registry.fetchImpl(input, init);
+          let sent = 0;
+          return new Response(
+            new ReadableStream({
+              async pull(controller) {
+                if (sent++ === 8) return controller.close();
+                if (sent > chunks)
+                  return new Promise((_, reject) =>
+                    init!.signal!.addEventListener("abort", () =>
+                      reject(init!.signal!.reason),
+                    ),
+                  );
+                await Bun.sleep(40);
+                controller.enqueue(new Uint8Array(4));
+              },
+            }),
+          );
+        },
+        { preconnect: fetch.preconnect },
+      ),
+      ref: REF,
+      timeoutMs: 200,
+    });
+    const item = await library.item("lt-clean-bar");
+    chunks = 3;
+    await expect(library.files(item)).rejects.toThrow(
+      "Can't reach the HyperFrames library.",
+    );
+    chunks = 8;
+    await library.files(item);
+    expect(
+      await readFile(join(library.itemDir(item.name), "assets/lt/bar.png")),
+    ).toHaveLength(32);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("a saved list goes offline when a download fails, and back once the registry answers", async () => {
   const fixture = await projectFixture();
   try {
