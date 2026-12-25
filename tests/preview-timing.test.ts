@@ -2017,6 +2017,136 @@ test("each Script cut on one loaded preview swaps in the caption scene a fresh p
   }
 });
 
+for (const footage of [false, true])
+  test(`with a title beside ${footage ? "a scene with footage" : "generated captions"}, a ripple delete updates in place as a fresh preview has it`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-titled-scene-"));
+    const store = await createProjectStore({
+      dataDir: root,
+      projectsDir: join(root, "projects"),
+    });
+    const editor = createHyperframesApi(store, createReviewService(store));
+    const app = new Hono().route("/api", editor);
+    const signature = spyOn(hyperframes, "createProjectSignatureAsync");
+    try {
+      const project = await store.create({
+        name: "Titled scene",
+        width: 320,
+        height: 240,
+        duration: 4,
+      });
+      const load = async (document: string) => {
+        const redirect = await app.request(
+          `/api/projects/${project.id}/isolated-preview?document=${document}`,
+        );
+        const url = redirect.headers.get("location")!;
+        const response = await app.request(url, {
+          headers: {
+            "sec-fetch-dest": "iframe",
+            "sec-fetch-site": "same-origin",
+          },
+        });
+        expect(response.status).toBe(200);
+        return url;
+      };
+      const read = async (url: string) => {
+        const response = await app.request(`${url}&cutroom-timing=1`);
+        expect(response.status).toBe(200);
+        return z
+          .object({
+            timing: PreviewTimingSchema,
+            scenes: z.record(z.string(), z.string()),
+          })
+          .parse(await response.json());
+      };
+      await mkdir(join(project.path, "compositions"), { recursive: true });
+      execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:size=16x16:rate=30",
+        "-t",
+        "4",
+        "-c:v",
+        "libx264",
+        join(project.path, "media.mp4"),
+      ]);
+      const fps = { num: 30, den: 1 };
+      const words: Title = {
+        ...defaultTitle(fps),
+        out: { preset: "wipe", frames: 9 },
+      };
+      const write = async (head: number, tail: number, look = words) => {
+        const length = head + tail;
+        const page = `<html><head>${titleStyle([])}</head><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4" data-fps="30">
+<div id="head" class="clip" data-start="0" data-duration="${head}" data-track-index="0">Words</div>
+<div id="tail" class="clip" data-start="${head}" data-duration="${tail}" data-track-index="0">Words</div>
+<div id="title" class="clip" data-start="${head}" data-duration="1" data-track-index="2" ${titleAttributes(
+          look,
+          fps,
+        )
+          .flatMap(([name, value]) =>
+            value === null ? [] : [`${name}="${value}"`],
+          )
+          .join(" ")}>Chapter</div>
+<div id="captions" class="clip" data-composition-id="captions" data-composition-src="compositions/captions.html" data-start="0" data-duration="${footage ? 3 : length}" data-track-index="1" data-width="320" data-height="240" data-track-kind="captions"></div></main></body></html>`;
+        await writeFile(join(project.path, "index.html"), page);
+        await writeFile(
+          join(project.path, "compositions", "captions.html"),
+          footage
+            ? '<!doctype html><html><body><template><div data-composition-id="captions" data-width="320" data-height="240" data-duration="3"><video id="shot" src="../media.mp4" muted data-start="0" data-duration="3"></video></div></template></body></html>'
+            : renderCaptions(
+                {
+                  style: "karaoke",
+                  font: null,
+                  transcriptId: "t1",
+                  edits: {},
+                  wordTransforms: {},
+                  groups: [
+                    {
+                      start: head,
+                      end: head + 1,
+                      words: [{ id: "w0", text: "One", start: head }],
+                    },
+                  ],
+                },
+                { id: "captions", width: 320, height: 240 },
+                length,
+                page,
+              ),
+        );
+      };
+      await write(2, 2);
+      const loaded = await load("titled-scene");
+      await read(loaded);
+      const cut: Title = { ...words, out: { ...words.out, preset: "none" } };
+      for (const [name, change] of [
+        ["ripple", () => write(1.5, 2)],
+        // A cut through a title turns off its transition there.
+        ...(footage
+          ? []
+          : [["cut title", () => write(1.5, 1.5, cut)] as const]),
+        ["undo", () => write(2, 2)],
+      ] as const) {
+        await change();
+        signature.mockClear();
+        const live = await read(loaded);
+        expect(signature, name).not.toHaveBeenCalled();
+        const fresh = await read(await load(`titled-scene-${name}`));
+        expect(live.timing.scenes, name).toEqual(fresh.timing.scenes);
+        const shown = ({ timing }: typeof live) =>
+          timing.clips.map(({ id, values, title }) => ({ id, values, title }));
+        expect(shown(live), name).toEqual(shown(fresh));
+      }
+    } finally {
+      signature.mockRestore();
+      await editor.dispose();
+      await store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 const fadeOut =
   'data-transition-out="dissolve" data-transition-out-duration="0.1" data-transition-out-align="center" data-transition-out-under=""';
 const fadeIn =

@@ -2267,6 +2267,7 @@ export function createHyperframesApi(
     ) {
       const unchanged = dependenciesBefore === prior.dependencies;
       const sameSource = sourceBefore.version === prior.version;
+      const titled = prior.compiled.clips.some(({ title }) => title);
       const captionData = () =>
         captionDataUpdate(
           project,
@@ -2288,6 +2289,7 @@ export function createHyperframesApi(
               sourceBefore.content,
               prior.ids,
               prior.authored.shapes,
+              titled,
             );
       const timing =
         authored &&
@@ -2318,7 +2320,12 @@ export function createHyperframesApi(
           : undefined);
       const retimed =
         captions &&
-        previewSourceTiming(captions.page, prior.ids, prior.authored.shapes);
+        previewSourceTiming(
+          captions.page,
+          prior.ids,
+          prior.authored.shapes,
+          titled,
+        );
       const rebuilt =
         retimed &&
         updatePreviewSourceTiming(
@@ -2806,7 +2813,12 @@ export function createHyperframesApi(
       )
         return;
       const ids = new Set(compiled.clips.map(({ id }) => id));
-      const authored = previewSourceTiming(sourceBefore.content, ids);
+      const authored = previewSourceTiming(
+        sourceBefore.content,
+        ids,
+        undefined,
+        compiled.clips.some(({ title }) => title),
+      );
       if (authored?.timing.clips.length !== ids.size) return;
       const timing: SourceTiming = {
         version: sourceVersion,
