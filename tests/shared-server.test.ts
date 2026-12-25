@@ -523,6 +523,8 @@ ${await readFile(bridge, "utf8")}`,
       });
       expect(await stopping).toBe("stopping");
       await writing;
+      // The stopping server may have taken the write, so wait for the next one before stopping it.
+      await call("projects_list");
     }
     await call("history_undo", { projectId });
     await call("history_undo", { projectId });
