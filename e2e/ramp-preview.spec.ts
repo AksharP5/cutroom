@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Locator } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
+import { waitForPreview } from "./preview-ready";
 
 const masterPeak = (audio: Locator) =>
   audio.evaluate(async (element) => {
@@ -461,15 +463,17 @@ for (const mode of [
           "</main>",
           '<div id="new-layer" data-start="0" data-duration="6" data-track-index="2">New layer</div></main>',
         );
+        const restoreDeadlines = await hurryDeadlines(page);
         await writeFile(source, savedSource);
         await expect(stage).toHaveAttribute("data-handoff", "loading");
         await expect(page.getByText("Preparing preview")).toBeVisible({
-          timeout: 20_000,
+          timeout: 10_000,
         });
         await expect(live).toHaveAttribute("src", prepared!);
         await expect(page.locator(".editor-error")).toContainText("in time", {
-          timeout: 40_000,
+          timeout: 20_000,
         });
+        await restoreDeadlines();
         await expect(stage).toHaveAttribute("data-handoff", "showing");
         await expect(live).toHaveAttribute("src", prepared!);
         await expect(audio).toHaveCount(1);
@@ -570,3 +574,87 @@ for (const mode of [
       release.resolve();
     }
   });
+
+test("a graded clip slowed to a quarter keeps dissolving between its own pictures", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Slow fade", width: 640, height: 360, duration: 4 },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=0x1648c9:s=320x180:r=8:d=4",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    join(project.path, "slow.mp4"),
+  ]);
+  const ramp = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "rate",
+        points: [
+          { t: 0, v: 0.25 },
+          { t: 2, v: 0.26 },
+        ],
+      },
+    ],
+  });
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>body{margin:0}video{position:absolute;inset:0;width:100%;height:100%}</style></head><body>
+      <main id="main" data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-fps="30" data-duration="4">
+      <video id="first" class="clip" src="slow.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="0"></video>
+      <video id="slow" class="clip" src="slow.mp4" muted data-start="2" data-duration="2" data-media-start="1" data-track-index="0" data-automation='${ramp}' data-color-grading='{"adjust":{"exposure":0.2}}'></video>
+      </main></body></html>`,
+  );
+  const route = `/api/cutroom/projects/${project.id}`;
+  const { revision } = await (await request.get(`${route}/timeline`)).json();
+  const dissolved = await request.post(`${route}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "setTransition",
+          from: "first",
+          to: "slow",
+          transition: { kind: "dissolve", duration: 45, alignment: "start" },
+        },
+      ],
+    },
+  });
+  expect(dissolved.status(), await dissolved.text()).toBe(200);
+
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await seekFrame(page, 45);
+  const canvas = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("[data-hf-color-grading-canvas]");
+  const steps = canvas.evaluate(async (element) => {
+    const seen = new Set<number>();
+    const deadline = performance.now() + 10_000;
+    while (performance.now() < deadline) {
+      const opacity = Number(getComputedStyle(element).opacity);
+      if (opacity > 0 && opacity < 1) seen.add(opacity);
+      else if (seen.size > 0) break;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return seen.size;
+  });
+  await page.keyboard.press("Space");
+  // The clip shows about three new pictures during the dissolve.
+  expect(await steps).toBeGreaterThan(7);
+});

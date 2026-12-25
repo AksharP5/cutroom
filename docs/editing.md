@@ -2,8 +2,8 @@
 
 The left column holds one panel at full height: the Agent, with its conversation over the composer, or Review, Script or Media from the tabs at its top. It starts wide enough to read the conversation comfortably, and the inspector starts closed beside it.
 
-- **Media above**, beside the project menu, puts Media back over the Agent, Review and Script panel.
-- **Left panel**, beside it, hides the column so the picture and timeline take the window. Ctrl+2 and Ctrl+6 open it again on Media or the Library.
+- **Left panel**, beside the project menu, hides the column so the picture and timeline take the window. Ctrl+2 and Ctrl+6 open it again on Media or the Library.
+- **Media above**, beside it, puts Media back over the Agent, Review and Script panel.
 - **Inspector**, beside Export, opens the inspector.
 - Drag the gap above the toolbar to resize the timeline, or the gap beside the left column to widen it.
 
@@ -65,7 +65,7 @@ For a video named `Walk.mp4`, you can save two more files in the same folder. Bo
 
 An MP4 draws footage straight from its sources and lays titles, captions and Library blocks over it, each on its own transparent layer. [Remove background](#background-removal) can put a cutout above a title without capturing the whole frame. Up to four pictures placed with Position, Scale and Crop also draw directly, such as the screen beside the camera or the camera in a corner. So do footage and images with a [blend mode](#blend-modes) over other footage. Inset can use the camera directly even when the head box calls for a fractional crop, provided the camera scales down to whole pixel edges. The dialog lists any stretch that still captures the whole frame in the browser, and why: a block that blends with the picture beneath it, a dip, a blur or highlight, a picture rotated, faded or zoomed over another, or a clip whose keyframes do more than punch in or pan across it.
 
-If several ranges need whole-frame capture because a crop falls between pixels, expand **Crop edges fall between pixels** to see the timecodes and clip IDs. A single crop notice appears inline.
+If several ranges need whole-frame capture because a crop falls between pixels, expand **Crop edges fall between pixels** to see the timecodes and clip names. A single crop notice appears inline.
 
 MOV, WebM and GIF leave areas the composition doesn't draw transparent. Hide or remove full-frame background clips to export a transparent title or overlay. MP4 and WebM offer Draft, Standard and High quality. Export at the composition's size or at a compatible 1080p or 4K size. Frame rate can match the composition or use 24, 25, 30 or 60 fps; changing it keeps the times set by In and Out.
 
@@ -177,7 +177,7 @@ With Select, you can pick and move clips on the picture. Clips on locked tracks 
 - **Undo and cancel:** releasing a handle saves one undo step, Esc puts the clip back, and Ctrl drags without snapping. A property with keyframes saves as a keyframe at the playhead. When a corner is out of view, its handle waits just inside the edge of the picture. A clip placed by its scene, or on a locked track, has no handles.
 - **Nudge:** a click that only selects leaves the arrow keys with the playhead. Click the selected clip again, or drag it or a handle, and the handles fill in: the arrows now move the clip by 1 px, or 10 px with Shift, and a held key is one undo step. A press anywhere else empties the handles and returns the arrows to the playhead.
 
-A text clip has a Text section above Transform. Double-click the clip on the picture to open the inspector on that field with the words selected, ready to type over. The picture shows the words as you type them. Enter or leaving the field saves the words as one undo step, Shift+Enter starts a new line, and Esc discards the typing. Line breaks are written as `<br>`; other whitespace collapses as HTML renders it by default. The field is shown but disabled, with the reason under it, when the text has markup inside it, keeps its exact spacing (`<pre>` or an inline `white-space: pre`), or a script writes it by id. Shapes and media have no Text section.
+A text clip has a Text section above Transform. Double-click the clip on the picture to open the inspector on that field with the words selected, ready to type over. The picture shows the words as you type them. Enter or leaving the field saves the words as one undo step, Shift+Enter starts a new line, and Esc discards the typing. Line breaks are written as `<br>`; other whitespace collapses as HTML renders it by default. A graphic with several texts inside it has a Layer menu instead: choose one by its ID and edit its words the same way. The field is shown but disabled, with the reason under it, when the text has markup inside it, keeps its exact spacing (`<pre>` or an inline `white-space: pre`), or a script writes it by id. Shapes and media have no Text section.
 
 ### Background removal
 
@@ -193,7 +193,7 @@ To put text behind a subject, place the clip on V1, the title on V2, and a copy 
 - Remove background also needs the ONNX runtime HyperFrames uses. If it is missing, the row says so. Run `npx hyperframes remove-background` on any picture once to install it.
 - A clip with no person in it says so and goes back to Keep, and a clip whose removal failed exports as shot. If the viewer can't draw the cutout, the row says so. A clip with a speed ramp cannot remove its background.
 - Mattes cover what the clip plays plus a second on each side, so small trims and slips need no new work; a longer trim or another version queues the frames it lacks. They are saved in the project's `mattes` folder, and stock HyperFrames shows the original picture.
-- Export waits for the mattes it needs. DaVinci Resolve export renders the cutout into `Layers` with transparency.
+- Export waits for the mattes it needs. Save Frame shows the cutout too, and says so if the matte is not done yet. DaVinci Resolve export renders the cutout into `Layers` with transparency.
 
 ### Blend modes
 
@@ -310,7 +310,7 @@ To preview an item, click its row, press Enter on it, or choose Open in source v
 
 To place it:
 
-- **Over the picture:** choose Place on top in its menu or in the viewer's head, or press F12 with it in the source viewer. It goes over the picture at the playhead: on the first free video track above the video destination, or on a new track at the top, so a lower third or title never cuts the footage under it. The playhead stays, or waits on the graphic when it opens on its words.
+- **Over the picture:** choose Place on top in its menu or in the viewer's head, or press F12 with it in the source viewer. It goes over the picture at the playhead: on the first free video track above the video destination and above any video or image showing there, or on a new track at the top, so a lower third or title never cuts the footage under it or hides behind footage over it. Where captions show, it goes [under them](#captions). The playhead stays, or waits on the graphic when it opens on its words.
 - **Like footage:** Insert and Overwrite in the viewer's head, F9 and F10, or a drag from its picture place the item, or its marked part, like footage.
 - **From the list:** drag a row onto a video track, or choose Insert at playhead or Overwrite at playhead, to place it on the video destination itself.
 - **On a cut:** a Transitions item dropped within 8 pixels of a cut is centred on the cut on the track above, so it plays over both clips.
@@ -349,7 +349,7 @@ An agent's edit or an undo shows on the timeline as soon as the file changes. Vi
 - **A boxed switch** is a setting that costs you something: locked, disabled, muted, solo, and sync lock off, which lets a ripple pull the track out of sync. Auto-select off is a quiet, struck glyph, and FX goes quiet when every effect is bypassed.
 - **The destination track** of each kind, where Insert and Overwrite land, has its id on a paper chip.
 - **Gain and effects:** an audio track's gain plays on top of each clip's own. A clip's volume points ride its gain line; Alt-click adds one, and [Keys](keyboard.md) has the rest. An audio header shows FX when the track has effects; click it, or choose Effects... in the header's menu, to open the track's rack.
-- **During playback:** You may hear a level change at once or only after a fresh preview. On a long timeline you may hear it only on replay.
+- **During playback:** You hear gain, mute, solo and a clip's level within a second or two, and playback doesn't skip. Effects, speed and sound inside a scene wait for a fresh preview. On a long timeline you may hear those only on replay.
 - **On a compact lane**, hover over the name to read it in full and check Auto-select and Sync lock. Right-click the header or press Shift+F10 with the name focused to change them. On audio tracks, a struck **Auto** means Auto-select is off. When Sync lock is off, the crossed arrows stay visible and arming the track moves Lock to the menu. A padlock under the name means the track is locked.
 
 When a picture has several linked sounds, each Audio section shows the clip label or filename. When you select several clips, **Total length** counts overlapping time once and skips gaps. **Span** includes the gaps.
@@ -358,7 +358,7 @@ Net in the inspector's Audio section reads clip gain times track gain, without f
 
 In **Audio → Fade**, an edge with a [transition](#transitions) shows the full transition length in frames. Select the transition on the timeline to edit it. Double-clicking **Fade** resets only the edges without a transition. With several clips selected, Fade sets every selected clip on an unlocked track at once and Mute covers every video among them, each in one undo step. A field reads Mixed while the clips differ.
 
-Right-click a file in Media and choose **Place on top** to cover the shot without cutting it. Cutroom finds space above the destination or adds a track. A sound file has **Place on a free track** instead, which puts music or an effect beside the voice without cutting it. Both select the new clip and leave the playhead and the timeline's view where they are. **Insert at playhead** and **Overwrite at playhead** show the destination codes, such as V1 + A1. Overwrite replaces what is there, even if another track covers it. Dragging onto an occupied lane also overwrites the covered frames.
+Right-click a file in Media and choose **Place on top** to cover the shot without cutting it. Cutroom finds space above the destination and above any video or image already showing there, or adds a track. Where captions show, it goes [under them](#captions). A sound file has **Place on a free track** instead, which puts music or an effect beside the voice without cutting it. Both select the new clip and leave the playhead and the timeline's view where they are. **Insert at playhead** and **Overwrite at playhead** show the destination codes, such as V1 + A1. Overwrite replaces what is there, even if another track covers it. Dragging onto an occupied lane also overwrites the covered frames.
 
 Insert and Overwrite use the destination tracks, whose codes are filled in their headers. Click a track's code to choose it, or click a lit code to turn that kind off. A kind remembers its track while off. [Keyboard](keyboard.md) lists the keys.
 
@@ -472,7 +472,7 @@ On a video with its own sound, the Audio section's **Mute** mutes that sound and
 - **Open Advanced:** under the knob, Advanced shows those controls in the effect's own units, along with the ones the knob leaves alone, such as a compressor's Knee.
 - **Detailed controls only:** every other effect, a problem-named Peaking EQ included, opens straight on its controls in its own units, such as Frequency, Gain and Q. A number outside a control's range is held at the nearest end.
 
-The power button bypasses an effect, which keeps it in the chain, dimmed, and the cross removes it. Every change is one undo step. A track's effects process all of its clips together, after each clip's own effects and before the track's gain; clips in an authored audio group skip them, as they skip track gain. Preview and export play the same effects. Denoise lowers steady room tone, hum and hiss by up to its Reduction, 12 dB by default. Put it once on the dialogue track, not on each clip. Preview plays it about 11 ms late; export does not. De-essing is not among HyperFrames' effects. Agents set the same chains with [`setClip.fx` and `setTrack.fx`](mcp.md#audio-effects).
+The power button bypasses an effect, which keeps it in the chain, dimmed, and the cross removes it. Every change is one undo step. A track's effects process all of its clips together, after each clip's own effects and before the track's gain; clips in an authored audio group skip them, as they skip track gain. Preview and export play the same effects. Denoise lowers steady room tone, hum and hiss by up to its Reduction, 12 dB by default. Put it once on the dialogue track, not on each clip. There it remembers the room through gaps of up to a minute between clips. Preview plays it about 11 ms late; export does not. De-essing is not among HyperFrames' effects. Agents set the same chains with [`setClip.fx` and `setTrack.fx`](mcp.md#audio-effects).
 
 Duck under voice, in an audio clip's menu, lowers that clip, such as a music bed, by 12 dB while the voice speaks: it comes down over a quarter second before each phrase, comes back over 0.6 s after, and stays down through short pauses. A clip holds 512 volume points, so under a long talk it also stays down through somewhat longer pauses, and a notice says up to how long. Select every piece of a music track to duck them all in one undo step. With clips on other tracks selected too, the selected clips on the track you right-clicked are the beds and the others are their voices; otherwise every clip with sound over it on another track is a voice, unless that track's role is Music or Effects. On a track without a role, clips named like music or effects are left out. Muted clips are never picked. A piece no voice plays over stays as it is, and a notice names it. The duck is volume points on the bed's gain line, multiplied into any it had, so they can be dragged afterwards, and it is one undo step. Carve under voice, beside it, leaves the bed's level alone and cuts it only in the bands the same voices speak in, as peaking effects on the bed that stay right when the voice moves.
 
@@ -548,7 +548,9 @@ A Script cut ripple-deletes the selected words' frames: one range for each stret
 
 Cut and Tighten pauses ripple auto-selected and sync-locked tracks. Unlike a timeline range delete, Script shortens B-roll and music that span the removed range at their tails, without skipping ahead in their source. Later automation points and keyframes move earlier. If the removed range contains a point or the animation or automation changes across it, Script splits the clip there as a timeline range delete does. A head or tail inside the range still loses the part inside it, and a clip wholly inside it on an auto-selected track goes with it. Footage from a file whose picture runs alongside more than half of the take, counting what earlier cuts took out of both, such as a screen recording or a second camera, cuts in sync with the words as a timeline range delete does, linked or not, and so does its sound. Link anything else that must stay in sync, such as a separate microphone, to the take. Speed ramps and linked clips that can't shorten together still split. Locked tracks, and tracks with auto-select and sync lock both off, stay put.
 
-**Tighten pauses** shortens pauses between neighbouring words on the timeline, in one undo step. **Leave** sets the length to keep, from 0.05 to 2 seconds. It starts at 0.25 seconds and the editor remembers your choice. The button counts the pauses it can shorten by at least one frame and disappears when there are none. With words selected, it counts only pauses between two selected words. A title or another recording placed between two words stays whole, and the words either side of it don't count as a pause. The silence it keeps is split evenly either side. Where the pause already has a cut in it, such as a word you removed, the removed stretch takes in that cut, so no scrap of silence flashes past. Where an edge would land on sound, the removed stretch slides to the quietest place in the pause within 120 ms.
+**Tighten pauses** shortens pauses between neighbouring words on the timeline, in one undo step. **Leave** sets the length to keep, from 0.05 to 2 seconds. It starts at 0.25 seconds and the editor remembers your choice. The button counts the pauses it can shorten by at least one frame. When there are none it reads **No pauses to tighten**, and a shorter length can bring it back. With words selected, it counts only pauses between two selected words, and Leave shows only when there are some. A title or another recording placed between two words stays whole, and the words either side of it don't count as a pause. The silence it keeps is split evenly either side. Where the pause already has a cut in it, such as a word you removed, the removed stretch takes in that cut, so no scrap of silence flashes past. Where an edge would land on sound, the removed stretch slides to the quietest place in the pause within 120 ms.
+
+Some clips can't be cut in two, such as a graphic the page animates. Tighten leaves the pauses under one as they are, shortens the rest and says how many it left: "Left 3 pauses as they were, because Card can't be cut there." The button's count includes them. A pause that goes also moves everything after it. When that moves a clip whose animation keeps its old time, Script says so after a cut, a restore or a tighten.
 
 With no words selected, check **Opening** or **Ending** to include the time before the first word or after the last one. The button adds each checked pause to its count. Both start off: these stretches can contain titles or other picture. The retained time sits next to the words. The trim stays within the chosen file’s span.
 
@@ -559,6 +561,8 @@ Restore brings back the words and the silence beside them: up to the kept piece 
 Cutroom groups fewer words at a time on narrower pictures. Square and vertical frames use a 24-character limit, 4:3 uses 32, and 16:9 or wider uses 42. Capitals and wider fonts can still wrap.
 
 **Add captions** writes the transcript's words to `compositions/captions.html`, a HyperFrames sub-composition, and places it as one clip on a new Captions track above the others. Captions for another take join that track. When one take's last line would still be up as the next take starts talking, it ends there. Takes that talk over each other keep a track each. A new Captions track starts with auto-select off, so a razor (E) or a range lift (X) passes over it; select the captions clip or turn the track's auto-select on to cut it. The style menu switches between Karaoke, Word highlight and Plain without changing timing. The font menu beside it lists the project's fonts and **Add font...**, as a title's Font menu does. **Auto** uses Instrument Sans, the font a Cutroom project starts with, where the timeline declares it, and Inter otherwise. To match an imported page's own font, pick it, or add it with **Add font...**. **Edit caption**, in the selection bar's Caption menu, changes only how captions show a selected word. With the same word selected in several places, such as a misheard name, it becomes **Edit 12 captions** and corrects them all in one undo step, keeping the punctuation around each. **Export captions**, the download button at the end of the captions row, saves the lines as SRT or VTT, in composition time, from every piece of a split captions clip. Each of these is one undo step, and agents do the same with `captions_edit` and `captions_export` ([details](mcp.md#captions)).
+
+**Place on top** and **Add title** go under captions that show at that point, so the words stay in the picture and the export. If no track there is free, Cutroom opens one and moves Captions, and any video track above it, up by one. Captions keep their name, lock, style and corrections, and one undo takes it all back. To cover captions on purpose, drag the clip to a track above them. Clips you put there stay there, and so do captions under a clip with its background removed.
 
 Open **Layout** in the Captions row. Cutroom remembers whether you leave it open.
 
@@ -584,11 +588,19 @@ Select words in Script and choose **Transform words** from the Caption menu to s
 
 ## Timeline commands
 
-Timeline edits never change the lines of your animation scripts. A cut can add lines for the new piece, as [below](#cutting-clips-your-code-names). Root GSAP tween positions are absolute composition seconds. HyperFrames does not add a clip's `data-start`: a root tween at 4 seconds still plays at 4 seconds after its clip moves to 6.
+A GSAP animation in the page's own script starts at a time on the whole video: a tween at 4 seconds plays at 4 seconds wherever its clip is. So when an edit moves a clip, Cutroom moves the clip's animation by the same time. That covers drags, nudges, Inspector Start edits, ripples, Insert, closing gaps, Script cuts, restores and Tighten, and the same edits by an agent. The animation and the clip change in one undo step, and only the start times in your script are rewritten.
 
-An edit that changes a clip's animation origin can leave its animation behind. This includes moves, nudges, Inspector Start edits, ripples that both trim and displace a clip, and MCP batches. Origin is start minus source in-point at playback rate. Pure head and tail trims that preserve that origin do not trigger feedback. Pasted copies can also lose the original target relationship; Cutroom does not duplicate or retarget their root tweens.
+Cutroom moves an animation when it can be sure where it belongs:
 
-After the edit, Cutroom looks for root-script tweens on the affected clips. When it finds some, the tab that made the edit shows a toast naming the clip, or "3 clips left their animation behind." **Ask agent** saves a Review note asking for a clip-local sub-composition, and **Dismiss** closes the toast; it also leaves after four seconds. MCP callers get the warning as a follow-up notification. Sub-composition hosts never warn. Detection reads scripts and selectors without running them, so it can warn on ambiguous scripts and miss animation set up in helpers or loops.
+- it can follow the whole script, by the same rules as [a cut](#cutting-clips-your-code-names)
+- the start is written as a plain number, as in `tl.to("#title", { x: 100 }, 4)`
+- everything it moves is in clips that went the same distance
+
+A start such as `"<"` or `"+=1"` is never rewritten, and follows when the animation before it moves. An animation that would have to start before 0, or would pull another clip's animation along with it, stays where it was. So does one timed from a label, or in a script with a loop, condition or function.
+
+Trimming a clip, slipping it or changing its speed leaves its animation at the same time in the video. Pasted copies aren't animated by the original's script when it finds the clip by its ID.
+
+When a clip moves and its animation can't, the tab that made the edit shows a toast naming the clip, or "3 clips left their animation behind." **Ask agent** saves a Review note asking for a clip-local sub-composition, and **Dismiss** closes the toast; it also leaves after four seconds. MCP callers get the warning as a follow-up notification. Sub-composition hosts never warn. Detection reads scripts and selectors without running them, so it can warn on ambiguous scripts and miss animation set up in helpers or loops.
 
 ### Cutting clips your code names
 
@@ -600,9 +612,9 @@ A page's styles and scripts often name a clip by its ID. When a razor, a range d
 - IDs inside the clip are renamed in the second piece, along with what points at them.
 - If the page animates the clip, the second piece gets a `data-cutroom-cut-from` attribute with the first one's ID, so Script knows they belong together.
 
-Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pieces back together, and moving a piece later leaves its animation where it was, like any other clip.
+Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pieces back together. Moving a piece later moves its animation with it, like any other clip.
 
-Cutroom only does this when it can follow everything on the page that might reach the clip. Otherwise it refuses the cut, names the reason and leaves the file as it was. Clips your code doesn't name by ID are cut as usual. One it does name can be cut when all of this holds:
+Cutroom only does this when it can follow everything on the page that might reach the clip. Otherwise it refuses the cut, names the reason and leaves the file as it was. A clip your code names by ID can be cut when all of this holds:
 
 - the page's script creates a timeline, then calls `to`, `from`, `fromTo` or `set` on it, or `gsap.set`. Values are plain numbers and text, or constants that hold them, and each start time is a number of seconds
 - one animation at a time moves any one property of the clip. While a `from` or `fromTo` moves, scales or turns it, no other tween does
@@ -627,9 +639,11 @@ A split and a speed change in the same edit are refused for a clip the page anim
 
 Put motion like that in a [scene file](mcp.md#animated-titles), which can always be cut.
 
+Clips your code doesn't name by ID are cut as usual, unless a stylesheet animates them, or something inside them, by class or tag. The second piece carries on such a CSS animation with an `animation-delay`. Cutroom refuses the cut when it can't, as with an animation set by several rules, one written in the element's own `style`, or one on `::before` or `::after`. Script treats these clips as it does others the page animates.
+
 ### Animation that follows its clip
 
-Prefer [file-based sub-composition titles](mcp.md#animated-titles). Their timeline is local to the host clip, so animation follows moves, ripples and copies without script edits. CSS transitions and CSS animations on the same properties are outside this feedback and can make a frame depend on seek history even before an edit. A CSS animation plays on its clip's time, counted from the clip's start, even when its rule only starts matching partway through, for example once a script sets a class or an earlier clip ends. To start it at that moment, give it an `animation-delay` equal to the time from the clip's start.
+Prefer [file-based sub-composition titles](mcp.md#animated-titles). Their timeline is local to the host clip, so animation follows every move, ripple and copy. CSS transitions and CSS animations on the same properties are outside this feedback and can make a frame depend on seek history even before an edit. A CSS animation plays on its clip's time, counted from the clip's start, even when its rule only starts matching partway through, for example once a script sets a class or an earlier clip ends. To start it at that moment, give it an `animation-delay` equal to the time from the clip's start.
 
 Elements inside a clip can have a `data-start` of their own, counted from the start of the page. When a move, a ripple, a cut or a paste moves the clip, those times move by the same amount, and so do the video and sound it holds. Anything that would begin before the page does is shortened. If all of it falls before that point, it gets `data-hidden`. A text clip or scene that a ripple shortens keeps its inner times.
 

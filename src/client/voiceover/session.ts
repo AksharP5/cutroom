@@ -455,7 +455,7 @@ export function createVoiceoverSession(projectId: string) {
       else if (get().state.kind === "idle") void recordUnarmed();
       else if (get().state.kind === "save-failed")
         notify(
-          "Save failed. Retry or download the take in the microphone panel before recording again.",
+          "Save failed. Retry or download the take from Unsaved take before recording again.",
         );
       else if (get().state.kind === "saving")
         notify("Wait for the voiceover take to finish saving.");
@@ -472,6 +472,9 @@ export function createVoiceoverSession(projectId: string) {
       const state = get().state;
       if (state.kind !== "save-failed" || get().discard) return;
       if (!(await confirmDiscard("unsaved")) || disposed) return;
+      const tracks = useTimeline.getState().view?.timeline.tracks;
+      if (!tracks?.some(({ index }) => index === state.track.index))
+        releaseMicrophone();
       settle(state.track);
       clearMessage();
       notify("Voiceover take discarded.");

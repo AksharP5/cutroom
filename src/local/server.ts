@@ -15,6 +15,7 @@ import { delimiter, join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { z } from "zod";
 import { ActiveWorkSchema, describeWork } from "../shared/activeWork";
+import { compareBaseVersion } from "../shared/version";
 import {
   importSocketPath,
   openImportSocket,
@@ -28,6 +29,8 @@ const SETTLE_MS = 1_500;
 const LOG_BYTES = 2 * 1024 * 1024;
 /** Bun would load the .env of the folder it starts in, which may be an agent's project. */
 export const NO_ENV_FILE = "--no-env-file";
+/** Where the server's own version is, for a client of another version that uses its code. */
+export const ROOT_HEADER = "x-cutroom-root";
 /** The server's exit code when another process already has the port. */
 export const PORT_TAKEN = 3;
 
@@ -167,12 +170,19 @@ export async function holdServer(
   const closed = new Promise<void>((done) => response.once("close", done));
   response.on("error", () => {});
   response.resume();
-  return { closed, release: () => response.destroy() };
+  const root = response.headers[ROOT_HEADER];
+  return {
+    closed,
+    release: () => response.destroy(),
+    root: typeof root === "string" ? decodeURIComponent(root) : undefined,
+  };
 }
 
 export interface LocalServer {
   baseUrl: string;
   version?: string;
+  /** The folder of the server's version, unless that version has been replaced. */
+  root?: string;
   /** Whether the server ends with this process, where servers cannot be shared. */
   owned: boolean;
   /** Settles when the server goes away. Undefined where it cannot say. */
@@ -312,13 +322,16 @@ async function startServer(
 
 /**
  * Joins the Cutroom server on this port, or starts one. Everyone who needs a server calls this, and
- * nobody owns the result. A server of another version is replaced once it is idle.
+ * nobody owns the result. A server of another version is replaced once it is idle, unless
+ * `joinNewer` accepts it.
  */
 export async function connectLocalServer(
   options: ServerOptions & {
     client?: LocalClient;
     expectedVersion?: string;
     signal?: AbortSignal;
+    /** The caller can work through the code in `root`, so only an older version is replaced. */
+    joinNewer?: boolean;
     /** Called while another version is busy, and again when what it is doing changes. Without it, that is an error. */
     onBusy?: (message: string) => void;
   },
@@ -342,29 +355,37 @@ export async function connectLocalServer(
       let blocked: string | undefined;
       if (live.status === "ok") {
         const { version } = live;
-        if (!expectedVersion || !version || version === expectedVersion) {
-          const held = await holdServer(
-            socket,
-            client,
-            client === "window"
-              ? serverEnvironment(options, client)
-              : undefined,
-          );
-          if (held !== "closing") {
-            signal?.throwIfAborted();
-            started?.detach();
-            return {
-              baseUrl,
-              version,
-              owned: Boolean(started?.owned),
-              closed: held?.closed,
-              stop: async () => {
-                held?.release();
-                if (started?.owned) await started.stop();
-              },
-            };
-          }
-        } else {
+        const matches =
+          !expectedVersion || !version || version === expectedVersion;
+        const held =
+          matches ||
+          (options.joinNewer &&
+            compareBaseVersion(version, expectedVersion) >= 0)
+            ? await holdServer(
+                socket,
+                client,
+                client === "window"
+                  ? serverEnvironment(options, client)
+                  : undefined,
+              )
+            : undefined;
+        if (held !== "closing" && (matches || held?.root)) {
+          signal?.throwIfAborted();
+          started?.detach();
+          return {
+            baseUrl,
+            version,
+            root: held?.root,
+            owned: Boolean(started?.owned),
+            closed: held?.closed,
+            stop: async () => {
+              held?.release();
+              if (started?.owned) await started.stop();
+            },
+          };
+        }
+        if (held !== "closing") held?.release();
+        if (!matches) {
           const answer = await requestStop(socket, client);
           if (!answer)
             blocked = `Cutroom ${version} is already running on port ${port}. Quit it before opening Cutroom ${expectedVersion}.`;

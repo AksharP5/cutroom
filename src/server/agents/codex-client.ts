@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { environmentVersion } from "./environment";
+import { AgentError } from "./runtime";
 
 const rpcMessageSchema = z.object({
   id: z.union([z.string(), z.number()]).optional(),
@@ -88,8 +89,9 @@ export class CodexClient {
     this.process.on("exit", (code, signal) => {
       lines.close();
       this.fail(
-        new Error(
-          `Codex process exited${signal ? ` (${signal})` : ` (${code})`}.${this.stderr ? ` ${this.stderr.trim()}` : ""}`,
+        new AgentError(
+          "Codex stopped unexpectedly. Try again.",
+          `Codex process exited (${signal ?? code}).\n${this.stderr}`.trim(),
         ),
       );
     });
@@ -195,7 +197,7 @@ export class CodexClient {
     for (const listener of this.listeners)
       listener({
         method: "cutroom/disconnected",
-        params: { message: error.message },
+        params: { error },
       });
     this.listeners.clear();
     this.process.kill();

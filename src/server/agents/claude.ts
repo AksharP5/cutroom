@@ -12,11 +12,14 @@ import type {
   AgentRequest,
   AgentTurn,
 } from "../../shared/agent";
+import { CUTROOM_SERVER, parseTool } from "../../shared/toolRow";
+import { inputProblem } from "../mcp/toolInput";
 import { toolApproval } from "./tool-approval";
 import { toolSubject } from "./tool-subject";
 import {
   claudeToolPermissions,
   claudeEditPermission,
+  cutroomToolRegistry,
   isCutroomEdit,
 } from "./tool-permissions";
 import { environmentVersion, findCommand } from "./environment";
@@ -266,6 +269,12 @@ export class ClaudeRuntime implements AgentRuntime {
   }
 
   private canUseTool: CanUseTool = async (tool, input, context) => {
+    // Approval passes on the parsed input, so a field the tool lacks has to be refused here.
+    const { server, name } = parseTool(tool);
+    const problem =
+      server === CUTROOM_SERVER &&
+      inputProblem(name, cutroomToolRegistry.get(name)?.inputSchema, input);
+    if (problem) return { behavior: "deny", message: problem.join("\n\n") };
     // "Write index.html?" rather than the tool's internal name.
     const approval = await toolApproval(
       tool,

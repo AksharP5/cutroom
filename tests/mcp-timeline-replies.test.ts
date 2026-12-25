@@ -8,7 +8,10 @@ import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { ReviewItemSchema } from "../src/shared/review";
 import { MediaListSchema } from "../src/shared/project";
-import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import {
+  CommandSchema,
+  TimelineViewSchema,
+} from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 import { addStarterClips } from "./starter-clips";
 
@@ -1336,6 +1339,148 @@ test("a client reading only text undoes its own timeline edit by the reply's his
   }
 });
 
+test("a field no tool knows refuses the whole edit and names the one that was meant", async () => {
+  const mcp = await connect();
+  try {
+    const before = await mcp.read();
+    const clip = before.timeline.clips[0]!;
+    const refusal = async (
+      commands: Record<string, unknown>[],
+      args: Record<string, unknown> = {},
+    ) => {
+      const reply = await mcp.client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: mcp.project.id,
+          expectedRevision: before.revision,
+          commands,
+          ...args,
+        },
+      });
+      expect(reply.isError).toBe(true);
+      return z
+        .tuple([z.object({ text: z.string() })], z.unknown())
+        .parse(reply.content)[0]
+        .text.replace(/^.* for tool timeline_edit: /, "");
+    };
+    const set = { type: "setClip", clipId: clip.id };
+    expect(
+      await refusal([
+        { ...set, opacity: 0.5 },
+        { ...set, opacity: 0.5, fadein: 10 },
+      ]),
+    ).toBe("Unknown field at commands[1].fadein. Did you mean fadeIn?");
+    expect(
+      await refusal([{ ...set, opacity: 0.5 }], { Label: "Fade the title" }),
+    ).toBe("Unknown field at Label. Did you mean label?");
+    expect(await refusal([{ ...set, keyframes: { opacty: [] } }])).toBe(
+      "Unknown field at commands[0].keyframes.opacty. Did you mean opacity?",
+    );
+    expect(
+      await refusal([{ ...set, fx: [{ type: "limiter", enabeld: false }] }]),
+    ).toBe("Unknown field at commands[0].fx[0].enabeld. Did you mean enabled?");
+    expect(
+      await refusal(Array.from({ length: 30 }, () => ({ ...set, gain: 0.5 }))),
+    ).toMatch(
+      /^Unknown field at commands\[0\]\.gain, and 29 more like it\. The fields are type, clipId, .*volume/,
+    );
+    expect(
+      await refusal(
+        Array.from({ length: 30 }, () => ({ ...set, volume: "loud" })),
+      ),
+    ).toBe(
+      "Invalid input: expected number, received string at commands[0].volume, and 29 more like it",
+    );
+    expect((await mcp.read()).revision).toBe(before.revision);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("an agent can correct a mistaken or unknown command from the refusal alone", async () => {
+  const mcp = await connect();
+  try {
+    const { revision } = await mcp.read();
+    const help = async (...commands: Record<string, unknown>[]) => {
+      const reply = await mcp.client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: mcp.project.id,
+          expectedRevision: revision,
+          commands,
+        },
+      });
+      expect(reply.isError).toBe(true);
+      return z
+        .array(z.object({ text: z.string() }))
+        .parse(reply.content)
+        .slice(1)
+        .map(({ text }) => text);
+    };
+    const [guide, ...more] = await help(
+      { type: "setMarker", frame: 0 },
+      { type: "remove", ripple: true },
+      { type: "remove", ripple: true },
+    );
+    expect(more).toEqual([]);
+    expect(guide).toContain("\nremove // Lift or ripple delete clips");
+    expect(guide).toContain('  type: "remove"\n  clipIds: [string, ...]');
+    expect(guide).not.toContain("setMarker");
+
+    const [list, closest] = await help({ type: "removeRangs", ranges: [] });
+    expect(list).toContain("\nsplit: Razor clips and their linked partners");
+    expect(closest).toContain('  type: "removeRange"');
+    expect(closest).toContain('  type: "removeRanges"');
+    expect(await help({ type: "blade", at: 30 })).toEqual([list!]);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("timeline_commands gives every field and note of the commands it is asked for", async () => {
+  const mcp = await connect();
+  try {
+    const read = async (args: object) => {
+      const reply = await mcp.client.callTool({
+        name: "timeline_commands",
+        arguments: { ...args },
+      });
+      return z.tuple([z.object({ text: z.string() })]).parse(reply.content)[0]
+        .text;
+    };
+    const guidance = (schema: unknown): string[] => {
+      if (typeof schema !== "object" || schema === null) return [];
+      return Object.entries(schema).flatMap(([key, value]) => {
+        if (key === "description") return [String(value)];
+        if (key === "properties")
+          return Object.entries(
+            z.record(z.string(), z.unknown()).parse(value),
+          ).flatMap(([field, item]) => [field, ...guidance(item)]);
+        return guidance(value);
+      });
+    };
+    for (const option of CommandSchema.options) {
+      const name = option.shape.type.value;
+      const text = await read({ commands: [name] });
+      expect(
+        guidance(z.toJSONSchema(option, { io: "input" })).filter(
+          (piece) => !text.includes(piece),
+        ),
+        name,
+      ).toEqual([]);
+    }
+    const several = await read({ commands: ["remove", "trim"] });
+    expect(several).toContain("\nremove // ");
+    expect(several).toContain("\ntrim // ");
+    expect(several).not.toContain("\nmove // ");
+    expect((await read({})).split("\n")).toHaveLength(
+      CommandSchema.options.length,
+    );
+  } finally {
+    await mcp.close();
+  }
+});
+
 test("history_list pages back from the newest entries without changing session undo", async () => {
   const mcp = await connect();
   try {
@@ -1344,7 +1489,7 @@ test("history_list pages back from the newest entries without changing session u
       const result = z.object({ revision: z.string() }).parse(
         await mcp.result("timeline_edit", {
           expectedRevision: revision,
-          commands: [{ type: "setMarker", frame, label: `Cue ${frame}` }],
+          commands: [{ type: "setMarker", frame }],
         }),
       );
       revision = result.revision;

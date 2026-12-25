@@ -207,16 +207,104 @@ export function adjustmentCapture(index: typeof spanIndex) {
 
   // The page is sandboxed, so an image from the project counts as another origin's, which a canvas
   // leaves out of the HTML it draws. The server allows the page to load it with CORS instead.
-  const shareImages = (group: HTMLElement) => {
-    for (const image of group.querySelectorAll(
-      "img:not([crossorigin]), image:not([crossorigin])",
-    ))
-      image.setAttribute("crossorigin", "anonymous");
-    for (const image of group.querySelectorAll("img")) image.loading = "eager";
+  const loads = new Map<string, Promise<unknown>>();
+  // Held, so a style that names a picture again finds it still loaded.
+  const pictures: HTMLImageElement[] = [];
+  const sharedSheets = new WeakSet<CSSStyleSheet>();
+
+  const load = (url: string) => {
+    if (loads.has(url)) return;
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.src = url;
+    pictures.push(image);
+    loads.set(
+      url,
+      image.decode().catch(() => undefined),
+    );
   };
 
-  const imagesReady = () =>
-    Promise.all(
+  const shareStyle = (style: CSSStyleDeclaration, base: string) => {
+    if (!style.cssText.includes("url(")) return;
+    const shared = style.cssText.replace(
+      /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^"'\s)]+))\s*\)/g,
+      (written, double, single, bare) => {
+        const url: string = double ?? single ?? bare;
+        if (/^(?:#|data:|blob:)/i.test(url) || !URL.canParse(url, base))
+          return written;
+        load(new URL(url, base).href);
+        const quote = single === undefined ? '"' : "'";
+        return `url(${quote}${url}${quote} cross-origin(anonymous))`;
+      },
+    );
+    if (shared !== style.cssText) style.cssText = shared;
+  };
+
+  const shareRules = (rules: CSSRuleList, base: string) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSStyleRule || rule instanceof CSSKeyframeRule)
+        shareStyle(rule.style, base);
+      if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList)
+        shareRules(rule.cssRules, base);
+    }
+  };
+
+  function shareSheet(sheet: CSSStyleSheet) {
+    if (sharedSheets.has(sheet)) return;
+    sharedSheets.add(sheet);
+    let rules;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      // A linked stylesheet is another origin's too, so its rules open once it loads with CORS.
+      const link = sheet.ownerNode;
+      if (!(link instanceof HTMLLinkElement) || link.crossOrigin !== null)
+        return;
+      const copy = document.createElement("link");
+      for (const { name, value } of link.attributes)
+        copy.setAttribute(name, value);
+      copy.crossOrigin = "anonymous";
+      loads.set(
+        link.href,
+        new Promise<void>((resolve) => {
+          copy.addEventListener("load", () => {
+            link.remove();
+            if (copy.sheet) shareSheet(copy.sheet);
+            resolve();
+          });
+          copy.addEventListener("error", () => {
+            copy.remove();
+            resolve();
+          });
+        }),
+      );
+      link.after(copy);
+      return;
+    }
+    shareRules(rules, sheet.href ?? document.baseURI);
+  }
+
+  const shareImages = () => {
+    for (const sheet of document.styleSheets) shareSheet(sheet);
+    for (const { capture } of scenes.values()) {
+      for (const element of capture.querySelectorAll<HTMLElement | SVGElement>(
+        '[style*="url("]',
+      ))
+        shareStyle(element.style, document.baseURI);
+      for (const image of capture.querySelectorAll("img, image")) {
+        if (!image.hasAttribute("crossorigin"))
+          image.setAttribute("crossorigin", "anonymous");
+        if (image instanceof HTMLImageElement) image.loading = "eager";
+      }
+    }
+  };
+
+  const imagesReady = async () => {
+    for (let count = -1; count !== loads.size;) {
+      count = loads.size;
+      await Promise.all(loads.values());
+    }
+    await Promise.all(
       [...scenes.values()]
         .flatMap(({ capture }) => [...capture.querySelectorAll("img")])
         .filter((image) => !image.complete)
@@ -228,6 +316,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
             }),
         ),
     );
+  };
 
   const companions = (element: Element) => {
     const items = [element];
@@ -387,7 +476,6 @@ export function adjustmentCapture(index: typeof spanIndex) {
         for (const item of companions(element)) move(group, item, null);
         moved.push({ element, slot });
       }
-      shareImages(group);
     }
     const scene = { root, capture, context, bands, moved };
     capture.addEventListener("paint", () => {
@@ -447,7 +535,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
   }
 
   const update = (time = win.__player?.getTime() ?? 0) => {
-    prepare(time, false);
+    if (prepare(time, false)) shareImages();
     for (const { capture } of scenes.values()) capture.requestPaint();
     return scenes.size !== 0;
   };
@@ -499,6 +587,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
     play: followPlayback,
     async render(time: number) {
       if (!prepare(time, true)) return;
+      shareImages();
       await imagesReady();
       const frame = Promise.withResolvers<void>();
       const pixels = [...scenes.values()].reduce(
@@ -513,8 +602,14 @@ export function adjustmentCapture(index: typeof spanIndex) {
         2500 * Math.max(1, pixels / (1920 * 1080)),
       );
       const pending = new Set(scenes.values());
+      // The first paint of a picture CSS draws can come before the picture.
+      const settling = new Set(loads.size ? pending : []);
       request = {
         drawn(scene) {
+          if (settling.delete(scene)) {
+            scene.capture.requestPaint();
+            return;
+          }
           pending.delete(scene);
           if (!pending.size) frame.resolve();
         },

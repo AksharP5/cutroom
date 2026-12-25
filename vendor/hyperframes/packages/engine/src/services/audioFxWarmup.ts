@@ -1,4 +1,9 @@
-import { delayTailSeconds, reverbRoomSeconds } from "@hyperframes/core/audio-fx-tail";
+// Modified by Cutroom to warm up the denoiser's memory of the room.
+import {
+  DENOISE_WARMUP_SECONDS,
+  delayTailSeconds,
+  reverbRoomSeconds,
+} from "@hyperframes/core/audio-fx-tail";
 import {
   enabledAudioFxNodes,
   normalizeAudioFxParams,
@@ -29,6 +34,7 @@ const MEMORY: Record<string, (node: HfAudioFxNode) => number> = {
   limiter: releaseMemory,
   truepeak: releaseMemory,
   gate: releaseMemory,
+  denoise: () => DENOISE_WARMUP_SECONDS,
 };
 
 /**

@@ -3,6 +3,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   writeFile,
@@ -36,6 +37,38 @@ test("shutdown closes admission immediately and repeated callers share cleanup",
     ).toBe(503);
   } finally {
     await runtime.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("starting removes the model download of a Cutroom that was killed, and no other", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-download-"));
+  const models = join(root, "background-removal/models");
+  const ended = Bun.spawn(["true"]);
+  await ended.exited;
+  const partial = (pid: number) => `u2net_human_seg.onnx.${pid}.part`;
+  await mkdir(models, { recursive: true });
+  for (const name of [
+    partial(ended.pid),
+    partial(process.pid),
+    `other.onnx.${ended.pid}.part`,
+  ])
+    await writeFile(join(models, name), "half a model");
+  const before = process.env.HYPERFRAMES_CACHE_DIR;
+  process.env.HYPERFRAMES_CACHE_DIR = root;
+  try {
+    const runtime = await createApp({
+      dataDir: join(root, "data"),
+      projectsDir: join(root, "projects"),
+    });
+    await runtime.dispose();
+    expect((await readdir(models)).sort()).toEqual([
+      `other.onnx.${ended.pid}.part`,
+      partial(process.pid),
+    ]);
+  } finally {
+    if (before === undefined) delete process.env.HYPERFRAMES_CACHE_DIR;
+    else process.env.HYPERFRAMES_CACHE_DIR = before;
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -143,6 +176,7 @@ const codexAwaitingApproval = String.raw`
 import { createInterface } from "node:readline";
 import { writeFileSync } from "node:fs";
 writeFileSync(process.argv[2], String(process.pid));
+process.stderr.write("ERROR codex_core: stream disconnected\n".repeat(200));
 const reply = (value) => process.stdout.write(JSON.stringify(value) + "\n");
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method } = JSON.parse(line);
@@ -228,8 +262,11 @@ test.each(["Codex crashes", "Cutroom is stopped"])(
         expect(ended.pendingRequest).toBeUndefined();
         expect(ended.messages.map(({ text }) => text)).toEqual([
           "List the files",
-          "Codex process exited (SIGKILL).",
+          "Codex stopped unexpectedly. Try again.",
         ]);
+        const { detail } = ended.messages[1]!;
+        expect(detail).toStartWith("Codex process exited (SIGKILL).");
+        expect(detail).toContain("ERROR codex_core: stream disconnected");
       }
       child.kill();
       expect(await child.exited).toBe(0);

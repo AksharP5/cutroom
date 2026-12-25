@@ -162,6 +162,8 @@ import {
 } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
 import {
+  cssCheck,
+  cssPiece,
   hasAnimationRule,
   pageNames,
   pageUses,
@@ -169,7 +171,13 @@ import {
   splitEdits,
   splitPiece,
 } from "./splitPage";
-import type { LinkedUses, PageUses, SplitPiece } from "./splitPage";
+import type {
+  LinkedUses,
+  PageUses,
+  PieceMarkup,
+  SplitPiece,
+} from "./splitPage";
+import type { MovedAnimation } from "./moveAnimation";
 import { hasRamp } from "../../shared/timeline/speed";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
@@ -3426,6 +3434,8 @@ function sourceRestrictions(
   return Object.keys(all).length ? all : undefined;
 }
 
+const WORDS_LINE_UP =
+  "The page animates it, and words brought back later would no longer line up with that. Cut it in the timeline instead.";
 const BOTH_ANIMATE =
   "Cutroom and a CSS rule both set its animation. Splitting it could change the timing of a zoom or other motion.";
 
@@ -3489,8 +3499,7 @@ function cutAndTextRestrictions(
     return {
       ...(refusal && { split: refusal }),
       ...(animated && {
-        words:
-          "The page animates it, and words brought back later would no longer line up with that. Cut it in the timeline instead.",
+        words: WORDS_LINE_UP,
       }),
       copy: referenced
         ? `Clip ${clip.id} is styled or animated by its id, so a pasted copy would lose that. Edit it in the source instead.`
@@ -3498,7 +3507,19 @@ function cutAndTextRestrictions(
       ...(text && { text }),
     };
   }
-  return text ? { text } : undefined;
+  const css = cssCheck(parsed.page, element);
+  if (!css.animated) return text ? { text } : undefined;
+  const refusal =
+    css.refusal ??
+    (css.itself &&
+    ownAnimation(clip, parsed.timeline, compositionSize(parsed.root))
+      ? BOTH_ANIMATE
+      : undefined);
+  return {
+    ...(refusal && { split: refusal }),
+    words: WORDS_LINE_UP,
+    ...(text && { text }),
+  };
 }
 
 function copyMarkup(
@@ -3512,7 +3533,7 @@ function copyMarkup(
   implicitLength: boolean | undefined,
   colorGroup: string | undefined,
   shift: number,
-  piece: SplitPiece | null = null,
+  piece: PieceMarkup | null = null,
 ): string {
   const element = parsed.elements.get(template.id)!;
   const source = parsed.html.slice(
@@ -4751,6 +4772,8 @@ export function patchComposition(
   _readBack?: Pick<ProjectionOptions, "silentMedia" | "mediaFiles">,
   /** How many seconds each clip's content moved, new pieces from what they were cut or copied from. */
   shifts: ReadonlyMap<string, number> = new Map(),
+  /** The page's animation starts that move with their clips. */
+  animation: MovedAnimation["edits"] = [],
 ): string {
   const { html } = parsed;
   for (const c of edited.clips)
@@ -5367,9 +5390,11 @@ export function patchComposition(
             "The page animates it, so its speed can't change in the same edit or along the clip.",
           ),
         );
+      const animated = !!template.sourceRestrictions?.words;
       if (
-        named &&
-        hasAnimationRule(parsed.page, element) &&
+        (named
+          ? hasAnimationRule(parsed.page, element)
+          : animated && cssCheck(parsed.page, element).itself) &&
         after.clips.some(
           (item) =>
             (item.id === clip.id || item.id === template.id) &&
@@ -5380,13 +5405,14 @@ export function patchComposition(
           "unsupported",
           splitRefused(template, BOTH_ANIMATE),
         );
+      const elapsed =
+        toSeconds(clip.start, fps) -
+        shift -
+        (parseNumeric(element.attrs["data-start"]) ??
+          toSeconds(template.start, before.fps));
       const piece = named
         ? splitPiece(parsed.page, element, clip.id, takenIds, {
-            elapsed:
-              toSeconds(clip.start, fps) -
-              shift -
-              (parseNumeric(element.attrs["data-start"]) ??
-                toSeconds(template.start, before.fps)),
+            elapsed,
             shift,
           })
         : null;
@@ -5409,7 +5435,8 @@ export function patchComposition(
         implicit.get(clip.id),
         colorGroup,
         shifts.get(clip.id) ?? 0,
-        piece,
+        piece ??
+          (animated ? cssPiece(parsed.page, element, elapsed) : undefined),
       );
       audioGroupAfterPass1 =
         clip.authoredAudioGroupId !== template.authoredAudioGroupId
@@ -5787,7 +5814,7 @@ export function patchComposition(
       ),
     );
 
-  const output = applyEdits(html, edits);
+  const output = applyEdits(html, [...edits, ...animation]);
   // A clip that names no length and starts after the composition ends shows nothing. Once the
   // edit moves that end past its start HyperFrames shows it, which the edit didn't make, so it is
   // refused. The written source decides that, read as any later read will.

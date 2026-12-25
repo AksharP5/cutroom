@@ -7,10 +7,14 @@ import {
   subtract,
 } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
-import { clipEnd } from "../../shared/timeline/apply";
+import { applyAll, clipEnd } from "../../shared/timeline/apply";
 import { TimelineError } from "../../shared/timeline/errors";
-import { isAudioKind } from "../../shared/timeline/schema";
-import type { CommandInput, Track } from "../../shared/timeline/schema";
+import { CommandSchema, isAudioKind } from "../../shared/timeline/schema";
+import type {
+  CommandInput,
+  Timeline,
+  Track,
+} from "../../shared/timeline/schema";
 import {
   destinationTracks,
   higherPlacementTrack,
@@ -29,6 +33,15 @@ import { transport, useTransport } from "./transport";
 import { showToast, useWorkspace } from "../workspace";
 
 export type SourcePlacement = "insert" | "overwrite" | "replace" | "top";
+
+/** The timeline once its tracks are ready for a clip. */
+const prepared = (timeline: Timeline, commands: CommandInput[]) =>
+  commands.length
+    ? applyAll(
+        timeline,
+        commands.map((command) => CommandSchema.parse(command)),
+      )
+    : timeline;
 
 export function playheadPlacementFrame() {
   const { frame, duration } = useTransport.getState();
@@ -105,25 +118,27 @@ export async function placeImported(
         const row = isAudioKind(item.kind) ? "audio" : "video";
         const placed = placedMedia(item, timeline.fps, composition);
         const dropped = row === drop.track.kind;
-        const { track, create } = dropped
-          ? drop
+        const { track, prepare } = dropped
+          ? { track: drop.track, prepare: [] }
           : higherPlacementTrack(shown, other, next[row], placed.frames);
         const { commands, shown: after } = dropPreview(
-          shown,
+          prepared(shown, prepare),
           placed,
           track,
           next[row],
           0,
           0,
-          create.filter(
-            ({ index }) =>
-              !shown.tracks.some((existing) => existing.index === index),
-          ),
+          dropped
+            ? drop.create.filter(
+                ({ index }) =>
+                  !shown.tracks.some((existing) => existing.index === index),
+              )
+            : [],
           dropped ? drop.mode : "overwrite",
         );
         next[row] += placed.frames;
         shown = after;
-        return commands;
+        return [...prepare, ...commands];
       });
     },
     undefined,
@@ -258,25 +273,27 @@ export function placeAtPlayhead(
         );
       }
       if (mode === "top") {
-        const { track, create } = higherPlacementTrack(
+        const { track, prepare } = higherPlacementTrack(
           timeline,
           destination,
           targetAt,
           placed.frames,
         );
-        return dropPreview(
-          timeline,
-          {
-            ...placed,
-            kind: picture ? placed.kind : "audio",
-            hasAudio: sound,
-          },
-          track,
-          targetAt,
-          targetAt,
-          0,
-          create,
-        ).commands;
+        return [
+          ...prepare,
+          ...dropPreview(
+            prepared(timeline, prepare),
+            {
+              ...placed,
+              kind: picture ? placed.kind : "audio",
+              hasAudio: sound,
+            },
+            track,
+            targetAt,
+            targetAt,
+            0,
+          ).commands,
+        ];
       }
       if (!picture)
         return dropPreview(

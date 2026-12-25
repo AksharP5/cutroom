@@ -53,7 +53,7 @@ const CSS_AND_SCRIPT =
   "A CSS animation and the script both move the same part of it.";
 
 /** One element's part of a selector, such as `.card:hover`. */
-interface Compound {
+export interface Compound {
   /** How it follows the part before it: "" for the first. */
   joined: "" | " " | ">" | "+" | "~";
   tag: string | null;
@@ -77,6 +77,8 @@ interface AnimatedSelector extends NamedSelector {
   pseudo: boolean;
   /** Each animation's delay in seconds, or null when a second piece can't set its own. */
   delays: number[] | null;
+  /** Whether it applies when a page is drawn, unlike a rule for print or reduced motion. */
+  shown: boolean;
   /** The words of its animations, their names among them. Empty when it only turns animation off. */
   words: string[];
 }
@@ -168,7 +170,7 @@ const STEADY =
   /^:(?:root|hover|focus|focus-visible|focus-within|active|link|visited|:?before|:?after|:?first-line|:?first-letter|:selection|:marker|:placeholder|:backdrop)$/i;
 
 /** Reads a selector's parts, or gives null where it uses something Cutroom doesn't read. */
-function partsOf(selector: string): Compound[] | null {
+export function partsOf(selector: string): Compound[] | null {
   const parts: Compound[] = [];
   let joined: Compound["joined"] = "";
   let part: Compound | null = null;
@@ -253,7 +255,10 @@ function partsOf(selector: string): Compound[] | null {
 }
 
 /** Whether a part could pick an element, reading only what can rule it out for sure. */
-const mayPick = (part: Compound, { tag, attrs }: SourceElement) => {
+export const mayPick = (
+  part: Compound,
+  { tag, attrs }: Pick<SourceElement, "tag" | "attrs">,
+) => {
   if (part.tag && part.tag !== tag.toLowerCase()) return false;
   if (part.scene !== null && part.scene !== attrs["data-composition-id"])
     return false;
@@ -264,6 +269,27 @@ const mayPick = (part: Compound, { tag, attrs }: SourceElement) => {
 };
 const picks = ({ parts }: NamedSelector, element: SourceElement) =>
   !parts || mayPick(parts.at(-1)!, element);
+
+/** Whether a selector picks an element where it sits, by everything Cutroom reads of it. */
+export function picksHere(
+  page: PageUses,
+  { parts }: Pick<NamedSelector, "parts">,
+  element: SourceElement,
+): boolean {
+  if (!parts) return true;
+  const { parents } = indexOf(page);
+  const matches = (index: number, at: SourceElement): boolean => {
+    const part = parts[index]!;
+    if (!mayPick(part, at)) return false;
+    if (!index || part.joined === "+" || part.joined === "~") return true;
+    let parent = parents.get(at);
+    if (part.joined === ">") return !!parent && matches(index - 1, parent);
+    for (; parent; parent = parents.get(parent))
+      if (matches(index - 1, parent)) return true;
+    return false;
+  };
+  return matches(parts.length - 1, element);
+}
 
 const animationDelays = (value: string): number[] | null =>
   /var\(|calc\(|env\(|inherit/i.test(value)
@@ -368,10 +394,18 @@ function readStyle(css: string): StyleUses | null {
           );
         else delays ??= delays === null ? null : [0];
       });
-      if (words.length)
-        for (let at = rule.parent; at?.type === "atrule"; at = at.parent)
-          if ("name" in at && /^(media|supports|container)$/i.test(at.name))
-            fixed = true;
+      let shown = true;
+      for (let at = rule.parent; at?.type === "atrule"; at = at.parent) {
+        if (!("name" in at) || !/^(media|supports|container)$/i.test(at.name))
+          continue;
+        if (words.length) fixed = true;
+        if (
+          /^(?:print|\(\s*prefers-reduced-motion(?:\s*:\s*reduce)?\s*\))$/i.test(
+            String("params" in at && at.params).trim(),
+          )
+        )
+          shown = false;
+      }
       for (const selector of selectorsOf(rule.selector)) {
         const parts = partsOf(selector);
         const entry = { selector, parts, end };
@@ -387,6 +421,7 @@ function readStyle(css: string): StyleUses | null {
             ...entry,
             pseudo: /:(?:before|after)\b/i.test(selector),
             delays: fixed ? null : delays,
+            shown,
             words,
           });
       }
@@ -498,7 +533,7 @@ export function pageUses(
   return page;
 }
 
-const inside = (element: SourceElement | null, clip: SourceElement) =>
+export const inside = (element: SourceElement | null, clip: SourceElement) =>
   !!element && element.start >= clip.start && element.end <= clip.end;
 
 function within(clip: SourceElement): SourceElement[] {
@@ -576,6 +611,7 @@ function pointAtPiece(
 /** What the page looks elements up by, sorted once so each clip only meets what might concern it. */
 interface PageIndex {
   siblings: ReadonlyMap<SourceElement, readonly SourceElement[]>;
+  parents: ReadonlyMap<SourceElement, SourceElement>;
   /** Script lookups by each id they name, and the ones whose own part names none. */
   byId: Map<string, PageLookup[]>;
   loose: PageLookup[];
@@ -591,15 +627,25 @@ interface PageLookup extends NamedSelector {
 }
 const indexes = new WeakMap<PageUses, PageIndex>();
 
-function indexOf(page: PageUses): PageIndex {
+export function indexOf(page: PageUses): PageIndex {
   const known = indexes.get(page);
   if (known) return known;
   let siblings: PageIndex["siblings"] | undefined;
+  let parents: PageIndex["parents"] | undefined;
   const index: PageIndex = {
     get siblings() {
       return (siblings ??= new Map(
         page.elements.flatMap(({ children }) =>
           children.map((child) => [child, children] as const),
+        ),
+      ));
+    },
+    get parents() {
+      return (parents ??= new Map(
+        page.elements.flatMap((parent) =>
+          [...parent.children, ...parent.content].map(
+            (child) => [child, parent] as const,
+          ),
         ),
       ));
     },
@@ -657,7 +703,7 @@ function tweensOf(page: PageUses, clip: SourceElement, ids: readonly string[]) {
 
 const animationsOf = (page: PageUses, element: SourceElement) =>
   page.styles.flatMap(({ uses }) =>
-    (uses?.animated ?? []).filter((rule) => picks(rule, element)),
+    (uses?.animated ?? []).filter((rule) => picksHere(page, rule, element)),
   );
 
 export const hasAnimationRule = (page: PageUses, element: SourceElement) =>
@@ -673,17 +719,16 @@ function delaysOf(
   page: PageUses,
   element: SourceElement,
 ): number[] | string | null {
-  const rules = animationsOf(page, element);
+  const rules = animationsOf(page, element).filter(({ shown }) => shown);
   const style = element.attrs.style ?? "";
   const own =
     /^(?:(?!animation)[^])*animation-delay\s*:([^;]*)(?:(?!animation)[^])*$/i.exec(
       style,
     );
   if (/animation/i.test(style) && !own) return CSS_ANIMATION;
-  const [rule] = rules;
-  if (!rule) return null;
+  if (rules.every(({ delays, words }) => delays && !words.length)) return null;
+  const rule = rules[0]!;
   if (rules.length > 1 || rule.pseudo) return CSS_ANIMATION;
-  if (rule.delays && !rule.words.length) return null;
   return (
     (own && rule.delays
       ? animationDelays(
@@ -950,12 +995,8 @@ export function splitCheck(
   };
 }
 
-/** One new piece of a clip whose look or animation depends on its ids. */
-export interface SplitPiece {
-  clip: SourceElement;
-  renames: Renames;
-  /** Seconds the piece plays later than the content it was cut from. */
-  shift: number;
+/** How a new piece's own markup differs from the clip it was cut from. */
+export interface PieceMarkup {
   /** Changes to one element of the piece's markup, beside the ones every copy gets. */
   attributes(
     attrs: Readonly<Record<string, string>>,
@@ -964,6 +1005,86 @@ export interface SplitPiece {
   ): AttributeChange[];
   /** The piece's own copy of a script or stylesheet inside the clip. */
   content(tag: string, text: string): string;
+}
+
+/** One new piece of a clip whose look or animation depends on its ids. */
+export interface SplitPiece extends PieceMarkup {
+  clip: SourceElement;
+  renames: Renames;
+  /** Seconds the piece plays later than the content it was cut from. */
+  shift: number;
+}
+
+const animatedPages = new WeakMap<PageUses, boolean>();
+/** Whether CSS animates anything on the page, so clips on most pages skip looking. */
+function animatesInCss(page: PageUses) {
+  const known = animatedPages.get(page);
+  if (known !== undefined) return known;
+  const animates =
+    page.styles.some(({ uses }) =>
+      uses?.animated.some(({ words }) => words.length),
+    ) ||
+    page.elements.some(({ attrs }) => /animation/i.test(attrs.style ?? ""));
+  animatedPages.set(page, animates);
+  return animates;
+}
+
+/** The delays of the CSS animations that count from the clip's start, by where each element starts. */
+function clipDelays(page: PageUses, clip: SourceElement) {
+  const delays = new Map<number, number[] | string>();
+  if (!animatesInCss(page)) return delays;
+  const visit = (element: SourceElement) => {
+    // An element with a start of its own counts its animation from there.
+    if (element !== clip && element.attrs["data-start"] !== undefined) return;
+    const own = delaysOf(page, element);
+    if (own) delays.set(element.start, own);
+    element.children.forEach(visit);
+    element.content.forEach(visit);
+  };
+  visit(clip);
+  return delays;
+}
+
+/** How CSS moves a clip the page's code doesn't name: whether it does, and what stops a split. */
+export function cssCheck(page: PageUses, clip: SourceElement) {
+  const delays = clipDelays(page, clip);
+  return {
+    animated: delays.size > 0,
+    /** Whether it moves the clip's own element, which Cutroom's motion does too. */
+    itself: delays.has(clip.start),
+    refusal: [...delays.values()].find((delay) => typeof delay === "string"),
+  };
+}
+
+/** The second piece of a clip the page's code doesn't name, with its CSS animation carried on. */
+export function cssPiece(
+  page: PageUses,
+  clip: SourceElement,
+  elapsed: number,
+): PieceMarkup {
+  const delays = clipDelays(page, clip);
+  return {
+    attributes: ({ style }, start) => {
+      const own = delays.get(start);
+      return Array.isArray(own) ? [carriedDelay(style, own, elapsed)] : [];
+    },
+    content: (_, text) => text,
+  };
+}
+
+/** The style that starts an element's animations as far in as they had played. */
+function carriedDelay(
+  authored = "",
+  delays: readonly number[],
+  elapsed: number,
+): AttributeChange {
+  // Just past the cut: rounding must not leave a frame short of the keyframe it lands on.
+  const played = Math.ceil((elapsed + 1e-6) * 1e6) / 1e6;
+  const style = authored
+    .replace(/(^|;)\s*animation-delay\s*:[^;]*/gi, "$1")
+    .replace(/[;\s]+$/, "");
+  const delay = delays.map((value) => `${seconds(value - played)}s`).join(", ");
+  return ["style", `${style ? `${style}; ` : ""}animation-delay: ${delay}`];
 }
 
 /** Whether the page's code already names an id, so no new piece can take it. */
@@ -986,8 +1107,6 @@ export function splitPiece(
   const delaysAt = new Map(
     elements.map((element) => [element.start, delaysOf(page, element)]),
   );
-  // Just past the cut: rounding must not leave a frame short of the keyframe it lands on.
-  const played = Math.ceil((elapsed + 1e-6) * 1e6) / 1e6;
   const tail = /[a-z0-9]{6}$/.exec(newId)?.[0] ?? newId;
   taken.add(newId);
   const name = (base: string) => {
@@ -1022,18 +1141,8 @@ export function splitPiece(
       if (isClip && renames.scene)
         changes.push(["data-composition-id", renames.scene.to]);
       const delays = delaysAt.get(start);
-      if (elapsed && Array.isArray(delays)) {
-        const style = (attrs.style ?? "")
-          .replace(/(^|;)\s*animation-delay\s*:[^;]*/gi, "$1")
-          .replace(/[;\s]+$/, "");
-        const delay = delays
-          .map((value) => `${seconds(value - played)}s`)
-          .join(", ");
-        changes.push([
-          "style",
-          `${style ? `${style}; ` : ""}animation-delay: ${delay}`,
-        ]);
-      }
+      if (elapsed && Array.isArray(delays))
+        changes.push(carriedDelay(attrs.style, delays, elapsed));
       return changes;
     },
     content(tag, text) {

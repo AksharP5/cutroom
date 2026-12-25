@@ -44,6 +44,7 @@ import {
   clipOwner,
   coversFrame,
   frameLayersAt,
+  playingLayersAt,
   scenePlacements,
   waitingForAngle,
 } from "./layers";
@@ -973,23 +974,28 @@ export function attachPipeline(
               sameValue({ ...clip, ...item.fields }, clip),
           )),
     );
-    const shown = frameLayersAt(
-      view.timeline,
-      drawingPlan,
-      frame,
-      drawsHtml,
-      draft?.clipId,
-      placing.length
-        ? (clip) =>
-            placing.reduce(
-              (placed, item) =>
-                item?.clipId === clip.id
-                  ? { ...placed, ...item.fields }
-                  : placed,
-              clip,
-            )
-        : undefined,
-    );
+    const layersAt = (at: number) =>
+      frameLayersAt(
+        view.timeline,
+        drawingPlan,
+        at,
+        drawsHtml,
+        draft?.clipId,
+        placing.length
+          ? (clip) =>
+              placing.reduce(
+                (placed, item) =>
+                  item?.clipId === clip.id
+                    ? { ...placed, ...item.fields }
+                    : placed,
+                clip,
+              )
+          : undefined,
+      );
+    const shown =
+      state.kind === "playing"
+        ? playingLayersAt(view.timeline, drawingPlan, frame, layersAt)
+        : layersAt(frame);
     // Cutouts over HyperFrames' layers go on the canvas above the preview; the rest below it.
     const layers = shown && [...shown.pictures, ...(shown.above ?? [])];
     const lowerCount = shown?.pictures.length ?? 0;
