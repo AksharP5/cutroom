@@ -57,7 +57,12 @@ async function open(
         new URL("./fixtures/animation-feedback/overlap.html", import.meta.url),
         "utf8",
       )
-    ).replace(/id="shot"/g, 'id="intro"');
+    )
+      .replace(/id="shot"/g, 'id="intro"')
+      .replace(
+        "tl.fromTo('#other',{opacity:0},{opacity:1,duration:.5,ease:'power2.out'},10)",
+        "tl.addLabel('late',10);tl.fromTo('#other',{opacity:0},{opacity:1,duration:.5,ease:'power2.out'},'late')",
+      );
   await writeFile(path, html);
   await copyFile(
     join(process.cwd(), "node_modules/gsap/dist/gsap.min.js"),
@@ -91,7 +96,7 @@ async function open(
   return { project, base, read, source, seek, shown, html };
 }
 
-test("W ripple warns about the checkpoint title; script and exported animation remain unchanged", async ({
+test("W ripple moves the checkpoint title's animation with it, live, after undo and redo, and in the export", async ({
   page,
   request,
 }, info) => {
@@ -113,24 +118,27 @@ test("W ripple warns about the checkpoint title; script and exported animation r
     )
     .toBe(731);
   const moved = await source();
-  expect(moved.match(/<script\b[^]*?<\/script>/g)).toEqual(
-    html.match(/<script\b[^]*?<\/script>/g),
+  expect(moved.match(/<script\b[^]*?<\/script>/g)?.join("")).toBe(
+    html
+      .match(/<script\b[^]*?<\/script>/g)
+      ?.join("")
+      .replace("duration: 0.5 }, 36)", "duration: 0.5 }, 24.366666)"),
   );
   await seek("2419");
-  await expect(
-    page.frameLocator("iframe[data-live]").locator("#cta"),
-  ).toHaveCSS("opacity", "0");
+  await shown();
   await page.screenshot({ path: info.outputPath("after.png") });
   await expect(
     page.locator(".toast").filter({ hasText: "animation" }),
-  ).toHaveCount(1);
+  ).toHaveCount(0);
   await page.keyboard.press("Control+z");
   await expect.poll(source).toBe(html);
   await page.keyboard.press("Control+Shift+z");
   await expect.poll(source).toBe(moved);
-  await expect(
-    page.frameLocator("iframe[data-live]").locator("#cta"),
-  ).toHaveCSS("opacity", "0");
+  await shown();
+  await page.reload();
+  await expect(page.locator('[data-clip="cta"]')).toBeVisible();
+  await seek("2419");
+  await shown();
 
   const directory = info.outputPath("export");
   await mkdir(directory, { recursive: true });
@@ -178,7 +186,7 @@ test("W ripple warns about the checkpoint title; script and exported animation r
     "1",
     exported,
   ]);
-  // Scripts stay authored: the warning does not repair the missing title in exported pixels.
+  // The title has finished fading in by this frame of the export.
   const { stdout } = await promisify(execFile)(
     "ffmpeg",
     [
@@ -199,14 +207,14 @@ test("W ripple warns about the checkpoint title; script and exported animation r
   let white = 0;
   for (let i = 0; i < stdout.length; i += 3)
     if (stdout[i] > 170 && stdout[i + 1] > 170 && stdout[i + 2] > 170) white++;
-  expect(white).toBe(0);
+  expect(white).toBeGreaterThan(1000);
   await info.attach("exported frame", {
     path: exported,
     contentType: "image/png",
   });
 });
 
-test("timeline move, Inspector Start and real MCP moves all warn without changing scripts", async ({
+test("timeline move, Inspector Start and real MCP moves carry the animation along", async ({
   page,
   request,
   baseURL,
@@ -247,14 +255,10 @@ test("timeline move, Inspector Start and real MCP moves all warn without changin
         (await read()).timeline.clips.find((c) => c.id === "cta")!.start,
     )
     .toBe(1140);
+  expect(await source()).toContain("duration: 0.5 }, 38);");
   await expect(
-    page
-      .getByRole("status")
-      .filter({ hasText: "Call to action's animation stayed behind." }),
-  ).toBeVisible();
-  expect((await source()).match(/<script\b[^]*?<\/script>/g)).toEqual(
-    html.match(/<script\b[^]*?<\/script>/g),
-  );
+    page.locator(".toast").filter({ hasText: "animation" }),
+  ).toHaveCount(0);
   const client = new Client({ name: "tween-browser-test", version: "1" });
   try {
     await client.connect(
