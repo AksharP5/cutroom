@@ -274,24 +274,28 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
         .getByRole("status")
         .filter({ hasText: /^Recording$/ })
         .waitFor();
-      const notice = await application.evaluate(
-        ({ app, dialog }) =>
-          new Promise<string>((resolve) => {
-            const original = dialog.showMessageBox;
-            Object.defineProperty(dialog, "showMessageBox", {
-              value: (_window: unknown, options: { message: string }) => {
-                Object.defineProperty(dialog, "showMessageBox", {
-                  value: original,
-                });
-                resolve(options.message);
-                return Promise.resolve({ response: 0, checkboxChecked: false });
-              },
-            });
-            app.quit();
-          }),
-      );
-      expect(notice).toBe(
-        "Something isn't saved yet. Save or discard any voiceover take or code changes, then close Cutroom again.",
+      const quitNotice = () =>
+        application.evaluate(
+          ({ app, dialog }) =>
+            new Promise<string>((resolve) => {
+              const original = dialog.showMessageBox;
+              Object.defineProperty(dialog, "showMessageBox", {
+                value: (_window: unknown, options: { message: string }) => {
+                  Object.defineProperty(dialog, "showMessageBox", {
+                    value: original,
+                  });
+                  resolve(options.message);
+                  return Promise.resolve({
+                    response: 0,
+                    checkboxChecked: false,
+                  });
+                },
+              });
+              app.quit();
+            }),
+        );
+      expect(await quitNotice()).toBe(
+        "Save or discard the voiceover take before closing Cutroom.",
       );
       expect((await fetch(`${origin}/health`)).ok).toBe(true);
       expect(
@@ -308,6 +312,12 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
             '[aria-label="Record voiceover"]',
           )?.disabled,
       );
+      const name = page.getByRole("textbox", { name: "Name V1", exact: true });
+      await name.fill("Half a name");
+      expect(await quitNotice()).toBe(
+        "Your last edit is still saving. Close Cutroom again in a moment.",
+      );
+      expect(await name.inputValue()).toBe("Half a name");
       if (packaged) {
         const status = z
           .object({ mcpCommand: z.string() })

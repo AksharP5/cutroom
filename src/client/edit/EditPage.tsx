@@ -42,7 +42,8 @@ import type { FrameRange } from "../timeline/math";
 import { agentSpans } from "../timeline/math";
 import type { AgentSpan } from "../timeline/math";
 import { subscribeProjectEvents } from "../api";
-import { scriptEdits } from "./noteStore";
+import { committable } from "./notes";
+import { scriptEdits, useProjectNotes } from "./noteStore";
 import type { ScriptRevision } from "./noteStore";
 import {
   NO_COMPOSITION_ROOT,
@@ -195,9 +196,21 @@ export function EditPage({
       if (field instanceof HTMLElement && !field.closest(".media-rename"))
         field.blur();
       finishHeldEdit();
-      if (!useCode.getState().edited && !hasPendingTimelineSaves()) return;
+      // A voiceover take has already held the page and said so.
+      if (event.defaultPrevented) return;
+      const codeHeld = !codeCanLeave();
+      const note = useProjectNotes.getState().projects[projectId]?.draft;
+      const noteHeld = !!note && committable(note);
+      if (!codeHeld && !noteHeld && !hasPendingTimelineSaves()) return;
       event.preventDefault();
       event.returnValue = "";
+      void window.cutroomDesktop?.closeHeld(
+        codeHeld
+          ? `Save or discard your changes in ${useCode.getState().file?.path} before closing Cutroom.`
+          : noteHeld
+            ? "Add or discard your note before closing Cutroom."
+            : "Your last edit is still saving. Close Cutroom again in a moment.",
+      );
     };
     const hide = () => finishHeldEdit();
     const visibility = () => {
@@ -212,7 +225,7 @@ export function EditPage({
       document.removeEventListener("visibilitychange", visibility);
       useWorkspace.setState({ beforeProjectChange: null });
     };
-  }, [voiceover]);
+  }, [projectId, voiceover]);
   const editorTools = useContext(EditorToolsContext);
   const mode = editorTools?.mode ?? "select";
   const setMode = (next: typeof mode) => {

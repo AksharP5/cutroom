@@ -28,6 +28,11 @@ export function useVoiceover(projectId: string) {
       if (session.canLeave()) return;
       event.preventDefault();
       event.returnValue = "";
+      void window.cutroomDesktop?.closeHeld(
+        session.store.getState().state.kind === "saving"
+          ? "Wait for the voiceover take to finish saving before closing Cutroom."
+          : "Save or discard the voiceover take before closing Cutroom.",
+      );
     };
     const press = (event: KeyboardEvent) => {
       const { state } = session.store.getState();

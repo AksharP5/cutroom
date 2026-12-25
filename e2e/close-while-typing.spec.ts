@@ -56,6 +56,22 @@ for (const { name, typed, shown = typed } of [
       .toBe(name === "Position X" ? 42 : typed);
   });
 
+test("closing the page while writing a note warns and keeps the note open", async ({
+  page,
+  request,
+}) => {
+  await open(page, request);
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  await page.mouse.click(picture.x + 200, picture.y + 200);
+  const note = page.getByLabel("What should change?");
+  await note.fill("Make the title");
+  const warning = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  await (await warning).dismiss();
+  await expect(note).toHaveValue("Make the title");
+});
+
 test("closing the page while typing a file name leaves the file alone", async ({
   page,
   request,

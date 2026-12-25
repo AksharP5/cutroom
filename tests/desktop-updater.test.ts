@@ -724,3 +724,45 @@ test("Check now offers a version that failed to open, while background checks sk
   expect(afterRetry.getState().lastRolledBackVersion).toBe("0.1.3");
   expect((await afterRetry.checkNow()).status).toBe("idle");
 });
+
+test("a settings folder that cannot be written fails the check and leaves the next one free", async () => {
+  const root = await makeTempDir("cutroom-updater-readonly-");
+  const dataHome = join(root, "share");
+  const userDataDir = join(root, "desktop");
+  await installDesktop({
+    source: await createFakePackage(
+      join(root, "src-0.1.2"),
+      "0.1.2",
+      "#!/bin/sh\nexit 0\n",
+    ),
+    dataHome,
+    binHome: join(root, "bin"),
+  });
+  const feedServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.json({ tag_name: "v0.1.2", assets: [] }),
+  });
+  servers.push(feedServer);
+  const updater = createDesktopUpdater({
+    currentVersion: "0.1.2",
+    userDataDir,
+    dataHome,
+    binHome: join(root, "bin"),
+    feedUrl: `${feedServer.url.origin}/latest`,
+    isPackaged: true,
+  });
+  await updater.init();
+  await updater.recordSwitchError("The switch failed.");
+  await rm(userDataDir, { recursive: true });
+  await writeFile(userDataDir, "");
+
+  await updater.checkNow({ manual: true }).catch(() => {});
+  expect(updater.getState().status).toBe("error");
+  await rm(userDataDir);
+  expect(await updater.checkNow({ manual: true })).toMatchObject({
+    status: "idle",
+    checked: true,
+    error: null,
+  });
+});

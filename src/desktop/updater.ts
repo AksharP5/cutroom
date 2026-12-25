@@ -12,6 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { ActiveWorkSchema, describeWork } from "../shared/activeWork";
@@ -252,30 +253,17 @@ async function downloadAndVerifyArchive(options: {
     throw new Error(`Update download failed (${response.status}).`);
   assertAllowedDownloadUrl(response.url, options.allowLoopbackHttp);
   const hash = createHash("sha256");
-  const writer = createWriteStream(options.destination, { mode: 0o600 });
-  const reader = response.body.getReader();
-  try {
-    while (true) {
-      options.signal?.throwIfAborted();
-      const { done, value } = await reader.read();
-      if (done) break;
-      hash.update(value);
-      if (!writer.write(value)) {
-        await new Promise<void>((resolveWrite, rejectWrite) => {
-          writer.once("drain", resolveWrite);
-          writer.once("error", rejectWrite);
-        });
+  await pipeline(
+    response.body,
+    async function* (chunks) {
+      for await (const chunk of chunks) {
+        hash.update(chunk);
+        yield chunk;
       }
-    }
-    await new Promise<void>((resolveEnd, rejectEnd) => {
-      writer.once("error", rejectEnd);
-      writer.end(() => resolveEnd());
-    });
-  } catch (error) {
-    writer.destroy();
-    await reader.cancel().catch(() => {});
-    throw error;
-  }
+    },
+    createWriteStream(options.destination, { mode: 0o600 }),
+    { signal: options.signal },
+  );
   const actualDigest = hash.digest("hex");
   if (actualDigest !== options.expectedDigest.toLowerCase())
     throw new Error(
@@ -441,14 +429,13 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     });
     status = "checking";
     errorMessage = null;
-    if (persisted.switchError) {
-      persisted = { ...persisted, switchError: null };
-      await savePersisted();
-    }
-    emit();
-
     let stagingDir: string | undefined;
     try {
+      if (persisted.switchError) {
+        persisted = { ...persisted, switchError: null };
+        await savePersisted();
+      }
+      emit();
       assertAllowedDownloadUrl(feedUrl, allowLoopbackHttp);
       const releaseResponse = await fetch(feedUrl, {
         headers: {
