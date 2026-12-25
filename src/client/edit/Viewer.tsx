@@ -1876,7 +1876,16 @@ export function Viewer({
         });
       };
       const outgoing = attached.current;
-      if (outgoing && outgoing !== preview && !outgoing.signal.aborted) {
+      const { confirmed } = shownHandoff.current;
+      // Another timeline's page is not what Play started, so it has no clock to take over from.
+      if (
+        outgoing &&
+        outgoing !== preview &&
+        !outgoing.signal.aborted &&
+        confirmed &&
+        documentCompositions.current.get(confirmed.gen) ===
+          documentCompositions.current.get(gen)
+      ) {
         // Start the candidate from a painted frame ahead of playback. The old
         // document owns the picture, clock and audio until the candidate is running.
         const currentDocument = () => {

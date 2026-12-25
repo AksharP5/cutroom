@@ -121,6 +121,8 @@ function PlayWhileOpening() {
   }, []);
   useKeymap({
     controlPlayToggle: () => transport.dispatch({ type: "toggle" }),
+    controlPlayForward: () =>
+      transport.dispatch({ type: "shuttle", dir: "forward", fast: false }),
   });
   return null;
 }

@@ -133,6 +133,55 @@ for (const [reading, url] of [
     ).toHaveAttribute("aria-pressed", "true");
   });
 
+for (const [key, loading, url] of [
+  ["Space", "preview is still loading", "**/isolated-preview?*Cut.html*"],
+  ["l", "preview is still loading", "**/isolated-preview?*Cut.html*"],
+  ["l", "clips are still being read", "**/timeline?composition=Cut.html"],
+] as const)
+  test(`${key} plays another timeline opened while its ${loading}`, async ({
+    page,
+    request,
+  }) => {
+    const project = ProjectSchema.parse(
+      await (
+        await request.post("/api/cutroom/projects", {
+          data: {
+            name: "Two timelines",
+            width: 640,
+            height: 360,
+            duration: 10,
+          },
+        })
+      ).json(),
+    );
+    await writeFile(join(project.path, "index.html"), silent());
+    const duplicated = await request.post(
+      `/api/cutroom/projects/${project.id}/timelines/duplicate`,
+      { data: { name: "Cut" } },
+    );
+    expect(duplicated.ok()).toBe(true);
+    await page.goto(`/#project/${project.id}`);
+    await waitForPreview(page);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(url, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const media = page.getByRole("region", { name: "Media", exact: true });
+    await media.getByRole("button", { name: /^Compositions/ }).click();
+    const asked = page.waitForRequest(url);
+    await media.locator('[data-path="Cut.html"]').dblclick();
+    await asked;
+    await page.keyboard.press(key);
+    release();
+    const time = page.getByRole("button", { name: /^Current time/ });
+    await expect(time).toHaveText(/^00:00:0[1-9]/);
+    await expect(
+      page.getByRole("button", { name: "Play", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
 test("Space on a preview that failed to start does not play it once the file is repaired", async ({
   page,
   request,
