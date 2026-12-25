@@ -57,7 +57,7 @@ test("a font file that takes longer than the wait still arrives once the server 
   }
 });
 
-test("a page keeps its fonts when its words change but not its characters", async () => {
+test("a page keeps its fonts when its words change but not its characters, or lose some it is asked to keep", async () => {
   const cache = await mkdtemp(join(tmpdir(), "cutroom-fonts-"));
   const { HYPERFRAMES_FONT_CACHE_DIR } = process.env;
   process.env.HYPERFRAMES_FONT_CACHE_DIR = cache;
@@ -77,17 +77,22 @@ test("a page keeps its fonts when its words change but not its characters", asyn
     },
     { preconnect: fetch.preconnect },
   );
-  const fonts = async (words: string) =>
+  const fonts = async (words: string, keptCharacters?: Set<string>) =>
     /<style data-hyperframes-deterministic-fonts[^>]*>[^<]*/.exec(
       await injectDeterministicFontFaces(
         `<html><head><style>p{font-family:Inter}</style></head><body><p>${words}</p></body></html>`,
-        { fetchImpl },
+        { fetchImpl, keptCharacters },
       ),
     )?.[0];
   try {
     const first = await fonts("Quick wax");
     expect(first).toContain("font-style: italic");
     expect(await fonts("Wax quick")).toBe(first);
+
+    const kept = new Set<string>();
+    const whole = await fonts("Quick wax, café 東京", kept);
+    expect(await fonts("Wax", kept)).toBe(whole);
+    expect(await fonts("Wax")).not.toBe(whole);
   } finally {
     if (HYPERFRAMES_FONT_CACHE_DIR === undefined)
       delete process.env.HYPERFRAMES_FONT_CACHE_DIR;

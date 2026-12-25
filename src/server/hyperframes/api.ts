@@ -1700,6 +1700,7 @@ export function createHyperframesApi(
   };
 
   const fontFetch = createPreviewFontFetch();
+  const fontCharacters = new Map<string, Set<string>>();
   const adapter: StudioApiAdapter & {
     previewDocuments: ReturnType<typeof createPreviewDocumentStore>;
   } = {
@@ -1788,6 +1789,16 @@ export function createHyperframesApi(
         lengths,
       );
       html = mixSceneSound(html);
+      // Embedding only the page's own characters would change its fonts, and so reload it, when an
+      // edit removes or adds the only word or generated id with a letter.
+      const keptCharacters =
+        fontCharacters.get(project.dir) ??
+        new Set(
+          Array.from({ length: 95 }, (_, index) =>
+            String.fromCharCode(0x20 + index),
+          ),
+        );
+      fontCharacters.set(project.dir, keptCharacters);
       return injectDeterministicFontFaces(
         withPreviewClipIdentities(
           rebaseCompiledImageVariables(
@@ -1799,7 +1810,7 @@ export function createHyperframesApi(
           scope,
           lengths,
         ),
-        { fetchImpl: fontFetch },
+        { fetchImpl: fontFetch, keptCharacters },
       );
     },
     async getProjectSignature(dir) {
