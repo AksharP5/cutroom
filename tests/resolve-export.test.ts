@@ -850,6 +850,48 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
+  "Resolve gets the colour of a clip that is turned off, without the vignette a LUT can't hold",
+  async () => {
+    const f = await projectFixture();
+    f.app.route("/api", createHyperframesApi(f.store, f.review));
+    try {
+      const project = await f.store.create({ name: "Vignette", duration: 2 });
+      await clip(join(project.path, "camera.mp4"), "red");
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="2">
+          <video id="both" muted data-hidden src="camera.mp4" data-start="0" data-duration="1" data-track-index="0" data-color-grading='{"adjust":{"exposure":1},"details":{"vignette":0.4}}'></video>
+          <video id="vignette" muted data-hidden src="camera.mp4" data-start="1" data-duration="1" data-track-index="0" data-color-grading='{"details":{"vignette":0.4}}'></video>
+        </main>`,
+      );
+      const response = await f.app.request(
+        `/api/projects/${project.id}/export`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ format: "resolve" }),
+        },
+      );
+      const body: unknown = await response.json();
+      expect(response.ok, JSON.stringify(body)).toBe(true);
+      const { notes, outputPath, summary } = ResolveExportSchema.parse(body);
+      expect(
+        await readdir(join(outputPath, "LUTs", "Cutroom Grades")),
+      ).toHaveLength(1);
+      expect(
+        (await readFile(summary, "utf8")).match(/on V1: LUTs\//g),
+      ).toHaveLength(1);
+      expect(notes).toContain(
+        "The vignette on clips that are turned off, or on a hidden track, is not carried. Add it in Resolve if you turn them on.",
+      );
+    } finally {
+      await f.close();
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
   "a Resolve export says the timeline's look is left out",
   async () => {
     const f = await projectFixture();
