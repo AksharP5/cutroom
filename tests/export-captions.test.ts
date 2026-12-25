@@ -6,6 +6,7 @@ import { renderCaptions } from "../src/server/captions/captions";
 import { captionExport } from "../src/server/hyperframes/captionExport";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import { layerHtml, layerTracks } from "../src/server/resolve/layers";
 import {
   parseComposition,
   patchComposition,
@@ -66,6 +67,43 @@ async function command(...args: string[]) {
   if (code !== 0) throw new Error(error);
   return text;
 }
+
+test("a Resolve layer holds its captions when the timeline has a look", async () => {
+  const root = await mkdtemp(join(tmpdir(), "caption-look-"));
+  try {
+    await writeFile(join(root, "captions.html"), captions("karaoke"));
+    const placed = parseComposition(page, emptyTimelineSettings());
+    const graded = parseComposition(
+      patchComposition(
+        placed,
+        applyAll(
+          placed.timeline,
+          [
+            CommandSchema.parse({
+              type: "setLook",
+              grade: { adjust: { contrast: 0.2 } },
+            }),
+          ],
+          { mediaLengths: new Map() },
+        ),
+        new Map(),
+      ),
+      emptyTimelineSettings(),
+    );
+    expect(graded.html).toContain("data-cutroom-look");
+    const [layer] = layerTracks(graded.timeline, new Set());
+    const found = await captionExport(
+      layerHtml(graded, layer!, new Set(["first", "second"])),
+      root,
+      undefined,
+      new Set(),
+      fps,
+    );
+    expect(found?.layer).toHaveLength(2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("authored motion and other drawable content cannot be held as generated captions", async () => {
   const root = await mkdtemp(join(tmpdir(), "caption-eligibility-"));

@@ -20,6 +20,15 @@ import {
 } from "../src/server/hyperframes/captureWorkload";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import {
+  parseComposition,
+  patchComposition,
+} from "../src/server/timeline/composition";
+import { applyAll } from "../src/shared/timeline/apply";
+import {
+  CommandSchema,
+  emptyTimelineSettings,
+} from "../src/shared/timeline/schema";
 
 const GiB = 1024 ** 3;
 
@@ -97,6 +106,39 @@ test("a capture document keeps its elements and detaches only idle video sources
       }),
     ).toBe(styled);
   }
+});
+
+test("a clip the editor has restyled detaches like a freshly placed one", () => {
+  const placed = parseComposition(
+    `<!doctype html><html><head></head><body><main data-composition-id="main" data-width="1920" data-height="1080" data-fps="60" data-duration="50">
+  <video id="early" muted src="early.mp4" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" data-start="0" data-duration="10" data-track-index="0"></video>
+  <video id="shown" muted src="shown.mp4" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" data-start="10" data-duration="40" data-track-index="0"></video>
+  </main></body></html>`,
+    emptyTimelineSettings(),
+  );
+  const scaled = patchComposition(
+    placed,
+    applyAll(
+      placed.timeline,
+      ["early", "shown"].map((clipId) =>
+        CommandSchema.parse({
+          type: "setClip",
+          clipId,
+          scaleX: 0.5,
+          scaleY: 0.5,
+        }),
+      ),
+      { mediaLengths: new Map() },
+    ),
+    new Map(),
+  );
+  expect(scaled).toContain("position:absolute; inset:0;");
+  const kept = captureDocument(scaled, [{ start: 1080, end: 1170 }], {
+    num: 60,
+    den: 1,
+  });
+  expect(kept).toContain('data-cutroom-idle-src="early.mp4"');
+  expect(kept).toContain(' src="shown.mp4"');
 });
 
 test("a 1,000-clip timeline of one take captures its whole 25 minutes like a 2-clip one", () => {

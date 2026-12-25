@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import { renderFailure } from "../src/server/hyperframes/renderFailure";
 
 test("a capture page leaves the sounds an export mixes from their files unfetched", async () => {
   const dir = await mkdtemp(join(tmpdir(), "cutroom-capture-sound-"));
@@ -39,6 +40,37 @@ ${sounds}
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("a page whose process dies is reported as a crash, not as a busy script", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cutroom-capture-crash-"));
+  await writeFile(
+    join(dir, "index.html"),
+    `<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-width="320" data-height="180" data-duration="1">
+<div id="title" class="clip" data-start="0" data-duration="1" data-track-index="0">Title</div>
+</main></body></html>`,
+  );
+  const page = Bun.spawn(
+    [
+      process.execPath,
+      join(import.meta.dir, "fixtures/capture-crash-page.ts"),
+      dir,
+      join(dir, "frames"),
+    ],
+    { stdout: "pipe", stderr: "inherit" },
+  );
+  try {
+    const output = await new Response(page.stdout).text();
+    expect(await page.exited).toBe(0);
+    const cause: string = JSON.parse(output.trim().split("\n").at(-1)!);
+    expect(
+      renderFailure("start_browsers", `[Parallel] Capture failed: ${cause}`),
+    ).toBe(
+      "The browser page drawing the export crashed. Try again, and report it if it repeats.",
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a variable-bound sound longer than its fallback plays to its own end",
