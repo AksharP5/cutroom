@@ -15,7 +15,7 @@
 // The clip list is sent to the parent only when it asks. A scene the playhead comes back to waits a
 // second at most for its caption overrides, takes later ones once they arrive, and has the size a
 // fresh page gives it. While playback waits for a clip, another clip's metadata does not place that
-// clip again.
+// clip again. Playback on a parent's clock waits for no media.
 import { readMediaStart } from "./playbackRate";
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
@@ -7689,12 +7689,13 @@ export function initSandboxRuntimeModular(): void {
       waitAgainForClipsThatCanPlay();
       const notReady = mediaNotReadyAt(state.currentTime);
       for (const el of notReady) wakeIfSuspended(el);
-      if (clock.isPlaying() && notReady.length > 0) {
+      // A parent's clock runs on without the media, which catches up with it.
+      if (clock.isPlaying() && notReady.length > 0 && !state.parentAudioClock) {
         bufferingFor = notReady;
         haltPlayback(true);
         startWaiting();
         bufferingFor = [...notReady, ...reloadPlayedClipsForHold(state.currentTime, notReady)];
-      } else if (bufferingFor.length > 0 && waitIsOver()) {
+      } else if (bufferingFor.length > 0 && (state.parentAudioClock || waitIsOver())) {
         transport.play();
       }
       // Last: right after load() a clip reads as refused, and the film would go on for one frame.
