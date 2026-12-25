@@ -1825,9 +1825,6 @@ export function planDirectExport(
         foregroundRefusal ??
         (backdrop && overlayRefusal(backdrop)) ??
         (foregrounds.some((clip) => !clip.id) ? "it has no id" : undefined) ??
-        (!("reason" in base) && base.some((layer) => layer.still)
-          ? "it sits over a still"
-          : undefined) ??
         (activeAdjustments.length &&
         ![underneathTrack, ...overlayTracks].every(Number.isInteger)
           ? "a colour adjustment has authored layer order"

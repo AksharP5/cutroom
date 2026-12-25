@@ -47,6 +47,8 @@ const SourceLayerSchema = z.object({
       fit: z.enum(["contain", "cover", "fill"]),
       width: z.number().int().positive().optional(),
       height: z.number().int().positive().optional(),
+      /** The file has transparency of its own, as a logo does. */
+      translucent: z.literal(true).optional(),
     })
     .optional(),
   /**
