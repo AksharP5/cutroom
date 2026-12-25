@@ -2,7 +2,11 @@ import { posix } from "node:path";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import type { FileMutationInput } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
-import { CaptionLayoutSchema, captionText } from "../../shared/captions";
+import {
+  CaptionLayoutSchema,
+  captionText,
+  captionedWords,
+} from "../../shared/captions";
 import type {
   CaptionHandEdit,
   CaptionLayout,
@@ -269,7 +273,7 @@ const playedWords = (
   duration: number,
   sliver = SLIVER,
 ) =>
-  view.words
+  captionedWords(view)
     .flatMap((word) =>
       // A cut word can keep a sliver where a timeline edit rounded its piece to whole frames.
       word.cut ||
@@ -614,14 +618,15 @@ function showsWords(
   view: TranscriptView,
   { fps, duration }: Pick<CompositionFrame, "fps" | "duration">,
 ) {
-  const played = new Map(
-    playedWords(view, new Map(), duration).map((word, index) => [
-      word.id,
-      { ...word, index },
-    ]),
-  );
+  const words = playedWords(view, new Map(), duration).map((word, index) => ({
+    ...word,
+    index,
+  }));
+  const played = new Map<string, typeof words>();
+  for (const word of words)
+    played.set(word.id, [...(played.get(word.id) ?? []), word]);
   const near = toSeconds(1, fps) / 2;
-  const shown = new Set<string>();
+  const shown = new Set<(typeof words)[number]>();
   const ordered = pieces.toSorted((a, b) => a.start - b.start);
   const ends = ordered.map((piece) => piece.start + piece.duration);
   for (const [index, piece] of ordered.entries()) {
@@ -630,27 +635,25 @@ function showsWords(
       const from = Math.max(piece.start, offset + group.start);
       if (Math.min(ends[index]!, offset + group.end) - from < 0.001) continue;
       for (const { id, start } of group.words) {
-        const word = played.get(id);
+        const plays = played.get(id);
         // A line shows all its words, so one the timeline no longer plays is on screen too.
-        if (!word) return false;
+        if (!plays) return false;
         const at = offset + start;
         // A split line's other words belong to the piece that plays them.
         if (at < piece.start - near || at >= ends[index]!) continue;
-        if (
-          Math.abs(at - word.start) > near ||
-          (!shown.has(id) && word.index !== shown.size)
-        )
+        const word = plays.find((play) => Math.abs(at - play.start) <= near);
+        if (!word || (!shown.has(word) && word.index !== shown.size))
           return false;
         if (
           word.end > ends[index]! + 2 * near &&
           !pieces.some((next) => Math.abs(next.start - ends[index]!) < near)
         )
           return false;
-        shown.add(id);
+        shown.add(word);
       }
     }
   }
-  return shown.size === played.size;
+  return shown.size === words.length;
 }
 
 /** Each caption line a piece shows, clipped to its edges and `range`, in seconds from `range.start`. */

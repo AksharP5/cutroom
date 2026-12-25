@@ -353,25 +353,34 @@ function CaptionLines({
   disabled: boolean;
   update: (change: CaptionLayout) => void;
 }) {
-  const byId = useMemo(
-    () => new Map(words.map((word) => [word.id, word])),
-    [words],
-  );
-  const shown = useMemo(
-    () =>
-      lines.flatMap((ids, index) => {
-        const placed = ids.flatMap((id, at) => {
-          const word = byId.get(id);
-          return word && !word.cut && word.timelineStart !== null
-            ? [{ at, word }]
-            : [];
-        });
-        return placed.length
-          ? [{ index, placed, start: placed[0]!.word.timelineStart! }]
-          : [];
-      }),
-    [byId, lines],
-  );
+  const byId = useMemo(() => {
+    const plays = new Map<string, typeof words>();
+    for (const word of words) {
+      const play = plays.get(word.id);
+      if (play) play.push(word);
+      else plays.set(word.id, [word]);
+    }
+    return plays;
+  }, [words]);
+  const shown = useMemo(() => {
+    let reached = -Infinity;
+    return lines.flatMap((ids, index) => {
+      const placed = ids.flatMap((id, at) => {
+        const plays = (byId.get(id) ?? [])
+          .filter(({ cut, timelineStart }) => !cut && timelineStart !== null)
+          .sort((a, b) => a.timelineStart! - b.timelineStart!);
+        // Lines run in time, so a word that plays twice is at its next place.
+        const word =
+          plays.find((play) => play.timelineStart! >= reached) ?? plays[0];
+        if (!word) return [];
+        reached = word.timelineStart!;
+        return [{ at, word }];
+      });
+      return placed.length
+        ? [{ index, placed, start: placed[0]!.word.timelineStart! }]
+        : [];
+    });
+  }, [byId, lines]);
   const active = useTransport(({ frame, fps }) => {
     const time = frameTime(frame, fps);
     let low = 0;
