@@ -75,6 +75,7 @@ import {
   transitionHandoff,
 } from "./viewerHandoff";
 import { editPicture, followEditPicture } from "./editFrame";
+import { followSilence } from "./silence";
 import { previewSettled } from "../lint";
 import { usePipeline } from "../pipeline/setting";
 import type { attachPipeline } from "../pipeline/pipeline";
@@ -198,6 +199,7 @@ export function Viewer({
     };
   }, [projectId, pipelineEnabled]);
   useEffect(() => recordPlayback(projectId), [projectId]);
+  useEffect(() => followSilence(projectId), [projectId]);
   useEffect(() => {
     let lastActivity = -Infinity;
     const closing = new AbortController();

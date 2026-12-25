@@ -4408,6 +4408,7 @@ export function initSandboxRuntimeModular(): void {
     read: () => webAudio.readLevels(),
     // Cutroom's mixer hears a fader while it moves, before anything is saved.
     fade: (groupId, gain) => webAudio.fadeFader(groupId, gain),
+    silence: (groupId, silent) => webAudio.silenceGroup(groupId, silent),
     faders: (groupIds) => webAudio.faderGains(groupIds),
     pre: () => webAudio.readTrackInputLevels(),
     clearPre: () => webAudio.releaseTrackInputTaps(),
