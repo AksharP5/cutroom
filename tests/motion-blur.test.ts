@@ -197,7 +197,7 @@ ${clip("graded", half / 30)}
       while (state.status === "rendering" && Date.now() < deadline)
         await Bun.sleep(50);
       expect(state.error).toBeUndefined();
-      expect(state.renderer).toBe("capture");
+      expect(state.renderer).toBe("mixed");
 
       const pixels = await decode(state.outputPath);
       const size = WIDTH * HEIGHT * 3;
