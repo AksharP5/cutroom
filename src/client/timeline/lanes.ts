@@ -80,6 +80,7 @@ import {
   cssMilliseconds,
   pictureSound,
   rowsBetween,
+  spanBox,
 } from "./math";
 import type { Row, RowLayout, TrackClips } from "./math";
 import { addFromLibrary } from "../edit/library";
@@ -345,6 +346,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
     body: number;
     fine: boolean;
     top: number;
+    /** Where the playhead was at the press, which a cancelled drag goes back to. */
+    playhead: number;
   } | null>(null);
   /** An Alt press on a gain line or point, which a click turns into a point edit. */
   const pointClick = useRef<{ hit: Hit; x: number } | null>(null);
@@ -711,6 +714,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         }
         if (
           old?.automation !== clip.automation ||
+          old.duration !== clip.duration ||
           (hasResped && resped.current.has(clip.id))
         )
           speedChanged.push(clip);
@@ -800,15 +804,37 @@ export function useLaneGestures(options: LaneGestureOptions) {
       ) => {
         const move = at ? `translate(${at.x}px, ${at.y}px)` : "";
         const held = at ? `${move} scaleX(${at.scale})` : "";
-        if ((written.current.get(element) ?? "") === held) return;
+        const last = written.current.get(element) ?? "";
+        if (last === held) return;
         written.current.set(element, held);
         const isLabel = element.dataset.clipLabel !== undefined;
-        element.style.transform = isLabel ? move : held;
+        const isOutline = element.dataset.clipOutline !== undefined;
+        element.style.transform = isLabel
+          ? move
+          : isOutline && at
+            ? `${move} scaleX(1)`
+            : held;
+        // An outline is made as wide as the stretched clip, so its sides keep their thickness.
+        const outlined = before.get(id);
+        const stretched = [last, held].some(
+          (text) => text && !text.endsWith(" scaleX(1)"),
+        );
+        if (isOutline && outlined && stretched) {
+          const { width } = spanBox(
+            outlined.start,
+            outlined.duration,
+            clipGap(outlined.duration, ppf),
+          );
+          element.style.width = at ? `calc(${width} * ${at.scale})` : width;
+        }
         if (!isLabel) element.style.height = at ? `${at.height - 2}px` : "";
         element.toggleAttribute("data-held", at !== undefined);
-        // Brackets and an edit's translation follow the held clip's scale.
+        // An edit's translation follows the held clip's scale.
         if (!isLabel) {
-          element.style.setProperty("--k", String(at?.scale ?? 1));
+          element.style.setProperty(
+            "--k",
+            String(isOutline ? 1 : (at?.scale ?? 1)),
+          );
           return;
         }
         // A name is not stretched; a shortened clip shows as much of it as still fits.
@@ -869,7 +895,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
     for (const clip of speedChanged) {
       const old = before.get(clip.id);
-      if (old?.automation === clip.automation) resped.current.delete(clip.id);
+      if (old?.automation === clip.automation && old.duration === clip.duration)
+        resped.current.delete(clip.id);
       else resped.current.add(clip.id);
       const line = dom?.byId
         .get(clip.id)
@@ -888,6 +915,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
           if (Number(handle.dataset.speedFrame) !== absoluteFrame)
             handle.dataset.speedFrame = String(absoluteFrame);
           handle.toggleAttribute("data-on", absoluteFrame === playhead);
+          handle.hidden = frame < 0 || frame > clip.duration;
           handle.style.setProperty("--at", `${(frame / clip.duration) * 100}%`);
           handle.style.setProperty("--level", String(speedLevel(speed) * 100));
         },
@@ -904,10 +932,15 @@ export function useLaneGestures(options: LaneGestureOptions) {
       for (const curve of mix.querySelectorAll("path"))
         curve.setAttribute("d", path);
       const points = mix.querySelectorAll<HTMLElement>("[data-point]");
-      drawnPoints(clip, shown.fps, body).forEach(({ at, level }, index) => {
-        points[index]?.style.setProperty("--at", `${at}%`);
-        points[index]?.style.setProperty("--level", String(level));
-      });
+      drawnPoints(clip, shown.fps, body).forEach(
+        ({ at, level, hidden }, index) => {
+          const point = points[index];
+          if (!point) return;
+          point.style.setProperty("--at", `${at}%`);
+          point.style.setProperty("--level", String(level));
+          point.hidden = hidden;
+        },
+      );
       const fades = clipFades(clip);
       for (const edge of ["fadeIn", "fadeOut"] as const) {
         const handle = mix.querySelector<HTMLElement>(`[data-mix="${edge}"]`);
@@ -1722,7 +1755,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
     if (current.phase !== "dragging" || !ppf) return;
     if (current.intent.kind === "marquee") return drawMarquee();
     if (!active) return;
-    if (active.intent.kind === "gain" && current.intent.kind === "move") {
+    if (
+      (active.intent.kind === "gain" || active.intent.kind === "speedLine") &&
+      current.intent.kind === "move"
+    ) {
       active = beginDrag(
         active.timeline,
         current.intent,
@@ -1732,6 +1768,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       );
       drag.current = active;
       gain.current = null;
+      speedHeld.current = null;
       latest.current.lanes.current?.setAttribute("data-cursor", "move");
     }
     if (preview.current && refuseChanged(active.timeline, preview.current)) {
@@ -2034,11 +2071,16 @@ export function useLaneGestures(options: LaneGestureOptions) {
       outcome === "cancel" || conflict
         ? null
         : dragPreview(active, dragInput(active));
+    const before = preview.current && speedHeld.current?.playhead;
     settle(result, active.timeline);
     latest.current.onTrackDrag(false);
     // The playhead stays on a speed point where it was let go, on the frame the viewer showed.
     const held = active.intent;
-    if (held.kind !== "speed" || !result?.valid) return;
+    if (held.kind !== "speed") return;
+    if (!result?.valid) {
+      if (typeof before === "number") transport.seek(before);
+      return;
+    }
     const clip = findClipById(result.shown.clips, held.clipId);
     const point = clip && speedPoints(clip, timeline.fps)?.[held.index];
     if (point) transport.seek(clip.start + Math.round(point.frame));
@@ -2443,6 +2485,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
             body: box.height,
             fine: event.shiftKey,
             top: local(0, box.top).y,
+            playhead: playhead(),
           }
         : null;
     }
