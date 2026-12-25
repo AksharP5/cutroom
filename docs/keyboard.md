@@ -172,7 +172,7 @@ Shift+`/` does the same around the clip Q and W would act on, with its linked pa
 
 Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom.
 
-Ctrl+Alt+Shift+V starts recording a voiceover at the playhead, even with no track armed. Speak once it says Recording: until playback moves it says Starting, and stopping then saves nothing. While it records, that key, Space and K stop and save the take. Esc stops and asks before discarding it, even from a field.
+Ctrl+Alt+Shift+V starts recording a voiceover at the playhead, even with no track armed. Speak once it says Recording: until playback moves it says Starting, and stopping then saves nothing. While it records, that key, Space and K stop and save the take. The take keeps everything you said, even if playback falls behind on a busy computer; a notice then says how far, since later words can sit late against the picture. A take that runs past the end of the timeline keeps the rest in its file. Esc stops and asks before discarding it, even from a field.
 
 ## Source viewer
 

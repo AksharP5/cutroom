@@ -23,6 +23,7 @@ type Take = {
   duration: number;
   file: string | null;
   droppedMs: number;
+  notice: string;
 };
 type State =
   | { kind: "idle" }
@@ -77,6 +78,7 @@ type Transition = {
 
 const UploadSchema = z.object({ files: z.array(z.string()).length(1) });
 const DEVICE_KEY = "cutroom.voiceover.input";
+const NOTICED_LAG_SECONDS = 0.3;
 
 /** One project owns one armed microphone. Audio samples and meter updates stay outside React. */
 export function createVoiceoverSession(projectId: string) {
@@ -325,13 +327,13 @@ export function createVoiceoverSession(projectId: string) {
         mediaRevision: state.mediaRevision + 1,
       }));
       clearMessage();
-      if (left)
-        notify(
-          `Voiceover saved to ${compositionName(take.composition)}.`,
-          "info",
-        );
-      if (take.droppedMs)
-        notify(`${take.droppedMs} ms of microphone audio dropped`);
+      const notices = [
+        left && `Voiceover saved to ${compositionName(take.composition)}.`,
+        take.notice,
+        take.droppedMs && `${take.droppedMs} ms of microphone audio dropped`,
+      ].filter(Boolean);
+      if (notices.length)
+        notify(notices.join(" "), take.droppedMs ? "error" : "info");
     } catch (error) {
       if (disposed) return;
       transition("failed", { kind: "save-failed", track, take });
@@ -358,13 +360,18 @@ export function createVoiceoverSession(projectId: string) {
     transition("stop", { kind: "saving", track: recording.track });
     transport.dispatch({ type: "stop" });
     const { frame, fps } = useTransport.getState();
-    const duration = Math.min(
-      maxLength,
-      Math.max(1, (playedThrough ?? frame) - recording.start),
-    );
+    const played = (playedThrough ?? frame) - recording.start;
     useTransport.setState({ loop: recording.loop });
     try {
-      const captured = await microphone.finish(frameTime(duration, fps));
+      // The microphone times the take: playback can fall behind while the person keeps talking.
+      const heard = microphone.heard();
+      const duration = Math.min(
+        maxLength,
+        Math.max(1, played, Math.floor((heard * fps.num) / fps.den)),
+      );
+      const placed = frameTime(duration, fps);
+      const behind = heard - frameTime(played, fps);
+      const captured = await microphone.finish(Math.max(heard, placed));
       if (disposed) return;
       if (discard && (await confirmDiscard("recording"))) {
         if (disposed) return;
@@ -380,6 +387,12 @@ export function createVoiceoverSession(projectId: string) {
         duration,
         start: recording.start,
         file: null,
+        notice:
+          behind <= NOTICED_LAG_SECONDS
+            ? ""
+            : heard - placed > NOTICED_LAG_SECONDS
+              ? `Playback fell ${behind.toFixed(1)} s behind while you recorded, so the timeline ended before you did. The last ${(heard - placed).toFixed(1)} s are in the take's file, past the end of its clip.`
+              : `Playback fell ${behind.toFixed(1)} s behind while you recorded, so later words may sit late against the picture.`,
       });
     } catch (error) {
       if (!disposed) {

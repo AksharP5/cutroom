@@ -714,6 +714,89 @@ test("a take says Starting until playback moves, and keeps everything said once 
   await expect(page).not.toHaveURL(new RegExp(project.id));
 });
 
+test("a take keeps every word when playback falls behind, up to the end of the timeline", async ({
+  page,
+  request,
+}, info) => {
+  await referenceMicrophone(page);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Slow playback", duration: 8 },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const live = page.locator("iframe[data-live]");
+  await expect(live).toBeVisible();
+  const toast = page.locator(".toast");
+  const startAndFreeze = async () => {
+    await page.keyboard.press("Control+Alt+Shift+V");
+    await expect(recordingMark(page)).toBeVisible();
+    await page.waitForTimeout(500);
+    const preview = await (await live.elementHandle())!.contentFrame();
+    await preview!.evaluate(() => {
+      const until = performance.now() + 1500;
+      while (performance.now() < until);
+    });
+  };
+  const takes = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips.filter((clip) => clip.kind === "voiceover");
+
+  await startAndFreeze();
+  await page.waitForTimeout(500);
+  const lastFrameSaid = await page.evaluate(
+    () => window.microphoneReference.at(-1)!.frame,
+  );
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await takes()).length).toBe(1);
+  const [take] = await takes();
+  const samples = await pcm(join(project.path, take!.src!));
+  const blocks = await page.evaluate(() => window.microphoneReference);
+  const first = blocks[0]!.frame;
+  const said = new Int16Array(lastFrameSaid - first);
+  for (const block of blocks)
+    if (block.frame < lastFrameSaid)
+      said.set(
+        block.samples.map((sample) => Math.round(sample * 32767)),
+        block.frame - first,
+      );
+  const match = correlate(said, samples, 0, said.length - 7200);
+  expect(match.correlation).toBeGreaterThan(0.9999);
+  const lastWords = said.length - match.offset - 7200;
+  const kept = correlate(
+    said,
+    samples.subarray(lastWords, lastWords + 7200),
+    match.offset + lastWords,
+    match.offset + lastWords,
+  );
+  expect(kept.correlation).toBeGreaterThan(0.9999);
+  expect(take!.duration).toBeGreaterThanOrEqual(
+    Math.floor(((said.length - match.offset) / rate) * 30),
+  );
+  await expect(toast).toContainText(
+    /^Playback fell 1\.\d s behind while you recorded, so later words may sit late against the picture\./,
+  );
+  await page.screenshot({ path: info.outputPath("fell-behind.png") });
+
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await page.getByLabel("Go to time").pressSequentially("0500");
+  await page.keyboard.press("Enter");
+  await startAndFreeze();
+  await expect(toast).toContainText(
+    /the timeline ended before you did\. The last 1\.\d s are in the take's file/,
+  );
+  const last = (await takes()).find((clip) => clip.start === 150)!;
+  expect(last.duration).toBe(90);
+  expect(
+    (await pcm(join(project.path, last.src!))).length / rate,
+  ).toBeGreaterThan(4);
+});
+
 test("arming is exclusive, device choice persists, and microphone denial is explained", async ({
   page,
   request,
