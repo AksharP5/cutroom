@@ -361,6 +361,21 @@ export function Viewer({
     handoff.retiring,
   ]);
 
+  useEffect(() => {
+    const picture = handoff.confirmed;
+    const preview = picture && connections.current.get(picture.gen);
+    if (!preview || !pipelineActive) return;
+    const send = (frame: number | null) =>
+      preview.handBack(
+        frame === null ? null : frameTime(frame, useTransport.getState().fps),
+      );
+    send(usePipeline.getState().handsBackAt);
+    return usePipeline.subscribe(({ active, handsBackAt }, previous) => {
+      // Once it has handed back, the videos loaded for it are the ones on screen.
+      if (active && handsBackAt !== previous.handsBackAt) send(handsBackAt);
+    });
+  }, [pipelineActive, handoff.confirmed]);
+
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
     createViewerWait((message) =>

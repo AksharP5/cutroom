@@ -33,6 +33,8 @@ export const usePipeline = create(() => ({
   htmlUngraded: [] as readonly string[],
   drawn: [] as readonly string[],
   native: [] as readonly string[],
+  /** The next frame, close ahead, from which the preview draws the footage itself again. */
+  handsBackAt: null as number | null,
   /** Width over height of each clip's footage, as last drawn. */
   shapes: {} as Readonly<Record<string, number>>,
   sourceRefusals: {} as Readonly<Record<string, string>>,
