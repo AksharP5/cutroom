@@ -378,7 +378,7 @@ export function createTranscriptService(
   ) => {
     // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
     let review: {
-      shifted?: ReadonlySet<string>;
+      shifted?: ReadonlyMap<string, number>;
       marks?: CutMark[];
       movement?: Awaited<ReturnType<typeof editInWindow>>["movement"];
     } = {};
@@ -530,7 +530,7 @@ export function createTranscriptService(
         });
         ripples = edited.ripples;
         review = {
-          shifted: edited.shiftedClipIds,
+          shifted: edited.shiftedClips,
           marks: edited.marks,
           movement: edited.movement,
         };
