@@ -1143,6 +1143,13 @@ async function encodePartAttempt(
   };
   for (const [index, piece] of pieces.entries()) {
     const adjustments = piece.adjustmentCubes.map(gradeLookup);
+    // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
+    // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
+    const overTitle = piece.overTitleCubes.map(gradeLookup);
+    const rgb =
+      !!piece.foregrounds &&
+      (overTitle.length > 0 ||
+        piece.foregrounds.some((layer) => !("overlay" in layer)));
     const layers = [
       ...(piece.under ?? []).map((layer) => ({
         piece: layer,
@@ -1152,14 +1159,23 @@ async function encodePartAttempt(
     ];
     const fade = layers.findIndex((layer) => layer.piece.dissolve);
     const fading = layers[fade];
+    let page: string | null | undefined;
+    let base: string;
     if (fading?.piece.dissolve) {
       // The browser fades one picture with a linear opacity ramp over the ones beneath it, in
-      // RGB, then grades the blend: the stack drawn with that picture, blended with the stack
-      // drawn without it. The pictures above it open again for the second. blend's T counts this
-      // run's frames from 0 on every FFmpeg.
+      // RGB, then grades the blend: the stack drawn with that picture, laid over the stack drawn
+      // without it. The pictures above it open again for the second. The fade counts from the
+      // dissolve's own start, which can come before this run's.
       const { start, frames, edge } = fading.piece.dissolve;
-      const ramp = `(${piece.start - start}+floor(T*${fps.num}/${fps.den}+0.5))/${frames}`;
-      const opacity = edge === "in" ? ramp : `(1-${ramp})`;
+      const seconds = (count: number) =>
+        Number(((count * fps.den) / fps.num).toFixed(6));
+      const into = seconds(piece.start - start);
+      const ramp = [
+        "format=gbrap",
+        `setpts=round(PTS+${into}/TB)`,
+        `fade=t=${edge}:st=0:d=${seconds(frames)}:alpha=1`,
+        `setpts=round(PTS-${into}/TB)`,
+      ].join(",");
       const lower = stack(layers.slice(0, fade), [], true);
       const above = layers.slice(fade + 1);
       const covering = !fading.piece.placement && !fading.piece.still;
@@ -1179,30 +1195,22 @@ async function encodePartAttempt(
             `m${index}`,
           )}[u${index}]`,
         );
-      chains.push(
-        `[a${index}][${without}]${[`blend=all_expr=A*${opacity}+B*(1-${opacity})+0.5`, ...adjustments, ...delivered].join(",")}[p${index}]`,
+      chains.push(`[a${index}]${ramp}[f${index}]`);
+      base = `[${without}][f${index}]${["overlay=format=gbrp", ...adjustments, ...(rgb ? [] : delivered)].join(",")}`;
+    } else {
+      // Upper adjustments grade the transparent track composite, not the page behind it.
+      page = overTitle.length ? layers[0]!.piece.placement?.beneath : null;
+      if (page)
+        chains.push(
+          `color=c=black@0:s=${width}x${height}:r=${rate},format=gbrap,trim=end_frame=${piece.end - piece.start}[clear${index}]`,
+        );
+      base = stack(
+        layers,
+        adjustments,
+        rgb,
+        page ? `clear${index}` : undefined,
       );
-      continue;
     }
-    // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
-    // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
-    const overTitle = piece.overTitleCubes.map(gradeLookup);
-    const rgb =
-      !!piece.foregrounds &&
-      (overTitle.length > 0 ||
-        piece.foregrounds.some((layer) => !("overlay" in layer)));
-    // Upper adjustments grade the transparent track composite, not the page behind it.
-    const page = overTitle.length ? layers[0]!.piece.placement?.beneath : null;
-    if (page)
-      chains.push(
-        `color=c=black@0:s=${width}x${height}:r=${rate},format=gbrap,trim=end_frame=${piece.end - piece.start}[clear${index}]`,
-      );
-    const base = stack(
-      layers,
-      adjustments,
-      rgb,
-      page ? `clear${index}` : undefined,
-    );
     if (piece.mask) {
       const { path, digest } = piece.mask;
       let mask = maskInputs.get(path);
