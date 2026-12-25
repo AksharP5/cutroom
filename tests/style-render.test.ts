@@ -437,3 +437,89 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   180_000,
 );
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "linear, radial and conic gradients of several colours export as the preview draws them",
+  async () => {
+    const box = "position:absolute;left:60px;top:20px;width:200px;height:200px";
+    const project = await open("Gradients", {
+      css: `#line,#rings,#card .dial{${box}}#card{position:absolute;inset:0}`,
+      body: `<div id="line" class="clip" data-start="0" data-duration="1" data-track-index="0"></div>
+<div id="rings" class="clip" data-start="1" data-duration="1" data-track-index="0"></div>
+<div id="card" class="clip" data-start="2" data-duration="2" data-track-index="0"><div class="dial"></div></div>`,
+    });
+    const red = { color: "#ff0000", position: 0 };
+    const green = { color: "#00ff00", position: 25 };
+    const blue = { color: "#0000ff", position: 100 };
+    try {
+      await project.edit([
+        {
+          type: "setClip",
+          clipId: "line",
+          style: {
+            fill: { type: "linear", angle: 90, stops: [red, green, blue] },
+          },
+        },
+        {
+          type: "setClip",
+          clipId: "rings",
+          style: {
+            fill: {
+              type: "radial",
+              shape: "circle",
+              size: "closest-side",
+              stops: [red, green, blue],
+            },
+          },
+        },
+      ]);
+      const { version, parts } = z
+        .object({
+          result: z.object({
+            version: z.string(),
+            parts: z.array(z.object({ id: z.string() })),
+          }),
+        })
+        .parse(
+          (await project.call("layer_text_list", { clipId: "card" }))
+            .structuredContent,
+        ).result;
+      await project.call("layer_text_update", {
+        clipId: "card",
+        layerId: parts[0]!.id,
+        expectedVersion: version,
+        style: { fill: { type: "conic", stops: [red, green, blue] } },
+      });
+      const [line, rings, dial] = (await project.drawnTheSame([
+        15, 45, 90,
+      ])) as [Uint8Array, Uint8Array, Uint8Array];
+      const strongest = (frame: Uint8Array, x: number, y: number) => {
+        const pixel = at(frame, x, y);
+        return ["red", "green", "blue"][pixel.indexOf(Math.max(...pixel))];
+      };
+      expect([64, 110, 256].map((x) => strongest(line, x, 120))).toEqual([
+        "red",
+        "green",
+        "blue",
+      ]);
+      expect([160, 185, 256].map((x) => strongest(rings, x, 120))).toEqual([
+        "red",
+        "green",
+        "blue",
+      ]);
+      // Clockwise from the top: just past it, a quarter round, and just before it again.
+      expect(
+        (
+          [
+            [165, 30],
+            [250, 120],
+            [155, 30],
+          ] as const
+        ).map(([x, y]) => strongest(dial, x, y)),
+      ).toEqual(["red", "green", "blue"]);
+    } finally {
+      await project.close();
+    }
+  },
+  180_000,
+);

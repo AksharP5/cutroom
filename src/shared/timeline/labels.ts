@@ -513,6 +513,7 @@ export function editLabel(
                   );
                   continue;
                 }
+                const { fill } = command.style;
                 const line =
                   field === "stroke" || field === "border"
                     ? command.style[field]
@@ -521,15 +522,20 @@ export function editLabel(
                   value !== null &&
                   (line
                     ? `${line.color}, ${line.width} px`
-                    : typeof value === "boolean"
-                      ? value
-                        ? "on"
-                        : "off"
-                      : Object.values(
-                          styleDeclarations(
-                            ElementStyleSchema.parse({ [field]: value }),
-                          ),
-                        ).find((declaration) => declaration !== null));
+                    : field === "fill" &&
+                        typeof fill === "object" &&
+                        fill &&
+                        "type" in fill
+                      ? `a ${fill.type} gradient of ${fill.stops.length} colours`
+                      : typeof value === "boolean"
+                        ? value
+                          ? "on"
+                          : "off"
+                        : Object.values(
+                            styleDeclarations(
+                              ElementStyleSchema.parse({ [field]: value }),
+                            ),
+                          ).find((declaration) => declaration !== null));
                 parts.push(
                   written ? `Set ${name} to ${written}` : `Reset ${name}`,
                 );

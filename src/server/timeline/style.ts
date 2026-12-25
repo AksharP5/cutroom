@@ -202,9 +202,37 @@ const px = (value: string) => {
   const found = PIXELS.exec(value);
   return found ? Number(found[1]) : undefined;
 };
-const GRADIENT = exact(
+const PLAIN_GRADIENT = exact(
   `linear-gradient\\((${NUMBER})deg, (${HEX}), (${HEX})\\)`,
 );
+const AT = `at (?<x>${NUMBER})% (?<y>${NUMBER})%`;
+const GRADIENT = exact(
+  `(?<repeat>repeating-)?(?:(?<linear>linear)-gradient\\((?<angle>${NUMBER})deg|(?<radial>radial)-gradient\\((?<shape>[a-z]+) (?<size>[a-z-]+) ${AT}|(?<conic>conic)-gradient\\(from (?<from>${NUMBER})deg ${AT.replaceAll("?<", "?<c")})(?<stops>(?:, ${HEX} ${NUMBER}%)+)\\)`,
+);
+/** A gradient as `gradientCss` writes it; the schema judges its values. */
+function readGradient(value: string) {
+  const plain = PLAIN_GRADIENT.exec(value);
+  if (plain) return { angle: Number(plain[1]), from: plain[2], to: plain[3] };
+  const found = GRADIENT.exec(value)?.groups;
+  if (!found) return;
+  const { linear, radial, conic, shape, size } = found;
+  return {
+    type: linear ?? radial ?? conic,
+    ...(!radial && { angle: Number(found["angle"] ?? found["from"]) }),
+    ...(radial && { shape, size }),
+    ...(!linear && {
+      x: Number(found["x"] ?? found["cx"]),
+      y: Number(found["y"] ?? found["cy"]),
+    }),
+    repeat: found["repeat"] !== undefined,
+    stops: found["stops"]!.slice(2)
+      .split(", ")
+      .map((stop) => {
+        const [color, position] = stop.split(" ");
+        return { color, position: Number.parseFloat(position!) };
+      }),
+  };
+}
 const FILTER = exact(
   `(?:drop-shadow\\((${NUMBER})px (${NUMBER})px (${NUMBER})px (${HEX})\\))? ?(?:blur\\((${NUMBER})px\\))?`,
 );
@@ -272,14 +300,7 @@ const READERS: Partial<
   "text-align": (value) => ({ textAlign: value }),
   "text-transform": (value) => ({ textTransform: value }),
   "-webkit-text-stroke": (value) => ({ stroke: line(value, 2) }),
-  background: (value) => {
-    const gradient = GRADIENT.exec(value);
-    return {
-      fill: gradient
-        ? { angle: Number(gradient[1]), from: gradient[2], to: gradient[3] }
-        : value,
-    };
-  },
+  background: (value) => ({ fill: readGradient(value) ?? value }),
   outline: (value) => ({ border: line(value) }),
   "border-radius": (value) => ({ borderRadius: readCorners(value) }),
   filter: (value) => {
@@ -340,7 +361,11 @@ export function readElementStyle(style: string | undefined): ElementStyle {
       read = { ...read, ...parsed.data };
   }
   for (const value of Object.values(read))
-    if (typeof value === "object") Object.freeze(value);
+    if (typeof value === "object") {
+      Object.freeze(value);
+      if ("stops" in value) value.stops.forEach(Object.freeze);
+      if ("stops" in value) Object.freeze(value.stops);
+    }
   const frozen = Object.keys(read).length
     ? Object.freeze(read)
     : EMPTY_ELEMENT_STYLE;

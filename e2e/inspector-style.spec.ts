@@ -332,6 +332,130 @@ for (const [shape, width, height] of [
     expect(await source()).toBe(saved);
   });
 
+for (const [shape, width, height] of [
+  ["landscape", 1920, 1080],
+  ["portrait", 1080, 1920],
+] as const)
+  test(`a gradient a ${shape} page draws takes, moves and drops colours on its bar, one undo step at a time`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const project = ProjectSchema.parse(
+      await (
+        await request.post("/api/cutroom/projects", {
+          data: { name: "Gradient", width, height, duration: 4 },
+        })
+      ).json(),
+    );
+    const index = join(project.path, "index.html");
+    const saved = (await readFile(index, "utf8"))
+      .replace(
+        "</style>",
+        `#plate{position:absolute;left:8%;top:12%;width:600px;height:400px;background:linear-gradient(to right,#ff0000,#0000ff)}
+</style>`,
+      )
+      .replace(
+        /(<main[^>]*>)[^]*<\/main>/,
+        `$1
+<div id="plate" class="clip" data-start="0" data-duration="4" data-track-index="2"></div>
+</main>`,
+      );
+    await writeFile(index, saved);
+    await page.goto(`/#project/${project.id}`);
+    await waitForPreview(page);
+    const { inspector, type, choose } = controls(page);
+    await page.locator('.tl-lanes [data-clip="plate"]').click();
+    await inspector.locator("summary", { hasText: /^Style$/ }).click();
+    const source = () => readFile(index, "utf8");
+    const image = () =>
+      shown(page, "plate").evaluate(
+        (element) => getComputedStyle(element).backgroundImage,
+      );
+    const files: string[] = [];
+    /** One change, which must write exactly this fill. */
+    const step = async (fill: string, act: () => Promise<void>) => {
+      files.push(await source());
+      await act();
+      await expect
+        .poll(source)
+        .toBe(
+          saved.replace(
+            'data-track-index="2"',
+            `data-track-index="2" style="background: ${fill}"`,
+          ),
+        );
+    };
+    const angle = inspector.getByRole("textbox", { name: "Angle" });
+    await expect(angle).toHaveValue("90°");
+    await expect(angle).toHaveAccessibleDescription("Not set here");
+    const stops = inspector.getByRole("slider");
+    await expect(stops).toHaveCount(2);
+
+    // A click on the bar adds the colour drawn there.
+    const bar = (await inspector.locator(".inspector-gradient").boundingBox())!;
+    const y = bar.y + bar.height / 2;
+    const x = (percent: number) => bar.x + (bar.width * percent) / 100;
+    await step(
+      "linear-gradient(90deg, #ff0000 0%, #800080 50%, #0000ff 100%)",
+      () => page.mouse.click(x(50), y),
+    );
+    await step(
+      "linear-gradient(90deg, #ff0000 0%, #00ff00 50%, #0000ff 100%)",
+      () => type("Gradient colour hex", "#00ff00"),
+    );
+
+    // A drag shows at once and saves once, and Esc in the middle of one puts the colour back.
+    await page.mouse.move(x(50), y);
+    await page.mouse.down();
+    await page.mouse.move(x(80), y, { steps: 4 });
+    await expect.poll(image).toContain("rgb(0, 255, 0) 80%");
+    expect(await source()).toContain("#00ff00 50%");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect.poll(image).toContain("rgb(0, 255, 0) 50%");
+    expect(await source()).toContain("#00ff00 50%");
+    await step(
+      "linear-gradient(90deg, #ff0000 0%, #00ff00 80%, #0000ff 100%)",
+      async () => {
+        await page.mouse.move(x(50), y);
+        await page.mouse.down();
+        await page.mouse.move(x(80), y, { steps: 4 });
+        await page.mouse.up();
+      },
+    );
+    await step(
+      "linear-gradient(90deg, #ff0000 0%, #00ff00 90%, #0000ff 100%)",
+      () => stops.nth(1).press("Shift+ArrowRight"),
+    );
+    await step(
+      "radial-gradient(ellipse farthest-corner at 50% 50%, #ff0000 0%, #00ff00 90%, #0000ff 100%)",
+      () => choose("Gradient type", "Radial"),
+    );
+    await step(
+      "radial-gradient(ellipse farthest-corner at 20% 50%, #ff0000 0%, #00ff00 90%, #0000ff 100%)",
+      () => type("Centre X", "20"),
+    );
+    // Delete takes the colour, not the clip.
+    await stops.nth(1).focus();
+    await step(
+      "radial-gradient(ellipse farthest-corner at 20% 50%, #ff0000 0%, #0000ff 100%)",
+      () => page.keyboard.press("Delete"),
+    );
+    await step(
+      "radial-gradient(ellipse farthest-corner at 20% 50%, #0000ff 0%, #ff0000 100%)",
+      () => inspector.getByRole("button", { name: "Reverse gradient" }).click(),
+    );
+    await expect(
+      inspector.getByRole("button", { name: "Remove colour" }),
+    ).toBeDisabled();
+    for (const file of files.reverse()) {
+      await historyStep(page, "Undo");
+      await expect.poll(source).toBe(file);
+    }
+    expect(await source()).toBe(saved);
+  });
+
 test("a corner dragged on footage rounds the picture before it is let go", async ({
   page,
   request,
