@@ -96,6 +96,9 @@ export function adjustmentCapture(index: typeof spanIndex) {
       };
     };
     __player?: { getTime(): number; isPlaying(): boolean };
+    __HF_VIRTUAL_TIME__?: {
+      originalSetTimeout(callback: () => void, ms: number): number;
+    };
   };
   type CaptureCanvas = HTMLCanvasElement & { requestPaint(): void };
   type CaptureContext = CanvasRenderingContext2D & {
@@ -210,7 +213,10 @@ export function adjustmentCapture(index: typeof spanIndex) {
   const loads = new Map<string, Promise<unknown>>();
   // Held, so a style that names a picture again finds it still loaded.
   const pictures: HTMLImageElement[] = [];
-  const sharedSheets = new WeakSet<CSSStyleSheet>();
+  // No event says that a stylesheet imported by another has loaded, and an export holds the page's timers.
+  const wait: (check: () => void, ms: number) => unknown =
+    win.__HF_VIRTUAL_TIME__?.originalSetTimeout ?? setTimeout.bind(window);
+  const sharedStyles = new WeakSet<CSSStyleSheet | CSSRule>();
 
   const load = (url: string) => {
     if (loads.has(url)) return;
@@ -242,24 +248,85 @@ export function adjustmentCapture(index: typeof spanIndex) {
 
   const shareRules = (rules: CSSRuleList, base: string) => {
     for (const rule of rules) {
-      if (rule instanceof CSSStyleRule || rule instanceof CSSKeyframeRule)
+      if (rule instanceof CSSImportRule) {
+        shareImport(rule);
+        continue;
+      }
+      // Reading every style each time is slow, so a script's later change counts for backgrounds alone.
+      if (
+        (rule instanceof CSSStyleRule || rule instanceof CSSKeyframeRule) &&
+        (!sharedStyles.has(rule) || rule.style.backgroundImage)
+      ) {
+        sharedStyles.add(rule);
         shareStyle(rule.style, base);
+      }
       if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList)
         shareRules(rule.cssRules, base);
     }
   };
 
+  /** Swaps an import for one that loads with CORS. The page keeps the first until the other is ready. */
+  function shareImport(rule: CSSImportRule) {
+    const { styleSheet, parentStyleSheet: parent } = rule;
+    try {
+      if (styleSheet) {
+        shareRules(styleSheet.cssRules, styleSheet.href ?? document.baseURI);
+        return;
+      }
+    } catch {
+      // Another origin's, like a linked stylesheet.
+    }
+    if (!parent || sharedStyles.has(rule)) return;
+    sharedStyles.add(rule);
+    if (rule.supportsText && !CSS.supports(rule.supportsText)) return;
+    const text = rule.cssText.replace(
+      /url\("(?:[^"\\]|\\.)*"(?=\))/,
+      "$& cross-origin(anonymous)",
+    );
+    if (text === rule.cssText) return;
+    const at = [...parent.cssRules].indexOf(rule) + 1;
+    parent.insertRule(text, at);
+    const copy = parent.cssRules[at] as CSSImportRule;
+    sharedStyles.add(copy);
+    loads.set(
+      `import ${loads.size}`,
+      new Promise<void>((resolve) => {
+        // One that never loads, such as a stylesheet that imports itself, is given up on.
+        let checks = 1000;
+        const check = () => {
+          if (!copy.styleSheet && checks--) {
+            wait(check, 10);
+            return;
+          }
+          let spare = rule;
+          try {
+            shareRules(copy.styleSheet!.cssRules, copy.styleSheet!.href!);
+          } catch {
+            spare = copy;
+          }
+          const index = [...parent.cssRules].indexOf(spare);
+          if (index >= 0) parent.deleteRule(index);
+          resolve();
+        };
+        wait(check, 0);
+      }),
+    );
+  }
+
   function shareSheet(sheet: CSSStyleSheet) {
-    if (sharedSheets.has(sheet)) return;
-    sharedSheets.add(sheet);
     let rules;
     try {
       rules = sheet.cssRules;
     } catch {
       // A linked stylesheet is another origin's too, so its rules open once it loads with CORS.
       const link = sheet.ownerNode;
-      if (!(link instanceof HTMLLinkElement) || link.crossOrigin !== null)
+      if (
+        sharedStyles.has(sheet) ||
+        !(link instanceof HTMLLinkElement) ||
+        link.crossOrigin !== null
+      )
         return;
+      sharedStyles.add(sheet);
       const copy = document.createElement("link");
       for (const { name, value } of link.attributes)
         copy.setAttribute(name, value);
@@ -286,6 +353,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
 
   const shareImages = () => {
     for (const sheet of document.styleSheets) shareSheet(sheet);
+    for (const sheet of document.adoptedStyleSheets) shareSheet(sheet);
     for (const { capture } of scenes.values()) {
       for (const element of capture.querySelectorAll<HTMLElement | SVGElement>(
         '[style*="url("]',
