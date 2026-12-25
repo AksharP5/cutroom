@@ -281,7 +281,7 @@ export async function exportResolve(
       layer: LayerTrack,
       output: { directory: string; filename: string },
       index: number,
-      total: number,
+      layers: readonly LayerTrack[],
       scenesHeard: ReadonlySet<string>,
     ) => Promise<string>;
     /**
@@ -658,7 +658,7 @@ async function writePackage(
         layer,
         { directory: join(folder, "Layers"), filename },
         index,
-        layers.length,
+        layers,
         new Set(heard.map(({ id }) => id)),
       );
     // A scene whose sound can't be mixed still has a picture to deliver.
