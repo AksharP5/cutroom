@@ -359,7 +359,7 @@ export function createVoiceoverSession(projectId: string) {
         if (disposed) return;
         settle(recording.track);
         clearMessage();
-        notify("Voiceover take discarded.");
+        notify("Voiceover take discarded.", "info");
         return;
       }
       if (disposed) return;
@@ -477,7 +477,7 @@ export function createVoiceoverSession(projectId: string) {
         releaseMicrophone();
       settle(state.track);
       clearMessage();
-      notify("Voiceover take discarded.");
+      notify("Voiceover take discarded.", "info");
     },
     download() {
       const state = get().state;

@@ -1445,7 +1445,9 @@ for (const audio of ["occupied", "locked"] as const)
         .getByRole("dialog", { name: "Discard voiceover take?" })
         .getByRole("button", { name: "Discard take", exact: true })
         .click();
-      await expect(page.locator(".toast")).toContainText("discarded");
+      await expect(
+        page.getByRole("status").filter({ hasText: "discarded" }),
+      ).toBeVisible();
       expect(await takes()).toEqual([]);
       // The new track was never made, so nothing on screen could disarm it.
       await expect
