@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
 import type { Request } from "@playwright/test";
 import { ProjectDocumentSchema, ProjectSchema } from "../src/shared/project";
@@ -717,6 +718,7 @@ test("playback keeps its sound and its place when a pending preview is replaced 
   await writeFile(index, source("Held first"));
   await expect(candidate.locator("#title")).toHaveText("Held first");
   await expect(live.locator("#title")).toHaveText("Before");
+  await hurryDeadlines(page);
   await writeFile(index, source("Held second"));
   await expect(candidate.locator("#title")).toHaveText("Held second");
   await expect(live.locator("#title")).toHaveText("Before");
@@ -724,7 +726,7 @@ test("playback keeps its sound and its place when a pending preview is replaced 
     page
       .getByRole("alert")
       .filter({ hasText: /^The preview did not .* in time\./ }),
-  ).toBeVisible({ timeout: 60_000 });
+  ).toBeVisible({ timeout: 25_000 });
   await expect(page.locator("iframe")).toHaveCount(1);
   await expect(live.locator("#title")).toHaveText("Before");
   await page.waitForTimeout(500);
