@@ -4846,31 +4846,22 @@ function installPreviewBridge(
         adjustment.resize(data.scale);
       return;
     }
-    // A strip muted or soloed: heard now, before the saved mix arrives.
-    if (data.action === "mix-silence") {
-      if (
-        !("strip" in data) ||
-        typeof data.strip !== "string" ||
-        !("silent" in data) ||
-        typeof data.silent !== "boolean"
-      )
-        return;
-      const group = groupOf(data.strip);
-      if (group) win.__hf?.audioMeter?.silence(group, data.silent);
-      return;
-    }
-    // A mixer fader on its way: heard now, saved on release. It never moves the playhead.
+    // A mixer fader on its way, or a mute or solo: heard now, before it is saved. It never moves
+    // the playhead.
     if (data.action === "mix-draft") {
+      if (!("strip" in data) || typeof data.strip !== "string") return;
+      const group = groupOf(data.strip);
+      if ("silent" in data && typeof data.silent === "boolean") {
+        if (group) win.__hf?.audioMeter?.silence(group, data.silent);
+        return;
+      }
       if (
         !("volume" in data) ||
         typeof data.volume !== "number" ||
         !Number.isFinite(data.volume) ||
-        data.volume < 0 ||
-        !("strip" in data) ||
-        typeof data.strip !== "string"
+        data.volume < 0
       )
         return;
-      const group = groupOf(data.strip);
       if (group) win.__hf?.audioMeter?.fade(group, data.volume);
       if (data.strip !== "main") return;
       // Main's draft is its whole gain. This document already plays its saved Main gain, the
