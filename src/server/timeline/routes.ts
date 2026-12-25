@@ -178,6 +178,7 @@ import {
   resizeHosts,
 } from "../captions/project";
 import { linkedBoxes } from "../hyperframes/linkedFootage";
+import { titleNotices } from "./titleNotice";
 import {
   TimelineReplyFormatSchema,
   agentEditReply,
@@ -1187,6 +1188,16 @@ export function createTimelineRoutes(
         audioTail = { clipIds: overhang.map((clip) => clip.id), pictureEnd };
         notices.add(`Audio runs ${by} past the picture.`);
       }
+    }
+    if (agent) {
+      const named = new Set(
+        batch.commands.flatMap((command) =>
+          command.type === "setClip" ? [command.clipId] : [],
+        ),
+      );
+      for (const [id, origin] of origins) if ("insert" in origin) named.add(id);
+      for (const notice of titleNotices(written, size ?? frame, named))
+        notices.add(notice);
     }
     if (!timelineReadbackMatches(written, timeline))
       throw new TimelineError(

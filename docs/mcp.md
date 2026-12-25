@@ -411,6 +411,8 @@ A title is words on screen with a preset entrance and exit: a lower third, a nam
 | `in`       | `{ "preset": "none" \| "fade" \| "slide" \| "scale" \| "wipe", "frames": n }`         | fade, 0.4 s  |
 | `out`      | the same                                                                              | fade, 0.3 s  |
 
+When a title you add or change looks to cover the speaker's head in a synced camera's picture, the reply's `notices` names the title and the time. The head is where the file's `head` box is (see `setSource`), or the middle of the picture when it has none.
+
 A title added in the editor with Alt+Shift+T has `"in": { "preset": "none" }` and the default `out`, so it is visible from its first frame. Send the same `in` to match its entrance.
 
 The lower positions put the title's bottom edge 27% up a wide or square frame, above two caption lines, and 10% up a vertical one. Without `size`, a new title gets one that suits the frame: 64 px on 1920x1080, 128 px on 3840x2160, 64 px on 1080x1080 and 104 px on 1080x1920. A size you send, and the size of a title already on the timeline, never change by themselves. `font: null` uses Instrument Sans where the timeline declares it and Inter otherwise. A font no `@font-face` rule declares is refused with the declared families. New projects declare Instrument Sans, Oswald, Fraunces and Martian Mono; add others with [`fonts_add`](#fonts).
