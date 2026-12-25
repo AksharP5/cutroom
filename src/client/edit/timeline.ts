@@ -2193,12 +2193,15 @@ export function stepHistory(
   expectedHistoryId?: string,
   withEntries?: string[],
   skip?: true,
-) {
+): Promise<boolean | undefined> {
   if (
     useTimeline.getState().projectId === projectId &&
     confirmedHistory.historyUnavailable
   )
     return Promise.resolve(false);
+  // A cut or paste still waiting for its copy has made no edit yet, and this press follows it.
+  if (clipboardEditing?.projectId === projectId && !expectedHistoryId)
+    return clipboardEditing.made.then(() => stepHistory(projectId, step));
 
   const nextId = (history: typeof emptyHistory) =>
     (step === "undo" ? history.nextUndo : history.nextRedo)?.id ?? null;
@@ -2582,6 +2585,9 @@ export function stepHistory(
 /** Whether clips have been copied in this project, so a paste has something to place. */
 export const hasClipboard = (projectId: string) => clipboardIds.has(projectId);
 
+/** The last cut or paste, from its press until its edit is on screen or refused. */
+let clipboardEditing: { projectId: string; made: Promise<void> } | null = null;
+
 /** Clipboard keys serialize copy/cut/paste, including a paste pressed before copy has answered. */
 export function clipboardEdit(
   projectId: string,
@@ -2593,6 +2599,19 @@ export function clipboardEdit(
   const epoch = currentRefusalEpoch();
   const clipIds = [...selection.ids];
   const seen = view?.timeline;
+  const made = Promise.withResolvers<void>();
+  if (action !== "copy") {
+    const editing = { projectId, made: made.promise };
+    clipboardEditing = editing;
+    void made.promise.then(() => {
+      if (clipboardEditing === editing) clipboardEditing = null;
+    });
+  }
+  const edit: typeof editTimeline = (...args) => {
+    const saved = editTimeline(...args);
+    made.resolve();
+    return saved;
+  };
   clipboardTask = clipboardTask
     .then(async () => {
       if (action === "copy" || action === "cut" || action === "rippleCut") {
@@ -2615,7 +2634,7 @@ export function clipboardEdit(
         } as const;
         const cut = async () =>
           stillOpen(composition) &&
-          editTimeline(
+          edit(
             projectId,
             action === "cut" ? "Cut clips" : "Ripple cut clips",
             () => [remove],
@@ -2692,7 +2711,7 @@ export function clipboardEdit(
         if (!copied || !source) return;
         let skippedSpeed = 0;
         let noChanges = false;
-        const accepted = await editTimeline(
+        const accepted = await edit(
           projectId,
           "Paste attributes",
           (timeline) => {
@@ -2731,7 +2750,7 @@ export function clipboardEdit(
           );
         return;
       }
-      await editTimeline(
+      await edit(
         projectId,
         "Pasted clips",
         () => [{ type: "paste", clipboardId, at, mode: action }],
@@ -2777,7 +2796,8 @@ export function clipboardEdit(
         return;
       }
       showToast(message);
-    });
+    })
+    .finally(made.resolve);
 }
 
 /** Only this tab's edits may show feedback through the live project event. */
