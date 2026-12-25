@@ -11,6 +11,7 @@ import { z } from "zod";
 import {
   MEDIA_TRASH,
   MediaImportResultSchema,
+  MediaTrashSchema,
   isHeic,
   isMediaItem,
   mediaKind,
@@ -19,7 +20,11 @@ import {
   needsVideoProxy,
   previewMediaPath,
 } from "../../shared/media";
-import type { MediaImportResult, MediaInfo } from "../../shared/media";
+import type {
+  MediaImportResult,
+  MediaInfo,
+  MediaTrash,
+} from "../../shared/media";
 import type { TimelineView } from "../../shared/timeline/schema";
 import { trackLabel } from "../../shared/timeline/apply";
 import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
@@ -35,6 +40,7 @@ import {
 import { useOfflineMedia } from "../edit/offlineMedia";
 import { usePreparation } from "../edit/preparation";
 import { newTimeline } from "../edit/compositions";
+import { formatBytes } from "../edit/RendersList";
 import { placeAtPlayhead, playheadPlacementFrame } from "../edit/placeMedia";
 import { addMediaVersion, versionMediaTarget } from "../edit/versions";
 import { clipName } from "../../shared/timeline/labels";
@@ -47,6 +53,7 @@ import {
 import {
   currentCompositionEpoch,
   isNavigatingComposition,
+  loadTimeline,
   stepHistory,
   useTimeline,
 } from "../edit/timeline";
@@ -700,6 +707,8 @@ export function MediaPanel({
     uses: number;
     keyboard: boolean;
   }>();
+  const [trash, setTrash] = useState<MediaTrash>();
+  const [emptying, setEmptying] = useState(false);
   const keepButton = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -844,6 +853,26 @@ export function MediaPanel({
   }, [load, revision]);
 
   useEffect(() => {
+    const request = new AbortController();
+    const timer = setTimeout(
+      () =>
+        void api(`${cutroomUrl}/media/trash`, MediaTrashSchema, {
+          signal: request.signal,
+        })
+          .then(setTrash)
+          .catch((error: unknown) => {
+            if (!request.signal.aborted)
+              console.warn("The trash size could not be read", error);
+          }),
+      150,
+    );
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [cutroomUrl, revision]);
+
+  useEffect(() => {
     const path = focusNext.current;
     if (
       path === undefined ||
@@ -975,6 +1004,20 @@ export function MediaPanel({
           : null,
         { tone: "info", transient: true },
       );
+    }).catch(failed);
+  }
+
+  function emptyTrash() {
+    return change(async () => {
+      setTrash(
+        await api(
+          `${cutroomUrl}/media/trash`,
+          MediaTrashSchema,
+          json("DELETE"),
+        ),
+      );
+      // Undo now passes over the removals, so its next step is read again.
+      await loadTimeline(projectId, new AbortController().signal);
     }).catch(failed);
   }
 
@@ -1456,6 +1499,49 @@ export function MediaPanel({
           </ul>
         )}
       </div>
+      {showing === "media" && !!trash?.files && (
+        <div className="media-trash">
+          <span>
+            Trash <span className="mono">{formatBytes(trash.bytes)}</span>
+          </span>
+          <button
+            className="text-button quiet"
+            aria-label="Empty trash"
+            onClick={() => setEmptying(true)}
+          >
+            Empty
+          </button>
+        </div>
+      )}
+      {emptying && trash && (
+        <Modal
+          title="Empty trash?"
+          onClose={() => setEmptying(false)}
+          initialFocus={keepButton}
+        >
+          <p className="media-confirm">
+            {`This deletes ${trash.files === 1 ? "1 file" : `${trash.files} files`} (${formatBytes(trash.bytes)}) from the project's ${MEDIA_TRASH} folder. Undo cannot bring ${trash.files === 1 ? "it" : "them"} back.`}
+          </p>
+          <footer className="modal-actions">
+            <button
+              ref={keepButton}
+              className="secondary-button"
+              onClick={closeModal}
+            >
+              Keep files
+            </button>
+            <button
+              className="secondary-button media-confirm-remove"
+              onClick={() => {
+                setEmptying(false);
+                void emptyTrash();
+              }}
+            >
+              Empty trash
+            </button>
+          </footer>
+        </Modal>
+      )}
       {used && (
         <Modal
           title={`Remove ${fileName(used.path)}?`}
