@@ -8,7 +8,8 @@
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 // A Play from where nothing has played yet waits for the media there to have data before the
-// clock starts. Saved sounds join a playing mix without restarting it.
+// clock starts. Saved sounds join a playing mix without restarting it. While playback waits for a
+// clip, another clip's metadata does not place that clip again.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -2939,6 +2940,8 @@ export function initSandboxRuntimeModular(): void {
       state.tornDown ||
       previewSeek?.time !== undefined ||
       clock.isPlaying() ||
+      // Placing them all again would restart the seek of a clip the film waits for.
+      (bufferingFor.length > 0 && !bufferingFor.includes(el)) ||
       isRenderMode(el) ||
       window.__cutroomEditMedia?.has(el)
     )

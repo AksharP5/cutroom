@@ -3950,7 +3950,7 @@ function installPreviewBridge(
               if (
                 rest
                   ? editingProxyPath(video) || !restsOn(video, rest)
-                  : !asked.has(video)
+                  : video.readyState > 0 && !asked.has(video)
               ) {
                 mediaTime.set.call(
                   video,
