@@ -306,6 +306,7 @@ async function directPlan(
   options: RenderOptions,
   sources: Record<string, string> | undefined,
   output: ExportRequest | undefined,
+  signal: AbortSignal,
 ): Promise<
   | {
       plan: DirectPlan;
@@ -381,7 +382,7 @@ async function directPlan(
   const plan =
     "reason" in planned
       ? planned
-      : await placeStills(planned, options.project.dir);
+      : await placeStills(planned, options.project.dir, signal);
   if ("reason" in plan) {
     console.info(`Exporting with frame capture: ${plan.reason}.`);
     return plan;
@@ -917,7 +918,7 @@ export function createRenderWorkers(configuration: {
             })) ?? null);
         if (isCancelling()) return;
         const planned = useDirect
-          ? await directPlan(options, sources, output)
+          ? await directPlan(options, sources, output, cancellation.signal)
           : undefined;
         const direct = planned && "plan" in planned ? planned : undefined;
         const nvenc =

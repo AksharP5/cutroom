@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
@@ -18,7 +18,9 @@ import {
   WIDTH,
   command,
   decode,
+  pngWith,
   source,
+  withOrientation,
 } from "./export-fixture";
 
 const fps = { num: 30, den: 1 };
@@ -39,7 +41,7 @@ function clip(
   const motion = keyframesAttribute(keyframes, fps);
   if (motion) motions.add(motion);
   const attributes = `id="${id}" src="${src}" style="${box}${style}" data-start="${seconds(start)}" data-duration="${seconds(end - start)}" data-track-index="${track}"${motion ? ` data-cutroom-keyframes="${motion}"` : ""}`;
-  return src.endsWith(".png")
+  return /\.(png|jpg|webp)$/.test(src)
     ? `<img class="clip" ${attributes}>`
     : `<video muted data-media-start="${seconds(start)}" ${attributes}></video>`;
 }
@@ -50,7 +52,11 @@ const look = (track: number, start: number, end: number) =>
 async function compare(
   end: number,
   clips: string[],
-  { head = "", drawn = "direct" as "direct" | "layered" } = {},
+  {
+    head = "",
+    drawn = "direct" as "direct" | "layered",
+    prepare = async (_root: string) => {},
+  } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "export-move-"));
   const scratchDir = `${root}-scratch`;
@@ -74,6 +80,7 @@ async function compare(
         ...["-vf", UNTAGGED_RGB, "-frames:v", "1", join(root, "logo.png")],
       ]),
     ]);
+    await prepare(root);
     // The same shot as a phone saves it in HDR, larger than the frame.
     await command([
       ...["ffmpeg", "-v", "error", "-i", join(root, "b.mp4"), "-vf"],
@@ -216,6 +223,53 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       }),
       look(2, 10, 50),
     ]),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "photos with a wide colour gamut, stored sideways or saved as WebP export from the source as frame capture draws them",
+  () =>
+    compare(
+      40,
+      [
+        clip("under", "a.mp4", 0, [0, 40]),
+        clip("wide", "wide.png", 1, [2, 14]),
+        clip("sideways", "sideways.jpg", 1, [14, 26], null, ";scale:0.8"),
+        clip("webp", "logo.webp", 1, [26, 38], null, ";scale:0.6"),
+        look(2, 8, 32),
+      ],
+      {
+        async prepare(root) {
+          const photo = join(root, "photo.png");
+          // The Display P3 primaries, as x and y of white, red, green and blue, times 100,000.
+          const primaries = Buffer.alloc(32);
+          [31270, 32900, 68000, 32000, 26500, 69000, 15000, 6000].forEach(
+            (value, index) => primaries.writeUInt32BE(value, index * 4),
+          );
+          await writeFile(
+            join(root, "wide.png"),
+            pngWith(
+              pngWith(await readFile(photo), "cHRM", primaries),
+              "gAMA",
+              Buffer.from([0, 0, 0xb1, 0x8f]),
+            ),
+          );
+          const plain = join(root, "plain.jpg");
+          await command([
+            ...["ffmpeg", "-v", "error", "-i", photo, "-q:v", "2", plain],
+          ]);
+          await writeFile(
+            join(root, "sideways.jpg"),
+            withOrientation(await readFile(plain), 6),
+          );
+          await command([
+            ...["ffmpeg", "-v", "error", "-i", join(root, "logo.png")],
+            ...["-c:v", "libwebp", "-lossless", "1", "-frames:v", "1"],
+            join(root, "logo.webp"),
+          ]);
+        },
+      },
+    ),
   300_000,
 );
 

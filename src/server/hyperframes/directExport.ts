@@ -214,7 +214,7 @@ export async function prepareDirectExport(
       .catch(() => undefined);
     if (!path) return { reason: `${src} is not a file in the project` };
     // The server read the still's header when it planned the export.
-    if (still) return { path };
+    if (still) return { path: still.painted ?? path };
     signal.throwIfAborted();
     // Bind the cache to the file both probes read, before either can retain a result.
     const before = cacheSources.has(src)
