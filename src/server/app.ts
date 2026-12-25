@@ -11,6 +11,7 @@ import { NO_ENV_FILE } from "../local/server";
 import { version } from "../shared/version";
 import { createAgentRoutes, createAgentService } from "./agents";
 import { createHyperframesApi } from "./hyperframes/api";
+import { sweepStaging } from "./hyperframes/ownedDirectories";
 import { createMcpHttpHandler } from "./mcp/server";
 import { createReviewService } from "./projects/review";
 import { createProjectRoutes } from "./projects/routes";
@@ -19,6 +20,7 @@ import { createWebMediaRoutes } from "./projects/webMediaRoutes";
 import { sweepMediaImports } from "./projects/mediaImport";
 import { createDuplicateRoutes, sweepDuplicates } from "./projects/duplicate";
 import type { Project, RunningWork } from "../shared/project";
+import { projectStatePath, unavailableProjectFile } from "./projects/path";
 import { createProjectStore, trackEditReceipt } from "./projects/store";
 import {
   EDIT_HISTORY_HEADER,
@@ -81,6 +83,21 @@ export async function createApp(
           `Could not clean up unfinished cutouts in ${project.path}:`,
           error,
         ),
+      ),
+    ),
+  );
+  await Promise.all(
+    listed.flatMap((project) =>
+      ["renders", ".cutroom/renders"].map((folder) =>
+        projectStatePath(project, folder)
+          .then(sweepStaging)
+          .catch((error: unknown) => {
+            if (!unavailableProjectFile(error))
+              console.warn(
+                `Could not clean up unfinished exports in ${project.path}:`,
+                error,
+              );
+          }),
       ),
     ),
   );

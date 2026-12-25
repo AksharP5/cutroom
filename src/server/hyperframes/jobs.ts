@@ -3,7 +3,6 @@ import type { Stats } from "node:fs";
 import {
   link,
   lstat,
-  mkdtemp,
   readFile,
   rm,
   rmdir,
@@ -44,6 +43,7 @@ import { planWithShapes } from "./directShapes";
 import { placeStills } from "./directStill";
 import {
   createOwnedDirectory,
+  createStaging,
   sweepOwnedDirectories,
 } from "./ownedDirectories";
 import { pruneFrameCache } from "./renderCache";
@@ -226,8 +226,6 @@ async function checkDelivery(
   throw new Error("The encoded audio still exceeds -1 dBTP.");
 }
 
-/** Each export writes into a folder with this prefix beside its destination. */
-export const STAGING_PREFIX = ".cutroom-render-";
 const LEGACY_TEMP_PREFIX = "cutroom-render";
 const SCRATCH_PREFIX = "render";
 
@@ -833,7 +831,7 @@ export function createRenderWorkers(configuration: {
           if (!output?.wav)
             throw new Error("Choose a timeline to export as WAV.");
           await startup;
-          const dir = await mkdtemp(join(dirname(outputPath), STAGING_PREFIX));
+          const dir = await createStaging(dirname(outputPath));
           staging = dir;
           if (isCancelling()) return;
           const rendered = join(dir, basename(outputPath));
@@ -1156,7 +1154,7 @@ export function createRenderWorkers(configuration: {
         // The producer puts work and transaction folders beside the file it writes. Writing into an
         // owned folder on the destination's filesystem lets cancellation remove all of it, and the
         // finished file is linked into place without replacing anything that appeared meanwhile.
-        staging = await mkdtemp(join(dirname(outputPath), STAGING_PREFIX));
+        staging = await createStaging(dirname(outputPath));
         const rendered = join(staging, basename(outputPath));
         if (isCancelling()) return;
         const config: Omit<RenderRequestOptions, "engineConfig"> = {
