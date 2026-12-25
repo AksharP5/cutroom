@@ -1233,6 +1233,10 @@ for (const [name, html] of [
     page({ head: "<style>video{filter:blur(2px)}</style>" }),
   ],
   [
+    "a stylesheet that names the video in capitals",
+    page({ head: "<style>VIDEO[SRC]{filter:blur(2px)}</style>" }),
+  ],
+  [
     "a pseudo-element on the stage",
     page({ head: '<style>.stage::after{content:"";background:red}</style>' }),
   ],

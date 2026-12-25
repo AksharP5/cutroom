@@ -241,10 +241,10 @@ async function place(
     let still = stills.get(layer.src);
     if (still === undefined) {
       // The browser asks the capture server for the decoded path, which this same boundary checks.
-      still = await projectPath(
-        { path: projectDir },
-        decodeURIComponent(layer.src),
-      )
+      still = await Promise.resolve()
+        .then(() =>
+          projectPath({ path: projectDir }, decodeURIComponent(layer.src)),
+        )
         .then((path) => readStill(path, painter, vectors.get(layer.src)))
         .catch((error: unknown) => {
           signal?.throwIfAborted();
