@@ -2011,7 +2011,7 @@ export function createTimelineRoutes(
       await c.req.json(),
     );
     try {
-      const { tracks, settings } = await destinations(project, composition);
+      const { tracks } = await destinations(project, composition);
       for (const kind of ["video", "audio"] as const)
         if (
           chosen[kind] !== undefined &&
@@ -2023,11 +2023,10 @@ export function createTimelineRoutes(
             "not_found",
             `Track ${chosen[kind]} is not ${kind === "audio" ? "an" : "a"} ${kind} track on this timeline.`,
           );
-      const next = {
-        ...settings,
-        destinations: { ...settings.destinations, ...chosen },
-      };
-      await views.save(project, composition, next);
+      const next = await views.update(project, composition, (current) => ({
+        ...current,
+        destinations: { ...current.destinations, ...chosen },
+      }));
       return c.json(destinationIndexes(tracks, next));
     } catch (error) {
       return refused(c, error);
