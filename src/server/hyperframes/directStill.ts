@@ -7,8 +7,7 @@ import {
   seeThrough,
   visibleRect,
 } from "./directPlacement.ts";
-import { stillPainter } from "./redrawStill.ts";
-import type { VectorSize } from "./redrawStill.ts";
+import type { stillPainter, VectorSize } from "./redrawStill.ts";
 import type {
   DirectPlan,
   DirectPlanRefusal,
@@ -184,13 +183,14 @@ async function readStill(
  * Reads each still the plan draws and gives it its size. A still FFmpeg cannot draw as the browser
  * does, or that would show what lies beneath it when nothing known lies there, goes to the browser,
  * and the server log says why. A still that hides everything beneath it drops the pictures there.
+ * The plan names pictures the painter made, so the painter is released once the plan is drawn.
  */
 export async function placeStills(
   plan: DirectPlan,
   projectDir: string,
+  painter: ReturnType<typeof stillPainter>,
   signal?: AbortSignal,
 ): Promise<DirectPlan | DirectPlanRefusal> {
-  const painter = stillPainter(projectDir, signal);
   try {
     return await place(plan, projectDir, painter, signal);
   } finally {

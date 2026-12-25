@@ -41,6 +41,7 @@ import { useFreezeExportSources } from "./freezeSources";
 import { dropSilentVersions } from "./silentVersions";
 import { planWithShapes } from "./directShapes";
 import { placeStills } from "./directStill";
+import { stillPainter } from "./redrawStill";
 import {
   createOwnedDirectory,
   sweepOwnedDirectories,
@@ -306,6 +307,7 @@ async function directPlan(
   options: RenderOptions,
   sources: Record<string, string> | undefined,
   output: ExportRequest | undefined,
+  painter: ReturnType<typeof stillPainter>,
   signal: AbortSignal,
 ): Promise<
   | {
@@ -382,7 +384,7 @@ async function directPlan(
   const plan =
     "reason" in planned
       ? planned
-      : await placeStills(planned, options.project.dir, signal);
+      : await placeStills(planned, options.project.dir, painter, signal);
   if ("reason" in plan) {
     console.info(`Exporting with frame capture: ${plan.reason}.`);
     return plan;
@@ -678,6 +680,7 @@ export function createRenderWorkers(configuration: {
       let rampRuns: Awaited<
         ReturnType<NonNullable<typeof configuration.prepareRampRuns>>
       > = null;
+      let painter: ReturnType<typeof stillPainter> | undefined;
       /** From the moment the file is linked into place the export has happened; a late cancel can't undo it. */
       let publishing = false;
       let published: Stats | undefined;
@@ -917,8 +920,15 @@ export function createRenderWorkers(configuration: {
               },
             })) ?? null);
         if (isCancelling()) return;
+        painter = stillPainter(options.project.dir, cancellation.signal);
         const planned = useDirect
-          ? await directPlan(options, sources, output, cancellation.signal)
+          ? await directPlan(
+              options,
+              sources,
+              output,
+              painter,
+              cancellation.signal,
+            )
           : undefined;
         const direct = planned && "plan" in planned ? planned : undefined;
         const nvenc =
@@ -1385,6 +1395,7 @@ export function createRenderWorkers(configuration: {
             if (scratch) cleanup.push(remove(scratch));
             if (matteCleanup) cleanup.push(matteCleanup());
             rampRuns?.release();
+            if (painter) cleanup.push(painter.release());
             if (worker && options.format !== "wav") cleanup.push(pruneFrames());
             // A folder moved mid-export takes staging with it; say so rather than claim it was removed.
             if (staging)
