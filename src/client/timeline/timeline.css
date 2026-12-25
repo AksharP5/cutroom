@@ -1231,7 +1231,7 @@ input.tl-track-gain {
   --rail: var(--clip-video);
   --head: var(--clip-video-head);
   --body: var(--clip-video-body);
-  z-index: var(--z-clip);
+  z-index: var(--z-clip-selected);
   overflow: hidden;
   margin-top: 1px;
   padding: calc(var(--stroke-rail) + 1px) 6px 0;
