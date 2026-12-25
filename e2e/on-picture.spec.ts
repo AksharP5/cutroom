@@ -233,10 +233,22 @@ test("the cached outline follows ancestor CSS motion and text resizing", async (
   await preview
     .locator("#main")
     .evaluate((element) => element.classList.add("moving"));
-  await expect.poll(async () => (await outlined())?.left).toBeGreaterThan(100);
-  const moving = await drawn("lower");
-  expect(moving.left).toBeLessThan(190);
-  expect(Math.abs((await outlined())!.left - moving.left)).toBeLessThan(5);
+  await expect
+    .poll(async () => (await outlined())?.left, { intervals: [50] })
+    .toBeGreaterThan(100);
+  // The two are read a moment apart, so each comes with the time of the frame that drew it.
+  const drawnAt = (locator: Locator) =>
+    locator.evaluate((element) => ({
+      left: element.getBoundingClientRect().left,
+      time: performance.timeOrigin + Number(document.timeline.currentTime),
+    }));
+  const clip = await drawnAt(preview.locator("#lower"));
+  const line = await drawnAt(page.locator(".edit-select-outline i").nth(4));
+  const moving = clip.left + (line.time - clip.time) * (140 / 2000);
+  expect(moving).toBeLessThan(190);
+  expect(Math.abs((line.left + 1 - at(0, 0)[0]) / scale - moving)).toBeLessThan(
+    5,
+  );
   await expect.poll(async () => (await drawn("lower")).left).toBe(200);
   await waitFrames(page, 3);
   near(await outlined(), await drawn("lower"), scale);

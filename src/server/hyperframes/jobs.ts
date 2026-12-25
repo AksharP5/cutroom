@@ -3,7 +3,6 @@ import type { Stats } from "node:fs";
 import {
   link,
   lstat,
-  mkdir,
   mkdtemp,
   readFile,
   rm,
@@ -14,6 +13,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { freemem, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { runFfmpeg, usableCpuCount } from "@hyperframes/engine";
 import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
@@ -811,7 +811,7 @@ export function createRenderWorkers(configuration: {
           throw new Error(
             "Node.js 22.19 or newer is required for local exports.",
           );
-        await mkdir(dirname(outputPath), { recursive: true });
+        await mkdirWithinProjectAsync(options.project.dir, dirname(outputPath));
         // Refuse a taken name before rendering. Publishing refuses it again, so no file is replaced.
         if (existsSync(outputPath))
           throw new Error(

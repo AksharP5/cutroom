@@ -3,14 +3,7 @@ import { playedCompositions } from "./sceneSources";
 import { randomUUID } from "node:crypto";
 import type { HistoryEntry, HistoryWho } from "../history/historyLog";
 import type { HistoryResult, ProjectHistory } from "../history/projectHistory";
-import {
-  mkdir,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import {
   AnnotationInputSchema,
@@ -49,6 +42,7 @@ import { clipVersions, compositionVersions, missingSignature } from "./changes";
 import type { ClipVersions } from "./changes";
 import { projectStatePath, projectWritePath } from "./path";
 import { posix } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { inMediaTrash, isMediaItem } from "../../shared/media";
 import { moveSourceMarks, projectViews } from "./view";
 import { isExternalHistoryCredential } from "./historyActor";
@@ -283,9 +277,10 @@ export function createReviewService(store: ProjectStore) {
           }) + "\n";
     const writeItems = known?.raw !== raw;
     if (writeLedger || writeItems)
-      await mkdir(await projectStatePath(project, ".cutroom", true), {
-        recursive: true,
-      });
+      await mkdirWithinProjectAsync(
+        project.path,
+        await projectStatePath(project, ".cutroom", true),
+      );
     let ledgerRaw = known?.ledgerRaw ?? null;
     if (writeLedger) {
       ledgerRaw =
@@ -1081,6 +1076,7 @@ export function createReviewService(store: ProjectStore) {
         marks?: (result: T) => CutMark[] | undefined;
         movement?: (result: T) => Movement | undefined;
         shiftedClipIds?: (result: T) => ReadonlySet<string> | undefined;
+        unchangedClipIds?: (result: T) => ReadonlySet<string>;
         cutClipIds?: (result: T) => ReadonlySet<string>;
         origin?: string;
       } = {},
@@ -1145,6 +1141,8 @@ export function createReviewService(store: ProjectStore) {
           for (const id of before.keys()) if (!after.has(id)) changed.add(id);
           const shifted = options.shiftedClipIds?.(value);
           for (const id of shifted ?? []) changed.delete(id);
+          for (const id of options.unchangedClipIds?.(value) ?? [])
+            changed.delete(id);
           const movement = options.movement?.(value);
           if (
             !changed.size &&

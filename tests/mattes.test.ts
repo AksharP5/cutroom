@@ -467,6 +467,7 @@ test.skipIf(!tools)(
     }
     // A file left on disk that is not the model counts as missing, so Download comes back.
     await writeFile(model.weights, new Uint8Array(4096).fill(9));
+    await utimes(model.weights, new Date(0), new Date(0));
     expect(
       (
         await createMatteService({ model, segmenter, modelFile }).status(

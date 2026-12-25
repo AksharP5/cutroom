@@ -123,6 +123,7 @@
   left: 0;
   position-try-fallbacks: none;
   margin: 0;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 208px;
   max-width: min(360px, calc(100vw - var(--space-4)));
   max-height: calc(100dvh - var(--space-4));
@@ -130,21 +131,26 @@
 }
 .context-menu button {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: var(--space-5);
   overflow-wrap: normal;
   white-space: nowrap;
 }
+/* A long name ends in an ellipsis, so its key hint stays in view. */
+.context-menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .context-menu[data-checks] > button {
-  grid-template-columns: var(--icon-sm) 1fr auto;
+  grid-template-columns: var(--icon-sm) minmax(0, 1fr) auto;
 }
 .context-menu[data-checks] > button > span:nth-child(2) {
   margin-left: calc(var(--space-2) - var(--space-5));
 }
 /* Rows that picture what they do, such as speed presets: the glyph, then the name. */
 .context-menu[data-glyphs] > button {
-  grid-template-columns: 32px 1fr auto;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
   column-gap: var(--space-2);
 }
 .context-menu-check {

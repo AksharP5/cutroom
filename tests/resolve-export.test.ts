@@ -149,6 +149,87 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "Resolve gives sound that shares a track number with a video its own audio track",
+  async () => {
+    const f = await projectFixture();
+    f.app.route("/api", createHyperframesApi(f.store, f.review));
+    try {
+      const project = await f.store.create({
+        name: "Shared track",
+        width: 320,
+        height: 240,
+        duration: 2,
+      });
+      await Promise.all([
+        clip(join(project.path, "shot.mp4"), "red"),
+        run([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=2:r=48000"],
+          ...["-ac", "2", "-c:a", "pcm_s16le"],
+          join(project.path, "music.wav"),
+        ]),
+      ]);
+      const tracks = async (video: string) => {
+        await writeFile(
+          join(project.path, "index.html"),
+          `<main data-composition-id="main" data-width="320" data-height="240" data-duration="2"><video id="shot" src="shot.mp4" data-start="0" data-duration="2" data-track-index="0" ${video}></video><audio id="music" src="music.wav" data-start="0" data-duration="2" data-track-index="0"></audio></main>`,
+        );
+        const response = await f.app.request(
+          `/api/projects/${project.id}/export`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ format: "resolve" }),
+          },
+        );
+        const body: unknown = await response.json();
+        expect(response.ok, JSON.stringify(body)).toBe(true);
+        const { timeline, importScript } = ResolveExportSchema.parse(body);
+        const script = await readFile(importScript!, "utf8");
+        const plan = z
+          .object({
+            placements: z.array(
+              z.object({
+                kind: z.string(),
+                track: z.number().nullable(),
+                label: z.string(),
+              }),
+            ),
+          })
+          .parse(
+            JSON.parse(
+              JSON.parse(/json\.loads\((".*")\), Path/.exec(script)![1]!),
+            ),
+          );
+        const xml = await readFile(timeline, "utf8");
+        return {
+          placements: plan.placements.map(
+            ({ kind, track, label }) => `${label} ${kind} ${track}`,
+          ),
+          lanes: [...xml.matchAll(/lane="([^"]*)"/g)].map(([, lane]) => lane),
+        };
+      };
+
+      expect(await tracks("muted")).toEqual({
+        placements: ["shot.mp4 video 1", "music.wav audio 1"],
+        lanes: ["-1"],
+      });
+      // The video's own sound and the music play at once, so each needs its own track.
+      expect(await tracks('data-has-audio="true"')).toEqual({
+        placements: [
+          "shot.mp4 video 1",
+          "music.wav audio 1",
+          "shot.mp4 audio 2",
+        ],
+        lanes: ["-1", "-2"],
+      });
+    } finally {
+      await f.close();
+    }
+  },
+);
+
 test.skipIf(!Bun.which("ffprobe"))(
   "Resolve carries a speed-ramped sound as its stretched samples and keeps constant speeds native",
   async () => {

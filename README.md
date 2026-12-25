@@ -68,6 +68,7 @@ An agent without MCP, or a script, can run the same tools as commands. Nothing n
 ```sh
 cutroom help
 cutroom tools timeline_edit
+cutroom tools timeline_edit move
 cutroom call projects_list '{}'
 ```
 
