@@ -1161,6 +1161,48 @@ export function connectPreview(
     }
     return true;
   };
+  /** Reads the saved timing, for a page that is playing or stopped. */
+  const readTiming = async (playing: boolean, signal: AbortSignal) => {
+    const shown = Object.values(timingScenes)
+      .map((hash) => `&cutroom-scene=${encodeURIComponent(hash)}`)
+      .join("");
+    const revision = shown
+      ? `&cutroom-revision=${encodeURIComponent(timingRevision ?? "")}`
+      : "";
+    const response = await fetch(
+      `${frame.src}&cutroom-timing=1${shown}${revision}${playing ? "&cutroom-playing=1" : ""}`,
+      { signal },
+    );
+    if (!response.ok)
+      throw new Error("The saved preview timing is unavailable.");
+    return z
+      .object({
+        version: z.string(),
+        timing: PreviewTimingSchema.nullable(),
+        /** The served parts of each scene that differs from the page's. */
+        scenes: z.record(z.string(), z.string()).optional(),
+        // The preview reads the table of resting pictures itself.
+        pictures: z.unknown(),
+        mix: TrackGainPreviewSchema,
+        /** For a playing page: the saved sounds, unless only a fresh one can play them. */
+        sounds: PreviewSoundsSchema.shape.sounds.nullish(),
+        live: z.boolean(),
+      })
+      .or(
+        z.object({
+          caption: z.object({
+            name: z.string(),
+            hash: z.string(),
+            css: z.string(),
+            preload: z.string(),
+            style: z.string(),
+            font: z.string().nullable(),
+            layout: z.string().nullable(),
+          }),
+        }),
+      )
+      .parse(await response.json());
+  };
   /** Takes an edit that changes only scene layouts, keeping playback and its sound. */
   const layout = async (
     snapshot: Pick<TrackGainPreview, "signature" | "layout" | "compositions">,
@@ -1192,6 +1234,8 @@ export function connectPreview(
   let beneath: Pick<PreviewSounds, "version" | "signature"> | undefined;
   let savedSounds: PreviewSounds | null = null;
   let showingScenes: Promise<unknown> = Promise.resolve();
+  /** The saved source of the scenes last shown. */
+  let laidOut: string | undefined;
   let soundReads = 0;
   /** Counts whole updates in place. Sounds read before one no longer fit the page. */
   let updates = 0;
@@ -1262,7 +1306,28 @@ export function connectPreview(
       // Once asked, the page shows them even if a newer edit no longer waits for this one.
       const applied = layout({ ...scenes, compositions: ["index.html"] });
       showingScenes = applied.catch(() => {});
-      return applied;
+      if (!(await applied)) return false;
+      laidOut = scenes.version;
+      return true;
+    },
+    /** After stopped scenes show, takes their saved timing so the next edit can stay on this page. */
+    async confirmScenes(signal: AbortSignal) {
+      if (!timingAllowed || !timingRevision) return;
+      const shown = state.mixSignature;
+      const snapshot = await readTiming(false, signal);
+      if (
+        "caption" in snapshot ||
+        !snapshot.live ||
+        !snapshot.timing ||
+        snapshot.version !== laidOut
+      )
+        return;
+      await request(
+        "laid-out",
+        { timing: snapshot.timing, shown, expectedRevision: timingRevision },
+        signal,
+      );
+      updated = snapshot.version;
     },
     /** Drops a join whose sounds are still loading, as when an Undo comes right after its edit. */
     dropLoadingSounds: () => void send("sounds"),
@@ -1564,51 +1629,10 @@ export function connectPreview(
         throw new Error("The preview has no timing revision.");
       if (beneath)
         throw new Error("Only this page's sound has the last saved edit.");
-      const shown = Object.values(timingScenes)
-        .map((hash) => `&cutroom-scene=${encodeURIComponent(hash)}`)
-        .join("");
-      const revision = shown
-        ? `&cutroom-revision=${encodeURIComponent(timingRevision)}`
-        : "";
-      const read = async () => {
-        const response = await fetch(
-          `${frame.src}&cutroom-timing=1${shown}${revision}${time === null ? "&cutroom-playing=1" : ""}`,
-          { signal },
-        );
-        if (!response.ok)
-          throw new Error("The saved preview timing is unavailable.");
-        return z
-          .object({
-            version: z.string(),
-            timing: PreviewTimingSchema.nullable(),
-            /** The served parts of each scene that differs from the page's. */
-            scenes: z.record(z.string(), z.string()).optional(),
-            // The preview reads the table of resting pictures itself.
-            pictures: z.unknown(),
-            mix: TrackGainPreviewSchema,
-            /** For a playing page: the saved sounds, unless only a fresh one can play them. */
-            sounds: PreviewSoundsSchema.shape.sounds.nullish(),
-            live: z.boolean(),
-          })
-          .or(
-            z.object({
-              caption: z.object({
-                name: z.string(),
-                hash: z.string(),
-                css: z.string(),
-                preload: z.string(),
-                style: z.string(),
-                font: z.string().nullable(),
-                layout: z.string().nullable(),
-              }),
-            }),
-          )
-          .parse(await response.json());
-      };
       const savedDraft = captionDraft.pending ? null : captionDraft;
-      let snapshot = await read();
+      let snapshot = await readTiming(time === null, signal);
       // A snapshot read while an edit or Undo was on its way may predate it.
-      while (await landed()) snapshot = await read();
+      while (await landed()) snapshot = await readTiming(time === null, signal);
       signal.throwIfAborted();
       if (!latest()) return false;
       if (time === null && ("caption" in snapshot || !snapshot.sounds))
