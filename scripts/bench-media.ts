@@ -64,6 +64,11 @@ async function ready(url: string) {
     await Bun.sleep(5);
   }
 }
+const LayoutSchema = FilmstripSchema.extend({
+  sheets: z.array(
+    FilmstripSchema.shape.sheets.element.extend({ spriteUrl: z.string() }),
+  ),
+});
 const results = [];
 try {
   const project = await runtime.projects.create({
@@ -151,6 +156,15 @@ try {
     await first.arrayBuffer();
     const response = await ready(url);
     const payload = Buffer.from(await response.arrayBuffer());
+    // A filmstrip's layout answers before its sheets are made, so it is cold until the last one.
+    if (kind === "filmstrip")
+      for (const { index, spriteUrl } of LayoutSchema.parse(
+        JSON.parse(payload.toString()),
+      ).sheets)
+        await Bun.write(
+          join(output, `sprite-${index}.jpg`),
+          await ready(`${origin}${spriteUrl}`),
+        );
     const coldMs = performance.now() - started;
     measuring = false;
     await healthTask;
@@ -186,22 +200,15 @@ try {
     });
   }
   const mainCache = await size(join(project.path, ".cutroom/cache"));
-  const metadata = FilmstripSchema.extend({
-    sheets: z.array(
-      FilmstripSchema.shape.sheets.element.extend({ spriteUrl: z.string() }),
-    ),
-  }).parse(await Bun.file(join(output, "filmstrip.json")).json());
+  const metadata = LayoutSchema.parse(
+    await Bun.file(join(output, "filmstrip.json")).json(),
+  );
   const expectedTiles = Math.ceil(
     videoDuration / mediaSettings.filmstripInterval,
   );
   if (metadata.count !== expectedTiles)
     throw new Error(
       `Expected ${expectedTiles} NTSC tiles, received ${metadata.count}.`,
-    );
-  for (const sheet of metadata.sheets)
-    await Bun.write(
-      join(output, `sprite-${sheet.index}.jpg`),
-      await fetch(`${origin}${sheet.spriteUrl}`),
     );
   const peaks = Buffer.from(
     await Bun.file(join(output, "peaks.bin")).arrayBuffer(),

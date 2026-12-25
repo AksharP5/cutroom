@@ -1063,7 +1063,6 @@ test(
           const number = await picture();
           if (number !== null) shown.push(number);
         }
-        await page.keyboard.press("k");
         const samples = await page.evaluate(() => {
           const samples = Reflect.get(window, "clockSamples") as [
             number,
@@ -1073,14 +1072,21 @@ test(
           samples.length = 0;
           return copy;
         });
-        let freeze = 0;
-        let last = samples[0]!;
-        for (const sample of samples) {
-          if (sample[1] === last[1]) continue;
-          if (last[0] >= replied)
-            freeze = Math.max(freeze, sample[0] - last[0]);
-          last = sample;
-        }
+        await page.keyboard.press("k");
+        // Each time the clock showed, up to the next one or the last sample. A hold that began
+        // before the reply counts too, as does one that never ends.
+        const shownAt = samples.filter(
+          ([, time], index) => time !== samples[index - 1]?.[1],
+        );
+        const freeze = Math.max(
+          ...shownAt
+            .map(
+              ([start], index) =>
+                [start, (shownAt[index + 1] ?? samples.at(-1)!)[0]] as const,
+            )
+            .filter(([, end]) => end >= replied)
+            .map(([start, end]) => end - start),
+        );
         freezes.push(Math.round(freeze));
         expect(
           shown.filter(
