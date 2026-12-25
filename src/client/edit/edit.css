@@ -404,6 +404,56 @@
 .edit-select-outline u[data-corner="se"] {
   clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%, 0 50%, 50% 50%);
 }
+/* The selected clip's Position path: a cased line between its keyframes, drawn as on the timeline. */
+.edit-select-path {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.edit-select-path svg {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+.edit-select-path path {
+  fill: none;
+  stroke: var(--pencil-casing);
+  stroke-width: 3px;
+}
+.edit-select-path path + path {
+  stroke: var(--selection);
+  stroke-width: 1px;
+  stroke-dasharray: 4 3;
+}
+.edit-select-path b {
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  width: 16px;
+  height: 16px;
+  cursor: move;
+}
+/* Where the clip is now, a press takes the clip, so its drag saves at the playhead. */
+.edit-select-path[data-draggable] b:not([data-here]) {
+  pointer-events: auto;
+}
+.edit-select-path b::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: var(--stroke-hair) solid var(--selection);
+  background: var(--pencil-casing);
+  box-shadow: 0 0 0 var(--stroke-hair) var(--pencil-casing);
+  transform: rotate(45deg);
+}
+.edit-select-path b[data-ease="hold"]::before {
+  transform: none;
+}
+.edit-select-path b:is([data-selected], :hover)::before {
+  background: var(--selection);
+}
 .edit-select-guides i[data-axis="x"] {
   height: 100%;
 }
