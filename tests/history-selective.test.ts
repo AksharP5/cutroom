@@ -418,6 +418,54 @@ test("an agent's blocked undo names who made the edit in its way", async () => {
   }
 });
 
+test("a blocked undo names the edit in its way, not a later one to another clip", async () => {
+  const { fixture, agent, edit, step } = await projectWithHistory();
+  try {
+    const fade = await edit(
+      [{ type: "setClip", clipId: "t0", opacity: 0.3 }],
+      agent,
+    );
+    const inTheWay = await edit([
+      { type: "setClip", clipId: "t0", opacity: 0.6 },
+    ]);
+    await edit([{ type: "setClip", clipId: "t2", opacity: 0.5 }], agent);
+    expect(await step("undo", { entryId: fade }, agent)).toMatchObject({
+      status: 409,
+      body: {
+        error: expect.stringContaining("The owner made a related edit"),
+        conflict: { newer: [inTheWay] },
+      },
+    });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("Undo both is still offered after the edit in the way was undone and redone", async () => {
+  const { fixture, agent, edit, step, clip } = await projectWithHistory();
+  try {
+    const fade = await edit(
+      [{ type: "setClip", clipId: "t0", opacity: 0.3 }],
+      agent,
+    );
+    const inTheWay = await edit([
+      { type: "setClip", clipId: "t0", opacity: 0.6 },
+    ]);
+    await edit([{ type: "setClip", clipId: "t2", opacity: 0.5 }], agent);
+    expect(await step("undo")).toMatchObject({ status: 200 });
+    expect(await step("redo")).toMatchObject({ status: 200 });
+    const { status, body } = await step("undo", { entryId: fade });
+    expect(status).toBe(409);
+    const group = body.conflict.undoTogether;
+    expect(group).toEqual({ entryId: fade, withEntries: [inTheWay] });
+    expect(await step("undo", group)).toMatchObject({ status: 200 });
+    expect((await clip("t0"))?.opacity ?? 1).toBe(1);
+    expect(await clip("t2")).toMatchObject({ opacity: 0.5 });
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("history names the owner for agents and says You only to the owner", async () => {
   const { fixture, project, agent, edit, step } = await projectWithHistory();
   const authors = async (credential?: string) => {
