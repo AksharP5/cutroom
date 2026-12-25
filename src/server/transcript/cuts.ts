@@ -1996,15 +1996,16 @@ export function restoreCommands(
     ofFile(clip) ||
     (clip.link !== null &&
       state.clips.some((other) => other.link === clip.link && ofFile(other)));
-  /** Runs a step the restore can do without, such as a join the engine refuses. */
+  /** Runs a step the restore can do without, such as a join, and says whether the engine took it. */
   const attempt = (command: CommandInput) => {
     try {
       state = apply(state, CommandSchema.parse(command));
     } catch (error) {
-      if (error instanceof TimelineError) return;
+      if (error instanceof TimelineError) return false;
       throw error;
     }
     commands.push(command);
+    return true;
   };
   /**
    * Joins a clip with the piece after it on its track where its file runs on, as Join Clips does.
@@ -2259,7 +2260,8 @@ export function restoreCommands(
       end: secondsOf(frames(clip.start + clip.duration, fps)),
     };
   };
-  for (const { words: stretch, at } of stretches.toReversed()) {
+  /** The pieces either side of a stretch, and the ones it touches. */
+  const around = ({ words: stretch, at }: (typeof stretches)[number]) => {
     const first = stretch[0]!;
     const last = stretch.at(-1)!;
     const stretchSet = new Set(stretch);
@@ -2341,6 +2343,69 @@ export function restoreCommands(
       !apart(last.end, later.from, stretchSet)
         ? later
         : undefined;
+    return {
+      stretchSet,
+      earlier,
+      later,
+      startAt,
+      endAt,
+      touchesEarlier,
+      touchesLater,
+    };
+  };
+  // Cuts made off the frame grid leave the pieces part of a frame apart in the file, which would show a
+  // picture twice or skip one where they meet again. Each picks up a whole number of frames on from
+  // the piece before it. Starts written to the microsecond can sit two apart and still meet.
+  const align = (clip: Clip, from: number) => {
+    const frame = secondsOf(frames(1, fps)) * clip.playbackRate;
+    const own = boundsOf(clip);
+    const off = own.from - from - Math.round((own.from - from) / frame) * frame;
+    if (Math.abs(off) <= 2 * NEAR || hasRamp(clip)) return;
+    const next = state.clips.find(
+      (other) =>
+        other.track === clip.track &&
+        other.src === clip.src &&
+        other.start === clip.start + clip.duration &&
+        Math.abs(boundsOf(other).from - own.to) <= 2 * NEAR,
+    );
+    const pickUp = (mediaStart: number) =>
+      attempt({ type: "setTiming", clipId: clip.id, mediaStart });
+    // The file can lack the part of a frame a later start takes at its end.
+    if (!pickUp(own.from - off) && !(off < 0 && pickUp(own.from - off - frame)))
+      return;
+    if (next) align(next, boundsOf(find(clip.id)).to);
+  };
+  const offGrid = pieces.some(({ clip, from }) => {
+    const frame = secondsOf(frames(1, fps)) * clip.playbackRate;
+    const apart = (from - pieces[0]!.from) / frame;
+    return Math.abs(apart - Math.round(apart)) * frame > 2 * NEAR;
+  });
+  if (offGrid)
+    for (const stretch of stretches) {
+      const { touchesEarlier, touchesLater } = around(stretch);
+      if (
+        touchesEarlier &&
+        touchesLater &&
+        touchesEarlier.clip.track === touchesLater.clip.track &&
+        touchesEarlier.clip.start + touchesEarlier.clip.duration ===
+          touchesLater.clip.start &&
+        touchesEarlier.clip.playbackRate === touchesLater.clip.playbackRate
+      )
+        align(touchesLater.clip, touchesEarlier.to);
+    }
+  for (const entry of stretches.toReversed()) {
+    const { words: stretch, at } = entry;
+    const first = stretch[0]!;
+    const last = stretch.at(-1)!;
+    const {
+      stretchSet,
+      earlier,
+      later,
+      startAt,
+      endAt,
+      touchesEarlier,
+      touchesLater,
+    } = around(entry);
     const neighbourLight = touchesEarlier ?? touchesLater ?? earlier ?? later;
     if (!neighbourLight)
       throw new HttpError(
