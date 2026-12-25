@@ -491,6 +491,7 @@ test("Tighten pauses won't cut a clip the page animates in two, and still tighte
       service.cutWords(f.project, transcript.id, {
         action: "tighten",
         leave: 0.1,
+        wordIds: undefined,
       });
     await expect(tighten()).rejects.toThrow(
       "Card can't be split. The page animates it",
