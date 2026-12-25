@@ -99,6 +99,14 @@ export const PlaybackClockSchema = z.object({
 });
 export type PlaybackClock = z.infer<typeof PlaybackClockSchema>;
 
+/** How many frames past the requested one the preview had reached when playback stopped. */
+export const StoppedLaterSchema = z.object({
+  source: z.literal("cutroom-preview"),
+  type: z.literal("stopped-later"),
+  id: z.string(),
+  frames: z.number().int().positive(),
+});
+
 export const PreviewUnloadedSchema = z.object({
   source: z.literal("cutroom-preview"),
   type: z.literal("unloaded"),
