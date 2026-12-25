@@ -28,6 +28,7 @@ import {
   StillFrameRequestSchema,
   StillRequestSchema,
 } from "../../shared/export";
+import type { ResolveExportJob } from "../../shared/export";
 import { projectMutationGuard } from "../projects/authorization";
 import { historyActor } from "../projects/historyActor";
 import { uploadGuard } from "./source-guard";
@@ -45,7 +46,7 @@ import {
   rebaseSceneMediaSources,
 } from "../projects/sceneSources";
 import { watch } from "node:fs";
-import { readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import {
   dirname,
   extname,
@@ -78,6 +79,7 @@ import {
   rebaseSceneImageDeclarations,
 } from "./imageVariables";
 import type { lintHyperframeHtml } from "@hyperframes/core/lint";
+import { setMediaHeaderReader } from "@hyperframes/parsers/ff-binaries";
 import { createLinter } from "./lint";
 import { declaredFonts } from "../timeline/titles";
 import {
@@ -122,7 +124,7 @@ import { captureStill } from "./captureStill";
 import { timedCaptureMedia } from "./captureWorkload";
 import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
-import { nextExportName, sidecarNames } from "./exportName";
+import { exportFolder, nextExportName, sidecarNames } from "./exportName";
 import { chaptersText } from "../timeline/chapters";
 import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
@@ -213,6 +215,7 @@ import {
   proxySamplesPreview,
   scrubPreview,
 } from "../media/routes";
+import { mediaHeader } from "../media/header";
 import { convertHeicUploads } from "../media/heic";
 import type { MediaService, OriginalSounds, RampPins } from "../media/service";
 
@@ -603,8 +606,10 @@ export function createHyperframesApi(
   const signatures = new Map<string, Promise<string>>();
   const thumbnails = createThumbnailRenderer();
   const renderIndex = createRenderIndex();
+  let openWindows = 0;
   const renders = createRenderWorkers({
     ...renderCacheConfig(),
+    releaseMemory: () => thumbnails.release(),
     prepareMattes: async ({ projectId, ...input }) =>
       mattes
         ? prepareMatteExport({
@@ -670,6 +675,7 @@ export function createHyperframesApi(
   const exportRequest = new AsyncLocalStorage<ExportRequest>();
   /** The timeline the editor shows while it asks for lint; unset lints every timeline in full. */
   const lintScope = new AsyncLocalStorage<string>();
+  setMediaHeaderReader(mediaHeader);
   const linter = createLinter();
   const timelineLints = new Map<
     string,
@@ -936,7 +942,13 @@ export function createHyperframesApi(
       );
       if (c.req.query("background") === "1")
         return c.json({ jobId: job.state.jobId }, 202);
-      return c.json(await job.done);
+      return c.json(
+        await job.done.catch((error: unknown) => {
+          if (job.state.status === "cancelled")
+            throw new HttpError(409, "The Resolve export was stopped.");
+          throw error;
+        }),
+      );
     }
     const { timeline, size, variables } = await readComposition(
       project.id,
@@ -1242,7 +1254,7 @@ export function createHyperframesApi(
     const defaultDirectory = await projectStatePath(project, "renders", true);
     if (cutroom.directory === defaultDirectory)
       await mkdirWithinProjectAsync(project.path, defaultDirectory);
-    const directory = await realpath(cutroom.directory);
+    const directory = await exportFolder(cutroom.directory);
     const frames = cutroom.range ?? { start: 0, end: timeline.duration };
     const names = sidecarNames(cutroom.filename, cutroom);
     const sidecars = [];
@@ -1426,6 +1438,7 @@ export function createHyperframesApi(
                   : retimeFrames(frames, timeline.fps, fps).end,
               }),
         size: { width: size.width, height: size.height },
+        closableWindow: openWindows > 0 && !!c.req.header(AGENT_HEADER),
         retimed: fps.num * timeline.fps.den !== timeline.fps.num * fps.den,
       },
       next,
@@ -2487,6 +2500,12 @@ export function createHyperframesApi(
       if (!(error instanceof HttpError)) throw error;
       response = c.text(error.message, error.status);
     }
+    // The runtime asks every page with captions for this file. A project without one has no overrides.
+    if (
+      response.status === 404 &&
+      /^preview\/(?:.*\/)?caption-overrides\.json$/.test(path)
+    )
+      response = c.json([]);
     const headers = new Headers(response.headers);
     if (response.ok && assetContentType)
       headers.set("Content-Type", assetContentType);
@@ -3371,7 +3390,7 @@ export function createHyperframesApi(
     },
     subscribeExports(
       projectId: string,
-      listener: (job: ReturnType<typeof snapshot>) => void,
+      listener: (job: ReturnType<typeof snapshot> | ResolveExportJob) => void,
     ) {
       let current = renders.active();
       if (current?.projectId !== projectId) current = undefined;
@@ -3382,13 +3401,25 @@ export function createHyperframesApi(
         listener(snapshot(job));
       };
       const stop = renders.subscribe(notify);
+      openWindows++;
       if (current) notify(current);
+      let packageJob: ResolveExportJob | undefined;
+      const followPackage = () => {
+        const running = resolveJobs.active()?.state;
+        if (running?.projectId === projectId) packageJob = running;
+        if (!packageJob) return;
+        listener(packageJob);
+        if (packageJob.status !== "rendering") packageJob = undefined;
+      };
+      followPackage();
       // Share progress with the project connection rather than consuming another HTTP slot per tab.
       const timer = setInterval(() => {
+        followPackage();
         if (!current) return;
         listener(snapshot(current));
       }, 500);
       return () => {
+        openWindows--;
         clearInterval(timer);
         stop();
       };

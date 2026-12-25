@@ -1,4 +1,4 @@
-// Modified by Cutroom to add the denoise effect.
+// Modified by Cutroom to add the denoise effect and drop the limiter's attack.
 /**
  * Audio FX chain: the one description of every effect that can be applied to an
  * audio track.
@@ -292,7 +292,7 @@ export const HF_AUDIO_FX: readonly HfAudioFxDef[] = [
     label: "Limiter",
     group: "dynamics",
     description:
-      "Peak limiter that follows the signal's level. It has no lookahead, so a fast peak or an inter-sample peak can pass the ceiling; use the true-peak limiter for a delivery limit.",
+      "Peak limiter that holds every sample at or under the ceiling, before Output. It has no lookahead, so a very loud onset is flattened, and a peak between samples can still pass; use the true-peak limiter for a delivery limit.",
     params: [
       {
         kind: "number",
@@ -303,16 +303,6 @@ export const HF_AUDIO_FX: readonly HfAudioFxDef[] = [
         max: 0,
         step: 0.1,
         default: -1,
-      },
-      {
-        kind: "number",
-        key: "attack",
-        label: "Attack",
-        unit: "ms",
-        min: 0.1,
-        max: 80,
-        step: 0.1,
-        default: 5,
       },
       {
         kind: "number",

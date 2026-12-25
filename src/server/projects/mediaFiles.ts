@@ -1,6 +1,13 @@
 import { renameSync } from "node:fs";
-import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises";
-import { dirname, extname, join, posix, relative } from "node:path";
+import {
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+} from "node:fs/promises";
+import { dirname, extname, join, posix, relative, sep } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { isProjectIgnoredDir } from "@hyperframes/core/project-folders";
 import {
@@ -14,6 +21,7 @@ import { HttpError } from "../../shared/errors";
 import {
   FREEZE_DIR,
   FREEZE_EXPORT_DIR,
+  MEDIA_TRASH,
   freezeExportPath,
   inFreezeAssets,
   inMediaTrash,
@@ -22,6 +30,7 @@ import {
   mediaKind,
 } from "../../shared/media";
 import type {
+  MediaTrash,
   MediaRelinkSchema,
   MediaRemoveSchema,
   MediaRenameSchema,
@@ -30,9 +39,17 @@ import type { Project } from "../../shared/project";
 import { TimelineError } from "../../shared/timeline/errors";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { compositionScope, parseComposition } from "../timeline/composition";
+import { beatFilePath } from "../beats/beats";
 import { compositionSources } from "./media";
 import { mediaRemoveLabel, mediaTrashPath } from "./mediaTrash";
-import { isMissing, projectStatePath, projectWritePath } from "./path";
+import {
+  isMissing,
+  projectStatePath,
+  projectWritePath,
+  unavailableProjectFile,
+} from "./path";
+import { isHistoryPath } from "../history/projectHistory";
+import { readHistorySkips, recordHistorySkips } from "./historySkips";
 import type { ProjectStore } from "./store";
 import { compositionVersions } from "./changes";
 import { mediaReferenceRenamer } from "./mediaReferences";
@@ -66,6 +83,15 @@ async function mediaFile(project: Project, raw: string) {
     throw new HttpError(400, "Choose a video, audio, or image file.");
   return { path, absolute, canonical, name: posix.basename(path), companion };
 }
+
+const isSameFile = async (a: string, b: string) => {
+  const [first, second] = await Promise.all(
+    [a, b].map((path) => lstat(path).catch(() => null)),
+  );
+  return (
+    !!first && !!second && first.dev === second.dev && first.ino === second.ino
+  );
+};
 
 const exists = (path: string) =>
   lstat(path).then(
@@ -291,17 +317,25 @@ export async function renameMedia(
     );
   const path = posix.join(posix.dirname(file.path), input.name);
   if (path === file.path) return { path, sources: [], historyId: undefined };
-  const absolute = await projectWritePath(project, path, {
+  const found = await projectWritePath(project, path, {
     allowMissing: true,
     sourceOnly: false,
   });
+  // A disk that ignores letter case answers for the new name with the file being renamed.
+  const recased =
+    input.name.toLowerCase() === file.name.toLowerCase() &&
+    (await isSameFile(file.absolute, found));
+  const absolute = recased ? join(dirname(file.absolute), input.name) : found;
   const exportPath = freezeExportPath(path);
-  const exportAbsolute = exportPath
-    ? await projectStatePath(project, exportPath, true)
-    : undefined;
+  const exportAbsolute = !exportPath
+    ? undefined
+    : recased && file.companion
+      ? join(dirname(file.companion.absolute), posix.basename(exportPath))
+      : await projectStatePath(project, exportPath, true);
   if (
-    (await exists(absolute)) ||
-    (exportAbsolute && (await exists(exportAbsolute)))
+    !recased &&
+    ((await exists(absolute)) ||
+      (exportAbsolute && (await exists(exportAbsolute))))
   )
     throw new HttpError(
       409,
@@ -323,6 +357,33 @@ export async function renameMedia(
         moves.push({
           absolute: file.companion.absolute,
           destination: exportAbsolute,
+        });
+      }
+      const beats = beatFilePath(file.canonical);
+      const beatsAbsolute = await projectWritePath(project, beats, {
+        allowMissing: true,
+      });
+      const renamedBeats = beatFilePath(
+        posix.join(posix.dirname(file.canonical), input.name),
+      );
+      const beatsFound = await projectWritePath(project, renamedBeats, {
+        allowMissing: true,
+      });
+      const beatsRecased =
+        recased && (await isSameFile(beatsAbsolute, beatsFound));
+      const renamedBeatsAbsolute = beatsRecased
+        ? join(dirname(beatsAbsolute), posix.basename(renamedBeats))
+        : beatsFound;
+      if (
+        (await exists(beatsAbsolute)) &&
+        (beatsRecased || !(await exists(renamedBeatsAbsolute)))
+      ) {
+        names.set(beats, renamedBeats);
+        historyPaths.add(beats);
+        historyPaths.add(renamedBeats);
+        moves.push({
+          absolute: beatsAbsolute,
+          destination: renamedBeatsAbsolute,
         });
       }
       const edits = await referenceEdits(
@@ -468,4 +529,72 @@ export async function removeMedia(
     { moves: historyPaths, category: "media" },
   );
   return { ...value, ...(entry && { historyId: entry.id }) };
+}
+
+/** The files Remove has kept. A `trash` that is a link belongs to something else. */
+async function trashedFiles(project: Pick<Project, "path">) {
+  const trash = await projectStatePath(project, MEDIA_TRASH).catch(
+    (error: unknown) => {
+      if (!unavailableProjectFile(error)) throw error;
+    },
+  );
+  if (!trash) return { files: [] };
+  const entries = await readdir(trash, {
+    recursive: true,
+    withFileTypes: true,
+  });
+  return {
+    trash,
+    files: entries.flatMap((entry) =>
+      entry.isDirectory() ? [] : [join(entry.parentPath, entry.name)],
+    ),
+  };
+}
+
+export async function trashSize(project: Project): Promise<MediaTrash> {
+  const { files } = await trashedFiles(project);
+  const sizes = await Promise.all(
+    files.map(async (file) => (await lstat(file)).size),
+  );
+  return {
+    files: files.length,
+    bytes: sizes.reduce((total, size) => total + size, 0),
+  };
+}
+
+/** Deletes the trash. Undo then passes over the removals it can no longer take back. */
+export async function emptyTrash(store: ProjectStore, project: Project) {
+  const paths = new Set<string>();
+  const { entry } = await store.mutateWithEntry(
+    project,
+    "Empty trash",
+    async (project) => {
+      const { trash, files } = await trashedFiles(project);
+      if (!trash) return;
+      for (const file of files) {
+        const path = `${MEDIA_TRASH}/${relative(trash, file).split(sep).join("/")}`;
+        if (isHistoryPath(path)) paths.add(path);
+      }
+      await rm(trash, { recursive: true });
+    },
+    undefined,
+    { moves: paths, category: "media", step: false },
+  );
+  await store.serializeMutation(project, async () => {
+    const history = await store.historyIfAvailable(project);
+    if (!history) return;
+    const entries = history.list();
+    const removals = entries.filter(({ files }) =>
+      files.some(
+        ({ path, before, after }) =>
+          before === null && after !== null && paths.has(path),
+      ),
+    );
+    await recordHistorySkips(
+      project,
+      await readHistorySkips(project),
+      [...removals, ...(entry ? [entry] : [])].map(({ id }) => id),
+      entries,
+    );
+  });
 }

@@ -1,3 +1,4 @@
+// Modified by Cutroom to take a file's facts from the host's own read when it has one.
 import { execFile } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -14,7 +15,7 @@ import {
   type PreviewSourceFacts,
   type ToneMapFrameColour,
 } from "@hyperframes/core";
-import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { findFfBinary, hostMediaHeader } from "@hyperframes/parsers/ff-binaries";
 import { mediaInputArgs, NOT_MEDIA, startsAsMediaPlaylist } from "./mediaExtensions.js";
 import {
   DECODED_PIX_FMT_ARGS,
@@ -426,6 +427,15 @@ export async function probeMediaMetadata(
     (runner === execFileRunner ? undefined : "ffprobe");
   if (!ffprobePath) {
     return { kind, color: classifyMediaColor(null), probeError: "ffprobe unavailable" };
+  }
+
+  const hosted = runner === execFileRunner ? hostMediaHeader(filePath) : undefined;
+  if (hosted) {
+    try {
+      return metadataFromProbe(kind, JSON.parse(await hosted) as ProbeOutput);
+    } catch {
+      return { kind, color: classifyMediaColor(null), probeError: "ffprobe failed" };
+    }
   }
 
   const result = await runner(

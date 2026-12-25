@@ -38,8 +38,19 @@ export const FRAME_CACHE_MB = 256;
 /** That cache, and as much again for the frames being read. */
 const cacheBytes = (frames: number) =>
   Math.min((2 * FRAME_CACHE_MB) / 1024, frames / 1024) * GiB;
-/** Left free for the editor, the desktop and everything else running. */
+/**
+ * Left free for the editor, the desktop and everything else running before an export takes more
+ * than one browser and one encoder.
+ */
 const reserveBytes = 2 * GiB;
+/**
+ * Left free by the smallest export, one browser and one encoder. The costs above already leave
+ * room: on an 8 GB machine with the editor open, 1080p exports took 1.5 GB of the 3.6 GB they are
+ * counted at, and a 4K one 2.5 GB of 8 GB.
+ */
+const smallestReserveBytes = 0.5 * GiB;
+/** What closing an editor window gives back, at least. */
+const windowBytes = 0.5 * GiB;
 /**
  * Below about 75 frames each, more browsers only add startup time and memory: a 150-frame range
  * took 16 s with 2, 3 or 6 browsers, and 24 s with one.
@@ -52,7 +63,7 @@ const tenths = (bytes: number, round: (value: number) => number) =>
 /**
  * How many capture browsers an export can start, and how many source encoders run beside them,
  * without exhausting memory; or why it can't start. Short memory costs encoders before browsers,
- * down to one, so the export runs slower instead of being refused.
+ * down to one of each, so the export runs slower instead of being refused.
  */
 export function planCaptureBrowsers({
   available,
@@ -60,6 +71,7 @@ export function planCaptureBrowsers({
   sourcePixels = 0,
   outputPixels = 0,
   prores = false,
+  closableWindow = false,
 }: {
   available: number;
   frames: number;
@@ -69,24 +81,32 @@ export function planCaptureBrowsers({
   outputPixels?: number;
   /** The captured frames encode as ProRes 4444: a MOV, or the MOV a GIF is made from. */
   prores?: boolean;
+  /** An agent started the export while an editor window is open, so it can start again without it. */
+  closableWindow?: boolean;
 }): { browsers: number; encoders: number } | { refusal: string } {
   const encoder = sourcePixels ? sourceEncoderBytes(sourcePixels) : 0;
   const capture =
-    reserveBytes +
-    encoderBytes(outputPixels, prores) +
-    cacheBytes(frames) +
-    browserBytes;
-  if (available < capture + encoder)
+    encoderBytes(outputPixels, prores) + cacheBytes(frames) + browserBytes;
+  const needed = capture + encoder + smallestReserveBytes;
+  if (available < needed)
     return {
       // Rounded apart, so the message never reads as asking for what is free.
-      refusal: `This export needs about ${tenths(capture + encoder, Math.ceil)} GB of free memory and ${tenths(available, Math.floor)} GB is free. Close other apps and try again.`,
+      refusal: `This export needs about ${tenths(needed, Math.ceil)} GB of free memory and ${tenths(available, Math.floor)} GB is free. ${
+        closableWindow && available + windowBytes >= needed
+          ? "Close the Cutroom window and start it again. The export runs without the window."
+          : "Close other apps and try again."
+      }`,
     };
+  const spare = available - capture - reserveBytes;
   const encoders = encoder
-    ? Math.min(PARALLEL_ENCODES, Math.floor((available - capture) / encoder))
+    ? Math.max(1, Math.min(PARALLEL_ENCODES, Math.floor(spare / encoder)))
     : PARALLEL_ENCODES;
-  const further = Math.floor(
-    (available - capture - (encoder && encoders * encoder)) /
-      (browserBytes * furtherBrowserShare),
+  const further = Math.max(
+    0,
+    Math.floor(
+      (spare - (encoder && encoders * encoder)) /
+        (browserBytes * furtherBrowserShare),
+    ),
   );
   return {
     browsers: Math.max(
@@ -107,25 +127,37 @@ export function planTitleCapture({
   available,
   frames,
   pixels,
+  closableWindow,
 }: {
   available: number;
   /** The longest title's frames. */
   frames: number;
   /** The frame size, which the title layers and the source parts share. */
   pixels: number;
+  closableWindow?: boolean;
 }): { browsers: number; overlap: boolean } | { refusal: string } {
   const plan = {
     available,
     frames,
     outputPixels: pixels,
     prores: true,
+    closableWindow,
   };
   const first = planCaptureBrowsers(plan);
   if ("refusal" in first) return first;
   const beside = planCaptureBrowsers({ ...plan, sourcePixels: pixels });
+  // Running both at once is more than the smallest export, so it keeps the full reserve.
+  const roomy =
+    "browsers" in
+    planCaptureBrowsers({
+      ...plan,
+      available: available - (reserveBytes - smallestReserveBytes),
+      sourcePixels: pixels,
+    });
   return {
     browsers: first.browsers,
     overlap:
+      roomy &&
       "browsers" in beside &&
       beside.browsers === first.browsers &&
       beside.encoders === PARALLEL_ENCODES,

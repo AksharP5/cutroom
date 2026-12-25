@@ -17,11 +17,19 @@ import {
 import type { ClipOrigin } from "../src/shared/timeline/apply";
 import { CommandSchema } from "../src/shared/timeline/schema";
 import { resolveClip } from "../src/shared/timeline/clipTiming";
-import { encode, frames } from "../src/shared/timeline/piece";
+import {
+  encode,
+  frames,
+  micros,
+  sourceAt,
+  sourceSeconds,
+} from "../src/shared/timeline/piece";
 import { editLabel } from "../src/shared/timeline/labels";
 import { countingIds } from "./clip-ids";
 import {
   silenceUnderRecording,
+  syncCommands,
+  syncFiles,
   syncOffsets,
 } from "../src/shared/timeline/sync";
 import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
@@ -393,6 +401,41 @@ const failure = (action: () => unknown) => {
   }
   throw new Error("Expected a timeline error.");
 };
+
+test("a clip inserted without a duration takes its file's or scene's length and says so", () => {
+  const notices: string[] = [];
+  const insert = (clip: object, fps = { num: 30, den: 1 }) =>
+    applyAll(
+      { ...timeline([]), fps },
+      [CommandSchema.parse({ type: "insert", track: 0, at: 0, clip })],
+      {
+        mediaLengths: new Map([["media/talk.mp4", 12.5]]),
+        sceneLengths: new Map([["intro.html", 4]]),
+        silentMedia: new Set(["media/talk.mp4"]),
+        onNotice: (notice) => notices.push(notice),
+      },
+    ).clips[0]!.duration;
+  const talk = { kind: "video", src: "media/talk.mp4" };
+  expect(insert(talk)).toBe(375);
+  expect(insert({ ...talk, mediaStart: 2 })).toBe(315);
+  expect(insert(talk, { num: 30_000, den: 1_001 })).toBe(374);
+  expect(insert({ kind: "composition", src: "intro.html" })).toBe(120);
+  expect(insert({ kind: "image", src: "still.png" })).toBe(150);
+  expect(insert({ kind: "title", text: "Ada" })).toBe(150);
+  expect(insert({ kind: "adjustment" })).toBe(90);
+  expect(notices[0]).toBe(
+    "talk.mp4 was given no duration and takes 375 frames, the whole file.",
+  );
+  expect(notices).toHaveLength(7);
+  expect(insert({ ...talk, duration: 30 })).toBe(30);
+  expect(notices).toHaveLength(7);
+  expect(() => insert({ ...talk, mediaStart: 12.5 })).toThrow(
+    "talk.mp4 ends at 12.5 seconds, so nothing plays from mediaStart 12.5.",
+  );
+  expect(() => insert({ kind: "audio", src: "other.wav" })).toThrow(
+    "Cutroom could not read how long other.wav is.",
+  );
+});
 
 test("insert refuses a video as an image and an image as a video", () => {
   const insert = (kind: "image" | "video", src: string) => () =>
@@ -1334,6 +1377,116 @@ test("a slower speed lengthens what plays across its old edge on other tracks wi
       title: [2, 20, 90],
     });
     expect(result.clips.find((item) => item.id === "bed")?.mediaStart).toBe(2);
+  }
+});
+
+test("changing B-roll's speed leaves the talking head under it alone, and names the tracks it opens when another clip is in the way", () => {
+  const face = { src: "face.mp4", sourceDuration: 600 };
+  const voice = { ...face, kind: "audio" as const };
+  const broll = { src: "broll.mp4", sourceDuration: 600, link: "b" };
+  const under = [
+    clip("face", 0, 0, 600, { ...face, link: "f" }),
+    clip("voice", 3, 0, 600, { ...voice, link: "f" }),
+  ];
+  const shot = [
+    clip("broll", 1, 120, 120, broll),
+    clip("broll-sound", 4, 120, 120, { ...broll, kind: "audio" }),
+  ];
+  const later = clip("later", 1, 400, 60, { src: "later.mp4" });
+  const change = (clips: Clip[], ...speeds: number[]) => {
+    const notices: string[] = [];
+    const result = applyAll(
+      timeline(clips),
+      speeds.map((speed) =>
+        CommandSchema.parse({ type: "setSpeed", clipId: "broll", speed }),
+      ),
+      { newId: countingIds, onNotice: (notice) => notices.push(notice) },
+    );
+    return { places: positions(result), notices };
+  };
+  const still = { face: [0, 0, 600], voice: [3, 0, 600], later: [1, 400, 60] };
+
+  expect(change([...under, ...shot, later], 0.5)).toMatchObject({
+    places: {
+      ...still,
+      broll: [1, 120, 240],
+      "broll-sound": [4, 120, 240],
+    },
+    notices: [],
+  });
+  const title = clip("title", 2, 190, 30, {
+    kind: "element",
+    src: null,
+    mediaStart: null,
+    text: "Name",
+  });
+  expect(change([...under, ...shot, later, title], 2)).toMatchObject({
+    places: {
+      ...still,
+      broll: [1, 120, 60],
+      "broll-sound": [4, 120, 60],
+      title: [2, 190, 30],
+    },
+    notices: [],
+  });
+  expect(change([...under, ...shot, later], 2, 1).places).toEqual(
+    positions(timeline([...under, ...shot, later])),
+  );
+
+  const near = { ...later, start: 300 };
+  expect(change([...under, ...shot, near], 0.5)).toMatchObject({
+    places: { broll: [1, 120, 240], later: [1, 420, 60] },
+    notices: [
+      "broll.mp4 had no room to grow on V2, so this also opened 4 s on V1, A1.",
+    ],
+  });
+});
+
+test("a camera and screen over a still background ripple as main footage, while B-roll over them changes in place", () => {
+  const take = (id: string, start: number, mediaStart: number) => {
+    const media = { mediaStart, sourceDuration: 600, link: id };
+    return [
+      clip(`camera-${id}`, 1, start, 120, { ...media, src: "camera.mp4" }),
+      clip(`screen-${id}`, 2, start, 120, { ...media, src: "screen.mp4" }),
+      clip(`voice-${id}`, 4, start, 120, {
+        ...media,
+        src: "camera.mp4",
+        kind: "audio",
+      }),
+    ];
+  };
+  const broll = clip("broll", 3, 30, 40, {
+    src: "broll.mp4",
+    sourceDuration: 600,
+  });
+  for (const kind of ["image", "element"] as const) {
+    const background = clip("background", 0, 0, 240, {
+      kind,
+      src: kind === "image" ? "paper.png" : null,
+      mediaStart: null,
+    });
+    const shots = [background, ...take("a", 0, 0), ...take("b", 120, 20)];
+    for (const [speed, length] of [
+      [2, 60],
+      [0.5, 240],
+    ] as const) {
+      expect(
+        positions(
+          run(timeline(shots), { type: "setSpeed", clipId: "camera-a", speed }),
+        ),
+      ).toMatchObject({
+        "camera-a": [1, 0, length],
+        "screen-a": [2, 0, length],
+        "voice-a": [4, 0, length],
+        "camera-b": [1, length, 120],
+        "screen-b": [2, length, 120],
+        "voice-b": [4, length, 120],
+      });
+      const covered = timeline([...shots, broll]);
+      expect(
+        positions(run(covered, { type: "setSpeed", clipId: "broll", speed })),
+      ).toEqual({ ...positions(covered), broll: [3, 30, 40 / speed] });
+    }
   }
 });
 
@@ -4447,6 +4600,100 @@ test("a constant speed change keeps volume points and keyframes on the footage",
   );
 });
 
+test("a speed ramp keeps volume points, effects and keyframes on the footage, and fades their length", () => {
+  const lane = (target: string, times: number[]) => ({
+    target,
+    points: times.map((t, index) => ({ t, v: index % 2 })),
+  });
+  const opacity = [10, 60, 90, 100].map((frame, index) => ({
+    frame,
+    value: index % 2,
+    ease: "linear" as const,
+  }));
+  const before = timeline(
+    [
+      clip("picture", 0, 30, 120, {
+        link: "pair",
+        mediaStart: 2,
+        sourceDuration: 60,
+        fadeIn: 12,
+        keyframes: { opacity },
+      }),
+      clip("sound", 1, 20, 140, {
+        kind: "audio",
+        link: "pair",
+        mediaStart: 1.666667,
+        sourceDuration: 60,
+        automation: JSON.stringify({
+          version: 1,
+          lanes: [lane("volume", [1, 2, 3, 4]), lane("fx.eq.gain", [2.5])],
+        }),
+        fadeIn: 12,
+      }),
+    ],
+    avTracks,
+  );
+  const source = (state: Timeline, id: string, frame: number) => {
+    const found = state.clips.find((item) => item.id === id)!;
+    return Number(
+      sourceSeconds(
+        sourceAt(
+          resolveClip(found, state.fps),
+          micros(Math.round(((found.start + frame) / 30) * 1e6)),
+        ),
+      ),
+    );
+  };
+  const points = (state: Timeline) =>
+    parseAutomation(state.clips.find(({ id }) => id === "sound")!.automation!)
+      .lanes.filter(({ target }) => target !== "rate")
+      .flatMap(({ points }) => points.map(({ t }) => t * 30));
+  const keys = (state: Timeline) =>
+    state.clips
+      .find(({ id }) => id === "picture")!
+      .keyframes!.opacity!.map(({ frame }) => frame);
+  const ramp = (
+    state: Timeline,
+    edit: Omit<Extract<CommandInput, { type: "setSpeed" }>, "type" | "clipId">,
+  ) => run(state, { type: "setSpeed", clipId: "picture", ...edit });
+  const onFootage = (after: Timeline, last = before) => {
+    points(after).forEach((frame, index) =>
+      expect(source(after, "sound", frame)).toBeCloseTo(
+        source(before, "sound", points(before)[index]!),
+        4,
+      ),
+    );
+    keys(after).forEach((frame, index) => {
+      const at = source(last, "picture", keys(last)[index]!);
+      expect(source(after, "picture", frame - 0.51)).toBeLessThan(at);
+      expect(source(after, "picture", frame + 0.51)).toBeGreaterThan(at);
+    });
+    expect(after.clips.map(({ fadeIn }) => fadeIn)).toEqual([12, 12]);
+  };
+
+  const ramped = ramp(before, {
+    points: [
+      { frame: 20, speed: 1, ease: "ease-in-out" },
+      { frame: 50, speed: 3 },
+    ],
+  });
+  onFootage(ramped);
+  expect(points(ramped)[1]).toBeLessThan(points(before)[1]! - 5);
+  const slower = ramp(ramped, {
+    points: [
+      { frame: 20, speed: 1, ease: "hold" },
+      { frame: 30, speed: 0.5 },
+    ],
+  });
+  onFootage(slower, ramped);
+  onFootage(ramp(before, { preset: "slow-mo-hit", at: 60 }));
+
+  const back = ramp(slower, { speed: 1 });
+  points(back).forEach((frame, index) =>
+    expect(frame).toBeCloseTo(points(before)[index]!, 2),
+  );
+});
+
 test("constant speed resizes an exact half-frame tie and ripples the following cut", () => {
   const before = timeline([
     clip("shot", 0, 0, 1, { playbackRate: 2.4 }),
@@ -5812,4 +6059,56 @@ test("an agent hears once that a scene change misses a cut, on either side of it
       placeIn(missed, { type: "setClip", clipId: "scr-a", opacity: 0.5 }),
     ),
   ).toBeUndefined();
+});
+
+test("a video track drops the solo it had as an audio track", () => {
+  const soloed = timeline([], [{ index: 1, kind: "audio", solo: true }]);
+  expect(
+    run(soloed, { type: "setTrack", index: 1, kind: "video" }).tracks,
+  ).toMatchObject([{ index: 1, kind: "video", solo: false }]);
+});
+
+const syncBySound = (state: Timeline, ids: string[], offsets: number[]) =>
+  run(state, ...syncCommands(state, syncFiles(state, ids), offsets));
+
+test("Sync by sound takes a clip with volume points, and refuses one with a speed ramp", () => {
+  const lanes = (target: string) =>
+    JSON.stringify({
+      version: 1,
+      lanes: [{ target, points: [{ t: 0, v: 1 }] }],
+    });
+  const state = (automation: string) =>
+    timeline([
+      clip("cam", 0, 0, 90, { src: "camera.mp4", automation }),
+      clip("mic", 1, 0, 90, { kind: "audio", src: "mic.wav" }),
+    ]);
+  const synced = syncBySound(state(lanes("volume")), ["cam", "mic"], [1]);
+  expect(positions(synced).mic).toEqual([1, 30, 60]);
+  expect(() => syncBySound(state(lanes("rate")), ["cam", "mic"], [1])).toThrow(
+    "camera.mp4 is retimed.",
+  );
+});
+
+test("syncing a mic to a synced camera leaves the take's screen in sync", () => {
+  const state = take([
+    clip("cam", 1, 150, 60, { src: "camera.mp4", link: "g" }),
+    clip("cam-sound", 2, 150, 60, {
+      kind: "audio",
+      src: "camera.mp4",
+      link: "g",
+    }),
+    clip("mic", 4, 150, 60, { kind: "audio", src: "mic.wav" }),
+  ]);
+  state.sources["camera.mp4"].take.offset = 5;
+  expect(syncBySound(state, ["cam", "mic"], [0]).sources).toMatchObject({
+    "camera.mp4": { take: { id: "take1", offset: 5 } },
+    "screen.mp4": { take: { id: "take1", offset: 0 } },
+    "mic.wav": { take: { id: "take1", offset: 5 } },
+  });
+  // A mic that started before the whole take moves the take's start for every file.
+  expect(syncBySound(state, ["cam", "mic"], [-7]).sources).toMatchObject({
+    "camera.mp4": { take: { offset: 7 } },
+    "screen.mp4": { take: { offset: 2 } },
+    "mic.wav": { take: { offset: 0 } },
+  });
 });

@@ -588,3 +588,33 @@ test("a composition refuses new speeds and resets only when that cuts nothing be
     }),
   ).toThrow("would shorten it and cut the clips beside it");
 });
+
+test("a take slowed with Slow-mo hit shows the same picture after switching to another take and back", () => {
+  const takes = ["broll.mp4", "other.mp4"].map((src, index) => ({
+    name: `Take ${index + 1}`,
+    src,
+    sourceIn: 60,
+    sourceDuration: 20,
+  }));
+  const slowed = edit(
+    timeline([
+      clip({
+        mediaStart: 2,
+        playbackRate: 2,
+        versions: takes,
+        versionIndex: 0,
+      }),
+    ]),
+    { clipId: "broll", preset: "slow-mo-hit", at: 90 },
+  );
+  const back = applyAll(
+    slowed,
+    [1, 0].map((version) =>
+      CommandSchema.parse({ type: "setVersion", clipId: "broll", version }),
+    ),
+  );
+  expect(sourceSeconds(back, "broll", 270)).toBeCloseTo(
+    sourceSeconds(slowed, "broll", 270),
+    6,
+  );
+});

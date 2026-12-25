@@ -527,7 +527,7 @@ export function shiftKeyframes(
 }
 
 /**
- * Keyframes for the same media at another constant speed: each moves to the nearest whole frame.
+ * Keyframes for the same media at another speed: each moves to the nearest whole frame.
  * Keyframes that would share a frame stay one frame apart, in order.
  */
 export function retimeKeyframes(

@@ -608,6 +608,56 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "previews past the limit leave a nearly full disk room, the least recently used first",
+  async () => {
+    const fixture = await projectFixture();
+    let free = Infinity;
+    const media = createMediaService({
+      cacheBytes: 1,
+      freeBytes: async () => free,
+    });
+    try {
+      const project = await fixture.store.create({ name: "Full disk" });
+      const cache = join(project.path, ".cutroom/cache");
+      const make = async (path: string) => {
+        await ffmpeg([
+          ...["-f", "lavfi", "-i", "sine=duration=1"],
+          join(project.path, path),
+        ]);
+        const deadline = performance.now() + 5000;
+        for (;;) {
+          const { artifact, key } = await media.request(project, path, "peaks");
+          if (artifact) return key;
+          if (performance.now() > deadline)
+            throw new Error(`Could not prepare ${path}`);
+          await Bun.sleep(10);
+        }
+      };
+      const usedMinutesAgo = (key: string, minutes: number) => {
+        const used = new Date(Date.now() - minutes * 60_000);
+        return utimes(join(cache, key), used, used);
+      };
+      const first = await make("first.wav");
+      const second = await make("second.wav");
+      expect(await readdir(cache)).toContain(first);
+      await usedMinutesAgo(first, 20);
+      await usedMinutesAgo(second, 10);
+
+      free = 5 * 2 ** 30 - 1;
+      const third = await make("third.wav");
+      const kept = await readdir(cache);
+      expect(kept).not.toContain(first);
+      expect(kept).toContain(second);
+      expect(kept).toContain(third);
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  20_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "a project with many recordings keeps the previews it uses, whatever they take",
   async () => {
     const fixture = await projectFixture();
@@ -1412,7 +1462,7 @@ printf '%s' "$facts"
     const worker = join(fixture.directory, "worker.ts");
     await writeFile(
       worker,
-      `const task = { ...(await Bun.stdin.json()), ffprobe: ${JSON.stringify(ffprobe)} };
+      `const task = { ...(await Bun.stdin.json()), header: undefined, ffprobe: ${JSON.stringify(ffprobe)} };
 const child = Bun.spawn(
   [process.execPath, ${JSON.stringify(join(import.meta.dir, "../src/server/media/worker.ts"))}],
   { stdin: new Blob([JSON.stringify(task)]), stdout: "inherit", stderr: "inherit" },

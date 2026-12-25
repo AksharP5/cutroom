@@ -26,7 +26,7 @@ import type {
 import { projectPath, unavailableProjectFile } from "../projects/path";
 import { elementBounds } from "../../shared/timeline/clipTiming";
 import { compositionScope, mediaSources } from "./composition";
-import { localMediaInputOptions } from "../media/input";
+import { footageHeader } from "../media/header";
 
 const ProbeSchema = z.object({
   streams: z
@@ -79,65 +79,44 @@ const probes = new Map<
   { version: string; result: Promise<Probe | null> }
 >();
 const PROBE_CACHE_SIZE = 4096;
-/** ffprobe reads only headers; a file that takes longer is on a stalled disk or malformed. */
-const PROBE_TIMEOUT_MS = 15_000;
 
-async function probe(ffprobe: string, path: string): Promise<Probe | null> {
-  const child = Bun.spawn(
-    [
-      ffprobe,
-      "-v",
-      "error",
-      ...localMediaInputOptions,
-      "-show_entries",
-      "format=duration:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,pix_fmt,color_primaries,color_space,color_transfer,color_range:stream_tags=alpha_mode:stream_disposition=attached_pic:stream_side_data=rotation",
-      "-of",
-      "json",
-      path,
-    ],
-    { stdout: "pipe", stderr: "ignore", timeout: PROBE_TIMEOUT_MS },
-  );
-  const [output, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    child.exited,
-  ]);
-  if (child.signalCode !== null)
-    throw new Error(
-      `ffprobe did not finish reading ${path} within ${PROBE_TIMEOUT_MS / 1000} s.`,
-    );
-  if (code !== 0) return null;
-  const { streams, format } = ProbeSchema.parse(JSON.parse(output));
+async function probe(path: string): Promise<Probe | null> {
+  const header = await footageHeader(path);
+  if (header === null) return null;
+  const { streams, format } = ProbeSchema.parse(JSON.parse(header));
   const seconds = format.duration;
-  const video = streams.find((stream) => stream.codec_type === "video");
-  const alpha =
-    /^(yuva|rgba|bgra|argb|abgr|gbrap|ya)/.test(video?.pix_fmt ?? "") ||
-    video?.tags?.alpha_mode === "1";
-  const hdr =
-    video?.color_transfer === "smpte2084" ||
-    video?.color_transfer === "arib-std-b67";
-  let footageRefusal: string | undefined;
-  if (alpha) footageRefusal = "its source has alpha";
-  else if (hdr) footageRefusal = "its source is HDR";
-  else if (
-    video?.width &&
-    video.height &&
-    video.width * video.height > FOOTAGE_PIXEL_LIMIT &&
-    !makesProxy({ codec: video.codec_name ?? "unknown", alpha, hdr })
-  )
-    footageRefusal = `its source is ${video.width} × ${video.height}, above the pipeline's 1080p limit`;
-
-  const primaries = FootageColourSchema.shape.primaries.safeParse(
-    video?.color_primaries,
-  );
-  const transfer = FootageColourSchema.shape.transfer.safeParse(
-    video?.color_transfer,
-  );
-  const matrix = FootageColourSchema.shape.matrix.safeParse(video?.color_space);
-  const range = video?.color_range;
+  // A song's cover art is a video stream too, and never plays.
   const picture = streams.find(
     (stream) =>
       stream.codec_type === "video" && !stream.disposition?.attached_pic,
   );
+  const alpha =
+    /^(yuva|rgba|bgra|argb|abgr|gbrap|ya)/.test(picture?.pix_fmt ?? "") ||
+    picture?.tags?.alpha_mode === "1";
+  const hdr =
+    picture?.color_transfer === "smpte2084" ||
+    picture?.color_transfer === "arib-std-b67";
+  let footageRefusal: string | undefined;
+  if (alpha) footageRefusal = "its source has alpha";
+  else if (hdr) footageRefusal = "its source is HDR";
+  else if (
+    picture?.width &&
+    picture.height &&
+    picture.width * picture.height > FOOTAGE_PIXEL_LIMIT &&
+    !makesProxy({ codec: picture.codec_name ?? "unknown", alpha, hdr })
+  )
+    footageRefusal = `its source is ${picture.width} × ${picture.height}, above the pipeline's 1080p limit`;
+
+  const primaries = FootageColourSchema.shape.primaries.safeParse(
+    picture?.color_primaries,
+  );
+  const transfer = FootageColourSchema.shape.transfer.safeParse(
+    picture?.color_transfer,
+  );
+  const matrix = FootageColourSchema.shape.matrix.safeParse(
+    picture?.color_space,
+  );
+  const range = picture?.color_range;
   const turn = picture?.side_data_list?.find(
     ({ rotation }) => rotation !== undefined,
   )?.rotation;
@@ -160,7 +139,7 @@ async function probe(ffprobe: string, path: string): Promise<Probe | null> {
             fps: num && den ? Math.round((num / den) * 1000) / 1000 : null,
           }
         : null,
-    colour: video && {
+    colour: picture && {
       primaries: primaries.data,
       transfer: transfer.data,
       matrix: matrix.data,
@@ -183,7 +162,7 @@ export async function mediaRefusal(path: string) {
   const kind = mediaKind(path)?.kind;
   const ffprobe = findFfBinary("ffprobe", { configuredMustExist: true });
   if (kind === "image" || !ffprobe) return;
-  const result = await probe(ffprobe, path).catch((error: unknown) => {
+  const result = await probe(path).catch((error: unknown) => {
     console.warn("Could not probe media:", error);
   });
   if (result === null) return MEDIA_REFUSALS.damaged;
@@ -207,7 +186,7 @@ async function probeFile(
   let cached = probes.get(path);
   if (cached?.version !== version) {
     if (!ffprobe) return { bytes: info.size, result: Promise.resolve(null) };
-    const entry = { version, result: probe(ffprobe, path) };
+    const entry = { version, result: probe(path) };
     entry.result.catch(() => {
       if (probes.get(path) === entry) probes.delete(path);
     });

@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   CallToolRequestSchema,
   CancelledNotificationSchema,
+  ErrorCode,
   isJSONRPCRequest,
 } from "@modelcontextprotocol/sdk/types.js";
 import type {
@@ -70,6 +71,7 @@ import { registerLayerTextTools } from "./layerTextTools";
 import { registerFontTools } from "./fontTools";
 import { registerLibraryTools } from "./libraryTools";
 import { registerWebMediaTools } from "./webMediaTools";
+import { registerBeatTools } from "./beatTools";
 import { registerGradeTools } from "./gradeTools";
 import { registerMatteTools } from "./matteTools";
 import {
@@ -833,7 +835,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_edit",
     {
       description:
-        "Cut or restore selected word IDs, or tighten pauses. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. Tighten with `leave` seconds shortens every pause longer than that between two neighbouring words to `leave`, within a frame, as one ripple delete and one undo step: the pauses between the given wordIds, or the whole script without them. Leave a word out to keep the pauses either side of it. Where the shortened pause's edge would land on sound, the stretch it removes slides to the quietest place in the pause. Tightening again changes nothing. Its reply gives `tightened`, the number of pauses shortened, and `removedSeconds` in place of `removed`. It keeps a pause where a clip that can't be cut plays, such as a title the page animates, and gives the number kept as `left`. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
+        "Cut or restore selected word IDs, or tighten pauses. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Silence under 0.5 s that a cut would leave as a clip with no words goes with it, and a restore brings it back. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. Tighten with `leave` seconds shortens every pause longer than that between two neighbouring words to `leave`, within a frame, as one ripple delete and one undo step: the pauses between the given wordIds, or the whole script without them. Leave a word out to keep the pauses either side of it. Where the shortened pause's edge would land on sound, the stretch it removes slides to the quietest place in the pause. Tightening again changes nothing. Its reply gives `tightened`, the number of pauses shortened, and `removedSeconds` in place of `removed`. It keeps a pause where a clip that can't be cut plays, such as a title the page animates, and gives the number kept as `left`. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
       inputSchema: ScriptEditFieldsSchema.extend(transcript),
       annotations: edit,
     },
@@ -899,6 +901,7 @@ export function createMcpServer(options: McpOptions = {}) {
   registerWebMediaTools(registry, request);
   registerFontTools(registry, request);
   registerGradeTools(registry, request);
+  registerBeatTools(registry, request);
   registerJoinTools(registry, request);
   registerLibraryTools(registry, request);
   registerMatteTools(registry, request);
@@ -961,6 +964,12 @@ const sessionClock = {
   },
 };
 
+/** How to end each call that has no answer yet. `batched` when others share its request. */
+type OpenCalls = Map<
+  RequestId,
+  { end(response: Response): void; batched: boolean }
+>;
+
 export function createMcpHttpHandler(
   options: McpOptions = {},
   clock = sessionClock,
@@ -971,8 +980,7 @@ export function createMcpHttpHandler(
       server: ReturnType<typeof createMcpServer>;
       transport: WebStandardStreamableHTTPServerTransport;
       active: number;
-      /** How to end each call that has no answer yet. */
-      calls: Map<RequestId, (response: Response) => void>;
+      calls: OpenCalls;
       cancelExpiry(): void;
     }
   >();
@@ -989,7 +997,7 @@ export function createMcpHttpHandler(
           sessions.set(id, created);
         },
       });
-      const calls = new Map<RequestId, (response: Response) => void>();
+      const calls: OpenCalls = new Map();
       const created = {
         server,
         transport,
@@ -999,7 +1007,7 @@ export function createMcpHttpHandler(
       };
       transport.onclose = () => {
         created.cancelExpiry();
-        for (const end of calls.values()) end(sessionNotFound());
+        for (const { end } of calls.values()) end(sessionNotFound());
         if (transport.sessionId) sessions.delete(transport.sessionId);
       };
       await server.connect(transport);
@@ -1027,7 +1035,10 @@ export function createMcpHttpHandler(
         });
       for (const { id } of requested) {
         ids.push(id);
-        current.calls.set(id, ended.resolve);
+        current.calls.set(id, {
+          end: ended.resolve,
+          batched: requested.length > 1,
+        });
       }
       const response = await Promise.race([
         current.transport.handleRequest(request, { parsedBody }),
@@ -1036,10 +1047,19 @@ export function createMcpHttpHandler(
       // The library never answers a cancelled call, whose request would stay open for good.
       for (const message of messages) {
         const { data } = CancelledNotificationSchema.safeParse(message);
-        if (data?.params.requestId !== undefined)
-          current.calls.get(data.params.requestId)?.(
-            new Response(null, { status: 202 }),
-          );
+        const id = data?.params.requestId;
+        if (id === undefined) continue;
+        const call = current.calls.get(id);
+        if (!call?.batched) {
+          call?.end(new Response(null, { status: 202 }));
+          continue;
+        }
+        // The rest of its batch still gets answers, once every call in it has one.
+        await current.transport.send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: ErrorCode.ConnectionClosed, message: "Cancelled." },
+        });
       }
       if (!current.transport.sessionId || request.method === "DELETE")
         await current.server.close();

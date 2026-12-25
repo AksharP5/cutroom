@@ -1741,18 +1741,20 @@ export function attachPipeline(
       else void draw();
     }),
     useMatteView.subscribe(() => void draw()),
-    // A matte that becomes ready, goes or can be tried again changes the picture; progress does not.
+    // A matte that becomes ready, goes or can be tried again changes the picture; progress alone
+    // does not. A matte can be listed before its job ends, and is ready only then.
     useMattes.subscribe((state, previous) => {
       if (state.projectId !== projectId) return;
       // The status is read again when the server comes back, so a cutout that failed is too.
       const retry = forgetMatteFailures();
       const changed = refreshMatteFootage(state.status?.revisions ?? {});
       const before = previous.projectId === projectId ? previous.status : null;
-      if (
-        changed ||
-        retry ||
-        JSON.stringify(state.status?.mattes) !== JSON.stringify(before?.mattes)
-      )
+      const readiness = (status: MatteStatus | null) =>
+        JSON.stringify([
+          status?.mattes,
+          status?.jobs.map(({ id, status }) => [id, status]),
+        ]);
+      if (changed || retry || readiness(state.status) !== readiness(before))
         void draw();
     }),
     useGradeBypass.subscribe(() => void draw()),

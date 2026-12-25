@@ -96,7 +96,9 @@ export async function missingWords(
       throw new Error(`Could not read the recording: ${error.trim() || code}`);
     const heard = await listen(
       file,
-      (through) => (elapsed + Math.min(through, duration)) / seconds,
+      // Adding the windows up in another order can round to just over the whole.
+      (through) =>
+        Math.min(1, (elapsed + Math.min(through, duration)) / seconds),
     ).catch((error: unknown) => {
       if (
         error instanceof Error &&

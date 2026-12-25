@@ -2,8 +2,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { transcriptImported } from "./transcriptReply";
+import { captionsEdited, captionsReply } from "./captionReply";
 import {
   CaptionsEditSchema,
+  CaptionsRangeSchema,
   SubtitleFormatSchema,
   SubtitleImportSchema,
 } from "../../shared/captions";
@@ -33,22 +35,31 @@ export function registerCaptionTools(
     "captions_list",
     {
       description:
-        "List each transcript's captions: clip and file, style, font (null for the default), available fonts, cues in composition seconds, layout (bottom percentage, fontSize in pixels, textColor, highlightColor, wordsPerLine, hold and lines of word IDs), word corrections and transforms by ID. stale means the captions no longer show the words in order where they play, or fit another picture size. handEdits lists what regenerating would replace: lines (breaks and timing) or styling. A layout you choose is not stale.",
-      inputSchema: { projectId },
+        "List each transcript's captions: clip and file, style, font (null for the default), available fonts, cues in composition seconds, layout (bottom percentage, fontSize in pixels, textColor, highlightColor, wordsPerLine, hold and lines of word IDs), word corrections and transforms by ID. Without from or to, captions with more than 16 KB of lines, about seven minutes of speech, leave out cues and layout.lines and give lineCount and linesLeftOut instead; pass from and to for the lines of a stretch. stale means the captions no longer show the words in order where they play, or fit another picture size. handEdits lists what regenerating would replace: lines (breaks and timing) or styling. A layout you choose is not stale.",
+      inputSchema: CaptionsRangeSchema.extend({ projectId }),
       annotations: readOnly,
     },
-    (input) => request(`${project(input.projectId)}/captions`),
+    ({ projectId: id, ...range }) => {
+      const query = new URLSearchParams(
+        Object.entries(range).map(([key, value]) => [key, String(value)]),
+      );
+      return request(`${project(id)}/captions?${query}`, "GET", undefined, {
+        reply: (result) => captionsReply(result, range),
+      });
+    },
   );
   server.registerTool(
     "captions_edit",
     {
       description:
-        "Edit a transcript's captions in one undo step. Every action takes transcriptId, from transcripts_list, and noteId, the claimed review note the edit addresses, required when several notes are claimed. generate writes compositions/captions.html and places one clip on the Captions track, or on a new one if it has no room. layout sets bottom (%), fontSize (px), textColor and highlightColor (#rrggbb), wordsPerLine (maximum for automatic lines only), hold until the next line, or splits and joins layout.lines from captions_list without changing word IDs or their order; null restores a field's automatic value. The layout follows cuts and timeline edits. font takes a family from fonts_list, or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. transform moves, scales or rotates selected words; null resets them. Style, font and word changes keep timing and protect hand edits. Regenerating resets the clip's start and length to the speech but keeps the layout, corrections, style, font and look. If handEdits is not empty, generate requires replaceHandEdits: true to replace those edits.",
+        "Edit a transcript's captions in one undo step. Every action takes transcriptId, from transcripts_list, and noteId, the claimed review note the edit addresses, required when several notes are claimed. generate writes compositions/captions.html and places one clip on the Captions track, or on a new one if it has no room. layout sets bottom (%), fontSize (px), textColor and highlightColor (#rrggbb), wordsPerLine (maximum for automatic lines only), hold until the next line, or splits and joins lines: send only the ones you change from layout.lines in captions_list, with their word IDs in order; null restores a field's automatic value. The layout follows cuts and timeline edits. font takes a family from fonts_list, or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. transform moves, scales or rotates selected words; null resets them. Style, font and word changes keep timing and protect hand edits. Regenerating resets the clip's start and length to the speech but keeps the layout, corrections, style, font and look. If handEdits is not empty, generate requires replaceHandEdits: true to replace those edits.",
       inputSchema: { projectId, edit: CaptionsEditSchema },
       annotations: edit,
     },
     (input) =>
-      request(`${project(input.projectId)}/captions`, "POST", input.edit),
+      request(`${project(input.projectId)}/captions`, "POST", input.edit, {
+        reply: captionsEdited,
+      }),
   );
   server.registerTool(
     "captions_export",

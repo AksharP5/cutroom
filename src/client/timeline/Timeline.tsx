@@ -106,6 +106,8 @@ import type {
   TickStep,
 } from "./math";
 import { clipLook, createBodies } from "./bodies";
+import { beatsIn } from "../../shared/timeline/beats";
+import { useBeats } from "../edit/beats";
 import { useCaptionLines } from "./captions";
 import type { Bodies } from "./bodies";
 import type { Tool } from "./gesture";
@@ -1378,6 +1380,12 @@ export function Timeline({
   useEffect(() => () => scrubbing.current?.moves.abort(), []);
 
   const { fps } = timeline;
+  const beatFiles = useBeats(({ files }) => files);
+  const { num, den } = fps;
+  const beats = useMemo(
+    () => beatsIn(beatFiles, source.composition, { num, den }),
+    [beatFiles, source.composition, num, den],
+  );
   const frames = timelineFrames(timeline);
   const totalFramesRef = useRef(frames);
   totalFramesRef.current = frames;
@@ -1778,6 +1786,7 @@ export function Timeline({
     linkedSelection,
     tool,
     snapping,
+    beats,
     lanes,
     viewport,
     bodies,
@@ -1817,6 +1826,9 @@ export function Timeline({
     timeline.clips,
     (lines) => bodies.current?.captions(lines),
   );
+  useLayoutEffect(() => {
+    bodies.current?.beats(beats);
+  }, [source.projectId, source.composition, beats]);
   useLayoutEffect(() => {
     bodies.current?.scene({
       rows: layout.rows,

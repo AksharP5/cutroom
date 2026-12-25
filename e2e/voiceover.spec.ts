@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -14,6 +15,7 @@ import { voiceoverWav } from "../src/shared/voiceover";
 import { referenceMicrophone } from "./microphone-reference";
 import { parseTimecode } from "../src/shared/timeline/timecode";
 import { historyStep } from "./menus";
+import { seekFrame } from "./position-helpers";
 
 const input = join(
   process.env.CUTROOM_E2E_DIR ?? tmpdir(),
@@ -132,9 +134,14 @@ function correlate(
   return { offset, correlation: best };
 }
 
+/** Shown once playback moves; a take stopped before that is not kept. */
+const recordingMark = (page: Page) =>
+  page.getByRole("status").filter({ hasText: /^Recording$/ });
+
 declare global {
   interface Window {
     voiceoverStreams: MediaStream[];
+    playbackMayStart(): Promise<void>;
   }
 }
 
@@ -342,9 +349,7 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
   await page
     .getByRole("button", { name: "Record voiceover", exact: true })
     .click();
-  await expect(
-    page.getByRole("button", { name: "Stop voiceover" }),
-  ).toBeVisible();
+  await expect(recordingMark(page)).toBeVisible();
   await page.waitForTimeout(1500);
   await page.screenshot({ path: info.outputPath("recording.png") });
   await page.keyboard.press("Space");
@@ -590,6 +595,7 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
   await page
     .getByRole("button", { name: "Record voiceover", exact: true })
     .click();
+  await expect(recordingMark(page)).toBeVisible();
   await page.waitForTimeout(150);
   await page.keyboard.press("Escape");
   const discard = page.getByRole("dialog", { name: "Discard voiceover take?" });
@@ -606,6 +612,238 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
       .get(`/api/projects/${project.id}/files`)
       .then((response) => response.json()),
   ).toEqual(files);
+});
+
+test("a take says Starting until playback moves, and keeps everything said once it says Recording", async ({
+  page,
+  request,
+}, info) => {
+  let release = () => {};
+  let started = Promise.resolve();
+  const holdPlayback = () => {
+    started = new Promise((resolve) => {
+      release = resolve;
+    });
+  };
+  await page.exposeFunction("playbackMayStart", () => started);
+  await page.addInitScript(() => {
+    if (window === top) return;
+    let latest = 0;
+    window.addEventListener("message", (event: MessageEvent<unknown>) => {
+      const { data } = event;
+      if (
+        !event.isTrusted ||
+        !data ||
+        typeof data !== "object" ||
+        !("source" in data) ||
+        data.source !== "cutroom-viewer" ||
+        !("action" in data) ||
+        !["play", "pause"].includes(String(data.action))
+      )
+        return;
+      const turn = ++latest;
+      if (data.action !== "play") return;
+      event.stopImmediatePropagation();
+      const { origin, source } = event;
+      void window.playbackMayStart().then(() => {
+        if (turn === latest)
+          window.dispatchEvent(
+            new MessageEvent("message", { data, origin, source }),
+          );
+      });
+    });
+  });
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Slow to start", duration: 8 },
+      })
+    ).json(),
+  );
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+  const before = (await read()).timeline;
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  const starting = page.getByRole("status").filter({ hasText: "Starting" });
+  const recording = recordingMark(page);
+  const toast = page.locator(".toast");
+
+  holdPlayback();
+  await page.keyboard.press("Control+Alt+Shift+V");
+  await expect(starting).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(starting).toBeVisible();
+  await page.screenshot({ path: info.outputPath("starting.png") });
+  await expect(recording).toHaveCount(0);
+  await expect(toast).toHaveCount(0);
+  await expect(page.getByLabel("Recording voiceover take")).toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(toast).toContainText("Nothing was recorded.");
+  await expect(
+    page.getByRole("button", { name: "Record voiceover", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.locator('.tl-head .vo-arm[aria-pressed="true"]'),
+  ).toHaveCount(1);
+  expect((await read()).timeline).toEqual(before);
+
+  await page.keyboard.press("Control+Alt+Shift+V");
+  await expect(starting).toBeVisible();
+  await page.waitForTimeout(1500);
+  release();
+  await expect(recording).toBeVisible();
+  const shown = Date.now();
+  await page.waitForTimeout(1200);
+  const said = Date.now() - shown;
+  await page.keyboard.press("Space");
+  const takes = async () =>
+    (await read()).timeline.clips.filter((clip) => clip.kind === "voiceover");
+  await expect.poll(async () => (await takes()).length).toBe(1);
+  expect((await takes())[0]!.duration / 30).toBeGreaterThan(said / 1000 - 0.3);
+
+  holdPlayback();
+  await page
+    .getByRole("button", { name: "Record voiceover", exact: true })
+    .click();
+  await expect(starting).toBeVisible();
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(page).not.toHaveURL(new RegExp(project.id));
+});
+
+test("choosing to stay when closing keeps the take going and the preview working", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Stay", width: 640, height: 360, duration: 8 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0}#box{position:absolute;left:0;width:50px;height:50px;background:lime;animation:go 8s linear both}@keyframes go{to{left:480px}}</style></head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="8"><div id="box" class="clip" data-start="0" data-duration="8" data-track-index="0"></div></main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const left = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#box")
+      .evaluate((box) => Math.round(box.getBoundingClientRect().left));
+  await page.keyboard.press("Control+Alt+Shift+V");
+  await expect(recordingMark(page)).toBeVisible();
+  const warning = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  await (await warning).dismiss();
+  const stayed = await left();
+  // The picture crosses 60 pixels a second.
+  await expect.poll(left).toBeGreaterThan(stayed + 90);
+  await page.keyboard.press("Space");
+  await expect
+    .poll(async () => {
+      const { timeline } = TimelineViewSchema.parse(
+        await (
+          await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+        ).json(),
+      );
+      return timeline.clips.find(({ kind }) => kind === "voiceover")?.duration;
+    })
+    .toBeGreaterThan(45);
+
+  await seekFrame(page, 60);
+  await expect.poll(left).toBe(120);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect.poll(left).toBeGreaterThan(180);
+});
+
+test("a take keeps every word when playback falls behind, up to the end of the timeline", async ({
+  page,
+  request,
+}, info) => {
+  await referenceMicrophone(page);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Slow playback", duration: 8 },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const live = page.locator("iframe[data-live]");
+  await expect(live).toBeVisible();
+  const toast = page.locator(".toast");
+  const startAndFreeze = async () => {
+    await page.keyboard.press("Control+Alt+Shift+V");
+    await expect(recordingMark(page)).toBeVisible();
+    await page.waitForTimeout(500);
+    const preview = await (await live.elementHandle())!.contentFrame();
+    await preview!.evaluate(() => {
+      const until = performance.now() + 1500;
+      while (performance.now() < until);
+    });
+  };
+  const takes = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips.filter((clip) => clip.kind === "voiceover");
+
+  await startAndFreeze();
+  await page.waitForTimeout(500);
+  const lastFrameSaid = await page.evaluate(
+    () => window.microphoneReference.at(-1)!.frame,
+  );
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await takes()).length).toBe(1);
+  const [take] = await takes();
+  const samples = await pcm(join(project.path, take!.src!));
+  const blocks = await page.evaluate(() => window.microphoneReference);
+  const first = blocks[0]!.frame;
+  const said = new Int16Array(lastFrameSaid - first);
+  for (const block of blocks)
+    if (block.frame < lastFrameSaid)
+      said.set(
+        block.samples.map((sample) => Math.round(sample * 32767)),
+        block.frame - first,
+      );
+  const match = correlate(said, samples, 0, said.length - 7200);
+  expect(match.correlation).toBeGreaterThan(0.9999);
+  const lastWords = said.length - match.offset - 7200;
+  const kept = correlate(
+    said,
+    samples.subarray(lastWords, lastWords + 7200),
+    match.offset + lastWords,
+    match.offset + lastWords,
+  );
+  expect(kept.correlation).toBeGreaterThan(0.9999);
+  expect(take!.duration).toBeGreaterThanOrEqual(
+    Math.floor(((said.length - match.offset) / rate) * 30),
+  );
+  await expect(toast).toContainText(
+    /^Playback fell 1\.\d s behind while you recorded, so later words may sit late against the picture\./,
+  );
+  await page.screenshot({ path: info.outputPath("fell-behind.png") });
+
+  await page.getByRole("button", { name: /^Current time/ }).click();
+  await page.getByLabel("Go to time").pressSequentially("0500");
+  await page.keyboard.press("Enter");
+  await startAndFreeze();
+  await expect(toast).toContainText(
+    /the timeline ended before you did\. The last 1\.\d s are in the take's file/,
+  );
+  const last = (await takes()).find((clip) => clip.start === 150)!;
+  expect(last.duration).toBe(90);
+  expect(
+    (await pcm(join(project.path, last.src!))).length / rate,
+  ).toBeGreaterThan(4);
 });
 
 test("arming is exclusive, device choice persists, and microphone denial is explained", async ({
@@ -681,9 +919,7 @@ test("arming is exclusive, device choice persists, and microphone denial is expl
     page.getByRole("button", { name: "Record voiceover", exact: true }),
   ).toBeEnabled();
   await page.keyboard.press("Control+Alt+Shift+V");
-  await expect(
-    page.getByRole("button", { name: "Stop voiceover" }),
-  ).toBeVisible();
+  await expect(recordingMark(page)).toBeVisible();
   await page.waitForTimeout(250);
   await page.keyboard.press("Control+Alt+Shift+V");
   await expect(page.locator(".toast")).toContainText(
@@ -745,9 +981,7 @@ test("project switches and reload refuse to abandon a recording or a failed save
     page.getByRole("button", { name: "Stop voiceover" }),
   ).toHaveCount(0);
   await page.keyboard.press("Control+Alt+Shift+V");
-  await expect(
-    page.getByRole("button", { name: "Stop voiceover" }),
-  ).toBeVisible();
+  await expect(recordingMark(page)).toBeVisible();
   const projects = page.getByRole("button", { name: "Projects", exact: true });
   await projects.click();
   await expect(page.locator(".toast")).toContainText("Save or discard");
@@ -846,9 +1080,7 @@ test("a take is placed on the timeline it was recorded on after another one open
   };
   const record = async () => {
     await page.keyboard.press("Control+Alt+Shift+V");
-    await expect(
-      page.getByRole("button", { name: "Stop voiceover" }),
-    ).toBeVisible();
+    await expect(recordingMark(page)).toBeVisible();
     await page.waitForTimeout(1000);
   };
 
@@ -899,6 +1131,9 @@ test("a take is placed on the timeline it was recorded on after another one open
     route.fulfill({ status: 503, json: { error: "Unavailable" } }),
   );
   await open("Cut.html");
+  await expect(
+    page.locator('iframe[data-live][src*="Cut.html"]'),
+  ).toBeVisible();
   await record();
   await page.keyboard.press("Space");
   await expect(page.locator(".toast")).toContainText(
@@ -1101,6 +1336,7 @@ for (const disconnectAt of ["save-failed", "saving"] as const) {
     await page
       .getByRole("button", { name: "Record voiceover", exact: true })
       .click();
+    await expect(recordingMark(page)).toBeVisible();
     await page.waitForTimeout(350);
     await page.keyboard.press("Space");
     await uploading.promise;
@@ -1394,6 +1630,7 @@ for (const audio of ["occupied", "locked"] as const)
     await expect(page.locator(".toast")).toContainText(
       "Recording on a new audio track.",
     );
+    await expect(recordingMark(page)).toBeVisible();
     await page.waitForTimeout(1000);
     await page.keyboard.press("Space");
     await expect(page.locator(".toast")).toContainText(
@@ -1511,6 +1748,7 @@ test("a dropped microphone block stays silent without losing or shifting the tak
   });
   await expect(record).toBeEnabled();
   await record.click();
+  await expect(recordingMark(page)).toBeVisible();
   await page.waitForTimeout(400);
   await page.evaluate(() => {
     document.documentElement.dataset.dropAudio = "next";
@@ -1819,6 +2057,7 @@ test("recording clears its resolved error and a clean save preserves an unrelate
     await upload;
     await route.continue();
   });
+  await expect(recordingMark(page)).toBeVisible();
   await page.waitForTimeout(350);
   await page.keyboard.press("Space");
   await expect(record).toBeDisabled();
@@ -1834,6 +2073,7 @@ test("recording clears its resolved error and a clean save preserves an unrelate
   );
   // Cancelling the recording discard saves the take and restores focus to Record.
   await record.click();
+  await expect(recordingMark(page)).toBeVisible();
   await page.waitForTimeout(250);
   await page.keyboard.press("Escape");
   const discard = page.getByRole("dialog", { name: "Discard voiceover take?" });
@@ -1979,6 +2219,62 @@ test("unarmed Record via the shortcut starts a take and creates its audio track 
   } finally {
     await client.close();
   }
+});
+
+test("a take that runs into another clip says which track it moved to", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Take into a clip" },
+      })
+    ).json(),
+  );
+  await writeFile(join(project.path, "music.wav"), await readFile(input));
+  const api = `/api/cutroom/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${api}/timeline`)).json(),
+    );
+  expect(
+    (
+      await request.post(`${api}/commands`, {
+        data: {
+          expectedRevision: (await read()).revision,
+          commands: [
+            { type: "setTrack", index: 3, kind: "audio" },
+            {
+              type: "insert",
+              track: 3,
+              at: 45,
+              clip: { kind: "audio", src: "music.wav", duration: 60 },
+            },
+          ],
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  const toast = page.locator(".toast");
+  await page.keyboard.press("Control+Alt+Shift+V");
+  await expect(toast).toContainText("Recording on A1.");
+  await expect(toast).toContainText("Recording on a new audio track.");
+  await page
+    .getByRole("button", { name: "Stop voiceover", exact: true })
+    .click();
+  await expect(toast).toContainText(
+    "Voiceover saved on A2, because A1 had no room for the whole take.",
+  );
+  const { clips, tracks } = (await read()).timeline;
+  const take = clips.find((clip) => clip.kind === "voiceover")!;
+  expect(
+    tracks
+      .filter((track) => track.kind === "audio")
+      .findIndex((track) => track.index === take.track),
+  ).toBe(1);
 });
 
 test("unarmed Record skips locked and occupied audio tracks", async ({

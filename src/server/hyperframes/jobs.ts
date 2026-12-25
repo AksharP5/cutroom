@@ -104,6 +104,8 @@ export type ExportRequest = Omit<
   gpu?: boolean;
   /** The rendered frame. */
   size?: { width: number; height: number };
+  /** An agent started it while an editor window is open. */
+  closableWindow?: boolean;
   /** In the export's own frames, which differ from the composition's when `retimed`. */
   range: ExportOptions["range"];
   checkRange?: NonNullable<ExportOptions["range"]>;
@@ -281,7 +283,7 @@ async function processGroupExited(pid: number, timeoutMs: number) {
   );
 }
 
-async function pinnedLibraries(
+export async function pinnedLibraries(
   html: string,
   projectDir: string,
   sources: Record<string, string> | undefined,
@@ -360,7 +362,12 @@ async function directPlan(
     libraries,
     options.fps,
   );
-  const scenes = await sceneLayers(html, options.project.dir, sources);
+  const scenes = await sceneLayers(
+    html,
+    options.project.dir,
+    sources,
+    captions?.hosts,
+  );
   const planned = await planWithShapes(
     (shapes) =>
       planDirectExport(
@@ -522,6 +529,8 @@ export function createRenderWorkers(configuration: {
   freeBytes?: number;
   /** The free memory capture browsers are budgeted against, in place of the machine's. */
   freeMemory?: number;
+  /** Gives back memory Cutroom holds but isn't using, before the free memory is read. */
+  releaseMemory?: () => Promise<void>;
   /** The CPUs capture browsers are sized for, in place of the ones this process may use. */
   cpus?: number;
   workerPath?: string;
@@ -849,19 +858,28 @@ export function createRenderWorkers(configuration: {
           });
           worker = mix.worker;
           let completed = false;
-          for await (const event of mix.events) {
-            if (isCancelling()) continue;
-            if (event.type === "progress") {
-              state.stage = event.stage;
-              job.transition({
-                status: "running",
-                progress: event.progress / 100,
-              });
+          try {
+            for await (const event of mix.events) {
+              if (isCancelling()) continue;
+              if (event.type === "progress") {
+                state.stage = event.stage;
+                job.transition({
+                  status: "running",
+                  progress: event.progress / 100,
+                });
+              }
+              if (event.type === "exported") {
+                state.loudness = event.loudness;
+                completed = true;
+              }
             }
-            if (event.type === "exported") {
-              state.loudness = event.loudness;
-              completed = true;
-            }
+          } catch (error) {
+            throw new Error(
+              renderFailure(
+                "process_audio",
+                error instanceof Error ? error.message : String(error),
+              ),
+            );
           }
           const code = await worker.exited;
           if (isCancelling()) return;
@@ -986,7 +1004,9 @@ export function createRenderWorkers(configuration: {
               html,
               !drawn,
             );
+        await configuration.releaseMemory?.();
         const available = configuration.freeMemory ?? freemem();
+        const { closableWindow } = output ?? {};
         const browserPlan = (
           ranges?: readonly NonNullable<ExportOptions["range"]>[],
           sourcePixels?: number,
@@ -1010,6 +1030,7 @@ export function createRenderWorkers(configuration: {
             outputPixels:
               output?.size && output.size.width * output.size.height,
             prores: options.format === "mov" || options.format === "gif",
+            closableWindow,
           });
         };
         const fallback = browserPlan(
@@ -1031,6 +1052,7 @@ export function createRenderWorkers(configuration: {
                   ...overlayRuns.map(({ start, end }) => end - start),
                 ),
                 pixels: direct.plan.width * direct.plan.height,
+                closableWindow,
               })
             : undefined;
         const overlap =

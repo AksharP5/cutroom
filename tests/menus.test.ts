@@ -92,6 +92,8 @@ const rows = (
     onCarve() {},
     onNormalize() {},
     onSync() {},
+    beats: null,
+    onBeats() {},
     onFreeze() {},
     onAddVersion() {},
     onBackground() {},

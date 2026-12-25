@@ -26,8 +26,11 @@ export interface Selection {
   gap?: Gap;
   /** A selected cut, gap edge or end of a track. */
   editPoint?: EditPoint;
-  /** A stretch picked on the scene strip, which the scene keys set instead of its whole clips. */
-  scene?: FrameRange;
+  /**
+   * A stretch picked on the scene strip, which the scene keys set instead of its whole clips, and
+   * those clips as they were then.
+   */
+  scene?: FrameRange & { clips: readonly Clip[] };
   /** Keyframes of one selected clip, which Delete, copy, paste and nudge act on instead of it. */
   keyframes?: { clip: string; keys: ReadonlySet<KeyframeKey> };
 }
@@ -410,6 +413,31 @@ export function pruneSelection(
     )
       ? current
       : emptySelection;
+  if (current.scene) {
+    const { from, to, clips } = current.scene;
+    const now = clips.map(({ id }) =>
+      timeline.clips.find((clip) => clip.id === id),
+    );
+    const shift = (now[0]?.start ?? 0) - (clips[0]?.start ?? 0);
+    // The stretch moves with its clips. Once they are cut or trimmed its frames are other footage.
+    if (
+      now.some(
+        (clip, index) =>
+          clip?.duration !== clips[index]!.duration ||
+          clip.start !== clips[index]!.start + shift,
+      )
+    )
+      return emptySelection;
+    if (shift)
+      return pruneSelection(timeline, {
+        ...current,
+        scene: {
+          from: from + shift,
+          to: to + shift,
+          clips: now.flatMap((clip) => clip ?? []),
+        },
+      });
+  }
   const ids = new Set(
     selectable(timeline)
       .filter((clip) => current.ids.has(clip.id))

@@ -1,4 +1,4 @@
-import type { Placement } from "./directSchema.ts";
+import type { Placement, SourceLayer } from "./directSchema.ts";
 
 export type Size = { width: number; height: number };
 /** A rectangle in the clip box's CSS pixels, from its left and top edges to its right and bottom. */
@@ -171,3 +171,12 @@ export function coversFrame(placement: Placement, rect: Rect, frame: Size) {
     }),
   );
 }
+
+/** Whether what lies beneath shows through a picture in any frame. */
+export const seeThrough = ({
+  placement,
+  moves,
+  still,
+}: Pick<SourceLayer, "placement" | "moves" | "still">) =>
+  !!still?.translucent ||
+  (moves ?? (placement ? [placement] : [])).some(({ opacity }) => opacity < 1);

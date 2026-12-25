@@ -605,6 +605,72 @@ test("Script leaves a clip the page animates alone, and still cuts one that is o
   }
 });
 
+test("Script cuts and restores words in a recording with a CSS entrance, which plays once, at its start", async () => {
+  const f = await fixture(
+    page({
+      style: `      @keyframes enter { from { opacity: 0; } }
+      .take { animation: enter 0.5s both; }`,
+      body: `<video id="talk" class="clip take" src="mute.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>`,
+    }),
+    { "mute.mp4": "media" },
+  );
+  const service = createTranscriptService(f.store, f.editInWindow);
+  try {
+    const transcript = await service.importTranscript(f.project, {
+      sourceFile: "index.html",
+      mediaPath: "mute.mp4",
+      language: "en",
+      words: ["one", "two", "three", "four", "five", "six"].map((id, at) => ({
+        id,
+        text: id,
+        start: at,
+        end: at + 0.9,
+      })),
+    });
+    /** Where each piece starts in the file, and how far into the animation it is there. */
+    const pieces = async () =>
+      [...(await f.source()).matchAll(/<video[^>]*>/g)]
+        .map(([tag]) => {
+          const number = (pattern: RegExp) =>
+            Number(pattern.exec(tag)?.[1] ?? 0);
+          return {
+            start: number(/data-start="([^"]*)"/),
+            from: Number(number(/data-media-start="([^"]*)"/).toFixed(3)),
+            played: Number(number(/animation-delay: -([\d.]+)s/).toFixed(3)),
+          };
+        })
+        .sort((a, b) => a.start - b.start)
+        .map(({ from, played }) => ({ from, played }));
+    const change = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(f.project, transcript.id, { wordIds, action });
+
+    await change("cut", "four");
+    expect(await pieces()).toEqual([
+      { from: 0, played: 0 },
+      { from: 3.9, played: 3.9 },
+    ]);
+    await change("cut", "five");
+    expect(await pieces()).toEqual([
+      { from: 0, played: 0 },
+      { from: 4.9, played: 4.9 },
+    ]);
+    await change("cut", "one", "two");
+    expect(await pieces()).toEqual([
+      { from: 1.9, played: 0 },
+      { from: 4.9, played: 4.9 },
+    ]);
+    await change("restore", "one");
+    expect(await pieces()).toEqual([
+      { from: 0, played: 0 },
+      { from: 1.9, played: 1.9 },
+      { from: 4.9, played: 4.9 },
+    ]);
+  } finally {
+    await service.dispose();
+    await f.close();
+  }
+});
+
 test("a split says nothing about animation it copied, and a later move still does", async () => {
   const f = await fixture(
     page({ script: 'tl.to("#card", { x: 100, duration: 4 }, 1);' }),
@@ -823,6 +889,71 @@ test("a CSS animation set by a class carries on in the second piece, and a clip 
       ),
     });
     expect(await f.source()).toBe(cut);
+  } finally {
+    await f.close();
+  }
+});
+
+const slide = "@keyframes slide { to { left: 9px; } }";
+for (const [name, css, script, files] of [
+  ["a stylesheet it imports", '@import "css/look.css" screen;', "", undefined],
+  [
+    "a nested rule",
+    `${slide} .clip { &.move { animation: slide 5s; } }`,
+    "",
+    {},
+  ],
+  [
+    "rules its script adds",
+    "",
+    `const sheet = document.createElement("style"); sheet.textContent = "${slide}" + ".move { animation: slide 5s; }"; document.head.append(sheet);`,
+    {},
+  ],
+] satisfies [string, string, string, Record<string, string>?][])
+  test(`a second piece carries on CSS animation a page gets from ${name}`, async () => {
+    const f = await fixture(
+      page({
+        style: css,
+        body: `<div id="one" class="clip move" data-start="0" data-duration="8" data-track-index="0"></div>`,
+        script,
+      }),
+      files ?? {
+        "css/look.css": '@import "more.css";',
+        "css/more.css": `${slide} .move { animation: slide 5s; }`,
+      },
+    );
+    try {
+      const response = await f.edit({
+        type: "split",
+        clipIds: ["one"],
+        at: 90,
+        ids: { one: ["two"] },
+      });
+      expect(response.status).toBe(200);
+      expect(/<div id="two"[^>]*>/.exec(await f.source())![0]).toContain(
+        'style="animation-delay: -3.000001s"',
+      );
+    } finally {
+      await f.close();
+    }
+  });
+
+test("a clip is not split when its script works out the CSS animation, and others still are", async () => {
+  const f = await fixture(
+    page({
+      body: `<div id="one" class="clip move" data-label="Card" data-start="0" data-duration="8" data-track-index="0"></div>`,
+      script: `const sheet = document.createElement("style"); sheet.textContent = \`${slide} .move { animation: slide \${Math.PI}s; }\`; document.head.append(sheet);`,
+    }),
+  );
+  try {
+    const split = (id: string) =>
+      f.edit({ type: "split", clipIds: [id], at: 90 });
+    const refused = await split("one");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      error: expect.stringContaining("Card can't be split."),
+    });
+    expect((await split("other")).status).toBe(200);
   } finally {
     await f.close();
   }

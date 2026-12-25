@@ -4,9 +4,9 @@ import type {
   Timeline,
   Track,
 } from "../../shared/timeline/schema";
+import { TITLE_SECONDS } from "../../shared/timeline/title";
 import { higherPlacementTrack } from "../../shared/timeline/tracks";
 
-const TITLE_SECONDS = 5;
 /** The placeholder a new title opens with, selected so typing replaces it. */
 const TITLE_WORDS = "Title";
 

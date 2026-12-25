@@ -83,7 +83,8 @@ function cachedSignature(
   const value = signature(payload());
   if (store.size >= MAX_SIGNATURE_CACHE)
     store.delete(store.keys().next().value!);
-  store.set(key, value);
+  // A slice of a page keeps the whole page in memory, so the cache holds a copy of its own.
+  store.set(Buffer.from(key).toString(), value);
   return value;
 }
 

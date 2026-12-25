@@ -1,3 +1,4 @@
+import type { RateSpec } from "@hyperframes/core/speed-ramp";
 import { z } from "zod";
 import {
   ExportCaptureNoteSchema,
@@ -38,12 +39,16 @@ const SourceLayerSchema = z.object({
   src: z.string().min(1),
   /** The authored in-point and its timeline anchor, even when a range starts later. */
   mediaStart: z.number().nonnegative(),
+  /** The clip's constant speed or its ramp over clip time. Absent at normal speed. */
+  playbackRate: z.custom<RateSpec>().optional(),
   /** A still image's fit and pixel size, which the server reads from the file once planned. */
   still: z
     .object({
       fit: z.enum(["contain", "cover", "fill"]),
       width: z.number().int().positive().optional(),
       height: z.number().int().positive().optional(),
+      /** The file has transparency of its own, as a logo does. */
+      translucent: z.literal(true).optional(),
     })
     .optional(),
   /**
@@ -59,6 +64,23 @@ const SourceLayerSchema = z.object({
     .optional(),
   /** Absent for a plain full-frame clip, drawn as a straight copy of the source. */
   placement: PlacementSchema.optional(),
+  /**
+   * Where keyframes put the picture, in frame order and covering the run: from `start` to `end`,
+   * these replace the same fields of its placement.
+   */
+  moves: z
+    .array(
+      PlacementSchema.pick({
+        x: true,
+        y: true,
+        scaleX: true,
+        scaleY: true,
+        rotation: true,
+        opacity: true,
+      }).extend({ start: frame, end: frame }),
+    )
+    .min(1)
+    .optional(),
   /** A prepared cutout keeps its alpha even when its box fills the frame. */
   cutout: z.literal(true).optional(),
   /** How the placed picture mixes with the pictures beneath it, which cover the frame. */
@@ -87,6 +109,18 @@ const SourceLayerSchema = z.object({
    * draws it. Each keeps its own grade and placement; the adjustments grade the blend.
    */
   dissolve: z
+    .object({
+      start: frame,
+      frames: z.number().int().positive(),
+      edge: z.enum(["in", "out"]),
+    })
+    .optional(),
+  /**
+   * A dip through black, `frames` long from `start`: this picture's brightness runs linearly from 1
+   * to 0 over the first half (`out`), or from 0 to 1 over the second (`in`). It draws only in that
+   * half, as the browser hides it in the other.
+   */
+  dip: z
     .object({
       start: frame,
       frames: z.number().int().positive(),
