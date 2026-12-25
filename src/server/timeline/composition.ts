@@ -6054,12 +6054,56 @@ export function changedFields(
   });
 }
 
-/** Reverses independent changes to named clips directly in their authored source. */
+/** Clips cut from others: the clip each came from, and where the cut left it. */
+export type Pieces = Map<string, { source: string; start: number }>;
+
+/** The clips cut from others in one edit. */
+export function splitPieces(
+  before: HistoryComposition,
+  after: HistoryComposition,
+) {
+  const number = (element: SourceElement, name: string) =>
+    parseNumeric(element.attrs[name]) ?? 0;
+  const shortened = after.clips.filter((element) => {
+    const old = before.elements.get(element.attrs.id ?? "");
+    return (
+      old && number(element, "data-duration") < number(old, "data-duration")
+    );
+  });
+  const pieces: Pieces = new Map();
+  for (const element of after.clips) {
+    const id = element.attrs.id ?? "";
+    if (before.elements.has(id)) continue;
+    // A cut leaves the first part under the clip's own id, so a piece follows it on its track.
+    const first = shortened
+      .filter(
+        (clip) =>
+          clip.tag === element.tag &&
+          clip.attrs.src === element.attrs.src &&
+          clip.attrs["data-track-index"] ===
+            element.attrs["data-track-index"] &&
+          number(clip, "data-start") < number(element, "data-start"),
+      )
+      .toSorted((a, b) => number(b, "data-start") - number(a, "data-start"))[0];
+    if (first)
+      pieces.set(id, {
+        source: first.attrs.id ?? "",
+        start: number(element, "data-start"),
+      });
+  }
+  return pieces;
+}
+
+/**
+ * Reverses independent changes to named clips directly in their authored source. A piece cut from
+ * one of them since takes back what it still has from the edit.
+ */
 export function reverseComposition(
   before: HistoryComposition,
   after: HistoryComposition,
   current: HistoryComposition,
   slid: (id: string) => boolean,
+  pieces: Pieces = new Map(),
 ) {
   // An author can edit freeform markup too. Keep it byte for byte unless its full
   // outside-clip unit may be restored without moving clips.
@@ -6140,6 +6184,13 @@ export function reverseComposition(
   const common = (parsed: HistoryComposition) =>
     order(parsed).filter((id) => id && b.has(id) && a.has(id));
   if (!Bun.deepEquals(common(before), common(after))) return null;
+  const startOf = ({ attrs }: SourceElement) =>
+    parseNumeric(attrs["data-start"]) ?? 0;
+  const endOf = (element: SourceElement) =>
+    startOf(element) + (parseNumeric(element.attrs["data-duration"]) ?? 0);
+  const shift = (from: SourceElement, to: SourceElement) =>
+    startOf(to) - startOf(from);
+  let cut: Pieces | undefined;
   for (const id of new Set([...b.keys(), ...a.keys()])) {
     const old = b.get(id);
     const edited = a.get(id);
@@ -6147,19 +6198,32 @@ export function reverseComposition(
     if (old && edited && rawClip(before, old) === rawClip(after, edited))
       continue;
     if (!old && edited) {
-      if (
-        !now ||
-        edited.tag !== now.tag ||
-        clipBody(after, edited) !== clipBody(current, now)
-      )
-        return null;
-      const withoutStart = ({ attrs }: SourceElement) => {
-        const { "data-start": _start, ...other } = attrs;
-        return other;
-      };
-      if (!Bun.deepEquals(withoutStart(edited), withoutStart(now))) return null;
-      if (edited.attrs["data-start"] !== now.attrs["data-start"] && !slid(id))
-        return null;
+      if (!now || edited.tag !== now.tag) return null;
+      cut ??= splitPieces(before, after);
+      const source = cut.get(id)?.source ?? "";
+      const first = a.get(source);
+      const whole = c.get(source);
+      // Joining a piece back loses nothing when the clip it was cut from changed the same way.
+      const joins = (
+        value: (parsed: HistoryComposition, element: SourceElement) => unknown,
+      ) =>
+        value(after, edited) === value(current, now) ||
+        (first !== undefined &&
+          whole !== undefined &&
+          value(after, edited) === value(after, first) &&
+          value(current, now) === value(current, whole));
+      if (!joins(clipBody)) return null;
+      const names = new Set([
+        ...Object.keys(edited.attrs),
+        ...Object.keys(now.attrs),
+      ]);
+      names.delete("data-start");
+      for (const name of names)
+        if (!joins((_, { attrs }) => attrs[name])) return null;
+      const moved = shift(edited, now);
+      const together =
+        first && whole && Math.abs(moved - shift(first, whole)) < 1e-6;
+      if (moved && !slid(id) && !together) return null;
       structural = true;
       edits.push({ start: now.start, end: now.end, text: "" });
       continue;
@@ -6237,6 +6301,39 @@ export function reverseComposition(
         end: now.openEnd + editedBody.length,
         text: originalBody,
       });
+    }
+    const parts = [...pieces].flatMap(([pieceId, { source, start }]) => {
+      const piece = source === id && c.get(pieceId);
+      return piece ? [{ piece, start }] : [];
+    });
+    const ends = [endOf(now)];
+    for (const { piece, start } of parts.toSorted(
+      (one, other) => startOf(one.piece) - startOf(other.piece),
+    )) {
+      // A ripple slides a piece but leaves it touching the part before it. A move of its own doesn't.
+      const follows =
+        startOf(piece) === start ||
+        ends.some((end) => Math.abs(end - startOf(piece)) < 1e-6);
+      if (follows) ends.push(endOf(piece));
+      const kept = changes.flatMap(([name, value]): AttributeChange[] => {
+        if (name === "data-start")
+          return follows
+            ? [[name, String(startOf(piece) + shift(edited, old))]]
+            : [];
+        return piece.attrs[name] === edited.attrs[name] ? [[name, value]] : [];
+      });
+      const attributes = kept.length ? restoreAttributes(piece, kept) : [];
+      if (!attributes) return null;
+      edits.push(...attributes);
+      if (
+        originalBody !== editedBody &&
+        clipBody(current, piece) === editedBody
+      )
+        edits.push({
+          start: piece.openEnd,
+          end: piece.openEnd + editedBody.length,
+          text: originalBody,
+        });
     }
   }
   let source = applyEdits(current.html, edits);
