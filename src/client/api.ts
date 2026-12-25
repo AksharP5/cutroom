@@ -20,6 +20,7 @@ export function subscribeProjectEvents(
     | "file-change"
     | "export"
     | "ready"
+    | "gone"
     | "view"
     | "variables"
     | "matte"
