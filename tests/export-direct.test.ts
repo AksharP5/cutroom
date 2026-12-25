@@ -1082,6 +1082,15 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(stages.has("process_audio")).toBe(true);
       expect(encoded).toBeGreaterThanOrEqual(60);
       expect(state.stageProgress?.code).toBe("assemble");
+      // A player that follows the label would shift the colour where the drawn title starts.
+      const labels = await command([
+        ...["ffprobe", "-v", "error", "-select_streams", "v"],
+        ...["-show_entries", "frame=chroma_location", "-of", "csv=p=0"],
+        state.outputPath,
+      ]);
+      expect(new Set(labels.toString().match(/[a-z]+/g))).toEqual(
+        new Set(["left"]),
+      );
     } finally {
       await workers.cancelAll();
       await rm(root, { recursive: true, force: true });
