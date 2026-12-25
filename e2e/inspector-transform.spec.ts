@@ -44,6 +44,29 @@ async function green(page: Page, points: [number, number][]) {
   );
 }
 
+for (const name of ["Position X", "Scale X"])
+  test(`dragging ${name} makes background encoding wait`, async ({
+    page,
+    request,
+  }) => {
+    const project = await createPositionProject(
+      request,
+      { name: "Drag activity", width: 640, height: 360, duration: 2 },
+      box,
+    );
+    await page.goto(`/#project/${project.id}`);
+    await page.locator('[data-clip="box"]').click();
+    const at = (await (await scrubHandle(page, name)).boundingBox())!;
+    await page.mouse.move(at.x + 10, at.y + 5);
+    const activity = page.waitForResponse("/api/cutroom/media/viewer-active", {
+      timeout: 5000,
+    });
+    await page.mouse.down();
+    await page.mouse.move(at.x + 50, at.y + 5, { steps: 4 });
+    expect((await activity).ok()).toBe(true);
+    await page.mouse.up();
+  });
+
 test("Scale, Rotation and Crop draw live while dragged, Esc restores, and release saves one undo step", async ({
   page,
   request,
