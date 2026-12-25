@@ -1464,12 +1464,29 @@ function installPreviewBridge(
     }
     return { x: left, y: top, width: right - left, height: bottom - top };
   };
+  /** The clip's Position as drawn, or undefined where the picture shows it scaled or turned. */
+  const offsetOf = (element: Element) => {
+    if (
+      element.parentElement &&
+      !transformOf(element.parentElement, getComputedStyle).isIdentity
+    )
+      return undefined;
+    const { translate } = getComputedStyle(element);
+    if (translate === "none") return { x: 0, y: 0 };
+    const steps = translate.split(" ");
+    // A zoom moves the picture toward the viewer, so its translate has a third step.
+    if (steps.length > 2 || steps.some((step) => !step.endsWith("px")))
+      return undefined;
+    const [x, y = 0] = steps.map(Number.parseFloat);
+    return { x: x!, y };
+  };
   let postedBox = "";
   /** Tells the editor where the observed clip is. Only a moved or resized box is sent. */
   const postBox = () => {
     if (!observedClip) return;
     const start = performance.now();
-    const box = boxElement ? boxOf(boxElement) : null;
+    const shown = boxElement ? boxOf(boxElement) : null;
+    const box = shown && { ...shown, offset: offsetOf(boxElement!) };
     performance.measure("cutroom:clip-box", { start, end: performance.now() });
     performance.clearMeasures("cutroom:clip-box");
     const key = box ? `${observedClip} ${JSON.stringify(box)}` : observedClip;
