@@ -461,29 +461,35 @@ export function App() {
     attachmentResolve.current = null;
     setPicker((current) => (current === "directory" ? current : null));
     context.current = null;
+    /** Leaves a project whose folder is gone and asks where it went. */
+    const askIfGone = async () => {
+      if (!projectId || !(await folderGone(projectId))) return false;
+      const listed = await loadProjects().catch(() => []);
+      const gone = listed.find((item) => item.id === projectId);
+      if (!gone || activeProjectId.current !== projectId || !leaveProject())
+        return false;
+      window.location.hash = "";
+      setProjectId(null);
+      clearToasts();
+      setLost(gone);
+      return true;
+    };
     void refreshDocument().catch(async (error: unknown) => {
       if (
-        projectId &&
         error instanceof ApiError &&
         error.status === 404 &&
-        (await folderGone(projectId))
-      ) {
-        const listed = await loadProjects().catch(() => []);
-        const gone = listed.find((item) => item.id === projectId);
-        if (gone && activeProjectId.current === projectId) {
-          window.location.hash = "";
-          setProjectId(null);
-          clearToasts();
-          setLost(gone);
-          return;
-        }
-      }
+        (await askIfGone())
+      )
+        return;
       showToast(error instanceof Error ? error.message : String(error));
     });
     useWorkspace.setState({ fileChanges: {}, fileListingCompositions: {} });
     if (!projectId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline = 0;
+    const checkFolder = () => void askIfGone();
+    const stopGone = subscribeProjectEvents(projectId, "gone", checkFolder);
+    window.addEventListener("focus", checkFolder);
     const stop = subscribeProjectEvents(projectId, "message", (event) => {
       try {
         const payload = z
@@ -549,6 +555,8 @@ export function App() {
     });
     return () => {
       clearTimeout(timer);
+      window.removeEventListener("focus", checkFolder);
+      stopGone();
       stop();
     };
   }, [projectId, refreshDocument, loadProjects]);
