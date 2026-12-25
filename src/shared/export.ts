@@ -137,8 +137,8 @@ const sizePresets = {
 
 /**
  * The frame an export renders: the composition's own, or 1080p or 4K in its orientation. The
- * browser draws the page at the larger size rather than stretching frames, so it may only grow
- * by a whole factor, as HyperFrames' supersampling requires. `resolution` is HyperFrames' preset.
+ * browser draws the page at that size rather than stretching frames. `resolution` is HyperFrames'
+ * preset.
  */
 export function exportSize(
   choice: ExportSize,
@@ -160,12 +160,7 @@ export function exportSize(
     return {
       problem: `${name} needs a 16:9, 9:16 or square composition, and this one is ${width} × ${height}.`,
     };
-  const scale = targetWidth / width;
-  if (scale > 1 && !Number.isInteger(scale))
-    return {
-      problem: `${name} is ${scale} times this ${width} × ${height} composition. Only whole multiples are drawn sharp.`,
-    };
-  if (scale === 1) return { width, height };
+  if (targetWidth === width) return { width, height };
   return {
     width: targetWidth,
     height: targetHeight,

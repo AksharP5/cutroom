@@ -28,13 +28,14 @@ const automationFrame = (seconds: number, fps: Fps) =>
   Math.round(((seconds * fps.num) / fps.den) * 1e3) / 1e3;
 
 /**
- * Straight runs from `start` to `end` that follow `value` within a ten-thousandth, ending on `end`.
+ * Straight runs from `start` to `end` that follow `value` within `tolerance`, ending on `end`.
  * The point at `start` is the caller's.
  */
-function linearRun(
+export function linearRun(
   value: (time: number) => number,
   start: number,
   end: number,
+  tolerance = 0.0001,
   depth = 0,
 ): HfAutomationLane["points"] {
   const middle = (start + end) / 2;
@@ -45,12 +46,12 @@ function linearRun(
         Math.abs(
           value(start + (end - start) * fraction) -
             (value(start) + (value(end) - value(start)) * fraction),
-        ) > 0.0001,
+        ) > tolerance,
     )
   )
     return [
-      ...linearRun(value, start, middle, depth + 1),
-      ...linearRun(value, middle, end, depth + 1),
+      ...linearRun(value, start, middle, tolerance, depth + 1),
+      ...linearRun(value, middle, end, tolerance, depth + 1),
     ];
   return [{ t: end, v: value(end) }];
 }

@@ -2510,6 +2510,15 @@ test("destination tracks are read and set by themselves, outside history and oth
       ...initial,
       audioEnabled: false,
     });
+    // Choices sent at the same moment are both kept.
+    await Promise.all([
+      destinations("PUT", { videoEnabled: false }),
+      destinations("PUT", { audioEnabled: true }),
+    ]);
+    expect((await destinations()).body).toMatchObject({
+      videoEnabled: false,
+      audioEnabled: true,
+    });
   } finally {
     await fixture.close();
   }
