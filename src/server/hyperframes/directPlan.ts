@@ -1670,21 +1670,35 @@ export function planDirectExport(
   for (let index = 0; index < boundaries.length - 1; index++) {
     const start = boundaries[index]!;
     const end = boundaries[index + 1]!;
-    // A cutout can sit on either side of a title. At the bottom it shows the page colour.
     const stacked = advanceVisual(start);
     const top = stacked.at(-1);
     const activeAdjustments = advanceAdjustments(start);
     const activeBoxes = advanceBoxes(start).toSorted(
       (a, b) => a.track - b.track,
     );
-    let below = -1;
-    for (let position = stacked.length - 1; position >= 0; position--) {
-      const clip = stacked[position]!;
-      if (!clip.overlay && (position === 0 || !clip.cutout)) {
-        below = position;
-        break;
-      }
-    }
+    // Cutouts, and stills over a title or a colour adjustment, draw among the overlays. The highest
+    // other picture ends the stack beneath them, and one at the bottom shows the page colour.
+    const still = (clip: Clip) => clip.element.tagName === "img";
+    const drawsOver = (clip: Clip, position: number) => {
+      const beneath =
+        stacked
+          .slice(0, position)
+          .findLast(
+            (lower) => lower.overlay || !(still(lower) || lower.cutout),
+          ) ?? stacked[0]!;
+      return (
+        beneath.overlay ||
+        activeAdjustments.some(
+          ({ track }) => track > beneath.track && track < clip.track,
+        )
+      );
+    };
+    const below = stacked.findLastIndex(
+      (clip, position) =>
+        !clip.overlay &&
+        (position === 0 ||
+          !(clip.cutout || (still(clip) && drawsOver(clip, position)))),
+    );
     const hasForegrounds = below < stacked.length - 1;
     const foregrounds = hasForegrounds ? stacked.slice(below + 1) : [];
     const underneath = below >= 0 ? stacked[below] : undefined;
@@ -1725,6 +1739,85 @@ export function planDirectExport(
         ? runs
         : undefined;
     };
+    /** One picture on these frames, or nothing where it doesn't show. */
+    const pictureLayer = (clip: Clip): PictureLayer | Refusal | undefined => {
+      const dip = dipping.find(({ element }) => element === clip.source);
+      if (dip) {
+        // Two transitions on one clip share its opacity, and the browser runs whichever comes last.
+        if (
+          [...dipping, ...fading].some(
+            (span) => span !== dip && span.element === clip.source,
+          )
+        )
+          return dip;
+        if (dip.edge === "in" ? start < dip.middle : start >= dip.middle)
+          return;
+      }
+      const drawn = place(clip);
+      if ("reason" in drawn) return drawn;
+      let { placement } = drawn;
+      let moves: SourceLayer["moves"];
+      const region = zooming && regionZoom(clip);
+      // A zoom magnifies a full-frame video as one picture, and any other by moving it.
+      const magnify =
+        region && (placement || clip.move || drawn.still)
+          ? (frame: number) => zoomed?.(clip.id!, frame)
+          : undefined;
+      const move = magnify
+        ? magnifiedMove(clip.move, placement ?? FULL_FRAME, magnify, box)
+        : clip.move;
+      if (move) {
+        placement ??= FULL_FRAME;
+        const runs = moveRuns(move, placement, start, end);
+        if (runs.every(({ at }) => at.opacity === 0)) return;
+        if (runs.length === 1) placement = { ...placement, ...runs[0]!.at };
+        else moves = runs.map(({ start, end, at }) => ({ start, end, ...at }));
+      }
+      const clear = seeThrough({ placement, moves });
+      // The dip animates the opacity of a see-through clip as well.
+      if (dip && (drawn.blend || clear)) return dip;
+      if (region && clip.punch)
+        return { reason: `The zoom on "${clip.name}" needs the browser` };
+      if (clip.punch && drawn.placement)
+        return { reason: `The motion on "${clip.name}" needs the browser` };
+      const zoom = clip.punch
+        ? zoomRuns(clip.punch)
+        : magnify
+          ? undefined
+          : region;
+      let fade: (typeof fading)[number] | undefined;
+      if (fading.length > 0) {
+        for (const span of fading) {
+          if (span.element !== clip.source) continue;
+          // Its dissolves in and out overlap, and the browser runs whichever comes last.
+          if (fade) return fade;
+          fade = span;
+        }
+      }
+      // So does a dissolve.
+      if (fade && clear) return fade;
+      return {
+        clip,
+        ...drawn,
+        ...(placement && { placement }),
+        ...(moves && { moves }),
+        ...(zoom && { zoom }),
+        ...(fade && {
+          dissolve: {
+            start: fade.start,
+            frames: fade.end - fade.start,
+            edge: fade.edge,
+          },
+        }),
+        ...(dip && {
+          dip: {
+            start: dip.start,
+            frames: dip.end - dip.start,
+            edge: dip.edge,
+          },
+        }),
+      };
+    };
     /**
      * The pictures that show, bottom-up: from the highest down to the first that hides everything
      * beneath it, or over the page colour when none does. A fading or blended picture hides nothing,
@@ -1740,92 +1833,27 @@ export function planDirectExport(
       let covered = false;
       for (let position = count - 1; position >= 0; position--) {
         const clip = clips[position]!;
-        const dip = dipping.find(({ element }) => element === clip.source);
-        if (dip) {
-          // Two transitions on one clip share its opacity, and the browser runs whichever comes last.
-          if (
-            [...dipping, ...fading].some(
-              (span) => span !== dip && span.element === clip.source,
-            )
-          )
-            return dip;
-          if (dip.edge === "in" ? start < dip.middle : start >= dip.middle)
-            continue;
+        if (clip.overlay) {
+          const above = clips.slice(position + 1);
+          const over =
+            above.find((clip) => !still(clip) && !clip.cutout) ?? above[0]!;
+          return {
+            reason: `"${over.name}" needs the whole frame because it sits over "${clip.name}"`,
+          };
         }
+        const layer = pictureLayer(clip);
+        if (!layer) continue;
         if (layers.length === 4)
           return { reason: "More than four pictures show at once" };
-        const drawn = place(clip);
-        if ("reason" in drawn) return drawn;
-        let { placement } = drawn;
-        let moves: SourceLayer["moves"];
-        const region = zooming && regionZoom(clip);
-        // A zoom magnifies a full-frame video as one picture, and any other by moving it.
-        const magnify =
-          region && (placement || clip.move || drawn.still)
-            ? (frame: number) => zoomed?.(clip.id!, frame)
-            : undefined;
-        const move = magnify
-          ? magnifiedMove(clip.move, placement ?? FULL_FRAME, magnify, box)
-          : clip.move;
-        if (move) {
-          placement ??= FULL_FRAME;
-          const runs = moveRuns(move, placement, start, end);
-          if (runs.every(({ at }) => at.opacity === 0)) continue;
-          if (runs.length === 1) placement = { ...placement, ...runs[0]!.at };
-          else
-            moves = runs.map(({ start, end, at }) => ({ start, end, ...at }));
-        }
-        const clear = seeThrough({ placement, moves });
-        // The dip animates the opacity of a see-through clip as well.
-        if (dip && (drawn.blend || clear)) return dip;
-        if (region && clip.punch)
-          return { reason: `The zoom on "${clip.name}" needs the browser` };
-        if (clip.punch && drawn.placement)
-          return { reason: `The motion on "${clip.name}" needs the browser` };
-        const zoom = clip.punch
-          ? zoomRuns(clip.punch)
-          : magnify
-            ? undefined
-            : region;
-        let fade: (typeof fading)[number] | undefined;
-        if (fading.length > 0) {
-          for (const span of fading) {
-            if (span.element !== clip.source) continue;
-            // Its dissolves in and out overlap, and the browser runs whichever comes last.
-            if (fade) return fade;
-            fade = span;
-          }
-        }
-        // So does a dissolve.
-        if (fade && clear) return fade;
-        layers.unshift({
-          clip,
-          ...drawn,
-          ...(placement && { placement }),
-          ...(moves && { moves }),
-          ...(zoom && { zoom }),
-          ...(fade && {
-            dissolve: {
-              start: fade.start,
-              frames: fade.end - fade.start,
-              edge: fade.edge,
-            },
-          }),
-          ...(dip && {
-            dip: {
-              start: dip.start,
-              frames: dip.end - dip.start,
-              edge: dip.edge,
-            },
-          }),
-        });
-        const { shape } = drawn;
+        if ("reason" in layer) return layer;
+        layers.unshift(layer);
+        const { shape, placement, moves } = layer;
         const content = shape ? contentRect(shape.fit, shape, box) : box;
         covered =
-          !fade &&
-          !drawn.cutout &&
-          !drawn.still &&
-          !drawn.blend &&
+          !layer.dissolve &&
+          !layer.cutout &&
+          !layer.still &&
+          !layer.blend &&
           (!placement ||
             (moves ?? [{}]).every((move) =>
               coversFrame(
@@ -1906,7 +1934,11 @@ export function planDirectExport(
           ? "it blends with the picture beneath it"
           : undefined);
       const backdrop = foregrounds.find((clip) => overlayRefusal(clip));
-      const label = (backdrop ?? foregrounds.at(-1)!).name;
+      const label = (
+        backdrop ??
+        foregrounds.findLast((clip) => clip.overlay) ??
+        foregrounds.at(-1)!
+      ).name;
       const base = pictureStack(stacked, below + 1);
       const lowest = Math.min(...overlayTracks);
       const unsupported =
@@ -1932,24 +1964,22 @@ export function planDirectExport(
         overlays = [];
         let pictures = base.length;
         for (const clip of foregrounds) {
-          if (!clip.cutout) {
+          if (clip.overlay) {
             overlays.push(clip.id!);
             continue;
           }
-          const cutout = place(clip);
-          if ("reason" in cutout) {
-            drawn = cutout;
+          const picture = pictureLayer(clip);
+          if (!picture) continue;
+          if ("reason" in picture) {
+            drawn = picture;
             break;
           }
           if (++pictures > 4) {
             drawn = { reason: "More than four pictures show at once" };
             break;
           }
-          overlays.push({
-            ...cutout,
-            cutout: true,
-            clipStart: clip.origin,
-          });
+          const { clip: _, ...layer } = picture;
+          overlays.push({ ...layer, clipStart: clip.origin });
         }
       }
     } else drawn = pictureStack(stacked, stacked.length);
