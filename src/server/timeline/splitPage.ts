@@ -1072,8 +1072,8 @@ export function splitCheck(
   clip: SourceElement,
 ): {
   refusal?: string;
-  /** Whether the page moves it or anything in it. */
-  animated: boolean;
+  /** Whether a script moves it or anything in it. */
+  tweened: boolean;
 } {
   const elements = within(clip);
   const ids = idsIn(elements);
@@ -1111,11 +1111,9 @@ export function splitCheck(
       : undefined);
   return {
     ...(refusal && { refusal }),
-    animated:
-      animations.some(Boolean) ||
-      tweensOf(page, clip, ids).some(
-        ({ lookup }) => lookup.tween && !lookup.tween.global,
-      ),
+    tweened: tweensOf(page, clip, ids).some(
+      ({ lookup }) => lookup.tween && !lookup.tween.global,
+    ),
   };
 }
 
@@ -1169,7 +1167,7 @@ function clipDelays(page: PageUses, clip: SourceElement) {
   return delays;
 }
 
-/** How CSS moves a clip the page's code doesn't name: whether it does, and what stops a split. */
+/** How CSS moves a clip: whether it does, and what stops a split of one the page's code doesn't name. */
 export function cssCheck(page: PageUses, clip: SourceElement) {
   const delays = clipDelays(page, clip);
   return {
@@ -1195,11 +1193,39 @@ export function cssPiece(
   return {
     attributes: ({ style }, start) => {
       const own = delays.get(start);
-      return Array.isArray(own) ? [carriedDelay(style, own, elapsed)] : [];
+      return elapsed && Array.isArray(own)
+        ? [carriedDelay(style, own, elapsed)]
+        : [];
     },
     content: (_, text) => text,
   };
 }
+
+/** The styles that carry on a clip's CSS animation once its own start shows a later or earlier moment of it. */
+export const cssCarriedOn = (
+  page: PageUses,
+  clip: SourceElement,
+  elapsed: number,
+  /** The clip's own style after the edit. */
+  style: string | undefined,
+) => {
+  const delays = clipDelays(page, clip);
+  return within(clip).flatMap((element) => {
+    const own = delays.get(element.start);
+    return Array.isArray(own)
+      ? [
+          {
+            element,
+            change: carriedDelay(
+              element === clip ? style : element.attrs.style,
+              own,
+              elapsed,
+            ),
+          },
+        ]
+      : [];
+  });
+};
 
 /** The style that starts an element's animations as far in as they had played. */
 function carriedDelay(
