@@ -531,16 +531,13 @@ function timingOf(
       follows: string | undefined;
     }
   >();
-  // New clips are written after every other child, so the first one after generated captions
-  // has no clip beside it. The captions host it follows is the one structure it can be placed by.
+  // New clips are written after every other child, so the first one after generated captions or a
+  // scene has no clip beside it. The host it follows is the one structure it can be placed by.
   let byClipId: Map<string, DefaultTreeAdapterTypes.Element[]> | undefined;
-  const captionsHost = (
-    node: DefaultTreeAdapterTypes.ChildNode | undefined,
-  ) => {
+  const hostBefore = (node: DefaultTreeAdapterTypes.ChildNode | undefined) => {
     const host = node && ("tagName" in node ? node : sceneHosts.get(node));
     const id = host && attribute(host, "data-hf-cutroom-clip-id");
-    if (!host || !id || attribute(host, "data-track-kind") !== "captions")
-      return undefined;
+    if (!host || !id) return undefined;
     if (!byClipId) {
       byClipId = new Map();
       for (const element of elements) {
@@ -577,7 +574,7 @@ function timingOf(
           parent,
           gap: kept.length,
           space,
-          follows: captionsHost(kept.at(-1)),
+          follows: hostBefore(kept.at(-1)),
         });
         space = "";
         continue;
