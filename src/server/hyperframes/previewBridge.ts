@@ -3838,6 +3838,18 @@ function installPreviewBridge(
     for (const video of hidden) video.setAttribute("data-cutroom-held", "");
     return videos;
   };
+  const clipRate = (video: HTMLMediaElement) => {
+    const authored = Number.parseFloat(
+      video.getAttribute("data-playback-rate") ?? "",
+    );
+    const given =
+      Number.isFinite(authored) && authored > 0
+        ? authored
+        : video.defaultPlaybackRate;
+    return Number.isFinite(given) && given > 0
+      ? Math.max(minRate, Math.min(maxRate, given))
+      : 1;
+  };
   /**
    * Where the runtime places a constant-rate video's media at the playhead, from its own
    * resolved clip window. Null when it cannot be known here, such as for speed ramps.
@@ -3875,23 +3887,42 @@ function installPreviewBridge(
     };
     const start =
       offset("data-playback-start") ?? offset("data-media-start") ?? 0;
-    const authored = Number.parseFloat(
-      video.getAttribute("data-playback-rate") ?? "",
-    );
-    const given =
-      Number.isFinite(authored) && authored > 0
-        ? authored
-        : video.defaultPlaybackRate;
-    const rate =
-      Number.isFinite(given) && given > 0
-        ? Math.max(minRate, Math.min(maxRate, given))
-        : 1;
     const media =
-      start + rate * Math.max(0, Math.min(time, clip.end) - clip.start);
+      start +
+      clipRate(video) * Math.max(0, Math.min(time, clip.end) - clip.start);
     return Number.isFinite(video.duration)
       ? Math.min(media, video.duration)
       : media;
   };
+  const isStop = (stop: unknown): stop is { last: number; step: number } =>
+    !!stop &&
+    typeof stop === "object" &&
+    "last" in stop &&
+    typeof stop.last === "number" &&
+    "step" in stop &&
+    typeof stop.step === "number";
+  /** The timeline time of each playing video's picture, which can be ahead of the playhead's. */
+  const picturesAt = (time: number) =>
+    [...document.querySelectorAll("video")].flatMap((video) => {
+      const expected = expectedMediaTime(video, time);
+      if (
+        expected === null ||
+        video.paused ||
+        video.seeking ||
+        video.readyState < 2 ||
+        getComputedStyle(video).visibility !== "visible"
+      )
+        return [];
+      try {
+        const frame = new VideoFrame(video);
+        const lead = frame.timestamp / 1e6 - expected;
+        frame.close();
+        return lead < 0.5 ? [time + lead / clipRate(video)] : [];
+      } catch {
+        // Without a picture to read, the playhead's time stands.
+        return [];
+      }
+    });
   const holdPaused = async (version: number, shouldHold = () => true) => {
     const current = () =>
       version === pictureVersion && !win.__player?.isPlaying() && shouldHold();
@@ -7380,7 +7411,33 @@ function installPreviewBridge(
             scheduleBox();
             break;
           }
-          seekRuntime(data.time);
+          let rest = data.time;
+          if ("stop" in data && isStop(data.stop)) {
+            playRequested = false;
+            const player = win.__player;
+            // HyperFrames' own pause would first show the frame its clock is in, which can be
+            // later than the last one shown.
+            if (!player?.isPlaying()) player?.pause();
+            else {
+              const { last, step } = data.stop;
+              const at = player.getTime();
+              const reached = Math.min(last, Math.max(at, ...picturesAt(at)));
+              const frames = Math.floor((reached - rest) / step + 0.05);
+              if (frames > 0) {
+                rest += frames * step;
+                parent.postMessage(
+                  {
+                    source: "cutroom-preview",
+                    type: "stopped-later",
+                    id,
+                    frames,
+                  },
+                  "*",
+                );
+              }
+            }
+          }
+          seekRuntime(rest);
           residentAudio(false);
           const paused = !win.__player?.isPlaying();
           if (paused) {

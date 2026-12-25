@@ -22,6 +22,7 @@ import {
   PreviewUnloadedSchema,
   RampAudioFailedSchema,
   RuntimeStateSchema,
+  StoppedLaterSchema,
   TrackGainPreviewSchema,
   PreviewRevisionSchema,
 } from "../../shared/preview";
@@ -786,6 +787,11 @@ export function connectPreview(
       buffering = runtime.data.buffering;
       return;
     }
+    const stopped = StoppedLaterSchema.safeParse(event.data);
+    if (stopped.success) {
+      if (stopped.data.id === playbackRequest) onLater(stopped.data.frames);
+      return;
+    }
     if (PreviewUnloadedSchema.safeParse(event.data).success) {
       dispose();
       onUnload();
@@ -901,6 +907,15 @@ export function connectPreview(
     },
     () => {},
   );
+  let onLater = (_frames: number) => {};
+  const rest = (time: number, stop?: { last: number; step: number }) => {
+    clock = null;
+    playbackAnchor = null;
+    state.time = time;
+    frame.setAttribute("data-seek-pending", "");
+    moving.clear();
+    playbackRequest = send("seek", { time, stop });
+  };
   const player: RuntimePlayer = {
     play: () => {
       moving.clear();
@@ -916,13 +931,22 @@ export function connectPreview(
       playbackRequest = send("pause");
     },
     seek: (time, scrub) => {
+      if (!scrub) return rest(time);
       clock = null;
       playbackAnchor = null;
       state.time = time;
       frame.setAttribute("data-seek-pending", "");
-      if (scrub) return moving.push(time);
-      moving.clear();
-      playbackRequest = send("seek", { time });
+      moving.push(time);
+    },
+    settle: (time, stop, later) => {
+      // The GPU canvas already shows this frame, since the editor's clock chose what it drew.
+      if (usePipeline.getState().active) {
+        player.pause();
+        return rest(time);
+      }
+      state.playing = false;
+      rest(time, stop);
+      onLater = later;
     },
     time: (at) => {
       // At a display refresh, draw from the preview's continuous clock.
