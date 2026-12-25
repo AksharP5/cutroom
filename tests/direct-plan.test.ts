@@ -616,6 +616,39 @@ test("a vignette over everything exports from the source, and one beneath a titl
   expect(runs([3], "#fff", ";scale:0.8")).toEqual([browser]);
 });
 
+test("a look's vignette exports from the source over a zoomed picture, unless the zoom moves the look too", () => {
+  const region = {
+    effect: "zoom",
+    box: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+  } as const;
+  const grade = { details: { vignette: 0.4 } };
+  const zoom: CommandInput = { type: "setClip", clipId: "v", region };
+  const layer = (track: number, id: string, change: object): CommandInput[] => [
+    {
+      type: "insert",
+      track,
+      at: 0,
+      clip: { kind: "adjustment", id, duration: 60 },
+    },
+    { type: "setClip", clipId: id, ...change },
+  ];
+  const runs = (commands: CommandInput[]) => {
+    const plan = planDirectExport(edit(page(), commands), fps, null);
+    return ("reason" in plan ? plan.captures! : plan.segments).map((run) =>
+      run.kind === "source" ? [!!run.zoom, run.vignette?.vignette] : run.reason,
+    );
+  };
+  const browser = "The vignette needs the composited picture";
+  expect(runs([zoom, ...layer(1, "look", { grade })])).toEqual([[true, 0.4]]);
+  expect(
+    runs([...layer(1, "push", { region }), ...layer(2, "look", { grade })]),
+  ).toEqual([[true, 0.4]]);
+  expect(
+    runs([...layer(1, "look", { grade }), ...layer(2, "push", { region })]),
+  ).toEqual([browser]);
+  expect(runs([{ ...zoom, grade }])).toEqual([browser]);
+});
+
 const video = (attributes = "", style = "") =>
   `<video id="v" src="v.mp4" muted data-start="0" data-duration="2" data-media-start="1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain${style}"${attributes}></video>`;
 const page = ({

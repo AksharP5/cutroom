@@ -1215,7 +1215,11 @@ export function planDirectExport(
     Refusal & { element: Element; edge: "in" | "out" })[] = [];
   /** `middle` is the first frame of a dip's second half, where one clip hides and the other shows. */
   const dips: ((typeof dissolves)[number] & { middle: number })[] = [];
-  const adjustments: (Frames & { track: number; grade: Grade })[] = [];
+  const adjustments: (Frames & {
+    id: string | undefined;
+    track: number;
+    grade: Grade;
+  })[] = [];
   const boxes: Box[] = [];
   const pictures: Element[] = [];
   const cutouts = new Set<Element>();
@@ -1371,6 +1375,7 @@ export function planDirectExport(
         adjustments.push({
           start: first,
           end: last,
+          id,
           track,
           grade: active,
         });
@@ -2037,6 +2042,11 @@ export function planDirectExport(
     const above = overlays ? overTitle : grades;
     const last = above.at(-1) ?? (whole ? layer.grade : undefined);
     const vignette = last?.details?.vignette ? last.details : undefined;
+    // A zoom moves the vignette of the clip or look it magnifies, but not of a look above it.
+    const look = activeAdjustments.find(({ grade }) => grade === last);
+    const vignetteMoves = look
+      ? zoomRuns((frame) => look.id && zoomed?.(look.id, frame))
+      : layer.zoom;
     if (
       drawn.some(({ grade }) => grade?.details?.vignette && grade !== last) ||
       grades.some((grade) => grade.details?.vignette && grade !== last) ||
@@ -2048,7 +2058,7 @@ export function planDirectExport(
         (step) => "grade" in step && step.grade.details?.vignette,
       ) ||
       (vignette &&
-        (layer.zoom ||
+        (vignetteMoves ||
           // The browser darkens the pictures, not the page colour showing around them.
           drawn.some(
             ({ placement }) =>
