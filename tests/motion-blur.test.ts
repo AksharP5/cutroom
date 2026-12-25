@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import { createRenderWorkers } from "../src/server/hyperframes/jobs";
+import { browserExecutable } from "../src/server/hyperframes/render";
 import { editReply } from "../src/server/mcp/timelineReply";
 import {
   parseComposition,
@@ -17,6 +20,7 @@ import {
 } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { countingIds } from "./clip-ids";
+import { BT709, decode, HEIGHT, source, WIDTH } from "./export-fixture";
 import { projectFixture } from "./project-fixture";
 
 const fps = { num: 30, den: 1 };
@@ -146,3 +150,84 @@ test("motion blur is one undo step on a timeline and refused on a scene", async 
     await fixture.close();
   }
 });
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a graded clip that moves exports with the same motion blur as an ungraded one",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-blur-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({ scratchDir });
+    const half = 12;
+    // The same shot and move twice: first ungraded, then with a grade too faint to see.
+    const clip = (id: string, start: number) =>
+      `<video id="${id}" src="shot.mp4" muted data-start="${start}" data-duration="${half / 30}" data-media-start="0" data-track-index="0" style="${fill}"></video>`;
+    const move = (clipId: string): CommandInput => ({
+      type: "setClip",
+      clipId,
+      keyframes: {
+        position: [
+          { frame: 2, value: { x: -120, y: 0 }, ease: "linear" },
+          { frame: 8, value: { x: 120, y: 0 }, ease: "linear" },
+        ],
+      },
+    });
+    const commands: CommandInput[] = [
+      move("plain"),
+      move("graded"),
+      {
+        type: "setClip",
+        clipId: "graded",
+        grade: { adjust: { exposure: 0.01 } },
+      },
+      { type: "setMotionBlur", motionBlur: "subtle" },
+    ];
+    const html = commands.reduce(
+      edit,
+      `<!doctype html><html><head><style>html,body{margin:0;background:#111}main{position:relative;width:100%;height:100%;overflow:hidden}</style></head><body><main id="main" data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="${(2 * half) / 30}" data-fps="30">
+${clip("plain", 0)}
+${clip("graded", half / 30)}
+</main></body></html>`,
+    );
+    try {
+      await source(join(root, "shot.mp4"), "640x360", "30", BT709);
+      await writeFile(join(root, "index.html"), html);
+      const state = workers.start(
+        {
+          project: { id: "blur", dir: root },
+          outputPath: join(root, "blur.mp4"),
+          format: "mp4",
+          fps,
+          quality: "high",
+          jobId: "blur",
+        },
+        {
+          filename: "blur.mp4",
+          directory: root,
+          range: { start: 0, end: 2 * half },
+        },
+      );
+      const deadline = Date.now() + 50_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(50);
+      expect(state.error).toBeUndefined();
+      expect(state.renderer).toBe("capture");
+
+      const pixels = await decode(state.outputPath);
+      const size = WIDTH * HEIGHT * 3;
+      expect(pixels.length).toBe(2 * half * size);
+      for (let frame = 0; frame < half; frame++) {
+        const plain = frame * size;
+        const graded = plain + half * size;
+        let total = 0;
+        for (let i = 0; i < size; i++)
+          total += Math.abs(pixels[plain + i]! - pixels[graded + i]!);
+        expect(total / size, `frame ${frame}`).toBeLessThanOrEqual(3);
+      }
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
