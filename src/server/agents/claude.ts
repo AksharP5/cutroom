@@ -141,10 +141,17 @@ export async function claudeCapabilities(
       env: process.env,
       stdout: "pipe",
       stderr: "ignore",
+      signal: AbortSignal.timeout(8_000),
+      killSignal: "SIGKILL",
     });
-    const authStatus = new Response(auth.stdout)
-      .text()
-      .then((raw) => authStatusSchema.parse(JSON.parse(raw)));
+    const authStatus = new Response(auth.stdout).text().then(async (raw) => {
+      await auth.exited;
+      if (auth.signalCode)
+        throw new Error(
+          "Claude Code did not answer. Check that claude runs in a terminal, then refresh.",
+        );
+      return authStatusSchema.parse(JSON.parse(raw));
+    });
     const [initial, authentication] = await Promise.all([
       session.initializationResult(),
       authStatus,
@@ -153,7 +160,6 @@ export async function claudeCapabilities(
       session.supportedCommands(),
       session.mcpServerStatus(),
     ]);
-    await auth.exited;
     const available =
       authentication.loggedIn ||
       (authentication.apiProvider !== undefined &&
@@ -508,6 +514,11 @@ export class ClaudeRuntime implements AgentRuntime {
     if (message.type === "result") {
       if (this.active) this.receivedResult = true;
       this.naming?.abort();
+      // Claude reports a run that Stop ended as an error.
+      if (this.stopRequested) {
+        this.active?.resolve();
+        return;
+      }
       if (message.is_error || message.subtype !== "success") {
         this.active?.reject(
           new Error(
@@ -516,11 +527,6 @@ export class ClaudeRuntime implements AgentRuntime {
               : message.errors.join("\n"),
           ),
         );
-        return;
-      }
-      // Claude reports a run that Stop ended as an error.
-      if (this.stopRequested) {
-        this.active?.resolve();
         return;
       }
       if (!this.hasAssistantText && message.result)
