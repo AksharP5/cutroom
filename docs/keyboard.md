@@ -92,6 +92,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Show the source or the timeline              | `Alt+Q`                                                                                                        | `viewToggleSourceTimeline`                             |
 | Fullscreen viewer                            | `P`, `Ctrl+F`                                                                                                  | `workspaceViewerModeCinemaViewer`                      |
 | Fit the timeline, or return to the last zoom | `Shift+Z`                                                                                                      | `viewZoomSubZoomToFit`                                 |
+| Zoom to selection                            | `Alt+Z`                                                                                                        | `cutroomZoomToSelection`                               |
 | Zoom the timeline in                         | `Ctrl+=`, `Ctrl+Shift+=`                                                                                       | `viewZoomSubZoomIn`                                    |
 | Zoom the timeline out                        | `Ctrl+-`                                                                                                       | `viewZoomSubZoomOut`                                   |
 | Select all clips                             | `Ctrl+A`                                                                                                       | `editSelectAll`                                        |
@@ -171,7 +172,7 @@ Space on the last frame plays from the start, or from In with Loop on. Pressed w
 
 Shift+`/` does the same around the clip Q and W would act on, with its linked partners, whatever is selected. With no clip under the playhead it says so. In the source viewer it plays the whole source.
 
-Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom.
+Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom. Alt+Z fills the timeline with the selected clips or gap, or zooms in on the selected cut.
 
 Ctrl+Alt+Shift+V starts recording a voiceover at the playhead, even with no track armed. Speak once it says Recording: until playback moves it says Starting, and stopping then saves nothing. While it records, that key, Space and K stop and save the take. The take keeps everything you said, even if playback falls behind on a busy computer; a notice then says how far, since later words can sit late against the picture. A take that runs past the end of the timeline keeps the rest in its file. Esc stops and asks before discarding it, even from a field.
 

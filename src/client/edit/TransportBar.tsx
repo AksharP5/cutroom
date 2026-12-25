@@ -27,6 +27,7 @@ import {
 import { MenuButton } from "../components/MenuButton";
 import type { MenuItem } from "../components/menu";
 import { trackDensities } from "../../shared/timeline/view";
+import { selectedSpan } from "../timeline/selection";
 import { saveViewSettings, useViewSettings } from "../timeline/viewSettings";
 import type { EditorMode } from "../../shared/editor";
 import { useWorkspace } from "../workspace";
@@ -343,6 +344,7 @@ export function TransportBar({
   const pictureRef = useRef<HTMLDivElement>(null);
   const more = (): MenuItem[] => {
     const { audioScrubbing, mixer } = useWorkspace.getState();
+    const { view, selection } = useTimeline.getState();
     // A narrow bar folds its tools and switches away; here they stay in reach.
     const folded = (element: HTMLElement | null) =>
       element !== null && element.offsetParent === null;
@@ -405,6 +407,10 @@ export function TransportBar({
         label: "Fit timeline",
         keys: keymap.viewZoomSubZoomToFit.keys[0],
         run: () => runAction("viewZoomSubZoomToFit"),
+      },
+      {
+        action: "cutroomZoomToSelection",
+        disabled: !view || !selectedSpan(view.timeline, selection),
       },
       ...trackDensities.map((value): MenuItem => ({
         label: `${value[0]!.toUpperCase()}${value.slice(1)} tracks`,
