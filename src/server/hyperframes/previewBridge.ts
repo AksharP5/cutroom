@@ -2746,6 +2746,15 @@ function installPreviewBridge(
   /** What that request asks for, so asking for it again waits instead of loading it again. */
   let takingSounds: { signature: unknown; done: Promise<boolean> } | null =
     null;
+  /** Stops sounds loaded away from the page and gives back their connections, unless they joined it. */
+  const unload = (loaded: ReadonlyMap<string, HTMLAudioElement>) => {
+    for (const audio of loaded.values()) {
+      if (audio.isConnected) continue;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    }
+  };
   /**
    * Loads the new sounds playback is about to reach, away from the page: the runtime stops its
    * clock at a sound that is not loaded. Null when playback gets there first or a newer request
@@ -2779,10 +2788,7 @@ function installPreviewBridge(
         request !== soundRequest ||
         time() + STEADY_SECONDS >= first
       ) {
-        for (const audio of loaded.values()) {
-          audio.removeAttribute("src");
-          audio.load();
-        }
+        unload(loaded);
         return null;
       }
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -2874,10 +2880,7 @@ function installPreviewBridge(
       if (moved.map(inPlace).every(Boolean)) return loaded;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    for (const audio of loaded.values()) {
-      audio.removeAttribute("src");
-      audio.load();
-    }
+    unload(loaded);
     if (rollingSounds === loaded) rollingSounds = new Map();
     return null;
   };
@@ -2924,11 +2927,14 @@ function installPreviewBridge(
     let applied = take(loaded, goesBack && !playRequested);
     if (!applied && sounds && playRequested && request === soundRequest) {
       const moved = await loadMovedSounds(sounds);
-      if (request === soundRequest) {
+      if (request === soundRequest)
         applied = take(moved ?? (goesBack ? loaded : null), true);
-        rollingSounds = new Map();
+      if (moved) {
+        unload(moved);
+        if (rollingSounds === moved) rollingSounds = new Map();
       }
     }
+    if (loaded) unload(loaded);
     if (applied) {
       const wentBack = before?.signature === signature;
       soundsBeneath = wentBack ? null : before;

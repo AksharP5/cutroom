@@ -89,8 +89,8 @@ async function open(page: Page, request: APIRequestContext) {
   );
   await promisify(execFile)("ffmpeg", [
     ...["-v", "error", "-f", "lavfi"],
-    ...["-i", "testsrc2=s=320x180:r=30:d=30", "-f", "lavfi"],
-    ...["-i", "aevalsrc=0.4*sin(2*PI*(400*t+50*t*t)):s=48000:d=30"],
+    ...["-i", "testsrc2=s=320x180:r=30:d=40", "-f", "lavfi"],
+    ...["-i", "aevalsrc=0.4*sin(2*PI*(400*t+50*t*t)):s=48000:d=40"],
     ...["-map", "0:v", "-c:v", "libx264", "-preset", "ultrafast"],
     ...["-pix_fmt", "yuv420p", join(project.path, "picture.mp4")],
     ...["-map", "1:a", join(project.path, "tone.wav")],
@@ -100,11 +100,11 @@ async function open(page: Page, request: APIRequestContext) {
     ["b", 8, 3],
     ["c", 11, 3],
     ["d", 14, 3],
-    ["e", 17, 13],
+    ["e", 17, 23],
   ] as const;
   await writeFile(
     join(project.path, "index.html"),
-    `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="30">${cuts
+    `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="40">${cuts
       .map(
         ([id, start, duration]) =>
           `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0"></video><audio id="${id}-sound" src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1"></audio>`,
@@ -245,6 +245,50 @@ test("a ripple delete behind the playhead moves the sound during Play, and Undo 
     new Set(["1"]),
   );
 });
+
+for (const refused of [false, true])
+  test(`quick deletes behind the playhead leave no sound playing unheard${refused ? " when the page cannot take them" : ""}`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    await page.addInitScript(() => {
+      const played = new Set<HTMLMediaElement>();
+      Object.assign(window, { played });
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        played.add(this);
+        return play.call(this);
+      };
+    });
+    const { select, seek, playPast, next } = await open(page, request);
+    const preview = page.frameLocator("iframe[data-live]").locator("body");
+    if (refused)
+      await preview.evaluate(() => {
+        const { __hf } = window as unknown as {
+          __hf: { joinSounds: () => boolean };
+        };
+        __hf.joinSounds = () => false;
+      });
+    await select("b");
+    await seek("00001710");
+    await page.keyboard.press("Space");
+    await playPast(17.5);
+    await page.keyboard.press("Delete");
+    for (const id of ["c", "d"]) {
+      await select(id);
+      await page.keyboard.press("Delete");
+    }
+    expect(misplaced(await next(4_000), () => (refused ? 0 : 9))).toEqual([]);
+    const strays = await preview.evaluate(() =>
+      [
+        ...(window as unknown as { played: Set<HTMLMediaElement> }).played,
+      ].flatMap((sound) =>
+        sound.isConnected || sound.paused ? [] : [sound.outerHTML],
+      ),
+    );
+    expect(strays).toEqual([]);
+  });
 
 test("Mute and Unmute are heard during Play without a new preview", async ({
   page,
