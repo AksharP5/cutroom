@@ -311,7 +311,11 @@ export function ProjectTimeline({
         if (!inserted || id === undefined) return;
         useTimeline.setState({
           selection: { ids: new Set([id]), anchor: id },
-          reveal: { from: at, to: at + inserted.clip.duration, quiet: true },
+          reveal: {
+            from: at,
+            to: at + (inserted.clip.duration ?? 0),
+            quiet: true,
+          },
         });
         useWorkspace.setState({ inspector: true });
         useTextEdit.setState({ clipId: id });
