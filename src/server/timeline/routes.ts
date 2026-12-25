@@ -33,6 +33,7 @@ import { z } from "zod";
 import { Hono } from "hono";
 import type { PlacementCheck } from "../hyperframes/placement";
 import { appliedHint } from "../hyperframes/placement";
+import { slowExportNotice } from "../hyperframes/browserFrames";
 import { planPreviewPipeline } from "../hyperframes/pipelinePlan";
 import {
   isPinnedGsap,
@@ -1209,6 +1210,18 @@ export function createTimelineRoutes(
           ? "This format cannot preserve the composition’s timing exactly on the new grid."
           : "This edit cannot be written to the composition exactly. Edit the source instead.",
       );
+    if (
+      agent &&
+      isTimelinePath(composition) &&
+      batch.commands.some((command) => "grade" in command && command.grade)
+    ) {
+      const notice = await slowExportNotice(
+        current.parsed,
+        writtenSource,
+        project.path,
+      );
+      if (notice) notices.add(notice);
+    }
     const priorGroups = new Map(
       current.parsed.timeline.authoredAudioGroups?.map((group) => [
         group.id,
