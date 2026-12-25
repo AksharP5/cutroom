@@ -134,6 +134,8 @@ export const TranscriptEditSchema = TranscriptViewSchema.extend({
     }),
   ),
   notices: z.array(z.string()).optional(),
+  /** The pauses Tighten kept, because a clip over them can't be cut there. */
+  left: z.number().optional(),
 });
 /** A project's scripts as the timeline plays them, and the compositions whose timeline can't be read. */
 export const TranscriptListSchema = z.object({

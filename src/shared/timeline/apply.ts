@@ -5660,6 +5660,78 @@ type RangeShortening = {
   report: (from: number, clip: Clip) => void;
 };
 
+/** The clips a range shortens at their tails, with the envelopes they are left with. */
+function shortenedTails(
+  clips: readonly Clip[],
+  tracks: ReadonlySet<number>,
+  from: (track: number) => number,
+  duration: number,
+  fps: Fps,
+  ids: ReadonlySet<string>,
+) {
+  const trim = new Map<string, Pick<Clip, "keyframes" | "automation">>();
+  const spliceLinks = new Set<string>();
+  for (const clip of clips) {
+    const at = from(clip.track);
+    const ripples = tracks.has(clip.track);
+    if (
+      ids.has(clip.id) &&
+      ripples &&
+      !hasRamp(clip) &&
+      clip.start < at &&
+      clipEnd(clip) > at + duration
+    ) {
+      const first = at - clip.start;
+      const keyframes = closeKeyframes(clip, first, first + duration);
+      const automation = closeAutomation(
+        clip.automation,
+        first,
+        first + duration,
+        fps,
+      );
+      if (keyframes !== undefined && automation !== undefined) {
+        trim.set(clip.id, { keyframes, automation });
+        continue;
+      }
+    }
+    if (
+      clip.link &&
+      clipEnd(clip) > at &&
+      (ripples || clip.start < at + duration)
+    )
+      spliceLinks.add(clip.link);
+  }
+  for (const clip of clips)
+    if (clip.link && spliceLinks.has(clip.link)) trim.delete(clip.id);
+  return trim;
+}
+
+/** The clips a ripple would cut in two to take out a range, rather than shorten. */
+export function cutInTwo(
+  clips: readonly Clip[],
+  { from, to }: { from: number; to: number },
+  timeline: Timeline,
+  tracks: ReadonlySet<number>,
+  shortenThrough: ReadonlySet<string>,
+) {
+  const trim = shortenedTails(
+    clips,
+    tracks,
+    () => from,
+    to - from,
+    timeline.fps,
+    shortenThrough,
+  );
+  return clips.filter(
+    (clip) =>
+      tracks.has(clip.track) &&
+      clip.start < from &&
+      clipEnd(clip) > to &&
+      !trim.has(clip.id) &&
+      !shortensThrough(clip, timeline.footageScenes),
+  );
+}
+
 /** Clips by end, latest first: a binary max-heap. */
 class EndHeap {
   private readonly items: Clip[] = [];
@@ -5860,42 +5932,16 @@ function cutTime(
   const spans = (clip: Clip) =>
     clip.start < from(clip.track) &&
     clipEnd(clip) > from(clip.track) + duration;
-  const trim = new Map<string, Pick<Clip, "keyframes" | "automation">>();
-  const spliceLinks = new Set<string>();
-  if (shortening) {
-    const { fps } = timeline;
-    for (const clip of clips) {
-      const at = from(clip.track);
-      const ripples = tracks.has(clip.track);
-      if (
-        shortening.ids.has(clip.id) &&
-        ripples &&
-        !hasRamp(clip) &&
-        spans(clip)
-      ) {
-        const first = at - clip.start;
-        const keyframes = closeKeyframes(clip, first, first + duration);
-        const automation = closeAutomation(
-          clip.automation,
-          first,
-          first + duration,
-          fps,
-        );
-        if (keyframes !== undefined && automation !== undefined) {
-          trim.set(clip.id, { keyframes, automation });
-          continue;
-        }
-      }
-      if (
-        clip.link &&
-        clipEnd(clip) > at &&
-        (ripples || clip.start < at + duration)
+  const trim: ReturnType<typeof shortenedTails> = shortening
+    ? shortenedTails(
+        clips,
+        tracks,
+        from,
+        duration,
+        timeline.fps,
+        shortening.ids,
       )
-        spliceLinks.add(clip.link);
-    }
-    for (const clip of clips)
-      if (clip.link && spliceLinks.has(clip.link)) trim.delete(clip.id);
-  }
+    : new Map();
   const shortened = new Set<string>();
   for (const clip of clips) {
     const start = from(clip.track),

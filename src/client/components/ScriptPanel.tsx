@@ -1173,7 +1173,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       );
       setSelected((current) => (current === selected ? [] : current));
       if (input.action === "cut") setLastCut({ at: also, wordIds });
-      if (input.action === "tighten" && !saved)
+      if (input.action === "tighten" && !saved && !notices?.length)
         setNotice(`No pause is longer than ${input.leave} s.`);
       else if (notices?.length)
         setNotice(
