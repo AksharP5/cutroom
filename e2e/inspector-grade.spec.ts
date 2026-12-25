@@ -875,6 +875,67 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
   expect((await saved("b")).details.grain).toBe(0.3);
 });
 
+test("the Preset menu shows each look on the picture as choosing it draws it", async ({
+  page,
+  request,
+}) => {
+  const { project } = await gradeProject(request, [
+    "drawbox=color=0xb07850:t=fill",
+  ]);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const preset = inspector.getByRole("combobox", { name: "Preset" });
+  /** The colour in the middle of an option's picture, once it is drawn. */
+  const shown = async (name: string) => {
+    const picture = page.getByRole("option", { name }).locator("canvas");
+    await expect(picture).toHaveJSProperty("height", 90);
+    return picture.evaluate((canvas: HTMLCanvasElement) => [
+      ...canvas
+        .getContext("2d")!
+        .getImageData(canvas.width / 2, canvas.height / 2, 1, 1)
+        .data.slice(0, 3),
+    ]);
+  };
+  const viewer = async () => {
+    const { red, green, blue } = await centrePixel(page);
+    return [red, green, blue];
+  };
+  const apart = (a: number[], b: number[]) =>
+    Math.max(...a.map((value, at) => Math.abs(value - b[at]!)));
+
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  await inspector.locator("summary", { hasText: /^Colour/ }).click();
+  await inspector.getByRole("radio", { name: "This clip" }).click();
+  const plain = await viewer();
+  await preset.click();
+  expect(apart(await shown("Neutral"), plain)).toBeLessThan(5);
+  const warm = await shown("Warm Daylight");
+  const bright = await shown("Bright Pop");
+  expect(apart(warm, plain)).toBeGreaterThan(10);
+
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("option", { name: "Skin Soft" })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(preset).toHaveText("Warm Daylight");
+  await expect.poll(async () => apart(await viewer(), warm)).toBeLessThan(5);
+
+  await preset.click();
+  await page.getByRole("option", { name: "Bright Pop" }).click();
+  await expect.poll(async () => apart(await viewer(), bright)).toBeLessThan(5);
+
+  // The timeline's look starts from the clip beneath it, with that clip's own grade.
+  await page.locator(".tl-scroll").click({ position: { x: 700, y: 250 } });
+  await inspector.locator("summary", { hasText: /^Look/ }).click();
+  await preset.click();
+  expect(apart(await shown("Neutral"), bright)).toBeLessThan(5);
+  const mono = await shown("Mono Clean");
+  await page.getByRole("option", { name: "Mono Clean" }).click();
+  await expect.poll(async () => apart(await viewer(), mono)).toBeLessThan(5);
+});
+
 test("a Colour preset writes its basic correction in one undo step, as timeline_edit does", async ({
   page,
   request,

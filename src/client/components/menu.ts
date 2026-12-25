@@ -43,22 +43,36 @@ export interface MenuSearch {
 
 /**
  * Where a key moves focus among a menu's or a listbox's items, from the item at `index`, or -1
- * when none has focus. Arrows wrap, Home and End jump to the ends, and letters find the next
- * label that starts with what was typed. Null when the key is not one of these.
+ * when none has focus. Arrows wrap, and move by row and column in a grid of `columns`. Home and End
+ * jump to the ends, and letters find the next label that starts with what was typed. Null when
+ * the key is not one of these.
  */
 export function menuStep(
   event: { key: string; ctrlKey: boolean; altKey: boolean; metaKey: boolean },
   labels: readonly string[],
   index: number,
   search: MenuSearch,
+  columns = 1,
 ): number | null {
   const count = labels.length;
   if (!count) return null;
+  const last = count - 1;
+  const lastRow = last - (last % columns);
   switch (event.key) {
     case "ArrowDown":
-      return (index + 1) % count;
+      if (index < 0) return 0;
+      return index < lastRow
+        ? Math.min(index + columns, last)
+        : index % columns;
     case "ArrowUp":
-      return index < 0 ? count - 1 : (index - 1 + count) % count;
+      if (index < 0) return last;
+      return index < columns
+        ? Math.min(lastRow + index, last)
+        : index - columns;
+    case "ArrowRight":
+      return columns > 1 ? (index + 1) % count : null;
+    case "ArrowLeft":
+      return columns > 1 ? (index <= 0 ? last : index - 1) : null;
     case "Home":
       return 0;
     case "End":
