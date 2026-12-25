@@ -3139,9 +3139,14 @@ function installPreviewBridge(
     }
   };
   const browserHostile = (video: HTMLVideoElement) => {
-    const path = decodeURIComponent(
-      new URL(video.currentSrc || video.src, location.href).pathname,
-    );
+    let path = new URL(video.currentSrc || video.src, location.href).pathname;
+    try {
+      path = decodeURIComponent(
+        path.replace(/%(?![\da-f]{2})/gi, encodeURIComponent),
+      );
+    } catch {
+      // An address that is not UTF-8 is compared as written.
+    }
     return Object.entries(win.__HF_MEDIA_CODEC_MAP__ ?? {}).some(
       ([media, facts]) => facts.browserHostile && path.endsWith(media),
     );
