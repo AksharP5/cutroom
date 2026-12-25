@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import { projectPath } from "../projects/path.ts";
 import {
   contentRect,
@@ -7,20 +7,35 @@ import {
   seeThrough,
   visibleRect,
 } from "./directPlacement.ts";
+import { stillPainter } from "./redrawStill.ts";
 import type {
   DirectPlan,
   DirectPlanRefusal,
   SourceLayer,
 } from "./directSchema.ts";
 
-type Still = { width: number; height: number; translucent: boolean };
+type Still = {
+  width: number;
+  height: number;
+  translucent: boolean;
+  /** The plain PNG the browser redrew it as. */
+  painted?: string;
+};
+
+/** The largest file the browser is asked to redraw. */
+const MAX_REPAINT_BYTES = 100_000_000;
+/** A file the browser draws differently from its stored pixels, so it is redrawn first. */
+const REPAINT = "repaint";
+/** PQ and HLG, as PNG and AVIF number them. */
+const HDR_TRANSFERS = [16, 18];
 
 /**
  * A PNG's size, if the browser draws its pixels as stored: no colour profile, gamma or
- * chromaticities to convert, no EXIF orientation and no animation.
+ * chromaticities to convert and no EXIF orientation.
  */
 function png(bytes: Buffer): Still | string {
   let translucent = false;
+  let repaint = false;
   let header: Omit<Still, "translucent"> | undefined;
   for (let at = 8; at + 8 <= bytes.length;) {
     const length = bytes.readUInt32BE(at);
@@ -33,15 +48,15 @@ function png(bytes: Buffer): Still | string {
       // Grey with alpha, or colour with alpha.
       translucent ||= [4, 6].includes(bytes[at + 17]!);
     }
-    if (
-      ["iCCP", "cICP", "cHRM", "gAMA", "mDCv", "cLLi", "eXIf", "acTL"].includes(
-        type,
-      )
-    )
-      return `it has a ${type} chunk`;
+    if (type === "acTL") return "it is animated";
+    if (type === "cICP" && HDR_TRANSFERS.includes(bytes[at + 9]!))
+      return "it is HDR";
+    repaint ||= ["cICP", "iCCP", "cHRM", "gAMA", "eXIf"].includes(type);
     if (type === "tRNS") translucent = true;
-    if (type === "IDAT")
+    if (type === "IDAT") {
+      if (repaint) return REPAINT;
       return header ? { ...header, translucent } : "it has no header";
+    }
     at += 12 + length;
   }
   return "it ends before its pixels";
@@ -78,23 +93,21 @@ function jpeg(bytes: Buffer): Still | string {
     }
     const length = bytes.readUInt16BE(at + 2);
     const segment = bytes.subarray(at + 4, at + 2 + length);
-    if (marker === 0xe1 && orientation(segment) !== 1)
-      return "it is rotated by EXIF";
+    if (marker === 0xe1 && orientation(segment) !== 1) return REPAINT;
     if (
       marker === 0xe2 &&
       segment.toString("latin1", 0, 12) === "ICC_PROFILE\0"
     )
-      return "it has a colour profile";
-    if (marker === 0xee) return "it has an Adobe colour transform";
+      return REPAINT;
+    if (marker === 0xee) return REPAINT;
     if (
       marker >= 0xc0 &&
       marker <= 0xcf &&
       ![0xc4, 0xc8, 0xcc].includes(marker)
     ) {
-      if (marker > 0xc2) return "it is not a baseline or progressive JPEG";
+      if (marker > 0xc2) return REPAINT;
       const components = segment[5]!;
-      if (components !== 1 && components !== 3)
-        return `it has ${components} colour components`;
+      if (components !== 1 && components !== 3) return REPAINT;
       return {
         height: segment.readUInt16BE(1),
         width: segment.readUInt16BE(3),
@@ -107,12 +120,48 @@ function jpeg(bytes: Buffer): Still | string {
   return "it has no frame header";
 }
 
-async function readStill(path: string): Promise<Still | string> {
+/** Why a WebP or AVIF cannot be drawn from one plain picture: it moves, or it is HDR. */
+function modern(bytes: Buffer) {
+  const tag = (at: number) => bytes.toString("latin1", at, at + 4);
+  if (tag(0) === "RIFF" && tag(8) === "WEBP")
+    return tag(12) === "VP8X" && bytes[20]! & 2 ? "it is animated" : REPAINT;
+  if (tag(4) !== "ftyp") return "it is not a PNG, JPEG, WebP or AVIF";
+  const brands = bytes.toString("latin1", 8, bytes.readUInt32BE(0));
+  if (brands.includes("avis")) return "it is animated";
+  if (!brands.includes("avif")) return "it is not a PNG, JPEG, WebP or AVIF";
+  const colour = bytes.indexOf("nclx", 0, "latin1");
+  return colour > 0 && HDR_TRANSFERS.includes(bytes.readUInt16BE(colour + 6))
+    ? "it is HDR"
+    : REPAINT;
+}
+
+async function readPngSize(path: string) {
+  await using file = await open(path);
+  const { buffer } = await file.read(Buffer.alloc(24), 0, 24, 0);
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+}
+
+async function readStill(
+  path: string,
+  painter: ReturnType<typeof stillPainter>,
+): Promise<Still | string> {
   const bytes = await readFile(path);
-  if (bytes.subarray(0, 8).equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1")))
-    return png(bytes);
-  if (bytes[0] === 0xff && bytes[1] === 0xd8) return jpeg(bytes);
-  return "it is not a PNG or JPEG";
+  const isPng = bytes
+    .subarray(0, 8)
+    .equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1"));
+  const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
+  const read = isPng ? png(bytes) : isJpeg ? jpeg(bytes) : modern(bytes);
+  if (read !== REPAINT) return read;
+  if (bytes.length > MAX_REPAINT_BYTES)
+    return "it is too large to redraw first";
+  const painted = await painter.paint(bytes);
+  const { width, height } = await readPngSize(painted.path);
+  return {
+    width,
+    height,
+    translucent: painted.translucent,
+    painted: painted.path,
+  };
 }
 
 /**
@@ -123,6 +172,21 @@ async function readStill(path: string): Promise<Still | string> {
 export async function placeStills(
   plan: DirectPlan,
   projectDir: string,
+  signal?: AbortSignal,
+): Promise<DirectPlan | DirectPlanRefusal> {
+  const painter = stillPainter(projectDir, signal);
+  try {
+    return await place(plan, projectDir, painter, signal);
+  } finally {
+    await painter.close();
+  }
+}
+
+async function place(
+  plan: DirectPlan,
+  projectDir: string,
+  painter: ReturnType<typeof stillPainter>,
+  signal: AbortSignal | undefined,
 ): Promise<DirectPlan | DirectPlanRefusal> {
   const stills = new Map<string, Still | string>();
   const segments: DirectPlan["segments"] = [];
@@ -139,8 +203,12 @@ export async function placeStills(
         { path: projectDir },
         decodeURIComponent(layer.src),
       )
-        .then(readStill)
-        .catch(() => "it is not a readable file in the project");
+        .then((path) => readStill(path, painter))
+        .catch((error: unknown) => {
+          signal?.throwIfAborted();
+          console.info(`Reading ${layer.src} failed:`, error);
+          return "it is not a readable picture in the project";
+        });
       stills.set(layer.src, still);
     }
     const { placement } = layer;
@@ -167,6 +235,7 @@ export async function placeStills(
           width: still.width,
           height: still.height,
           ...(still.translucent && { translucent: true as const }),
+          ...(still.painted && { painted: still.painted }),
         },
       },
       covers,

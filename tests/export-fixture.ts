@@ -308,3 +308,33 @@ export async function titledProject(root: string, fps: Fps) {
   ).replace(/<audio id="voice"[^>]*><\/audio>/, "");
   await writeFile(join(root, "index.html"), html);
 }
+
+/** An APP1 segment holding only an EXIF orientation. */
+function exif(orientation: number) {
+  const tiff = Buffer.alloc(26);
+  tiff.write("MM\0*", 0, "latin1");
+  tiff.writeUInt32BE(8, 4);
+  tiff.writeUInt16BE(1, 8);
+  tiff.writeUInt16BE(0x0112, 10);
+  tiff.writeUInt16BE(3, 12);
+  tiff.writeUInt32BE(1, 14);
+  tiff.writeUInt16BE(orientation, 18);
+  const body = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), tiff]);
+  const header = Buffer.from([0xff, 0xe1, 0, 0]);
+  header.writeUInt16BE(body.length + 2, 2);
+  return Buffer.concat([header, body]);
+}
+
+/** The JPEG, stored with an EXIF orientation. */
+export const withOrientation = (jpeg: Buffer, orientation: number) =>
+  Buffer.concat([jpeg.subarray(0, 2), exif(orientation), jpeg.subarray(2)]);
+
+/** The PNG with one more chunk after its header. */
+export function pngWith(png: Buffer, type: string, data: Buffer) {
+  const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+  const chunk = Buffer.alloc(body.length + 8);
+  chunk.writeUInt32BE(data.length, 0);
+  body.copy(chunk, 4);
+  chunk.writeUInt32BE(Bun.hash.crc32(body), body.length + 4);
+  return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
+}
