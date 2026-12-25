@@ -492,6 +492,39 @@ test("grades lower footage in the GPU pipeline without HTML-in-Canvas", async ({
   expect(Math.max(...errors)).toBeLessThanOrEqual(6);
 });
 
+test("shows a photo that plays under an adjustment graded in the native preview", async ({
+  page,
+  request,
+}) => {
+  const project = await projectWithAdjustment(request, false, false);
+  await ffmpeg("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=0x90d030:s=140x90,format=rgb24",
+    "-frames:v",
+    "1",
+    join(project.path, "photo.png"),
+  ]);
+  const index = join(project.path, "index.html");
+  const html = await readFile(index, "utf8");
+  await writeFile(
+    index,
+    html.replace(
+      '<div id="look"',
+      '<img id="photo" class="clip" src="photo.png" data-start="0" data-duration="3" data-track-index="1" style="position:absolute;top:0;left:0;width:140px;height:90px">$&',
+    ),
+  );
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  const photo = async () => (await viewerPixels(page))[1]!;
+  await expect.poll(photo).toEqual([144, 208, 48]);
+  await seekFrame(page, at);
+  await expect.poll(photo).toEqual([72, 104, 24]);
+});
+
 test("adds the first graded adjustment to a loaded plain preview", async ({
   page,
   request,
