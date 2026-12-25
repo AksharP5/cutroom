@@ -548,12 +548,21 @@ details.inspector-section:not([open]) {
 .inspector-field input[data-default]:not(:focus, :disabled) {
   color: var(--text-secondary);
 }
+.inspector-value .select-trigger[data-unset]:not(:disabled),
+.inspector-colour[data-unset] input:not(:focus, :disabled) {
+  color: var(--text-secondary);
+}
+.inspector-colour {
+  display: contents;
+}
 .inspector-label {
   display: flex;
   align-items: center;
   gap: var(--space-1);
 }
-.clip-inspector .inspector-label button {
+.clip-inspector
+  :is(.inspector-label, .inspector-label-cell)
+  button:not(.inspector-keyframe) {
   display: grid;
   place-items: center;
   min-height: 0;
@@ -795,7 +804,7 @@ details.inspector-section:not([open]) {
   padding: 0;
   color: var(--text-secondary);
 }
-.inspector-segments button[aria-checked="true"] {
+.inspector-segments :is([aria-checked="true"], [aria-pressed="true"]) {
   background: var(--surface-active);
   color: var(--text-primary);
 }

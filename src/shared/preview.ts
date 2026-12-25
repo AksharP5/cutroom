@@ -328,6 +328,15 @@ export const PreviewFootageSchema = z.object({
   pending: z.boolean(),
 });
 
+/** The computed styles of the observed clip or part, by CSS property, while the preview rests. */
+export const ClipLookSchema = z.object({
+  source: z.literal("cutroom-preview"),
+  type: z.literal("clip-look"),
+  clipId: z.string(),
+  partId: z.string().nullable(),
+  look: z.record(z.string(), z.string()),
+});
+
 export const ClipBoxSchema = z.object({
   source: z.literal("cutroom-preview"),
   type: z.literal("clip-box"),

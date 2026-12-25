@@ -6,6 +6,7 @@ import {
 } from "../../shared/export.ts";
 import {
   BLEND_NAMES,
+  CornersSchema,
   ElementStyleSchema,
 } from "../../shared/timeline/elementStyle.ts";
 import { GradeSchema, VignetteSchema } from "../../shared/timeline/grade.ts";
@@ -28,8 +29,8 @@ const PlacementSchema = z.object({
   rotation: z.number(),
   crop: z.object({ top: edge, right: edge, bottom: edge, left: edge }),
   opacity: z.number().min(0).max(1),
-  /** The radius of the box's corners, in CSS pixels. */
-  radius: z.number().positive().optional(),
+  /** The radius of the box's corners, or of each, in CSS pixels. */
+  radius: CornersSchema.optional(),
   shadow: ElementStyleSchema.shape.shadow,
   /** The Gaussian blur of the box with its shadow, in CSS pixels. */
   blur: z.number().positive().optional(),

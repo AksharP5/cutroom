@@ -147,7 +147,7 @@ for (const [shape, size] of Object.entries(sizes))
     await page.mouse.move(handle.x, handle.y);
     await page.mouse.down();
     await page.mouse.move(handle.x + 40, handle.y, { steps: 4 });
-    await expect(label).toHaveCSS("font-size", "41px");
+    await expect(label).toHaveCSS("font-size", "64px");
     await page.keyboard.press("Escape");
     await expect(label).toHaveCSS("font-size", "24px");
     await page.mouse.up();

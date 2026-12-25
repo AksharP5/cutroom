@@ -229,6 +229,80 @@ test("a video's fit, corners, shadow and blur keep the direct export", () => {
   });
 });
 
+test("a stroke, a border, italic and corners read back as set, and clear without a trace", () => {
+  const html = page(`${headline}\n${shape}`);
+  const letters = { stroke: { color: "#112233", width: 2.5 }, italic: true };
+  const box = {
+    border: { color: "#ffcc00", width: 6 },
+    borderRadius: [24, 0, 12, 0] as [number, number, number, number],
+  };
+  const output = edit(html, [
+    { type: "setClip", clipId: "headline", style: letters },
+    { type: "setClip", clipId: "badge", style: box },
+  ]);
+  // Twice the stroke's width under the letters leaves its outer half showing.
+  expect(tag(output, "headline")).toContain(
+    "font-style: italic; -webkit-text-stroke: 5px #112233; paint-order: stroke fill",
+  );
+  // The border takes no room, and hides one the page draws there.
+  expect(tag(output, "badge")).toContain(
+    "border-color: transparent; outline: 6px solid #ffcc00; outline-offset: -6px; border-radius: 24px 0px 12px 0px",
+  );
+  expect(clip(output, "headline").style).toEqual(letters);
+  expect(clip(output, "badge").style).toEqual(box);
+
+  const even = edit(output, [
+    {
+      type: "setClip",
+      clipId: "badge",
+      style: { borderRadius: [8, 8, 8, 8], border: null },
+    },
+    {
+      type: "setClip",
+      clipId: "headline",
+      style: { stroke: null, italic: false },
+    },
+  ]);
+  expect(clip(even, "badge").style).toEqual({ borderRadius: 8 });
+  expect(tag(even, "badge")).not.toMatch(/outline|border-color/);
+  expect(clip(even, "headline").style).toEqual({ italic: false });
+  expect(tag(even, "headline")).not.toMatch(/stroke/);
+  // An outline someone wrote by hand is not Cutroom's border.
+  expect(
+    clip(
+      page(
+        `<div id="badge" class="clip" style="outline: 6px solid #ffcc00" data-start="0" data-duration="5" data-track-index="1"></div>`,
+      ),
+      "badge",
+    ).style,
+  ).toEqual({});
+});
+
+test("a video's four corners keep the direct export, and a border hands it to the browser", () => {
+  const html = page(shot).replace(
+    /<style>[^<]*<\/style>/,
+    "<style>body { margin: 0; background: #101010; }</style>",
+  );
+  const planned = (style: Record<string, unknown>) =>
+    planDirectExport(
+      edit(html, [
+        {
+          type: "setClip",
+          clipId: "shot",
+          style: { objectFit: "cover", ...style },
+        },
+      ]),
+      { num: 30, den: 1 },
+      null,
+    );
+  expect(planned({ borderRadius: [40, 0, 40, 0] })).toMatchObject({
+    segments: [{ kind: "source", placement: { radius: [40, 0, 40, 0] } }],
+  });
+  expect(
+    JSON.stringify(planned({ border: { color: "#ffffff", width: 8 } })),
+  ).not.toContain('"source"');
+});
+
 test("history names each style change in the inspector's words", () => {
   const { timeline } = parse(page(`${headline}\n${shape}`));
   const label = (style: Record<string, unknown>) =>

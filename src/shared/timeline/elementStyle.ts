@@ -81,12 +81,36 @@ const shadow = z.object({
   color: colour,
 });
 
+const line = z.object({ color: colour, width: pixels(0, 500) });
+const corner = pixels(0, 10_000);
+export const CornersSchema = z
+  .union([corner, z.tuple([corner, corner, corner, corner])])
+  .overwrite((value) =>
+    Array.isArray(value) && value.every((radius) => radius === value[0])
+      ? value[0]
+      : value,
+  )
+  .describe(
+    "Corner radius in pixels, or four: [top left, top right, bottom right, bottom left]",
+  );
+export type Corners = z.infer<typeof CornersSchema>;
+export const cornersCss = (corners: Corners) =>
+  [corners]
+    .flat()
+    .map((radius) => `${radius}px`)
+    .join(" ");
+
 const fields = {
   fontFamily: fontFamily.describe(
     "A font family the project declares with @font-face (timeline.fonts)",
   ),
   fontSize: pixels(1, 2000).describe("Font size in composition pixels"),
   fontWeight: z.union(STYLE_WEIGHTS.map((weight) => z.literal(weight))),
+  italic: z
+    .boolean()
+    .describe(
+      "Slanted letters; false sets them upright whatever the page says",
+    ),
   letterSpacing: number(-1, 2, 3).describe(
     "Tracking in em: 0.05 adds 5% of the font size between letters",
   ),
@@ -98,12 +122,18 @@ const fields = {
   textTransform: z
     .enum(STYLE_CASES)
     .describe("Letter case; none shows the words as written"),
+  stroke: line.describe(
+    "Outline around the letters: colour, and width outside them in pixels. Width 0 removes one the composition's styles draw",
+  ),
   fill: z
     .union([colour, gradient])
     .describe(
       "Background: a colour, or a linear gradient {from, to, angle}. Replaces any inline background",
     ),
-  borderRadius: pixels(0, 10_000).describe("Corner radius in pixels"),
+  border: line.describe(
+    "Line just inside the box's edge, following its corners, without moving anything: colour, and width in pixels. Width 0 hides one the composition's styles draw",
+  ),
+  borderRadius: CornersSchema,
   shadow: shadow.describe(
     "Drop shadow following what the clip draws (letters, a rounded box, an image's alpha): offset, blur in pixels, colour with optional alpha",
   ),
@@ -128,12 +158,15 @@ export const ElementStyleEditSchema = z
     fontFamily: fields.fontFamily.nullable(),
     fontSize: fields.fontSize.nullable(),
     fontWeight: fields.fontWeight.nullable(),
+    italic: fields.italic.nullable(),
     letterSpacing: fields.letterSpacing.nullable(),
     lineHeight: fields.lineHeight.nullable(),
     color: fields.color.nullable(),
     textAlign: fields.textAlign.nullable(),
     textTransform: fields.textTransform.nullable(),
+    stroke: fields.stroke.nullable(),
     fill: fields.fill.nullable(),
+    border: fields.border.nullable(),
     borderRadius: fields.borderRadius.nullable(),
     shadow: fields.shadow.nullable(),
     blur: fields.blur.nullable(),
@@ -153,11 +186,13 @@ export const TEXT_STYLE_FIELDS = [
   "fontFamily",
   "fontSize",
   "fontWeight",
+  "italic",
   "letterSpacing",
   "lineHeight",
   "color",
   "textAlign",
   "textTransform",
+  "stroke",
 ] as const satisfies readonly StyleField[];
 
 /** Whether a clip of this kind takes a style field: words need a text element, a fit a picture. */
@@ -183,11 +218,14 @@ export function editStyle(
 /**
  * The inline CSS declarations a style writes; null leaves a property unset. Shadow and blur share
  * `filter`, so the browser draws the shadow first and blurs it with the clip.
+ *
+ * A stroke is drawn twice as wide beneath the letters, so its outer half is the outline. A border is
+ * an inset `outline`, which takes no room, over an authored `border` that keeps its room unseen.
  */
 export function styleDeclarations(style: ElementStyle) {
   const px = (value: number | undefined) =>
     value === undefined ? null : `${value}px`;
-  const { fill, shadow } = style;
+  const { fill, shadow, stroke, border, borderRadius } = style;
   const filter = [
     shadow &&
       `drop-shadow(${shadow.x}px ${shadow.y}px ${shadow.blur}px ${shadow.color})`,
@@ -201,6 +239,8 @@ export function styleDeclarations(style: ElementStyle) {
     "font-size": px(style.fontSize),
     "font-weight":
       style.fontWeight === undefined ? null : String(style.fontWeight),
+    "font-style":
+      style.italic === undefined ? null : style.italic ? "italic" : "normal",
     "letter-spacing":
       style.letterSpacing === undefined ? null : `${style.letterSpacing}em`,
     "line-height":
@@ -208,13 +248,21 @@ export function styleDeclarations(style: ElementStyle) {
     color: style.color ?? null,
     "text-align": style.textAlign ?? null,
     "text-transform": style.textTransform ?? null,
+    "-webkit-text-stroke": stroke
+      ? `${Number((2 * stroke.width).toFixed(2))}px ${stroke.color}`
+      : null,
+    "paint-order": stroke ? "stroke fill" : null,
     background:
       fill === undefined
         ? null
         : typeof fill === "string"
           ? fill
           : `linear-gradient(${fill.angle}deg, ${fill.from}, ${fill.to})`,
-    "border-radius": px(style.borderRadius),
+    "border-color": border ? "transparent" : null,
+    outline: border ? `${border.width}px solid ${border.color}` : null,
+    "outline-offset": border ? `${0 - border.width}px` : null,
+    "border-radius":
+      borderRadius === undefined ? null : cornersCss(borderRadius),
     filter: filter.length ? filter.join(" ") : null,
     width: px(style.width),
     height: px(style.height),

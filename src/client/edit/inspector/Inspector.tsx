@@ -57,6 +57,8 @@ import { clipName } from "../../../shared/timeline/labels";
 import { mediaName } from "../../../shared/media";
 import { BlendRow } from "./BlendRow";
 import { StyleSection } from "./StyleSection";
+import { editStyle } from "../../../shared/timeline/elementStyle";
+import { lookCss } from "../../../shared/timeline/transform";
 import { canHaveGrade } from "../../../shared/timeline/grade";
 import { ColorSection } from "./ColorSection";
 import { BackgroundRow } from "./BackgroundRow";
@@ -95,7 +97,10 @@ import {
   useTextWarning,
   cancelPositionPreview,
   commitPositionPreview,
+  changedCss,
+  commitLookPreview,
   commitTextPreview,
+  previewLook,
   previewText,
   usePictureMove,
   useTextEdit,
@@ -1099,10 +1104,27 @@ export function Inspector({
               disabled={track?.track.locked ?? false}
               open={styleOpen}
               onToggle={setStyleOpen}
+              picture={{ clipId: clip.id, partId: null }}
               onEdit={(style) =>
-                void editTimeline(projectId, "Edit style", () => [
-                  { type: "setClip", clipId: clip.id, style },
-                ])
+                void commitLookPreview(() =>
+                  editTimeline(projectId, "Edit style", () => [
+                    { type: "setClip", clipId: clip.id, style },
+                  ]),
+                )
+              }
+              onDraft={(change) =>
+                previewLook(
+                  clip.id,
+                  null,
+                  change &&
+                    changedCss(
+                      lookCss(clip),
+                      lookCss({
+                        ...clip,
+                        style: editStyle(clip.style, change),
+                      }),
+                    ),
+                )
               }
             />
           )}
