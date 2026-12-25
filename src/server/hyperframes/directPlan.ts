@@ -5,6 +5,10 @@ import {
 import { transform, transformStyleAttribute } from "lightningcss";
 import type { Declaration, Rule, SelectorComponent } from "lightningcss";
 import { readElementRateSpec } from "@hyperframes/core";
+import {
+  MOTION_BLUR_ATTR,
+  readMotionBlurSettings,
+} from "@hyperframes/core/motion-blur-settings";
 import type { RateSpec } from "@hyperframes/core/speed-ramp";
 import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
@@ -42,7 +46,7 @@ import {
   titleStyle,
   TITLE_ATTRIBUTE,
 } from "../timeline/titles.ts";
-import { staticPageStyle } from "./foregroundTitle.ts";
+import { staticPageStyle, titleChanges } from "./foregroundTitle.ts";
 import { readPosition } from "../timeline/position.ts";
 import { readRegion } from "../timeline/regions.ts";
 import {
@@ -287,6 +291,11 @@ export const ROOT_ATTRIBUTES = new Set([
   "data-fx-chain",
   "data-cutroom-main-gain",
 ]);
+
+/** Motion blur's settings. They change only frames where something moves, which the browser draws. */
+export const MOTION_BLUR_ATTRIBUTES: ReadonlySet<string> = new Set(
+  Object.values(MOTION_BLUR_ATTR),
+);
 
 /** Elements that run code, or bring in styles or another document, wherever they sit. */
 const ACTIVE_ELEMENTS = new Set([
@@ -1001,7 +1010,8 @@ export function planDirectExport(
     if (element.attrs.some((entry) => entry.name !== "lang"))
       return { reason: `<${element.tagName}> has attributes` };
   const unknownRootAttribute = root.attrs.find(
-    (entry) => !ROOT_ATTRIBUTES.has(entry.name),
+    ({ name }) =>
+      !ROOT_ATTRIBUTES.has(name) && !MOTION_BLUR_ATTRIBUTES.has(name),
   );
   if (unknownRootAttribute)
     return { reason: `the composition has ${unknownRootAttribute.name}` };
@@ -1156,6 +1166,46 @@ export function planDirectExport(
     authored: false,
     backgrounds: [],
   };
+  const blur = readMotionBlurSettings((name) => attribute(root, name) ?? null);
+  const opens = blur.phaseDeg ?? -blur.shutterDeg / 2;
+  // How many frames either side of a move its smear can reach.
+  const reach =
+    Math.ceil(
+      Math.max(Math.abs(opens), Math.abs(opens + blur.shutterDeg)) / 360,
+    ) + 1;
+  /** Sends the frames between `from` and `to` where a picture moves under motion blur to the browser. */
+  const blurMoves = (
+    name: string,
+    from: number,
+    to: number,
+    moves: (frame: number) => boolean,
+  ) => {
+    if (!blur.enabled) return;
+    const reason = `Motion blur on "${name}" needs the browser`;
+    let span: (Frames & Refusal) | undefined;
+    for (let frame = from; frame < to; frame++) {
+      if (!moves(frame)) continue;
+      const start = Math.max(from, frame - reach);
+      const end = Math.min(to, frame + reach + 1);
+      if (span && start <= span.end) span.end = end;
+      else effects.push((span = { start, end, reason }));
+    }
+  };
+  const blurPunch = (
+    name: string,
+    from: number,
+    to: number,
+    punch: (frame: number) => Punch,
+  ) => {
+    if (!blur.enabled) return;
+    const shifts: number[] = [];
+    for (let frame = from; frame < to - 1; frame++)
+      shifts.push(
+        punchShift(punch(frame), punch(frame + 1), { width, height }),
+      );
+    if (shifts.some((shift) => shift >= BLUR_SPEED))
+      blurMoves(name, from, to, (frame) => (shifts[frame - from] ?? 0) > 0.01);
+  };
   let end = 0;
   for (const element of rootElements) {
     if (scriptAnchor(element)) continue;
@@ -1272,6 +1322,20 @@ export function planDirectExport(
         end: last,
         reason: `The motion on "${name}" needs the browser`,
       });
+    if (overlay && attribute(element, "data-composition-src") === undefined) {
+      const title = titleChanges(element, fps);
+      blurMoves(
+        name,
+        first,
+        last,
+        title ? (at) => title(at - first) : () => true,
+      );
+    }
+    if (punched) blurPunch(name, first, last, punched.punch);
+    else if (parts && motion !== undefined && !overlay)
+      blurMoves(name, first, last, (at) =>
+        parts.some(({ start }) => start > first && start === at),
+      );
     for (const part of parts || whole)
       visual.push({
         ...part,
@@ -1321,6 +1385,19 @@ export function planDirectExport(
       stacking.authored = true;
     }
   }
+  if (zoomed)
+    for (const { id, name, overlay, start, end } of visual)
+      if (
+        id &&
+        !overlay &&
+        zoomSpans.some((span) => span.start < end && span.end > start)
+      )
+        blurPunch(
+          name,
+          start,
+          end,
+          (frame) => zoomed!(id, frame) || { scale: 1, x: 0, y: 0 },
+        );
   for (const video of pictures)
     if (
       video.tagName === "video" &&
@@ -1831,6 +1908,21 @@ function speedOf(element: Element): RateSpec | undefined {
 
 /** A full-frame picture scaled about the frame's top left, then moved by `x` and `y` pixels. */
 type Punch = Pick<ReturnType<typeof zoomAt>, "scale" | "x" | "y">;
+
+/**
+ * HyperFrames blurs only what moves at least 2 pixels in a frame. It measures about every other
+ * frame, so a clip this close to that speed may count too.
+ */
+const BLUR_SPEED = 1.8;
+
+/** How many pixels the farthest-moving edge of a full-frame picture travels between two punches. */
+const punchShift = (from: Punch, to: Punch, { width, height }: Size) =>
+  Math.max(
+    Math.abs(to.x - from.x),
+    Math.abs(to.y - from.y),
+    Math.abs(to.x - from.x + width * (to.scale - from.scale)),
+    Math.abs(to.y - from.y + height * (to.scale - from.scale)),
+  );
 
 /**
  * A full-frame video whose keyframes only punch in, by position and an even scale that keep the
