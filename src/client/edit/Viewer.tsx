@@ -68,6 +68,9 @@ import {
 import {
   createPageSeparation,
   createViewerWait,
+  HANDOFF_AHEAD_SECONDS,
+  HANDOFF_FADE_LEAD_MS,
+  HANDOFF_REST_MS,
   LOADING_FRAME,
   paintViewerWait,
   PLAYBACK_START_LEAD_SECONDS,
@@ -1993,7 +1996,7 @@ export function Viewer({
           let silencing = false;
           let committed = false;
           try {
-            const started = await preview.startForHandoff(
+            let started = await preview.startForHandoff(
               signal,
               performance.timeOrigin + performance.now() + early * 1000,
             );
@@ -2025,10 +2028,29 @@ export function Viewer({
                 );
               return true;
             };
-            if (fellBehind(missedBy())) continue;
-            // Only a replacement still caught up after the old sound is muted is shown.
+            // Heard ahead of the old sound, the replacement would skip some of it.
+            for (let tries = 0; tries < 4; tries += 1) {
+              const late = missedBy();
+              if (late === null || (late <= 0 && late > -HANDOFF_AHEAD_SECONDS))
+                break;
+              // Changing speed costs a moment of its own, so aim for the most it may be ahead.
+              const by = late + HANDOFF_AHEAD_SECONDS;
+              if (Math.abs(by) >= 0.5) break;
+              started = await preview.nudge(by, signal);
+              signal.throwIfAborted();
+              if (!samePass() || !beforeRangeEnd()) break;
+            }
+            if (!samePass() || !beforeRangeEnd() || fellBehind(missedBy()))
+              continue;
+            preview.player.setVolume?.(useTransport.getState().volume);
+            // Only a replacement still caught up once it is heard is shown.
             silencing = true;
-            await outgoing.silenceForHandoff(signal);
+            const at = now() + HANDOFF_FADE_LEAD_MS;
+            const fading = AbortSignal.any([signal, AbortSignal.timeout(500)]);
+            await Promise.all([
+              outgoing.fadeSound(0, at, fading),
+              preview.fadeSound(1, at, fading),
+            ]);
             signal.throwIfAborted();
             if (!samePass() || !beforeRangeEnd() || fellBehind(missedBy()))
               continue;
@@ -2047,7 +2069,14 @@ export function Viewer({
             if (!committed) {
               shown = -1;
               preview.player.pause();
-              if (silencing) outgoing.restoreAudio();
+              const now = performance.timeOrigin + performance.now();
+              const restore = (page: typeof preview, at: number) =>
+                page.fadeSound(1, at).catch((reason: unknown) => {
+                  console.debug("The preview kept its sound down:", reason);
+                });
+              if (silencing) void restore(outgoing, now);
+              // What a paused page still had to play stays unheard.
+              void restore(preview, now + HANDOFF_REST_MS);
             }
           }
         }

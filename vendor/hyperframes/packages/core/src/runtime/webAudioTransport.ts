@@ -276,6 +276,8 @@ export class WebAudioTransport {
   private _master: { fx: ElementFxHandle | null; generation: number } | null = null;
   /** Preview volume and mute. Downstream of `_masterGain`; meters tap the program. */
   private _monitorGain: GainNode | null = null;
+  /** Cutroom: the page's whole output, which fades as another page takes over. */
+  private _pageGain: GainNode | null = null;
   private _masterVolume = 1;
   private _masterMuted = false;
   // One shared bus per group id, lazily built the first time a member of that
@@ -347,7 +349,9 @@ export class WebAudioTransport {
       this._monitorGain = this._ctx.createGain();
       this._masterGain.connect(this._busOut);
       this._busOut.connect(this._monitorGain);
-      this._monitorGain.connect(this._ctx.destination);
+      this._pageGain = this._ctx.createGain();
+      this._monitorGain.connect(this._pageGain);
+      this._pageGain.connect(this._ctx.destination);
       this.applyMasterGain();
       if (this._metering) this.attachMasterTap();
       return true;
@@ -1317,8 +1321,8 @@ export class WebAudioTransport {
     for (const el of this._handedOver) {
       try {
         const node = this._mediaElementSources.get(el);
-        if (this._ctx && node) {
-          node.connect(this._ctx.destination);
+        if (this._pageGain && node) {
+          node.connect(this._pageGain);
           this._captureOut.set(el, "direct");
         }
       } catch (err) {
@@ -1387,9 +1391,9 @@ export class WebAudioTransport {
     else {
       setRuntimeVolume(source.el, source.priorVolume);
       this._captureOut.set(source.el, "none");
-      // Captured, it has no native output; outside a play it sounds through the destination.
-      if (this._ctx && keepsSounding) {
-        source.sourceNode.connect(this._ctx.destination);
+      // Captured, it has no native output; outside a play it sounds past the mix.
+      if (this._pageGain && keepsSounding) {
+        source.sourceNode.connect(this._pageGain);
         this._captureOut.set(source.el, "direct");
       }
     }
@@ -1428,6 +1432,30 @@ export class WebAudioTransport {
         swallow("webAudioTransport.setElementVolume", err);
       }
     }
+  }
+
+  /** Cutroom: fades the page in or out over 10 ms, heard from page time `at` however busy the page is. */
+  fadePage(level: 0 | 1, at: number): boolean {
+    if (!this._ctx || !this._pageGain) return false;
+    const { gain } = this._pageGain;
+    const now = this._ctx.currentTime;
+    const from = gain.value;
+    gain.cancelScheduledValues(0);
+    if (this._ctx.state !== "running") {
+      gain.setValueAtTime(level, now);
+      return true;
+    }
+    const pageTime = at - performance.timeOrigin;
+    const { contextTime = now, performanceTime = 0 } = this._ctx.getOutputTimestamp();
+    const heard = Math.min(
+      contextTime + (pageTime - performanceTime) / 1000,
+      now + (pageTime - performance.now()) / 1000,
+    );
+    const start = Math.max(now, heard);
+    gain.setValueAtTime(from, now);
+    gain.setValueAtTime(from, start);
+    gain.linearRampToValueAtTime(level, start + 0.01);
+    return true;
   }
 
   setMuted(muted: boolean): void {
@@ -1507,6 +1535,7 @@ export class WebAudioTransport {
     this._masterGain = null;
     this._busOut = null;
     this._monitorGain = null;
+    this._pageGain = null;
     this._masterVolume = 1;
     this._masterMuted = false;
   }

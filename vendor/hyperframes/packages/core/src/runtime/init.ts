@@ -7801,6 +7801,16 @@ export function initSandboxRuntimeModular(): void {
     }
   }
 
+  window.__hf.fadePage = (level, at) =>
+    !state.nativeMediaSyncDisabled &&
+    !state.webAudioMediaDisabled &&
+    (level === 1 ||
+      webAudioMediaIn(document).every(
+        (el) => classifyWebAudioMediaRoute(el).kind === "web-audio",
+      )) &&
+    openWebAudio() &&
+    webAudio.fadePage(level, at);
+
   // Sync clock duration from any captured timeline
   if (state.capturedTimeline) {
     const dur = getSafeTimelineDurationSeconds(state.capturedTimeline, 0);
