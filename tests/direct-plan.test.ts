@@ -810,6 +810,53 @@ test("a clip's constant speed or its ramp draws from the source", () => {
   });
 });
 
+test("motion blur sends only the frames where something moves to the browser", () => {
+  const title = titleAttributes(defaultTitle(fps), fps)
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  const clip = (id: string, start: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="2" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0, 2])}${titleStyle([])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="6" data-motion-blur="on" data-motion-blur-events="on">${clip("fast", 0)}${clip("slow", 2)}${clip("still", 4)}<div id="name" class="clip" data-start="4" data-duration="2" data-track-index="2"${title}>Name</div></main></body></html>`;
+  const push = (
+    clipId: string,
+    scale: number,
+    frames: number,
+  ): CommandInput => ({
+    type: "setClip",
+    clipId,
+    keyframes: {
+      scale: [
+        { frame: 20, value: { x: 1, y: 1 }, ease: "linear" },
+        { frame: 20 + frames, value: { x: scale, y: scale }, ease: "linear" },
+      ],
+    },
+  });
+  // One punches in by half over 10 frames, the other creeps in by a hundredth over 30.
+  const plan = planDirectExport(
+    edit(html, [push("fast", 1.5, 10), push("slow", 1.01, 30)]),
+    fps,
+    null,
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  const runs = plan.segments.map((run) =>
+    run.kind === "source"
+      ? [run.src, run.start, run.end]
+      : [run.reason, run.start, run.end],
+  );
+  expect(runs.slice(0, 5)).toEqual([
+    ["fast.mp4", 0, 18],
+    ['Motion blur on "fast" needs the browser', 18, 32],
+    ["fast.mp4", 32, 60],
+    ["slow.mp4", 60, 120],
+    ['Motion blur on "name" needs the browser', 120, runs[4]![2]],
+  ]);
+  // The title holds between its entrance and exit.
+  expect(runs.slice(5)).toEqual([
+    ["still.mp4", runs[4]![2], runs[6]![1]],
+    ['Motion blur on "name" needs the browser', runs[6]![1], 180],
+  ]);
+});
+
 const second = (track: number) =>
   `<video id="w" src="w.mp4" muted data-start="0" data-duration="2" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%"></video>`;
 const layer = `<style>@layer cutroom-tracks{${[0, 1]
