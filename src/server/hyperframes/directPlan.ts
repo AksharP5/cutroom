@@ -1215,7 +1215,11 @@ export function planDirectExport(
     Refusal & { element: Element; edge: "in" | "out" })[] = [];
   /** `middle` is the first frame of a dip's second half, where one clip hides and the other shows. */
   const dips: ((typeof dissolves)[number] & { middle: number })[] = [];
-  const adjustments: (Frames & { track: number; grade: Grade })[] = [];
+  const adjustments: (Frames & {
+    id: string | undefined;
+    track: number;
+    grade: Grade;
+  })[] = [];
   const boxes: Box[] = [];
   const pictures: Element[] = [];
   const cutouts = new Set<Element>();
@@ -1371,6 +1375,7 @@ export function planDirectExport(
         adjustments.push({
           start: first,
           end: last,
+          id,
           track,
           grade: active,
         });
@@ -2024,36 +2029,56 @@ export function planDirectExport(
       Math.min(under[0]?.track ?? Infinity, lowestOverlay, highest),
     );
     const overTitle = overlays ? gradesBetween(track, highest) : [];
-    // A vignette darkens the finished frame, so its grade has to be the last one over everything.
     const whole =
       !beneath.length &&
-      !overlays &&
       !layer.placement &&
       !layer.shape &&
       !layer.dissolve &&
       !layer.dip &&
       !layer.still &&
       !layer.cutout;
-    const above = overlays ? overTitle : grades;
-    const last = above.at(-1) ?? (whole ? layer.grade : undefined);
-    const vignette = last?.details?.vignette ? last.details : undefined;
+    // A look over a clip's own vignette grades the darkened picture.
     if (
-      drawn.some(({ grade }) => grade?.details?.vignette && grade !== last) ||
-      grades.some((grade) => grade.details?.vignette && grade !== last) ||
-      overTitle.some((grade) => grade.details?.vignette && grade !== last) ||
+      whole &&
+      !overlays &&
+      layer.grade?.details?.vignette &&
+      !grades.some((grade) => grade.details?.vignette)
+    )
+      finish.unshift(...grades.splice(0).map((grade) => ({ grade })));
+    // A vignette darkens a finished picture, so its grade has to be the last one over everything,
+    // or over everything beneath the overlays.
+    const footage = grades.at(-1) ?? (whole ? layer.grade : undefined);
+    const last = overlays ? overTitle.at(-1) : footage;
+    const darkest = [last, ...(overlays ? [footage] : [])];
+    const vignette = last?.details?.vignette ? last.details : undefined;
+    const underVignette =
+      overlays && footage?.details?.vignette ? footage.details : undefined;
+    // A zoom moves the vignette of the clip or look it magnifies, but not of a look above it.
+    const vignetteMoves = (grade: Grade | undefined) => {
+      if (!grade?.details?.vignette) return false;
+      const look = activeAdjustments.find((active) => active.grade === grade);
+      return look
+        ? !!zoomRuns((frame) => look.id && zoomed?.(look.id, frame))
+        : !!layer.zoom;
+    };
+    if (
+      [...drawn.map(({ grade }) => grade), ...grades, ...overTitle].some(
+        (grade) => grade?.details?.vignette && !darkest.includes(grade),
+      ) ||
       overlays?.some(
         (item) => typeof item !== "string" && item.grade?.details?.vignette,
       ) ||
       [...underFinish, ...finish].some(
         (step) => "grade" in step && step.grade.details?.vignette,
       ) ||
-      (vignette &&
-        (layer.zoom ||
-          // The browser darkens the pictures, not the page colour showing around them.
-          drawn.some(
-            ({ placement }) =>
-              placement?.beneath && placement.beneath !== "#000000",
-          )))
+      darkest.some(vignetteMoves) ||
+      ((vignette || underVignette) &&
+        // The browser darkens the pictures, not the page colour showing around them.
+        drawn.some(
+          ({ placement }) =>
+            placement?.beneath && placement.beneath !== "#000000",
+        )) ||
+      (underVignette && bottom.placement?.beneath && overTitle.length)
     ) {
       capture("The vignette needs the composited picture");
       continue;
@@ -2066,9 +2091,14 @@ export function planDirectExport(
       capture("A colour adjustment grades a box over the page colour");
       continue;
     }
-    if (vignette && last) {
-      const colour = colourOnly(last);
-      if (above.length) above.splice(-1, 1, ...(colour ? [colour] : []));
+    // The masks draw the vignettes, so only the colour of their grades stays.
+    for (const [grade, stack] of [
+      [vignette && last, overlays ? overTitle : grades],
+      [underVignette && footage, grades],
+    ] as const) {
+      if (!grade) continue;
+      const colour = colourOnly(grade);
+      if (stack.length) stack.splice(-1, 1, ...(colour ? [colour] : []));
       else if (colour) layer.grade = colour;
       else delete layer.grade;
     }
@@ -2078,6 +2108,7 @@ export function planDirectExport(
       end,
       ...layer,
       ...(vignette && { vignette }),
+      ...(underVignette && { underVignette }),
       ...(picture.origin !== start && { clipStart: picture.origin }),
       ...(beneath.length && { under: beneath }),
       ...(overlays && { overlays }),

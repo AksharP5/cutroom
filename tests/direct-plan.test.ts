@@ -585,7 +585,7 @@ test("a look above a title grades the title with its footage, and one below grad
   ]);
 });
 
-test("a vignette over everything exports from the source, and one beneath a title needs the browser", () => {
+test("a vignette exports from the source over everything and beneath a title, but not under another", () => {
   const vignette = (track: number) =>
     `<div id="look${track}" class="clip" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-adjustment data-color-grading="{&quot;details&quot;:{&quot;vignette&quot;:0.4}}"></div>`;
   const title = titleAttributes(defaultTitle(fps), fps)
@@ -599,21 +599,66 @@ test("a vignette over everything exports from the source, and one beneath a titl
     );
     return ("reason" in plan ? plan.captures! : plan.segments).map((run) =>
       run.kind === "source"
-        ? [run.vignette?.vignette, run.overlays?.join()]
+        ? [
+            run.vignette?.vignette,
+            run.overlays?.join(),
+            run.underVignette?.vignette,
+          ]
         : run.reason,
     );
   };
   const browser = "The vignette needs the composited picture";
   const direct = [
-    [0.4, undefined],
-    [0.4, "name"],
+    [0.4, undefined, undefined],
+    [0.4, "name", undefined],
   ];
   expect(runs([3])).toEqual(direct);
-  expect(runs([1])).toEqual([[0.4, undefined], browser]);
-  expect(runs([1, 3])).toEqual([browser]);
+  expect(runs([1])).toEqual([direct[0], [undefined, "name", 0.4]]);
+  expect(runs([1, 3])).toEqual([browser, [0.4, "name", 0.4]]);
   expect(runs([3], "#000", ";scale:0.8")).toEqual(direct);
   // The browser darkens the picture and leaves the page colour around it alone.
   expect(runs([3], "#fff", ";scale:0.8")).toEqual([browser]);
+});
+
+test("a look's vignette exports from the source over a zoomed picture, unless the zoom moves the look too", () => {
+  const region = {
+    effect: "zoom",
+    box: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+  } as const;
+  const grade = { details: { vignette: 0.4 } };
+  const zoom: CommandInput = { type: "setClip", clipId: "v", region };
+  const layer = (track: number, id: string, change: object): CommandInput[] => [
+    {
+      type: "insert",
+      track,
+      at: 0,
+      clip: { kind: "adjustment", id, duration: 60 },
+    },
+    { type: "setClip", clipId: id, ...change },
+  ];
+  const runs = (commands: CommandInput[]) => {
+    const plan = planDirectExport(edit(page(), commands), fps, null);
+    return ("reason" in plan ? plan.captures! : plan.segments).map((run) =>
+      run.kind === "source" ? [!!run.zoom, run.vignette?.vignette] : run.reason,
+    );
+  };
+  const browser = "The vignette needs the composited picture";
+  expect(runs([zoom, ...layer(1, "look", { grade })])).toEqual([[true, 0.4]]);
+  expect(
+    runs([...layer(1, "push", { region }), ...layer(2, "look", { grade })]),
+  ).toEqual([[true, 0.4]]);
+  expect(
+    runs([...layer(1, "look", { grade }), ...layer(2, "push", { region })]),
+  ).toEqual([browser]);
+  expect(runs([{ ...zoom, grade }])).toEqual([browser]);
+  // A look without a vignette grades the clip after its own.
+  const warm = { adjust: { temperature: 0.2 } };
+  expect(
+    runs([
+      { type: "setClip", clipId: "v", grade },
+      ...layer(1, "look", { grade: warm }),
+    ]),
+  ).toEqual([[false, 0.4]]);
 });
 
 const video = (attributes = "", style = "") =>
