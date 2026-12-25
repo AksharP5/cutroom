@@ -1243,6 +1243,11 @@ input.tl-track-gain {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.tl-ghost.composition {
+  --rail: var(--clip-comp);
+  --head: var(--clip-comp-head);
+  --body: var(--clip-comp-body);
+}
 .tl-ghost.image {
   --rail: var(--clip-image);
   --head: var(--clip-image-head);
