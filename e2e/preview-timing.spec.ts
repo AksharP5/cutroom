@@ -16,6 +16,7 @@ import { ProjectSchema, TranscriptListSchema } from "../src/shared/project";
 import { PREVIEW_TIMING_TIMEOUT_MS } from "../src/shared/preview";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
+import { CaptionsViewSchema } from "../src/shared/captions";
 import { interviewWorkload } from "../scripts/interview-performance";
 import { capture } from "./capture";
 import { onServerEvent } from "./event-stream";
@@ -1789,6 +1790,54 @@ test("Play pressed right after each of two Script cuts keeps the document", asyn
     await play.click();
     await waitForPreview(page);
   }
+});
+
+test("a Script cut and trims of razored captions keep the preview open and show their lines", async ({
+  page,
+  request,
+}) => {
+  // With every letter on the page, the cut cannot change which ones its fonts hold.
+  const { cut, edit, panel, picture, project, url } = await scriptCut(
+    request,
+    page,
+    "The quick brown fox jumps over the lazy dog",
+  );
+  const { transcripts } = TranscriptListSchema.parse(
+    await (await request.get(url)).json(),
+  );
+  const { clipId } = CaptionsViewSchema.parse(
+    await (
+      await request.post(`/api/cutroom/projects/${project.id}/captions`, {
+        data: { action: "generate", transcriptId: transcripts[0]!.id },
+      })
+    ).json(),
+  );
+  // The words play for a second, and both pieces outlast the cut of the first half.
+  await edit([{ type: "split", clipIds: [clipId], at: 20 }]);
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await panel.getByRole("button", { name: "First", exact: true }).click();
+  await waitForPreview(page, { timing: true });
+  const caption = picture.locator(".caption-group:visible");
+  await expect(caption).toHaveText("First Second");
+  const shown = await live(page);
+  const shows = async (change: () => Promise<unknown>, text: string | null) => {
+    const before = await token(page);
+    await change();
+    await waitForPreview(page, { after: before });
+    if (text) await expect(caption).toHaveText(text);
+    else await expect(caption).toHaveCount(0);
+    expect(await live(page)).toBe(shown);
+  };
+  await shows(() => cut.click(), "Second");
+  await shows(() => page.keyboard.press("Control+z"), "First Second");
+
+  const trim = (to: number) =>
+    edit([{ type: "trim", clipId, edge: "end", to }]);
+  await seek(page, 15);
+  await waitForPreview(page);
+  await shows(() => trim(10), null);
+  await shows(() => trim(20), "First Second");
 });
 
 test("Play after a Script cut whose reply is lost waits for the cut the server saved", async ({

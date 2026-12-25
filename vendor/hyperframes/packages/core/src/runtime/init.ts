@@ -5389,7 +5389,10 @@ export function initSandboxRuntimeModular(): void {
         throw new Error(`scene ${name} cannot be swapped: it has no single host`);
       }
       // A duplicated scene's script also registers under its shared original id.
-      if (oldHost.hasAttribute("data-hf-original-composition-id")) {
+      if (
+        oldHost.hasAttribute("data-hf-original-composition-id") &&
+        [...oldParts, ...newParts].some((el) => el.tagName === "SCRIPT")
+      ) {
         throw new Error(`scene ${name} cannot be swapped: it is a duplicated instance`);
       }
       const refusal =
