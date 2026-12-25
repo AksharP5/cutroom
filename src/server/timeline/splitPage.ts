@@ -916,6 +916,7 @@ function scriptRefusal(
   clip: SourceElement,
   elements: readonly SourceElement[],
   ids: readonly string[],
+  whole: boolean,
 ): string | undefined {
   for (const { element, path, uses } of page.scripts)
     if (!uses && !inside(element, clip))
@@ -954,6 +955,7 @@ function scriptRefusal(
     if (tween.method.startsWith("from"))
       started = Math.min(started ?? Infinity, lookup.start);
   }
+  if (whole) return;
   for (const element of elements) {
     const words = animationsOf(page, element).flatMap((rule) => rule.words);
     const moved = page.styles.flatMap(({ animation }) =>
@@ -1030,6 +1032,7 @@ function markupRefusal(
   clip: SourceElement,
   elements: readonly SourceElement[],
   ids: readonly string[],
+  whole: boolean,
 ): string | undefined {
   const { pointers } = indexOf(page);
   for (const id of ids)
@@ -1058,6 +1061,7 @@ function markupRefusal(
     if (isScene(element) || attrs["data-composition-src"] !== undefined)
       return NESTED_SCENE;
     if (
+      !whole &&
       !isScene(clip) &&
       (tag === "video" || tag === "audio" || attrs["data-start"] !== undefined)
     )
@@ -1066,35 +1070,39 @@ function markupRefusal(
   }
 }
 
-/** What stops a clip the page's code names from being split, and what animates it. */
-export function splitCheck(
+/**
+ * What a second clip made from one the page's code names would lose, or change on the rest of the
+ * page. A `whole` copy plays from its start, so its animation never has to be carried on.
+ */
+function pieceRefusal(
   page: PageUses,
   clip: SourceElement,
-): {
-  refusal?: string;
-  /** Whether a script moves it or anything in it. */
-  tweened: boolean;
-} {
-  const elements = within(clip);
-  const ids = idsIn(elements);
+  elements: readonly SourceElement[],
+  ids: readonly string[],
+  whole: boolean,
+): string | undefined {
   const linked = ids.find((id) => page.linked.ids.has(id));
   const scene = clip.attrs["data-composition-id"] ?? "";
   const unchanged: Renames = {
     ids: new Map(ids.map((id) => [id, id])),
     scene: { from: scene, to: scene },
   };
-  const animations = elements.map((element) => delaysOf(page, element));
-  const refusal =
+  return (
     (linked !== undefined
       ? `${page.linked.ids.get(linked)} names ${linked === clip.attrs.id ? "its ID" : `the ID ${linked} inside it`}.`
       : undefined) ??
     styleRefusal(page, clip, elements, ids) ??
-    scriptRefusal(page, clip, elements, ids) ??
+    scriptRefusal(page, clip, elements, ids, whole) ??
     placeRefusal(page, clip, elements) ??
-    markupRefusal(page, clip, elements, ids) ??
-    animations.find((delays) => typeof delays === "string") ??
+    markupRefusal(page, clip, elements, ids, whole) ??
+    (whole
+      ? undefined
+      : elements
+          .map((element) => delaysOf(page, element))
+          .find((delays) => typeof delays === "string")) ??
     // An element with timing of its own starts its CSS animation then, not when the clip does.
-    (elements.some(
+    (!whole &&
+    elements.some(
       (element) =>
         element !== clip &&
         element.attrs["data-start"] !== undefined &&
@@ -1108,9 +1116,28 @@ export function splitCheck(
         inside(element, clip) && sceneScript(text, unchanged, renamed) === null,
     )
       ? REACHES_OUT
-      : undefined);
+      : undefined)
+  );
+}
+
+/** What stops a clip the page's code names from being split or copied, and what animates it. */
+export function splitCheck(
+  page: PageUses,
+  clip: SourceElement,
+): {
+  refusal?: string;
+  /** What stops a whole copy of it. */
+  copy?: string;
+  /** Whether a script moves it or anything in it. */
+  tweened: boolean;
+} {
+  const elements = within(clip);
+  const ids = idsIn(elements);
+  const refusal = pieceRefusal(page, clip, elements, ids, false);
+  const copy = refusal && pieceRefusal(page, clip, elements, ids, true);
   return {
     ...(refusal && { refusal }),
+    ...(copy && { copy }),
     tweened: tweensOf(page, clip, ids).some(
       ({ lookup }) => lookup.tween && !lookup.tween.global,
     ),
@@ -1131,6 +1158,8 @@ export interface PieceMarkup {
 
 /** One new piece of a clip whose look or animation depends on its ids. */
 export interface SplitPiece extends PieceMarkup {
+  /** The page `clip` is in: for a pasted clip, the one it was copied from. */
+  page: PageUses;
   clip: SourceElement;
   renames: Renames;
   /** Seconds the piece plays later than the content it was cut from. */
@@ -1280,6 +1309,7 @@ export function splitPiece(
     scene: isScene(clip) && from ? { from, to: name(from) } : null,
   };
   return {
+    page,
     clip,
     renames,
     shift,
@@ -1314,24 +1344,48 @@ export function splitPiece(
   };
 }
 
-/** What the page's scripts and stylesheets gain so each new piece looks and moves as its clip did. */
+/** Whether two scripts write the same timeline, so one can hold tweens copied from the other. */
+const sameTimeline = (a: PlainScript, b: PlainScript) =>
+  a.timelineVar === b.timelineVar &&
+  a.defaults === b.defaults &&
+  a.registered.map(({ name }) => name).join() ===
+    b.registered.map(({ name }) => name).join();
+
+const rulesNaming = (uses: StyleUses, { ids, scene }: Renames) => [
+  ...[...ids.keys()].flatMap((id) => uses.named.get(id) ?? []),
+  ...((scene && uses.scenes.get(scene.from)) ?? []),
+];
+
+/** A rule's declarations as written, from where its selector list ends. */
+const declarations = (text: string, end: number) =>
+  text.slice(end, text.indexOf("}", end)).trim();
+
+/**
+ * What the page's scripts and stylesheets gain so each new piece looks and moves as its clip did.
+ * Null when a pasted clip's styles or script are not on this page.
+ */
 export function splitEdits(
   page: PageUses,
   pieces: readonly SplitPiece[],
   removed: readonly SourceElement[],
 ) {
-  const edits: { start: number; end: number; text: string }[] = [];
   const kept = (element: SourceElement | null): element is SourceElement =>
     !!element && !removed.some((clip) => inside(element, clip));
-  for (const { element, uses } of page.scripts) {
-    if (!uses || !kept(element)) continue;
-    let text = "";
-    for (const { clip, renames, shift } of pieces) {
-      if (inside(element, clip)) continue;
+  const scripts = page.scripts.flatMap(({ element, uses }) =>
+    uses && kept(element) ? [{ element, uses, added: "" }] : [],
+  );
+  const styles = page.styles.flatMap(({ element, uses, text }) =>
+    uses && kept(element)
+      ? [{ element, uses, text, added: new Map<number, Set<string>>() }]
+      : [],
+  );
+  for (const { page: from, clip, renames, shift } of pieces) {
+    const own = from === page;
+    const lookups = tweensOf(from, clip, [...renames.ids.keys()]);
+    for (const { element, uses } of from.scripts) {
+      if (!uses || !element || inside(element, clip)) continue;
       const targets = new Map<ScriptTween, string[]>();
-      for (const { lookup, selector, element: source } of tweensOf(page, clip, [
-        ...renames.ids.keys(),
-      ]))
+      for (const { lookup, selector, element: source } of lookups)
         if (source === element && lookup.tween)
           targets.set(lookup.tween, [
             ...(targets.get(lookup.tween) ?? []),
@@ -1341,38 +1395,56 @@ export function splitEdits(
         const selectors = targets.get(tween);
         return selectors ? [{ tween, selector: selectors.join(", ") }] : [];
       });
-      if (tweens.length) text += pieceScript(uses, { tweens, shift });
-    }
-    const at = element.openEnd + uses.end;
-    if (text) edits.push({ start: at, end: at, text });
-  }
-  for (const { element, uses, text } of page.styles) {
-    if (!uses || !kept(element)) continue;
-    const added = new Map<number, Set<string>>();
-    for (const { clip, renames } of pieces) {
-      if (inside(element, clip)) continue;
-      const named = [...renames.ids.keys()].flatMap(
-        (id) => uses.named.get(id) ?? [],
+      if (!tweens.length) continue;
+      const script = scripts.find((script) =>
+        own ? script.element === element : sameTimeline(script.uses, uses),
       );
-      if (renames.scene)
-        named.push(...(uses.scenes.get(renames.scene.from) ?? []));
-      for (const { selector, end } of named) {
-        const list = added.get(end) ?? new Set();
-        list.add(renamed(selector, renames));
-        added.set(end, list);
+      if (script) script.added += pieceScript(script.uses, { tweens, shift });
+      else if (!own) return null;
+    }
+    for (const { element, uses, text } of from.styles) {
+      if (!uses || !element || inside(element, clip)) continue;
+      for (const rule of rulesNaming(uses, renames)) {
+        const found = styles.flatMap((style) =>
+          own
+            ? style.element === element
+              ? [{ style, end: rule.end }]
+              : []
+            : rulesNaming(style.uses, renames)
+                .filter(
+                  ({ selector, end }) =>
+                    selector === rule.selector &&
+                    declarations(style.text, end) ===
+                      declarations(text, rule.end),
+                )
+                .map(({ end }) => ({ style, end })),
+        );
+        if (!found.length && !own) return null;
+        for (const { style, end } of found) {
+          const list = style.added.get(end) ?? new Set();
+          list.add(renamed(rule.selector, renames));
+          style.added.set(end, list);
+        }
       }
     }
-    for (const [end, selectors] of added) {
-      const line = text.lastIndexOf("\n", end - 1) + 1;
-      const indent = /^[\t ]*/.exec(text.slice(line))![0];
-      edits.push({
-        start: element.openEnd + end,
-        end: element.openEnd + end,
-        text: [...selectors]
-          .map((selector) => `,\n${indent}${selector}`)
-          .join(""),
-      });
-    }
   }
-  return edits;
+  return [
+    ...scripts.flatMap(({ element, uses, added: text }) => {
+      const at = element.openEnd + uses.end;
+      return text ? [{ start: at, end: at, text }] : [];
+    }),
+    ...styles.flatMap(({ element, text, added }) =>
+      [...added].map(([end, selectors]) => {
+        const line = text.lastIndexOf("\n", end - 1) + 1;
+        const indent = /^[\t ]*/.exec(text.slice(line))![0];
+        return {
+          start: element.openEnd + end,
+          end: element.openEnd + end,
+          text: [...selectors]
+            .map((selector) => `,\n${indent}${selector}`)
+            .join(""),
+        };
+      }),
+    ),
+  ];
 }

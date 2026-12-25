@@ -2363,13 +2363,13 @@ test("MCP clipboard snapshots survive cuts and timeline switches, paste once, an
   }
 });
 
-test("clipboard copy refuses id-styled clips and stale revisions without changing files", async () => {
+test("clipboard copy refuses clips a copy could not look like and stale revisions without changing files", async () => {
   const fixture = await timelineFixture();
   const { project } = fixture;
   try {
     await writeFile(
       join(project.path, "index.html"),
-      `<!doctype html><html><head><style>#lower{color:white}</style></head><body><main data-composition-id="main" data-duration="12"><div id="lower" data-label="Lower third" data-start="0" data-duration="12"></div></main></body></html>`,
+      `<!doctype html><html><head><style>#lower:last-child{color:white}</style></head><body><main data-composition-id="main" data-duration="12"><div id="lower" data-label="Lower third" data-start="0" data-duration="12"></div></main></body></html>`,
     );
     const api = `/projects/${project.id}`;
     const view = TimelineViewSchema.parse(
