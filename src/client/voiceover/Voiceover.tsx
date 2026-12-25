@@ -31,7 +31,7 @@ export function useVoiceover(projectId: string) {
     };
     const press = (event: KeyboardEvent) => {
       const { state } = session.store.getState();
-      if (state.kind !== "recording") return;
+      if (state.kind !== "starting" && state.kind !== "recording") return;
       const combo = comboOf(event);
       if (
         ["Esc", "Space", ...keymap.cutroomRecordVoiceover.keys, "K"].includes(
@@ -83,6 +83,7 @@ function InputLevel({ session }: { session: VoiceoverSession }) {
 function RecordButton({ session }: { session: VoiceoverSession }) {
   const state = useStore(session.store, ({ state }) => state);
   const recording = state.kind === "recording";
+  const running = recording || state.kind === "starting";
   const discard = useStore(session.store, ({ discard }) => discard);
   const button = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
@@ -101,14 +102,14 @@ function RecordButton({ session }: { session: VoiceoverSession }) {
     <button
       ref={button}
       className={`vo-record${recording ? " recording" : ""}`}
-      aria-label={recording ? "Stop voiceover" : "Record voiceover"}
-      aria-pressed={recording}
+      aria-label={running ? "Stop voiceover" : "Record voiceover"}
+      aria-pressed={running}
       disabled={state.kind === "arming" || state.kind === "saving"}
       data-tip={keymap.cutroomRecordVoiceover.label}
       data-tip-keys={keymap.cutroomRecordVoiceover.keys.join(", ")}
       onClick={session.toggleRecord}
     >
-      {recording ? (
+      {running ? (
         <Stop size={12} weight="fill" />
       ) : (
         <Record size={12} weight="fill" />
@@ -233,16 +234,14 @@ export function VoiceoverRecordMark({
 }: {
   session: VoiceoverSession;
 }) {
-  const recording = useStore(
-    session.store,
-    ({ state }) => state.kind === "recording",
-  );
-  return recording ? (
-    <span className="vo-record-mark" role="status">
-      <Record size={12} weight="fill" />
-      Recording
+  const kind = useStore(session.store, ({ state }) => state.kind);
+  if (kind !== "starting" && kind !== "recording") return null;
+  return (
+    <span className={`vo-record-mark ${kind}`} role="status">
+      {kind === "recording" && <Record size={12} weight="fill" />}
+      {kind === "recording" ? "Recording" : "Starting"}
     </span>
-  ) : null;
+  );
 }
 
 export function VoiceoverHeader({
@@ -259,8 +258,10 @@ export function VoiceoverHeader({
   const { state, devices, device, error, inputLatency, compensation } =
     useStore(session.store);
   const active = state.kind !== "idle" && state.track.index === track.index;
+  const starting = active && state.kind === "starting";
   const recording = active && state.kind === "recording";
   const busy =
+    state.kind === "starting" ||
     state.kind === "recording" ||
     state.kind === "saving" ||
     state.kind === "arming" ||
@@ -322,7 +323,7 @@ export function VoiceoverHeader({
       >
         <strong>
           Voiceover {id}
-          {recording ? " · Recording" : ""}
+          {recording ? " · Recording" : starting ? " · Starting" : ""}
         </strong>
         <label>
           Input
@@ -362,14 +363,20 @@ export function VoiceoverHeader({
           <button
             className="primary-button"
             title={hint("cutroomRecordVoiceover")}
-            disabled={busy && !recording}
+            disabled={busy && !starting && !recording}
             onClick={() => {
               if (active) session.toggleRecord();
               else session.toggleArm(track);
             }}
           >
-            {recording ? "Stop and save" : active ? "Record" : "Arm track"}
-            {active && !recording && (
+            {recording
+              ? "Stop and save"
+              : starting
+                ? "Stop"
+                : active
+                  ? "Record"
+                  : "Arm track"}
+            {active && !starting && !recording && (
               <kbd>{keymap.cutroomRecordVoiceover.keys[0]}</kbd>
             )}
           </button>
