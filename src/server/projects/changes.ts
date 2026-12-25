@@ -7,8 +7,10 @@ import type { DefaultTreeAdapterTypes } from "parse5";
 import { HttpError } from "../../shared/errors";
 import { TimelineError } from "../../shared/timeline/apply";
 import type { Project } from "../../shared/project";
+import type { TimelineSettings } from "../../shared/timeline/schema";
 import { fileFingerprint, localMediaPath } from "../../shared/media";
 import { imageDeclarationUrls } from "../../shared/variables";
+import { CAPTIONS_TRACK_KIND } from "../captions/project";
 import {
   compositionMarkup,
   compositionScope,
@@ -114,6 +116,8 @@ type SourceVersions = {
   scope: CompositionScope;
   versions: ClipVersions;
   urls: Map<string | null, Set<string>>;
+  /** Each captions clip's file, as its page names it. */
+  captions: Map<string, string>;
   incremental?: IncrementalMeta;
   editedFrom?: {
     previousRevisionId: number;
@@ -348,6 +352,7 @@ function tryIncrementalSourceVersions(
     scope,
     versions,
     urls,
+    captions: previous.captions,
     incremental: { ...meta, spans },
     editedFrom: {
       previousRevisionId: previous.revisionId,
@@ -372,6 +377,7 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
   }
   const versions: ClipVersions = new Map();
   const media = new Map<string | null, Set<string>>();
+  const captions = new Map<string, string>();
   const add = (id: string | null, value: string) => {
     const url = value.trim();
     if (!url || url.startsWith("#")) return;
@@ -395,6 +401,11 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
       ? parsedRootFps.value.num / parsedRootFps.value.den
       : 30;
     clips.sort((a, b) => a.element.start - b.element.start);
+    for (const { id, element } of clips) {
+      const src = element.attrs["data-composition-src"];
+      if (src && element.attrs["data-track-kind"] === CAPTIONS_TRACK_KIND)
+        captions.set(id, src);
+    }
     const owners = new Map(clips.map((clip) => [clip.element, clip.id]));
     let canRetime = true;
     const visit = (elements: typeof roots, owner: string | null) => {
@@ -508,6 +519,7 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
     scope,
     versions,
     urls: media,
+    captions,
     incremental,
   };
   cache.delete(cacheKey);
@@ -809,6 +821,7 @@ export async function compositionVersions(
       if (cachedComp.parsed === parsed) {
         return {
           versions: new Map(cachedComp.versions),
+          captions: parsed.captions,
           mediaFiles,
           canonicalMedia,
           references: cachedComp.references,
@@ -840,6 +853,7 @@ export async function compositionVersions(
           compositionCache.delete(compositionCache.keys().next().value!);
         return {
           versions: new Map(nextVersions),
+          captions: parsed.captions,
           mediaFiles,
           canonicalMedia,
           references: paths,
@@ -889,6 +903,7 @@ export async function compositionVersions(
   }
   return {
     versions,
+    captions: parsed.captions,
     mediaFiles,
     canonicalMedia,
     references: paths,
@@ -899,4 +914,35 @@ export async function compositionVersions(
 /** A null id covers every authored byte outside addressable clip elements. */
 export async function clipVersions(project: Project, composition: string) {
   return (await compositionVersions(project, composition)).versions;
+}
+
+/**
+ * `page` is `clipVersions`. `saved` also covers what a timeline keeps outside its page: each
+ * captions clip's file, and the timeline's `settings` under the null id.
+ */
+export async function savedVersions(
+  project: Project,
+  composition: string,
+  settings: TimelineSettings | undefined,
+) {
+  const { versions: page, captions } = await compositionVersions(
+    project,
+    composition,
+  );
+  const saved = new Map(page);
+  const include = (id: string | null, content: string) =>
+    saved.set(id, signature(`${page.get(id)}\0${content}`));
+  for (const [id, src] of captions) {
+    const file = localMediaPath(composition, src);
+    const content =
+      file &&
+      (await readCompositionContent(project, file).catch((error: unknown) => {
+        if (unavailableProjectFile(error) || error instanceof HttpError)
+          return null;
+        throw error;
+      }));
+    if (content) include(id, content);
+  }
+  if (settings) include(null, JSON.stringify(settings));
+  return { page, saved };
 }

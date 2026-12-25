@@ -510,7 +510,7 @@ Once sent, a note's text and position no longer change; withdraw it and add a ne
 
 The number on the Review tab counts what waits on you. On a filled chip, it counts each agent pass waiting for Accept, plus each note at Done or Needs your answer. A pass is one row in Review's agent changes, however many clips it touched or dashed spans it left, so an agent that fades every card in one edit adds 1. A pass made for a note counts through that note: not at all while the note is Queued or Working, and once, as the note, at Done or Needs your answer. After you accept or withdraw the note, a pass still waiting counts on its own. When nothing from the agent waits, the number counts your New notes, shown without the chip.
 
-Click a pass to see what it did. The playhead moves to the next place it changed and selects the clip there, or stops where it closed a cut. Click again for the one after, and from the last it returns to the first. A pass that only removed clips has nothing left to show.
+Click a pass to see what it did. The playhead moves to the next place it changed and selects the clip there, or stops where it closed a cut. Click again for the one after, and from the last it returns to the first. A pass that only removed clips has nothing left to show. A pass that only changed markers or track settings says so in its row, and has no clip to show.
 
 Use **Accept all agent changes** in Review to clear pending agent edits across the project in one operation. To accept one edit, use **Accept** on its row in Review or in the Inspector's Changes list. These actions leave note statuses and the cut's Undo history in place.
 

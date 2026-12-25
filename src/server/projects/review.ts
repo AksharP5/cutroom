@@ -38,7 +38,11 @@ import type {
 import { HttpError } from "../../shared/errors";
 import { ProjectDocumentError, isMissing, reportEditWarning } from "./store";
 import type { ProjectStore } from "./store";
-import { clipVersions, compositionVersions, missingSignature } from "./changes";
+import {
+  compositionVersions,
+  missingSignature,
+  savedVersions,
+} from "./changes";
 import type { ClipVersions } from "./changes";
 import { projectStatePath, projectWritePath } from "./path";
 import { posix } from "node:path";
@@ -203,6 +207,14 @@ function find(items: ReviewItem[], id: string) {
   const item = items.find((candidate) => candidate.id === id);
   if (!item) throw new HttpError(404, "Review note not found.");
   return item;
+}
+
+function changedIds(before: ClipVersions, after: ClipVersions) {
+  const changed = new Set<string | null>();
+  for (const [id, version] of after)
+    if (before.get(id) !== version) changed.add(id);
+  for (const id of before.keys()) if (!after.has(id)) changed.add(id);
+  return changed;
 }
 
 /**
@@ -789,11 +801,18 @@ export function createReviewService(store: ProjectStore) {
     });
   };
 
+  const readVersions = async (project: Project, composition: string) =>
+    savedVersions(
+      project,
+      composition,
+      (await store.document(project)).timelines[composition],
+    );
   const versionsFor = async (project: Project, paths: Iterable<string>) =>
     new Map(
       await Promise.all(
         [...paths].map(
-          async (path) => [path, await clipVersions(project, path)] as const,
+          async (path) =>
+            [path, (await readVersions(project, path)).saved] as const,
         ),
       ),
     );
@@ -1088,12 +1107,12 @@ export function createReviewService(store: ProjectStore) {
         });
         composition = posix.normalize(composition.replaceAll("\\", "/"));
         let review: Awaited<ReturnType<typeof reconcileState>>;
-        let before: ClipVersions;
+        let before: Awaited<ReturnType<typeof readVersions>>;
         try {
           review = await reconcileState(project);
           before = options.create
-            ? new Map()
-            : await clipVersions(project, composition);
+            ? { page: new Map(), saved: new Map() }
+            : await readVersions(project, composition);
         } catch (error) {
           // Broken review metadata cannot stop repairing source or using the timeline.
           if (
@@ -1129,16 +1148,17 @@ export function createReviewService(store: ProjectStore) {
               state.ledger,
               (await readLedger(project, state.ledger)).entries,
               composition,
-              before,
+              before.saved,
             )
           : new Map<string | null, string>();
         const { value, entry } = await work();
         try {
-          const after = await clipVersions(project, composition);
-          const changed = new Set<string | null>();
-          for (const [id, sig] of after)
-            if (before.get(id) !== sig) changed.add(id);
-          for (const id of before.keys()) if (!after.has(id)) changed.add(id);
+          const after = await readVersions(project, composition);
+          const changed = changedIds(before.page, after.page);
+          // Caption words, markers and track settings are saved outside the page.
+          if (actor && !changed.size)
+            for (const id of changedIds(before.saved, after.saved))
+              changed.add(id);
           const shifted = options.shiftedClipIds?.(value);
           for (const id of shifted ?? []) changed.delete(id);
           for (const id of options.unchangedClipIds?.(value) ?? [])
@@ -1162,7 +1182,15 @@ export function createReviewService(store: ProjectStore) {
           await recordEdits(
             project,
             state,
-            [{ composition, before, after, changed, baselines }],
+            [
+              {
+                composition,
+                before: before.saved,
+                after: after.saved,
+                changed,
+                baselines,
+              },
+            ],
             actor,
             noteIds,
             entry,
