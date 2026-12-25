@@ -2008,6 +2008,8 @@ function installPreviewBridge(
       frame: VideoFrame;
       display: string;
       source?: string;
+      /** The video loaded its file again, which may have changed, since this frame was drawn. */
+      reloaded?: boolean;
       cancelPlayback?: () => void;
       timer?: number;
     }
@@ -3343,6 +3345,15 @@ function installPreviewBridge(
         : style.objectFit === "none"
           ? sourceHeight
           : unitHeight * scale;
+      // The editor asks for the picture at rest again right before Play. Drawing a 4K frame over
+      // itself would hold up the first frames of playback.
+      const drawn =
+        !proxy &&
+        previous?.source === video.currentSrc &&
+        !previous.reloaded &&
+        previous.frame.timestamp === frame.timestamp &&
+        canvas.width === width &&
+        canvas.height === height;
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
       // The canvas takes the video's place in flow, including flex/grid
@@ -3351,8 +3362,10 @@ function installPreviewBridge(
       const context = canvas.getContext("2d");
       if (!context)
         throw new Error("The preview could not hold the video frame.");
-      if (!proxy) context.clearRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+      if (!drawn) {
+        if (!proxy) context.clearRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+      }
       if (video.nextElementSibling !== canvas) video.after(canvas);
       previous?.frame.close();
       holds.set(video, {
@@ -4510,6 +4523,8 @@ function installPreviewBridge(
       if (event.target instanceof HTMLVideoElement) {
         forgetDecodedSeek(event.target);
         asked.delete(event.target);
+        const hold = holds.get(event.target);
+        if (hold) hold.reloaded = true;
         if (unmade.delete(event.target)) reportUnmade();
       }
     },
