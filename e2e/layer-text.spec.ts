@@ -117,7 +117,15 @@ test("Inspector edits one nested text layer in the live viewer and one Undo rest
       animations: "disabled",
     });
   await screenshot("before");
+  await field.fill("Autumn preview");
+  await expect(subtitle).toHaveText("Autumn preview");
+  await expect(viewer.locator("#heading")).toHaveText("Field notes");
+  expect(await readFile(file, "utf8")).toBe(authored);
+  await field.press("Escape");
+  await expect(subtitle).toHaveText("Spring release");
+  await expect(field).toHaveValue("Spring release");
   await field.fill("Autumn release");
+  await expect(subtitle).toHaveText("Autumn release");
   await field.press("Enter");
   await expect(subtitle).toBeVisible();
   await expect(subtitle).toHaveText("Autumn release");

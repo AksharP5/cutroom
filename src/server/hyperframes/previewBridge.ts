@@ -840,8 +840,15 @@ function installPreviewBridge(
     if (!style) keyframeOriginals.delete(element);
     scheduleBox();
   };
-  const writeWords = (clipId: string, text: string | null) => {
-    const element = clipElement(clipId);
+  const writeWords = (
+    clipId: string,
+    text: string | null,
+    layerId: string | undefined,
+  ) => {
+    const clip = clipElement(clipId);
+    const element = layerId
+      ? clip?.querySelector(`#${CSS.escape(layerId)}`)
+      : clip;
     if (!element) return;
     const saved = savedWords.get(element) ?? [...element.childNodes];
     if (text === null) {
@@ -5376,7 +5383,13 @@ function installPreviewBridge(
             !(data.text === null || typeof data.text === "string")
           )
             return;
-          writeWords(data.clipId, data.text);
+          writeWords(
+            data.clipId,
+            data.text,
+            "layerId" in data && typeof data.layerId === "string"
+              ? data.layerId
+              : undefined,
+          );
           return;
         }
         case "region": {

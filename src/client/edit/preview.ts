@@ -386,12 +386,21 @@ export async function commitKeyframePreview(commit: () => Promise<boolean>) {
   keyframeDraft = null;
 }
 
-type TextDraft = { clipId: string; text: string | null };
+type TextDraft = {
+  clipId: string;
+  text: string | null;
+  /** The element inside the clip that holds the words; the clip itself when omitted. */
+  layerId?: string;
+};
 const textTargets = new Set<(draft: TextDraft) => void>();
 let textDraft: TextDraft | null = null;
 /** A text clip's words while they are typed; null puts the saved words back. */
-export function previewText(clipId: string, text: string | null) {
-  const draft = { clipId, text };
+export function previewText(
+  clipId: string,
+  text: string | null,
+  layerId?: string,
+) {
+  const draft = { clipId, text, layerId };
   textDraft = text === null ? null : draft;
   for (const target of textTargets) target(draft);
 }
@@ -401,7 +410,7 @@ export async function commitTextPreview(commit: () => Promise<boolean>) {
   const accepted = await commit();
   // The saved document has the drafted words; an earlier commit never clears a later draft.
   if (textDraft !== draft) return;
-  if (!accepted && draft) previewText(draft.clipId, null);
+  if (!accepted && draft) previewText(draft.clipId, null, draft.layerId);
   textDraft = null;
 }
 
