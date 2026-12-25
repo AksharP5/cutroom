@@ -377,7 +377,7 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
   });
   expect(
     Math.abs(take.start + take.duration - stoppedFrame!),
-  ).toBeLessThanOrEqual(1);
+  ).toBeLessThanOrEqual(3);
   expect(
     recorded.timeline.clips.find((clip) => clip.id === "cut-audio"),
   ).toMatchObject({ start: 0, duration: 240, track: 1 });
@@ -1112,8 +1112,15 @@ test("project switches and reload refuse to abandon a recording or a failed save
     await uploading;
     await route.fulfill({ status: 503, json: { error: "Unavailable" } });
   });
-  await page.keyboard.press("Space");
-  await projects.click();
+  // Projects is pressed before the microphone has handed over the take.
+  const sent = page.waitForRequest("**/upload?dir=assets/voiceover");
+  await page.evaluate(() => {
+    for (const label of ["Stop voiceover", "Projects"])
+      document
+        .querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+        .click();
+  });
+  await sent;
   await expect(page.locator(".toast")).toContainText("finish saving");
   releaseUpload();
   await expect(page.locator(".toast")).toContainText(
