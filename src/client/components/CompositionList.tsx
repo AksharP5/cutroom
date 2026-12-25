@@ -20,6 +20,7 @@ import { useLint } from "../lint";
 import { MEDIA_DRAG_TYPE, setMediaDrag } from "../timeline/mediaDrag";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { durationLabel } from "../home";
+import { reachedByKeyboard } from "../keymap";
 import { showToast } from "../workspace";
 import { openContextMenu } from "./ContextMenu";
 import { RenameField } from "./RenameField";
@@ -240,7 +241,8 @@ export function CompositionList({
       onKeyDown={(event) => {
         if (
           !(event.target instanceof HTMLElement) ||
-          !event.target.matches(".media-row")
+          !event.target.matches(".media-row") ||
+          !reachedByKeyboard(event.target)
         )
           return;
         const rows = [
