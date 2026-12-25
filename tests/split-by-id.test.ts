@@ -603,6 +603,72 @@ test("Script leaves a clip the page animates alone, and still cuts one that is o
   }
 });
 
+test("Script cuts and restores words in a recording with a CSS entrance, which plays once, at its start", async () => {
+  const f = await fixture(
+    page({
+      style: `      @keyframes enter { from { opacity: 0; } }
+      .take { animation: enter 0.5s both; }`,
+      body: `<video id="talk" class="clip take" src="mute.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video>`,
+    }),
+    { "mute.mp4": "media" },
+  );
+  const service = createTranscriptService(f.store, f.editInWindow);
+  try {
+    const transcript = await service.importTranscript(f.project, {
+      sourceFile: "index.html",
+      mediaPath: "mute.mp4",
+      language: "en",
+      words: ["one", "two", "three", "four", "five", "six"].map((id, at) => ({
+        id,
+        text: id,
+        start: at,
+        end: at + 0.9,
+      })),
+    });
+    /** Where each piece starts in the file, and how far into the animation it is there. */
+    const pieces = async () =>
+      [...(await f.source()).matchAll(/<video[^>]*>/g)]
+        .map(([tag]) => {
+          const number = (pattern: RegExp) =>
+            Number(pattern.exec(tag)?.[1] ?? 0);
+          return {
+            start: number(/data-start="([^"]*)"/),
+            from: Number(number(/data-media-start="([^"]*)"/).toFixed(3)),
+            played: Number(number(/animation-delay: -([\d.]+)s/).toFixed(3)),
+          };
+        })
+        .sort((a, b) => a.start - b.start)
+        .map(({ from, played }) => ({ from, played }));
+    const change = (action: "cut" | "restore", ...wordIds: string[]) =>
+      service.cutWords(f.project, transcript.id, { wordIds, action });
+
+    await change("cut", "four");
+    expect(await pieces()).toEqual([
+      { from: 0, played: 0 },
+      { from: 3.9, played: 3.9 },
+    ]);
+    await change("cut", "five");
+    expect(await pieces()).toEqual([
+      { from: 0, played: 0 },
+      { from: 4.9, played: 4.9 },
+    ]);
+    await change("cut", "one", "two");
+    expect(await pieces()).toEqual([
+      { from: 1.9, played: 0 },
+      { from: 4.9, played: 4.9 },
+    ]);
+    await change("restore", "one");
+    expect(await pieces()).toEqual([
+      { from: 0, played: 0 },
+      { from: 1.9, played: 1.9 },
+      { from: 4.9, played: 4.9 },
+    ]);
+  } finally {
+    await service.dispose();
+    await f.close();
+  }
+});
+
 test("a split says nothing about animation it copied, and a later move still does", async () => {
   const f = await fixture(
     page({ script: 'tl.to("#card", { x: 100, duration: 4 }, 1);' }),

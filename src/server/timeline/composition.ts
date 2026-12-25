@@ -162,6 +162,7 @@ import {
 } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
 import {
+  cssCarriedOn,
   cssCheck,
   cssPiece,
   hasAnimationRule,
@@ -3488,7 +3489,6 @@ function cutAndTextRestrictions(
   }
   if (referenced || hasDescendantId(element)) {
     const check = splitCheck(parsed.page, element);
-    const { animated } = check;
     const refusal =
       check.refusal ??
       (hasAnimationRule(parsed.page, element) &&
@@ -3497,9 +3497,7 @@ function cutAndTextRestrictions(
         : undefined);
     return {
       ...(refusal && { split: refusal }),
-      ...(animated && {
-        words: WORDS_LINE_UP,
-      }),
+      ...(check.tweened && { words: WORDS_LINE_UP }),
       copy: referenced
         ? `Clip ${clip.id} is styled or animated by its id, so a pasted copy would lose that. Edit it in the source instead.`
         : `Clip ${clip.id} contains elements with ids, which a pasted copy would duplicate. Edit it in the source instead.`,
@@ -3514,11 +3512,9 @@ function cutAndTextRestrictions(
     ownAnimation(clip, parsed.timeline, compositionSize(parsed.root))
       ? BOTH_ANIMATE
       : undefined);
-  return {
-    ...(refusal && { split: refusal }),
-    words: WORDS_LINE_UP,
-    ...(text && { text }),
-  };
+  return refusal || text
+    ? { ...(refusal && { split: refusal }), ...(text && { text }) }
+    : undefined;
 }
 
 function copyMarkup(
@@ -3576,7 +3572,9 @@ function copyMarkup(
     ...(colorGroup !== element.attrs[COLOR_GROUP_ATTRIBUTE]
       ? [[COLOR_GROUP_ATTRIBUTE, colorGroup ?? null] as const]
       : []),
-    ...(piece && template.sourceRestrictions?.words
+    ...(piece &&
+    (template.sourceRestrictions?.words ||
+      cssCheck(parsed.page, element).animated)
       ? [
           [
             CUT_FROM_ATTRIBUTE,
@@ -5009,6 +5007,40 @@ export function patchComposition(
     wroteAnonId: boolean;
     audioGroupAfterPass1: string | undefined;
   }
+  /** Seconds into a clip's content, as it stood before the edit, that it or a piece of it now starts. */
+  const contentStart = (clip: Clip, template: Clip) =>
+    toSeconds(clip.start, fps) -
+    (shifts.get(clip.id) ?? 0) -
+    (parseNumeric(parsed.elements.get(template.id)!.attrs["data-start"]) ??
+      toSeconds(template.start, before.fps));
+  const copies = new Map<string, Clip[]>();
+  const firstShown = new Map<string, number>();
+  for (const clip of newClips) {
+    const origin = origins.get(clip.id);
+    if (origin && "copyOf" in origin)
+      copies.set(origin.copyOf, [...(copies.get(origin.copyOf) ?? []), clip]);
+  }
+  /**
+   * Seconds of a clip's CSS animation that play before it or a piece of it starts. A clip that was
+   * never cut starts its animation with whichever of them now shows its content first.
+   */
+  const playedBefore = (clip: Clip, template: Clip) => {
+    const start = contentStart(clip, template);
+    const { attrs } = parsed.elements.get(template.id)!;
+    if (attrs[CUT_FROM_ATTRIBUTE] !== undefined) return start;
+    let first = firstShown.get(template.id);
+    if (first === undefined) {
+      const own = current.get(template.id);
+      first = Math.min(
+        own ? contentStart(own, template) : 0,
+        ...(copies.get(template.id) ?? []).map((copy) =>
+          contentStart(copy, template),
+        ),
+      );
+      firstShown.set(template.id, first);
+    }
+    return start - first;
+  };
   const pendingExisting: PendingExistingTrackMix[] = [];
   const removedIds = new Set<string>();
   const normalizeTracks = stacking !== null;
@@ -5130,6 +5162,32 @@ export function patchComposition(
       ) {
         changes.push(["id", clip.id]);
         wroteAnonId = true;
+      }
+      if (
+        (copies.has(clip.id) ||
+          (element.attrs[CUT_FROM_ATTRIBUTE] !== undefined &&
+            next.duration !== clip.duration)) &&
+        next.playbackRate === clip.playbackRate &&
+        !hasRamp(clip) &&
+        !hasRamp(next)
+      ) {
+        const elapsed = playedBefore(next, clip);
+        if (Math.abs(elapsed) > 1e-5) {
+          if (element.attrs[CUT_FROM_ATTRIBUTE] === undefined)
+            changes.push([CUT_FROM_ATTRIBUTE, clip.id]);
+          for (const { element: moved, change } of cssCarriedOn(
+            parsed.page,
+            element,
+            elapsed,
+            applyAttributeChangesToRecord(element.attrs, changes).style,
+          ))
+            if (moved === element)
+              changes = [
+                ...changes.filter(([name]) => name !== "style"),
+                change,
+              ];
+            else edits.push(...openingTagEdits(html, moved, clip.id, [change]));
+        }
       }
       if (next.text !== null && next.text !== clip.text) {
         edits.push(textEdit(parsed, element, next.text));
@@ -5369,13 +5427,15 @@ export function patchComposition(
       const element = parsed.elements.get(template.id)!;
       const shift = shifts.get(clip.id) ?? 0;
       const named = !!template.sourceRestrictions?.copy;
+      const css = cssCheck(parsed.page, element);
+      const animated = css.animated || !!template.sourceRestrictions?.words;
       if (named && pageNames(parsed.page, clip.id))
         throw new TimelineError(
           "unsupported",
           `The page's code already names ${clip.id}. Give the new piece another ID.`,
         );
       if (
-        template.sourceRestrictions?.words &&
+        animated &&
         (clip.playbackRate !== template.playbackRate ||
           hasRamp(clip) ||
           hasRamp(template))
@@ -5387,11 +5447,8 @@ export function patchComposition(
             "The page animates it, so its speed can't change in the same edit or along the clip.",
           ),
         );
-      const animated = !!template.sourceRestrictions?.words;
       if (
-        (named
-          ? hasAnimationRule(parsed.page, element)
-          : animated && cssCheck(parsed.page, element).itself) &&
+        (named ? hasAnimationRule(parsed.page, element) : css.itself) &&
         after.clips.some(
           (item) =>
             (item.id === clip.id || item.id === template.id) &&
@@ -5402,11 +5459,7 @@ export function patchComposition(
           "unsupported",
           splitRefused(template, BOTH_ANIMATE),
         );
-      const elapsed =
-        toSeconds(clip.start, fps) -
-        shift -
-        (parseNumeric(element.attrs["data-start"]) ??
-          toSeconds(template.start, before.fps));
+      const elapsed = playedBefore(clip, template);
       const piece = named
         ? splitPiece(parsed.page, element, clip.id, takenIds, {
             elapsed,
@@ -5433,7 +5486,7 @@ export function patchComposition(
         colorGroup,
         shifts.get(clip.id) ?? 0,
         piece ??
-          (animated ? cssPiece(parsed.page, element, elapsed) : undefined),
+          (css.animated ? cssPiece(parsed.page, element, elapsed) : undefined),
       );
       audioGroupAfterPass1 =
         clip.authoredAudioGroupId !== template.authoredAudioGroupId
