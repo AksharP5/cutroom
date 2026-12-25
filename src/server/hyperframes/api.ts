@@ -118,6 +118,12 @@ import { STAGING_PREFIX, createRenderWorkers } from "./jobs";
 import { createRenderIndex, projectOutputs } from "./renders";
 import { renderCacheConfig } from "./renderCache";
 import type { ExportRequest } from "./jobs";
+import {
+  CAPTURE_COPIES_HEADER,
+  CAPTURE_COPY_PARAM,
+  captureCopies,
+  drawFromCopies,
+} from "./captureCopies";
 import { captureStill } from "./captureStill";
 import { timedCaptureMedia } from "./captureWorkload";
 import { measureLoudness } from "../timeline/audio";
@@ -263,8 +269,27 @@ export function createHyperframesApi(
   mattes?: MatteService,
 ) {
   const api = new Hono();
+  // Copies are named by their contents, so a set never changes.
+  const copySets = new Map<string, ReadonlyMap<string, string>>();
+  const captureSet = new AsyncLocalStorage<string>();
   api.use("/projects/:id/thumbnail/*", async (c, next) => {
     const url = new URL(c.req.url);
+    const copyWidth = Number(url.searchParams.get("copies"));
+    const composition = requestSubPath(c.req.url, "projects/:id/thumbnail");
+    const copies =
+      media && copyWidth > 0 && composition
+        ? await (async () => {
+            const project = await store.get(c.req.param("id"));
+            const { content } = await readSource(project, composition);
+            return captureCopies(media, project, content, copyWidth);
+          })().catch(() => null)
+        : null;
+    const copySet = copies?.size
+      ? createHash("sha256")
+          .update(JSON.stringify([...copies]))
+          .digest("hex")
+      : "";
+    if (copies && copySet) copySets.set(copySet, copies);
     const time = Number.parseFloat(url.searchParams.get("t") ?? "");
     // Studio rounds time in its disk cache key. Include the exact seek in its version key so
     // nearby captures cannot reuse the wrong side of a cut, even with the cache already warm.
@@ -276,13 +301,19 @@ export function createHyperframesApi(
           LIBRARY_RELEASE.version,
           url.searchParams.get("v") ?? "",
           Number.isFinite(time) ? time : 0.5,
+          ...(copySet ? [copySet] : []),
         ]),
       )
       .digest("base64url")
       .slice(0, 22);
     url.searchParams.set("v", version);
     c.req.raw = new Request(url, c.req.raw);
-    await next();
+    await captureSet.run(copySet, next);
+    if (copies && copySet)
+      c.res.headers.set(
+        CAPTURE_COPIES_HEADER,
+        encodeURIComponent(JSON.stringify([...copies.keys()])),
+      );
   });
   // Internal export forwarding must preserve errors for the application's HTTP boundary.
   api.onError((error) => {
@@ -1891,6 +1922,8 @@ export function createHyperframesApi(
           options.project.id,
           decodeURIComponent(url.pathname.slice(scene.length)),
         );
+      const copySet = captureSet.getStore();
+      if (copySet) url.searchParams.set(CAPTURE_COPY_PARAM, copySet);
       return thumbnails.capture({
         ...options,
         previewUrl: isolatedPreview(options.project.id, url.href),
@@ -2429,6 +2462,17 @@ export function createHyperframesApi(
           isolate(result.headers);
           return result;
         }
+        const copy = url.searchParams.get(CAPTURE_COPY_PARAM);
+        if (media && !composition && copy) {
+          const response = await scrubPreview(
+            media,
+            project,
+            `scrub/${copy}`,
+            null,
+          );
+          isolate(response.headers);
+          return response;
+        }
         const sound =
           media && !composition && url.searchParams.has(SOUND_PARAM)
             ? await soundResponse(
@@ -2516,8 +2560,18 @@ export function createHyperframesApi(
       project.path,
       activeCompositionPath,
     );
-    const html =
-      audition && response.ok && audition.length <= 200
+    const copies =
+      url.searchParams.has("hf-capture") && page
+        ? copySets.get(url.searchParams.get(CAPTURE_COPY_PARAM) ?? "")
+        : undefined;
+    const html = copies
+      ? drawFromCopies(
+          rewritten,
+          activeCompositionPath,
+          `${url.origin}${prefix}preview/`,
+          copies,
+        )
+      : audition && response.ok && audition.length <= 200
         ? await auditionDocument(
             rewritten,
             project,
