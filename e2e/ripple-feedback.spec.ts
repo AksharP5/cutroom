@@ -855,7 +855,7 @@ test("Shift+V leaves out a music bed that runs past the shot; with the bed selec
   await expect.poll(async () => (await read()).timeline.clips).toEqual([]);
 });
 
-test("Delete on a sound over the talk leaves the talk whole and says why, from the key and the clip menu", async ({
+test("Delete and Ctrl+Shift+X on a sound over the talk leave the talk whole and say why", async ({
   page,
   request,
 }) => {
@@ -916,6 +916,27 @@ test("Delete on a sound over the talk leaves the talk whole and says why, from t
   await expect(notice).toBeVisible();
   await expect.poll(async () => (await read()).timeline.clips).toEqual(rest);
 
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).timeline.clips).toEqual(before);
+
+  // The ripple cut follows the same rule, and the whoosh is on the clipboard.
+  await page.keyboard.press("Home");
+  await expect(notice).toHaveCount(0);
+  await whoosh.click();
+  await page.keyboard.press("Control+Shift+X");
+  await expect(notice).toBeVisible();
+  await expect.poll(async () => (await read()).timeline.clips).toEqual(rest);
+  await page.keyboard.press("Control+v");
+  await expect
+    .poll(async () =>
+      (await read()).timeline.clips
+        .filter(({ track }) => track === 2)
+        .map(({ start, duration }) => [start, duration]),
+    )
+    .toEqual([[0, 60]]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).timeline.clips).toEqual(rest);
+
   // The talk itself still closes up.
   await page.locator('[data-clip="voice-1"]').click();
   await page.keyboard.press("Delete");
@@ -927,6 +948,45 @@ test("Delete on a sound over the talk leaves the talk whole and says why, from t
       ["shot", 0],
       ["voice-2", 0],
     ]);
+  await expect(page.locator(".toast")).toHaveCount(0);
+
+  // Without the role the voice counts as music, so the time closes and the notice names its track.
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).timeline.clips).toEqual(before);
+  const unmarked = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: (await read()).revision,
+      label: "Clear role",
+      commands: [{ type: "setTrack", index: 1, role: null, name: "Mic" }],
+    },
+  });
+  expect(unmarked.ok()).toBe(true);
+  await expect(page.getByRole("textbox", { name: "Name A1" })).toHaveValue(
+    "Mic",
+  );
+  const voices = async () =>
+    (await read()).timeline.clips
+      .filter(({ track }) => track === 1)
+      .map(({ duration }) => duration);
+  await whoosh.click();
+  await page.keyboard.press("Delete");
+  await expect(
+    page.locator(".toast").filter({
+      hasText:
+        "Also cut Mic. If that is the talk, undo and set its track's Role.",
+    }),
+  ).toBeVisible();
+  await expect.poll(voices).toEqual([120, 180]);
+
+  // It names a track once while the project is open.
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.keyboard.press("Control+z");
+  await expect.poll(voices).toEqual([180, 180]);
+  await whoosh.click();
+  await page.keyboard.press("Delete");
+  await expect.poll(voices).toEqual([120, 180]);
+  await expect(page.locator(".toast")).toHaveCount(0);
 });
 
 test("Shift+X on a shot refuses to remove the title above it, and removes both once the title is selected", async ({

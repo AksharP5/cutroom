@@ -38,6 +38,8 @@ import {
   clipboardEdit,
   editTimeline,
   finishHeldEdit,
+  showEditNote,
+  tracksTold,
   useTimeline,
 } from "../edit/timeline";
 import { transport, useTransport, velocity } from "../edit/transport";
@@ -235,6 +237,7 @@ export function ProjectTimeline({
         if (editsKeyframes(action, heldKey)) return;
         // The store's selection, not this render's: a click just before the key has not rendered.
         const {
+          composition,
           selection: { ids, transition, gap, editPoint, scene },
           linkedSelection: linked,
           trimKeys,
@@ -246,16 +249,20 @@ export function ProjectTimeline({
           editPoint,
           scene,
           linked,
+          told: tracksTold(composition),
           ...(tool === "trim" && { trim: trimKeys }),
           frame: clock.frame(),
         };
         let parked: number | null = null;
         let saved = () => {};
-        let note = "";
+        let tell = () => {};
         void editTimeline(
           projectId,
           label,
-          (current) => commands(current, target, (text) => (note = text)),
+          (current) =>
+            commands(current, target, (text, tracks) => {
+              tell = () => showEditNote(composition, text, tracks);
+            }),
           undefined,
           (next, built) => {
             const frame = editedPlayhead(next, built);
@@ -276,8 +283,7 @@ export function ProjectTimeline({
           },
         ).then((accepted) => {
           saved();
-          if (accepted && note)
-            showToast(note, null, { tone: "info", transient: true });
+          if (accepted) tell();
           if (
             !accepted &&
             parked !== null &&
