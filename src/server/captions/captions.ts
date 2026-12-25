@@ -209,6 +209,8 @@ const escapeHtml = (value: string) =>
 
 const captionWeight = (style: CaptionStyle) => (style === "plain" ? 600 : 700);
 
+export const LINE_HEIGHT = 1.25;
+
 const WIDE_ANCHOR = "top:calc(100% - 2.5em);min-height:2.5em;align-content:end";
 
 const defaultSize = (frame: CaptionsFrame) =>
@@ -291,7 +293,7 @@ export function captionAppearance(
     `@keyframes cutroom-caption-clock{from{--cutroom-caption-t:0s}to{--cutroom-caption-t:var(--l)}}`,
     `${scope}{position:absolute;inset:0;overflow:visible;pointer-events:none}`,
     `${scope} .caption-stage{position:absolute;left:${inset.side}%;right:${inset.side}%;top:0;bottom:${layout?.bottom ?? inset.bottom}%}`,
-    `${scope} .caption-group{position:absolute;left:0;right:0;${anchor};max-width:100%;margin:0;text-align:center;font-family:${family};font-size:${size}px;line-height:1.25;font-weight:${weight};color:${layout?.textColor ?? "#fff"};overflow-wrap:anywhere}`,
+    `${scope} .caption-group{position:absolute;left:0;right:0;${anchor};max-width:100%;margin:0;text-align:center;font-family:${family};font-size:${size}px;line-height:${LINE_HEIGHT};font-weight:${weight};color:${layout?.textColor ?? "#fff"};overflow-wrap:anywhere}`,
     `${scope} .caption-group[${CLIP_HIDDEN_ATTR}]{display:none}`,
     `${scope} .caption-word{display:inline-block;padding:0 .12em;border-radius:.16em;text-shadow:0 .05em .2em rgba(0,0,0,.8),0 0 .08em rgba(0,0,0,.9)}`,
     ...(style !== "plain"
