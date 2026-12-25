@@ -29,6 +29,7 @@ import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { cutTitle, defaultTitle } from "../src/shared/timeline/title";
 import type { Title } from "../src/shared/timeline/schema";
 import { PreviewTimingSchema } from "../src/shared/preview";
+import type { PreviewTiming } from "../src/shared/preview";
 import { z } from "zod";
 import { renderCaptions } from "../src/server/captions/captions";
 import { trackStackingStyle } from "../src/server/timeline/composition";
@@ -2022,16 +2023,14 @@ const fadeOut =
 const fadeIn =
   'data-transition-in="dissolve" data-transition-in-duration="0.1" data-transition-in-align="center"';
 
-for (const [kind, outcome] of [
-  [
-    "fades",
-    "is refused before compiling, and Undo on the reloaded page stays live",
-  ],
-  ["scene", "beside a scene the page can exempt still compiles"],
-  ["plain", "without fades stays live, and so does its Undo"],
+for (const [kind, described] of [
+  ["fades", "with a crossfade into the next piece"],
+  ["scene", "with a crossfade beside a scene"],
+  ["plain", "without fades"],
+  ["unspaced", "whose first clip has no space before it"],
 ] as const)
-  test(`a Script cut ${kind === "plain" ? "" : "that adds a crossfaded piece "}${outcome}`, async () => {
-    const fades = kind !== "plain";
+  test(`a Script cut ${described} is answered without compiling, as a fresh preview reads it`, async () => {
+    const fades = kind === "fades" || kind === "scene";
     const root = await mkdtemp(join(tmpdir(), "cutroom-fade-cut-"));
     const store = await createProjectStore({
       dataDir: root,
@@ -2082,8 +2081,7 @@ for (const [kind, outcome] of [
         `<video id="talk-${id}" class="clip" src="talk.mp4" muted data-link="${link}" data-start="${start}" data-media-start="${media}" data-duration="${duration}" data-track-index="0"${video}></video>
 <audio id="voice-${id}" class="clip" src="talk.mp4" data-link="${link}" data-start="${start}" data-media-start="${media}" data-duration="${duration}" data-track-index="1"${extra ? ` ${extra}` : ""}></audio>`;
       const page = (clips: string[]) =>
-        `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="6">
-${clips.join("\n")}
+        `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="6">${kind === "unspaced" ? "" : "\n"}${clips.join("\n")}
 </main></body></html>`;
       const scene = kind === "scene" ? ' data-cutroom-scene="camera"' : "";
       const original = page([
@@ -2115,31 +2113,45 @@ ${clips.join("\n")}
       };
       await writeFile(path, original);
       const url = await load("fade-cut");
+      const read = async (url: string) => {
+        const response = await app.request(`${url}&cutroom-timing=1`);
+        expect(response.status).toBe(200);
+        return z
+          .object({ live: z.literal(true), timing: PreviewTimingSchema })
+          .parse(await response.json()).timing;
+      };
+      const clips = ({ clips }: PreviewTiming) =>
+        clips.map(({ html, ...clip }) => clip);
+      const markup = (timing: PreviewTiming) =>
+        new Map(
+          timing.clips.map(({ id, html }) => [
+            id,
+            new Map(
+              Array.from(
+                (html ?? "").matchAll(/ ([\w-]+)="([^"]*)"/g),
+                ([, name, value]) => [name!, value!] as const,
+              ),
+            ),
+          ]),
+        );
 
       await writeFile(path, cut);
       signature.mockClear();
-      const cutTiming = await app.request(`${url}&cutroom-timing=1`);
-      if (kind === "fades") {
-        expect(signature).not.toHaveBeenCalled();
-        expect(cutTiming.status).toBe(409);
-        expect(await cutTiming.json()).toEqual({
-          error: "This clip needs animation discovery.",
-        });
-      } else {
-        expect(cutTiming.status).toBe(200);
-        expect((await cutTiming.json()).live).toBe(true);
-        if (kind === "plain") expect(signature).not.toHaveBeenCalled();
-        else expect(signature).toHaveBeenCalled();
-      }
-      if (kind === "scene") return;
+      const live = await read(url);
+      expect(signature).not.toHaveBeenCalled();
+      const fresh = await read(await load("fade-cut-reloaded"));
+      expect(clips(live)).toEqual(clips(fresh));
+      for (const id of [
+        "talk-0-cut",
+        "voice-0-cut",
+        ...(fades ? ["voice-0"] : []),
+      ])
+        expect(markup(live).get(id)).toEqual(markup(fresh).get(id)!);
 
-      // A refused cut reloads the preview, so Undo arrives on the cut page. Its faded clips are
-      // ones that page already has.
-      const undone = kind === "fades" ? await load("fade-cut-reloaded") : url;
       await writeFile(path, original);
-      const undo = await app.request(`${undone}&cutroom-timing=1`);
-      expect(undo.status).toBe(200);
-      expect((await undo.json()).live).toBe(true);
+      signature.mockClear();
+      await read(url);
+      expect(signature).not.toHaveBeenCalled();
     } finally {
       signature.mockRestore();
       await editor.dispose();

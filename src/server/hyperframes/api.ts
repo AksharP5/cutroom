@@ -2297,7 +2297,7 @@ export function createHyperframesApi(
           : previewSourceTiming(
               sourceBefore.content,
               prior.ids,
-              prior.authored.shapes,
+              prior.authored,
             );
       const timing =
         authored &&
@@ -2328,7 +2328,7 @@ export function createHyperframesApi(
           : undefined);
       const retimed =
         captions &&
-        previewSourceTiming(captions.page, prior.ids, prior.authored.shapes);
+        previewSourceTiming(captions.page, prior.ids, prior.authored);
       const rebuilt =
         retimed &&
         updatePreviewSourceTiming(
