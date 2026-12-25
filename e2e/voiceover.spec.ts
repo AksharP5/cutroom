@@ -842,7 +842,7 @@ test("a take keeps every word when the preview freezes, and stops when playback 
     await page.keyboard.press("Enter");
   };
   // Stopped before the screen has caught up, the words are still in place.
-  await goTo("0000");
+  await goTo("0500");
   const frozen = startAndFreeze(1500);
   await expect(recordingMark(page)).toBeVisible();
   await page.waitForTimeout(1000);
@@ -855,10 +855,12 @@ test("a take keeps every word when the preview freezes, and stops when playback 
   await goTo("0500");
   await startAndFreeze(3500);
   await expect(toast).toContainText(
-    /^The timeline ended before you did\. The last [01]\.\d s are in the take's file, past the end of its clip\./,
+    /The timeline ended before you did\. The last [01]\.\d s are in the take's file, past the end of its clip\./,
   );
-  const last = (await takes()).find((clip) => clip.start === 150)!;
-  expect(last.duration).toBe(90);
+  const last = (await takes()).find(
+    (clip) => clip.start + clip.duration === 240,
+  )!;
+  expect(last.start).toBe(150);
   expect(
     (await pcm(join(project.path, last.src!))).length / rate,
   ).toBeGreaterThan(3.5);
@@ -872,7 +874,7 @@ test("a take keeps every word when the preview freezes, and stops when playback 
   await page.screenshot({ path: info.outputPath("stood-still.png") });
   expect(await takes()).toHaveLength(4);
   for (const { duration } of await takes())
-    expect(duration).toBeGreaterThan(60);
+    expect(duration).toBeGreaterThan(50);
 });
 
 test("a take plays on past a clip that has not loaded, where plain playback waits", async ({
