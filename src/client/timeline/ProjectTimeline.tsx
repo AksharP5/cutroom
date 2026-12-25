@@ -33,6 +33,7 @@ import { placeImported } from "../edit/placeMedia";
 import { useTextEdit } from "../edit/preview";
 import { showSource, useSource } from "../edit/source";
 import { pendingBatchLabel } from "../edit/reviewChanges";
+import { useProjectBeats } from "../edit/beats";
 import {
   clipboardEdit,
   editTimeline,
@@ -153,6 +154,7 @@ export function ProjectTimeline({
   const recording = useStore(voiceover.store, ({ state }) =>
     state.kind === "recording" ? state : null,
   );
+  useProjectBeats(projectId);
   const view = useTimeline((state) => state.view);
   const agentChanges = view?.agentChanges;
   const changed = useMemo(() => new Set(agentChanges), [agentChanges]);

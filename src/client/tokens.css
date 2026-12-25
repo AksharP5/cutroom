@@ -202,6 +202,7 @@
   --clip-audio-body: #0f2117; /* a bed */
   --clip-audio-head: #173122;
   --wave-audio: #337a50; /* a bed sits a step under speech. 3.2 on its body */
+  --clip-beat: #a9dcbd; /* a beat's line through its music, lighter than any wave */
   --clip-vo: var(--clip-audio);
   --clip-vo-body: #11261a; /* speech: dialogue and voiceover */
   --clip-vo-head: #183424;

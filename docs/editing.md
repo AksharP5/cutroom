@@ -484,6 +484,14 @@ To bring quiet lines closer to loud ones without making them all the same volume
 
 **Normalize loudness to -16 LUFS** instead sets each selected clip's gain so it measures -16 LUFS on its own with FFmpeg's EBU R128 meter. Silent clips keep their gain, and a notice counts them. Both commands replace clip gains and stop at +12 dB. To deliver the whole mix at a loudness, choose [Loudness](#export) in the Export dialog. Agents use [`audio_duck`, `audio_carve` and `audio_loudness`](mcp.md#ducking-and-loudness).
 
+### Beats
+
+Right-click a song and choose **Beats > Find beats** to mark its beats, up to 30 minutes of sound. Each beat is a line through the clip, brighter where the music hits harder. With snapping on, clips, trims, razor cuts and dropped media land on them; a cut, marker or the playhead in reach is chosen first. Zoomed out, some lines are left out so the wave stays readable, and clips still snap to every beat.
+
+When a beat is missing or wrong, put the playhead there and choose **Add beat at playhead** or **Remove beat at playhead**. You can also place every beat by hand this way. **Remove all beats** clears the song. Each is one undo step. Sound without a steady beat, such as speech, is left as it was.
+
+Beats belong to the song's file, so they stay on the sound when you move, trim, split or change the speed of the clip, and every clip of that song shows them. They are saved in the project as `beats/<song>.json`, the file HyperFrames uses, and follow the song when you rename it in Media. Agents use [`beats_read` and `beats_edit`](mcp.md#beats).
+
 ## Review
 
 Notes are made on the picture. Comment drops a numbered pin where you click and opens a note beside it; Enter adds it, Shift+Enter starts a new line, and Esc discards it. Draw keeps each stroke on the picture until you add the note. You can switch to Agent chat and type a follow-up while the note stays open. A drawing needs no words. Set end ends a note at the playhead, so it covers a range. Clicking the picture again before adding a note moves its pin and keeps what you typed and drew. The tool stays armed, so the next click starts the next note while the last one saves. A note that fails to save reopens with the reason. Saved notes keep their pins and strokes on the picture while the playhead is on their frame or range, and clicking a pin shows the note in Review. Pins on the picture, dots on the ruler, and rows in Review share one number per note.

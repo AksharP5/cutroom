@@ -36,6 +36,7 @@ import type { ViewState } from "./view";
 import { clipVisible } from "../../shared/timeline/tracks";
 import type { TrackMix } from "../../shared/timeline/tracks";
 import type { CaptionLine, CaptionLines } from "./captions";
+import type { BeatsOf } from "../../shared/timeline/beats";
 
 export interface BodyScene {
   rows: readonly Row[];
@@ -128,6 +129,8 @@ const LINE_MIN = 4;
 /** Lines this close at that scale draw as one stretch. */
 const LINE_JOIN = 2;
 const LINE_INSET = 4;
+/** Beats closer than this leave some out, so a song at Fit shows its pulse rather than a solid band. */
+const BEAT_GAP = 6;
 const bucketSeconds = (level: number) =>
   peakLevels[level]! / mediaSettings.peakSampleRate;
 
@@ -172,6 +175,7 @@ export function createBodies(
     line: token("--clip-comp-head"),
     lineText: token("--clip-comp-text"),
     lineSize: parseFloat(token("--type-lane")),
+    beat: token("--clip-beat"),
     lineFamily: token("--font-sans"),
     radius: parseFloat(token("--radius-clip")),
     railColor: {
@@ -208,6 +212,7 @@ export function createBodies(
 
   let scene: BodyScene | null = null;
   let captions: CaptionLines = new Map();
+  let beats: BeatsOf | null = null;
   /**
    * Each caption line's words with the widths of its first word, first two words and so on, in the
    * font they were measured in, and the words it showed last.
@@ -815,6 +820,8 @@ export function createBodies(
       ctx.globalAlpha = alpha;
       waves = paths();
       const corners: [number, number][] = [];
+      const ticks: { x: number; y0: number; y1: number; strength: number }[] =
+        [];
       const rounded = new Path2D();
       /** Cuts a clip's own corners out of the media over it, whose tiles are square. */
       const round = (x0: number, x1: number, y0: number, y1: number) => {
@@ -1024,6 +1031,22 @@ export function createBodies(
             pictured,
             rowRole,
           );
+        if (beats && clip.hasAudio) {
+          let last = -Infinity;
+          for (const { frame, strength } of beats(placed)) {
+            const at = Math.round((frame * ppf + x) * dpr) - originX;
+            if (at >= width) break;
+            if (at - last < BEAT_GAP * dpr) continue;
+            last = at;
+            if (at < 0) continue;
+            ticks.push({
+              x: at,
+              y0: clipTop,
+              y1: clipBottom,
+              strength: clip.enabled ? strength : strength / 2,
+            });
+          }
+        }
         if (!pictured && !floor) continue;
         if (wide)
           round(x0, x1, clipTop - Math.round(tokens.rail * dpr), clipBottom);
@@ -1041,6 +1064,12 @@ export function createBodies(
           ctx.fill(waves[state][kind]);
         }
       dim(false);
+      ctx.fillStyle = tokens.beat;
+      for (const { x, y0, y1, strength } of ticks) {
+        ctx.globalAlpha = alpha * (0.35 + 0.65 * strength);
+        ctx.fillRect(x, y0, hair, y1 - y0);
+      }
+      ctx.globalAlpha = alpha;
       // The clips' rounded bottom corners, which tiles and floor waves would cover.
       for (const [x, y] of corners) ctx.clearRect(x, y - hair, hair, hair);
       ctx.globalAlpha = 1;
@@ -1185,6 +1214,12 @@ export function createBodies(
     /** Each captions clip's lines, drawn along the bottom of its body. */
     captions(next: CaptionLines) {
       captions = next;
+      paint();
+    },
+    /** The beats each clip plays, drawn as lines through its body. */
+    beats(next: BeatsOf | null) {
+      if (beats === next) return;
+      beats = next;
       paint();
     },
     /** The clips to draw. An edit made while the view rests asks for the frames it uncovers. */
