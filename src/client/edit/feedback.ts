@@ -1,7 +1,6 @@
 import type {
   Clip,
   Command,
-  CutMark,
   Timeline,
   TimelineView,
 } from "../../shared/timeline/schema";
@@ -129,7 +128,7 @@ function clipContent(
 export function outsideChanges(
   before: TimelineView,
   after: TimelineView & {
-    humanCuts?: { clipIds: string[]; marks: CutMark[] }[];
+    humanShifts?: [clipId: string, by: number][];
   },
   clipsOnly = false,
 ) {
@@ -145,35 +144,18 @@ export function outsideChanges(
   );
   const next = new Map(after.timeline.clips.map((clip) => [clip.id, clip]));
   const changes = new Map<string, "moved" | "added" | "deleted" | "updated">();
-  const starts = new Map<string, number>();
-  // The ledger drops old rows. An Undo inside the retained history, however,
-  // means the new cuts alone cannot account for the difference.
-  const prior = before.reviewEntries ?? [];
-  const active = after.reviewEntries ?? [];
-  const offset = prior.length ? prior.indexOf(active[0]!) : 0;
-  if (
-    after.humanCuts &&
-    offset >= 0 &&
-    prior.slice(offset).every((id, i) => active[i] === id)
-  ) {
-    for (const { clipIds, marks } of after.humanCuts)
-      for (const id of clipIds) {
-        let start = starts.get(id) ?? previous.get(id)?.start;
-        if (start === undefined) continue;
-        for (const { frame, length } of marks)
-          if (length && start >= frame + length) start -= length;
-        starts.set(id, start);
-      }
-  }
+  const shifts = new Map(after.humanShifts);
   for (const [id, clip] of previous) {
     const to = next.get(id);
     if (!to) {
       changes.set(id, "deleted");
       continue;
     }
+    // A clip the owner's edits only carried along is where they left it, unless something else
+    // moved it too.
     const start =
       clip.start !== to.start && !authors.has(id)
-        ? (starts.get(id) ?? clip.start)
+        ? clip.start + (shifts.get(id) ?? 0)
         : clip.start;
     if (clipContent(clip, start) !== clipContent(to))
       changes.set(
