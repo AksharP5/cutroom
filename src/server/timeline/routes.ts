@@ -174,6 +174,7 @@ import {
   resizeHosts,
 } from "../captions/project";
 import { linkedBoxes } from "../hyperframes/linkedFootage";
+import { slowExportNotice } from "../hyperframes/browserFrames";
 import {
   TimelineReplyFormatSchema,
   agentEditReply,
@@ -1086,6 +1087,18 @@ export function createTimelineRoutes(
       ...readBack,
     });
     const { timeline: written } = writtenSource;
+    if (
+      agent &&
+      isTimelinePath(composition) &&
+      batch.commands.some((command) => "grade" in command && command.grade)
+    ) {
+      const notice = await slowExportNotice(
+        current.parsed,
+        writtenSource,
+        project.path,
+      );
+      if (notice) notices.add(notice);
+    }
     let audioTail: TimelineView["audioTail"];
     if (
       applied.some(
