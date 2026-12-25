@@ -1,3 +1,4 @@
+// Modified by Cutroom for a limiter without an attack.
 /**
  * Named starting points for the FX rack.
  *
@@ -104,7 +105,7 @@ export const HF_AUDIO_FX_PRESETS: readonly HfAudioFxPreset[] = [
         params: { threshold: -20, ratio: 3, attack: 12, release: 180, makeup: 3 },
       },
       { type: "peaking", label: "Add Clarity", params: { frequency: 3000, gain: 2.5, q: 1 } },
-      { type: "limiter", label: "Peak Ceiling", params: { limit: -1, attack: 5, release: 50 } },
+      { type: "limiter", label: "Peak Ceiling", params: { limit: -1, release: 50 } },
     ],
   ),
   preset(
@@ -123,7 +124,7 @@ export const HF_AUDIO_FX_PRESETS: readonly HfAudioFxPreset[] = [
       { type: "peaking", label: "Add Clarity", params: { frequency: 2500, gain: 3, q: 0.9 } },
       { type: "highshelf", label: "Add Air", params: { frequency: 8000, gain: 2 } },
       { type: "saturate", label: "Warmth", params: { type: "tanh", threshold: -12, output: 0 } },
-      { type: "limiter", label: "Peak Ceiling", params: { limit: -1, attack: 5, release: 60 } },
+      { type: "limiter", label: "Peak Ceiling", params: { limit: -1, release: 60 } },
     ],
   ),
   preset(
