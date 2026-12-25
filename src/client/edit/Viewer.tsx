@@ -888,6 +888,12 @@ export function Viewer({
             deadline: readyDeadline,
           });
         try {
+          const { kind } = useTransport.getState().state;
+          // Without the footage pipeline a playing page can take an edit further ahead.
+          const playing =
+            kind === "playing" &&
+            !usePipeline.getState().active &&
+            change.path === ROOT_COMPOSITION;
           if (
             picture &&
             unconfirmedClipPage.current !== picture.gen &&
@@ -900,7 +906,7 @@ export function Viewer({
               change.path === PROJECT_DOCUMENT_PATH) &&
             documentCompositions.current.get(picture.gen) ===
               ROOT_COMPOSITION &&
-            useTransport.getState().state.kind === "stopped" &&
+            (kind === "stopped" || playing) &&
             !editPicture()
           ) {
             const timing = new AbortController();
@@ -912,11 +918,12 @@ export function Viewer({
             let started = false;
             const stop = useTransport.subscribe((state) => {
               // The page finishes an update it has started, even once Play stops waiting for it.
-              if (started && state.state.kind === "playing") return;
+              if (started && (playing || state.state.kind === "playing"))
+                return;
               // It finishes one before the playhead moves too.
               if (
-                state.state.kind !== "stopped" &&
-                state.state.kind !== "scrubbing"
+                state.state.kind !== kind &&
+                (playing || state.state.kind !== "scrubbing")
               )
                 timing.abort();
             });
@@ -932,10 +939,12 @@ export function Viewer({
             try {
               if (
                 await preview.updateTiming(
-                  () => {
-                    const { frame, fps } = useTransport.getState();
-                    return frameTime(frame, fps);
-                  },
+                  playing
+                    ? null
+                    : () => {
+                        const { frame, fps } = useTransport.getState();
+                        return frameTime(frame, fps);
+                      },
                   timingSignal,
                   isLatest,
                   landed,
@@ -947,7 +956,7 @@ export function Viewer({
                   },
                 )
               ) {
-                // The update drew the playhead's frame, so this document is current.
+                // The page shows the edit at the playhead, so this document is current.
                 pins.current.delete(picture.gen);
                 showCaptionLine.current?.();
                 transition({
