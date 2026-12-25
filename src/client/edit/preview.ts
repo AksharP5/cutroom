@@ -55,6 +55,8 @@ import { seekQueue } from "./seekQueue";
 import { writeGrade } from "../../shared/timeline/grade";
 import type { Grade } from "../../shared/timeline/grade";
 import type { Clip } from "../../shared/timeline/schema";
+import { mixSilences, trackMix } from "../../shared/timeline/tracks";
+import { useTimeline } from "./timeline";
 
 export const usePositionWarning = create<{
   warning: {
@@ -899,6 +901,41 @@ export function connectPreview(
       send("mix-draft", { strip, volume });
   };
   mixTargets.add(mixDraft);
+  const silentStrips = () => {
+    const { view, projectId } = useTimeline.getState();
+    if (
+      !view ||
+      projectId !== mixScope.projectId ||
+      view.composition !== mixScope.composition
+    )
+      return null;
+    const { clips, authoredAudioGroups: buses = [] } = view.timeline;
+    const mix = trackMix(view.timeline);
+    const heard = new Set(
+      clips
+        .filter((clip) => !mixSilences(mix, clip))
+        .map((clip) => clip.authoredAudioGroupId),
+    );
+    return new Set([
+      ...[...mix.muted].map((index) => `track:${index}`),
+      ...buses
+        .filter(({ id, muted }) => muted || !heard.has(id))
+        .map(({ id }) => `bus:${id}`),
+    ]);
+  };
+  // A mute or solo is heard at once; the saved mix reaches the document later.
+  let silent = silentStrips() ?? new Set<string>();
+  const unfollowSilence = useTimeline.subscribe(
+    ({ view }, { view: before }) => {
+      if (view?.timeline === before?.timeline) return;
+      const next = silentStrips();
+      if (!next) return;
+      for (const strip of new Set([...silent, ...next]))
+        if (silent.has(strip) !== next.has(strip))
+          send("mix-silence", { strip, silent: next.has(strip) });
+      silent = next;
+    },
+  );
   let unwatchStripMetering = () => {};
   let unfollowBypass = () => {};
   const observe = (clipId: string | null) =>
@@ -984,6 +1021,7 @@ export function connectPreview(
     if (textTargets.delete(words) && !textTargets.size) textDraft = null;
     regionTargets.delete(region);
     mixTargets.delete(mixDraft);
+    unfollowSilence();
     if (gradeTargets.delete(grade) && !gradeTargets.size)
       updateGradeDraft(null);
     unfollowBypass();

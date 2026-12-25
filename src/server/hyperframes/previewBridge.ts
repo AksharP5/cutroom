@@ -114,6 +114,8 @@ interface PreviewWindow extends DiagnosticWindow {
       };
       /** Cutroom's adapter: a group's fader, or Main's trim when the id is null. */
       fade(id: string | null, gain: number): void;
+      /** Mutes a group without moving its fader. */
+      silence(id: string, silent: boolean): void;
       /** Where automation holds each of these groups' faders now. */
       faders(ids: string[]): Record<string, number>;
       /** Peaks of clips entering a bus, by their track index. */
@@ -1803,6 +1805,15 @@ function installPreviewBridge(
     if (group?.tagName.toLowerCase() !== "hf-audio-group") return null;
     const track = group.getAttribute("data-cutroom-track");
     return track === null ? `bus:${id}` : `track:${track}`;
+  };
+  /** The group a strip's key names, or null for Main. */
+  const groupOf = (strip: string) => {
+    const [kind, key = ""] = strip.split(/:(.*)/s);
+    if (kind === "bus") return key;
+    if (kind !== "track") return null;
+    return document.querySelector(
+      `hf-audio-group[data-cutroom-track="${CSS.escape(key)}"]`,
+    )?.id;
   };
   const levels = () => {
     if (!metering) return;
@@ -4835,6 +4846,19 @@ function installPreviewBridge(
         adjustment.resize(data.scale);
       return;
     }
+    // A strip muted or soloed: heard now, before the saved mix arrives.
+    if (data.action === "mix-silence") {
+      if (
+        !("strip" in data) ||
+        typeof data.strip !== "string" ||
+        !("silent" in data) ||
+        typeof data.silent !== "boolean"
+      )
+        return;
+      const group = groupOf(data.strip);
+      if (group) win.__hf?.audioMeter?.silence(group, data.silent);
+      return;
+    }
     // A mixer fader on its way: heard now, saved on release. It never moves the playhead.
     if (data.action === "mix-draft") {
       if (
@@ -4846,17 +4870,9 @@ function installPreviewBridge(
         typeof data.strip !== "string"
       )
         return;
-      const [kind, key] = data.strip.split(/:(.*)/s);
-      const group =
-        kind === "track"
-          ? document.querySelector(
-              `hf-audio-group[data-cutroom-track="${CSS.escape(key ?? "")}"]`,
-            )?.id
-          : kind === "bus"
-            ? key
-            : null;
+      const group = groupOf(data.strip);
       if (group) win.__hf?.audioMeter?.fade(group, data.volume);
-      if (kind !== "main") return;
+      if (data.strip !== "main") return;
       // Main's draft is its whole gain. This document already plays its saved Main gain, the
       // last gain on the root's chain that `data-cutroom-main-gain` names (`readMain`), so the
       // trim after the chain makes up the difference.
