@@ -22,7 +22,7 @@ export function registerLayerTextTools(
     "layer_text_list",
     {
       description:
-        "List the authored text layers inside one timed graphic, their IDs and source-only reasons, and the exact version required by layer_text_update. Use the containing timeline's HTML composition and clip ID.",
+        "List what is inside one timed graphic, and the exact version required by layer_text_update. parts holds every element in source order with its words and look, and layers only the text ones with an authored ID. reason says why words can only change in Source. Use the containing timeline's HTML composition and clip ID.",
       inputSchema: LayerTextQuerySchema.extend({ projectId }),
       outputSchema,
       annotations: {
@@ -38,7 +38,7 @@ export function registerLayerTextTools(
     "layer_text_update",
     {
       description:
-        "Replace one existing plain-text child layer's words as one editor Undo step. Use the layerId and expectedVersion from layer_text_list. The parent clip must be unlocked. Newlines become line breaks. Read again after a conflict.",
+        "Change one part of a timed graphic as one editor Undo step: its words (text), its look (style) or its opacity. Use a part's or layer's id as layerId, and expectedVersion, from layer_text_list. The parent clip must be unlocked. Newlines become line breaks. Read again after a conflict.",
       inputSchema: LayerTextUpdateSchema.extend({ projectId }),
       outputSchema,
       annotations: {

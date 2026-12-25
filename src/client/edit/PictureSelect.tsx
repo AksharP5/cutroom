@@ -14,7 +14,7 @@ import {
   emptySelection,
   keyframeKey,
 } from "../timeline/selection";
-import { useWorkspace } from "../workspace";
+import { showToast, useWorkspace } from "../workspace";
 import { sameValue } from "./anchors";
 import { inspectorSubject, selectedGroup } from "./inspector/fields";
 import {
@@ -61,6 +61,7 @@ import {
 } from "./preview";
 import { selectKeyframes } from "./keyframeKeys";
 import { MotionPath, pathOrigin } from "./MotionPath";
+import { selectPart } from "./parts";
 import { openClipMenu } from "./openClipMenu";
 import { showHudAction } from "./hud";
 import {
@@ -388,6 +389,8 @@ export function PictureSelect({
     ? (inspectorSubject(view.timeline, selection)?.clip ?? null)
     : null;
   const clip = subject && !isAudioKind(subject.kind) ? subject : null;
+  const part =
+    clip && selection.part?.clip === clip.id ? selection.part.id : null;
   const locked = Boolean(
     clip &&
     view?.timeline.tracks.find((track) => track.index === clip.track)?.locked,
@@ -399,6 +402,7 @@ export function PictureSelect({
     active &&
     !armed &&
     clip !== null &&
+    part === null &&
     !locked &&
     !clip.adjustment &&
     !clip.scene &&
@@ -462,7 +466,10 @@ export function PictureSelect({
     // so the outline can join that paint rather than waiting for the inspector to render.
     const { view, selection } = useTimeline.getState();
     const clip = view ? inspectorSubject(view.timeline, selection)?.clip : null;
-    const box = shown?.clipId === clip?.id ? shown?.box : null;
+    const box =
+      shown?.clipId === clip?.id && shown?.part === (selection.part?.id ?? null)
+        ? shown.box
+        : null;
     element.hidden = !box;
     if (!box || !shown) return;
     element.dataset.outlined = shown.clipId;
@@ -488,7 +495,7 @@ export function PictureSelect({
     const found = pickable(view.timeline, hits);
     return pickHit(found, selectedUnder(found), cycle);
   };
-  /** Outlines that clip, unless the selection's outline already marks it. */
+  /** Outlines that clip or part, unless the selection's outline already marks it. */
   const drawHover = () => {
     const element = hoverOutline.current;
     if (!element) return;
@@ -497,13 +504,19 @@ export function PictureSelect({
     const selected = view
       ? inspectorSubject(view.timeline, selection)?.clip?.id
       : null;
-    element.hidden =
-      !hit ||
-      hit.clipId === selected ||
-      latest.current.group.some(({ id }) => id === hit.clipId);
-    if (!hit || element.hidden) return;
+    // Inside a clip, the pointer is over its parts instead.
+    const target =
+      hit?.clipId !== selected
+        ? latest.current.group.some(({ id }) => id === hit?.clipId)
+          ? null
+          : hit
+        : selection.part && hit?.part?.id !== selection.part.id
+          ? hit?.part
+          : null;
+    element.hidden = !target;
+    if (!hit || !target) return;
     element.dataset.outlined = hit.clipId;
-    placeOutline(element, hit.box, latest.current.scale);
+    placeOutline(element, target.box, latest.current.scale);
   };
   /** The move cursor says a drag from here moves a clip: the selected one, or the one outlined. */
   const aim = () => {
@@ -516,13 +529,17 @@ export function PictureSelect({
       return;
     const shown = pictureBox.current();
     const { clip, locked } = latest.current;
+    const { part } = useTimeline.getState().selection;
     // The selected clip's box is already known; any other clip waits for the preview's answer.
     const selected =
       !locked &&
+      !part &&
       shown?.box &&
       shown.clipId === clip?.id &&
       contains(shown.box, hover.current);
-    element.style.cursor = selected || hovered() ? "move" : "";
+    const hit = hovered();
+    element.style.cursor =
+      selected || (hit && !(part && hit.clipId === clip?.id)) ? "move" : "";
   };
   /** The picture under a resting pointer changed, or a press took over: its answer is stale. */
   const dropHover = () => {
@@ -558,6 +575,7 @@ export function PictureSelect({
   }, [
     clip?.id,
     group,
+    part,
     scale.x,
     scale.y,
     box.left,
@@ -779,7 +797,12 @@ export function PictureSelect({
     // The promoted preview just measured this box. Draw it with selection rather than waiting
     // for a second bridge round trip; ordinary observation keeps following it afterward.
     if (hit && inspectorSubject(view.timeline, next)?.clip?.id === hit.clipId)
-      pictureBox.publish({ clipId: hit.clipId, box: hit.box });
+      pictureBox.publish({ clipId: hit.clipId, part: null, box: hit.box });
+  };
+  const pickPart = (clipId: string, part: NonNullable<PictureHit["part"]>) => {
+    surface.current?.blur();
+    selectPart(clipId, part.id);
+    pictureBox.publish({ clipId, part: part.id, box: part.box });
   };
 
   /** Goes to a pressed point's keyframe. A click selects it alone, and a drag keeps it selected. */
@@ -853,9 +876,23 @@ export function PictureSelect({
           );
           return;
         }
+        if (
+          hit?.part &&
+          !current.toggle &&
+          useTimeline.getState().selection.part?.clip === hit.clipId
+        ) {
+          pickPart(hit.clipId, hit.part);
+          return;
+        }
         // A click that picks something else, or nothing, leaves the arrows with the playhead.
         // The picture takes them once the selected clip itself is grabbed.
-        if (hit && hit.clipId === clip?.id && !current.toggle) grab();
+        if (
+          hit &&
+          hit.clipId === clip?.id &&
+          !current.toggle &&
+          !useTimeline.getState().selection.part
+        )
+          grab();
         else surface.current?.blur();
         select(hit, current.toggle);
         return;
@@ -867,6 +904,15 @@ export function PictureSelect({
         if (current.released) end(false);
         else current.idle = true;
         surface.current?.blur();
+        return;
+      }
+      if (!armed && useTimeline.getState().selection.part?.clip === target.id) {
+        if (current.released) end(false);
+        else current.idle = true;
+        showToast("Press Esc to move the whole clip.", null, {
+          tone: "info",
+          transient: true,
+        });
         return;
       }
       const { group } = latest.current;
@@ -1123,11 +1169,13 @@ export function PictureSelect({
       aria-label="Picture"
       aria-describedby="edit-select-help"
       title={
-        active && clip
-          ? `Drag to move, a corner to scale, or just outside a corner to rotate. Click the selected clip again to nudge with arrow keys.${clip.text === null ? "" : " Double-click to edit its text."}`
-          : active && group.length > 1
-            ? "Drag to move the selected clips together."
-            : undefined
+        active && part !== null
+          ? "Click another part to pick it, or double-click this one to edit its words. Esc goes back to the clip."
+          : active && clip
+            ? `Drag to move, a corner to scale, or just outside a corner to rotate. Click the selected clip again to nudge with arrow keys.${clip.kind !== "element" ? "" : clip.text === null ? " Double-click a part of it to edit that part." : " Double-click to edit its text."}`
+            : active && group.length > 1
+              ? "Drag to move the selected clips together."
+              : undefined
       }
       data-active={active || undefined}
       tabIndex={active ? 0 : -1}
@@ -1359,6 +1407,14 @@ export function PictureSelect({
             const matched = selected
               ? hits.find((hit) => hit.clipId === selected.id)
               : undefined;
+            // The first double-click goes inside a graphic. On a part already picked, it edits its words.
+            if (selected && matched?.part && !selected.adjustment) {
+              useWorkspace.setState({ inspector: true });
+              if (selection.part?.id === matched.part.id)
+                useTextEdit.setState({ clipId: selected.id });
+              else pickPart(selected.id, matched.part);
+              return;
+            }
             if (selected && selected.text !== null && matched) {
               useWorkspace.setState({ inspector: true });
               useTextEdit.setState({ clipId: selected.id });
@@ -1515,7 +1571,8 @@ export function PictureSelect({
         Click a clip to select it. Drag it, or click it again and use the arrow
         keys, to move it. Several selected clips move together. Drag a corner to
         scale it, or just outside a corner to rotate it. Drag a point on its
-        path to move that keyframe. Double-click a text clip to edit its words.
+        path to move that keyframe. Double-click a text clip to edit its words,
+        or a part of a graphic to edit that part.
       </span>
       <div ref={guides} className="edit-select-guides" aria-hidden="true">
         <i data-axis="x" hidden />
@@ -1572,7 +1629,7 @@ export function PictureSelect({
           <b key={name} data-corner={name} />
         ))}
       </div>
-      {clip?.keyframes?.position && !recording && (
+      {clip?.keyframes?.position && part === null && !recording && (
         <MotionPath
           clip={clip}
           local={() => playheadIn(clip)}

@@ -251,12 +251,13 @@ const cutroomTools: Record<
   layer_text_list: {
     verb: ["Listed", "Listing", "List"],
     kind: "project",
-    object: () => "text layers",
+    object: () => "a graphic's parts",
   },
   layer_text_update: {
     verb: edited,
     kind: "edit",
-    object: (target) => (target ? `text in ${target}` : "text in a layer"),
+    object: (target) =>
+      target ? `a part of ${target}` : "a part of a graphic",
   },
   motion_read: {
     verb: read,

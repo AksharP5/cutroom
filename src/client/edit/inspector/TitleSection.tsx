@@ -221,7 +221,10 @@ export function ColourFields({
   value,
   disabled,
   onCommit,
-}: ColourProps) {
+  onPreview,
+}: ColourProps & {
+  onPreview?(hex: string | null): void;
+}) {
   return (
     <>
       <ColourSwatch
@@ -229,6 +232,7 @@ export function ColourFields({
         value={value}
         disabled={disabled}
         onCommit={onCommit}
+        onPreview={onPreview}
       />
       <DraftField
         label={`${label} hex`}
@@ -522,11 +526,13 @@ export function AlphaColourFields({
   value,
   disabled,
   onCommit,
+  onPreview,
 }: {
   label: string;
   value: string;
   disabled: boolean;
   onCommit(value: string): void;
+  onPreview?(value: string | null): void;
 }) {
   const colour = value.slice(0, 7);
   const alpha = value.slice(7);
@@ -537,6 +543,9 @@ export function AlphaColourFields({
         value={colour}
         disabled={disabled}
         onCommit={(next) => onCommit(`${next}${alpha}`)}
+        onPreview={
+          onPreview && ((next) => onPreview(next && `${next}${alpha}`))
+        }
       />
       <DraftField
         label={`${label} opacity`}

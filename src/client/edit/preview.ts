@@ -92,6 +92,8 @@ export const usePreparing = create<{
 }));
 let preparingSource: HTMLIFrameElement | null = null;
 let observedClip: string | null = null;
+/** The part of that clip whose box is followed instead of the clip's. */
+let observedPart: string | null = null;
 let observedText: string | null = null;
 let observedTransform: DraftStyle | null = null;
 let warningSource: HTMLIFrameElement | null = null;
@@ -110,13 +112,16 @@ export function observePosition(
   clipId: string | null,
   text: string | null = null,
   transform: StyledTransform | null = null,
+  part: string | null = null,
 ) {
   observedClip = clipId;
+  observedPart = part;
   observedText = text;
   observedTransform = transform && draftStyle(transform, transform.style);
   useTextWarning.setState({ warning: null });
   usePositionWarning.setState({ warning: null });
-  if (pictureBox.current()?.clipId !== clipId) pictureBox.publish(null);
+  const shown = pictureBox.current();
+  if (shown?.clipId !== clipId || shown.part !== part) pictureBox.publish(null);
   publishFootage();
   for (const observe of observers) observe(clipId);
 }
@@ -131,12 +136,17 @@ export function followClips(clipIds: readonly string[]) {
   for (const observe of observers) observe(observedClip);
 }
 
-type ShownBox = { clipId: string; box: PictureBox | null };
+type ShownBox = {
+  clipId: string;
+  /** The part of the clip the box is around, or null for the whole clip. */
+  part: string | null;
+  box: PictureBox | null;
+};
 let shownBox: ShownBox | null = null;
 const followedBoxes = new Map<string, PictureBox | null>();
 const boxListeners = new Set<() => void>();
 /**
- * Where the observed clip is on the picture, in composition pixels. Boxes follow playback, so
+ * Where the observed clip or part is on the picture, in composition pixels. Boxes follow playback, so
  * they never enter React; only the promoted preview may publish them.
  */
 export const pictureBox = {
@@ -184,6 +194,7 @@ function publishFootage() {
     if (clipId && Object.hasOwn(footage.reserved, clipId))
       pictureBox.publish({
         clipId,
+        part: null,
         box:
           footage.layers.find((layer) => layer.clipId === clipId)?.box ?? null,
       });
@@ -217,7 +228,7 @@ let pictureTarget: {
   audition(version: number, listed: boolean): void;
 } | null = null;
 /** The clips under a point of the shown picture, topmost first, in composition pixels. */
-export async function hitPicture(x: number, y: number) {
+export async function hitPicture(x: number, y: number): Promise<PictureHit[]> {
   const target = pictureTarget;
   if (!target) return [];
   const { footage } = target;
@@ -458,6 +469,34 @@ export async function commitTextPreview(commit: () => Promise<boolean>) {
   if (textDraft !== draft) return;
   if (!accepted && draft) previewText(draft.clipId, null, draft.layerId);
   textDraft = null;
+}
+
+/** A part's inline CSS while its look is dragged; null values are left out of it. */
+type LookDraft = {
+  clipId: string;
+  partId: string;
+  style: Record<string, string | null> | null;
+};
+const lookTargets = new Set<(draft: LookDraft) => void>();
+let lookDraft: LookDraft | null = null;
+/** Null puts the part's saved look back. */
+export function previewLook(
+  clipId: string,
+  partId: string,
+  style: LookDraft["style"],
+) {
+  const draft = { clipId, partId, style };
+  lookDraft = style && draft;
+  for (const target of lookTargets) target(draft);
+}
+
+export async function commitLookPreview(commit: () => Promise<boolean>) {
+  const draft = lookDraft;
+  const accepted = await commit();
+  // The saved document has the drafted look; an earlier commit never clears a later draft.
+  if (lookDraft !== draft) return;
+  if (!accepted && draft) previewLook(draft.clipId, draft.partId, null);
+  lookDraft = null;
 }
 
 /**
@@ -708,12 +747,14 @@ export function connectPreview(
       if (box.success) {
         if (
           frame === warningSource &&
-          (box.data.clipId === observedClip ||
+          ((box.data.clipId === observedClip &&
+            box.data.partId === observedPart) ||
             followedClips.includes(box.data.clipId)) &&
           !Object.hasOwn(picture.footage?.reserved ?? {}, box.data.clipId)
         )
           pictureBox.publish({
             clipId: box.data.clipId,
+            part: box.data.partId,
             box: box.data.box,
           });
         return;
@@ -948,6 +989,9 @@ export function connectPreview(
   const words = (draft: TextDraft) => {
     send("text", draft);
   };
+  const look = (draft: LookDraft) => {
+    send("look", draft);
+  };
   const region = (draft: RegionDraft) => {
     send("region", draft);
   };
@@ -972,6 +1016,7 @@ export function connectPreview(
     send("observe-position", {
       clipId,
       followed: followedClips,
+      partId: observedPart,
       text: observedText,
       transform: observedTransform,
     });
@@ -1050,6 +1095,7 @@ export function connectPreview(
     if (keyframeTargets.delete(keyframe) && !keyframeTargets.size)
       keyframeDraft = null;
     if (textTargets.delete(words) && !textTargets.size) textDraft = null;
+    if (lookTargets.delete(look) && !lookTargets.size) lookDraft = null;
     regionTargets.delete(region);
     mixTargets.delete(mixDraft);
     if (gradeTargets.delete(grade) && !gradeTargets.size)
@@ -1265,6 +1311,7 @@ export function connectPreview(
       transformTargets.add(transform);
       keyframeTargets.add(keyframe);
       textTargets.add(words);
+      lookTargets.add(look);
       regionTargets.add(region);
       // A region draft outlives saves: a new document takes it before it is shown.
       if (regionDraft.css) region({ ...regionDraft, seek: true });
@@ -1277,17 +1324,20 @@ export function connectPreview(
       let shownTransform: TransformDraft | null;
       let shownKeyframe: KeyframeDraft | null;
       let shownText: TextDraft | null;
+      let shownLook: LookDraft | null;
       let shownGrade: GradeDraft | null;
       do {
         shown = positionDraft;
         shownTransform = transformDraft;
         shownKeyframe = keyframeDraft;
         shownText = textDraft;
+        shownLook = lookDraft;
         shownGrade = usePreviewGrade.getState().draft;
         if (shown) position(shown);
         if (shownTransform) transform(shownTransform);
         if (shownKeyframe) keyframe(shownKeyframe);
         if (shownText) words(shownText);
+        if (shownLook) look(shownLook);
         if (shownGrade) grade(shownGrade);
         await request("paint");
         closing.signal.throwIfAborted();
@@ -1296,6 +1346,7 @@ export function connectPreview(
         shownTransform !== transformDraft ||
         shownKeyframe !== keyframeDraft ||
         shownText !== textDraft ||
+        shownLook !== lookDraft ||
         shownGrade !== usePreviewGrade.getState().draft
       );
       // A candidate follows a drag already under way before it can replace the picture.

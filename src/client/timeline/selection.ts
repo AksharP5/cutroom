@@ -33,6 +33,8 @@ export interface Selection {
   scene?: FrameRange & { clips: readonly Clip[] };
   /** Keyframes of one selected clip, which Delete, copy, paste and nudge act on instead of it. */
   keyframes?: { clip: string; keys: ReadonlySet<KeyframeKey> };
+  /** An element inside the one selected graphic, which the inspector and the picture show instead. */
+  part?: { clip: string; id: string };
 }
 
 export interface EditPoint {
@@ -443,7 +445,7 @@ export function pruneSelection(
       .filter((clip) => current.ids.has(clip.id))
       .map((clip) => clip.id),
   );
-  const { keyframes } = current;
+  const { keyframes, part } = current;
   const tracks =
     keyframes &&
     ids.has(keyframes.clip) &&
@@ -466,5 +468,6 @@ export function pruneSelection(
     ids,
     anchor: current.anchor && ids.has(current.anchor) ? current.anchor : null,
     ...(keyframes && keys.size && { keyframes: { ...keyframes, keys } }),
+    ...(part && ids.has(part.clip) && { part }),
   };
 }

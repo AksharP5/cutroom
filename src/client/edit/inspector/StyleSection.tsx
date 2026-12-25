@@ -11,7 +11,6 @@ import type {
 } from "../../../shared/timeline/elementStyle";
 import type { Clip, Fps } from "../../../shared/timeline/schema";
 import { SelectMenu } from "../../components/SelectMenu";
-import { editTimeline } from "../timeline";
 import { FontMenu, WEIGHT_LABELS } from "./FontMenu";
 import { AlphaColourFields, Row } from "./TitleSection";
 import { FieldRow, ValueCell, ValueField } from "./ValueField";
@@ -50,16 +49,34 @@ const auto = (what: string) =>
 
 type Props = {
   projectId: string;
-  clip: Clip;
+  /** A clip, or a part of a graphic, which has the same look. */
+  clip: Pick<Clip, "id" | "kind" | "text" | "style">;
   fps: Fps;
   disabled: boolean;
+  /** One change per control, so each is one undo step. */
+  onEdit(change: ElementStyleEdit): void;
+  /** Hears a value while it is dragged or stepped, and null when the saved one stands. */
+  onDraft?(change: ElementStyleEdit | null): void;
 };
 
-/** One `setClip.style` per control, so each change is one undo step. */
-const edit = (projectId: string, clip: Clip, style: ElementStyleEdit) =>
-  void editTimeline(projectId, "Edit style", () => [
-    { type: "setClip", clipId: clip.id, style },
-  ]);
+/** A number field's live handlers, for a look that is drawn while it is dragged. */
+const live = (
+  onDraft: Props["onDraft"],
+  change: (value: number) => ElementStyleEdit,
+) =>
+  onDraft && {
+    onPreview: (value: number) => onDraft(change(value)),
+    onCancel: () => onDraft(null),
+  };
+/** The same for a colour, whose picker reports null once it is back where it started. */
+const pick = (
+  onDraft: Props["onDraft"],
+  change: (colour: string) => ElementStyleEdit,
+) =>
+  onDraft && {
+    onPreview: (colour: string | null) =>
+      onDraft(colour === null ? null : change(colour)),
+  };
 
 /** A colour that may carry alpha, edited as colour and opacity. Opaque values drop their alpha. */
 function ColourRow({
@@ -68,12 +85,14 @@ function ColourRow({
   initial,
   disabled,
   onCommit,
+  onPreview,
 }: {
   label: string;
   value: string | undefined;
   initial: string;
   disabled: boolean;
   onCommit(value: string | null): void;
+  onPreview?(value: string | null): void;
 }) {
   return (
     <Row label={label}>
@@ -91,6 +110,7 @@ function ColourRow({
           value={value}
           disabled={disabled}
           onCommit={onCommit}
+          onPreview={onPreview}
         />
       )}
     </Row>
@@ -102,11 +122,13 @@ function ColourFields({
   value,
   disabled,
   onCommit,
+  onPreview,
 }: {
   label: string;
   value: string;
   disabled: boolean;
   onCommit(value: string): void;
+  onPreview?(value: string | null): void;
 }) {
   return (
     <AlphaColourFields
@@ -116,6 +138,7 @@ function ColourFields({
       onCommit={(next) =>
         onCommit(next.endsWith("ff") ? next.slice(0, 7) : next)
       }
+      onPreview={onPreview}
     />
   );
 }
@@ -164,9 +187,10 @@ function TextStyleFields({
   fps,
   fonts,
   disabled,
+  onEdit: set,
+  onDraft,
 }: Props & { fonts: readonly string[] }) {
   const style = clip.style;
-  const set = (change: ElementStyleEdit) => edit(projectId, clip, change);
   return (
     <>
       <Row label="Font">
@@ -213,6 +237,7 @@ function TextStyleFields({
         tip={auto("Font size in composition pixels")}
         onReset={() => set({ fontSize: null })}
         onCommit={(fontSize) => set({ fontSize })}
+        {...live(onDraft, (fontSize) => ({ fontSize }))}
       />
       <ValueField
         key={`${clip.id}:tracking`}
@@ -227,6 +252,7 @@ function TextStyleFields({
         tip={auto("Space between letters, as a percentage of the font size")}
         onReset={() => set({ letterSpacing: null })}
         onCommit={(letterSpacing) => set({ letterSpacing })}
+        {...live(onDraft, (letterSpacing) => ({ letterSpacing }))}
       />
       <ValueField
         key={`${clip.id}:leading`}
@@ -241,6 +267,7 @@ function TextStyleFields({
         tip={auto("Line height, as a percentage of the font size")}
         onReset={() => set({ lineHeight: null })}
         onCommit={(lineHeight) => set({ lineHeight })}
+        {...live(onDraft, (lineHeight) => ({ lineHeight }))}
       />
       <ColourRow
         key={`${clip.id}:colour`}
@@ -249,6 +276,7 @@ function TextStyleFields({
         initial={DEFAULT_COLOUR}
         disabled={disabled}
         onCommit={(color) => set({ color })}
+        {...pick(onDraft, (color) => ({ color }))}
       />
       <ChoiceRow
         label="Align"
@@ -283,13 +311,14 @@ export function StyleSection({
   disabled,
   open,
   onToggle,
+  onEdit: set,
+  onDraft,
 }: Props & {
   fonts: readonly string[];
   open: boolean;
   onToggle(open: boolean): void;
 }) {
   const style = clip.style;
-  const set = (change: ElementStyleEdit) => edit(projectId, clip, change);
   const media = clip.kind === "video" || clip.kind === "image";
   const { fill, shadow } = style;
   const gradient = typeof fill === "object" ? fill : null;
@@ -324,6 +353,8 @@ export function StyleSection({
           fps={fps}
           fonts={fonts}
           disabled={disabled}
+          onEdit={set}
+          onDraft={onDraft}
         />
       )}
       <FieldRow
@@ -345,6 +376,7 @@ export function StyleSection({
             disabled={disabled}
             tip={auto(`Layout ${field} in composition pixels`)}
             onCommit={(value) => set({ [field]: value })}
+            {...live(onDraft, (value) => ({ [field]: value }))}
           />
         ))}
       </FieldRow>
@@ -390,6 +422,7 @@ export function StyleSection({
             value={fill}
             disabled={disabled}
             onCommit={(next) => set({ fill: next })}
+            {...pick(onDraft, (fill) => ({ fill }))}
           />
         </Row>
       )}
@@ -405,6 +438,9 @@ export function StyleSection({
                 onCommit={(next) =>
                   set({ fill: { ...gradient, [stop]: next } })
                 }
+                {...pick(onDraft, (next) => ({
+                  fill: { ...gradient, [stop]: next },
+                }))}
               />
             </Row>
           ))}
@@ -420,6 +456,7 @@ export function StyleSection({
             onCommit={(angle) => {
               if (angle !== null) set({ fill: { ...gradient, angle } });
             }}
+            {...live(onDraft, (angle) => ({ fill: { ...gradient, angle } }))}
           />
         </>
       )}
@@ -435,6 +472,7 @@ export function StyleSection({
         tip={auto("Corner radius in composition pixels")}
         onReset={() => set({ borderRadius: null })}
         onCommit={(borderRadius) => set({ borderRadius })}
+        {...live(onDraft, (borderRadius) => ({ borderRadius }))}
       />
       <Row label="Shadow">
         <input
@@ -454,6 +492,7 @@ export function StyleSection({
             value={shadow.color}
             disabled={disabled}
             onCommit={(color) => set({ shadow: { ...shadow, color } })}
+            {...pick(onDraft, (color) => ({ shadow: { ...shadow, color } }))}
           />
         )}
       </Row>
@@ -476,6 +515,9 @@ export function StyleSection({
                   if (value !== null)
                     set({ shadow: { ...shadow, [axis]: value } });
                 }}
+                {...live(onDraft, (value) => ({
+                  shadow: { ...shadow, [axis]: value },
+                }))}
               />
             ))}
           </FieldRow>
@@ -491,6 +533,7 @@ export function StyleSection({
             onCommit={(blur) => {
               if (blur !== null) set({ shadow: { ...shadow, blur } });
             }}
+            {...live(onDraft, (blur) => ({ shadow: { ...shadow, blur } }))}
           />
         </>
       )}
@@ -506,6 +549,7 @@ export function StyleSection({
         tip={auto("Blur radius in composition pixels")}
         onReset={() => set({ blur: null })}
         onCommit={(blur) => set({ blur })}
+        {...live(onDraft, (blur) => ({ blur }))}
       />
     </details>
   );
