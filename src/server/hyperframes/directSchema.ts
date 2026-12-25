@@ -62,6 +62,23 @@ const SourceLayerSchema = z.object({
     .optional(),
   /** Absent for a plain full-frame clip, drawn as a straight copy of the source. */
   placement: PlacementSchema.optional(),
+  /**
+   * Where keyframes put the picture, in frame order and covering the run: from `start` to `end`,
+   * these replace the same fields of its placement.
+   */
+  moves: z
+    .array(
+      PlacementSchema.pick({
+        x: true,
+        y: true,
+        scaleX: true,
+        scaleY: true,
+        rotation: true,
+        opacity: true,
+      }).extend({ start: frame, end: frame }),
+    )
+    .min(1)
+    .optional(),
   /** A prepared cutout keeps its alpha even when its box fills the frame. */
   cutout: z.literal(true).optional(),
   /** How the placed picture mixes with the pictures beneath it, which cover the frame. */

@@ -324,11 +324,8 @@ test("a title over graded footage or b-roll keeps every frame on the source, swi
       ),
     )[2];
   expect(broll("scale:1.2")).toEqual([30, 60, "broll.mp4", "name", false]);
-  expect(broll("opacity:0.5")).toEqual([
-    30,
-    60,
-    "broll shows what lies beneath it",
-  ]);
+  // The footage shows through a faded cut, and a look over both waits for the blend.
+  expect(broll("opacity:0.5")).toEqual([30, 60, "broll.mp4", "name", false]);
 });
 
 test("a zoom punches into a full-frame video on the source, and a zoomed title or placed clip goes to the browser", () => {
@@ -383,7 +380,7 @@ test("a zoom punches into a full-frame video on the source, and a zoomed title o
     ]);
 });
 
-test("keyframes send only their own clip's frames to the browser, and a keyframed title keeps its layer", () => {
+test("keyframed crops send only their own clip's frames to the browser, and a keyframed title keeps its layer", () => {
   const title = titleAttributes(defaultTitle(fps), fps)
     .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
     .join("");
@@ -401,7 +398,27 @@ test("keyframes send only their own clip's frames to the browser, and a keyframe
     },
   });
   const plan = planDirectExport(
-    edit(html, [slide("name"), slide("b")]),
+    edit(html, [
+      slide("name"),
+      {
+        type: "setClip",
+        clipId: "b",
+        keyframes: {
+          crop: [
+            {
+              frame: 0,
+              value: { top: 0, right: 0, bottom: 0, left: 0 },
+              ease: "linear",
+            },
+            {
+              frame: 15,
+              value: { top: 40, right: 0, bottom: 0, left: 0 },
+              ease: "linear",
+            },
+          ],
+        },
+      },
+    ]),
     fps,
     null,
   );
@@ -420,7 +437,7 @@ test("keyframes send only their own clip's frames to the browser, and a keyframe
 });
 
 test("keyframes that punch into footage draw from the source while the picture covers the frame", () => {
-  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><video id="next" src="next.mp4" muted data-start="1" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video></main></body></html>`;
+  const html = `<!doctype html><html><head><style>body{background:#000}</style>${trackStackingStyle("main", [0])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><video id="next" src="next.mp4" muted data-start="1" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video></main></body></html>`;
   const plan = (x: number, scale: number) =>
     planDirectExport(
       edit(html, [
@@ -463,7 +480,8 @@ test("keyframes that punch into footage draw from the source while the picture c
     y: -90,
   });
   expect(next).toMatchObject({ kind: "source", src: "next.mp4", start: 30 });
-  // Moved further than the punch-in hides, or shrunk, it shows what lies beneath.
+  // Moved further than the punch-in hides, or shrunk, it shows what lies beneath. Once it rests, it
+  // draws where it stopped.
   for (const [x, scale] of [
     [170, 1.5],
     [0, 0.9],
@@ -471,11 +489,16 @@ test("keyframes that punch into footage draw from the source while the picture c
     expect(plan(x, scale)).toMatchObject({
       segments: [
         {
-          kind: "capture",
           start: 0,
-          end: 30,
-          reason: 'The motion on "talk" needs the browser',
+          end: 10,
+          placement: { beneath: "#000000" },
+          moves: Array.from({ length: 10 }, (_, at) => ({
+            start: at,
+            x: Number(((x * at) / 10).toFixed(4)),
+            scaleX: Number((1 + ((scale - 1) * at) / 10).toFixed(6)),
+          })),
         },
+        { start: 10, end: 30, placement: { x, scaleX: scale } },
         { kind: "source", start: 30 },
       ],
     });
@@ -652,10 +675,14 @@ test("a cross dissolve blends the cut it reveals from the source, each side grad
     ],
     [68, 120, "b.mp4", 1.2, null, null, 1],
   ]);
-  // A faded cut beneath shows what lies under it, so the browser draws the dissolve.
+  // A faded cut beneath shows the page, which the look must not grade.
   expect(
     runs(html([{ type: "setClip", clipId: "a", opacity: 0.5 }]))[1],
-  ).toEqual([53, 68, "a shows what lies beneath it"]);
+  ).toEqual([
+    53,
+    68,
+    "A colour adjustment grades a dissolve over the page colour",
+  ]);
   // Where the cuts leave bars, a title over the dissolve must not let the look grade the bars.
   const narrow = { scaleX: 0.8, scaleY: 0.8 };
   expect(
@@ -1035,7 +1062,7 @@ test("Inset keeps its fractional camera crop in both the export and viewer plans
   }
 });
 
-test("up to four placed pictures stack over the page colour, each unrotated and opaque", () => {
+test("up to four placed pictures stack over the page colour, turned or see-through ones too", () => {
   const under = (style = "", id = "under") =>
     second(0).replace('id="w"', `id="${id}"`).replace('100%"', `100%${style}"`);
   const stack = (html: string) => {
@@ -1081,12 +1108,11 @@ test("up to four placed pictures stack over the page colour, each unrotated and 
       }),
     ),
   ).toBe("More than four pictures show at once");
-  expect(stack(page({ body: under() + video("", ";opacity:0.5") }))).toBe(
-    "v shows what lies beneath it",
-  );
-  expect(
-    stack(page({ body: under() + video("", ";scale:0.5;rotate:5deg") })),
-  ).toBe("v is rotated over another picture");
+  for (const style of [";opacity:0.5", ";scale:0.5;rotate:5deg"])
+    expect(stack(page({ body: under() + video("", style) }))).toEqual([
+      "v.mp4 -",
+      "w.mp4 -",
+    ]);
   // A page without a known colour of its own shows the browser's default.
   expect(
     placed(
