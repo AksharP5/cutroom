@@ -172,9 +172,11 @@ export function coversFrame(placement: Placement, rect: Rect, frame: Size) {
   );
 }
 
-/** Whether what lies beneath shows through a picture's opacity in any frame. */
+/** Whether what lies beneath shows through a picture in any frame. */
 export const seeThrough = ({
   placement,
   moves,
-}: Pick<SourceLayer, "placement" | "moves">) =>
+  still,
+}: Pick<SourceLayer, "placement" | "moves" | "still">) =>
+  !!still?.translucent ||
   (moves ?? (placement ? [placement] : [])).some(({ opacity }) => opacity < 1);

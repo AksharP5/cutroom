@@ -679,6 +679,7 @@ function placed({
   onto,
   blend,
   opaque = false,
+  translucent = false,
 }: {
   index: number;
   fit: "contain" | "cover" | "fill";
@@ -698,6 +699,8 @@ function placed({
   blend?: BlendMode;
   /** The picture has no alpha of its own, as a video hasn't. */
   opaque?: boolean;
+  /** The picture's alpha varies, as a logo's does. */
+  translucent?: boolean;
 }) {
   const content = contentRect(fit, picture, frame);
   const shown = visibleRect(content, placement.crop, frame);
@@ -784,12 +787,16 @@ function placed({
           `pad=${frame.width}:${frame.height}:${inside.left}:${inside.top}:color=black@0`,
         ]
       : [];
+  // Resampled as it is, a clear pixel's own colour would bleed into the edge beside it.
+  const weigh = (filter: "premultiply" | "unpremultiply") =>
+    translucent ? [`${filter}=inplace=1`] : [];
   const picturePart = [
     ...before,
     ...(grading.length
       ? grading
       : ["scale=flags=accurate_rnd+full_chroma_int"]),
     "format=gbrap",
+    ...weigh("premultiply"),
     ...(crop.x ||
     crop.y ||
     crop.width !== picture.width ||
@@ -808,6 +815,7 @@ function placed({
           warp(corners),
           `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
         ]),
+    ...weigh("unpremultiply"),
     // The clip is now where it paints in the lower composite. Keep its alpha
     // while grading so the page backdrop shows through with its own colour.
     ...adjustments,
@@ -1133,6 +1141,7 @@ async function encodePartAttempt(
         hold: early ? hold : [],
         onto,
         blend: piece.blend,
+        translucent: still.translucent,
       });
     }
     // Dimming the finished picture spares it a trip through RGB, which would soften its colour.
