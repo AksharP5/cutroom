@@ -103,6 +103,8 @@ test("the list keeps valid blocks and components, says which can't be added, and
     // three.js from a CDN cannot load in preview or export; GSAP and its plugins can, locally.
     expect(byName.get("globe")?.disabled).toBe("Needs online scripts");
     expect(byName.get("eased")?.disabled).toBeUndefined();
+    // HyperFrames tags its demos as transitions too; only one checked over a cut stays one.
+    expect(byName.get("eased")?.category).toBe("demos");
     // Items are read at the release's commit, never at a tag that could move.
     expect(
       registry.state.requests.every(

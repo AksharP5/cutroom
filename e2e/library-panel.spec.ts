@@ -119,6 +119,14 @@ test("the Library tab browses, filters and adds items as clips, and Undo takes t
   await expect(rows).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath("added.png") });
 
+  // Demos leave Transitions for their own category, and each says so.
+  await page.getByRole("combobox", { name: "Category" }).click();
+  await page.getByRole("option", { name: "Transitions" }).click();
+  await expect(rows).toHaveText(["Fixture Wipe0:01"]);
+  await page.getByRole("combobox", { name: "Category" }).click();
+  await page.getByRole("option", { name: "Demos" }).click();
+  await expect(rows.first()).toContainText("Demo");
+
   // A drag from the row lands where the drop preview showed it.
   await page.getByRole("combobox", { name: "Category" }).click();
   await page.getByRole("option", { name: "Text effects" }).click();
@@ -280,7 +288,7 @@ test("an Undo pressed before a library add answers takes back that add, and an a
     .click({ button: "right" });
   await page.getByRole("menuitem", { name: "Place on top" }).click();
   add.release();
-  await expect.poll(placed).toEqual(["compositions/tr-fixture.html"]);
+  await expect.poll(placed).toEqual(["compositions/fade-through.html"]);
   await expect(
     page.getByText("The next history action changed. Use Undo or Redo again."),
   ).toHaveCount(0);

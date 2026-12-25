@@ -118,6 +118,8 @@ export function createLibraryRoutes(
         .map(({ hasPoster: _, cached: __, hidden: ___, ...item }) => ({
           ...item,
           duration: toFrames(item.duration ?? COMPONENT_SECONDS, fps),
+          cutAt:
+            item.cutAt === undefined ? undefined : toFrames(item.cutAt, fps),
           inProject: inProject.has(item.name),
         })),
     });

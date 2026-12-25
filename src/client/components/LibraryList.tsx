@@ -215,11 +215,16 @@ const LibraryRow = memo(function LibraryRow({
       {adding ? (
         <span className="library-status">Adding</span>
       ) : (
-        item.duration !== undefined && (
-          <span className="media-duration mono">
-            {durationLabel(item.duration)}
-          </span>
-        )
+        <>
+          {item.category === "demos" && (
+            <span className="library-status">Demo</span>
+          )}
+          {item.duration !== undefined && (
+            <span className="media-duration mono">
+              {durationLabel(item.duration)}
+            </span>
+          )}
+        </>
       )}
     </div>
   );

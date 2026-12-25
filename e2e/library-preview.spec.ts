@@ -195,7 +195,7 @@ test("a library item plays live in the source viewer, and its marked part places
   expect(errors).toEqual([]);
 });
 
-test("a transition dropped on a cut plays over both clips, centred on the track above", async ({
+test("a transition dropped on a cut plays over both clips, on the track above", async ({
   page,
   request,
 }) => {
@@ -240,10 +240,10 @@ test("a transition dropped on a cut plays over both clips, centred on the track 
   await expect
     .poll(async () =>
       (await timeline()).timeline.clips.find((clip) =>
-        clip.src?.endsWith("tr-fixture.html"),
+        clip.src?.endsWith("fade-through.html"),
       ),
     )
-    .toMatchObject({ start: 45, duration: 30, track: 1 });
+    .toMatchObject({ start: 49, duration: 30, track: 1 });
 });
 
 test("a preview that cannot be built says so and closes the source", async ({
