@@ -402,6 +402,41 @@ const failure = (action: () => unknown) => {
   throw new Error("Expected a timeline error.");
 };
 
+test("a clip inserted without a duration takes its file's or scene's length and says so", () => {
+  const notices: string[] = [];
+  const insert = (clip: object, fps = { num: 30, den: 1 }) =>
+    applyAll(
+      { ...timeline([]), fps },
+      [CommandSchema.parse({ type: "insert", track: 0, at: 0, clip })],
+      {
+        mediaLengths: new Map([["media/talk.mp4", 12.5]]),
+        sceneLengths: new Map([["intro.html", 4]]),
+        silentMedia: new Set(["media/talk.mp4"]),
+        onNotice: (notice) => notices.push(notice),
+      },
+    ).clips[0]!.duration;
+  const talk = { kind: "video", src: "media/talk.mp4" };
+  expect(insert(talk)).toBe(375);
+  expect(insert({ ...talk, mediaStart: 2 })).toBe(315);
+  expect(insert(talk, { num: 30_000, den: 1_001 })).toBe(374);
+  expect(insert({ kind: "composition", src: "intro.html" })).toBe(120);
+  expect(insert({ kind: "image", src: "still.png" })).toBe(150);
+  expect(insert({ kind: "title", text: "Ada" })).toBe(150);
+  expect(insert({ kind: "adjustment" })).toBe(90);
+  expect(notices[0]).toBe(
+    "talk.mp4 was given no duration and takes 375 frames, the whole file.",
+  );
+  expect(notices).toHaveLength(7);
+  expect(insert({ ...talk, duration: 30 })).toBe(30);
+  expect(notices).toHaveLength(7);
+  expect(() => insert({ ...talk, mediaStart: 12.5 })).toThrow(
+    "talk.mp4 ends at 12.5 seconds, so nothing plays from mediaStart 12.5.",
+  );
+  expect(() => insert({ kind: "audio", src: "other.wav" })).toThrow(
+    "Cutroom could not read how long other.wav is.",
+  );
+});
+
 test("insert refuses a video as an image and an image as a video", () => {
   const insert = (kind: "image" | "video", src: string) => () =>
     run(timeline([]), {
