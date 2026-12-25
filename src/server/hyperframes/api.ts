@@ -132,6 +132,7 @@ import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
 import { exportFolder, nextExportName, sidecarNames } from "./exportName";
 import { chaptersText } from "../timeline/chapters";
+import { mountedCaptions } from "../captions/mounted";
 import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
 import { exportResolve } from "../resolve/export";
@@ -1716,6 +1717,7 @@ export function createHyperframesApi(
       const html = await bundleToSingleHtml(dir, {
         ...PREVIEW_BUNDLE_OPTIONS,
         ...options,
+        transformMount: mountedCaptions,
         onRead: (path) => {
           options?.onRead?.(path);
           policy.read(path);

@@ -21,6 +21,7 @@ import {
   renderCaptions,
 } from "../src/server/captions/captions";
 import { createCaptionRoutes } from "../src/server/captions/routes";
+import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createLinter } from "../src/server/hyperframes/lint";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
@@ -934,6 +935,64 @@ test("captions read for a stretch give its lines across a split clip, and sendin
     expect(ending.layout.lines).toEqual([lines[2]!]);
     expect((await read("?from=2.2&to=2.4")).layout.lines).toEqual([]);
   } finally {
+    await fixture.close();
+  }
+});
+
+test("the preview gives each piece of razored captions only the lines it shows", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  const editor = createHyperframesApi(fixture.store, fixture.review);
+  fixture.app.route("/editor", editor);
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId, file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const pieces = async () => {
+      const response = await fixture.app.request(
+        `/editor/projects/${project.id}/preview`,
+      );
+      const { document } = parseSourceDocument(await response.text());
+      return [...document.querySelectorAll(".caption-stage")].map((stage) =>
+        [...stage.querySelectorAll(".caption-group")].map(
+          (line) => line.textContent,
+        ),
+      );
+    };
+    const all = ["Make room now.", "Cut this", "Keep going"];
+    expect(await pieces()).toEqual([all]);
+
+    // The razor lands inside the second line, which both of its pieces show.
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "split", clipIds: [clipId], at: 135 }],
+    });
+    expect(await pieces()).toEqual([
+      ["Make room now.", "Cut this"],
+      ["Cut this", "Keep going"],
+    ]);
+
+    // A stylesheet that counts the lines needs them all.
+    const path = join(project.path, file);
+    await writeFile(
+      path,
+      (await readFile(path, "utf8")).replace(
+        "</style>",
+        ".caption-group:nth-child(2){color:red}</style>",
+      ),
+    );
+    expect(await pieces()).toEqual([all, all]);
+  } finally {
+    await editor.dispose();
     await fixture.close();
   }
 });
