@@ -611,6 +611,62 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
   ).toEqual(files);
 });
 
+/** The clock, the label, the view switch and the buttons around Play each have their own room. */
+async function labelFits(page: Page, label: string, width: number) {
+  await page.setViewportSize({ width, height: 680 });
+  const places = () =>
+    page
+      .locator(".edit-page > .shell-bar")
+      .locator(
+        ".edit-now, .edit-duration, .vo-record-mark, .shell-view, .shell-transport button",
+      )
+      .filter({ visible: true })
+      .evaluateAll((parts) =>
+        parts.map((part) => {
+          const { left, right } = part.getBoundingClientRect();
+          return { name: part.className, left, right };
+        }),
+      );
+  await expect(page.locator(".vo-record-mark")).toHaveText(label);
+  await expect
+    .poll(async () =>
+      (await places()).flatMap(({ name, left }, i, all) =>
+        i > 0 && left < all[i - 1]!.right - 0.5
+          ? [`${name} starts ${all[i - 1]!.right - left} px early`]
+          : [],
+      ),
+    )
+    .toEqual([]);
+}
+
+test("the Recording label fits beside the buttons in a small window", async ({
+  page,
+  request,
+}, info) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Small window", duration: 60 },
+      })
+    ).json(),
+  );
+  await page.setViewportSize({ width: 1000, height: 680 });
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  const place = await play.boundingBox();
+  await page.keyboard.press("Control+Alt+Shift+V");
+  await expect(recordingMark(page)).toBeVisible();
+  await labelFits(page, "Recording", 1000);
+  expect(await play.boundingBox()).toEqual(place);
+  await page.screenshot({ path: info.outputPath("small.png") });
+  for (const width of [1100, 1280, 1440, 1600])
+    await labelFits(page, "Recording", width);
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
+  for (const width of [800, 900, 1000])
+    await labelFits(page, "Recording", width);
+});
+
 test("a take says Starting until playback moves, and keeps everything said once it says Recording", async ({
   page,
   request,
@@ -676,6 +732,8 @@ test("a take says Starting until playback moves, and keeps everything said once 
   await page.waitForTimeout(500);
   await expect(starting).toBeVisible();
   await page.screenshot({ path: info.outputPath("starting.png") });
+  await labelFits(page, "Starting", 1000);
+  await page.screenshot({ path: info.outputPath("starting-small.png") });
   await expect(recording).toHaveCount(0);
   await expect(toast).toHaveCount(0);
   await expect(page.getByLabel("Recording voiceover take")).toHaveCount(0);
