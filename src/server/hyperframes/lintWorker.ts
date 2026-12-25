@@ -28,6 +28,7 @@ const MANAGED_AUTHORING_LINTS: ReadonlySet<string> = new Set([
   "composition_file_too_large",
   "timeline_track_too_dense",
   "missing_timeline_registry",
+  "nested_structure_needs_subcomposition",
 ]);
 
 /** Ids of Cutroom's adjustment layers, whose grade applies to the tracks beneath them. */
