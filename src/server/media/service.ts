@@ -5,6 +5,7 @@ import {
   rename,
   rm,
   stat,
+  statfs,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -174,6 +175,8 @@ export type OriginalSounds = Map<string, true | (() => Promise<boolean>)>;
 export type RampPins = { hold(file: string): void; release(): void };
 const RUNS = "ramp-runs";
 const CACHE_KEEP_MS = 24 * 60 * 60 * 1000;
+/** Room previews past the budget leave on the disk, for saves, history and an export. */
+const DISK_ROOM = 5 * 2 ** 30;
 
 export function createMediaService(
   options: {
@@ -182,6 +185,8 @@ export function createMediaService(
     failureTtlMs?: number;
     /** Bytes of previews each of a project's cache folders keeps. Recent ones stay even past it. */
     cacheBytes?: number;
+    /** Free bytes on the disk that holds a cache folder. */
+    freeBytes?: (cache: string) => Promise<number>;
     removeDirectory?: (directory: string) => Promise<void>;
     /** Whether NVENC works here; asked once, before the first editing proxy. */
     nvenc?: () => Promise<boolean>;
@@ -196,6 +201,12 @@ export function createMediaService(
       `CUTROOM_RAMP_CACHE_MB must be a positive number of MiB, not "${budget}".`,
     );
   const cacheBytes = options.cacheBytes ?? 10 * 2 ** 30;
+  const freeBytes =
+    options.freeBytes ??
+    (async (cache: string) => {
+      const { bavail, bsize } = await statfs(cache);
+      return bavail * bsize;
+    });
   const rampRunBytes = options.rampRunBytes ?? Number(budget) * 2 ** 20;
   /**
    * How many holders keep each ramp run file or sound copy folder: an open preview document or
@@ -252,8 +263,8 @@ export function createMediaService(
   };
   /**
    * Removes the least recently used artifacts once a folder is over its budget. Those used in the
-   * last day stay even past it: a project whose footage needs more would otherwise make the same
-   * strips, waveforms and proxies again without end.
+   * last day stay even past it while the disk has room: a project whose footage needs more would
+   * otherwise make the same strips, waveforms and proxies again without end.
    */
   const trimCache = (cache: string, current: string) => {
     const task = maintenance.then(async () => {
@@ -275,11 +286,14 @@ export function createMediaService(
       directories.sort((a, b) => a.modified - b.modified);
       let total = directories.reduce((sum, { size }) => sum + size, 0);
       const inUse = Date.now() - CACHE_KEEP_MS;
+      let free = total > cacheBytes ? await freeBytes(cache) : Infinity;
       for (const { path, modified, size } of directories) {
-        if (total <= cacheBytes || modified > inUse) break;
+        if (total <= cacheBytes || (modified > inUse && free >= DISK_ROOM))
+          break;
         if (path === current || jobs.has(path) || pinned.has(path)) continue;
         await removeDirectory(path);
         total -= size;
+        free += size;
       }
       roomLeft.set(cache, cacheBytes - total);
     });
