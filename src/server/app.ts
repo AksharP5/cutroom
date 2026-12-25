@@ -71,7 +71,17 @@ export async function createApp(
   const projects = await createProjectStore({ dataDir, projectsDir });
   const listed = await projects.list();
   await Promise.all(listed.map(sweepMediaImports));
-  await Promise.all(listed.map(sweepCutouts));
+  // Cutouts of exports a closed server never finished.
+  await Promise.all(
+    listed.map((project) =>
+      sweepCutouts(project).catch((error: unknown) =>
+        console.warn(
+          `Could not clean up unfinished cutouts in ${project.path}:`,
+          error,
+        ),
+      ),
+    ),
+  );
   await sweepDuplicates([
     projects.projectsDir,
     ...listed.map(({ path }) => dirname(path)),

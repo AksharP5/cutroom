@@ -39,21 +39,18 @@ export const EXPORT_FOLDER = `${MATTES_FOLDER}/.export`;
  * folder, can have the same project open and be exporting it now.
  */
 export async function sweepCutouts(project: { path: string }) {
-  try {
-    const parent = await projectStatePath(project, EXPORT_FOLDER);
-    for (const name of await readdir(parent)) {
-      const owner = /^export-(\d+)-/.exec(name);
-      if (!owner || processExited(Number(owner[1])))
-        await rm(join(parent, name), { recursive: true, force: true });
-    }
-    if (!(await readdir(parent)).length) await rmdir(parent);
-  } catch (error) {
-    if (!unavailableProjectFile(error))
-      console.warn(
-        `Could not clean up unfinished cutouts in ${project.path}:`,
-        error,
-      );
+  const parent = await projectStatePath(project, EXPORT_FOLDER).catch(
+    (error: unknown) => {
+      if (!unavailableProjectFile(error)) throw error;
+    },
+  );
+  if (!parent) return;
+  for (const name of await readdir(parent)) {
+    const owner = /^export-(\d+)-/.exec(name);
+    if (!owner || processExited(Number(owner[1])))
+      await rm(join(parent, name), { recursive: true, force: true });
   }
+  if (!(await readdir(parent)).length) await rmdir(parent);
 }
 
 interface MattedVideo {
