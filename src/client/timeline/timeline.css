@@ -1377,13 +1377,17 @@ input.tl-track-gain {
 .tl-transition::after {
   right: 0;
 }
-/* In Trim, a press near the cut rolls it through the transition. */
-.tl-lanes[data-cursor="roll"] .tl-transition,
-.tl-lanes[data-cursor="roll"] .tl-transition::before,
-.tl-lanes[data-cursor="roll"] .tl-transition::after {
+/* A press here goes to the clip or cut under the transition. */
+.tl-lanes:is([data-under-transition], [data-cursor="roll"]) .tl-transition,
+.tl-lanes:is([data-under-transition], [data-cursor="roll"])
+  .tl-transition::before,
+.tl-lanes:is([data-under-transition], [data-cursor="roll"])
+  .tl-transition::after {
   cursor: inherit;
 }
-.tl-lanes[data-cursor="roll"] .tl-transition:hover .tl-transition-hover {
+.tl-lanes:is([data-under-transition], [data-cursor="roll"])
+  .tl-transition:hover
+  .tl-transition-hover {
   opacity: 0;
 }
 

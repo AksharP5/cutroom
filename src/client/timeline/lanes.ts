@@ -55,6 +55,7 @@ import {
   snapDrop,
   idle,
   intentAt,
+  pressesClip,
   previewCommands,
   snapTargets,
   step,
@@ -1534,10 +1535,16 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const { target, clientX, clientY } = event;
     const { tool, timeline, viewport, bodies, canvasClips, lanes } =
       latest.current;
-    // In Trim a transition never covers its cut: a press that would roll the cut rolls it.
-    if (target.closest("[data-transition]")) {
-      const under = tool === "trim" ? hitAtPoint(clientX, clientY) : null;
-      return intentAt(tool, timeline, under)?.kind === "roll" ? under : null;
+    const transition = target.closest<HTMLElement>("[data-transition]");
+    if (transition) {
+      const under = hitAtPoint(clientX, clientY);
+      if (!under) return null;
+      // In Trim a transition never covers its cut: a press that would roll the cut rolls it.
+      const rolls =
+        tool === "trim" && intentAt(tool, timeline, under)?.kind === "roll";
+      return rolls || pressesClip(under, transition.dataset.transition!)
+        ? under
+        : null;
     }
     const boxes = "[data-clip], [data-clip-mix], [data-clip-speed]";
     const cached = viewport.current?.bounds().lanes ?? null;
@@ -2318,7 +2325,14 @@ export function useLaneGestures(options: LaneGestureOptions) {
       toggle: event.ctrlKey || event.metaKey,
     };
     lastPointer.current = pos;
-    applyHover(hitAt(event), pos, event.target);
+    const hit = hitAt(event);
+    latest.current.lanes.current?.toggleAttribute(
+      "data-under-transition",
+      !!hit &&
+        event.target instanceof Element &&
+        !!event.target.closest("[data-transition]"),
+    );
+    applyHover(hit, pos, event.target);
   }
 
   function rehover() {
