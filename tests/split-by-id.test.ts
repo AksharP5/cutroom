@@ -827,3 +827,68 @@ test("a CSS animation set by a class carries on in the second piece, and a clip 
     await f.close();
   }
 });
+
+const slide = "@keyframes slide { to { left: 9px; } }";
+for (const [name, css, script, files] of [
+  ["a stylesheet it imports", '@import "css/look.css" screen;', "", undefined],
+  [
+    "a nested rule",
+    `${slide} .clip { &.move { animation: slide 5s; } }`,
+    "",
+    {},
+  ],
+  [
+    "rules its script adds",
+    "",
+    `const sheet = document.createElement("style"); sheet.textContent = "${slide}" + ".move { animation: slide 5s; }"; document.head.append(sheet);`,
+    {},
+  ],
+] satisfies [string, string, string, Record<string, string>?][])
+  test(`a second piece carries on CSS animation a page gets from ${name}`, async () => {
+    const f = await fixture(
+      page({
+        style: css,
+        body: `<div id="one" class="clip move" data-start="0" data-duration="8" data-track-index="0"></div>`,
+        script,
+      }),
+      files ?? {
+        "css/look.css": '@import "more.css";',
+        "css/more.css": `${slide} .move { animation: slide 5s; }`,
+      },
+    );
+    try {
+      const response = await f.edit({
+        type: "split",
+        clipIds: ["one"],
+        at: 90,
+        ids: { one: ["two"] },
+      });
+      expect(response.status).toBe(200);
+      expect(/<div id="two"[^>]*>/.exec(await f.source())![0]).toContain(
+        'style="animation-delay: -3.000001s"',
+      );
+    } finally {
+      await f.close();
+    }
+  });
+
+test("a clip is not split when its script works out the CSS animation, and others still are", async () => {
+  const f = await fixture(
+    page({
+      body: `<div id="one" class="clip move" data-label="Card" data-start="0" data-duration="8" data-track-index="0"></div>`,
+      script: `const sheet = document.createElement("style"); sheet.textContent = \`${slide} .move { animation: slide \${Math.PI}s; }\`; document.head.append(sheet);`,
+    }),
+  );
+  try {
+    const split = (id: string) =>
+      f.edit({ type: "split", clipIds: [id], at: 90 });
+    const refused = await split("one");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      error: expect.stringContaining("Card can't be split."),
+    });
+    expect((await split("other")).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
