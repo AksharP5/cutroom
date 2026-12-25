@@ -8,7 +8,8 @@
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 // A Play from where nothing has played yet waits for the media there to have data before the
-// clock starts. Saved sounds join a playing mix without restarting it.
+// clock starts. Saved sounds join a playing mix without restarting it. A scene comes back at the
+// size a fresh page gives it.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -1205,7 +1206,8 @@ export function initSandboxRuntimeModular(): void {
     const visualClips: Array<{ el: HTMLElement; sizedByItsFile: boolean }> = [];
     for (const el of clips) {
       const tag = el.tagName.toLowerCase();
-      if (tag === "audio") continue;
+      // A parked scene's stand-in is empty, and the scene would come back keeping a size written on it.
+      if (tag === "audio" || isParked(el)) continue;
       visualClips.push({ el, sizedByItsFile: tag === "img" || tag === "video" });
     }
     const widthWrites: Array<{ el: HTMLElement; width: string }> = [];

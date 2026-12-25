@@ -314,6 +314,67 @@ test("a synced scene updates in place while paused and hands off while playing w
   await expect(play).toHaveAttribute("aria-pressed", "true");
 });
 
+test("an edit after the playhead leaves or comes back to a scene keeps the page, and matches a fresh one", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const { project, edit } = await fixture(request, page);
+  await mkdir(join(project.path, "compositions"), { recursive: true });
+  await writeFile(
+    join(project.path, "compositions", "card.html"),
+    `<template><div data-composition-id="card" data-width="640" data-height="360" data-duration="3"><style>@keyframes slide{from{translate:200px 0}}#card-words{color:#fff;animation:slide 2s both}</style><p id="card-words">Card</p><video id="card-video" class="clip" src="../talk.mp4" muted data-start="0" data-duration="3" data-track-index="0" style="position:absolute;right:0;bottom:0;width:200px"></video></div></template>`,
+  );
+  await replaceIndex(
+    project.path,
+    (await readFile(join(project.path, "index.html"), "utf8")).replace(
+      "</main>",
+      `<div id="card" class="clip" data-composition-id="card" data-composition-src="compositions/card.html" data-start="0" data-duration="3" data-track-index="5" data-width="640" data-height="360"></div>\n<div id="late" class="clip" data-start="6" data-duration="2" data-track-index="6" style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#a33"></div>\n</main>`,
+    ),
+  );
+  // The first edit writes the new tracks' stacking, which needs a fresh page.
+  await edit([{ type: "move", clipIds: ["late"], by: 1, mode: "overwrite" }]);
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  const original = await live(page);
+  const preview = page.frameLocator("iframe[data-live]");
+  const words = preview.locator("#card-words");
+  const late = preview.locator("#late");
+  const start = async () => Number(await late.getAttribute("data-start"));
+  const nudge = async () => {
+    await page.locator('[data-clip="late"]').click();
+    const from = await start();
+    await page.keyboard.press(".");
+    await expect.poll(start).toBeCloseTo(from + 1001 / 30000, 5);
+    expect(await live(page)).toBe(original);
+  };
+  const playPastCard = async () => {
+    await seek(page, 60);
+    await expect(words).toHaveText("Card");
+    const play = page.getByRole("button", { name: "Play", exact: true });
+    await play.click();
+    await expect(words).toHaveCount(0);
+    await play.click();
+    await expect(play).toHaveAttribute("aria-pressed", "false");
+  };
+
+  await playPastCard();
+  const saved = await start();
+  await nudge();
+  await page.keyboard.press("Control+z");
+  await expect.poll(start).toBeCloseTo(saved, 5);
+  expect(await live(page)).toBe(original);
+  await expect(words).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await matchesFresh(page, project.id, [200, 15, 45], "undone past a scene");
+
+  await nudge();
+  await playPastCard();
+  await nudge();
+  await page.keyboard.press("Escape");
+  await matchesFresh(page, project.id, [200, 15, 45], "edited past a scene");
+});
+
 /** The preview's structure string as it was built before it walked the page: a copy's markup. */
 function copiedStructure(
   root: Element,

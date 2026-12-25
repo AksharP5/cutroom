@@ -380,6 +380,8 @@ function installPreviewBridge(
       if (names.has(name)) continue;
       names.add(name);
       seen.set(element, names);
+      // Only a scene's place is compared.
+      if (element.closest("[data-hf-scene]")) continue;
       const attributes =
         seekAttributes.get(element) ??
         new Map<string, { before: string | null; after: string | null }>();
