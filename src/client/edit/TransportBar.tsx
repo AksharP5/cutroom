@@ -155,7 +155,8 @@ function Timecode({
             {length.startsWith("00:") && (
               <span className="timecode-quiet edit-no-hours">00:</span>
             )}
-            <TimecodeText timecode={length.replace(/^00:/, "")} />
+            <TimecodeText timecode={length.slice(0, -3).replace(/^00:/, "")} />
+            <span className="edit-length-frames">{length.slice(-3)}</span>
           </>
         )}
       </span>

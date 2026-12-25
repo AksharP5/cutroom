@@ -588,10 +588,10 @@
 }
 
 /* A narrow stage keeps the clock, the cut's length and the view switch. The width the clock keeps
-   over the track heads goes first, then the length's hours when it has
-   none, so 30 seconds never reads as 30 minutes, then the switch's words, then
-   the clock's size and its own leading zeros. Every full time is as wide as any other, so typing
-   one never moves the switch. */
+   over the track heads goes first, then the length's hours when it has none, then the switch's
+   words, then the clock's size, then the length's frames, then the clock's own leading zeros. The
+   length keeps its minutes, so 30 seconds never reads as 30 minutes. Every full time is as wide as
+   any other, so typing one never moves the switch. */
 @container shell-bar-start (width < 440px) {
   .shell-bar .edit-now {
     width: auto;
@@ -613,7 +613,7 @@
     display: none;
   }
 }
-@container shell-bar-start (width < 326px) {
+@container shell-bar-start (width < 346px) {
   .shell-view svg {
     display: block;
   }
@@ -621,9 +621,14 @@
     display: none;
   }
 }
-@container shell-bar-start (width < 252px) {
+@container shell-bar-start (width < 270px) {
   .shell-bar .edit-now {
     font-size: 18px;
+  }
+}
+@container shell-bar-start (width < 244px) {
+  .shell-bar .edit-length-frames {
+    display: none;
   }
 }
 @container shell-bar-start (width < 236px) {
