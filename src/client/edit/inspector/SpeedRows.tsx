@@ -49,14 +49,14 @@ export function SourceOut({ clip, fps }: { clip: Clip; fps: Fps }) {
   );
 }
 
-const EASE_NAMES = {
+export const EASE_NAMES = {
   linear: "Linear",
   "ease-in": "Ease in",
   "ease-out": "Ease out",
   "ease-in-out": "Ease in and out",
   hold: "Hold",
 } satisfies Record<NamedEase, string>;
-const EASE_ICONS = {
+export const EASE_ICONS = {
   linear: "M2 12 12 2",
   "ease-in": "M2 12C9 12 12 7 12 2",
   "ease-out": "M2 12C2 7 5 2 12 2",
