@@ -732,3 +732,59 @@ test("a handle on the line between two keyframes shapes the motion of every sele
   await page.keyboard.press("Escape");
   await expect(editor).toBeHidden();
 });
+
+test("dragging a clip on the picture with its Position row selected moves its whole path in one undo step", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Move path", width: 640, height: 360, duration: 2 },
+    box,
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const { revision } = z
+    .object({ revision: z.string() })
+    .parse(await (await request.get(`${base}/timeline`)).json());
+  const key = { type: "setKeyframe", clipId: "box", property: "position" };
+  const keyed = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { ...key, frame: 0, value: { x: 0, y: 0 }, ease: "ease-out" },
+        { ...key, frame: 45, value: { x: 101, y: 20 } },
+      ],
+    },
+  });
+  expect(keyed.ok()).toBe(true);
+  const path = async () =>
+    (await readTimeline(request, project.id)).clips[0]?.keyframes?.position;
+  const before = await path();
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Keyframes", exact: true }).click();
+  await page
+    .locator(".tl-keyframe-names")
+    .getByRole("button", { name: "Position" })
+    .click();
+  await seekFrame(page, 15);
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  const scale = picture.width / 640;
+  const drag = async (x: number, y: number) => {
+    const at = [picture.x + 340 * scale, picture.y + 200 * scale] as const;
+    await page.mouse.move(...at);
+    await page.mouse.down();
+    await page.keyboard.down("Control");
+    await page.mouse.move(at[0] + x * scale, at[1] + y * scale, { steps: 6 });
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+  };
+
+  await drag(-40, 60);
+  // The playhead rests between the keyframes, and both still land on whole pixels.
+  await expect.poll(path).toEqual([
+    { frame: 0, value: { x: -40, y: 60 }, ease: "ease-out" },
+    { frame: 45, value: { x: 61, y: 80 }, ease: "linear" },
+  ]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(path).toEqual(before);
+});

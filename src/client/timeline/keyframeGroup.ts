@@ -51,6 +51,25 @@ export function keyframeShift(
   return shift;
 }
 
+/** Whether these keys hold a clip's whole path: every Position keyframe inside it, and two or more. */
+export function isWholePath(clip: Clip, keys: ReadonlySet<KeyframeKey>) {
+  const path = keysOf(clip, "position");
+  return path.length > 1 && path.every((key) => keys.has(key));
+}
+
+/** Every Position keyframe moved across the picture by one step, those a trim left outside the clip too. */
+export const movePath = (
+  clip: Clip,
+  by: { x: number; y: number },
+): CommandInput[] =>
+  (tracksOf(clip).position ?? []).map(({ frame, value }) => ({
+    type: "setKeyframe",
+    clipId: clip.id,
+    property: "position",
+    frame,
+    value: { x: value.x + by.x, y: value.y + by.y },
+  }));
+
 /** Moves the keyframes together, the leading one first so none lands on another still to move. */
 export const moveKeyframes = (
   clip: Clip,
