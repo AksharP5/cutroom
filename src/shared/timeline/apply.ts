@@ -4493,7 +4493,7 @@ export function rangeTracks(timeline: Timeline, ripple: boolean): Set<number> {
 }
 
 /** Sync lock admits following tracks. A locked track cannot be a target or a follower. */
-function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
+export function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
   const tracks = new Set(own);
   for (const { index, locked, syncLock } of timeline.tracks) {
     if (locked) tracks.delete(index);

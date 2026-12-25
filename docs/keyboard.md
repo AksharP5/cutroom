@@ -212,7 +212,16 @@ Other unlocked tracks follow the trim when **Sync lock** is on. To trim a shot w
 
 Shift+[ and Shift+] trim the start or end of the selected clips under the playhead to the playhead, so B-roll or a title can end early without cutting the shot and voice below it. If none is selected there, they trim every clip under the playhead on unlocked auto-select tracks. With Select they leave gaps. With Trim they close the time as Q and W do.
 
-X and Backspace lift the selection and leave a gap. Shift+X and Delete ripple delete it. A ripple delete that would take an unselected whole clip off another track is refused, the clips in the way get a red bracket, and the viewer says what it would remove and, when one long selected clip such as a music bed causes it, which clip to deselect. With a gap selected, all four keys close it.
+X and Backspace lift the selection and leave a gap. Shift+X and Delete ripple delete it, closing the time on every track that follows.
+
+Something that only lies over the talk, such as a whoosh, a title or B-roll, is removed alone instead: the talk and everything else stay where they are, and a notice says the time wasn't closed up. To close it too, mark In and Out around it and press Shift+X. Deleting the talk itself, alone or with other clips, always closes the time. Cutroom takes these for the talk:
+
+- Clips on a track whose Role is Dialogue or Voiceover, voiceovers recorded in Cutroom, and files with a script.
+- Video heard with its own sound, unless other talk plays under most of it, as under B-roll.
+
+A narration or microphone file that has none of these, and isn't linked to its video, counts as music. Set its track's Role to Dialogue or Voiceover to protect it. Talk on a track that is locked or has Sync lock off isn't cut by a ripple, so it doesn't hold the time open.
+
+A ripple delete that would take an unselected whole clip off another track is refused, the clips in the way get a red bracket, and the viewer says what it would remove and, when one long selected clip such as a music bed causes it, which clip to deselect. With a gap selected, all four keys close it.
 
 With nothing selected and both In and Out marked, X lifts the range from unlocked tracks with Auto-select on. Shift+X also closes the range on those tracks and on other unlocked tracks with Sync lock on. To leave a track out of a marked ripple delete, turn off both switches there. Cutroom refuses a lift that leaves a linked partner behind, or a ripple that breaks linked sync or removes a whole clip on a track that only follows through Sync lock.
 
