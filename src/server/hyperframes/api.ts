@@ -117,7 +117,8 @@ import {
   thumbnailRendererVersion,
 } from "./thumbnails";
 import { LIBRARY_RELEASE } from "../library/registry";
-import { STAGING_PREFIX, createRenderWorkers, heldCaptions } from "./jobs";
+import { createRenderWorkers, heldCaptions } from "./jobs";
+import { RENDER_STAGING_PREFIX } from "./ownedDirectories";
 import { createRenderIndex, projectOutputs } from "./renders";
 import { renderCacheConfig } from "./renderCache";
 import type { ExportRequest } from "./jobs";
@@ -1586,7 +1587,8 @@ export function createHyperframesApi(
         // An export's staging folder churns thousands of files that never affect the preview.
         if (
           parts.some(
-            (part) => ignored.has(part) || part.startsWith(STAGING_PREFIX),
+            (part) =>
+              ignored.has(part) || part.startsWith(RENDER_STAGING_PREFIX),
           )
         )
           return;
