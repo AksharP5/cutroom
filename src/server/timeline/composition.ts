@@ -3556,7 +3556,7 @@ function copyMarkup(
     ["data-hf-id", null],
     ...(!template.authoredAudioGroupId &&
     !clip.authoredAudioGroupId &&
-    template.hasAudio
+    (template.hasAudio || template.versionSilent)
       ? [["data-audio-group", null] as const]
       : []),
     ...clipChanges(

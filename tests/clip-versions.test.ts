@@ -488,6 +488,62 @@ test("an offline take stays unavailable after a rename or a cross-folder paste",
   }
 });
 
+test("a take without sound pastes into a timeline whose mix was never touched", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  const project = await fixture.store.create({ name: "Silent take" });
+  const base = `/projects/${project.id}`;
+  const edit = async (composition: string, command: unknown) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (
+        await fixture.request(`${base}/timeline?composition=${composition}`)
+      ).json(),
+    );
+    const response = await fixture.request(`${base}/commands`, "POST", {
+      composition,
+      expectedRevision: revision,
+      commands: [command],
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return TimelineViewSchema.parse(await response.json());
+  };
+  try {
+    await Bun.write(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="4" data-fps="30">
+        <audio id="silent" src="retake.mp4" data-cutroom-version-silent muted data-start="0" data-duration="1" data-track-index="1"></audio>
+        <audio id="voice" src="voice.wav" data-start="2" data-duration="1" data-track-index="1"></audio>
+      </main>`,
+    );
+    await Bun.write(
+      join(project.path, "other.html"),
+      '<main data-composition-id="other" data-duration="4" data-fps="30"></main>',
+    );
+    const { revision } = await edit("index.html", {
+      type: "setTrack",
+      index: 1,
+      volume: 0.5,
+    });
+    const copied = await fixture.request(`${base}/timeline/copy`, "POST", {
+      composition: "index.html",
+      expectedRevision: revision,
+      clipIds: ["silent"],
+    });
+    const { id } = z.object({ id: z.string() }).parse(await copied.json());
+    const { timeline } = await edit("other.html", {
+      type: "paste",
+      clipboardId: id,
+      at: 0,
+    });
+    expect(timeline.clips.map(({ src }) => src)).toEqual(["retake.mp4"]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("renaming a take's file in Media renames it in the clip's versions", async () => {
   const fixture = await projectFixture();
   fixture.app.route(
