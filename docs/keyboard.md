@@ -162,7 +162,7 @@ L and J double the speed on each press, up to 8x. The other direction drops back
 
 Shift+S turns audio scrubbing on or off. It is on by default. While it is on, dragging the playhead plays the sound under it and the arrow keys play the frame they land on.
 
-Space on the last frame plays from the start, or from In with Loop on.
+Space on the last frame plays from the start, or from In with Loop on. Pressed while a project is still opening, it plays the project once it has opened, and pressing it again before then takes that back.
 
 `=` opens the clock for a time: type its digits, which fill from the right, then Enter to go there or Esc to stay.
 

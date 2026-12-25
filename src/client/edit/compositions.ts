@@ -79,13 +79,15 @@ function go(
     view !== null &&
     (!frame || frame(view.timeline.fps) < view.timeline.duration);
   if (seekNow) seek();
+  const opened = seekNow ? undefined : transport.open();
   void reading
     .then(() => {
       if (!seekNow && currentCompositionEpoch() === epoch) seek();
     })
     .catch((error: unknown) =>
       showToast(error instanceof Error ? error.message : String(error)),
-    );
+    )
+    .finally(opened);
   // The project reopens on the timeline last shown.
   if (!parents.length) saveOpen(projectId, composition);
 }

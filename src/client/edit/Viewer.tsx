@@ -1544,6 +1544,11 @@ export function Viewer({
     return () => clearTimeout(timer);
   }, [handoff, revision, composition]);
 
+  useLayoutEffect(() => {
+    if (handoff.confirmed) return transport.block(false);
+    if (handoff.kind !== "showing") transport.block(handoff.kind === "failed");
+  }, [handoff]);
+
   const failHandoff = (
     gen: number,
     reason: unknown,
