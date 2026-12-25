@@ -17,7 +17,13 @@ import {
 import type { ClipOrigin } from "../src/shared/timeline/apply";
 import { CommandSchema } from "../src/shared/timeline/schema";
 import { resolveClip } from "../src/shared/timeline/clipTiming";
-import { encode, frames } from "../src/shared/timeline/piece";
+import {
+  encode,
+  frames,
+  micros,
+  sourceAt,
+  sourceSeconds,
+} from "../src/shared/timeline/piece";
 import { editLabel } from "../src/shared/timeline/labels";
 import { countingIds } from "./clip-ids";
 import {
@@ -4556,6 +4562,100 @@ test("a constant speed change keeps volume points and keyframes on the footage",
     lane.forEach((t, point) =>
       expect(times(back)[index]![point]).toBeCloseTo(t, 4),
     ),
+  );
+});
+
+test("a speed ramp keeps volume points, effects and keyframes on the footage, and fades their length", () => {
+  const lane = (target: string, times: number[]) => ({
+    target,
+    points: times.map((t, index) => ({ t, v: index % 2 })),
+  });
+  const opacity = [10, 60, 90, 100].map((frame, index) => ({
+    frame,
+    value: index % 2,
+    ease: "linear" as const,
+  }));
+  const before = timeline(
+    [
+      clip("picture", 0, 30, 120, {
+        link: "pair",
+        mediaStart: 2,
+        sourceDuration: 60,
+        fadeIn: 12,
+        keyframes: { opacity },
+      }),
+      clip("sound", 1, 20, 140, {
+        kind: "audio",
+        link: "pair",
+        mediaStart: 1.666667,
+        sourceDuration: 60,
+        automation: JSON.stringify({
+          version: 1,
+          lanes: [lane("volume", [1, 2, 3, 4]), lane("fx.eq.gain", [2.5])],
+        }),
+        fadeIn: 12,
+      }),
+    ],
+    avTracks,
+  );
+  const source = (state: Timeline, id: string, frame: number) => {
+    const found = state.clips.find((item) => item.id === id)!;
+    return Number(
+      sourceSeconds(
+        sourceAt(
+          resolveClip(found, state.fps),
+          micros(Math.round(((found.start + frame) / 30) * 1e6)),
+        ),
+      ),
+    );
+  };
+  const points = (state: Timeline) =>
+    parseAutomation(state.clips.find(({ id }) => id === "sound")!.automation!)
+      .lanes.filter(({ target }) => target !== "rate")
+      .flatMap(({ points }) => points.map(({ t }) => t * 30));
+  const keys = (state: Timeline) =>
+    state.clips
+      .find(({ id }) => id === "picture")!
+      .keyframes!.opacity!.map(({ frame }) => frame);
+  const ramp = (
+    state: Timeline,
+    edit: Omit<Extract<CommandInput, { type: "setSpeed" }>, "type" | "clipId">,
+  ) => run(state, { type: "setSpeed", clipId: "picture", ...edit });
+  const onFootage = (after: Timeline, last = before) => {
+    points(after).forEach((frame, index) =>
+      expect(source(after, "sound", frame)).toBeCloseTo(
+        source(before, "sound", points(before)[index]!),
+        4,
+      ),
+    );
+    keys(after).forEach((frame, index) => {
+      const at = source(last, "picture", keys(last)[index]!);
+      expect(source(after, "picture", frame - 0.51)).toBeLessThan(at);
+      expect(source(after, "picture", frame + 0.51)).toBeGreaterThan(at);
+    });
+    expect(after.clips.map(({ fadeIn }) => fadeIn)).toEqual([12, 12]);
+  };
+
+  const ramped = ramp(before, {
+    points: [
+      { frame: 20, speed: 1, ease: "ease-in-out" },
+      { frame: 50, speed: 3 },
+    ],
+  });
+  onFootage(ramped);
+  expect(points(ramped)[1]).toBeLessThan(points(before)[1]! - 5);
+  const slower = ramp(ramped, {
+    points: [
+      { frame: 20, speed: 1, ease: "hold" },
+      { frame: 30, speed: 0.5 },
+    ],
+  });
+  onFootage(slower, ramped);
+  onFootage(ramp(before, { preset: "slow-mo-hit", at: 60 }));
+
+  const back = ramp(slower, { speed: 1 });
+  points(back).forEach((frame, index) =>
+    expect(frame).toBeCloseTo(points(before)[index]!, 2),
   );
 });
 
