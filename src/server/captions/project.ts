@@ -28,7 +28,10 @@ import type {
   Timeline,
   TimelineSettings,
 } from "../../shared/timeline/schema";
-import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import {
+  emptyTimelineSettings,
+  isAudioKind,
+} from "../../shared/timeline/schema";
 import { secondsOf } from "../../shared/timeline/piece";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
@@ -1212,12 +1215,20 @@ export async function followEdit(
       ...parsed.timeline.clips,
       ...timeline.clips,
     ]);
-    // The clips playing the file, each with whether its track and bus let it be seen and heard.
+    // The clips playing the file and the sound linked to them, which can carry its words, each with
+    // whether its track and bus let it be seen and heard.
     const plays = ({ clips, ...mixed }: Timeline) => {
       const mix = trackMix(mixed);
+      const ofFile = new Set(
+        clips.filter((clip) => {
+          const path = clip.src && localMediaPath(sourceFile, clip.src);
+          return path && (played.files.get(path) ?? path) === played.mediaPath;
+        }),
+      );
+      const links = new Set([...ofFile].flatMap(({ link }) => link ?? []));
       return clips.flatMap((clip) => {
-        const path = clip.src && localMediaPath(sourceFile, clip.src);
-        return path && (played.files.get(path) ?? path) === played.mediaPath
+        return ofFile.has(clip) ||
+          (isAudioKind(clip.kind) && clip.link && links.has(clip.link))
           ? [
               {
                 clip,
