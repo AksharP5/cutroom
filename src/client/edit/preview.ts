@@ -811,8 +811,6 @@ export function connectPreview(
     },
     () => {},
   );
-  let muted = false;
-  let silenced = false;
   const player: RuntimePlayer = {
     play: () => {
       moving.clear();
@@ -868,9 +866,8 @@ export function connectPreview(
     },
     clock: () => clock,
     playing: () => state.playing,
-    setMuted: (value) => {
-      muted = value;
-      send("mute", { muted: muted || silenced });
+    setMuted: (muted) => {
+      send("mute", { muted });
     },
     setVolume: (value) => {
       send("volume", { volume: value });
@@ -1320,18 +1317,20 @@ export function connectPreview(
         throw new Error("The replacement preview did not say when it started.");
       return { time: reply.state.time, at: reply.at };
     },
-    async silenceForHandoff(signal: AbortSignal) {
-      silenced = true;
-      await request(
-        "mute",
-        { muted: true },
-        AbortSignal.any([signal, AbortSignal.timeout(500)]),
-      );
+    /** Moves on by `seconds`, or falls back, without a seek, and returns where that leaves the clock. */
+    async nudge(seconds: number, signal: AbortSignal) {
+      const { state, at } = await request("nudge", { seconds }, signal);
+      if (at === undefined)
+        throw new Error("The replacement preview did not say where it plays.");
+      return { time: state.time, at };
     },
-    restoreAudio() {
-      silenced = false;
-      player.setMuted(muted);
-    },
+    /** Fades this preview's sound in or out at page time `at`. */
+    fadeSound: async (level: 0 | 1, at: number, signal?: AbortSignal) =>
+      void (await request(
+        "fade",
+        { level, at, muted: useTransport.getState().muted },
+        signal,
+      )),
     painted: async () => void (await request("paint")),
     /** Resolves once sound playing at this document's time is no longer seeking. */
     settleAudio: async (signal: AbortSignal) =>
