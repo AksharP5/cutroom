@@ -19,7 +19,7 @@ import {
   elements,
   isKeyframeSheet,
   regionFrames,
-  ROOT_ATTRIBUTES,
+  unknownRootAttribute,
   scriptAnchor,
 } from "./directPlan";
 import { staticPageStyle } from "./foregroundTitle";
@@ -80,7 +80,7 @@ export async function captionExport(
     [page, head, body].some((node) =>
       node.attrs.some(({ name }) => name !== "lang"),
     ) ||
-    root.attrs.some(({ name }) => !ROOT_ATTRIBUTES.has(name)) ||
+    unknownRootAttribute(root) ||
     activeContent(root)
   )
     return;

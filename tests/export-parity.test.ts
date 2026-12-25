@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { probeNvenc } from "../src/server/hyperframes/nvenc";
+import { hyperframesPage } from "./hyperframes-page";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import {
   WIDTH,
@@ -245,4 +246,53 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   // Fourteen exports, or twenty-one with NVENC, seven of them capturing up to 54 frames in Chromium.
   420_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "an edit made in HyperFrames and Studio exports straight from the source with the frames, colours and sound frame capture gives",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-hyperframes-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    try {
+      await source(join(root, "a.mp4"), "640x360", "60", BT709, true);
+      await writeFile(
+        join(root, "index.html"),
+        hyperframesPage(
+          WIDTH,
+          HEIGHT,
+          `<audio id="voice" class="clip" src="a.mp4" data-start="0.25" data-duration="1.6" data-track-index="1" data-volume="1" style="z-index: 2"></audio>`,
+        ),
+      );
+      const outputs = [];
+      for (const [workers, renderer] of [
+        [capture, "capture"],
+        [direct, "direct"],
+      ] as const) {
+        const filename = `${renderer}.mp4`;
+        const state = workers.start(
+          {
+            project: { id: "hyperframes", dir: root },
+            outputPath: join(root, filename),
+            format: "mp4",
+            fps: { num: 30, den: 1 },
+            quality: "high",
+            jobId: filename,
+          },
+          { filename, directory: root, range: null },
+        );
+        while (state.status === "rendering") await Bun.sleep(50);
+        expect(state.error).toBeUndefined();
+        expect(state.renderer).toBe(renderer);
+        outputs.push(state.outputPath);
+      }
+      await expectParity(outputs[1]!, outputs[0]!, 60);
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  120_000,
 );

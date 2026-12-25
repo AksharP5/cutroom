@@ -22,6 +22,7 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { expect, test } from "./fixtures";
+import { hyperframesPage } from "../tests/hyperframes-page";
 import { readTimeline, timelinePick } from "./timeline-picks";
 
 test.use({ trace: "off" });
@@ -542,6 +543,21 @@ test("GPU footage follows a drag and a corner handle before release, and Escape 
     )
     .toBeCloseTo(0.9, 1);
   expect(await colours()).toEqual(["blue", "blue", "blue", "blue"]);
+});
+
+test("the footage pipeline draws an edit made in HyperFrames and Studio as HyperFrames does", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const created = await project(request, { num: 30, den: 1 }, () => "");
+  await writeFile(
+    join(created.path, "index.html"),
+    hyperframesPage(WIDTH, HEIGHT),
+  );
+  await numbered(join(created.path, "a.mp4"), "60");
+  // Each side of the b-roll's edges and of the cut beneath it, then the graded cut alone.
+  await parity(browser, created, 30, [0, 22, 23, 29, 30, 40, 41, 55]);
 });
 
 test("a duplicated timeline plays its footage through the pipeline, as the original does", async ({

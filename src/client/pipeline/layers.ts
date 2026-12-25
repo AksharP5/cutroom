@@ -177,6 +177,7 @@ function layerQuery(
   const placedAt = scenePlacements(timeline, plan);
   const fractional = new Set(plan.fractional);
   const order = new Map(plan.order.map((id, index) => [id, index]));
+  const leveled = Object.keys(plan.levels).length > 0;
   const off = new Set(
     timeline.tracks.filter((track) => !track.enabled).map(({ index }) => index),
   );
@@ -238,7 +239,10 @@ function layerQuery(
         (clip.sourceRestrictions?.grade || clip.region?.effect !== "zoom")
       )
         return null;
-      const level = plan.trackZ[String(clip.track)] ?? 0;
+      // A piece an edit just made may carry a level of its own that the next plan will name.
+      if (leveled && !order.has(clip.id)) return null;
+      const level =
+        plan.levels[clip.id] ?? plan.trackZ[String(clip.track)] ?? 0;
       const index = order.get(clip.id) ?? Infinity;
       const fit = clip.kind === "video" ? ownerOf(clip) : "hyperframes";
       if (!fit) return null;

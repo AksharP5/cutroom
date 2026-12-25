@@ -23,8 +23,6 @@ import {
 } from "../timeline/transitions.ts";
 import {
   activeContent,
-  PINNED,
-  ROOT_ATTRIBUTES,
   VIDEO_FITS,
   attribute,
   checkStylesheet,
@@ -33,11 +31,15 @@ import {
   key,
   pageColour,
   heldPlacements,
+  inlineLevel,
   isKeyframeSheet,
+  newStacking,
+  placedByPage,
   placedClip,
   regionFrames,
   scriptAnchor,
   seconds,
+  unknownRootAttribute,
 } from "./directPlan.ts";
 import type { SceneSteps, Stacking } from "./directPlan.ts";
 import { KEYFRAMES_ATTRIBUTE } from "../timeline/keyframes.ts";
@@ -166,7 +168,7 @@ export function planPreviewPipeline(
   if (active) return { reason: active };
   const blended = blendInline(page);
   if (blended) return { reason: blended };
-  const unknown = root.attrs.find((entry) => !ROOT_ATTRIBUTES.has(entry.name));
+  const unknown = unknownRootAttribute(root);
   if (unknown) return { reason: `the composition has ${unknown.name}` };
   const width = Number(attribute(root, "data-width"));
   const height = Number(attribute(root, "data-height"));
@@ -299,10 +301,38 @@ export function planPreviewPipeline(
     else others.push(element);
   }
 
+  const stacking = newStacking();
+  const levels: Record<string, number> = Object.create(null);
+  for (const element of [...videos.map(({ element }) => element), ...others]) {
+    const level = inlineLevel(element);
+    if (level === null) stacking.authored = true;
+    else if (level !== undefined)
+      levels[attribute(element, "id") ?? attribute(element, "data-hf-id")!] =
+        level;
+  }
+  const protectedElements = [
+    { element: page, clip: false },
+    { element: body, clip: false },
+    { element: root, clip: false },
+    ...videos.map(({ element }) => ({ element, clip: true })),
+  ];
+  for (const css of styles) {
+    const blend = blendInStylesheet(css);
+    if (blend) return { reason: `a stylesheet sets ${blend}` };
+    const refusal = checkStylesheet(
+      css,
+      protectedElements,
+      stacking,
+      { width, height },
+      regions,
+    );
+    if (refusal) return { reason: refusal };
+  }
   // A video the pipeline cannot draw exactly is HyperFrames', as a title is.
   const fits: Record<string, "fill" | "contain" | "cover"> =
     Object.create(null);
-  for (const { id, element, first, last } of videos) {
+  for (const { id, element: authored, first, last } of videos) {
+    const element = placedByPage(authored, stacking);
     if (Object.hasOwn(hyperframes, id)) continue;
     const refusal = footageRefusals.get(attribute(element, "src") ?? "");
     if (refusal) {
@@ -346,8 +376,7 @@ export function planPreviewPipeline(
                 !TRANSITION_ATTRIBUTE.test(entry.name) &&
                 // The pipeline draws the cutout and the zoom itself.
                 entry.name !== BACKGROUND_ATTRIBUTE &&
-                !(regions && entry.name === REGION_ATTRIBUTE) &&
-                !(entry.name === "class" && entry.value.trim() === "clip"),
+                !(regions && entry.name === REGION_ATTRIBUTE),
             )
             .map((entry) =>
               // The pipeline draws the blend itself.
@@ -398,45 +427,6 @@ export function planPreviewPipeline(
         .findLast((fit) => fit !== undefined) ?? "fill";
   }
 
-  const stacking: Stacking = {
-    trackZ: new Map(),
-    authored: false,
-    backgrounds: [],
-  };
-  for (const element of [...videos.map(({ element }) => element), ...others])
-    try {
-      if (
-        declarationsOf(attribute(element, "style") ?? "").some(
-          (declaration) => declaration.property === "z-index",
-        )
-      )
-        stacking.authored = true;
-    } catch {
-      stacking.authored = true;
-    }
-  // The root may also name its own size in pixels, which is the same box.
-  const pinned = new Set([
-    ...PINNED,
-    ...declarationsOf(`width:${width}px;height:${height}px`).map(key),
-  ]);
-  const protectedElements = [
-    { element: page, clip: false },
-    { element: body, clip: false },
-    { element: root, clip: false },
-    ...videos.map(({ element }) => ({ element, clip: true })),
-  ];
-  for (const css of styles) {
-    const blend = blendInStylesheet(css);
-    if (blend) return { reason: `a stylesheet sets ${blend}` };
-    const refusal = checkStylesheet(
-      css,
-      protectedElements,
-      stacking,
-      pinned,
-      regions,
-    );
-    if (refusal) return { reason: refusal };
-  }
   if (stacking.authored)
     return { reason: "a stylesheet or clip sets its own z-index" };
   const background = pageColour(stacking.backgrounds, { page, body });
@@ -453,7 +443,9 @@ export function planPreviewPipeline(
 
   if (boxes) {
     const z = (element: Element) =>
-      stacking.trackZ.get(attribute(element, "data-track-index") ?? "") ?? 0;
+      inlineLevel(element) ??
+      stacking.trackZ.get(attribute(element, "data-track-index") ?? "") ??
+      0;
     const linked = videos.filter(({ id }) => boxes[id]);
     const top = Math.max(...linked.map(({ element }) => z(element)));
     if (
@@ -478,6 +470,7 @@ export function planPreviewPipeline(
     order,
     fractional,
     trackZ: Object.fromEntries(stacking.trackZ),
+    levels,
     background,
   };
 }

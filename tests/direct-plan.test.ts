@@ -1022,7 +1022,7 @@ for (const [name, html] of [
     }),
   ],
   ["a transition", page({ body: video(' data-transition-in="dissolve"') })],
-  ["a class", page({ body: video(' class="clip"') })],
+  ["a class of its own", page({ body: video(' class="clip wide"') })],
   ["its own sound", page({ body: video().replace(" muted", "") })],
   [
     "an authored script",
@@ -1040,12 +1040,43 @@ for (const [name, html] of [
     "!important",
     page({ head: "<style>.title{visibility:visible!important}</style>" }),
   ],
+  [
+    "a stylesheet that only sometimes places it",
+    page({
+      head: "<style>@media (min-width:1px){video{object-fit:cover}}</style>",
+    }),
+  ],
+  [
+    "a stylesheet that places some videos",
+    page({ head: "<style>video:first-child{object-fit:cover}</style>" }),
+  ],
+  [
+    "two stylesheet fits",
+    page({
+      head: "<style>#v{object-fit:cover}video{object-fit:contain}</style>",
+    }),
+  ],
+  [
+    "a z-index under the page",
+    page({
+      body: video("", ";z-index:-1") + video().replace('id="v"', 'id="w"'),
+    }),
+  ],
+  [
+    "a composition that starts late",
+    page().replace("data-composition-id", 'data-start="1" data-composition-id'),
+  ],
   ["a resized stage", page({ head: "<style>.stage{width:50%}</style>" })],
   ["an element without timing", page({ body: `${video()}<div>logo</div>` })],
   ["text outside a clip", page({ body: `${video()}hello` })],
   [
-    "a start between frames",
-    page({ body: video().replace('data-start="0"', 'data-start="0.01"') }),
+    "a transition that starts between frames",
+    page({
+      body: video(' data-transition-in="dissolve"').replace(
+        'data-start="0"',
+        'data-start="0.01"',
+      ),
+    }),
   ],
   [
     "a linked stylesheet",

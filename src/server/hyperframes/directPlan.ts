@@ -115,7 +115,8 @@ const FREE_PROPERTIES = new Set([
 type ParsedStyle = {
   readonly declarations: readonly Declaration[];
   readonly keys: readonly string[];
-  readonly hasZIndex: boolean;
+  /** The inline z-index, or null when it isn't a whole number the plan can order by. */
+  readonly zIndex: number | null | undefined;
   readonly hasOpacity: boolean;
 };
 const parsedStyles = new Map<string, ParsedStyle>();
@@ -138,8 +139,14 @@ function parseStyle(css: string): ParsedStyle {
   const parsed: ParsedStyle = Object.freeze({
     declarations,
     keys,
-    hasZIndex: declarations.some(
-      (declaration) => declaration.property === "z-index",
+    zIndex: declarations.reduce<ParsedStyle["zIndex"]>(
+      (found, declaration) =>
+        declaration.property !== "z-index"
+          ? found
+          : declaration.value.type === "integer" && declaration.value.value >= 0
+            ? declaration.value.value
+            : null,
+      undefined,
     ),
     hasOpacity: declarations.some(
       (declaration) => declaration.property === "opacity",
@@ -151,22 +158,62 @@ function parseStyle(css: string): ParsedStyle {
 }
 export const declarationsOf = (css: string): readonly Declaration[] =>
   parseStyle(css).declarations;
-export const PINNED = new Set(
-  declarationsOf(
-    "margin:0;padding:0;width:100%;height:100%;overflow:hidden;position:relative;position:static",
-  ).map(key),
-);
-/** The inline style Cutroom writes on a placed video, in any order. */
-const VIDEO_REQUIRED = declarationsOf(
-  "position:absolute;inset:0;width:100%;height:100%",
+const PINNED = declarationsOf(
+  "margin:0;padding:0;width:100%;height:100%;overflow:hidden;position:relative;position:static",
 ).map(key);
-const VIDEO_REQUIRED_SET = new Set(VIDEO_REQUIRED);
 export const VIDEO_FITS = new Map(
   (["contain", "fill", "cover"] as const).map((fit) => [
     key(declarationsOf(`object-fit:${fit}`)[0]!),
     fit,
   ]),
 );
+type Side = "position" | "left" | "top" | "width" | "height";
+/** What each declaration settles of a box that fills the frame. */
+const FILLS: readonly (readonly [string, readonly Side[]])[] = [
+  ["position:absolute", ["position"]],
+  ["inset:0", ["left", "top"]],
+  ["left:0", ["left"]],
+  ["top:0", ["top"]],
+  ["width:100%", ["width"]],
+  ["height:100%", ["height"]],
+];
+/**
+ * The declarations that may size a page, and the ones that may place a clip over the whole frame.
+ * Cutroom writes the frame's size as 100%. HyperFrames writes the same box in pixels.
+ */
+type FrameStyles = {
+  readonly pinned: ReadonlySet<string>;
+  readonly fills: ReadonlyMap<string, readonly Side[]>;
+  /** The CSS of each declaration a stylesheet may place a clip with. */
+  readonly css: ReadonlyMap<string, string>;
+};
+const frameStyles = new Map<string, FrameStyles>();
+function stylesFor({ width, height }: Size): FrameStyles {
+  const name = `${width}x${height}`;
+  const kept = frameStyles.get(name);
+  if (kept) return kept;
+  const boxes = [
+    ...FILLS,
+    [`width:${width}px`, ["width"]],
+    [`height:${height}px`, ["height"]],
+  ] as const;
+  const keyOf = (css: string) => key(declarationsOf(css)[0]!);
+  const styles = {
+    pinned: new Set([
+      ...PINNED,
+      ...declarationsOf(`width:${width}px;height:${height}px`).map(key),
+    ]),
+    fills: new Map(boxes.map(([css, sides]) => [keyOf(css), sides])),
+    css: new Map([
+      ...boxes.map(([css]) => [keyOf(css), css] as const),
+      ...[...VIDEO_FITS].map(
+        ([name, fit]) => [name, `object-fit:${fit}`] as const,
+      ),
+    ]),
+  };
+  frameStyles.set(name, styles);
+  return styles;
+}
 /** The inline longhands Cutroom's inspector writes, which `readClipStyle` reads. */
 const PLACEMENT_PROPERTIES = new Set([
   "opacity",
@@ -181,17 +228,22 @@ type ClipStyleValidation = {
   readonly fit: "contain" | "fill" | "cover";
 };
 const validatedClipStyles = new Map<string, ClipStyleValidation>();
-function validateClipStyle(css: string): ClipStyleValidation {
-  const kept = validatedClipStyles.get(css);
+function validateClipStyle(css: string, frame: Size): ClipStyleValidation {
+  const name = `${frame.width}x${frame.height};${css}`;
+  const kept = validatedClipStyles.get(name);
   if (kept) return kept;
+  const { fills } = stylesFor(frame);
   const { declarations, keys, hasOpacity } = parseStyle(css);
-  const keySet = new Set(keys);
+  const sides = new Set(
+    keys.flatMap((declaration) => fills.get(declaration) ?? []),
+  );
   const boxFilling =
-    VIDEO_REQUIRED.every((declaration) => keySet.has(declaration)) &&
+    sides.size === 5 &&
     declarations.every(
       (declaration, index) =>
-        VIDEO_REQUIRED_SET.has(keys[index]!) ||
+        fills.has(keys[index]!) ||
         VIDEO_FITS.has(keys[index]!) ||
+        declaration.property === "z-index" ||
         PLACEMENT_PROPERTIES.has(declaration.property),
     );
   let fit: "contain" | "fill" | "cover" = "fill";
@@ -209,7 +261,7 @@ function validateClipStyle(css: string): ClipStyleValidation {
   });
   if (validatedClipStyles.size >= PARSED_STYLES_KEPT)
     validatedClipStyles.clear();
-  validatedClipStyles.set(css, result);
+  validatedClipStyles.set(name, result);
   return result;
 }
 
@@ -224,8 +276,10 @@ const POSITION_ATTRIBUTES = [
 const VIDEO_ATTRIBUTES = new Set([
   "id",
   "src",
+  "class",
   "style",
   "muted",
+  "playsinline",
   "data-start",
   "data-duration",
   "data-track-index",
@@ -266,7 +320,7 @@ const IMAGE_ATTRIBUTES = new Set([
   "data-hf-id",
   ...POSITION_ATTRIBUTES,
 ]);
-export const ROOT_ATTRIBUTES = new Set([
+const ROOT_ATTRIBUTES = new Set([
   "id",
   "class",
   "data-composition-id",
@@ -279,6 +333,14 @@ export const ROOT_ATTRIBUTES = new Set([
   "data-fx-chain",
   "data-cutroom-main-gain",
 ]);
+
+/** An attribute on the composition that could change its picture. HyperFrames starts every one at 0. */
+export const unknownRootAttribute = (root: Element) =>
+  root.attrs.find(
+    ({ name, value }) =>
+      !ROOT_ATTRIBUTES.has(name) &&
+      !(name === "data-start" && seconds(value) === 0),
+  );
 
 /** Elements that run code, or bring in styles or another document, wherever they sit. */
 const ACTIVE_ELEMENTS = new Set([
@@ -327,6 +389,8 @@ export const scriptAnchor = (element: Element) =>
 
 type CompiledSelector = {
   readonly impossible: boolean;
+  /** Matches exactly the elements its parts name, with nothing left unread. */
+  readonly exact: boolean;
   readonly tag: string | null;
   readonly id: string | null;
   readonly classes: readonly string[];
@@ -344,6 +408,7 @@ function compileSelector(selector: SelectorComponent[]): CompiledSelector {
     else if (component.type === "pseudo-element") hasPseudoElement = true;
   }
   let impossible = false;
+  let exact = combinator === -1;
   let tag: string | null = null;
   let id: string | null = null;
   const classes: string[] = [];
@@ -365,11 +430,15 @@ function compileSelector(selector: SelectorComponent[]): CompiledSelector {
       case "attribute":
         attrs.push(component.name);
         break;
+      case "universal":
+        break;
       default:
+        exact = false;
         break;
     }
+    if (component.type === "attribute") exact = false;
   }
-  return { impossible, tag, id, classes, attrs, hasPseudoElement };
+  return { impossible, exact, tag, id, classes, attrs, hasPseudoElement };
 }
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
@@ -546,7 +615,51 @@ export type Stacking = {
   trackZ: Map<string, number>;
   authored: boolean;
   backgrounds: { element: Element; declaration: Declaration }[];
+  /** What the page's stylesheets place each clip with, beneath its inline style. */
+  placed: Map<Element, Set<string>>;
 };
+
+export const newStacking = (): Stacking => ({
+  trackZ: new Map(),
+  authored: false,
+  backgrounds: [],
+  placed: new Map(),
+});
+
+/** A clip with the placement its page's stylesheets give it written before its inline style. */
+export function placedByPage(
+  element: Element,
+  { placed }: Stacking,
+  authored = element,
+): Element {
+  const rules = placed.get(authored);
+  if (!rules) return element;
+  const style = [...rules, attribute(element, "style") ?? ""].join(";");
+  return {
+    ...element,
+    attrs: [
+      ...element.attrs.filter(({ name }) => name !== "style"),
+      { name: "style", value: style },
+    ],
+  };
+}
+
+/**
+ * The z-index a clip sets inline, which wins over its track's, or null for one whose order the
+ * plan can't read. Only a video or image is known to be positioned, so only its z-index counts.
+ */
+export function inlineLevel(element: Element) {
+  try {
+    const { zIndex } = parseStyle(attribute(element, "style") ?? "");
+    return zIndex !== undefined &&
+      element.tagName !== "video" &&
+      element.tagName !== "img"
+      ? null
+      : zIndex;
+  } catch {
+    return null;
+  }
+}
 
 /** The one `data-track-index` value a track-layer rule selects, found inside its `:where()`. */
 function trackOf(selectors: SelectorComponent[][]) {
@@ -572,14 +685,14 @@ export function checkStylesheet(
   css: string,
   protectedElements: { element: Element; clip: boolean }[],
   stacking: Stacking,
-  pinned: ReadonlySet<string> = PINNED,
+  frame: Size,
   managedAnimations = false,
 ): string | undefined {
   return checkStylesheetIndexed(
     css,
     indexProtectedElements(protectedElements),
     stacking,
-    pinned,
+    stylesFor(frame),
     managedAnimations,
   );
 }
@@ -588,22 +701,44 @@ function checkStylesheetIndexed(
   css: string,
   protectedIndex: ProtectedIndex,
   stacking: Stacking,
-  pinned: ReadonlySet<string>,
+  { pinned, css: placements }: FrameStyles,
   managedAnimations: boolean,
 ): string | undefined {
   let refusal: string | undefined;
-  const visit = (rules: Rule[], tracks: boolean) => {
+  /** Keeps a rule's placement for a video or image it surely matches, unless two rules disagree. */
+  const placesClip = (
+    entry: IndexedProtected,
+    placement: readonly string[],
+    selectors: readonly { compiled: CompiledSelector }[],
+  ) => {
+    const { element } = entry;
+    if (
+      (element.tagName !== "video" && element.tagName !== "img") ||
+      !selectors.some(
+        ({ compiled }) => compiled.exact && matchesCompiled(compiled, entry),
+      )
+    )
+      return false;
+    const placed = stacking.placed.get(element) ?? new Set();
+    for (const css of placement) placed.add(css);
+    stacking.placed.set(element, placed);
+    return (
+      [...placed].filter((css) => css.startsWith("object-fit:")).length < 2
+    );
+  };
+  const visit = (rules: Rule[], tracks: boolean, always: boolean) => {
     for (const rule of rules) {
       if (refusal) return;
       switch (rule.type) {
         case "media":
         case "supports":
-          visit(rule.value.rules ?? [], tracks);
+          visit(rule.value.rules ?? [], tracks, false);
           continue;
         case "layer-block":
           visit(
             rule.value.rules,
             tracks || rule.value.name?.join(".") === "cutroom-tracks",
+            false,
           );
           continue;
         case "layer-statement":
@@ -638,13 +773,17 @@ function checkStylesheetIndexed(
       let clipForbidden: string | undefined;
       let pageForbidden: string | undefined;
       const pageBackgrounds: Declaration[] = [];
+      // A rule that always applies may place a clip the way its own inline style could.
+      let clipPlacement: string[] | undefined = always ? [] : undefined;
       for (const declaration of declarations) {
         if (
-          clipForbidden === undefined &&
           declaration.property !== "box-sizing" &&
           declaration.property !== "z-index"
         ) {
-          clipForbidden = declaration.property;
+          clipForbidden ??= declaration.property;
+          const placement = placements.get(key(declaration));
+          if (placement === undefined) clipPlacement = undefined;
+          else clipPlacement?.push(placement);
         }
         if (pageForbidden === undefined) {
           const allowed =
@@ -696,6 +835,11 @@ function checkStylesheetIndexed(
         }
         if (entry.clip) {
           if (clipForbidden !== undefined) {
+            if (
+              clipPlacement &&
+              placesClip(entry, clipPlacement, activeSelectors)
+            )
+              return false;
             refusal = `a stylesheet sets ${clipForbidden} on <${entry.element.tagName}>`;
             return true;
           }
@@ -757,7 +901,7 @@ function checkStylesheetIndexed(
           }
         }
       }
-      visit(rule.value.rules ?? [], tracks);
+      visit(rule.value.rules ?? [], tracks, false);
     }
   };
   transform({
@@ -765,7 +909,7 @@ function checkStylesheetIndexed(
     code: Buffer.from(css),
     visitor: {
       StyleSheet(sheet) {
-        visit(sheet.rules, false);
+        visit(sheet.rules, false, true);
       },
     },
   });
@@ -992,11 +1136,8 @@ export function planDirectExport(
   for (const element of [page, body])
     if (element.attrs.some((entry) => entry.name !== "lang"))
       return { reason: `<${element.tagName}> has attributes` };
-  const unknownRootAttribute = root.attrs.find(
-    (entry) => !ROOT_ATTRIBUTES.has(entry.name),
-  );
-  if (unknownRootAttribute)
-    return { reason: `the composition has ${unknownRootAttribute.name}` };
+  const unknown = unknownRootAttribute(root);
+  if (unknown) return { reason: `the composition has ${unknown.name}` };
   const width = Number(attribute(root, "data-width"));
   const height = Number(attribute(root, "data-height"));
   if (
@@ -1125,6 +1266,8 @@ export function planDirectExport(
     level: number;
     /** Where the clip starts, when this entry is one held placement within it. */
     origin: number;
+    /** The seconds already played when it first shows, for a clip starting between frames. */
+    lead: number;
     track: number;
     trackAttr: string;
     /** Where its own keyframes put its picture at a frame. */
@@ -1143,11 +1286,10 @@ export function planDirectExport(
   const cutouts = new Set<Element>();
   const colorGroups = new Map<string, string | undefined>();
   const ids = new Set([attribute(root, "id")]);
-  const stacking: Stacking = {
-    trackZ: new Map(),
-    authored: false,
-    backgrounds: [],
-  };
+  const stacking = newStacking();
+  const declared = seconds(attribute(root, "data-duration"));
+  if (declared === null)
+    return { reason: "the composition has no fixed length" };
   let end = 0;
   for (const element of rootElements) {
     if (scriptAnchor(element)) continue;
@@ -1180,14 +1322,32 @@ export function planDirectExport(
       return {
         reason: `${attribute(element, "id") ?? element.tagName} has no fixed start and duration`,
       };
-    const first = frameAt(start);
-    const last = frameAt(start + duration);
-    if (first === null || last === null)
-      return {
-        reason: `${attribute(element, "id") ?? element.tagName} starts or ends between frames`,
-      };
+    // A plain clip starting between frames first shows on the next one, already partway in.
+    const plain =
+      !regions &&
+      (element.tagName === "video" || element.tagName === "img") &&
+      !element.attrs.some(
+        ({ name }) =>
+          name === KEYFRAMES_ATTRIBUTE ||
+          name === BACKGROUND_ATTRIBUTE ||
+          TRANSITION_ATTRIBUTE.test(name),
+      );
+    const between =
+      frameAt(start) === null || frameAt(start + duration) === null
+        ? `${id ?? element.tagName} starts or ends between frames`
+        : undefined;
+    if (between && !declared) return { reason: between };
+    const first =
+      frameAt(start) ??
+      (plain ? Math.ceil(toFrame(start)) : Math.floor(toFrame(start)));
+    const last =
+      frameAt(start + duration) ?? Math.ceil(toFrame(start + duration));
+    const lead =
+      frameAt(start) === null ? (first * fps.den) / fps.num - start : 0;
     end = Math.max(end, last);
     if (element.tagName === "audio") continue;
+    if (between && !plain)
+      effects.push({ start: first, end: last, reason: between });
     const motion = keyframed
       ? attribute(element, KEYFRAMES_ATTRIBUTE)
       : undefined;
@@ -1269,6 +1429,7 @@ export function planDirectExport(
         ...part,
         source: element,
         origin: first,
+        lead,
         order: visual.length,
         level: 0,
         track: Number(trackAttr),
@@ -1306,12 +1467,7 @@ export function planDirectExport(
         }
       }
     }
-    try {
-      if (parseStyle(attribute(element, "style") ?? "").hasZIndex)
-        stacking.authored = true;
-    } catch {
-      stacking.authored = true;
-    }
+    if (inlineLevel(element) === null) stacking.authored = true;
   }
   for (const video of pictures)
     if (
@@ -1321,9 +1477,6 @@ export function planDirectExport(
     )
       return { reason: `${attribute(video, "id")} plays its own sound` };
 
-  const declared = seconds(attribute(root, "data-duration"));
-  if (declared === null)
-    return { reason: "the composition has no fixed length" };
   const durationFrames =
     declared > 0 ? Math.ceil(toFrame(declared) - 1e-3) : end;
   const frames = range ?? { start: 0, end: durationFrames };
@@ -1342,7 +1495,7 @@ export function planDirectExport(
         css,
         protectedIndex,
         stacking,
-        PINNED,
+        stylesFor({ width, height }),
         regions || transitions,
       );
       if (refusal) return { reason: refusal };
@@ -1355,7 +1508,8 @@ export function planDirectExport(
   // Clips paint by their track layer's z-index, then in document order. Any other z-index
   // could reorder them, so frames with more than one clip then go to the browser.
   for (const clip of visual) {
-    clip.level = stacking.trackZ.get(clip.trackAttr) ?? 0;
+    clip.level =
+      inlineLevel(clip.source) ?? stacking.trackZ.get(clip.trackAttr) ?? 0;
   }
   const boundarySet = new Set<number>([frames.start, frames.end]);
   const addBoundaries = (spans: readonly { start: number; end: number }[]) => {
@@ -1402,17 +1556,18 @@ export function planDirectExport(
   const basePlacement = (clip: Clip): PlacedClipResult => {
     const kept = placedCache.get(clip.element);
     if (kept) return kept;
+    const shown = placedByPage(clip.element, stacking, clip.source);
     const element =
       regions || transitions
         ? {
-            ...clip.element,
-            attrs: clip.element.attrs.filter(
+            ...shown,
+            attrs: shown.attrs.filter(
               ({ name }) =>
                 !(regions && name === REGION_ATTRIBUTE) &&
                 !(transitions && TRANSITION_ATTRIBUTE.test(name)),
             ),
           }
-        : clip.element;
+        : shown;
     const placed = placedClip(
       element,
       {
@@ -1429,9 +1584,9 @@ export function planDirectExport(
         ? placed
         : {
             src: attribute(clip.element, "src")!,
-            mediaStart: seconds(
-              attribute(clip.element, "data-media-start") ?? "0",
-            )!,
+            mediaStart:
+              seconds(attribute(clip.element, "data-media-start") ?? "0")! +
+              clip.lead,
             ...placed,
           };
     placedCache.set(clip.element, result);
@@ -1619,7 +1774,9 @@ export function planDirectExport(
     if (effect) drawn = effect;
     else if (
       activeAdjustments.length > 0 &&
-      (!Number.isInteger(track) || stacking.authored)
+      (!Number.isInteger(track) ||
+        stacking.authored ||
+        stacked.some(({ source }) => inlineLevel(source) !== undefined))
     )
       drawn = { reason: "A colour adjustment has authored layer order" };
     else if (!top) drawn = { reason: "No clip covers the frame" };
@@ -2051,7 +2208,7 @@ export function placedClip(
     return { reason: `${id} has a grade Cutroom cannot bake` };
   const active = activeGrade(read.grade);
   const grade = active ? { grade: active } : {};
-  if (image && attrs["class"] !== "clip")
+  if ((attrs["class"] ?? (image ? "" : "clip")).trim() !== "clip")
     return { reason: `${id} has a class of its own` };
   if (element.childNodes.some(defaultTreeAdapter.isElementNode))
     return { reason: `${id} has child elements` };
@@ -2072,6 +2229,7 @@ export function placedClip(
       frame.previewBox
         ? (styleAttr ?? "").replace(/width:\s*[\d.]+%/, "width:100%")
         : (styleAttr ?? ""),
+      frame,
     );
   } catch {
     return { reason: `${id} has an unreadable style` };

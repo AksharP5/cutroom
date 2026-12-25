@@ -23,6 +23,8 @@ export const PipelinePlanSchema = z.union([
     fractional: z.array(z.string()),
     /** Stacking level of each track that Cutroom's track layer orders. */
     trackZ: z.record(z.string(), z.number().int()),
+    /** The stacking level of each clip that sets its own, ahead of its track's. */
+    levels: z.record(z.string(), z.number().int()),
     /** The one colour beneath every clip, or null when the page paints none. */
     background: z
       .string()
