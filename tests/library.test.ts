@@ -705,6 +705,38 @@ test("search matches the title as the panel shows it, commas included", () => {
   ).toBe(true);
 });
 
+test("an item the list missed on a bad connection appears once the registry answers", async () => {
+  const fixture = await projectFixture();
+  try {
+    const registry = registryFetch();
+    let dropped = false;
+    const library = createLibrary({
+      dataDir: join(fixture.directory, "data"),
+      fetchImpl: Object.assign(
+        async (...[input, init]: Parameters<typeof fetch>) => {
+          if (!dropped && String(input).includes("/blocks/lt-plain/")) {
+            dropped = true;
+            throw new TypeError("fetch failed");
+          }
+          return registry.fetchImpl(input, init);
+        },
+        { preconnect: fetch.preconnect },
+      ),
+      ref: REF,
+      retryMs: 0,
+    });
+    const names = async () =>
+      (await library.catalog()).items.map(({ name }) => name);
+    expect(await names()).not.toContain("lt-plain");
+    expect(await names()).toContain("lt-plain");
+    const requests = registry.state.requests.length;
+    await names();
+    expect(registry.state.requests.length).toBe(requests);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("a saved list goes offline when a download fails, and back once the registry answers", async () => {
   const fixture = await projectFixture();
   try {

@@ -272,7 +272,7 @@ export function createLibrary({
   fetchImpl?: typeof fetch;
   ref?: string;
   commit?: string;
-  /** How long an unreachable registry waits before a list read checks it again. */
+  /** How long an unreachable registry or a partly read list waits before it is asked again. */
   retryMs?: number;
 }) {
   const base = REGISTRY(commit);
@@ -435,10 +435,14 @@ export function createLibrary({
   let catalogLoad: Promise<{
     items: CachedItem[];
     savedAt: string;
+    complete: boolean;
     offline: boolean;
   }> | null = null;
+  let partlyRead = Infinity;
   /** The pinned list: from the cache once complete, otherwise read and saved. */
   function catalog() {
+    if (Date.now() - partlyRead >= retryMs) catalogLoad = null;
+    if (!catalogLoad) partlyRead = Infinity;
     catalogLoad ??= (async () => {
       const cached = await readCatalogCache();
       if (cached?.complete) return { ...cached, offline: false };
@@ -450,10 +454,13 @@ export function createLibrary({
       }
     })();
     const load = catalogLoad;
-    // A failed or offline read is tried again on the next request.
+    // A failed or offline read is tried again on the next request, and one that missed some
+    // items once `retryMs` has passed.
     void load.then(
-      ({ offline }) => {
-        if (offline && catalogLoad === load) catalogLoad = null;
+      ({ offline, complete }) => {
+        if (catalogLoad !== load) return;
+        if (offline) catalogLoad = null;
+        else if (!complete) partlyRead = Math.min(partlyRead, Date.now());
       },
       () => {
         if (catalogLoad === load) catalogLoad = null;
