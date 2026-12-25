@@ -1128,10 +1128,11 @@ for (const failure of ["network", "503", "503-after-ready", "409"] as const) {
         await page.keyboard.press("i");
       }
       await stop(server);
-      const reconnected = page.waitForResponse(
-        (response) =>
-          response.url().includes("/events?") && response.status() === 200,
-      );
+      const reconnected = page
+        .waitForEvent("websocket", (socket) =>
+          socket.url().includes("/events?"),
+        )
+        .then((socket) => socket.waitForEvent("framereceived"));
       if (failure === "503-after-ready") {
         server = start();
         await ready();

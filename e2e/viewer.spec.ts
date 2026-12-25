@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
-import type { Request } from "@playwright/test";
+import { z } from "zod";
 import { ProjectDocumentSchema, ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { parseTimecode } from "../src/shared/timeline/timecode";
@@ -146,7 +146,7 @@ test("queued preview state cannot undo a seek before playback commands arrive", 
   await page.getByRole("button", { name: "Play", exact: true }).click();
 });
 
-test("three editor tabs share project and preview events without exhausting HTTP connections", async ({
+test("four editor tabs with a chat share project and preview events without exhausting HTTP connections", async ({
   context,
   page,
   request,
@@ -158,14 +158,22 @@ test("three editor tabs share project and preview events without exhausting HTTP
       })
     ).json(),
   );
-  const tabs = [page, await context.newPage(), await context.newPage()];
+  const chat = z.object({ id: z.string() }).parse(
+    await (
+      await request.post("/api/cutroom/agents/sessions", {
+        data: { projectId: project.id, provider: "codex" },
+      })
+    ).json(),
+  );
+  const tabs = [page];
+  while (tabs.length < 4) tabs.push(await context.newPage());
   const streams = tabs.map((tab) => {
-    const active = new Set<Request>();
-    tab.on("request", (request) => {
-      if (request.resourceType() === "eventsource") active.add(request);
+    const active = new Set<string>();
+    tab.on("websocket", (socket) => {
+      const { pathname } = new URL(socket.url());
+      active.add(pathname);
+      socket.on("close", () => active.delete(pathname));
     });
-    tab.on("requestfailed", (request) => active.delete(request));
-    tab.on("requestfinished", (request) => active.delete(request));
     return active;
   });
   try {
@@ -176,12 +184,13 @@ test("three editor tabs share project and preview events without exhausting HTTP
       ).toHaveText("Three tabs");
     }
     await expect
-      .poll(() =>
-        streams.map((active) =>
-          [...active].map((request) => new URL(request.url()).pathname),
-        ),
-      )
-      .toEqual(tabs.map(() => [`/api/cutroom/projects/${project.id}/events`]));
+      .poll(() => streams.map((active) => [...active].sort()))
+      .toEqual(
+        tabs.map(() => [
+          `/api/cutroom/agents/sessions/${chat.id}/events`,
+          `/api/cutroom/projects/${project.id}/events`,
+        ]),
+      );
     // These fetches use Chromium's shared HTTP/1.1 pool, unlike APIRequestContext.
     for (const tab of tabs) {
       expect(

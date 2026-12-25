@@ -1,3 +1,4 @@
+import { routeEvents, snapshotEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import type { Page } from "@playwright/test";
 import { agentTurn, playSession } from "./agent-turn";
@@ -191,13 +192,10 @@ test("a model from another provider starts a new chat and remembers its choices"
     `**/api/cutroom/agents/sessions/${newSession.id}/turns`,
     (route) => route.fulfill({ status: 202, json: newSession }),
   );
-  await page.route(
+  await routeEvents(
+    page,
     `**/api/cutroom/agents/sessions/${newSession.id}/events`,
-    (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: `retry: 600000\ndata: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session: newSession } })}\n\n`,
-      }),
+    snapshotEvent(newSession),
   );
   await page.goto(`/#project/${project.id}`);
   const trigger = page.getByRole("button", { name: /^Model:/ });

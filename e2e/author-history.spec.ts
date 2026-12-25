@@ -8,6 +8,7 @@ import { REVIEW_LEDGER_PATH } from "../src/shared/review";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { clipVersions } from "../src/server/projects/changes";
+import { onServerEvent } from "./event-stream";
 import { seekFrame } from "./position-helpers";
 import { expect, test } from "./fixtures";
 import { readRow } from "./menus";
@@ -504,7 +505,7 @@ test("author undo processes eleven presses in order while the first response is 
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Network.enable");
   const changed = Promise.withResolvers<void>();
-  cdp.on("Network.eventSourceMessageReceived", ({ data }) => {
+  onServerEvent(cdp, (_type, data) => {
     if (data.includes('"changed":"outside.txt"')) changed.resolve();
   });
   await page.goto(`/#project/${project.id}`);
@@ -646,8 +647,8 @@ for (const [name, holdSecondRequest] of [
       version: z.string(),
       timelineSaveEcho: z.undefined().optional(),
     });
-    cdp.on("Network.eventSourceMessageReceived", ({ eventName, data }) => {
-      if (eventName !== "message") return;
+    onServerEvent(cdp, (type, data) => {
+      if (type !== "message") return;
       const event = fileEvent.safeParse(JSON.parse(data));
       if (!event.success || outsideSize === undefined) return;
       // Match the rewrite rather than an earlier notification for the same file.

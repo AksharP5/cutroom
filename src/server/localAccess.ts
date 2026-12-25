@@ -1,3 +1,5 @@
+import { isEventSocket } from "./eventSockets";
+
 /**
  * Browsers supply Origin. The editor's own mutations must carry the workspace's exact Origin;
  * local MCP clients on `/mcp` may omit it, because a browser always sends one on a POST.
@@ -24,7 +26,10 @@ export function allowsLocalRequest(
   const origin = request.headers.get("origin");
   if (url.pathname === "/mcp")
     return origin === null || allowed.includes(origin);
-  const read = ["GET", "HEAD", "OPTIONS"].includes(request.method);
+  // Browsers let any site open a WebSocket here and read it, so only Origin tells them apart.
+  const read =
+    ["GET", "HEAD", "OPTIONS"].includes(request.method) &&
+    !isEventSocket(request);
   if (!read) return origin !== null && allowed.includes(origin);
   if (!origin || allowed.includes(origin)) return true;
   return (

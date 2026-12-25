@@ -18,6 +18,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { routeEvents } from "./event-stream";
 import { expect, test } from "./fixtures";
 import { openMedia } from "./media-drag";
 import { seekFrame } from "./position-helpers";
@@ -1623,13 +1624,8 @@ test("replacing a file on disk before watcher SSE arrives cancels stale pending 
   const releaseStaleProbe = Promise.withResolvers<void>();
   const versionChecked = Promise.withResolvers<void>();
 
-  // Block watcher SSE so fileChanges stays at the pre-replacement fingerprint.
-  await page.route(
-    `**/api/cutroom/projects/${project.id}/events*`,
-    async (route) => {
-      await route.abort();
-    },
-  );
+  // Block watcher events so fileChanges stays at the pre-replacement fingerprint.
+  await routeEvents(page, `**/api/cutroom/projects/${project.id}/events*`, "");
   await page.route("**/media/probe?*", async (route) => {
     const path = new URL(route.request().url()).searchParams.get("path");
     if (path === "assets/swapped.mp4") {
@@ -1920,21 +1916,16 @@ test("menu resolved while open still checks file version after replacement befor
     await route.continue();
   });
   // The server reports a changed file after 100 ms, sooner than a slow runner can click.
-  await page.addInitScript(() => {
-    const listen = EventSource.prototype.addEventListener;
-    const hold = (event: Event) => {
-      if (Reflect.get(window, "holdProjectEvents"))
-        event.stopImmediatePropagation();
-    };
-    Reflect.set(
-      EventSource.prototype,
-      "addEventListener",
-      function (this: EventSource, type: string, listener: EventListener) {
-        listen.call(this, type, hold);
-        listen.call(this, type, listener);
-      },
-    );
-  });
+  let holdProjectEvents = false;
+  await page.routeWebSocket(
+    `**/api/cutroom/projects/${project.id}/events*`,
+    (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (!holdProjectEvents) socket.send(message);
+      });
+    },
+  );
 
   const media = page.getByRole("region", { name: "Media", exact: true });
   const row = (name: string) =>
@@ -1957,7 +1948,7 @@ test("menu resolved while open still checks file version after replacement befor
     await expect(row("swap.mp4")).toHaveAttribute("draggable", "true");
 
     // Replace the 2s file with the 4s file and click Overwrite before the page hears of the change.
-    await page.evaluate(() => Reflect.set(window, "holdProjectEvents", true));
+    holdProjectEvents = true;
     await rename(replacementPath, targetPath);
     await menu.getByRole("menuitem", { name: "Overwrite at playhead" }).click();
     await page.waitForTimeout(250);

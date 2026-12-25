@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { routeEvents, snapshotEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
 import type { AgentSession } from "../src/shared/agent";
@@ -47,13 +48,10 @@ test("A message carries the selected clip and open composition, and the selectio
   await page.route("**/api/cutroom/agents/sessions?**", (route) =>
     route.fulfill({ json: { sessions: [session] } }),
   );
-  await page.route(
+  await routeEvents(
+    page,
     `**/api/cutroom/agents/sessions/${session.id}/events`,
-    (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: `data: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-      }),
+    snapshotEvent(session),
   );
   let sent: (context: string) => void = () => {};
   const context = new Promise<string>((resolve) => {
@@ -146,13 +144,10 @@ test("choosing a native skill sends the selected installation when names match",
   await page.route("**/api/cutroom/agents/sessions?**", (route) =>
     route.fulfill({ json: { sessions: [session] } }),
   );
-  await page.route(
+  await routeEvents(
+    page,
     `**/api/cutroom/agents/sessions/${session.id}/events`,
-    (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: `data: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-      }),
+    snapshotEvent(session),
   );
   await page.route(
     `**/api/cutroom/agents/sessions/${session.id}/turns`,
