@@ -5652,11 +5652,11 @@ function installPreviewBridge(
           if (nextLookDuration !== null && !look)
             throw new Error("The preview document changed.");
           const nextTitleStyle = timing.titleStyle;
-          if (
-            !(nextTitleStyle === null || typeof nextTitleStyle === "string") ||
-            (nextTitleStyle === null) !== (titleStyle === null)
-          )
+          if (!(nextTitleStyle === null || typeof nextTitleStyle === "string"))
             throw new Error("The title stylesheet changed.");
+          // The first title brings its stylesheet and taking it out removes it. The structure
+          // matches only when the stylesheet sits right after the track rules.
+          const retitle = (nextTitleStyle === null) !== (titleStyle === null);
           const writes: {
             id: string;
             element: Element;
@@ -5684,6 +5684,13 @@ function installPreviewBridge(
             (trackStyle !== null && trackSheets.length !== 1)
           )
             throw new Error("The track stylesheet changed.");
+          const managedRules =
+            (trackStyle ?? "") + (retitle ? (titleStyle ?? "") : "");
+          if (
+            retitle &&
+            !(trackStyle && trackSheets[0]!.textContent!.includes(managedRules))
+          )
+            throw new Error("The title stylesheet changed.");
           const restack = nextTrackStyle !== trackStyle;
           // A rule that comes or goes may only style the clips that come and go with it: the
           // runtime reads a clip's stacking as it arrives, as a fresh document's would be.
@@ -6207,13 +6214,13 @@ function installPreviewBridge(
               for (const { element, text } of writes)
                 if (text) reanimated.add(element);
             }
-            if (restack) {
+            if (restack || retitle) {
               const style = trackSheets[0]!;
               const old = style.textContent!;
               undo.push(() => (style.textContent = old));
               style.textContent = old.replace(
-                trackStyle!,
-                () => nextTrackStyle!,
+                managedRules,
+                () => nextTrackStyle! + (retitle ? (nextTitleStyle ?? "") : ""),
               );
             }
             if (rezoom) {

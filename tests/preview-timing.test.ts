@@ -32,6 +32,7 @@ import { PreviewTimingSchema } from "../src/shared/preview";
 import { z } from "zod";
 import { renderCaptions } from "../src/server/captions/captions";
 import { trackStackingStyle } from "../src/server/timeline/composition";
+import { transitionStyle } from "../src/server/timeline/transitions";
 
 test("concurrent timing readers share approval when the compiled cache cannot finalize", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-shared-timing-"));
@@ -533,6 +534,49 @@ test("title snapshots carry the exact validated attribute and decoded text value
     ),
   );
   expect(withSceneFont.titleStyle).toBe(before.titleStyle);
+});
+
+test("the first title's rules come and go right after the track rules, and stay structure anywhere else", () => {
+  const css = (style: string) => style.replace(/^<style[^>]*>|<\/style>$/g, "");
+  const page = (rules: string, tracks: number[], title = "") =>
+    `<html><head><style data-cutroom-track-stacking="main">${css(trackStackingStyle("main", tracks))}${rules}</style></head><body><main data-composition-id="main" data-duration="10" data-fps="30"><video id="clip" data-start="0" data-duration="2" data-track-index="0"></video>${title}</main></body></html>`;
+  const title = titleSource()
+    .match(/<div id="title".*<\/div>/)![0]
+    .replace("<div", '<div data-track-index="1"');
+  const authored = "\n.a{color:red}\n.b{color:blue}";
+  const rules = `\n\n${css(titleStyle([])).trim()}`;
+  const before = snapshot(page(authored, [0]));
+  const added = snapshot(page(rules + authored, [0, 1], title));
+  expect(before.titleStyle).toBeNull();
+  expect(added.titleStyle).toBe(rules);
+  expect(added.structure).toBe(before.structure);
+  const unused = snapshot(page(rules + authored, [0]));
+  expect(unused.titleStyle).toBe(rules);
+  expect(unused.structure).toBe(before.structure);
+  const last = snapshot(page(authored + rules, [0, 1], title));
+  expect(last.titleStyle).not.toBeNull();
+  expect(last.structure).not.toBe(before.structure);
+});
+
+test("the first title joins a project with a dissolve, whose page alone quiets hidden sound's motion", () => {
+  const css = (style: string) => style.replace(/^<style[^>]*>|<\/style>$/g, "");
+  const dissolve = `\n\n${css(transitionStyle()).trim()}`;
+  const page = (rules: string, title = "") =>
+    previewDocument(
+      `<html><head><style data-cutroom-track-stacking="main">${css(trackStackingStyle("main", [0]))}${rules}</style></head><body><main data-composition-id="main" data-duration="10" data-fps="30"><audio id="sound" data-start="0" data-duration="2" data-track-index="0" data-transition-out="dissolve" data-transition-out-duration="0.5"></audio>${title}</main></body></html>`,
+      "index.html",
+      "files",
+    );
+  const before = page(dissolve);
+  const added = page(
+    `\n\n${css(titleStyle([])).trim()}${dissolve}`,
+    titleSource().match(/<div id="title".*<\/div>/)![0],
+  );
+  const quiet = ":where(audio:not([controls])):is(";
+  expect(before.html).toContain(quiet);
+  expect(added.html).not.toContain(quiet);
+  expect(added.timing!.titleStyle).not.toBeNull();
+  expect(added.timing!.structure).toBe(before.timing!.structure);
 });
 
 test("compiled title rules may share a sheet, but surrounding CSS, conditions and referenced break identities remain significant", () => {
