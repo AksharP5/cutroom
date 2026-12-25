@@ -131,7 +131,8 @@ export function adjustmentCapture(index: typeof spanIndex) {
     capture: CaptureCanvas;
     context: CaptureContext;
     bands: Band[];
-    moved: { element: Element; slot: Comment }[];
+    /** What follows `mark` in a band belongs back at `slot`. */
+    moved: { mark: Comment; slot: Comment }[];
   };
   const scenes = new Map<HTMLElement, Scene>();
   const fill =
@@ -197,7 +198,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
     return next;
   };
 
-  const move = (parent: HTMLElement, child: Element, before: Node | null) => {
+  const move = (parent: HTMLElement, child: ChildNode, before: Node | null) => {
     // A state-preserving move keeps the current decoded frame and running CSS animation.
     const moveBefore: unknown = Reflect.get(parent, "moveBefore");
     if (typeof moveBefore === "function")
@@ -332,10 +333,12 @@ export function adjustmentCapture(index: typeof spanIndex) {
   };
 
   const restore = ({ bands, capture, moved }: Scene) => {
-    for (const { element, slot } of moved) {
-      if (slot.parentElement)
-        for (const item of companions(element))
-          move(slot.parentElement, item, slot);
+    // The runtime can swap a scene for a stand-in while a band holds it, so whatever is there now
+    // goes back. Going backwards, each mark's items run to the end of its band.
+    for (const { mark, slot } of moved.toReversed()) {
+      while (mark.nextSibling && slot.parentElement)
+        move(slot.parentElement, mark.nextSibling, slot);
+      mark.remove();
       slot.remove();
     }
     for (const band of bands) {
@@ -473,8 +476,10 @@ export function adjustmentCapture(index: typeof spanIndex) {
           continue;
         const slot = document.createComment("");
         element.before(slot);
+        const mark = document.createComment("");
+        group.append(mark);
         for (const item of companions(element)) move(group, item, null);
-        moved.push({ element, slot });
+        moved.push({ mark, slot });
       }
     }
     const scene = { root, capture, context, bands, moved };
