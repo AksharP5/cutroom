@@ -15,6 +15,7 @@ import {
 } from "../src/server/timeline/composition";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { editLabel } from "../src/shared/timeline/labels";
+import type { ElementStyle } from "../src/shared/timeline/elementStyle";
 import { countingIds } from "./clip-ids";
 
 const page = (body: string) =>
@@ -276,6 +277,62 @@ test("a stroke, a border, italic and corners read back as set, and clear without
       "badge",
     ).style,
   ).toEqual({});
+});
+
+test("a gradient of several colours reads back as set, and one of two from end to end keeps its short form", () => {
+  const html = page(shape);
+  const three = [
+    { color: "#ffffff80", position: 100 },
+    { color: "#ff0000", position: 0 },
+    { color: "#00ff00", position: 33.33 },
+  ];
+  const sorted = [three[1]!, three[2]!, three[0]!];
+  const filled = (fill: unknown) =>
+    edit(html, [
+      { type: "setClip", clipId: "badge", style: { fill } } as CommandInput,
+    ]);
+  const colours = "#ff0000 0%, #00ff00 33.33%, #ffffff80 100%";
+  for (const [fill, css, read] of [
+    [
+      { type: "linear", angle: 45, stops: three },
+      `linear-gradient(45deg, ${colours})`,
+      { type: "linear", angle: 45, repeat: false, stops: sorted },
+    ],
+    [
+      { type: "radial", shape: "circle", x: 20, repeat: true, stops: three },
+      `repeating-radial-gradient(circle farthest-corner at 20% 50%, ${colours})`,
+      {
+        type: "radial",
+        shape: "circle",
+        size: "farthest-corner",
+        x: 20,
+        y: 50,
+        repeat: true,
+        stops: sorted,
+      },
+    ],
+    [
+      { type: "conic", angle: 90, y: 0, stops: three },
+      `conic-gradient(from 90deg at 50% 0%, ${colours})`,
+      { type: "conic", angle: 90, x: 50, y: 0, repeat: false, stops: sorted },
+    ],
+    [
+      { type: "linear", angle: 90, stops: [three[0], three[1]] },
+      "linear-gradient(90deg, #ff0000, #ffffff80)",
+      { angle: 90, from: "#ff0000", to: "#ffffff80" },
+    ],
+  ] as const) {
+    const output = filled(fill);
+    expect(tag(output, "badge")).toContain(`style="background: ${css}"`);
+    expect(clip(output, "badge").style).toEqual({ fill: read } as ElementStyle);
+  }
+  for (const fill of [
+    { type: "linear", stops: [three[0]] },
+    { type: "radial", from: "#000000", to: "#ffffff", angle: 0 },
+    { type: "linear", stops: [three[0], { color: "red", position: 5 }] },
+    { type: "conic", stops: [three[0], { color: "#000000", position: 101 }] },
+  ])
+    expect(() => filled(fill)).toThrow();
 });
 
 test("a video's four corners keep the direct export, and a border hands it to the browser", () => {
