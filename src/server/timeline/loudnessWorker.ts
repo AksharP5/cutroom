@@ -11,7 +11,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { setPriority } from "node:os";
+import { setPriority, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
@@ -24,6 +24,10 @@ import {
   sweepUnfinished,
   unfinishedName,
 } from "../unfinished.ts";
+import {
+  chromiumSocketPathFits,
+  createOwnedDirectory,
+} from "../hyperframes/ownedDirectories.ts";
 import { registerRenderIsolation } from "../hyperframes/renderIsolation.ts";
 import { workerAbort } from "../workerAbort.ts";
 import {
@@ -88,6 +92,7 @@ const hash = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 let work: string | undefined;
+let temporary: string | undefined;
 async function scan() {
   process.stdin.setEncoding("utf8");
   let body = "";
@@ -116,6 +121,11 @@ async function scan() {
   await mkdirWithinProjectAsync(input.projectDir, input.cacheDir);
   const dir = await mkdtemp(join(input.cacheDir, `.work-${ownerMark()}-`));
   work = dir;
+  // Audio effects run in a browser. Its temporary files are kept in a folder named for this
+  // worker, so the next one can clear them if this one is killed.
+  temporary = await createOwnedDirectory(tmpdir(), "cutroom-loudness");
+  if (chromiumSocketPathFits(temporary))
+    for (const name of ["TMPDIR", "TEMP", "TMP"]) process.env[name] = temporary;
   const downloads = join(dir, "downloads");
   const compiled = await compileForRender(
     input.projectDir,
@@ -651,5 +661,6 @@ try {
   });
   process.exitCode = 1;
 } finally {
-  if (work) await rm(work, { recursive: true, force: true });
+  for (const path of [work, temporary])
+    if (path) await rm(path, { recursive: true, force: true });
 }
