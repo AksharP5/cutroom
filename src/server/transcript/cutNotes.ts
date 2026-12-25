@@ -22,7 +22,10 @@ const CutEdgeSchema = z.object({
 export type CutEdge = z.infer<typeof CutEdgeSchema>;
 const CutNoteSchema = z.object({
   words: z.array(z.string()).min(1),
-  edges: z.array(CutEdgeSchema).min(1),
+  edges: z.array(CutEdgeSchema),
+  /** Seconds into the file the piece that started with this word, or ended with it, played from or to. */
+  from: z.number().optional(),
+  to: z.number().optional(),
 });
 export type CutNote = z.infer<typeof CutNoteSchema>;
 const CutNotesSchema = z.record(z.string(), z.array(CutNoteSchema));
