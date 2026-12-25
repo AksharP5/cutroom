@@ -19,7 +19,6 @@ import {
   TAB_ORIGIN_HEADER,
   TIMELINE_SAVE_ECHO_HEADER,
   CommandSchema,
-  CutMarkSchema,
   ClipboardSchema,
   TimelineViewSchema,
 } from "../../shared/timeline/schema";
@@ -166,14 +165,7 @@ const historyControls = (projectId: string) =>
     : confirmedHistory;
 const TimelineEditsSchema = TimelineViewSchema.pick({ clipEdits: true }).extend(
   {
-    humanCuts: z
-      .array(
-        z.object({
-          clipIds: z.array(z.string()),
-          marks: z.array(CutMarkSchema),
-        }),
-      )
-      .optional(),
+    humanShifts: z.array(z.tuple([z.string(), z.number()])).optional(),
   },
 );
 export function readReviewEntries(

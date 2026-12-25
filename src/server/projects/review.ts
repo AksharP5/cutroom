@@ -240,9 +240,9 @@ export function createReviewService(store: ProjectStore) {
     string,
     { raw: string | null; ledgerRaw: string | null; state: ReviewFile }
   >();
-  // Only a live save can vouch for which clips followed these cuts. Losing the
+  // Only a live save can vouch for which clips an edit carried along, and how far. Losing the
   // snapshot drops this evidence rather than guessing from another revision.
-  const shiftedByCut = new WeakMap<CutMark[], ReadonlySet<string>>();
+  const shiftedByEdit = new WeakMap<CutMark[], ReadonlyMap<string, number>>();
   const remember = (
     project: Project,
     raw: string | null,
@@ -844,7 +844,7 @@ export function createReviewService(store: ProjectStore) {
         }
       };
       const reviewEntries: string[] = [];
-      const humanCuts: { clipIds: string[]; marks: CutMark[] }[] = [];
+      const humanShifts = new Map<string, number>();
       const clipEdits: PlacedEdit[] = [];
       const latest = new Map<string | null, PlacedEdit>();
       const compositions = new Map<string, PlacedEdit>();
@@ -855,15 +855,8 @@ export function createReviewService(store: ProjectStore) {
         const local = compositionsOf(ledger, entry).has(path);
         if (local) reviewEntries.push(entry.id);
         if (includeShifts && local && entry.marks) {
-          const shifted = shiftedByCut.get(entry.marks);
-          if (shifted)
-            humanCuts.push({
-              clipIds: [...shifted],
-              marks: entry.marks.map(({ frame, length }) => ({
-                frame,
-                length,
-              })),
-            });
+          for (const [id, by] of shiftedByEdit.get(entry.marks) ?? [])
+            humanShifts.set(id, (humanShifts.get(id) ?? 0) + by);
         }
         if (
           !detail &&
@@ -948,7 +941,7 @@ export function createReviewService(store: ProjectStore) {
         agentChanges: [...agentChanges],
         agentMarks: agentMarks.toSorted((a, b) => a.frame - b.frame),
         reviewEntries,
-        ...(humanCuts.length && { humanCuts }),
+        ...(humanShifts.size && { humanShifts: [...humanShifts] }),
         ...(detail && {
           clipEdits: keys
             ? [...latest.values()]
@@ -1075,7 +1068,8 @@ export function createReviewService(store: ProjectStore) {
         frame?: (result: T) => number | undefined;
         marks?: (result: T) => CutMark[] | undefined;
         movement?: (result: T) => Movement | undefined;
-        shiftedClipIds?: (result: T) => ReadonlySet<string> | undefined;
+        /** Clips the edit only carried along, and by how many frames. */
+        shiftedClips?: (result: T) => ReadonlyMap<string, number> | undefined;
         unchangedClipIds?: (result: T) => ReadonlySet<string>;
         cutClipIds?: (result: T) => ReadonlySet<string>;
         origin?: string;
@@ -1139,8 +1133,8 @@ export function createReviewService(store: ProjectStore) {
           for (const [id, sig] of after)
             if (before.get(id) !== sig) changed.add(id);
           for (const id of before.keys()) if (!after.has(id)) changed.add(id);
-          const shifted = options.shiftedClipIds?.(value);
-          for (const id of shifted ?? []) changed.delete(id);
+          const shifted = options.shiftedClips?.(value);
+          for (const id of shifted?.keys() ?? []) changed.delete(id);
           for (const id of options.unchangedClipIds?.(value) ?? [])
             changed.delete(id);
           const movement = options.movement?.(value);
@@ -1157,8 +1151,7 @@ export function createReviewService(store: ProjectStore) {
             (id): id is string => id !== null && !!cutClipIds?.has(id),
           );
           const marks = options.marks?.(value);
-          if (!actor && shifted?.size && marks?.every((mark) => mark.length))
-            shiftedByCut.set(marks, shifted);
+          if (!actor && shifted && marks) shiftedByEdit.set(marks, shifted);
           await recordEdits(
             project,
             state,
@@ -1206,14 +1199,14 @@ export function createReviewService(store: ProjectStore) {
       includeShifts = false,
     ) =>
       serialize(project, async () => {
-        const { clipEdits = [], humanCuts } = await clipChanges(
+        const { clipEdits = [], humanShifts } = await clipChanges(
           project,
           composition,
           true,
           entries,
           includeShifts,
         );
-        return { clipEdits, humanCuts };
+        return { clipEdits, humanShifts };
       }),
     changeSummary: (project: Project, composition: string) =>
       serialize(project, () => clipChanges(project, composition, false)),

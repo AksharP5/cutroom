@@ -856,7 +856,7 @@ export function createProjectRoutes(
       input.noteId,
       {
         label: () => label,
-        shiftedClipIds: () => review?.shifted,
+        shiftedClips: () => review?.shifted,
         marks: () => review?.marks,
         movement: () => review?.movement,
       },
