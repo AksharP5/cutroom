@@ -120,6 +120,14 @@ test("the Library tab browses, filters and adds items as clips, and Undo takes t
   await expect(rows).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath("added.png") });
 
+  // Demos leave Transitions for their own category, and each says so.
+  await page.getByRole("combobox", { name: "Category" }).click();
+  await page.getByRole("option", { name: "Transitions" }).click();
+  await expect(rows).toHaveText(["Fixture Wipe0:01"]);
+  await page.getByRole("combobox", { name: "Category" }).click();
+  await page.getByRole("option", { name: "Demos" }).click();
+  await expect(rows.first()).toContainText("Demo");
+
   // A drag from the row lands where the drop preview showed it.
   await page.getByRole("combobox", { name: "Category" }).click();
   await page.getByRole("option", { name: "Text effects" }).click();
@@ -281,7 +289,7 @@ test("an Undo pressed before a library add answers takes back that add, and an a
     .click({ button: "right" });
   await page.getByRole("menuitem", { name: "Place on top" }).click();
   add.release();
-  await expect.poll(placed).toEqual(["compositions/tr-fixture.html"]);
+  await expect.poll(placed).toEqual(["compositions/fade-through.html"]);
   await expect(
     page.getByText("The next history action changed. Use Undo or Redo again."),
   ).toHaveCount(0);
@@ -520,6 +528,13 @@ test("the Library shows its offline and unreachable states", async ({
   await expect(rows.first()).not.toHaveAttribute("aria-disabled");
   await expect(rows.nth(1)).toHaveAttribute("aria-disabled", "true");
   await page.screenshot({ path: testInfo.outputPath("offline.png") });
+
+  // Back online, coming back to the Library reads the list again.
+  await page.unroute("**/api/cutroom/library");
+  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  await expect(status).toHaveCount(0);
+  await expect(rows.nth(1)).not.toHaveAttribute("aria-disabled");
 });
 
 test("@performance the Library opens within 100 ms, loads posters for rows in view, and costs nothing closed", async ({

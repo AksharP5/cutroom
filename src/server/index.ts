@@ -18,6 +18,7 @@ import { version } from "../shared/version";
 import { createApp } from "./app";
 import { HistoryBusyError, takeHistoryOwnership } from "./history/ownerLock";
 import { adoptEnvironment } from "./agents/environment";
+import { eventSockets, isEventSocket, openEventSocket } from "./eventSockets";
 import { createLifetime, unavailable } from "./lifetime";
 
 // Register before startup so quitting the desktop during initialization is remembered.
@@ -47,7 +48,10 @@ const lifetime = createLifetime({
     return runtime.activeWork();
   },
   connected: () =>
-    !rolledBack() && (server.pendingRequests > 0 || !!runtime?.mcpSessions()),
+    !rolledBack() &&
+    (server.pendingRequests > 0 ||
+      server.pendingWebSockets > 0 ||
+      !!runtime?.mcpSessions()),
   quietMs: () =>
     quietMs !== undefined && (onTrial() || !isInstalled()) ? 0 : quietMs,
   root: () => (isInstalled() ? root : undefined),
@@ -116,10 +120,15 @@ function listen() {
       idleTimeout: 120,
       // The upload route accepts 500 MB of media per request; leave room for multipart framing.
       maxRequestBodySize: 512 * 1024 * 1024,
-      fetch(request) {
+      fetch(request, server) {
         if (!runtime || !ready) return unavailable("Cutroom is starting.");
-        return lifetime.admit(request, runtime.app.fetch);
+        const { fetch } = runtime.app;
+        const answer = (request: Request) => lifetime.admit(request, fetch);
+        return isEventSocket(request)
+          ? openEventSocket(request, server, answer)
+          : answer(request);
       },
+      websocket: eventSockets,
     });
   } catch (error) {
     if (!hasCode(error, "EADDRINUSE")) throw error;

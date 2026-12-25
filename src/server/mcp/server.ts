@@ -432,9 +432,9 @@ export function createMcpServer(options: McpOptions = {}) {
       inputSchema: { ...project, ...MediaSourcesPageSchema.shape },
       annotations: readOnly,
     },
-    ({ projectId, limit, offset }) =>
+    ({ projectId, limit, offset, composition }) =>
       request(
-        `/projects/${id(projectId)}/media/sources?${new URLSearchParams({ limit: String(limit), offset: String(offset) })}`,
+        `/projects/${id(projectId)}/media/sources?${new URLSearchParams({ limit: String(limit), offset: String(offset), ...(composition !== undefined && { composition }) })}`,
       ),
   );
   registry.registerTool(
@@ -663,7 +663,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_rename",
     {
       description:
-        "Rename a media file in its folder and point every reference in the project's sources at the new name, as one undo step. Keep the file extension. Agent instructions, tool configuration, and hidden files are never rewritten.",
+        "Rename a media, CSS, script or JSON file, or a scene in a folder, and point every reference in the project's sources at the new name, as one undo step. Keep the file extension. Agent instructions, tool configuration, and hidden files are never rewritten.",
       inputSchema: MediaRenameSchema.extend(project),
       annotations: edit,
     },
@@ -718,7 +718,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_remove",
     {
       description:
-        "Move a media file to the project's trash folder, where it stays recoverable; history_undo moves it back. A file used by clips or composition CSS/scripts is refused with its use count unless confirmUsed is true. Those clips stay on the timeline and play nothing until the file is back.",
+        "Move a media or source file to the project's trash folder, where it stays recoverable; history_undo moves it back. A file used by clips or composition CSS/scripts is refused with its use count unless confirmUsed is true. Those clips stay on the timeline and play nothing until the file is back.",
       inputSchema: MediaRemoveSchema.extend(project),
       annotations: edit,
     },
@@ -790,7 +790,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcripts_list",
     {
       description:
-        "Read each transcript's words with their source timings, cut state and timeline positions in seconds. Pass transcriptId for one transcript and from/to for a stretch of the timeline. detail words lists each word: id, text, source start and end, cut, timelineStart and timelineEnd (null when cut). detail lines gives one line of text per subtitle cue, or per sentence and wherever the recording pauses for 0.8 seconds or more, so a false start and its retake read apart, as \"12.40-15.10 cue-5-1..cue-5-7 So [um] we keep going\": its timeline span (cut when every word is), its first and last word ids, and its words, cut ones in brackets. A line's ids run in transcript order; read the line's stretch with detail words for the ids between. auto, the default, lists words while they stay under 64 KB, about 400 words, and gives lines past that. A cut word sits where restoring it would put it. wordCount, cutCount and duration cover the whole transcript.",
+        'Read each transcript\'s words with their source timings, cut state and timeline positions in seconds. Pass transcriptId for one transcript and from/to for a stretch of the timeline. detail words lists each word: id, text, source start and end, cut, timelineStart and timelineEnd (null when cut). detail lines gives one line of text per subtitle cue, or per sentence and wherever the recording pauses for 0.8 seconds or more, so a false start and its retake read apart, as "12.40-15.10 cue-5-1..cue-5-7 So [um] we keep going": its timeline span (cut when every word is), its first and last word ids, and its words, cut ones in brackets. A line\'s ids run in transcript order; read the line\'s stretch with detail words for the ids between. auto, the default, lists words while they stay under 64 KB, about 400 words, and gives lines past that. A cut word sits where restoring it would put it. repeats lists words that play twice in a row in the stretch, such as "on the, on the", each with its time and the wordIds of the first saying, ready for transcript_edit to cut; some are meant, such as "very, very", so read each one first. It names 50 at most, with repeatCount for the total past that. wordCount, cutCount and duration cover the whole transcript.',
       inputSchema: {
         ...project,
         transcriptId: z
@@ -924,12 +924,21 @@ export function createMcpServer(options: McpOptions = {}) {
       {
         description:
           action === "undo"
-            ? "Undo this session's most recent applied edit, or select one of its edits by entryId."
+            ? "Undo this session's most recent applied edit, or select one of its edits by entryId. When later edits of this session are in the way, the refusal has conflict.undoTogether: pass its entryId and withEntries to undo them all together. Another author's edit in the way is named, and never undone."
             : "Redo this session's most recently undone edit, or pass the exact undo entryId.",
         inputSchema: {
           ...project,
           entryId: z.string().optional(),
           requestId: z.uuid().optional(),
+          ...(action === "undo" && {
+            withEntries: z
+              .array(z.string())
+              .min(1)
+              .optional()
+              .describe(
+                "The later edits to undo with entryId, exactly as conflict.undoTogether lists them",
+              ),
+          }),
         },
         annotations: edit,
       },

@@ -79,13 +79,15 @@ function go(
     view !== null &&
     (!frame || frame(view.timeline.fps) < view.timeline.duration);
   if (seekNow) seek();
+  const opened = seekNow ? undefined : transport.open();
   void reading
     .then(() => {
       if (!seekNow && currentCompositionEpoch() === epoch) seek();
     })
     .catch((error: unknown) =>
       showToast(error instanceof Error ? error.message : String(error)),
-    );
+    )
+    .finally(opened);
   // The project reopens on the timeline last shown.
   if (!parents.length) saveOpen(projectId, composition);
 }
@@ -148,7 +150,7 @@ export const newTimeline = (projectId: string) =>
 /** Timelines on their way to a new name, by level key: the editor waits for it instead of leaving. */
 const renaming = new Set<string>();
 
-/** Renames a timeline in one undo step. The editor keeps showing it under its new name. */
+/** Renames a timeline or scene in one undo step. The editor keeps showing it under its new name. */
 export async function renameTimeline(
   projectId: string,
   composition: string,
@@ -157,13 +159,27 @@ export async function renameTimeline(
   const key = level(projectId, composition);
   renaming.add(key);
   try {
-    const renamed = await api(
-      `/projects/${encodeURIComponent(projectId)}/timelines/rename`,
-      TimelinePathSchema,
-      json("POST", { composition, name }),
-    );
-    followTimeline(projectId, composition, renamed.composition);
-    return renamed.composition;
+    const base = `/projects/${encodeURIComponent(projectId)}`;
+    const renamed = isTimelinePath(composition)
+      ? (
+          await api(
+            `${base}/timelines/rename`,
+            TimelinePathSchema,
+            json("POST", { composition, name }),
+          )
+        ).composition
+      : (
+          await api(
+            `${base}/media/rename`,
+            z.object({ path: z.string() }),
+            json("POST", {
+              path: composition,
+              name: `${name}${composition.slice(composition.lastIndexOf("."))}`,
+            }),
+          )
+        ).path;
+    followTimeline(projectId, composition, renamed);
+    return renamed;
   } finally {
     renaming.delete(key);
   }
@@ -186,7 +202,7 @@ function followTimeline(projectId: string, from: string, to: string) {
   if (state.composition !== from) return;
   levels.set(level(projectId, to), state.selection);
   keepPlace(projectId, to, { frame: useTransport.getState().frame });
-  go(projectId, to, []);
+  go(projectId, to, state.parents);
 }
 onTimelineRenamed(followTimeline);
 
@@ -195,6 +211,19 @@ onCompositionGone((projectId) => {
   if (!renaming.has(level(projectId, useTimeline.getState().composition)))
     go(projectId, ROOT_COMPOSITION, []);
 });
+
+/** Goes back to what a composition was opened from, once its file is deleted. */
+export function leaveDeleted(projectId: string, path: string) {
+  const { composition, parents } = useTimeline.getState();
+  const open = [...parents, composition];
+  const at = open.indexOf(path);
+  if (at >= 0)
+    go(
+      projectId,
+      open[at - 1] ?? ROOT_COMPOSITION,
+      open.slice(0, Math.max(0, at - 1)),
+    );
+}
 
 /** The project file a sub-composition host plays, or null for any other clip. */
 export function hostedComposition(clip: Clip, composition: string) {

@@ -6,11 +6,14 @@ import { parseSourceDocument } from "@hyperframes/studio-server";
 import { z } from "zod";
 import { CaptionsViewSchema } from "../src/shared/captions";
 import {
+  TranscriptEditSchema,
   TranscriptImportedSchema,
   TranscriptListSchema,
   TranscriptSchema,
   TranscriptViewSchema,
 } from "../src/shared/project";
+import { AGENT_HEADER } from "../src/shared/review";
+import { ReviewChangesSchema } from "../src/shared/timeline/reviewChanges";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import {
   groupWords,
@@ -18,9 +21,15 @@ import {
   renderCaptions,
 } from "../src/server/captions/captions";
 import { createCaptionRoutes } from "../src/server/captions/routes";
+import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createLinter } from "../src/server/hyperframes/lint";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
+import { NearbyCaptionsSchema } from "../src/shared/captionLines";
+import type { NearbyCaptions } from "../src/shared/captionLines";
+import { nearbyCaptions } from "../src/server/captions/nearby";
+import { captionLinesAt } from "../src/client/edit/nearbyCaptions";
+import { createProjectRoutes } from "../src/server/projects/routes";
 import { projectFixture } from "./project-fixture";
 
 const source = `<!doctype html><html><head></head><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="12"><video id="talk" class="clip" src="talk.mp4" data-start="0" data-duration="12" data-track-index="0"></video></main></body></html>`;
@@ -159,6 +168,116 @@ test("adding captions is named for the step in Changes, not as a composition edi
         }),
       );
     expect(rows.map(({ label }) => label)).toEqual(["Add captions"]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("an agent's caption words, line breaks, markers and track settings wait in Review until accepted or undone", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  const agent = async (path: string, body: unknown) => {
+    const response = await fixture.app.request(
+      `/api/cutroom/projects/${project.id}${path}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [AGENT_HEADER]: "external",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    expect(response.ok, await response.clone().text()).toBe(true);
+  };
+  const waiting = async () =>
+    ReviewChangesSchema.parse(
+      await json("/timeline/changes?composition=index.html", "POST", {
+        view: "review",
+      }),
+    ).changes;
+  const revision = async () =>
+    TimelineViewSchema.parse(await json("/timeline")).revision;
+  try {
+    const { id } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    await json("/captions", "POST", { action: "generate", transcriptId: id });
+    await json("/captions", "POST", {
+      action: "word",
+      transcriptId: id,
+      wordId: "w2",
+      text: "Rooms",
+    });
+    expect(await waiting()).toEqual([]);
+
+    const captions = TimelineViewSchema.parse(
+      await json("/timeline"),
+    ).timeline.clips.find(({ captions }) => captions)!.id;
+
+    const word = {
+      action: "word",
+      transcriptId: id,
+      wordId: "w1",
+      text: "Made",
+    };
+    const layout = {
+      action: "layout",
+      transcriptId: id,
+      lines: [["w1"], ["w2", "w3"], ["w4", "w5"], ["w6", "w7"]],
+    };
+    for (const [path, body, label] of [
+      ["/captions", word, "Edit a caption word"],
+      ["/captions", layout, "Change caption layout"],
+    ] as const) {
+      await agent(path, body);
+      const changes = await waiting();
+      expect(changes).toMatchObject([{ label, clipIds: [captions] }]);
+      await json("/review/changes/accept", "POST");
+      expect(await waiting()).toEqual([]);
+    }
+
+    for (const [command, label] of [
+      [
+        { type: "setMarker", id: "hook", frame: 45, name: "Hook" },
+        "Set marker at 00:00:01:15",
+      ],
+      [{ type: "setTrack", index: 0, name: "Camera" }, "Camera"],
+    ] as const) {
+      await agent("/commands", {
+        expectedRevision: await revision(),
+        commands: [command],
+      });
+      const [change, ...rest] = await waiting();
+      expect(rest).toEqual([]);
+      expect(change!.label).toContain(label);
+      await json("/history/undo", "POST", { entryId: change!.historyId });
+      expect(await waiting()).toEqual([]);
+    }
+
+    // Put back by hand, a change leaves Review whatever else the owner has changed since.
+    const own = async (command: unknown) =>
+      json("/commands", "POST", {
+        expectedRevision: await revision(),
+        commands: [command],
+      });
+    await agent("/commands", {
+      expectedRevision: await revision(),
+      commands: [{ type: "setMarker", id: "beat", frame: 60, name: "Beat" }],
+    });
+    await agent("/captions", { ...word, wordId: "w4", text: "Then" });
+    expect(await waiting()).toHaveLength(2);
+    await own({ type: "setRange", in: 10, out: 60 });
+    await own({ type: "removeMarker", id: "beat" });
+    await json("/captions", "POST", { ...word, wordId: "w5", text: "Mine" });
+    await json("/captions", "POST", {
+      ...word,
+      wordId: "w4",
+      text: words[3]!.text,
+    });
+    expect(await waiting()).toEqual([]);
   } finally {
     await fixture.close();
   }
@@ -347,6 +466,90 @@ test("captions follow script cuts in the same undo step, and keep a corrected wo
     expect(
       await Bun.file(join(project.path, "compositions/captions.html")).exists(),
     ).toBe(false);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a Script cut and its Undo answer with the caption line to show at the playhead", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  fixture.app.route(
+    "/history",
+    createProjectRoutes(
+      fixture.store,
+      fixture.review,
+      undefined,
+      undefined,
+      createTimelineRoutes(fixture.store, fixture.review).timelineSnapshot,
+    ),
+  );
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const cutWords = (ids: string[], captionTimes: number[]) =>
+      json(`/transcripts/${transcript.id}/cuts`, "POST", {
+        wordIds: ids,
+        action: "cut",
+        captionTimes,
+      });
+    const undo = async (captionTimes: number[]) => {
+      const response = await fixture.app.request(
+        `/history/projects/${project.id}/history/undo`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ composition: "index.html", captionTimes }),
+        },
+      );
+      return z
+        .object({ nearbyCaptions: NearbyCaptionsSchema })
+        .parse(await response.json()).nearbyCaptions;
+    };
+    const at = async (captions: NearbyCaptions, seconds: number) => {
+      const view = TimelineViewSchema.parse(await json("/timeline"));
+      return captionLinesAt(captions, view, seconds * 30)?.map(
+        ({ html, at }) => [
+          html && parseSourceDocument(html).document.body.textContent,
+          Number(at.toFixed(3)),
+        ],
+      );
+    };
+
+    const { nearbyCaptions } = TranscriptEditSchema.parse(
+      await cutWords(["w1", "w2", "w3", "w4", "w5"], [5]),
+    );
+    const { cues } = CaptionsViewSchema.parse(
+      ((await json("/captions")) as { captions: unknown[] }).captions[0],
+    );
+    expect(cues).toMatchObject([{ start: 3, text: "Keep going" }]);
+    expect(await at(nearbyCaptions!, 4)).toEqual([["Keep going", 1]]);
+
+    const back = await undo([4]);
+    expect(await at(back, 4.5)).toEqual([["Cut this", 0.5]]);
+    // Between two lines there is no caption, and the next words are there to go on to.
+    expect(await at(back, 3.5)).toEqual([[null, 0]]);
+    expect(await at(back, 7.5)).toEqual([["Keep going", 0.5]]);
+
+    // Razored in two, each clip shows its own part of the file.
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "split", clipIds: [clipId], at: 150 }],
+    });
+    const split = TranscriptEditSchema.parse(await cutWords(["w6"], [4]));
+    expect(await at(split.nearbyCaptions!, 4.5)).toEqual([["Cut this", 0.5]]);
+    expect(await at(split.nearbyCaptions!, 5.5)).toEqual([["Cut this", 1.5]]);
+    expect(await at(split.nearbyCaptions!, 7.5)).toEqual([["going", 0.4]]);
   } finally {
     await fixture.close();
   }
@@ -732,6 +935,64 @@ test("captions read for a stretch give its lines across a split clip, and sendin
     expect(ending.layout.lines).toEqual([lines[2]!]);
     expect((await read("?from=2.2&to=2.4")).layout.lines).toEqual([]);
   } finally {
+    await fixture.close();
+  }
+});
+
+test("the preview gives each piece of razored captions only the lines it shows", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  const editor = createHyperframesApi(fixture.store, fixture.review);
+  fixture.app.route("/editor", editor);
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId, file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const pieces = async () => {
+      const response = await fixture.app.request(
+        `/editor/projects/${project.id}/preview`,
+      );
+      const { document } = parseSourceDocument(await response.text());
+      return [...document.querySelectorAll(".caption-stage")].map((stage) =>
+        [...stage.querySelectorAll(".caption-group")].map(
+          (line) => line.textContent,
+        ),
+      );
+    };
+    const all = ["Make room now.", "Cut this", "Keep going"];
+    expect(await pieces()).toEqual([all]);
+
+    // The razor lands inside the second line, which both of its pieces show.
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "split", clipIds: [clipId], at: 135 }],
+    });
+    expect(await pieces()).toEqual([
+      ["Make room now.", "Cut this"],
+      ["Cut this", "Keep going"],
+    ]);
+
+    // A stylesheet that counts the lines needs them all.
+    const path = join(project.path, file);
+    await writeFile(
+      path,
+      (await readFile(path, "utf8")).replace(
+        "</style>",
+        ".caption-group:nth-child(2){color:red}</style>",
+      ),
+    );
+    expect(await pieces()).toEqual([all, all]);
+  } finally {
+    await editor.dispose();
     await fixture.close();
   }
 });
@@ -2430,6 +2691,28 @@ test("a second take's captions join the first's track, one line on screen at the
       false,
       false,
     ]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a caption line sent with an edit stops where its take's captions end and the next take's begin", async () => {
+  const { fixture, project, view } = await twoTakes(8);
+  try {
+    const cut = await view();
+    const sent = await nearbyCaptions(
+      project,
+      cut.composition,
+      cut.timeline,
+      [8],
+    );
+    const shown = (frame: number) =>
+      captionLinesAt(sent, cut, frame)?.map(
+        ({ html }) =>
+          html && parseSourceDocument(html).document.body.textContent,
+      );
+    expect(shown(245)).toEqual([expect.any(String), null]);
+    expect(shown(246)).toEqual([null, expect.any(String)]);
   } finally {
     await fixture.close();
   }

@@ -1664,7 +1664,7 @@ test("Shift+8 then Enter starts Export instead of closing, including slow defaul
   await expect(dialog).toBeHidden();
 });
 
-test("MP4 export names the frames where a Blur adjustment needs the whole picture", async ({
+test("MP4 export names the frames where a magnified Blur adjustment needs the whole picture", async ({
   page,
   request,
 }) => {
@@ -1712,6 +1712,21 @@ test("MP4 export names the frames where a Blur adjustment needs the whole pictur
             },
           },
         },
+        { type: "setTrack", index: 2, kind: "video" },
+        {
+          type: "insert",
+          at: 8,
+          track: 2,
+          clip: {
+            id: "zoom",
+            kind: "adjustment",
+            duration: 12,
+            region: {
+              effect: "zoom",
+              box: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
+            },
+          },
+        },
       ],
     },
   });
@@ -1725,6 +1740,7 @@ test("MP4 export names the frames where a Blur adjustment needs the whole pictur
     'Whole-frame capture at 00:00:00:08 to 00:00:00:19. Blur on "Soft background" reads underlying footage.',
   );
   await expect(dialog).toContainText("Finished", { timeout: 45_000 });
+  await expect(dialog).not.toContainText("Whole-frame capture");
 });
 
 test("Export groups repeated crop notices and keeps details open during progress", async ({
@@ -1761,22 +1777,22 @@ test("Export groups repeated crop notices and keeps details open during progress
     route.fulfill({ json: { jobs: [job] } }),
   );
   const update = Promise.withResolvers<void>();
-  await page.route(`**/projects/${project.id}/events?**`, async (route) => {
-    await update.promise;
-    const next = {
-      ...job,
-      progress: 42,
-      captureNotes: [
-        ...captureNotes,
-        { start: 2424, end: 2430, reason: "No clip covers the frame" },
-      ],
-      notes: ["Audio lowered 1.0 dB to prevent clipping."],
-    };
-    await route.fulfill({
-      contentType: "text/event-stream",
-      body: `event: export\ndata: ${JSON.stringify(next)}\n\n`,
-    });
-  });
+  await page.routeWebSocket(
+    `**/projects/${project.id}/events?**`,
+    async (socket) => {
+      await update.promise;
+      const next = {
+        ...job,
+        progress: 42,
+        captureNotes: [
+          ...captureNotes,
+          { start: 2424, end: 2430, reason: "No clip covers the frame" },
+        ],
+        notes: ["Audio lowered 1.0 dB to prevent clipping."],
+      };
+      socket.send(`event: export\ndata: ${JSON.stringify(next)}\n\n`);
+    },
+  );
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: /^Exporting / }).click();
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });

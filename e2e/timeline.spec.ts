@@ -603,6 +603,80 @@ test("edits, history and agent changes keep the timeline's zoom, and only Fit re
   await expect(slider).toHaveAttribute("aria-valuenow", "0");
 });
 
+test("Zoom to selection fills the timeline with the selected clips", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Zoom to selection" },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-fps="30" data-duration="120">
+    <div id="opening" class="clip" data-start="0" data-duration="60" data-track-index="0">Opening</div>
+    <div id="left" class="clip" data-start="60" data-duration="3" data-track-index="0">Left</div>
+    <div id="right" class="clip" data-start="66" data-duration="4" data-track-index="1">Right</div>
+    <div id="ending" class="clip" data-start="70" data-duration="50" data-track-index="0">Ending</div>
+  </main>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const box = async (selector: string) =>
+    (await page.locator(selector).boundingBox())!;
+  const lanes = async () => {
+    const scroller = await box(".tl-scroll");
+    const left = (await box(".tl-corner")).width + scroller.x;
+    const width = await page
+      .locator(".tl-scroll")
+      .evaluate((element) => element.clientWidth);
+    return { left, right: scroller.x + width };
+  };
+  /** How far the margins beside the clips are from the 24 pixels a zoom leaves. */
+  const off = async (first: string, last: string) => {
+    const view = await lanes();
+    const from = await box(`.tl-lanes [data-clip="${first}"]`);
+    const to = await box(`.tl-lanes [data-clip="${last}"]`);
+    return Math.max(
+      Math.abs(from.x - view.left - 24),
+      Math.abs(view.right - (to.x + to.width) - 24),
+    );
+  };
+  const more = page.getByRole("button", { name: "More", exact: true });
+  const item = page.getByRole("menuitem", { name: "Zoom to selection" });
+  await expect(page.locator('.tl-lanes [data-clip="left"]')).toBeVisible();
+
+  await page.keyboard.press("Alt+z");
+  await expect(page.locator(".toast")).toContainText(
+    "Select clips to zoom to.",
+  );
+  await more.click();
+  await expect(item).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  // Two clips on different tracks, far from the playhead at the start.
+  await page.locator('.tl-lanes [data-clip="left"]').click();
+  await page
+    .locator('.tl-lanes [data-clip="right"]')
+    .click({ modifiers: ["ControlOrMeta"] });
+  await page.keyboard.press("Alt+z");
+  await expect.poll(() => off("left", "right")).toBeLessThan(3);
+
+  // The same zoom brings the clips back after scrolling away.
+  await page.locator(".tl-scroll").evaluate((element) => {
+    element.scrollLeft = 0;
+  });
+  await more.click();
+  await item.click();
+  await expect.poll(() => off("left", "right")).toBeLessThan(3);
+
+  await page.locator('.tl-lanes [data-clip="right"]').click();
+  await page.keyboard.press("Alt+z");
+  await expect.poll(() => off("right", "right")).toBeLessThan(3);
+});
+
 for (const [width, height] of [
   [1280, 800],
   [1720, 1050],

@@ -3,7 +3,14 @@ import { z } from "zod";
 import { ClipSourcesSchema } from "../../../shared/code";
 import { SourceSchema } from "../../../shared/project";
 import { ApiError, api, json, subscribeProjectEvents } from "../../api";
+import { isTimelinePath } from "../../../shared/sourcePaths";
+import { removeFile } from "../../removeFile";
 import { showToast } from "../../workspace";
+import {
+  duplicateTimeline,
+  leaveDeleted,
+  renameTimeline,
+} from "../compositions";
 
 /**
  * The code panel's open file. `content` and `version` are the file as last read or saved, which the
@@ -83,9 +90,16 @@ export function startCode(projectId: string) {
     if (change.success && change.data.changed === get().file?.path)
       void serial(refresh).catch(fail);
   });
+  const stopReconnected = subscribeProjectEvents(
+    projectId,
+    "reconnected",
+    () => void serial(refresh).catch(fail),
+  );
   return () => {
     stop();
-    if (get().projectId === projectId) set({ projectId: null, file: null });
+    stopReconnected();
+    if (get().projectId === projectId)
+      set({ projectId: null, file: null, edited: false });
   };
 }
 
@@ -160,6 +174,82 @@ export async function createFile(path: string) {
   }
 }
 
+/** Copies a file beside it as "name copy", then "name copy 2" and on, as one undo step. */
+export async function duplicateFile(path: string) {
+  const { projectId } = get();
+  if (!projectId) return;
+  if (isTimelinePath(path)) return duplicateTimeline(projectId, path);
+  const dot = path.lastIndexOf(".");
+  try {
+    const { content } = await api(sourceUrl(projectId, path), SourceSchema);
+    for (let copy = 1; copy < 100; copy++) {
+      const name = `${path.slice(0, dot)} copy${copy > 1 ? ` ${copy}` : ""}${path.slice(dot)}`;
+      const taken = await api(
+        `/projects/${encodeURIComponent(projectId)}/source`,
+        SourceSchema,
+        json("PUT", { path: name, content, expectedVersion: null }),
+      ).then(
+        () => false,
+        (error: unknown) => {
+          if (error instanceof ApiError && error.status === 409) return true;
+          throw error;
+        },
+      );
+      if (!taken) return;
+    }
+  } catch (error) {
+    fail(error);
+  }
+}
+
+/**
+ * Renames a file in its folder, with every reference to it, as one undo step. The open file stays
+ * open with its unsaved edits. Resolves its new path, or null when refused.
+ */
+export function renameFile(path: string, name: string) {
+  return serial(async () => {
+    const { projectId } = get();
+    if (!projectId) return null;
+    const extension = path.slice(path.lastIndexOf("."));
+    const renamed = /^\.html?$/i.test(extension)
+      ? await renameTimeline(projectId, path, name)
+      : (
+          await api(
+            `/projects/${encodeURIComponent(projectId)}/media/rename`,
+            z.object({ path: z.string() }),
+            json("POST", { path, name: `${name}${extension}` }),
+          )
+        ).path;
+    set(({ file }) => ({
+      file: file?.path === path ? { ...file, path: renamed } : file,
+    }));
+    await refresh();
+    return renamed;
+  }).catch((error: unknown) => {
+    fail(error);
+    return null;
+  });
+}
+
+/**
+ * Moves a file to the trash, first resolving its uses when `confirmUsed` is false and it has some.
+ * A file with unsaved edits stays until they are saved or discarded.
+ */
+export function deleteFile(path: string, confirmUsed: boolean) {
+  return serial(async () => {
+    const { projectId, file } = get();
+    if (!projectId || (file?.path === path && !codeCanLeave())) return null;
+    const uses = await removeFile(projectId, path, confirmUsed);
+    if (uses) return uses;
+    if (get().file?.path === path) set({ file: null, outside: null });
+    leaveDeleted(projectId, path);
+    return null;
+  }).catch((error: unknown) => {
+    fail(error);
+    return null;
+  });
+}
+
 /**
  * Saves the buffer through the source writer, against the version it was loaded from: one undo
  * step. A file changed since is a conflict to resolve, never overwritten.
@@ -217,6 +307,7 @@ export function resolveOutside(keep: "theirs" | "mine") {
             version: outside.version,
             load: ++loads,
           },
+    edited: false,
     outside: null,
   }));
 }
@@ -258,11 +349,12 @@ export function codeCanLeave() {
     {
       label: "Discard",
       // The buffer takes the file back; leaving then goes ahead on the next try.
-      run: () =>
+      run: () => {
+        if (get().outside) return resolveOutside("theirs");
         set((state) => ({
           file: state.file && { ...state.file, load: ++loads },
-          outside: null,
-        })),
+        }));
+      },
     },
     { tone: "info" },
   );

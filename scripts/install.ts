@@ -268,8 +268,7 @@ export async function activateInstallVersion(options: {
 
   const dataHome = resolve(
     options.dataHome ??
-      process.env.XDG_DATA_HOME ??
-      join(homedir(), ".local/share"),
+      (process.env.XDG_DATA_HOME || join(homedir(), ".local/share")),
   );
   const binHome = resolve(options.binHome ?? defaultBinHome());
   const current = join(installRoot, "current");
@@ -396,8 +395,7 @@ export async function installDesktop(options: {
 }) {
   const dataHome = resolve(
     options.dataHome ??
-      process.env.XDG_DATA_HOME ??
-      join(homedir(), ".local/share"),
+      (process.env.XDG_DATA_HOME || join(homedir(), ".local/share")),
   );
   const binHome = resolve(options.binHome ?? defaultBinHome());
   const installRoot = join(dataHome, "cutroom/app");

@@ -257,7 +257,9 @@ export function createVoiceoverSession(projectId: string) {
         if (current.locked || current.kind !== "audio")
           throw new Error("Unlock an audio track before recording.");
         transport.dispatch({ type: "stop" });
-        const { frame, duration, fps, loop } = useTransport.getState();
+        const { frame, duration, fps, loop, blocked } = useTransport.getState();
+        if (blocked)
+          throw new Error("Fix the preview's error, then record over it.");
         if (frame >= duration - 1)
           throw new Error("Move the playhead before the end to record.");
         set({ compensation: microphone.start() });
@@ -441,7 +443,7 @@ export function createVoiceoverSession(projectId: string) {
         if (disposed) return;
         settle(recording.track);
         clearMessage();
-        notify("Voiceover take discarded.");
+        notify("Voiceover take discarded.", "info");
         return;
       }
       if (disposed) return;
@@ -481,13 +483,17 @@ export function createVoiceoverSession(projectId: string) {
     );
   }
 
+  const holdsTake = () =>
+    ["recording", "saving", "save-failed"].includes(get().state.kind);
+
   return {
     store,
     arm,
     stop,
+    holdsTake,
     canLeave() {
+      if (!holdsTake()) return true;
       const kind = get().state.kind;
-      if (!["recording", "saving", "save-failed"].includes(kind)) return true;
       notify(
         kind === "saving"
           ? "Wait for the voiceover take to finish saving."
@@ -557,7 +563,7 @@ export function createVoiceoverSession(projectId: string) {
         releaseMicrophone();
       settle(state.track);
       clearMessage();
-      notify("Voiceover take discarded.");
+      notify("Voiceover take discarded.", "info");
     },
     download() {
       const state = get().state;

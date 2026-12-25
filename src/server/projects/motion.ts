@@ -646,6 +646,7 @@ export function createMotionRoutes(
           historyWho(reviews, c, project),
           { relabel: () => label },
         ),
+      input.noteId,
     );
     return c.json(result);
   });

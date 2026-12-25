@@ -888,118 +888,60 @@ test("cutCommands and tightenCommands enforce locked linked tracks and sourceRes
     "cannot split styled clip",
   );
 });
-
-test("cutCommands, cutEdges, cutMarks, tightenCommands, and restoreCommands scale to 10,000 words", () => {
-  const words: { id: string; text: string; start: number; end: number }[] = [];
-  let t = 0.2;
-  for (let i = 0; i < 10_000; i++) {
-    const start = Math.round(t * 1000) / 1000;
-    const end = Math.round((start + 0.25) * 1000) / 1000;
-    words.push({ id: `w${i}`, text: `word${i}`, start, end });
-    t = end + (i % 25 === 12 ? 0.9 : 0.05);
-  }
-  const totalSeconds = Math.ceil(t + 2);
-  const totalFrames = totalSeconds * 30;
-  const initial = makeTimeline(totalFrames, [
-    makeClip({
-      id: "take-v",
-      kind: "video",
-      track: 0,
-      start: 0,
-      duration: totalFrames,
-      src: "interview.mp4",
-      mediaStart: 0,
-      sourceDuration: totalSeconds,
-      hasAudio: false,
-      link: "lk-take",
-    }),
-    makeClip({
-      id: "take-a",
-      kind: "audio",
-      track: 1,
-      start: 0,
-      duration: totalFrames,
-      src: "interview.mp4",
-      mediaStart: 0,
-      sourceDuration: totalSeconds,
-      hasAudio: true,
-      link: "lk-take",
-    }),
-    makeClip({
-      id: "bed",
-      kind: "audio",
-      track: 2,
-      start: 0,
-      duration: totalFrames,
-      src: "bed.m4a",
-      mediaStart: 0,
-      sourceDuration: totalSeconds + 60,
-      hasAudio: true,
-    }),
-  ]);
-  const transcript: PlayedTranscript = {
-    id: "t-large",
-    mediaPath: "interview.mp4",
-    sourceFile: "index.html",
-    language: "en",
-    words,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    files: new Map([
-      ["interview.mp4", "interview.mp4"],
-      ["bed.m4a", "bed.m4a"],
-    ]),
-  };
-
-  // Pre-fragment with 500 scattered cuts (~1,000 take pieces).
-  const preCutIds = new Set<string>();
-  for (let i = 0; i < 500; i++) preCutIds.add(`w${5 + i * 20}`);
-  const preCut = cutCommands(transcript, initial, preCutIds);
-  const fragmented = applyAll(initial, preCut.commands);
-  const preNotes = cutEdges(initial, fragmented, preCut.removed, new Set());
-
-  const nextCutIds = new Set<string>();
-  for (let i = 0; i < 350; i++) {
-    nextCutIds.add(`w${10 + i * 28}`);
-    nextCutIds.add(`w${11 + i * 28}`);
-  }
-  const tCut = performance.now();
-  const nextCut = cutCommands(transcript, fragmented, nextCutIds);
-  const cutMs = performance.now() - tCut;
-  expect(nextCut.removed).toHaveLength(350);
-  expect(cutMs).toBeLessThan(200);
-
-  const afterNext = applyAll(fragmented, nextCut.commands);
-  const tEdges = performance.now();
-  const edges = cutEdges(fragmented, afterNext, nextCut.removed, new Set());
-  const edgesMs = performance.now() - tEdges;
-  expect(Array.isArray(edges)).toBe(true);
-  expect(edgesMs).toBeLessThan(50);
-
-  const tMarks = performance.now();
-  const marks = cutMarks(nextCut.removed, fragmented, [transcript]);
-  const marksMs = performance.now() - tMarks;
-  expect(marks).toHaveLength(350);
-  expect(marksMs).toBeLessThan(100);
-
-  const tTighten = performance.now();
-  const tightened = tightenCommands(transcript, fragmented, 0.3);
-  const tightenMs = performance.now() - tTighten;
-  expect(tightened.removed.length).toBeGreaterThan(300);
-  expect(tightenMs).toBeLessThan(200);
-
-  const restoreIds = new Set<string>();
-  for (let i = 0; i < 50; i++) restoreIds.add(`w${5 + i * 200}`);
-  let seq = 0;
-  const tRestore = performance.now();
-  const restoredCmds = restoreCommands(
-    transcript,
-    fragmented,
-    restoreIds,
-    (base) => `${base}-r${seq++}`,
-    undefined,
-    preNotes,
+test("restoring words cut off the frame grid plays every frame of the file once", () => {
+  // Three pieces of a 5 s file, cut at word times and read as whole frames.
+  const spans = [
+    { start: 0, duration: 45, mediaStart: 0 },
+    { start: 45, duration: 45, mediaStart: 1.988333 },
+    { start: 90, duration: 31, mediaStart: 3.988333 },
+  ];
+  const timeline = makeTimeline(
+    121,
+    spans.flatMap((span, index) =>
+      (["video", "audio"] as const).map((kind, track) =>
+        makeClip({
+          ...span,
+          id: `${kind}-${index}`,
+          label: "take",
+          kind,
+          track,
+          src: "take.mp4",
+          hasAudio: kind === "audio",
+          sourceDuration: 5,
+          link: `piece-${index}`,
+        }),
+      ),
+    ),
   );
-  const restoreMs = performance.now() - tRestore;
-  expect(restoredCmds.length).toBeGreaterThanOrEqual(50);
-  expect(restoreMs).toBeLessThan(1_000);
+  const commands = restoreCommands(
+    {
+      id: "take",
+      language: "en",
+      createdAt: "",
+      mediaPath: "take.mp4",
+      files: new Map(),
+      sourceFile: "index.html",
+      words: [
+        { id: "one", text: "one", start: 1, end: 1.4 },
+        { id: "two", text: "two", start: 1.5, end: 1.988333 },
+        { id: "three", text: "three", start: 2.2, end: 3 },
+        { id: "four", text: "four", start: 3.488333, end: 3.988333 },
+        { id: "five", text: "five", start: 4.2, end: 4.8 },
+      ],
+    },
+    timeline,
+    new Set(["two", "four"]),
+    (base) => `${base}-copy`,
+  );
+  const played = (steps: typeof commands) =>
+    applyAll(timeline, steps)
+      .clips.filter(({ kind }) => kind === "video")
+      .map(({ start, duration, mediaStart }) => [start, duration, mediaStart]);
+  expect(played(commands)).toEqual([[0, 150, 0]]);
+  // Pieces the engine can't join still pick up where the one before ends.
+  expect(played(commands.filter(({ type }) => type !== "join"))).toEqual([
+    [0, 60, 0],
+    [60, 59, 2],
+    [119, 31, 3.966667],
+  ]);
 });

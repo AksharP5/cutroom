@@ -44,14 +44,17 @@ export async function nextExportName(
       return [];
     throw error;
   });
-  const taken = new Set(entries);
+  // macOS and Windows treat names that differ only in case or accent form as one file.
+  const same = (name: string) => name.normalize("NFC").toLowerCase();
+  const names = new Set(entries.map(same));
+  const taken = (name: string) => names.has(same(name));
   const available = (name: string) => {
     const { chapters, captions, stems } = sidecarNames(name, options);
     return (
-      !taken.has(name) &&
-      !(chapters && taken.has(chapters)) &&
-      !(captions && taken.has(captions)) &&
-      !stems.some(({ filename }) => taken.has(filename))
+      !taken(name) &&
+      !(chapters && taken(chapters)) &&
+      !(captions && taken(captions)) &&
+      !stems.some(({ filename }) => taken(filename))
     );
   };
   if (available(filename)) return filename;

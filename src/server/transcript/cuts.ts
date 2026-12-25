@@ -9,6 +9,7 @@ import { HttpError } from "../../shared/errors";
 import { localMediaPath } from "../../shared/media";
 import {
   apply,
+  applyAll,
   clipEnd,
   cutInTwo,
   mergeRanges,
@@ -47,7 +48,7 @@ import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
 import type { Levels } from "../media/levels";
 import { CUT_FROM_ATTRIBUTE } from "../timeline/composition";
 import type { ParsedComposition } from "../timeline/composition";
-import type { CutEdge, CutNote } from "./cutNotes";
+import type { CutEdge, CutNote, CutTake } from "./cutNotes";
 
 const round = (number: number) => Math.round(number * 1_000_000) / 1_000_000;
 
@@ -1206,23 +1207,40 @@ export function cutCommands(
       });
     }
   }
+  type Taken = { word: TranscriptWord; piece: Placed; at: number };
   const taken = new Map<
     ReturnType<typeof reach>,
-    { first: TranscriptWord; last: TranscriptWord }
+    { first: Taken; last: Taken }
   >();
-  for (const { word, index } of sourceOrder) {
+  for (const [at, { word, index }] of sourceOrder.entries()) {
     const piece = shown[index];
     if (!piece || !wordIds.has(word.id)) continue;
     const whole = reach(piece);
-    taken.set(whole, { first: taken.get(whole)?.first ?? word, last: word });
+    const last = { word, piece, at };
+    taken.set(whole, { first: taken.get(whole)?.first ?? last, last });
   }
   const covered = (frame: number) => hasOverlap(removed, frame, frame + 1);
+  // Restore finds an edge an earlier cut of the next word left by itself.
+  const leftByCut = ({ word, piece }: Taken, beside: number, frame: number) => {
+    const next = sourceOrder[beside];
+    return (
+      next !== undefined &&
+      !places[next.index]!.length &&
+      [levels, undefined].some(
+        (quiet) => cutEdge(piece, fps, next.word, word, quiet) === frame,
+      )
+    );
+  };
   const silences = [...taken].flatMap(([whole, { first, last }]): CutNote[] => [
-    ...(whole.from < first.start - NEAR && covered(whole.start)
-      ? [{ words: [first.id], edges: [], from: whole.from }]
+    ...(whole.from < first.word.start - NEAR &&
+    covered(whole.start) &&
+    !leftByCut(first, first.at - 1, whole.start)
+      ? [{ words: [first.word.id], edges: [], from: whole.from }]
       : []),
-    ...(whole.to > last.end + NEAR && covered(whole.end - 1)
-      ? [{ words: [last.id], edges: [], to: whole.to }]
+    ...(whole.to > last.word.end + NEAR &&
+    covered(whole.end - 1) &&
+    !leftByCut(last, last.at + 1, whole.end)
+      ? [{ words: [last.word.id], edges: [], to: whole.to }]
       : []),
   ]);
   const commands = scriptRanges(transcript, timeline, removed);
@@ -1682,13 +1700,201 @@ export function keepAnimatedPieces(
       );
     const whole = elements.get(clip.id)?.attrs[CUT_FROM_ATTRIBUTE] ?? clip.id;
     const shift = shifts.get(clip.id) ?? 0;
-    if (shift !== (moved.get(whole) ?? shift))
+    // Each piece's distance is between two times rounded to a millionth, so equal ones can differ
+    // by that much. A frame is thousands of times more.
+    if (Math.abs(shift - (moved.get(whole) ?? shift)) > 2e-6)
       throw new HttpError(
         422,
         `Script can't change the words at a cut in ${clipName(clip)}. The page animates it, so the piece after the cut would fall out of step. Edit it in the timeline instead.`,
       );
     moved.set(whole, shift);
   }
+}
+
+/** Whether a clip is still as the cut that noted its edge left it. */
+const asNoted = (clip: Clip | undefined, edge: CutEdge) =>
+  clip !== undefined &&
+  clip.duration === edge.duration &&
+  clip.playbackRate === edge.playbackRate &&
+  (clip.mediaStart === null || edge.mediaStart === null
+    ? clip.mediaStart === edge.mediaStart
+    : Math.abs(clip.mediaStart - edge.mediaStart) <= NEAR);
+
+/** Whether any of a transcript's file plays, so Restore has a piece to bring words back beside. */
+export const takePlays = (transcript: PlayedTranscript, timeline: Timeline) =>
+  collectPieces(transcript, timeline).pieces.length > 0;
+
+/** Where a cut that left none of the take's file playing took its clips from. */
+export function takenPlaces(
+  transcript: PlayedTranscript,
+  before: Timeline,
+  after: Timeline,
+  removed: ReturnType<typeof cutCommands>["removed"],
+): CutTake["places"] {
+  const left = new Set(after.clips.map(({ id }) => id));
+  const byLink = groupByLink(before.clips);
+  const gone = before.clips.filter(
+    (clip) =>
+      !left.has(clip.id) &&
+      [clip, ...(clip.link === null ? [] : (byLink.get(clip.link) ?? []))].some(
+        (other) => ofTranscriptFile(other, transcript),
+      ),
+  );
+  let closed = 0;
+  return removed.flatMap(({ from, to }) => {
+    const at = from - closed;
+    closed += to - from;
+    const clips = gone.filter(({ start }) => from <= start && start < to);
+    if (!clips.length) return [];
+    const tracks = new Set(clips.map(({ track }) => track));
+    const beside = after.clips.filter(({ track }) => tracks.has(track));
+    return [
+      {
+        clipIds: clips.map(({ id }) => id),
+        at,
+        before: beside.find((clip) => clipEnd(clip) === at)?.id,
+        after: beside.find((clip) => clip.start === at)?.id,
+      },
+    ];
+  });
+}
+
+/**
+ * A Script restore of a take with nothing left on the timeline. The clips that played the words go
+ * back where the cut took them from, with their settings and on their tracks, and the words left
+ * out of the selection are cut again. Words the take had lost before then come back beside those,
+ * as `restoreCommands` brings back any. `cut` is what the second cut took, for its own notes.
+ */
+export function restoreTake(
+  transcript: PlayedTranscript,
+  timeline: Timeline,
+  wordIds: ReadonlySet<string>,
+  newId: (base: string) => string,
+  saved: { clips: readonly Clip[]; places: CutTake["places"] },
+  levels?: Levels,
+  notes: readonly CutNote[] = [],
+) {
+  const { fps } = timeline;
+  const places = saved.places.map((place, index) => ({
+    ...place,
+    id: `take-${index}`,
+    clips: saved.clips.filter(({ id }) => place.clipIds.includes(id)),
+  }));
+  const played = new Map(
+    places.map((place) => [
+      place,
+      collectPieces(transcript, { ...timeline, clips: place.clips }).pieces,
+    ]),
+  );
+  const holds = (place: (typeof places)[number], word: TranscriptWord) =>
+    played
+      .get(place)!
+      .some(
+        ({ source }) =>
+          sourceVs(source.from, middle(word)) <= 0 &&
+          sourceVs(source.to, middle(word)) > 0,
+      );
+  const wanted = transcript.words.filter(({ id }) => wordIds.has(id));
+  let chosen = places.filter((place) =>
+    wanted.some((word) => holds(place, word)),
+  );
+  if (!chosen.length) {
+    const at = middle(wanted[0]!);
+    const away = (place: (typeof places)[number]) =>
+      Math.min(
+        ...played
+          .get(place)!
+          .map(({ from, to }) => Math.max(from - at, at - to)),
+      );
+    chosen = places
+      .toSorted((a, b) => away(a) - away(b))
+      .slice(0, 1)
+      .filter((place) => played.get(place)!.length);
+  }
+  const commands: CommandInput[] = [];
+  const clipboards = new Map(places.map(({ id, clips }) => [id, clips]));
+  let state = timeline;
+  const run = (added: CommandInput[]) => {
+    try {
+      state = applyAll(
+        state,
+        added.map((command) => CommandSchema.parse(command)),
+        { clipboards },
+      );
+    } catch (error) {
+      throw error instanceof TimelineError
+        ? new HttpError(422, error.message)
+        : error;
+    }
+    commands.push(...added);
+  };
+  for (const place of chosen.toReversed()) {
+    const find = (id: string | undefined) =>
+      state.clips.find((clip) => clip.id === id);
+    const before = find(place.before);
+    const at = before
+      ? clipEnd(before)
+      : (find(place.after)?.start ?? Math.min(place.at, state.duration));
+    const start = Math.min(...place.clips.map((clip) => clip.start));
+    const length = Math.max(...place.clips.map(clipEnd)) - start;
+    const edges = notes
+      .filter(({ words }) =>
+        words.every((id) =>
+          transcript.words.some((word) => word.id === id && holds(place, word)),
+        ),
+      )
+      .flatMap(({ edges }) => edges)
+      .filter((edge) => {
+        const clip = find(edge.clipId);
+        return (
+          clip &&
+          asNoted(clip, edge) &&
+          edge.frames <= length &&
+          (edge.edge === "end" ? clipEnd(clip) : clip.start) === at
+        );
+      });
+    run([
+      {
+        type: "paste",
+        clipboardId: place.id,
+        at,
+        mode: "restore",
+        ids: Object.fromEntries(place.clips.map(({ id }) => [id, [newId(id)]])),
+      },
+    ]);
+    // Media the cut trimmed here, such as a title that started inside it, gets its edge back.
+    for (const { clipId, edge, frames } of edges)
+      try {
+        run([
+          {
+            type: "trim",
+            clipId,
+            edge,
+            to: edge === "end" ? at + frames : at + length - frames,
+          },
+        ]);
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+      }
+  }
+  const plays = () => {
+    const { places } = wordPlaces(transcript, state);
+    return new Set(
+      transcript.words.flatMap(({ id }, index) =>
+        places[index]!.length ? [id] : [],
+      ),
+    );
+  };
+  const back = plays();
+  const missing = new Set([...wordIds].filter((id) => !back.has(id)));
+  if (missing.size)
+    run(restoreCommands(transcript, state, missing, newId, levels, notes));
+  const extra = new Set([...plays()].filter((id) => !wordIds.has(id)));
+  if (!extra.size) return { commands, clipboards, cut: undefined };
+  const before = state;
+  const cut = cutCommands(transcript, state, extra, levels);
+  commands.push(...cut.commands);
+  return { commands, clipboards, cut: { ...cut, before, wordIds: extra } };
 }
 
 /**
@@ -1790,15 +1996,16 @@ export function restoreCommands(
     ofFile(clip) ||
     (clip.link !== null &&
       state.clips.some((other) => other.link === clip.link && ofFile(other)));
-  /** Runs a step the restore can do without, such as a join the engine refuses. */
+  /** Runs a step the restore can do without, such as a join, and says whether the engine took it. */
   const attempt = (command: CommandInput) => {
     try {
       state = apply(state, CommandSchema.parse(command));
     } catch (error) {
-      if (error instanceof TimelineError) return;
+      if (error instanceof TimelineError) return false;
       throw error;
     }
     commands.push(command);
+    return true;
   };
   /**
    * Joins a clip with the piece after it on its track where its file runs on, as Join Clips does.
@@ -1939,17 +2146,8 @@ export function restoreCommands(
    * first, so an earlier one still finds the edge it noted where the cut left it.
    */
   const timelineById = new Map(timeline.clips.map((clip) => [clip.id, clip]));
-  const intact = (edge: CutEdge) => {
-    const clip = timelineById.get(edge.clipId);
-    return (
-      clip !== undefined &&
-      clip.duration === edge.duration &&
-      clip.playbackRate === edge.playbackRate &&
-      (clip.mediaStart === null || edge.mediaStart === null
-        ? clip.mediaStart === edge.mediaStart
-        : Math.abs(clip.mediaStart - edge.mediaStart) <= NEAR)
-    );
-  };
+  const intact = (edge: CutEdge) =>
+    asNoted(timelineById.get(edge.clipId), edge);
   const byMiddle = transcript.words.map((word) => ({
     word,
     mid: middle(word),
@@ -2062,7 +2260,8 @@ export function restoreCommands(
       end: secondsOf(frames(clip.start + clip.duration, fps)),
     };
   };
-  for (const { words: stretch, at } of stretches.toReversed()) {
+  /** The pieces either side of a stretch, and the ones it touches. */
+  const around = ({ words: stretch, at }: (typeof stretches)[number]) => {
     const first = stretch[0]!;
     const last = stretch.at(-1)!;
     const stretchSet = new Set(stretch);
@@ -2144,6 +2343,69 @@ export function restoreCommands(
       !apart(last.end, later.from, stretchSet)
         ? later
         : undefined;
+    return {
+      stretchSet,
+      earlier,
+      later,
+      startAt,
+      endAt,
+      touchesEarlier,
+      touchesLater,
+    };
+  };
+  // Cuts made off the frame grid leave the pieces part of a frame apart in the file, which would show a
+  // picture twice or skip one where they meet again. Each picks up a whole number of frames on from
+  // the piece before it. Starts written to the microsecond can sit two apart and still meet.
+  const align = (clip: Clip, from: number) => {
+    const frame = secondsOf(frames(1, fps)) * clip.playbackRate;
+    const own = boundsOf(clip);
+    const off = own.from - from - Math.round((own.from - from) / frame) * frame;
+    if (Math.abs(off) <= 2 * NEAR || hasRamp(clip)) return;
+    const next = state.clips.find(
+      (other) =>
+        other.track === clip.track &&
+        other.src === clip.src &&
+        other.start === clip.start + clip.duration &&
+        Math.abs(boundsOf(other).from - own.to) <= 2 * NEAR,
+    );
+    const pickUp = (mediaStart: number) =>
+      attempt({ type: "setTiming", clipId: clip.id, mediaStart });
+    // The file can lack the part of a frame a later start takes at its end.
+    if (!pickUp(own.from - off) && !(off < 0 && pickUp(own.from - off - frame)))
+      return;
+    if (next) align(next, boundsOf(find(clip.id)).to);
+  };
+  const offGrid = pieces.some(({ clip, from }) => {
+    const frame = secondsOf(frames(1, fps)) * clip.playbackRate;
+    const apart = (from - pieces[0]!.from) / frame;
+    return Math.abs(apart - Math.round(apart)) * frame > 2 * NEAR;
+  });
+  if (offGrid)
+    for (const stretch of stretches) {
+      const { touchesEarlier, touchesLater } = around(stretch);
+      if (
+        touchesEarlier &&
+        touchesLater &&
+        touchesEarlier.clip.track === touchesLater.clip.track &&
+        touchesEarlier.clip.start + touchesEarlier.clip.duration ===
+          touchesLater.clip.start &&
+        touchesEarlier.clip.playbackRate === touchesLater.clip.playbackRate
+      )
+        align(touchesLater.clip, touchesEarlier.to);
+    }
+  for (const entry of stretches.toReversed()) {
+    const { words: stretch, at } = entry;
+    const first = stretch[0]!;
+    const last = stretch.at(-1)!;
+    const {
+      stretchSet,
+      earlier,
+      later,
+      startAt,
+      endAt,
+      touchesEarlier,
+      touchesLater,
+    } = around(entry);
     const neighbourLight = touchesEarlier ?? touchesLater ?? earlier ?? later;
     if (!neighbourLight)
       throw new HttpError(

@@ -120,12 +120,19 @@ import { STAGING_PREFIX, createRenderWorkers } from "./jobs";
 import { createRenderIndex, projectOutputs } from "./renders";
 import { renderCacheConfig } from "./renderCache";
 import type { ExportRequest } from "./jobs";
+import {
+  CAPTURE_COPIES_HEADER,
+  CAPTURE_COPY_PARAM,
+  captureCopies,
+  drawFromCopies,
+} from "./captureCopies";
 import { captureStill } from "./captureStill";
 import { timedCaptureMedia } from "./captureWorkload";
 import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
 import { exportFolder, nextExportName, sidecarNames } from "./exportName";
 import { chaptersText } from "../timeline/chapters";
+import { mountedCaptions } from "../captions/mounted";
 import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
 import { exportResolve } from "../resolve/export";
@@ -266,8 +273,27 @@ export function createHyperframesApi(
   mattes?: MatteService,
 ) {
   const api = new Hono();
+  // Copies are named by their contents, so a set never changes.
+  const copySets = new Map<string, ReadonlyMap<string, string>>();
+  const captureSet = new AsyncLocalStorage<string>();
   api.use("/projects/:id/thumbnail/*", async (c, next) => {
     const url = new URL(c.req.url);
+    const copyWidth = Number(url.searchParams.get("copies"));
+    const composition = requestSubPath(c.req.url, "projects/:id/thumbnail");
+    const copies =
+      media && copyWidth > 0 && composition
+        ? await (async () => {
+            const project = await store.get(c.req.param("id"));
+            const { content } = await readSource(project, composition);
+            return captureCopies(media, project, content, copyWidth);
+          })().catch(() => null)
+        : null;
+    const copySet = copies?.size
+      ? createHash("sha256")
+          .update(JSON.stringify([...copies]))
+          .digest("hex")
+      : "";
+    if (copies && copySet) copySets.set(copySet, copies);
     const time = Number.parseFloat(url.searchParams.get("t") ?? "");
     // Studio rounds time in its disk cache key. Include the exact seek in its version key so
     // nearby captures cannot reuse the wrong side of a cut, even with the cache already warm.
@@ -279,13 +305,19 @@ export function createHyperframesApi(
           LIBRARY_RELEASE.version,
           url.searchParams.get("v") ?? "",
           Number.isFinite(time) ? time : 0.5,
+          ...(copySet ? [copySet] : []),
         ]),
       )
       .digest("base64url")
       .slice(0, 22);
     url.searchParams.set("v", version);
     c.req.raw = new Request(url, c.req.raw);
-    await next();
+    await captureSet.run(copySet, next);
+    if (copies && copySet)
+      c.res.headers.set(
+        CAPTURE_COPIES_HEADER,
+        encodeURIComponent(JSON.stringify([...copies.keys()])),
+      );
   });
   // Internal export forwarding must preserve errors for the application's HTTP boundary.
   api.onError((error) => {
@@ -359,6 +391,8 @@ export function createHyperframesApi(
   let pendingPlacement:
     (Placement & { confirm: () => Promise<boolean> }) | undefined;
   const timingDocuments = new Map<string, TimingDocument>();
+  /** The documents still being compiled for a page that opens. */
+  const openingDocuments = new Map<string, Promise<unknown>>();
   /** Each project's newest preview document, whose ramp runs and sound copies are pinned. */
   const rampPreviews = new Map<string, TimingDocument>();
   type SourceTiming = {
@@ -1683,6 +1717,7 @@ export function createHyperframesApi(
       const html = await bundleToSingleHtml(dir, {
         ...PREVIEW_BUNDLE_OPTIONS,
         ...options,
+        transformMount: mountedCaptions,
         onRead: (path) => {
           options?.onRead?.(path);
           policy.read(path);
@@ -1904,6 +1939,8 @@ export function createHyperframesApi(
           options.project.id,
           decodeURIComponent(url.pathname.slice(scene.length)),
         );
+      const copySet = captureSet.getStore();
+      if (copySet) url.searchParams.set(CAPTURE_COPY_PARAM, copySet);
       return thumbnails.capture({
         ...options,
         previewUrl: isolatedPreview(options.project.id, url.href),
@@ -1954,6 +1991,14 @@ export function createHyperframesApi(
         "Access-Control-Max-Age": "600",
       },
     });
+  });
+  api.use("/isolated/:key/*", async (c, next) => {
+    const documentId = c.req.query("document");
+    if (!documentId || c.req.header("sec-fetch-dest") !== "iframe")
+      return next();
+    const opened = next();
+    openingDocuments.set(documentId, opened);
+    await opened.finally(() => openingDocuments.delete(documentId));
   });
   api.get("/isolated/:key/*", async (c) => {
     const key = c.req.param("key");
@@ -2145,6 +2190,8 @@ export function createHyperframesApi(
             };
         }
       }
+      // Asked before the page has its document, this answers once that is compiled.
+      await openingDocuments.get(documentId ?? "")?.catch(() => {});
       const record = timingDocuments.get(documentId ?? "");
       return c.json({
         allowed: record?.projectId === projectId && record.allowed,
@@ -2297,7 +2344,7 @@ export function createHyperframesApi(
           : previewSourceTiming(
               sourceBefore.content,
               prior.ids,
-              prior.authored.shapes,
+              prior.authored,
             );
       const timing =
         authored &&
@@ -2328,7 +2375,7 @@ export function createHyperframesApi(
           : undefined);
       const retimed =
         captions &&
-        previewSourceTiming(captions.page, prior.ids, prior.authored.shapes);
+        previewSourceTiming(captions.page, prior.ids, prior.authored);
       const rebuilt =
         retimed &&
         updatePreviewSourceTiming(
@@ -2442,6 +2489,17 @@ export function createHyperframesApi(
           isolate(result.headers);
           return result;
         }
+        const copy = url.searchParams.get(CAPTURE_COPY_PARAM);
+        if (media && !composition && copy) {
+          const response = await scrubPreview(
+            media,
+            project,
+            `scrub/${copy}`,
+            null,
+          );
+          isolate(response.headers);
+          return response;
+        }
         const sound =
           media && !composition && url.searchParams.has(SOUND_PARAM)
             ? await soundResponse(
@@ -2535,8 +2593,18 @@ export function createHyperframesApi(
       project.path,
       activeCompositionPath,
     );
-    const html =
-      audition && response.ok && audition.length <= 200
+    const copies =
+      url.searchParams.has("hf-capture") && page
+        ? copySets.get(url.searchParams.get(CAPTURE_COPY_PARAM) ?? "")
+        : undefined;
+    const html = copies
+      ? drawFromCopies(
+          rewritten,
+          activeCompositionPath,
+          `${url.origin}${prefix}preview/`,
+          copies,
+        )
+      : audition && response.ok && audition.length <= 200
         ? await auditionDocument(
             rewritten,
             project,

@@ -5,7 +5,10 @@ import {
 } from "@hyperframes/core/audio-automation";
 import { parseRateLane, sourceTimeAt } from "@hyperframes/core/speed-ramp";
 import { z } from "zod";
-import { isCompositionVariable } from "@hyperframes/core/variables";
+import {
+  isCompositionVariable,
+  scanVariableUsage,
+} from "@hyperframes/core/variables";
 import { withoutAssetRevision } from "@hyperframes/core/preview-quality";
 import {
   motionBlurAttributeEdits,
@@ -17,7 +20,10 @@ import {
 } from "@hyperframes/parsers/asset-paths";
 import { localMediaPath } from "../../shared/media";
 import {
+  fontVariableFamily,
   parseSceneVariableValues,
+  shapedVariableValue,
+  variableDefaultValue,
   VariableError,
 } from "../../shared/variables";
 import type {
@@ -55,6 +61,7 @@ import {
   clipStyle,
   readClipStyle,
   readColourVariable,
+  readFontVariable,
   readElementStyle,
   writeClipStyle,
 } from "./style";
@@ -441,6 +448,24 @@ const holdsSound = (
         !silent.has(sourceOf(child) ?? "")) ||
       holdsSound(child, silent),
   );
+
+/**
+ * Whether what this element holds has to stay in step when time goes from its middle: a video, a
+ * scene that plays footage, or sound with no text beside it. Sound under text is an effect.
+ */
+const holdsFootage = (
+  element: SourceElement,
+  scenes: ReadonlySet<string> | undefined,
+) => {
+  const inside = [...descendants(element.children)];
+  return (
+    inside.some(
+      ({ tag, attrs }) =>
+        tag === "video" || scenes?.has(attrs["data-composition-src"] ?? ""),
+    ) ||
+    (!firstTextLine(element.text) && inside.some(({ tag }) => tag === "audio"))
+  );
+};
 
 /**
  * The timing changes for what a clip holds when its content moves by `shift` seconds. HyperFrames
@@ -1639,6 +1664,7 @@ function projectMarkup(
         : null;
     if (authoredGroup && (hasAudio || audioClip)) authoredMembers.add(element);
     const colorVariable = readColourVariable(element.attrs.style);
+    const fontVariable = readFontVariable(element.attrs.style);
     const adjustment =
       kind === "element" && element.attrs[ADJUSTMENT_ATTRIBUTE] !== undefined;
     const imageVariable =
@@ -1851,6 +1877,10 @@ function projectMarkup(
         null,
       ...(kind === "element" &&
         !adjustment && { textPreview: firstTextLine(element.text) }),
+      ...(kind === "element" &&
+        holdsFootage(element, footageScenes) && {
+          holdsFootage: true as const,
+        }),
       ...(authoredGroup &&
         (hasAudio || audioClip) && {
           authoredAudioGroupId: group,
@@ -1879,12 +1909,14 @@ function projectMarkup(
           : null,
       ...((element.attrs["data-var-text"] ||
         colorVariable ||
+        fontVariable ||
         imageVariable) && {
         variableBindings: {
           ...(element.attrs["data-var-text"] && {
             text: element.attrs["data-var-text"],
           }),
           ...(colorVariable && { color: colorVariable }),
+          ...(fontVariable && { font: fontVariable }),
           ...(imageVariable && { image: imageVariable }),
         },
       }),
@@ -2067,7 +2099,13 @@ export function timelineContent({
       ),
     }),
     clips: timeline.clips.map(
-      ({ sourceRestrictions, variableBindings, versions, ...clip }) => ({
+      ({
+        sourceRestrictions,
+        variableBindings,
+        holdsFootage: _holdsFootage,
+        versions,
+        ...clip
+      }) => ({
         ...clip,
         ...(versions && {
           versions: versions.map(({ name, src, sourceIn, sourceFps }) => ({
@@ -2280,7 +2318,7 @@ function attributeEdits(
   return edits;
 }
 
-function applyEdits(source: string, edits: Edit[]): string {
+export function applyEdits(source: string, edits: Edit[]): string {
   let output = "";
   let cursor = 0;
   for (const edit of edits.toSorted(
@@ -2908,9 +2946,12 @@ export function bindCompositionVariable(
       : [
           [
             "style",
-            writeClipStyle(element.attrs.style, {
-              color: `var(--${variableId})`,
-            })!,
+            writeClipStyle(
+              element.attrs.style,
+              to === "font"
+                ? { "font-family": `var(--${variableId}), sans-serif` }
+                : { color: `var(--${variableId})` },
+            )!,
           ],
         ],
   );
@@ -3011,7 +3052,7 @@ const VARIABLES_ATTRIBUTE = "data-composition-variables";
 
 /** Live declarations and their source owners, in the order HyperFrames reads them. */
 export function sourceVariables(html: string, scope: CompositionScope) {
-  const { roots } = parseElements(html);
+  const { roots, nodes } = parseElements(html);
   const live = scopeElements(roots, scope);
   const page = roots.find((element) => element.tag === "html");
   const root = live.find(
@@ -3069,15 +3110,78 @@ export function sourceVariables(html: string, scope: CompositionScope) {
       const owner = effective.get(variable.id);
       if (owner?.variable !== variable)
         throw new VariableError(`${variable.id} has no live declaration.`);
-      const next =
-        variable.type === "image" && typeof variable.default === "object"
-          ? { ...variable.default, url: value }
-          : value;
+      const next = shapedVariableValue(variable.type, variable.default, value);
       return write(
         owner.element,
         owner.items.map((item) =>
           item === variable ? { ...variable, default: next } : item,
         ),
+      );
+    },
+    /** Takes out a declaration, leaving its default wherever markup and CSS used it. */
+    remove(variable: CompositionVariable) {
+      const { id } = variable;
+      const shown = String(variableDefaultValue(variable));
+      // Quoted, as a clip's own font is written, so the Font menu reads it back.
+      const value =
+        variable.type === "font" ? `"${fontVariableFamily(shown)}"` : shown;
+      const name = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const reference = new RegExp(
+        `var\\(\\s*--${name}\\s*(?:,[^()]*(?:\\([^()]*\\)[^()]*)*)?\\)`,
+        "g",
+      );
+      // HyperFrames drops these from a value it puts in CSS, so it cannot end the rule.
+      const css = value.replace(/[;{}<>\r\n]/g, "");
+      const inline = (source: string) => source.replace(reference, () => css);
+      return applyEdits(
+        html,
+        [
+          ...new Set([...written.map(({ element }) => element), ...live]),
+        ].flatMap((element): Edit[] => {
+          const { tag, attrs, openEnd, end } = element;
+          if (tag === "script") {
+            const code = html
+              .slice(openEnd, end)
+              .replace(/<\/script[^>]*>$/i, "");
+            if (scanVariableUsage(code).usedIds.includes(id))
+              throw new VariableError(
+                `A script here reads ${id}. Take it out of the script in Source first.`,
+              );
+            return [];
+          }
+          if (tag === "style") {
+            const rules = html.slice(openEnd, end);
+            return rules.match(reference)
+              ? [{ start: openEnd, end, text: inline(rules) }]
+              : [];
+          }
+          const changes: AttributeChange[] = [];
+          for (const { items, element: owner } of written) {
+            const rest = items?.filter(
+              (item) => !isCompositionVariable(item) || item.id !== id,
+            );
+            if (owner === element && rest?.length !== items?.length)
+              changes.push([
+                VARIABLES_ATTRIBUTE,
+                rest?.length ? JSON.stringify(rest) : null,
+              ]);
+          }
+          if (attrs.style?.match(reference))
+            changes.push(["style", inline(attrs.style)]);
+          if (attrs["data-var-src"]?.trim() === id)
+            changes.push(["data-var-src", null], ["src", value]);
+          const edits: Edit[] = [];
+          if (attrs["data-var-text"]?.trim() === id) {
+            const words = textMarkupRestriction(nodes, element);
+            if (words) throw new VariableError(words);
+            changes.push(["data-var-text", null]);
+            edits.push(textEdit({ html, nodes }, element, value));
+          }
+          edits.push(
+            ...openingTagEdits(html, element, attrs.id ?? tag, changes),
+          );
+          return edits;
+        }),
       );
     },
   };
@@ -6087,12 +6191,83 @@ export function historyComposition(markup: CompositionMarkup) {
 
 type HistoryComposition = NonNullable<ReturnType<typeof historyComposition>>;
 
-/** Reverses independent changes to named clips directly in their authored source. */
+const rawClip = (parsed: HistoryComposition, element: SourceElement) =>
+  parsed.html.slice(element.start, element.end);
+const clipBody = (parsed: HistoryComposition, element: SourceElement) =>
+  parsed.html.slice(
+    element.openEnd,
+    parsed.nodes[element.index]?.own[1]?.[0] ?? element.end,
+  );
+
+/** The attributes an edit set on clips it kept, and whether it set their content. */
+export function changedFields(
+  before: HistoryComposition,
+  after: HistoryComposition,
+) {
+  return after.clips.flatMap((element) => {
+    const id = element.attrs.id ?? "";
+    const old = before.elements.get(id);
+    if (!old || rawClip(before, old) === rawClip(after, element)) return [];
+    const names = [
+      ...new Set([...Object.keys(old.attrs), ...Object.keys(element.attrs)]),
+    ].filter((name) => old.attrs[name] !== element.attrs[name]);
+    const body = clipBody(before, old) !== clipBody(after, element);
+    return [{ id, names, body, raw: rawClip(after, element) }];
+  });
+}
+
+/** Clips cut from others: the clip each came from, and where the cut left it. */
+export type Pieces = Map<string, { source: string; start: number }>;
+
+/** The clips cut from others in one edit. */
+export function splitPieces(
+  before: HistoryComposition,
+  after: HistoryComposition,
+) {
+  const number = (element: SourceElement, name: string) =>
+    parseNumeric(element.attrs[name]) ?? 0;
+  const shortened = after.clips.filter((element) => {
+    const old = before.elements.get(element.attrs.id ?? "");
+    return (
+      old && number(element, "data-duration") < number(old, "data-duration")
+    );
+  });
+  const pieces: Pieces = new Map();
+  for (const element of after.clips) {
+    const id = element.attrs.id ?? "";
+    if (before.elements.has(id)) continue;
+    // A cut leaves the first part under the clip's own id, so a piece follows it on its track.
+    const first = shortened
+      .filter(
+        (clip) =>
+          clip.tag === element.tag &&
+          clip.attrs.src === element.attrs.src &&
+          clip.attrs["data-track-index"] ===
+            element.attrs["data-track-index"] &&
+          number(clip, "data-start") < number(element, "data-start"),
+      )
+      .toSorted((a, b) => number(b, "data-start") - number(a, "data-start"))[0];
+    if (first)
+      pieces.set(id, {
+        source: first.attrs.id ?? "",
+        start: number(element, "data-start"),
+      });
+  }
+  return pieces;
+}
+
+/**
+ * Reverses independent changes to named clips directly in their authored source. A piece cut from
+ * one of them since takes back what it still has from the edit. With `animation`,
+ * what stands outside the clips stays too, apart from those starts.
+ */
 export function reverseComposition(
   before: HistoryComposition,
   after: HistoryComposition,
   current: HistoryComposition,
   slid: (id: string) => boolean,
+  pieces: Pieces = new Map(),
+  animation?: MovedAnimation["edits"],
 ) {
   // An author can edit freeform markup too. Keep it byte for byte unless its full
   // outside-clip unit may be restored without moving clips.
@@ -6101,7 +6276,7 @@ export function reverseComposition(
   const currentOutside = current.outside;
   if (outside === null || afterOutside === null || currentOutside === null)
     return null;
-  const restoreOutside = outside !== afterOutside;
+  const restoreOutside = !animation && outside !== afterOutside;
   const order = (parsed: HistoryComposition) =>
     parsed.clips.map((element) => element.attrs.id);
   if (
@@ -6112,18 +6287,11 @@ export function reverseComposition(
   )
     return null;
 
-  const raw = (parsed: HistoryComposition, element: SourceElement) =>
-    parsed.html.slice(element.start, element.end);
-  const body = (parsed: HistoryComposition, element: SourceElement) =>
-    parsed.html.slice(
-      element.openEnd,
-      parsed.nodes[element.index]?.own[1]?.[0] ?? element.end,
-    );
   const b = before.elements;
   const a = after.elements;
   const c = current.elements;
-  const edits: Edit[] = [];
-  let structural = restoreOutside;
+  const edits: Edit[] = [...(animation ?? [])];
+  let structural = restoreOutside || edits.length > 0;
   const restoreAttributes = (
     element: SourceElement,
     changes: AttributeChange[],
@@ -6180,25 +6348,46 @@ export function reverseComposition(
   const common = (parsed: HistoryComposition) =>
     order(parsed).filter((id) => id && b.has(id) && a.has(id));
   if (!Bun.deepEquals(common(before), common(after))) return null;
+  const startOf = ({ attrs }: SourceElement) =>
+    parseNumeric(attrs["data-start"]) ?? 0;
+  const endOf = (element: SourceElement) =>
+    startOf(element) + (parseNumeric(element.attrs["data-duration"]) ?? 0);
+  const shift = (from: SourceElement, to: SourceElement) =>
+    startOf(to) - startOf(from);
+  let cut: Pieces | undefined;
   for (const id of new Set([...b.keys(), ...a.keys()])) {
     const old = b.get(id);
     const edited = a.get(id);
     const now = c.get(id);
-    if (old && edited && raw(before, old) === raw(after, edited)) continue;
+    if (old && edited && rawClip(before, old) === rawClip(after, edited))
+      continue;
     if (!old && edited) {
-      if (
-        !now ||
-        edited.tag !== now.tag ||
-        body(after, edited) !== body(current, now)
-      )
-        return null;
-      const withoutStart = ({ attrs }: SourceElement) => {
-        const { "data-start": _start, ...other } = attrs;
-        return other;
-      };
-      if (!Bun.deepEquals(withoutStart(edited), withoutStart(now))) return null;
-      if (edited.attrs["data-start"] !== now.attrs["data-start"] && !slid(id))
-        return null;
+      if (!now || edited.tag !== now.tag) return null;
+      cut ??= splitPieces(before, after);
+      const source = cut.get(id)?.source ?? "";
+      const first = a.get(source);
+      const whole = c.get(source);
+      // Joining a piece back loses nothing when the clip it was cut from changed the same way.
+      const joins = (
+        value: (parsed: HistoryComposition, element: SourceElement) => unknown,
+      ) =>
+        value(after, edited) === value(current, now) ||
+        (first !== undefined &&
+          whole !== undefined &&
+          value(after, edited) === value(after, first) &&
+          value(current, now) === value(current, whole));
+      if (!joins(clipBody)) return null;
+      const names = new Set([
+        ...Object.keys(edited.attrs),
+        ...Object.keys(now.attrs),
+      ]);
+      names.delete("data-start");
+      for (const name of names)
+        if (!joins((_, { attrs }) => attrs[name])) return null;
+      const moved = shift(edited, now);
+      const together =
+        first && whole && Math.abs(moved - shift(first, whole)) < 1e-6;
+      if (moved && !slid(id) && !together) return null;
       structural = true;
       edits.push({ start: now.start, end: now.end, text: "" });
       continue;
@@ -6227,7 +6416,7 @@ export function reverseComposition(
           : actual.end
         : current.nodes[current.root.index]?.own[1]?.[0];
       if (at === undefined) return null;
-      edits.push({ start: at, end: at, text: `${raw(before, old)}\n` });
+      edits.push({ start: at, end: at, text: `${rawClip(before, old)}\n` });
       continue;
     }
     if (
@@ -6266,16 +6455,49 @@ export function reverseComposition(
       if (!attributes) return null;
       edits.push(...attributes);
     }
-    const originalBody = body(before, old);
-    const editedBody = body(after, edited);
+    const originalBody = clipBody(before, old);
+    const editedBody = clipBody(after, edited);
     if (originalBody !== editedBody) {
-      if (body(current, now) !== editedBody) return null;
+      if (clipBody(current, now) !== editedBody) return null;
       structural ||= originalBody.includes("<") || editedBody.includes("<");
       edits.push({
         start: now.openEnd,
         end: now.openEnd + editedBody.length,
         text: originalBody,
       });
+    }
+    const parts = [...pieces].flatMap(([pieceId, { source, start }]) => {
+      const piece = source === id && c.get(pieceId);
+      return piece ? [{ piece, start }] : [];
+    });
+    const ends = [endOf(now)];
+    for (const { piece, start } of parts.toSorted(
+      (one, other) => startOf(one.piece) - startOf(other.piece),
+    )) {
+      // A ripple slides a piece but leaves it touching the part before it. A move of its own doesn't.
+      const follows =
+        startOf(piece) === start ||
+        ends.some((end) => Math.abs(end - startOf(piece)) < 1e-6);
+      if (follows) ends.push(endOf(piece));
+      const kept = changes.flatMap(([name, value]): AttributeChange[] => {
+        if (name === "data-start")
+          return follows
+            ? [[name, String(startOf(piece) + shift(edited, old))]]
+            : [];
+        return piece.attrs[name] === edited.attrs[name] ? [[name, value]] : [];
+      });
+      const attributes = kept.length ? restoreAttributes(piece, kept) : [];
+      if (!attributes) return null;
+      edits.push(...attributes);
+      if (
+        originalBody !== editedBody &&
+        clipBody(current, piece) === editedBody
+      )
+        edits.push({
+          start: piece.openEnd,
+          end: piece.openEnd + editedBody.length,
+          text: originalBody,
+        });
     }
   }
   let source = applyEdits(current.html, edits);
@@ -6288,7 +6510,7 @@ export function reverseComposition(
         clip && {
           start: element.start,
           end: element.end,
-          text: raw(merged, clip),
+          text: rawClip(merged, clip),
         }
       );
     });

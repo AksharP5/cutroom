@@ -141,7 +141,7 @@ type Row = {
     page: Page,
     timed: (edit: () => Promise<void>) => Promise<void>,
   ) => Promise<void>;
-  /** Plain 1x clips the footage pipeline can draw: true for both, "only" for the pipeline alone. */
+  /** Clips the footage pipeline can draw: true for both, "only" for the pipeline alone. */
   pipeline?: boolean | "only";
 };
 
@@ -183,6 +183,7 @@ const ROWS: Row[] = [
   },
   {
     name: "P5 ramp a hair after a 23.976 frame",
+    pipeline: true,
     fps: { num: 24000, den: 1001 },
     frames: 24,
     async setup(dir) {
@@ -205,6 +206,7 @@ const ROWS: Row[] = [
   },
   {
     name: "P6 geometric ramp",
+    pipeline: true,
     fps: thirty,
     frames: 150,
     async setup(dir) {
@@ -220,6 +222,7 @@ const ROWS: Row[] = [
   },
   {
     name: "P7 geometric ramp split at 60, dissolving into the next clip",
+    pipeline: true,
     fps: thirty,
     frames: 180,
     async setup(dir) {
@@ -381,6 +384,7 @@ const ROWS: Row[] = [
     // HyperFrames' runtime alone shows the picture before export's at P6's frames 13 and 15,
     // so only a new table after the move passes at frames 14 and 16.
     name: "P6 ramp moved a frame later by a live timing update",
+    pipeline: true,
     fps: thirty,
     frames: 160,
     async setup(dir) {
@@ -399,6 +403,7 @@ const ROWS: Row[] = [
   },
   {
     name: "P6 ramp moved a frame later and back by live timing updates",
+    pipeline: true,
     fps: thirty,
     frames: 160,
     async setup(dir) {

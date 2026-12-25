@@ -7,6 +7,7 @@ import {
 } from "../../shared/timeline/schema";
 import type { Clip, Command } from "../../shared/timeline/schema";
 import { CUTROOM_SERVER, parseTool } from "../../shared/toolRow";
+import { mediaName } from "../../shared/media";
 import type { ReviewService } from "../projects/review";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
@@ -81,35 +82,22 @@ export function projectNames(
   };
 }
 
-const clipsOf = (command: Command) => {
-  switch (command.type) {
-    case "move":
-    case "remove":
-    case "link":
-    case "unlink":
-    case "slide":
-    case "trimPlayhead":
-      return command.clipIds;
-    case "split":
-      return command.clipIds ?? [];
-    case "roll":
-    case "swap":
-    case "join":
-      return [command.from, command.to];
-    case "trim":
-    case "freeze":
-    case "slip":
-    case "setClip":
-    case "setTiming":
-    case "addVersion":
-    case "renameVersion":
-    case "setVersions":
-    case "setVersion":
-    case "keepVersion":
-      return [command.clipId];
-    default:
-      return [];
-  }
+const clipsOf = (command: Command): string[] => {
+  if (command.type === "setTransitions")
+    return [
+      ...command.cuts.flatMap(({ from, to }) => [from, to]),
+      ...command.fades.map(({ clipId }) => clipId),
+    ];
+  if ("clipIds" in command) return command.clipIds ?? [];
+  if ("clipId" in command) return command.clipId ? [command.clipId] : [];
+  if (
+    command.type === "roll" ||
+    command.type === "swap" ||
+    command.type === "join" ||
+    command.type === "setTransition"
+  )
+    return [command.from, command.to];
+  return [];
 };
 
 /** "Lower third", "Lower third and Kicker", or "Lower third and 3 more clips". */
@@ -126,7 +114,7 @@ async function editedClips(input: unknown, names?: ToolNames) {
     : undefined;
   const labels = ids.map((id) => {
     const clip = known?.get(id);
-    return clip?.label?.trim() || (clip?.src ? fileName(clip.src) : undefined);
+    return clip?.label?.trim() || (clip?.src ? mediaName(clip.src) : undefined);
   });
   const named = [
     ...new Set([
@@ -141,7 +129,7 @@ async function editedClips(input: unknown, names?: ToolNames) {
                     ? command.clip.region
                       ? `${command.clip.region.effect} layer`
                       : "adjustment layer"
-                    : fileName(command.clip.src)),
+                    : mediaName(command.clip.src)),
             ]
           : [],
       ),
@@ -247,7 +235,10 @@ export async function toolSubject(
     case "clip_versions_set":
     case "clip_versions_list":
     case "clip_version_show":
-    case "clip_version_keep": {
+    case "clip_version_keep":
+    case "motion_update":
+    case "motion_add_fade":
+    case "layer_text_update": {
       const clipId = text("clipId");
       return clipId
         ? editedClips(
@@ -260,14 +251,10 @@ export async function toolSubject(
         : undefined;
     }
     case "variables_bind":
+    case "variables_remove":
     case "variables_instance_set":
     case "variables_set_default":
       return text("id");
-    case "motion_update":
-    case "motion_add_fade":
-      return text("clipId");
-    case "layer_text_update":
-      return text("layerId");
     case "variables_declare":
       return z.object({ id: z.string().trim().min(1) }).safeParse(args.variable)
         .data?.id;

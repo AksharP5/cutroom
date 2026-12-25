@@ -1,4 +1,4 @@
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -230,11 +230,28 @@ test("the close button hides the code panel, keeps unsaved edits, and hands the 
   request,
 }) => {
   const { project } = await cardsProject(request);
+  await page.addInitScript(() => {
+    const held: string[] = [];
+    Object.assign(window, {
+      held,
+      cutroomDesktop: { closeHeld: async (why: string) => void held.push(why) },
+    });
+  });
   await page.goto(`/#project/${project.id}`);
   const code = await openCode(page);
   await find(page, code, "Card one");
   await page.keyboard.type("Card edited");
   await expect(code.getByText("Edited", { exact: true })).toBeVisible();
+
+  // The desktop window has no browser prompt, so the page says what holds it open.
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.close({ runBeforeUnload: true });
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "held")))
+    .toEqual([
+      "Save or discard your changes in index.html before closing Cutroom.",
+    ]);
+  await expect(page.locator(".toast")).toContainText("Unsaved changes");
 
   await code.getByRole("button", { name: "Close code" }).click();
   await expect(code).toBeHidden();
@@ -354,6 +371,32 @@ test("an outside change that is undone clears its conflict, and Save works again
   expect(await readFile(index, "utf8")).toBe(
     original.replace("Card three", "Card by person"),
   );
+
+  // Discarding on the way out takes the file as it is on disk now.
+  await find(page, code, "Card by person");
+  await page.keyboard.type("Card half typed");
+  await writeFile(index, original.replace("Card three", "Card by agent"));
+  await expect(alert).toBeVisible();
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(alert).toHaveCount(0);
+  await expect(code.locator(".cm-content")).toContainText("Card by agent");
+  await expect(code.getByText("Edited", { exact: true })).toHaveCount(0);
+
+  // Discarding edits to a deleted file leaves nothing unsaved to warn about.
+  const warns = () =>
+    page.evaluate(
+      () =>
+        !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    );
+  await find(page, code, "Card by agent");
+  await page.keyboard.type("Card half typed");
+  expect(await warns()).toBe(true);
+  await rm(index);
+  await expect(alert).toContainText("Deleted outside the code panel.");
+  await alert.getByRole("button", { name: "Discard" }).click();
+  await expect(alert).toHaveCount(0);
+  await expect.poll(warns).toBe(false);
 });
 
 test("a missing composition root offers the source and undo from the timeline", async ({
@@ -471,4 +514,104 @@ test("New file and New folder make source files by the project's path rules, eac
   await historyStep(page, "Redo");
   await expect.poll(() => exists("scenes/orbit.js")).toBe(true);
   expect(await exists("look.css")).toBe(true);
+});
+
+test("a file is renamed, duplicated and deleted from its menu, keeping what is typed in it", async ({
+  page,
+  request,
+}) => {
+  const { project } = await cardsProject(request);
+  const source = await readFile(join(project.path, "index.html"), "utf8");
+  await writeFile(join(project.path, "look.css"), "main {}\n");
+  await writeFile(
+    join(project.path, "index.html"),
+    source.replace("</head>", '<link rel="stylesheet" href="look.css"></head>'),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const code = await openCode(page);
+  const files = code.getByRole("navigation", { name: "Project files" });
+  const row = (name: string) =>
+    files.getByRole("button", { name, exact: true });
+  const choose = async (name: string, item: string) => {
+    await row(name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+  const read = (path: string) =>
+    readFile(join(project.path, path), "utf8").catch(() => null);
+
+  await row("look.css").click();
+  await expect(row("look.css")).toHaveAttribute("aria-current", "true");
+  await code.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("p {{}");
+  await expect(code.getByText("Edited")).toBeVisible();
+  await choose("look.css", "Rename");
+  await expect(
+    files.getByRole("textbox", { name: "Rename look.css" }),
+  ).toBeFocused();
+  await page.keyboard.type("warm");
+  await page.keyboard.press("Enter");
+  await expect(row("warm.css")).toHaveAttribute("aria-current", "true");
+  await expect(row("look.css")).toHaveCount(0);
+  expect(await read("index.html")).toContain('href="warm.css"');
+  await expect(code.getByText("Edited")).toBeVisible();
+  await code.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => read("warm.css")).toContain("p {");
+
+  await choose("warm.css", "Duplicate");
+  await expect(row("warm copy.css")).toBeVisible();
+  expect(await read("warm copy.css")).toBe(await read("warm.css"));
+
+  // Nothing uses the copy, so it goes at once. The original asks first.
+  await choose("warm copy.css", "Delete");
+  await expect(row("warm copy.css")).toHaveCount(0);
+  await choose("warm.css", "Delete");
+  const ask = page.getByRole("dialog", { name: "Remove warm.css?" });
+  await expect(ask).toContainText("1 use");
+  await ask.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(row("warm.css")).toHaveCount(0);
+  await historyStep(page, "Undo");
+  await expect(row("warm.css")).toBeVisible();
+
+  // A scene open on the timeline keeps its place under a new name, and closes when it is deleted.
+  await mkdir(join(project.path, "scenes"));
+  await writeFile(
+    join(project.path, "scenes/card.html"),
+    `<!doctype html><html><body><div data-composition-id="card" data-width="1920" data-height="1080" data-duration="2"><p id="word" class="clip" data-start="0" data-duration="2" data-track-index="0">Card</p></div></body></html>`,
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    (await read("index.html"))!.replace(
+      "</main>",
+      '<div id="scene" class="clip" data-composition-id="card" data-composition-src="scenes/card.html" data-start="0" data-duration="2" data-track-index="3"></div></main>',
+    ),
+  );
+  await page.locator('[data-clip="scene"]').dblclick();
+  const word = page.locator('[data-clip="word"]');
+  await expect(word).toBeVisible();
+  await files.getByText("scenes", { exact: true }).click();
+  await expect(row("card.html")).toBeVisible();
+  await choose("card.html", "Rename");
+  await page.keyboard.type("opening");
+  await page.keyboard.press("Enter");
+  await expect(row("opening.html")).toBeFocused();
+  await expect(
+    page.locator(".edit-timeline").getByText("opening", { exact: true }),
+  ).toBeVisible();
+  await expect(word).toBeVisible();
+  await choose("opening.html", "Delete");
+  await page
+    .getByRole("dialog", { name: "Remove opening.html?" })
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(word).toHaveCount(0);
+  await expect(page.locator('[data-clip="scene"]')).toBeVisible();
+
+  await row("index.html").click({ button: "right" });
+  await expect(
+    page.getByRole("menuitem", { name: "Duplicate", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Delete", exact: true }),
+  ).toHaveCount(0);
 });

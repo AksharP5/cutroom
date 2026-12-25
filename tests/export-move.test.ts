@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
@@ -10,7 +10,17 @@ import {
 } from "../src/server/timeline/keyframes";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
-import type { Keyframes } from "../src/shared/timeline/schema";
+import {
+  parseComposition,
+  patchComposition,
+} from "../src/server/timeline/composition";
+import { applyAll } from "../src/shared/timeline/apply";
+import type { ClipOrigin } from "../src/shared/timeline/apply";
+import {
+  CommandSchema,
+  emptyTimelineSettings,
+} from "../src/shared/timeline/schema";
+import type { CommandInput, Keyframes } from "../src/shared/timeline/schema";
 import {
   BT709,
   HEIGHT,
@@ -18,7 +28,9 @@ import {
   WIDTH,
   command,
   decode,
+  pngWith,
   source,
+  withOrientation,
 } from "./export-fixture";
 
 const fps = { num: 30, den: 1 };
@@ -39,18 +51,36 @@ function clip(
   const motion = keyframesAttribute(keyframes, fps);
   if (motion) motions.add(motion);
   const attributes = `id="${id}" src="${src}" style="${box}${style}" data-start="${seconds(start)}" data-duration="${seconds(end - start)}" data-track-index="${track}"${motion ? ` data-cutroom-keyframes="${motion}"` : ""}`;
-  return src.endsWith(".png")
+  return /\.(png|jpg|webp|svg)$/.test(src)
     ? `<img class="clip" ${attributes}>`
     : `<video muted data-media-start="${seconds(start)}" ${attributes}></video>`;
 }
 const look = (track: number, start: number, end: number) =>
   `<div id="look" data-start="${seconds(start)}" data-duration="${seconds(end - start)}" data-track-index="${track}" data-cutroom-adjustment data-color-grading='{"adjust":{"contrast":0.3}}'></div>`;
 
+/** The page after these edits, as the editor saves it. */
+function edited(html: string, commands: CommandInput[]) {
+  const parsed = parseComposition(html, emptyTimelineSettings());
+  const origins = new Map<string, ClipOrigin>();
+  const timeline = applyAll(
+    parsed.timeline,
+    commands.map((command) => CommandSchema.parse(command)),
+    { onCreate: (id, origin) => origins.set(id, origin) },
+  );
+  return patchComposition(parsed, timeline, origins);
+}
+
 /** Exports the clips from their sources and through the browser, and compares every frame. */
 async function compare(
   end: number,
   clips: string[],
-  { head = "", drawn = "direct" as "direct" | "layered" } = {},
+  {
+    head = "",
+    drawn = "direct" as "direct" | "layered",
+    prepare = async (_root: string) => {},
+    commands = [] as CommandInput[],
+    limit = 3,
+  } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "export-move-"));
   const scratchDir = `${root}-scratch`;
@@ -74,6 +104,14 @@ async function compare(
         ...["-vf", UNTAGGED_RGB, "-frames:v", "1", join(root, "logo.png")],
       ]),
     ]);
+    await prepare(root);
+    // The same shot as a phone saves it in HDR, larger than the frame.
+    await command([
+      ...["ffmpeg", "-v", "error", "-i", join(root, "b.mp4"), "-vf"],
+      "scale=1280:720:flags=neighbor,zscale=p=bt2020:t=arib-std-b67:m=bt2020nc:npl=203,format=yuv420p10le",
+      ...["-c:v", "libx265", "-preset", "ultrafast", "-crf", "12", "-an"],
+      ...["-x265-params", "log-level=error", join(root, "hdr.mp4")],
+    ]);
     const html = `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8">
 <style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${keyframeStyle([...motions], fps) ?? ""}${head}</head>
@@ -82,7 +120,10 @@ ${clips.join("\n")}
 <audio id="voice" src="a.mp4" data-start="0" data-duration="${seconds(end)}" data-track-index="9"></audio>
 </main></body></html>`;
     motions.clear();
-    await writeFile(join(root, "index.html"), html);
+    await writeFile(
+      join(root, "index.html"),
+      commands.length ? edited(html, commands) : html,
+    );
     const outputs = [];
     for (const [workers, renderer] of [
       [capture, "capture"],
@@ -116,7 +157,7 @@ ${clips.join("\n")}
       let difference = 0;
       for (let at = frame * size; at < (frame + 1) * size; at++)
         difference += Math.abs(a![at]! - b![at]!);
-      expect(difference / size, `frame ${frame}`).toBeLessThan(3);
+      expect(difference / size, `frame ${frame}`).toBeLessThan(limit);
     }
   } finally {
     await Promise.all([direct.cancelAll(), capture.cancelAll()]);
@@ -220,6 +261,234 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "photos with a wide colour gamut, stored sideways or saved as WebP export from the source as frame capture draws them",
+  () =>
+    compare(
+      40,
+      [
+        clip("under", "a.mp4", 0, [0, 40]),
+        clip("wide", "wide.png", 1, [2, 14]),
+        clip("sideways", "sideways.jpg", 1, [14, 26], null, ";scale:0.8"),
+        clip("webp", "logo.webp", 1, [26, 38], null, ";scale:0.6"),
+        look(2, 8, 32),
+      ],
+      {
+        async prepare(root) {
+          const photo = join(root, "photo.png");
+          // The Display P3 primaries, as x and y of white, red, green and blue, times 100,000.
+          const primaries = Buffer.alloc(32);
+          [31270, 32900, 68000, 32000, 26500, 69000, 15000, 6000].forEach(
+            (value, index) => primaries.writeUInt32BE(value, index * 4),
+          );
+          await writeFile(
+            join(root, "wide.png"),
+            pngWith(
+              pngWith(await readFile(photo), "cHRM", primaries),
+              "gAMA",
+              Buffer.from([0, 0, 0xb1, 0x8f]),
+            ),
+          );
+          const plain = join(root, "plain.jpg");
+          await command([
+            ...["ffmpeg", "-v", "error", "-i", photo, "-q:v", "2", plain],
+          ]);
+          await writeFile(
+            join(root, "sideways.jpg"),
+            withOrientation(await readFile(plain), 6),
+          );
+          await command([
+            ...["ffmpeg", "-v", "error", "-i", join(root, "logo.png")],
+            ...["-c:v", "libwebp", "-lossless", "1", "-frames:v", "1"],
+            join(root, "logo.webp"),
+          ]);
+        },
+      },
+    ),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "an SVG logo exports from the source as sharp as frame capture draws it, still, growing and faded",
+  () =>
+    compare(
+      50,
+      [
+        clip("under", "a.mp4", 0, [0, 50]),
+        clip("whole", "logo.svg", 1, [2, 12]),
+        clip("small", "logo.svg", 1, [12, 24], null, ";scale:0.3"),
+        clip("growing", "logo.svg", 1, [24, 44], {
+          scale: [
+            { frame: 0, value: { x: 0.2, y: 0.2 }, ease: "ease-out" },
+            { frame: 15, value: { x: 1.4, y: 1.4 }, ease: "linear" },
+          ],
+          opacity: [
+            { frame: 15, value: 1, ease: "linear" },
+            { frame: 19, value: 0, ease: "linear" },
+          ],
+        }),
+      ],
+      {
+        prepare: (root) =>
+          writeFile(
+            join(root, "logo.svg"),
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 32"><rect x="4" y="4" width="16" height="24" rx="4" fill="#e4572e"/><circle cx="34" cy="16" r="10" fill="none" stroke="#17bebb" stroke-width="3"/></svg>',
+          ),
+      },
+    ),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a zoom over an inset, a photo and a moving picture exports from the sources as frame capture draws it",
+  () =>
+    compare(
+      80,
+      [
+        clip("under", "a.mp4", 0, [0, 80]),
+        clip("inset", "b.mp4", 1, [0, 40]),
+        clip("photo", "photo.png", 1, [40, 60]),
+        clip("moving", "b.mp4", 1, [60, 80], {
+          position: [
+            { frame: 0, value: { x: 200, y: 100 }, ease: "ease-out" },
+            { frame: 12, value: { x: -150, y: 40 }, ease: "linear" },
+          ],
+        }),
+      ],
+      {
+        // Magnified edges are softer or sharper by a shade, all along this pattern of hard edges.
+        limit: 4.5,
+        commands: [
+          {
+            type: "setClip",
+            clipId: "inset",
+            x: 170,
+            y: 85,
+            scaleX: 0.3,
+            scaleY: 0.3,
+            crop: { top: 0, right: 60, bottom: 0, left: 60 },
+          },
+          ...([5, 45, 62] as const).map((at) => ({
+            type: "insert" as const,
+            track: 3,
+            at,
+            clip: {
+              kind: "adjustment" as const,
+              id: `zoom-${at}`,
+              duration: at === 5 ? 30 : 14,
+              region: {
+                effect: "zoom" as const,
+                box: { x: 0.4, y: 0.35, width: 0.5, height: 0.5 },
+                in: 5,
+                out: 5,
+              },
+            },
+          })),
+        ],
+      },
+    ),
+  300_000,
+);
+
+const boxed = (
+  id: string,
+  track: number,
+  [start, end]: [number, number],
+  region: Extract<
+    Extract<CommandInput, { type: "insert" }>["clip"],
+    { kind: "adjustment" }
+  >["region"],
+): CommandInput => ({
+  type: "insert",
+  track,
+  at: start,
+  clip: { kind: "adjustment", id, duration: end - start, region },
+});
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "blur and highlight boxes export from the sources as frame capture draws them",
+  () =>
+    compare(
+      150,
+      [
+        clip("under", "a.mp4", 0, [0, 90]),
+        clip("inset", "b.mp4", 1, [60, 90], null, ";scale:0.5"),
+        clip("later", "b.mp4", 0, [90, 150]),
+        look(4, 120, 150),
+      ],
+      {
+        commands: [
+          boxed("hide", 2, [0, 30], {
+            effect: "blur",
+            box: { x: 0.31, y: 0.22, width: 0.33, height: 0.41 },
+            blur: 16,
+            radius: 30,
+          }),
+          boxed("spot", 2, [30, 60], {
+            effect: "highlight",
+            box: { x: 0.1, y: 0.4, width: 0.5, height: 0.35 },
+            blur: 5,
+            dim: 0.6,
+            feather: 24,
+            in: 12,
+            out: 10,
+            ease: "ease-in-out",
+          }),
+          boxed("around", 2, [60, 120], {
+            effect: "blur",
+            area: "outside",
+            box: { x: 0.3, y: 0.3, width: 0.4, height: 0.4 },
+            blur: 30,
+            in: 8,
+            ease: "expo-out",
+          }),
+          // A second box over the first, at the corner of the frame.
+          boxed("corner", 3, [80, 150], {
+            effect: "blur",
+            box: { x: 0, y: 0, width: 0.4, height: 0.3 },
+            blur: 9,
+            feather: 40,
+          }),
+        ],
+        limit: 4,
+      },
+    ),
+  300_000,
+);
+
+const named = (track: number, [start, end]: [number, number]) =>
+  `<div id="name" class="clip" data-start="${seconds(start)}" data-duration="${seconds(end - start)}" data-track-index="${track}"${titleAttributes(
+    defaultTitle(fps),
+    fps,
+  )
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("")}>Name</div>`;
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a box under a title leaves the title sharp, and one over it blurs both",
+  () => {
+    const box = {
+      effect: "blur",
+      box: { x: 0.2, y: 0.3, width: 0.6, height: 0.4 },
+      blur: 12,
+      in: 5,
+    } as const;
+    return compare(
+      80,
+      [clip("under", "a.mp4", 0, [0, 80]), named(3, [0, 80]), look(5, 50, 80)],
+      {
+        head: titleStyle([]),
+        drawn: "layered",
+        commands: [
+          boxed("below", 1, [10, 60], box),
+          boxed("above", 4, [30, 55], { ...box, effect: "highlight" }),
+        ],
+      },
+    );
+  },
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a title over a photo exports on a layer of its own over the source",
   () =>
     compare(
@@ -228,14 +497,122 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         clip("under", "a.mp4", 0, [0, 40]),
         clip("photo", "photo.png", 1, [5, 25]),
         clip("small", "photo.png", 1, [25, 40], null, ";scale:0.5"),
-        `<div id="name" class="clip" data-start="${seconds(10)}" data-duration="${seconds(25)}" data-track-index="2"${titleAttributes(
-          defaultTitle(fps),
-          fps,
-        )
-          .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
-          .join("")}>Name</div>`,
+        named(2, [10, 35]),
       ],
       { head: titleStyle([]), drawn: "layered" },
     ),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "rounded corners and shadows export from the sources as frame capture draws them",
+  () =>
+    compare(100, [
+      // Alone over the page colour.
+      clip("alone", "a.mp4", 0, [0, 10], null, ";border-radius:90px"),
+      clip("under", "a.mp4", 0, [10, 100]),
+      clip(
+        "inset",
+        "b.mp4",
+        1,
+        [12, 30],
+        null,
+        ";scale:0.5;border-radius:60px;filter:drop-shadow(20px 40px 24px #000000cc)",
+      ),
+      clip(
+        "turned",
+        "photo.png",
+        1,
+        [30, 45],
+        null,
+        ";scale:0.45;rotate:12deg;border-radius:40px;filter:drop-shadow(0px 0px 30px #ff2060)",
+      ),
+      clip(
+        "logo",
+        "logo.png",
+        1,
+        [45, 60],
+        null,
+        ";scale:0.7;opacity:0.8;filter:drop-shadow(-12px 16px 0px #ffffff80)",
+      ),
+      clip(
+        "popping",
+        "b.mp4",
+        1,
+        [60, 100],
+        {
+          position: [
+            { frame: 0, value: { x: -300, y: 60 }, ease: "ease-out" },
+            { frame: 15, value: { x: 90.5, y: 30 }, ease: "linear" },
+          ],
+          scale: [
+            { frame: 0, value: { x: 0.1, y: 0.1 }, ease: "ease-out" },
+            { frame: 15, value: { x: 0.6, y: 0.6 }, ease: "linear" },
+          ],
+        },
+        ";border-radius:50px;filter:drop-shadow(0px 20px 30px #000000b3)",
+      ),
+      look(2, 20, 90),
+    ]),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a clip's own blur exports from the source as frame capture draws it",
+  () =>
+    compare(
+      100,
+      [
+        // Alone, its edges fade into the page colour.
+        clip("alone", "a.mp4", 0, [0, 15], null, ";filter:blur(14px)"),
+        // Enlarged behind a sharp copy.
+        clip(
+          "behind",
+          "a.mp4",
+          0,
+          [15, 60],
+          null,
+          ";scale:1.3;filter:blur(40px)",
+        ),
+        clip("front", "a.mp4", 1, [15, 40], null, ";scale:0.5"),
+        clip(
+          "card",
+          "photo.png",
+          1,
+          [40, 60],
+          null,
+          ";scale:0.5;rotate:8deg;border-radius:60px;filter:drop-shadow(20px 30px 10px #000000cc) blur(5px)",
+        ),
+        clip("under", "b.mp4", 0, [60, 100]),
+        clip("logo", "logo.png", 1, [60, 75], null, ";filter:blur(9px)"),
+        clip(
+          "moving",
+          "b.mp4",
+          1,
+          [75, 100],
+          {
+            position: [
+              { frame: 0, value: { x: -300, y: 60 }, ease: "ease-out" },
+              { frame: 20, value: { x: 90.5, y: 30 }, ease: "linear" },
+            ],
+          },
+          ";scale:0.6;opacity:0.8;filter:blur(12px)",
+        ),
+        look(2, 60, 90),
+      ],
+      { limit: 4 },
+    ),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "HDR footage exports tone mapped from the source as frame capture draws it",
+  () =>
+    compare(60, [
+      clip("hdr", "hdr.mp4", 0, [0, 30]),
+      clip("under", "a.mp4", 0, [30, 60]),
+      clip("inset", "hdr.mp4", 1, [30, 60], null, ";scale:0.5"),
+      look(2, 15, 45),
+    ]),
   300_000,
 );

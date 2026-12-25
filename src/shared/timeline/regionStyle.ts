@@ -423,15 +423,29 @@ export function zoomAt(
   fps: Fps,
   size: { width: number; height: number },
 ) {
-  const { keys, length } = zoom;
-  const duration = secondsOf(length, fps);
+  const duration = secondsOf(zoom.length, fps);
   // The fill mode is both: the first key holds before the delay, the last reached one after the end.
   const progress =
     Math.min(
       Math.max(local - secondsOf(zoom.first, fps), 0),
       duration * rounded(zoom.iterations),
     ) / duration;
-  const offset = (key: Key<Translate>) => percent(key.frame, length) / 100;
+  const [x, y, z] = valueAt(zoom, progress, mixTranslate);
+  const scale = PERSPECTIVE / (PERSPECTIVE - z);
+  return {
+    scale,
+    x: (size.width / 2) * (1 - scale) + scale * x,
+    y: (size.height / 2) * (1 - scale) + scale * y,
+  };
+}
+
+/** What an animation shows at `progress` through its `length` frames, from its keys as the stylesheet writes them. */
+function valueAt<Value>(
+  { keys, length }: { keys: Key<Value>[]; length: number },
+  progress: number,
+  mix: (from: Value, to: Value, progress: number) => Value,
+) {
+  const offset = (key: Key<Value>) => percent(key.frame, length) / 100;
   const after = keys.findIndex(
     (key, index) => index > 0 && offset(key) > progress,
   );
@@ -447,13 +461,29 @@ export function zoomAt(
           ? 1
           : 0
         : cubicBezier(from.timing, part);
-  const [x, y, z] = mixTranslate(from.value, to.value, eased);
-  const scale = PERSPECTIVE / (PERSPECTIVE - z);
-  return {
-    scale,
-    x: (size.width / 2) * (1 - scale) + scale * x,
-    y: (size.height / 2) * (1 - scale) + scale * y,
-  };
+  return mix(from.value, to.value, eased);
+}
+
+const mixOpacity = (from: number, to: number, progress: number) =>
+  from + (to - from) * progress;
+
+/** The opacity keyframes of a blur or highlight that lasts `duration` frames, or null at full strength throughout. */
+const regionFade = (region: Region, duration: number) =>
+  region.in || region.out
+    ? piecewise(
+        [{ start: 0, end: duration, region }],
+        0,
+        () => 1,
+        (from, to, progress) => rounded(mixOpacity(from, to, progress)),
+      )
+    : null;
+
+/** The opacity of a blur or highlight at `frame` of its `duration` frames. */
+export function regionOpacity(region: Region, duration: number, frame: number) {
+  const keys = regionFade(region, duration);
+  if (!keys) return 1;
+  const length = keys.at(-1)!.frame || 1;
+  return valueAt({ keys, length }, Math.min(1, frame / length), mixOpacity);
 }
 
 /**
@@ -471,20 +501,14 @@ export function regionStyle(
   for (const source of visible) {
     const { region } = source;
     if (!region || region.effect === "zoom" || !source.adjustment) continue;
+    const keys = regionFade(region, source.duration);
     const fade =
-      region.in || region.out
-        ? keyframes(
-            "cutroom-fade",
-            piecewise(
-              [{ start: 0, end: source.duration, region }],
-              "0",
-              () => "1",
-              (from, to, progress) =>
-                number(Number(from) + (Number(to) - Number(from)) * progress),
-            ),
-            "opacity",
-          )
-        : null;
+      keys &&
+      keyframes(
+        "cutroom-fade",
+        keys.map((key) => ({ ...key, value: number(key.value) })),
+        "opacity",
+      );
     if (fade) rules.push(fade.rule);
     rules.push(
       `${byId(source.id)}{${regionLook(region, size)}${fade ? `;--cutroom-fade:${fade.name};--cutroom-fade-duration:${seconds(fade.length, fps)}` : ""}}`,

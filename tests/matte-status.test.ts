@@ -1,16 +1,20 @@
 import { expect, spyOn, test } from "bun:test";
 
 test("matte status follows observation order across HTTP, events and project opens", async () => {
-  class ProjectEvents extends EventTarget {
+  class ProjectEvents {
     static current: ProjectEvents;
+    onmessage?: (event: { data: string }) => void;
     constructor() {
-      super();
       ProjectEvents.current = this;
     }
     close() {}
   }
+  const hear = (type: string, data = "{}") =>
+    ProjectEvents.current.onmessage?.({
+      data: `event: ${type}\ndata: ${data}\n\n`,
+    });
   const globals = {
-    EventSource: ProjectEvents,
+    WebSocket: ProjectEvents,
     localStorage: {
       getItem: (key: string) => (key === "cutroom.inspector" ? "false" : null),
     },
@@ -38,11 +42,7 @@ test("matte status follows observation order across HTTP, events and project ope
   const reply = (observation: number) =>
     pending.shift()!(Response.json(snapshot(observation)));
   const event = (observation: number) =>
-    ProjectEvents.current.dispatchEvent(
-      new MessageEvent("matte", {
-        data: JSON.stringify(snapshot(observation)),
-      }),
-    );
+    hear("matte", JSON.stringify(snapshot(observation)));
   const first = new AbortController();
   const reopened = new AbortController();
 
@@ -63,7 +63,7 @@ test("matte status follows observation order across HTTP, events and project ope
     event(3); // An older event can't overwrite the mutation response either.
     expect(observation()).toBe(4);
 
-    ProjectEvents.current.dispatchEvent(new MessageEvent("ready"));
+    hear("ready");
     reply(5);
     await Bun.sleep(0);
     expect(observation()).toBe(5);

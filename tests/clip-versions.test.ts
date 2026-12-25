@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdir, rename } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
+import { auditionDocument } from "../src/server/hyperframes/audition";
 import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { SourceSchema } from "../src/shared/project";
@@ -199,6 +200,25 @@ test("an agent gives a title four versions; each edit carries them and only the 
       (await read()).timeline.clips.find((clip) => clip.id === "pasted")
         ?.versions,
     ).toEqual(versions);
+
+    // A title can take versions again after an undo.
+    const text = "A long line ".repeat(12).trim();
+    await edit([
+      {
+        type: "insert",
+        track: 6,
+        at: 0,
+        clip: { kind: "title", id: "long", text, duration: 90 },
+      },
+    ]);
+    await result("clip_versions_set", { clipId: "long", versions });
+    await result("history_undo", {});
+    const again = z
+      .object({ clipId: z.string() })
+      .parse(await result("clip_versions_set", { clipId: "long", versions }));
+    expect(
+      (await read()).timeline.clips.find(({ id }) => id === again.clipId),
+    ).toMatchObject({ label: text, versions });
   } finally {
     await client.close();
     server.stop(true);
@@ -608,5 +628,25 @@ test("renaming a take's file in Media renames it in the clip's versions", async 
     expect(voice!.versions![1]!.sourceIn).toBeCloseTo(15, 6);
   } finally {
     await fixture.close();
+  }
+});
+
+test("a version whose file name has #, ? or % is addressed so the preview can load it", async () => {
+  const f = await projectFixture();
+  try {
+    const project = await f.store.create({ name: "Awkward names" });
+    const versions = JSON.stringify([
+      { name: "One", src: "one.png" },
+      { name: "Two", src: "take%20%232%3F%20100%25.png" },
+    ]);
+    const html = `<!doctype html><html><head></head><body><main data-composition-id="main" data-duration="2"><img id="shot" src="one.png" data-start="0" data-duration="2" data-track-index="0" data-cutroom-versions='${versions}' data-cutroom-version-index="0"></main></body></html>`;
+    for (const file of ["one.png", "take #2? 100%.png"])
+      await writeFile(join(project.path, file), "picture");
+    await writeFile(join(project.path, "index.html"), html);
+    expect(
+      await auditionDocument(html, project, "index.html", "shot"),
+    ).toContain('src="take%20%232%3F%20100%25.png"');
+  } finally {
+    await f.close();
   }
 });

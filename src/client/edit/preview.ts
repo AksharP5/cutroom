@@ -52,6 +52,7 @@ import { frameTime } from "../../shared/timeline/apply";
 import { editPicture, followEditPicture } from "./editFrame";
 import type { EditPicture } from "./editFrame";
 import { seekQueue } from "./seekQueue";
+import type { ShownCaptionLine } from "./nearbyCaptions";
 import { writeGrade } from "../../shared/timeline/grade";
 import type { Grade } from "../../shared/timeline/grade";
 import type { Clip } from "../../shared/timeline/schema";
@@ -483,12 +484,18 @@ export async function commitGradePreview(commit: () => Promise<boolean>) {
 
 export type MixScope = { projectId: string; composition: string };
 /** A strip's whole gain while its fader moves, Main's included; the preview makes up the rest. */
-type MixDraft = MixScope & { strip: string; volume: number };
+type MixDraft = MixScope & { strip: string } & (
+    { volume: number } | { silent: boolean }
+  );
 const mixTargets = new Set<(draft: MixDraft) => void>();
 /** Heard in the playing and incoming previews of the composition being edited. */
 export function previewMix(scope: MixScope, strip: string, volume: number) {
   const draft = { ...scope, strip, volume };
   for (const target of mixTargets) target(draft);
+}
+/** Silences a strip, or lets it sound again, without moving its fader. */
+export function silenceMix(scope: MixScope, strip: string, silent: boolean) {
+  for (const target of mixTargets) target({ ...scope, strip, silent });
 }
 
 /** Shift+D shows every clip ungraded in the viewer until pressed again. */
@@ -804,8 +811,6 @@ export function connectPreview(
     },
     () => {},
   );
-  let muted = false;
-  let silenced = false;
   const player: RuntimePlayer = {
     play: () => {
       moving.clear();
@@ -875,9 +880,8 @@ export function connectPreview(
         );
     },
     playing: () => state.playing,
-    setMuted: (value) => {
-      muted = value;
-      send("mute", { muted: muted || silenced });
+    setMuted: (muted) => {
+      send("mute", { muted });
     },
     setVolume: (value) => {
       send("volume", { volume: value });
@@ -905,12 +909,12 @@ export function connectPreview(
   const bypass = ({ bypass }: { bypass: boolean }) => {
     send("grade-bypass", { bypass });
   };
-  const mixDraft = ({ projectId, composition, strip, volume }: MixDraft) => {
+  const mixDraft = ({ projectId, composition, ...draft }: MixDraft) => {
     if (
       projectId === mixScope.projectId &&
       composition === mixScope.composition
     )
-      send("mix-draft", { strip, volume });
+      send("mix-draft", draft);
   };
   mixTargets.add(mixDraft);
   let unwatchStripMetering = () => {};
@@ -1049,6 +1053,7 @@ export function connectPreview(
           transformDraft?.clipId ??
           keyframeDraft?.clipId ??
           null,
+        gradeDraftClipId: usePreviewGrade.getState().draft?.clipId ?? null,
       },
       signal,
     );
@@ -1085,6 +1090,8 @@ export function connectPreview(
   };
   /** The saved source whose sounds this page plays, once it is not the one it loaded. */
   let heard: string | undefined;
+  /** The saved source of the page's last update in place. */
+  let updated: string | undefined;
   /** The mix of the page's last whole update, while it plays newer sounds than that. */
   let beneath: Pick<PreviewSounds, "version" | "signature"> | undefined;
   let savedSounds: PreviewSounds | null = null;
@@ -1095,6 +1102,10 @@ export function connectPreview(
     player,
     mix,
     layout,
+    /** The saved source whose clips and captions the page has, whatever sounds it took since. */
+    get shownSource() {
+      return updated ?? saved?.source;
+    },
     get heard() {
       return heard ?? saved?.source;
     },
@@ -1320,18 +1331,20 @@ export function connectPreview(
         throw new Error("The replacement preview did not say when it started.");
       return { time: reply.state.time, at: reply.at };
     },
-    async silenceForHandoff(signal: AbortSignal) {
-      silenced = true;
-      await request(
-        "mute",
-        { muted: true },
-        AbortSignal.any([signal, AbortSignal.timeout(500)]),
-      );
+    /** Moves on by `seconds`, or falls back, without a seek, and returns where that leaves the clock. */
+    async nudge(seconds: number, signal: AbortSignal) {
+      const { state, at } = await request("nudge", { seconds }, signal);
+      if (at === undefined)
+        throw new Error("The replacement preview did not say where it plays.");
+      return { time: state.time, at };
     },
-    restoreAudio() {
-      silenced = false;
-      player.setMuted(muted);
-    },
+    /** Fades this preview's sound in or out at page time `at`. */
+    fadeSound: async (level: 0 | 1, at: number, signal?: AbortSignal) =>
+      void (await request(
+        "fade",
+        { level, at, muted: useTransport.getState().muted },
+        signal,
+      )),
     painted: async () => void (await request("paint")),
     /** Resolves once sound playing at this document's time is no longer seeking. */
     settleAudio: async (signal: AbortSignal) =>
@@ -1403,8 +1416,12 @@ export function connectPreview(
     get timingAllowed() {
       return timingAllowed;
     },
+    /** Shows a saved edit's caption lines over the page's own; none shows the page's own again. */
+    showCaptionLines: (lines: readonly ShownCaptionLine[]) =>
+      void send("caption-lines", { lines }),
     async updateTiming(
-      time: number,
+      /** The playhead, read as the page starts the update: it can move while that is prepared. */
+      time: () => number,
       signal: AbortSignal,
       latest: () => boolean,
       /** Waits for edits on their way; true when there were any. */
@@ -1472,7 +1489,7 @@ export function connectPreview(
             caption,
             keepCaptionDraft: savedDraft !== captionDraft,
             expectedRevision: timingRevision,
-            time,
+            time: time(),
           },
           signal,
           started,
@@ -1501,7 +1518,7 @@ export function connectPreview(
           mixSignature: snapshot.mix.signature,
           gains: snapshot.mix.gains,
           expectedRevision: timingRevision,
-          time,
+          time: time(),
         },
         signal,
         started,
@@ -1515,6 +1532,7 @@ export function connectPreview(
       updates += 1;
       savedSounds = null;
       captionFrame();
+      updated = snapshot.version;
       return true;
     },
     dispose,

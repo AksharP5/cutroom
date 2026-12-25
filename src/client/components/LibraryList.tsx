@@ -219,11 +219,16 @@ const LibraryRow = memo(function LibraryRow({
       {adding ? (
         <span className="library-status">Adding</span>
       ) : (
-        item.duration !== undefined && (
-          <span className="media-duration mono">
-            {durationLabel(item.duration)}
-          </span>
-        )
+        <>
+          {item.category === "demos" && (
+            <span className="library-status">Demo</span>
+          )}
+          {item.duration !== undefined && (
+            <span className="media-duration mono">
+              {durationLabel(item.duration)}
+            </span>
+          )}
+        </>
       )}
     </div>
   );
@@ -263,12 +268,21 @@ export function LibraryList({
     loadLibrary();
     loadUsedLibrary(projectId);
     // Undo, redo and agents change which items the project has; cutroom.json records them.
-    return subscribeProjectEvents(projectId, "message", (event) => {
+    const stop = subscribeProjectEvents(projectId, "message", (event) => {
       const changed = z
         .object({ changed: z.string() })
         .safeParse(JSON.parse(event.data)).data?.changed;
       if (changed === "cutroom.json") loadUsedLibrary(projectId);
     });
+    const stopReconnected = subscribeProjectEvents(
+      projectId,
+      "reconnected",
+      () => loadUsedLibrary(projectId),
+    );
+    return () => {
+      stop();
+      stopReconnected();
+    };
   }, [hidden, projectId]);
 
   const groups = useMemo(() => {

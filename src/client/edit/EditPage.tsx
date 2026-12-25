@@ -41,7 +41,8 @@ import {
 import type { FrameRange } from "../timeline/math";
 import { agentSpans } from "../timeline/math";
 import type { AgentSpan } from "../timeline/math";
-import { subscribeProjectEvents } from "../api";
+import { PreviewRevisionSchema } from "../../shared/preview";
+import { announceMissedChange, api, subscribeProjectEvents } from "../api";
 import { scriptEdits } from "./noteStore";
 import type { ScriptRevision } from "./noteStore";
 import {
@@ -78,6 +79,7 @@ import {
   loadTimeline,
   openTimeline,
   refreshTimeline,
+  savedView,
   showKeyRefusal,
   stepHistory,
   editsLanding,
@@ -105,6 +107,7 @@ import { lastTimeline, newTimeline } from "./compositions";
 import { placeOf } from "../timeline/places";
 import { Toast } from "../components/Toast";
 import { createJog, jogKeyOf } from "./jog";
+import { armRecordMove } from "./recordMove";
 import {
   bumpRefusalEpoch,
   clearHeldKeyEpoch,
@@ -187,12 +190,28 @@ export function EditPage({
   useEffect(() => {
     useWorkspace.setState({
       beforeProjectChange: () => voiceover.canLeave() && codeCanLeave(),
+      unsavedWork: () => {
+        if (voiceover.holdsTake())
+          return "Download or discard the voiceover take";
+        const { file, edited } = useCode.getState();
+        return file && edited
+          ? `Copy or discard your changes in ${file.path}`
+          : null;
+      },
     });
     const beforeUnload = (event: BeforeUnloadEvent) => {
       finishHeldEdit();
-      if (!useCode.getState().edited && !hasPendingTimelineSaves()) return;
+      // A voiceover take has already held the page and said so.
+      if (event.defaultPrevented) return;
+      const codeHeld = !codeCanLeave();
+      if (!codeHeld && !hasPendingTimelineSaves()) return;
       event.preventDefault();
       event.returnValue = "";
+      void window.cutroomDesktop?.closeHeld(
+        codeHeld
+          ? `Save or discard your changes in ${useCode.getState().file?.path} before closing Cutroom.`
+          : "Your last edit is still saving. Close Cutroom again in a moment.",
+      );
     };
     const hide = () => finishHeldEdit();
     const visibility = () => {
@@ -205,7 +224,7 @@ export function EditPage({
       window.removeEventListener("beforeunload", beforeUnload);
       window.removeEventListener("pagehide", hide);
       document.removeEventListener("visibilitychange", visibility);
-      useWorkspace.setState({ beforeProjectChange: null });
+      useWorkspace.setState({ beforeProjectChange: null, unsavedWork: null });
     };
   }, [voiceover]);
   const editorTools = useContext(EditorToolsContext);
@@ -274,6 +293,7 @@ export function EditPage({
 
   useEffect(() => {
     const closing = new AbortController();
+    const timelineOpened = transport.open();
     transport.seek(0);
     let revision = 0;
     let sourceRevision = 0;
@@ -365,7 +385,9 @@ export function EditPage({
       const frame = placeOf(projectId, composition)?.frame;
       openTimeline(projectId, closing.signal, composition);
       await loadTimeline(projectId, closing.signal);
-      if (frame && !closing.signal.aborted) transport.seek(frame);
+      if (closing.signal.aborted) return;
+      if (frame) transport.seek(frame);
+      timelineOpened();
     });
     watchMattes(projectId, closing.signal);
     watchWebMedia(projectId, closing.signal);
@@ -421,6 +443,30 @@ export function EditPage({
           refreshPreview(change.data.path, change.data.version);
       },
     );
+    let shown: string | undefined;
+    const stopDropped = subscribeProjectEvents(projectId, "dropped", () => {
+      shown = useTimeline.getState().failedRead
+        ? undefined
+        : savedView()?.revision;
+    });
+    const stopReconnected = subscribeProjectEvents(
+      projectId,
+      "reconnected",
+      () => {
+        const { composition } = useTimeline.getState();
+        void api(
+          `/projects/${encodeURIComponent(projectId)}/timeline/revision?composition=${encodeURIComponent(composition)}`,
+          PreviewRevisionSchema,
+          { signal: closing.signal },
+        ).then(
+          ({ source, timeline }) => {
+            if (timeline !== shown && !closing.signal.aborted)
+              announceMissedChange(projectId, composition, source);
+          },
+          () => refreshTimeline(projectId, closing.signal),
+        );
+      },
+    );
     return () => {
       closing.abort();
       closeSource();
@@ -428,6 +474,8 @@ export function EditPage({
       stopProject();
       stopScript();
       stopPreview();
+      stopDropped();
+      stopReconnected();
       stopAnimationFeedback();
       unsubscribe();
     };
@@ -813,6 +861,11 @@ export function EditPage({
         (frames, frame) => frames.find((at) => at > frame),
         "No keyframe after the playhead.",
       ),
+    cutroomRecordMove: () => {
+      setMode("select");
+      showSource(false);
+      armRecordMove(projectId);
+    },
     cutroomKeyframes: () => {
       const { view, selection, keyframeRows } = useTimeline.getState();
       if (!view) return;
@@ -1145,7 +1198,11 @@ export function EditPage({
           />
         )}
       </section>
-      <Inspector projectId={projectId} projectName={projectName} />
+      <Inspector
+        projectId={projectId}
+        projectPath={projectPath}
+        projectName={projectName}
+      />
       <Divider
         axis="y"
         grows="back"

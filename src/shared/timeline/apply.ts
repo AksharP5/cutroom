@@ -139,6 +139,7 @@ import { canRemoveBackground, editBackground } from "./background";
 import {
   closeKeyframes,
   moveKeyframe,
+  recordMove,
   holdKeyframes,
   joinKeyframes,
   openKeyframes,
@@ -715,6 +716,7 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   // A clip added after the last one, or without making room for it, shifts nothing.
   const fills =
     (command.type === "insert" || command.type === "paste") &&
+    command.mode !== "restore" &&
     (command.mode !== "insert" || command.at >= state.contentEnd);
   const settled = settle(timeline, next, state, fills);
   if (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
@@ -2221,6 +2223,27 @@ function run(
       }
       const own = source.map((clip) => clip.track);
       const tracks = rippleTracks(timeline, own);
+      if (command.mode === "restore") {
+        const joined = new Map<string, string>();
+        next = openTime(
+          next,
+          tracks,
+          () => command.at,
+          duration,
+          timeline,
+          mint,
+          new Set(),
+          rippleObserver(timeline, own, batch.onRippleCut),
+          gapObserver(timeline, own, batch.onRippleGap),
+          joined,
+          batch.canRejoin,
+          new Set(own),
+        );
+        assertLinksInStep(clips, next, tracks, copies, joined, fps, "paste");
+        batch.ripples.push({ at: command.at, change: duration });
+        assertRippleSync(timeline, next, tracks, copies);
+        return { ...timeline, clips: [...next, ...added] };
+      }
       const spans = (clip: Clip) =>
         clip.start < command.at && command.at < clipEnd(clip);
       const targets = withPartners(
@@ -3022,9 +3045,11 @@ function run(
     }
     case "setKeyframe":
     case "removeKeyframe":
-    case "moveKeyframe": {
+    case "moveKeyframe":
+    case "recordMove": {
       const target = find(command.clipId);
-      const { property } = command;
+      const property =
+        command.type === "recordMove" ? "position" : command.property;
       if (isAudioKind(target.kind) || target.adjustment)
         throw new TimelineError(
           "unsupported",
@@ -3051,6 +3076,11 @@ function run(
           );
       };
       const edited = (() => {
+        if (command.type === "recordMove") {
+          inside(command.points[0]!.frame);
+          inside(command.points.at(-1)!.frame);
+          return recordMove(target, command.points, command.tolerance);
+        }
         if (command.type === "setKeyframe") {
           if (!at(command.frame)) inside(command.frame);
           return setKeyframe(
@@ -5819,7 +5849,10 @@ const compositionSpeed = (clip: Clip) =>
     `Clip ${clip.id} is a composition. Speed changes video and audio only; trim it to change its length.`,
   );
 
-/** Graphics have no video or audio source frames to preserve after a gap, so time taken out of their middle shortens them. */
+/**
+ * Graphics have no video or audio source frames to preserve after a gap, so time taken out of
+ * their middle shortens them. An adjustment layer is cut, as its effect is timed to the footage below.
+ */
 const shortensThrough = (
   clip: Clip,
   footageScenes: Timeline["footageScenes"],
@@ -5827,7 +5860,7 @@ const shortensThrough = (
   clip.kind === "image" ||
   (clip.kind === "composition" &&
     !(clip.src !== null && footageScenes?.includes(clip.src))) ||
-  (clip.kind === "element" && (clip.text !== null || clip.textPreview));
+  (clip.kind === "element" && !clip.adjustment && !clip.holdsFootage);
 
 type RangeShortening = {
   ids: ReadonlySet<string>;
@@ -6442,8 +6475,9 @@ function sameOutcome(a: Outcome, b: Outcome): boolean {
 /**
  * Clips that open time as a cut does, split at the edge with the later piece moved, instead of
  * playing on: a speed-ramped clip, which has no rate to play on at; one with a dissolve out that
- * can't play on all the way, which would lose it; and every clip in a linked group whose outcomes
- * differ, so linked clips always move together.
+ * can't play on all the way, which would lose it; one on a track in `taken`, where other clips fill
+ * the time; and every clip in a linked group whose outcomes differ, so linked clips always move
+ * together.
  */
 function heldBack(
   clips: readonly Clip[],
@@ -6453,6 +6487,7 @@ function heldBack(
   fps: Fps,
   fixed: ReadonlySet<string>,
   canRejoin?: Batch["canRejoin"],
+  taken: ReadonlySet<number> = new Set(),
 ) {
   const follows = (clip: Clip) =>
     !fixed.has(clip.id) && tracks.has(clip.track) && !hasRamp(clip);
@@ -6470,6 +6505,7 @@ function heldBack(
         if (!tracks.has(clip.track) || fixed.has(clip.id)) return false;
         if (hasRamp(clip)) return crosses(clip);
         const on = plans.get(clip);
+        if (taken.has(clip.track)) return !!on;
         return on && clip.transitionOut && crosses(clip) && on.room < duration;
       })
       .map((clip) => clip.id),
@@ -6615,6 +6651,7 @@ function openTime(
   gap?: (track: number, frames: number) => void,
   joined?: Map<string, string>,
   canRejoin?: Batch["canRejoin"],
+  taken?: ReadonlySet<number>,
 ): Clip[] {
   const held = heldBack(
     clips,
@@ -6624,6 +6661,7 @@ function openTime(
     timeline.fps,
     fixed,
     canRejoin,
+    taken,
   );
   let next = clips;
   for (const track of tracks) {

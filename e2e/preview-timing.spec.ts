@@ -12,12 +12,13 @@ import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ProjectSchema } from "../src/shared/project";
+import { ProjectSchema, TranscriptListSchema } from "../src/shared/project";
 import { PREVIEW_TIMING_TIMEOUT_MS } from "../src/shared/preview";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
 import { capture } from "./capture";
+import { onServerEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 import { readRow } from "./menus";
@@ -312,6 +313,67 @@ test("a synced scene updates in place while paused and hands off while playing w
   ).toBeAttached();
   expect(await live(page)).not.toBe(playing);
   await expect(play).toHaveAttribute("aria-pressed", "true");
+});
+
+test("an edit after the playhead leaves or comes back to a scene keeps the page, and matches a fresh one", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const { project, edit } = await fixture(request, page);
+  await mkdir(join(project.path, "compositions"), { recursive: true });
+  await writeFile(
+    join(project.path, "compositions", "card.html"),
+    `<template><div data-composition-id="card" data-width="640" data-height="360" data-duration="3"><style>@keyframes slide{from{translate:200px 0}}#card-words{color:#fff;animation:slide 2s both}</style><p id="card-words">Card</p><video id="card-video" class="clip" src="../talk.mp4" muted data-start="0" data-duration="3" data-track-index="0" style="position:absolute;right:0;bottom:0;width:200px"></video></div></template>`,
+  );
+  await replaceIndex(
+    project.path,
+    (await readFile(join(project.path, "index.html"), "utf8")).replace(
+      "</main>",
+      `<div id="card" class="clip" data-composition-id="card" data-composition-src="compositions/card.html" data-start="0" data-duration="3" data-track-index="5" data-width="640" data-height="360"></div>\n<div id="late" class="clip" data-start="6" data-duration="2" data-track-index="6" style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#a33"></div>\n</main>`,
+    ),
+  );
+  // The first edit writes the new tracks' stacking, which needs a fresh page.
+  await edit([{ type: "move", clipIds: ["late"], by: 1, mode: "overwrite" }]);
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  const original = await live(page);
+  const preview = page.frameLocator("iframe[data-live]");
+  const words = preview.locator("#card-words");
+  const late = preview.locator("#late");
+  const start = async () => Number(await late.getAttribute("data-start"));
+  const nudge = async () => {
+    await page.locator('[data-clip="late"]').click();
+    const from = await start();
+    await page.keyboard.press(".");
+    await expect.poll(start).toBeCloseTo(from + 1001 / 30000, 5);
+    expect(await live(page)).toBe(original);
+  };
+  const playPastCard = async () => {
+    await seek(page, 60);
+    await expect(words).toHaveText("Card");
+    const play = page.getByRole("button", { name: "Play", exact: true });
+    await play.click();
+    await expect(words).toHaveCount(0);
+    await play.click();
+    await expect(play).toHaveAttribute("aria-pressed", "false");
+  };
+
+  await playPastCard();
+  const saved = await start();
+  await nudge();
+  await page.keyboard.press("Control+z");
+  await expect.poll(start).toBeCloseTo(saved, 5);
+  expect(await live(page)).toBe(original);
+  await expect(words).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await matchesFresh(page, project.id, [200, 15, 45], "undone past a scene");
+
+  await nudge();
+  await playPastCard();
+  await nudge();
+  await page.keyboard.press("Escape");
+  await matchesFresh(page, project.id, [200, 15, 45], "edited past a scene");
 });
 
 /** The preview's structure string as it was built before it walked the page: a copy's markup. */
@@ -639,6 +701,92 @@ test("a timing edit after the playhead crosses a cut keeps the document", async 
   await matchesFresh(page, project.id, [31, 40, 100], "after a seek");
 });
 
+test("a timing edit after Play held the old picture over a slow seek keeps the document", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => {
+    const time = Object.getOwnPropertyDescriptor(
+      HTMLMediaElement.prototype,
+      "currentTime",
+    )!;
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+      ...time,
+      set(value: number) {
+        const land = () => time.set!.call(this, value);
+        if (Reflect.get(window, "slowSeeks")) setTimeout(land, 300);
+        else land();
+      },
+    });
+  });
+  const { edit } = await fixture(request, page);
+  const original = await live(page);
+  const preview = page.locator("iframe[data-live]").contentFrame();
+  const holds = () =>
+    preview
+      .locator("head > style")
+      .evaluateAll(
+        (styles) =>
+          styles.filter(({ textContent }) =>
+            textContent.includes("hf-seek-hold"),
+          ).length,
+      );
+  const slow = (on: boolean) =>
+    preview
+      .locator("html")
+      .evaluate((_, on) => Reflect.set(window, "slowSeeks", on), on);
+  expect(await holds()).toBe(0);
+  await slow(true);
+  const play = page.locator('.shell-transport [aria-label="Play"]');
+  for (let frame = 40; (await holds()) === 0; frame += 5) {
+    await seek(page, frame);
+    await play.click();
+    await expect(play).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(600);
+    await play.click();
+    await expect(play).toHaveAttribute("aria-pressed", "false");
+  }
+  await slow(false);
+  await waitForPreview(page, { timing: true });
+  const previous = await token(page);
+  await edit([{ type: "move", clipIds: ["title"], by: 1, mode: "overwrite" }]);
+  await waitForPreview(page, { after: previous });
+  await waitForPreview(page);
+  expect(await live(page)).toBe(original);
+});
+
+test("a timing edit after the playhead first reaches a graded clip keeps the document", async ({
+  page,
+  request,
+}) => {
+  const { project, edit } = await fixture(request, page);
+  const path = join(project.path, "index.html");
+  const ungraded = await token(page);
+  await replaceIndex(
+    project.path,
+    (await readFile(path, "utf8")).replace(
+      'id="v2"',
+      `id="v2" data-color-grading='{"adjust":{"exposure":1}}'`,
+    ),
+  );
+  await waitForPreview(page, { after: ungraded });
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  const original = await live(page);
+  const hidden = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("#v2[data-hf-color-grading-source-hidden]");
+  await expect(hidden).toHaveCount(0);
+  await seek(page, 100);
+  await expect(hidden).toHaveCount(1);
+  const previous = await token(page);
+  await edit([{ type: "move", clipIds: ["title"], by: 1, mode: "overwrite" }]);
+  await waitForPreview(page, { after: previous });
+  await waitForPreview(page);
+  expect(await live(page)).toBe(original);
+});
+
 test("a video whose seek lands late as it comes back into view is not confirmed at its old frame", async ({
   page,
   request,
@@ -813,6 +961,78 @@ const clipNodes = (page: Page) =>
           return nodes;
         }, []),
     );
+
+for (const when of ["while its timing is read", "as the page takes it"]) {
+  test(`stepping the playhead after an edit, ${when}, keeps the document and shows the new frame`, async ({
+    page,
+    request,
+  }) => {
+    await page.addInitScript(() => {
+      if (window === window.top)
+        addEventListener("message", ({ data }) => {
+          if (data === "timing started")
+            document.body.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: "ArrowRight",
+                code: "ArrowRight",
+                bubbles: true,
+              }),
+            );
+        });
+      else
+        addEventListener("message", ({ data }) => {
+          if (data?.action === "timing" && Reflect.get(window, "stepOnTiming"))
+            parent.postMessage("timing started", "*");
+        });
+    });
+    const { project, edit } = await fixture(request, page);
+    await seek(page, 40);
+    const original = await live(page);
+    const previous = await token(page);
+    const picture = page.locator("iframe[data-live]").contentFrame();
+    const reading = Promise.withResolvers<void>();
+    const stepped = Promise.withResolvers<void>();
+    const early = when === "while its timing is read";
+    if (early)
+      await page.route(
+        /\/isolated-preview\?[^#]*\bcutroom-timing=1\b/,
+        async (route) => {
+          const response = await route.fetch();
+          reading.resolve();
+          await stepped.promise;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+    else
+      await picture
+        .locator("html")
+        .evaluate(() => Reflect.set(window, "stepOnTiming", true));
+    await edit([{ type: "remove", clipIds: ["v1"], ripple: true }]);
+    if (early) {
+      await reading.promise;
+      await page.keyboard.press("ArrowRight");
+      stepped.resolve();
+    }
+    await waitForPreview(page, { after: previous });
+    await waitForPreview(page);
+    await expect(
+      page.getByRole("button", { name: /^Current time/ }),
+    ).toHaveText(/01:11$/);
+    expect(await live(page)).toBe(original);
+    await expect(picture.locator("#v1, #a1")).toHaveCount(0);
+    expect(
+      await picture
+        .locator("main")
+        .evaluate(() =>
+          (
+            window as unknown as { __player: { getTime(): number } }
+          ).__player.getTime(),
+        ),
+    ).toBeCloseTo((41 * 1001) / 30000, 3);
+    await matchesFresh(page, project.id, [41, 100], "after a step");
+  });
+}
 
 test("Space pressed just after a razor or a ripple delete plays the edited cut in the same document, picture moving with the clock", async ({
   page,
@@ -1151,7 +1371,7 @@ async function scriptCut(
   markup = "",
   quietEdge = false,
 ) {
-  const { project, edit } = await fixture(request, page, markup, "", {
+  const { project, edit, read } = await fixture(request, page, markup, "", {
     pipeline: true,
     audio: quietEdge
       ? "aevalsrc=if(between(t\\,0.412\\,0.456)\\,0\\,0.2*sin(880*PI*t)):s=48000:d=10"
@@ -1179,7 +1399,7 @@ async function scriptCut(
   );
   const picture = page.locator("iframe[data-live]").contentFrame();
   const cut = panel.getByRole("button", { name: "Cut", exact: true });
-  return { picture, cut, play, url, panel, project, edit };
+  return { picture, cut, play, url, panel, project, edit, read };
 }
 
 for (const [next, title] of [
@@ -1330,6 +1550,107 @@ for (const [next, title] of [
       expect(await live(page)).toBe(original);
     }
   });
+
+for (const razored of [false, true])
+  test(`a Script cut and its Undo show ${razored ? "razored captions" : "their caption"} with the picture, before the preview has the edit`, async ({
+    page,
+    request,
+  }) => {
+    const opened = await scriptCut(request, page);
+    const { cut, panel, picture, project, url } = opened;
+    const { transcripts } = TranscriptListSchema.parse(
+      await (await request.get(url)).json(),
+    );
+    const captions = await request.post(
+      `/api/cutroom/projects/${project.id}/captions`,
+      { data: { action: "generate", transcriptId: transcripts[0]!.id } },
+    );
+    expect(captions.ok(), await captions.text()).toBe(true);
+    if (razored) {
+      const { clips } = (await opened.read()).timeline;
+      const { id } = clips.find((clip) => clip.captions)!;
+      await opened.edit([{ type: "split", clipIds: [id], at: 9 }]);
+    }
+    const line = picture.locator("[data-cutroom-caption-line]");
+    const caption = picture.locator(".caption-group:visible");
+    await expect(caption).toHaveText("First Second");
+    await page.reload();
+    await page.getByRole("button", { name: "Script", exact: true }).click();
+    await panel.getByRole("button", { name: "First", exact: true }).click();
+    await waitForPreview(page, { timing: true });
+    await expect(caption).toHaveText("First Second");
+    const shown = await live(page);
+
+    for (const [edit, text] of [
+      [() => cut.click(), "Second"],
+      [() => page.keyboard.press("Control+z"), "First Second"],
+    ] as const) {
+      const hold = Promise.withResolvers<void>();
+      await page.route(/cutroom-timing=1/, async (route) => {
+        await hold.promise;
+        await route.continue();
+      });
+      const before = await token(page);
+      await edit();
+      await expect(caption).toHaveText(text);
+      await expect(line).not.toHaveCount(0);
+      hold.resolve();
+      await waitForPreview(page, { after: before });
+      await expect(caption).toHaveText(text);
+      await expect(line).toHaveCount(0);
+      await page.unroute(/cutroom-timing=1/);
+    }
+    if (!razored) expect(await live(page)).toBe(shown);
+  });
+
+test("a Script cut made while the project opens shows on the page already opening", async ({
+  page,
+  request,
+}) => {
+  const { cut, panel, picture, project, url } = await scriptCut(request, page);
+  const { transcripts } = TranscriptListSchema.parse(
+    await (await request.get(url)).json(),
+  );
+  const captions = await request.post(
+    `/api/cutroom/projects/${project.id}/captions`,
+    { data: { action: "generate", transcriptId: transcripts[0]!.id } },
+  );
+  expect(captions.ok(), await captions.text()).toBe(true);
+  const caption = picture.locator(".caption-group:visible");
+  await expect(caption).toHaveText("First Second");
+
+  const media = Promise.withResolvers<void>();
+  const opened = new Set<string>();
+  await page.route(/\/preview\/talk\.mp4/, async (route) => {
+    await media.promise;
+    await route.continue();
+  });
+  page.on("request", (sent) => {
+    if (sent.resourceType() === "document" && sent.frame() !== page.mainFrame())
+      opened.add(new URL(sent.url()).searchParams.get("document")!);
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await panel.getByRole("button", { name: "First", exact: true }).click();
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  await expect.poll(() => opened.size).toBe(1);
+  await expect(page.locator(".edit-stage")).not.toHaveAttribute(
+    "data-preview-ready",
+  );
+  const saved = page.waitForResponse(/\/cuts$/);
+  await cut.click();
+  expect((await saved).ok()).toBe(true);
+  // The page is loading its media here, as it does while a long project opens.
+  await page.waitForTimeout(500);
+  media.resolve();
+  await waitForPreview(page, { timing: true });
+  await expect(picture.locator("[data-cutroom-caption-line]")).toHaveCount(0);
+  await expect(caption).toHaveText("Second");
+  expect(opened.size).toBe(1);
+});
 
 test("Play after an immediate Script Undo accepts the restored picture without a watcher hash", async ({
   page,
@@ -2775,11 +3096,8 @@ test("a newer edit keeps the prepared page on screen until its own page replaces
   const covering = await live(page);
 
   const delivered = new Promise<void>((resolve) =>
-    network.on("Network.eventSourceMessageReceived", (event) => {
-      if (
-        event.eventName === "file-change" &&
-        JSON.parse(event.data).path === "index.html"
-      )
+    onServerEvent(network, (type, data) => {
+      if (type === "file-change" && JSON.parse(data).path === "index.html")
         resolve();
     }),
   );
@@ -2843,11 +3161,8 @@ test("undoing a root edit keeps a prepared page that also carries a stylesheet e
 
   // The page from before the stylesheet edit has the root's bytes again, but not the stylesheet.
   const delivered = new Promise<void>((resolve) =>
-    network.on("Network.eventSourceMessageReceived", (event) => {
-      if (
-        event.eventName === "file-change" &&
-        JSON.parse(event.data).path === "index.html"
-      )
+    onServerEvent(network, (type, data) => {
+      if (type === "file-change" && JSON.parse(data).path === "index.html")
         resolve();
     }),
   );

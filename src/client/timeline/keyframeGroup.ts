@@ -4,7 +4,7 @@ import type {
   CommandInput,
   KeyframeProperty,
 } from "../../shared/timeline/schema";
-import { tracksOf } from "../../shared/timeline/keyframes";
+import { tracksOf, valueAt } from "../../shared/timeline/keyframes";
 import { keyframeKey } from "./selection";
 import type { KeyframeKey } from "./selection";
 
@@ -21,6 +21,36 @@ export const keysOf = (clip: Clip, property: KeyframeProperty) =>
   (tracksOf(clip)[property] ?? [])
     .filter(({ frame }) => frame >= 0 && frame < clip.duration)
     .map(({ frame }) => keyframeKey(property, frame));
+
+/**
+ * Where Position takes a clip while it plays: its keyframes inside the clip, and where the clip
+ * starts or ends between two of them, those spots. Empty when it has no two.
+ */
+export function positionPath(clip: Clip) {
+  const track = tracksOf(clip).position ?? [];
+  const last = clip.duration - 1;
+  const spot = (frame: number) => ({
+    frame,
+    value: valueAt(clip, "position", frame),
+    ease: track.findLast((keyframe) => keyframe.frame <= frame)!.ease,
+    keyed: false,
+  });
+  const inside = track
+    .filter(({ frame }) => frame >= 0 && frame <= last)
+    .map((keyframe) => ({ ...keyframe, keyed: true }));
+  const path = [
+    ...(track.some(({ frame }) => frame < 0) && inside[0]?.frame !== 0
+      ? [spot(0)]
+      : []),
+    ...inside,
+    ...(track.some(({ frame }) => frame > last) &&
+    track[0]!.frame < last &&
+    inside.at(-1)?.frame !== last
+      ? [spot(last)]
+      : []),
+  ];
+  return path.length > 1 ? path : [];
+}
 
 /** The furthest these keyframes can move together towards `by`: inside the clip and off the keyframes that stay. */
 export function keyframeShift(
@@ -50,6 +80,25 @@ export function keyframeShift(
     shift += back;
   return shift;
 }
+
+/** Whether these keys hold a clip's whole path: every Position keyframe inside it, and two or more. */
+export function isWholePath(clip: Clip, keys: ReadonlySet<KeyframeKey>) {
+  const path = keysOf(clip, "position");
+  return path.length > 1 && path.every((key) => keys.has(key));
+}
+
+/** Every Position keyframe moved across the picture by one step, those a trim left outside the clip too. */
+export const movePath = (
+  clip: Clip,
+  by: { x: number; y: number },
+): CommandInput[] =>
+  (tracksOf(clip).position ?? []).map(({ frame, value }) => ({
+    type: "setKeyframe",
+    clipId: clip.id,
+    property: "position",
+    frame,
+    value: { x: value.x + by.x, y: value.y + by.y },
+  }));
 
 /** Moves the keyframes together, the leading one first so none lands on another still to move. */
 export const moveKeyframes = (

@@ -262,6 +262,46 @@ test("a moved project keeps agent Undo when its folder is replaced during a sour
   }
 });
 
+test.each(["moved project", "replacement"])(
+  "Undo works in a moved project and its replacement when the %s is opened first",
+  async (first) => {
+    const { store, directory, request, project, moved, replace, ...rest } =
+      await projects();
+    try {
+      const path = join(directory, "unrelated");
+      mkdirSync(path);
+      writeFileSync(join(path, "index.html"), "unrelated");
+      const unrelated = await store.history(
+        await store.importProject({ path }),
+      );
+      const save = async (id: string, from: string, content: string) => {
+        const saved = await request(`/projects/${id}/source`, "PUT", {
+          expectedVersion: fileContentVersion(from),
+          content,
+        });
+        expect(saved.status).toBe(200);
+      };
+      const undo = async (id: string) =>
+        (await request(`/projects/${id}/history/undo`, "POST", {})).status;
+      await save(project.id, "original", "saved");
+      replace();
+      if (first === "replacement")
+        await save(project.id, "replacement", "edited");
+      const relocated = await store.importProject({ path: moved });
+      expect(await undo(relocated.id)).toBe(200);
+      if (first === "moved project")
+        await save(project.id, "replacement", "edited");
+      expect(rest.sources()).toEqual(["original", "edited"]);
+      expect(await undo(project.id)).toBe(200);
+      expect(rest.sources()).toEqual(["original", "replacement"]);
+      expect(await store.historyForDir(path)).toBe(unrelated);
+      await unrelated.checkpoint();
+    } finally {
+      await rest.close();
+    }
+  },
+);
+
 test("a history update waiting for the video state lock leaves the replacement's state intact", async () => {
   const { store, project, directory, moved, close } = await projects();
   try {

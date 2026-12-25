@@ -1,6 +1,6 @@
 # Keyboard
 
-Shortcuts do not fire while you type in a field or work in a dialog or menu, except the [panel keys](#panels), which leave a field. Esc leaves the agent composer or an inline field for the timeline and keeps the composer's draft. Esc also returns to the Select tool. Clicking a transport or editing button, or an inspector checkbox, switch or colour, gives the keyboard back to the timeline, so Space, J, K, L and the arrows keep driving playback.
+Shortcuts do not fire while you type in a field or work in a dialog or menu, except the [panel keys](#panels), which leave a field. Esc leaves the agent composer or an inline field for the timeline and keeps the composer's draft. Esc also returns to the Select tool. Clicking a transport or editing button, a track's switches, or an inspector checkbox, switch or colour, gives the keyboard back to the timeline, so Space, J, K, L and the arrows keep driving playback.
 
 Tab to a tool call in chat or a section heading in the Inspector. Enter or Space expands or collapses it. After a mouse click on the same heading, Space still plays the timeline.
 
@@ -92,6 +92,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Show the source or the timeline              | `Alt+Q`                                                                                                        | `viewToggleSourceTimeline`                             |
 | Fullscreen viewer                            | `P`, `Ctrl+F`                                                                                                  | `workspaceViewerModeCinemaViewer`                      |
 | Fit the timeline, or return to the last zoom | `Shift+Z`                                                                                                      | `viewZoomSubZoomToFit`                                 |
+| Zoom to selection                            | `Alt+Z`                                                                                                        | `cutroomZoomToSelection`                               |
 | Zoom the timeline in                         | `Ctrl+=`, `Ctrl+Shift+=`                                                                                       | `viewZoomSubZoomIn`                                    |
 | Zoom the timeline out                        | `Ctrl+-`                                                                                                       | `viewZoomSubZoomOut`                                   |
 | Select all clips                             | `Ctrl+A`                                                                                                       | `editSelectAll`                                        |
@@ -147,6 +148,7 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 | Add keyframe                                 | `Ctrl+[`                                                                                                       | `markKeyframeMakeDynamic`                              |
 | Add held keyframe                            | `Ctrl+]`                                                                                                       | `markKeyframeMakeStatic`                               |
 | Delete keyframe                              | `Alt+]`                                                                                                        | `markKeyframeDelete`                                   |
+| Record move                                  | `Alt+R`                                                                                                        | `cutroomRecordMove`                                    |
 | Snapping                                     | `Alt+C`                                                                                                        | `editSnapping`                                         |
 | Audio scrubbing                              | `Shift+S`                                                                                                      | `editScrubAudio`                                       |
 | Safe zones                                   | `Alt+Shift+S`                                                                                                  | `viewSafeAreaToggle`                                   |
@@ -162,7 +164,7 @@ L and J double the speed on each press, up to 8x. The other direction drops back
 
 Shift+S turns audio scrubbing on or off. It is on by default. While it is on, dragging the playhead plays the sound under it and the arrow keys play the frame they land on.
 
-Space on the last frame plays from the start, or from In with Loop on.
+Space on the last frame plays from the start, or from In with Loop on. Pressed while a project is still opening, it plays the project once it has opened, and pressing it again before then takes that back.
 
 `=` opens the clock for a time: type its digits, which fill from the right, then Enter to go there or Esc to stay.
 
@@ -170,7 +172,7 @@ Space on the last frame plays from the start, or from In with Loop on.
 
 Shift+`/` does the same around the clip Q and W would act on, with its linked partners, whatever is selected. With no clip under the playhead it says so. In the source viewer it plays the whole source.
 
-Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom.
+Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom. Alt+Z fills the timeline with the selected clips or gap, or zooms in on the selected cut.
 
 Ctrl+Alt+Shift+V starts recording a voiceover at the playhead, even with no track armed. Speak once it says Recording: until playback moves it says Starting, and stopping then saves nothing. While it records, that key, Space and K stop and save the take. While it records, playback keeps time with the microphone, so on a busy computer the picture skips ahead instead of waiting for a clip to load. If playback stands still for four seconds, the take stops and is saved. The take keeps everything you said. A take that runs past the end of the timeline keeps the rest in its file, and a notice says how much. Esc stops and asks before discarding it, even from a field.
 

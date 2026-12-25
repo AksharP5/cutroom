@@ -640,7 +640,11 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         ),
         writeFile(
           join(root, "css", "scene.css"),
-          "#linked { background: url(../picture.png); }",
+          '@import "imported.css"; #linked { background: url(../picture.png); }',
+        ),
+        writeFile(
+          join(root, "css", "imported.css"),
+          "#imported { background: url(../picture.png); }",
         ),
       ]);
       const boxes = [
@@ -648,16 +652,18 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         "<div style=\"background-image:url('picture.png')\"></div>",
         '<div id="before"></div>',
         '<div id="linked"></div>',
+        '<div id="imported"></div>',
         '<div style="border:40px solid;border-image:url(picture.png) 40% fill"></div>',
         '<div id="changing" style="background:url(earlier.png)"></div>',
+        '<div id="added"></div>',
       ];
-      // When the last box changes, and a clip beside it starts.
+      // When the last two boxes change, and a clip below them starts.
       const later = 3;
       await writeFile(
         join(root, "index.html"),
         `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8"><link rel="stylesheet" href="css/scene.css"><script src="gsap.min.js"></script>
-<style>body { margin: 0; background: #111111; } #scene { display: flex; } #scene > * { box-sizing: border-box; width: 80px; height: 80px; } #late { position: absolute; top: 0; left: 480px; width: 80px; height: 80px; background: url("picture.png?late"); } #before::before { content: ""; display: block; height: 100%; background: url("picture.png"); }</style></head>
+<style>body { margin: 0; background: #111111; } #scene { display: flex; } #scene > * { box-sizing: border-box; width: 80px; height: 80px; } #late { position: absolute; top: 80px; left: 0; width: 80px; height: 80px; background: url("picture.png?late"); } #before::before { content: ""; display: block; height: 100%; background: url("picture.png"); }</style></head>
 <body><main id="main" data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0.2">
 <div id="scene" class="clip" data-start="0" data-duration="0.2" data-track-index="0">${boxes.join("")}</div>
 <div id="late" class="clip" data-start="0.1" data-duration="0.1" data-track-index="0"></div>
@@ -665,6 +671,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 </main><script>
 const tl = gsap.timeline({ paused: true });
 tl.set("#changing", { backgroundImage: "url(picture.png)" }, 0.1);
+const added = document.createElement("style");
+document.head.append(added);
+tl.call(() => added.sheet.insertRule("#added { background: url(picture.png); }"), null, 0.1);
 window.__timelines = { main: tl };
 </script></body></html>`,
       );
@@ -685,7 +694,8 @@ window.__timelines = { main: tl };
       expect(state.error).toBeUndefined();
       const pixels = await decode(state.outputPath);
       const middle = (frame: number, box: number) => {
-        const at = ((frame * HEIGHT + 40) * WIDTH + box * 80 + 40) * 3;
+        const [x, y] = [(box % 8) * 80 + 40, Math.floor(box / 8) * 80 + 40];
+        const at = ((frame * HEIGHT + y) * WIDTH + x) * 3;
         return [...pixels.subarray(at, at + 3)];
       };
       const picture = middle(0, 0);
@@ -699,7 +709,7 @@ window.__timelines = { main: tl };
             ),
           );
           const shown = `box ${box} in frame ${frame}`;
-          if (box >= 5 && frame < later)
+          if (box >= 6 && frame < later)
             expect(error, shown).toBeGreaterThan(50);
           else expect(error, shown).toBeLessThan(4);
         }

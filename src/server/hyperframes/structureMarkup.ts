@@ -1,11 +1,11 @@
 /**
  * The live document as the preview compares it between edits: `documentElement.outerHTML` of a
- * copy whose attributes are in name order, without Cutroom's own marks or the runtime's grading
- * canvases, and with saved values in place of the runtime's seek writes and of grade drafts. It
- * walks the page rather than copying it, which took most of the comparison's time on a large
- * timeline. Template contents are written as they are, as the copy left them. Processing
- * instructions and prefixed elements throw, so the update reloads. Runs inside the preview too,
- * so it uses nothing outside itself.
+ * copy whose attributes are in name order, without Cutroom's own marks or the grading canvases
+ * and rules the runtime adds, and with saved values in place of the runtime's seek writes and of
+ * grade drafts. It walks the page rather than copying it, which took most of the comparison's
+ * time on a large timeline. Template contents are written as they are, as the copy left them.
+ * Processing instructions and prefixed elements throw, so the update reloads. Runs inside the
+ * preview too, so it uses nothing outside itself.
  */
 export function structureMarkup(
   root: Element,
@@ -92,12 +92,22 @@ export function structureMarkup(
     } else if (
       attributes.has("data-cutroom-video-hold") ||
       attributes.has("data-cutroom-edit-frame") ||
+      attributes.has("data-cutroom-caption-line") ||
       // The runtime draws a graded video on its own canvas and moves it beside whichever
       // element it draws above; a fresh document makes its own.
       attributes.has("data-hf-color-grading-canvas")
     )
       return null;
     const name = element.namespaceURI === HTML ? element.localName : null;
+    // The runtime adds these rules when a seek first holds the old picture and when it first draws
+    // a graded clip, and keeps them.
+    if (
+      name === "style" &&
+      element.parentElement === element.ownerDocument.head &&
+      (attributes.has("data-hf-color-grading-hide") ||
+        element.textContent.startsWith("@layer hf-seek-hold {"))
+    )
+      return null;
     if (name === "video") {
       attributes.delete("data-cutroom-held");
       attributes.delete("data-cutroom-flow");
@@ -139,6 +149,13 @@ export function structureMarkup(
     // write them differently from the copy.
     if (!(node instanceof Element) || node.prefix !== null)
       throw new Error("The live preview holds markup its check cannot read.");
+    // The runtime takes a scene and its scripts out of the page and puts them back as the playhead
+    // moves, so only the scene's place counts. Its styles stay.
+    const scene = node.getAttribute("data-hf-scene");
+    if (scene !== null && node.localName !== "style") {
+      if (node.localName !== "script") out.push(`<!--hf-scene:${scene}-->`);
+      return;
+    }
     const attributes = live
       ? attributesOf(node)
       : [...node.attributes].map(({ name, value }): [string, string] => [

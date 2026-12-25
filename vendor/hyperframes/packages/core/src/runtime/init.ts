@@ -1,16 +1,21 @@
 // fallow-ignore-file code-duplication complexity
 // Modified by Cutroom to let its live preview rediscover adapter animations after adding clips,
-// leave proxy decisions to the preload pass, keep media its footage pipeline parked, read
+// tick between frames where the next sound starts, leave proxy decisions to the preload pass, keep
+// media its footage pipeline parked, read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window. Play, Pause and paused seeks visit the clips near the
-// playhead. Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
+// playhead, and Play paints the next video out of sight before its cut.
+// Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 // A Play from where nothing has played yet waits for the media there to have data before the
-// clock starts. Saved sounds join a playing mix without restarting it. The runtime shuts down when
-// its page goes, not when leaving is only asked about. The clip list is sent to the parent only
-// when it asks. Playback on a parent's clock waits for no media.
+// clock starts, however long the player sat idle before it. Saved sounds join a playing mix without
+// restarting it. The runtime shuts down when its page goes, not when leaving is only asked about.
+// The clip list is sent to the parent only when it asks. A scene the playhead comes back to waits a
+// second at most for its caption overrides, takes later ones once they arrive, and has the size a
+// fresh page gives it. While playback waits for a clip, another clip's metadata does not place that
+// clip again. Playback on a parent's clock waits for no media.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -106,6 +111,7 @@ import {
   capturePageIn,
   inPlayerFrame,
   STUDIO_PREVIEW_MARK_META,
+  PAINTS_EARLY_ATTR,
   PREVIEW_ONLY_ATTRS,
   RUNTIME_STAMPED_ATTR,
   STUDIO_PREVIEW_FAR_SCENE_ATTR as FAR_SCENE_ATTR,
@@ -166,6 +172,7 @@ import {
   resolveNaturalMediaTimelineDuration,
   resolveRuntimeMediaClipDuration,
   silenceRuntimeMedia,
+  joinInStep,
   syncRuntimeMedia,
   MEDIA_PRESEEK_SECONDS,
   type RuntimeMediaClip,
@@ -252,7 +259,7 @@ import { applyVariableBindings, unproxiedMediaSrc } from "./applyVariableBinding
 import { holdRenderUntilRuntimeGifsAreRead, scriptSetGifs } from "./runtimeGif";
 import { createColorGradingRuntime } from "./colorGrading";
 import type { RuntimeColorGradingApi } from "./colorGradingApi";
-import { COLOR_GRADING_AUTHORED_OPACITY_ATTR } from "../colorGrading";
+import { COLOR_GRADING_AUTHORED_OPACITY_ATTR, HF_COLOR_GRADING_ATTR } from "../colorGrading";
 import { initVfx, paintVfx, rebuildLostVfx } from "./vfx";
 import { watchSceneWebglContexts } from "./webglContextRecovery";
 import {
@@ -281,7 +288,7 @@ import {
   isSilencedByHidden,
   readMasterFxChain,
 } from "../audioGroups";
-import { ensureColorGroupInertStyle } from "../colorGroups";
+import { ensureColorGroupInertStyle, HF_COLOR_GROUP_ATTR } from "../colorGroups";
 import { quantizeTimeToFrame } from "../inline-scripts/parityContract";
 import { createManualEditGestureWatch } from "./manualEditGestureWatch";
 import type {
@@ -1207,7 +1214,8 @@ export function initSandboxRuntimeModular(): void {
     const visualClips: Array<{ el: HTMLElement; sizedByItsFile: boolean }> = [];
     for (const el of clips) {
       const tag = el.tagName.toLowerCase();
-      if (tag === "audio") continue;
+      // A parked scene's stand-in is empty, and the scene would come back keeping a size written on it.
+      if (tag === "audio" || isParked(el)) continue;
       visualClips.push({ el, sizedByItsFile: tag === "img" || tag === "video" });
     }
     const widthWrites: Array<{ el: HTMLElement; width: string }> = [];
@@ -2941,6 +2949,8 @@ export function initSandboxRuntimeModular(): void {
       state.tornDown ||
       previewSeek?.time !== undefined ||
       clock.isPlaying() ||
+      // Placing them all again would restart the seek of a clip the film waits for.
+      (bufferingFor.length > 0 && !bufferingFor.includes(el)) ||
       isRenderMode(el) ||
       window.__cutroomEditMedia?.has(el)
     )
@@ -3474,6 +3484,9 @@ export function initSandboxRuntimeModular(): void {
       visibleAt(node, t + ahead)
     );
   };
+  const PAINT_BEFORE_CUT_SECONDS = 0.5;
+  const paintsBeforeCut = (start: number, t: number) =>
+    start > t && start <= t + PAINT_BEFORE_CUT_SECONDS;
   // Where Studio's loop wraps to (window.__hf.setLoopStart); null when it does not loop.
   let loopStartSeconds: number | null = null;
   // Unauthored-length videos enter the window once their length is cached (sourceLength.ts); on a capture page
@@ -3849,7 +3862,7 @@ export function initSandboxRuntimeModular(): void {
     if (!own || !Number.isFinite(own.start)) return null;
     // Which clip is next on its file flips at every other clip's start.
     if (playerFrame && isMediaElement(node)) return null;
-    const edges: number[] = [];
+    const edges: number[] = [own.start - PAINT_BEFORE_CUT_SECONDS];
     for (const ahead of [0, LOOKAHEAD_SECONDS, RELEASE_LOOKAHEAD_SECONDS])
       edges.push(own.start - ahead, own.end - ahead, own.end + ahead);
     for (let el = node.parentElement; el && el !== rootComp; el = el.parentElement) {
@@ -3985,9 +3998,20 @@ export function initSandboxRuntimeModular(): void {
         const passHid = style.getPropertyPriority("visibility") === "important";
         if (!isVisibleNow && !passHid && !authoredInlineHidden.has(rawNode))
           scriptVisibility.set(rawNode, style.getPropertyValue("visibility"));
+        // A hidden video has no picture painted when its cut shows it, so a busy page flashes its background.
+        // A graded clip shows through its own canvas, which grading would draw early for a visible source.
+        const paintsEarly =
+          !isVisibleNow &&
+          clock.isPlaying() &&
+          isVideoElement(rawNode) &&
+          paintsBeforeCut(resolveAbsoluteMediaStartSeconds(rawNode), currentTime) &&
+          !rawNode.matches(`[${HF_COLOR_GRADING_ATTR}], [${HF_COLOR_GROUP_ATTR}]`);
+        rawNode.toggleAttribute(PAINTS_EARLY_ATTR, paintsEarly);
         const shown = isVisibleNow
           ? (passHid && scriptVisibility.get(rawNode)) || "visible"
-          : "hidden";
+          : paintsEarly
+            ? "visible"
+            : "hidden";
         const priority = isVisibleNow ? "" : "important";
         if (
           style.getPropertyValue("visibility") !== shown ||
@@ -4406,6 +4430,7 @@ export function initSandboxRuntimeModular(): void {
     read: () => webAudio.readLevels(),
     // Cutroom's mixer hears a fader while it moves, before anything is saved.
     fade: (groupId, gain) => webAudio.fadeFader(groupId, gain),
+    silence: (groupId, silent) => webAudio.silenceGroup(groupId, silent),
     faders: (groupIds) => webAudio.faderGains(groupIds),
     pre: () => webAudio.readTrackInputLevels(),
     clearPre: () => webAudio.releaseTrackInputTaps(),
@@ -4440,6 +4465,26 @@ export function initSandboxRuntimeModular(): void {
   runtimeCleanupCallbacks.push(watchMediaFetches(document));
   runtimeCleanupCallbacks.push(watchMediaErrors(document));
 
+  // A frame can land well before or after a cut in the sound, which play() starts there and then.
+  let soundStartTimerId: ReturnType<typeof wallSetTimeout> | null = null;
+  const tickAtNextSoundStart = (clips: RuntimeMediaClip[]) => {
+    wallClearTimeout(soundStartTimerId);
+    const now = clock.now();
+    const next = Math.min(
+      ...clips.flatMap(({ el, start }) =>
+        el.tagName === "AUDIO" && start > now && !webAudio.ownsElement(el) ? [start] : [],
+      ),
+    );
+    if (!Number.isFinite(next)) return;
+    soundStartTimerId = wallSetTimeout(
+      () => {
+        if (state.tornDown || !clock.isPlaying()) return;
+        cancelTransportTick();
+        transportTick();
+      },
+      Math.ceil(((next - now) / state.playbackRate) * 1000),
+    );
+  };
   let lastVisibilityPassSeconds: number | null = null;
   const syncMediaForCurrentState = (timingRevision?: number, metadataAtRest = false) => {
     if (previewSeek?.time !== undefined && !previewSeek.committing) return;
@@ -4531,6 +4576,7 @@ export function initSandboxRuntimeModular(): void {
         },
       });
     }
+    if (indexed && state.isPlaying) tickAtNextSoundStart(mediaClips);
     if (syncedClips && indexed) {
       lastSyncedMediaTimeSeconds = state.currentTime;
       // Unvisited clips were out of window at both ends of this seek: only visited ones can be in.
@@ -5200,6 +5246,19 @@ export function initSandboxRuntimeModular(): void {
       clips.length > 0 && !state.nativeMediaSyncDisabled && !state.webAudioMediaDisabled;
     if (mayRoute && openWebAudio()) scheduleWebAudioFor(clips, webAudio.currentGeneration());
   };
+  const overrideCaptionsIn = (
+    captionHosts: Element[],
+    captionOverrides: Awaited<ReturnType<typeof fetchCaptionOverrides>>,
+  ) =>
+    // Rewound before the rewrite, so each rewritten tween re-reads its start from the reset word.
+    applyFetchedCaptionOverrides(captionOverrides, captionHosts, () => {
+      for (const host of captionHosts) {
+        for (const el of [host, ...host.querySelectorAll("[data-composition-id]")]) {
+          const id = el.getAttribute("data-composition-id");
+          if (id) window.__timelines?.[id]?.totalTime?.(0, true);
+        }
+      }
+    });
   // What a load does after scene markup changed: bindings, media, captions, the root timeline, then a redraw.
   const settleChangedScenes = (
     swappedHosts: Element[],
@@ -5210,18 +5269,9 @@ export function initSandboxRuntimeModular(): void {
     // Boot's order: bindings settle each src before media binding proxies and loads it.
     for (const host of swappedHosts) applyVariableBindings(document, host);
     bindMediaMetadataListeners();
-    // Rewound before the rewrite, so each rewritten tween re-reads its start from the reset word.
-    const rewindCaptionTimelines = () => {
-      for (const host of captionHosts) {
-        for (const el of [host, ...host.querySelectorAll("[data-composition-id]")]) {
-          const id = el.getAttribute("data-composition-id");
-          if (id) window.__timelines?.[id]?.totalTime?.(0, true);
-        }
-      }
-    };
     initVfx(document.body ?? document.documentElement, state.canonicalFps);
     initMotionBlur();
-    applyFetchedCaptionOverrides(captionOverrides, captionHosts, rewindCaptionTimelines);
+    overrideCaptionsIn(captionHosts, captionOverrides);
     releaseDetachedMedia();
     childrenBound = false;
     bindRootTimelineIfAvailable();
@@ -5515,15 +5565,27 @@ export function initSandboxRuntimeModular(): void {
     recordAuthoredMedia(host);
     refreshSvgSelectorAliases();
     const captionHosts = host.querySelector(".caption-group") ? [host] : [];
-    const captionOverrides = captionHosts.length > 0 ? await fetchCaptionOverrides() : [];
+    const fetched = captionHosts.length > 0 ? fetchCaptionOverrides() : Promise.resolve([]);
     await nextTask();
+    // Play and seeks wait for this scene, so a request that never settles must not hold it.
+    const captionOverrides = await Promise.race([
+      fetched,
+      new Promise<null>((resolve) => wallSetTimeout(() => resolve(null), SEEK_HOLD_CAP_MS)),
+    ]);
     await runSceneScripts(
       [host],
       scripts.map((el) => document.body.appendChild(el)),
     );
     await nextTask();
     parkedNames.delete(name);
-    if (!state.tornDown) settleChangedScenes([host], captionHosts, captionOverrides, true);
+    if (state.tornDown) return;
+    settleChangedScenes([host], captionHosts, captionOverrides ?? [], true);
+    if (captionOverrides) return;
+    void fetched.then((late) => {
+      if (state.tornDown || late.length === 0 || !host.isConnected) return;
+      overrideCaptionsIn(captionHosts, late);
+      if (!clock.isPlaying()) transport.seek(state.currentTime, { keepPlaying: true });
+    });
   };
   // Unmounting stops a scene's timelines but would leave one it also published under another id registered there.
   const timelinePublishedElsewhere = (host: Element) => {
@@ -7129,11 +7191,13 @@ export function initSandboxRuntimeModular(): void {
 
   const WAKE_A_CLIP_SUSPENDED_WITH_DATA_AHEAD_AFTER_MS = 500;
   const A_SEEK_HANGS_AFTER_MS = 4000;
+  const LONGEST_TICK_THAT_COUNTS_AS_WAITING_MS = 2000;
   type HoldWithoutData = {
     src: string;
     buffered: number;
     sinceMs: number;
     checkedTick: number;
+    checkedMs: number;
     gaveUp?: boolean;
     wokenBySeek?: boolean;
   };
@@ -7148,17 +7212,21 @@ export function initSandboxRuntimeModular(): void {
       hold !== undefined &&
       hold.src === el.currentSrc &&
       buffered <= hold.buffered &&
-      (hold.gaveUp === true || hold.checkedTick >= transportTickCount - 1);
+      (hold.gaveUp === true ||
+        (hold.checkedTick >= transportTickCount - 1 &&
+          now - hold.checkedMs <= LONGEST_TICK_THAT_COUNTS_AS_WAITING_MS));
     if (!heldLastTick) {
       holdsWithoutData.set(el, {
         src: el.currentSrc,
         buffered,
         sinceMs: now,
         checkedTick: transportTickCount,
+        checkedMs: now,
       });
       return false;
     }
     hold.checkedTick = transportTickCount;
+    hold.checkedMs = now;
     hold.gaveUp ||= now - hold.sinceMs > STOP_HOLDING_FOR_A_CLIP_WITHOUT_NEW_DATA_MS;
     return hold.gaveUp;
   };
@@ -7179,7 +7247,6 @@ export function initSandboxRuntimeModular(): void {
   };
 
   const LONGEST_WAIT_WHILE_DATA_DRIPS_IN_MS = 20_000;
-  const LONGEST_TICK_THAT_COUNTS_AS_WAITING_MS = 2000;
   let waitedMs = 0;
   let waitCheckedAtMs: number | null = null;
   const startWaiting = () => {
@@ -7674,7 +7741,7 @@ export function initSandboxRuntimeModular(): void {
     );
     if (playing && !restarts) {
       // A run plays its clips through one element, which its new end alone can cut short.
-      if (audioRun && (!run || run.owner !== audioRun.owner)) return false;
+      if (audioRun && !run && until > now) return false;
       if (audioRun && run && audioRun.end !== run.end && Math.min(audioRun.end, run.end) < until)
         return false;
       const inRun = (el: HTMLMediaElement) => audioRun?.owner === el || audioRun?.followers.has(el);
@@ -7702,6 +7769,13 @@ export function initSandboxRuntimeModular(): void {
         const window = playedMediaWindow(element, resolveAbsoluteMediaStartSeconds(element));
         if (now < window.start || now >= window.end) continue;
         const next = nextOf.get(element)!;
+        // Moved, it stops here and is scheduled again where it now plays.
+        if (
+          ["data-start", "data-media-start"].some(
+            (name) => next.getAttribute(name) !== element.getAttribute(name),
+          )
+        )
+          continue;
         // Its automation is booked already, so an edit must leave what is still to play of it.
         if (
           !followed(element) &&
@@ -7751,7 +7825,10 @@ export function initSandboxRuntimeModular(): void {
       else if (dataHiddenDisplayNodes.delete(element)) restoreDisplay(element);
     }
     for (const el of removed) el.remove();
-    for (const { place } of added) place();
+    for (const { element, place } of added) {
+      place();
+      if (!element.paused) joinInStep(element);
+    }
     const left = [...(audioRun?.followers ?? [])].filter((el) => el.isConnected && !followed(el));
     if (audioRun || run) {
       audioRun = run;
@@ -7771,7 +7848,8 @@ export function initSandboxRuntimeModular(): void {
     }
     for (const el of reshaped) webAudio.retimeEnd(el, Number(el.dataset.duration), clock.now());
     const due = new Set<HTMLMediaElement>(
-      [...[...changed, ...added].map(({ element }) => element), ...left].filter(
+      // Added first: one may take over from a sound that just stopped.
+      [...[...added, ...changed].map(({ element }) => element), ...left].filter(
         (el) => toggled.has(el) || (!followed(el) && !sounding.has(el)),
       ),
     );
@@ -7783,6 +7861,7 @@ export function initSandboxRuntimeModular(): void {
     return true;
   };
   window.__hf.joinSounds = joinSounds;
+  window.__hf.rollSound = (el) => openWebAudio() && webAudio.rollSilently(el);
 
   // Apply a new playback rate to the WebAudio transport. Unbounded sources are
   // rescaled in place; but a bounded source's window was baked into start()'s
@@ -7802,6 +7881,16 @@ export function initSandboxRuntimeModular(): void {
       scheduleWebAudioForActiveClips();
     }
   }
+
+  window.__hf.fadePage = (level, at) =>
+    !state.nativeMediaSyncDisabled &&
+    !state.webAudioMediaDisabled &&
+    (level === 1 ||
+      webAudioMediaIn(document).every(
+        (el) => classifyWebAudioMediaRoute(el).kind === "web-audio",
+      )) &&
+    openWebAudio() &&
+    webAudio.fadePage(level, at);
 
   // Sync clock duration from any captured timeline
   if (state.capturedTimeline) {

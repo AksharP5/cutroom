@@ -153,6 +153,8 @@ export const KeyframeValueSchemas = {
   crop: CropSchema,
   opacity,
 } as const;
+/** Keyframes one property of a clip holds. */
+export const MAX_KEYFRAMES = 1_000;
 const track = <T extends z.ZodType>(value: T) =>
   z
     .array(
@@ -163,7 +165,7 @@ const track = <T extends z.ZodType>(value: T) =>
       }),
     )
     .min(1)
-    .max(1_000)
+    .max(MAX_KEYFRAMES)
     .refine(
       (keyframes) =>
         keyframes.every(
@@ -438,6 +440,13 @@ export const ClipSchema = z.object({
     .nonnegative()
     .nullable()
     .describe("Linear clip gain, 1 = 0 dB, null = unity"),
+  /** Projected by the parser, never written back. */
+  holdsFootage: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Set on an element that holds a video, or sound and no text. A ripple cuts it as it cuts footage, and shortens other elements in place",
+    ),
   /** Static inline opacity; null leaves the authored stylesheet in control. */
   opacity: opacity.nullable(),
   x: position.default(null),
@@ -474,10 +483,13 @@ export const ClipSchema = z.object({
     .object({
       text: z.string().optional(),
       color: z.string().optional(),
+      font: z.string().optional(),
       image: z.string().optional(),
     })
     .optional()
-    .describe("Authored text, inline colour, and image source variable ids"),
+    .describe(
+      "Authored text, inline colour, inline font, and image source variable ids",
+    ),
   title: TitleSchema.nullable()
     .default(null)
     .describe(
@@ -1256,11 +1268,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
           "Snapshot id returned by timeline_copy, in this project and server session",
         ),
       at: frame,
-      mode: z.enum(["overwrite", "insert"]).default("overwrite"),
+      mode: z.enum(["overwrite", "insert", "restore"]).default("overwrite"),
       ids: pieceIds,
     })
     .describe(
-      "Paste copied clips on their source tracks, preserving relative timing and links. Insert opens the entire copied span once.",
+      "Paste copied clips on their source tracks, preserving relative timing and links. Insert opens the entire copied span once. Restore opens it as a restored Script cut does: music and B-roll playing there play on instead of splitting.",
     ),
   z
     .object({
@@ -1433,6 +1445,37 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ),
     })
     .describe("Retime one keyframe, keeping its value and ease."),
+  z
+    .object({
+      type: z.literal("recordMove"),
+      clipId,
+      points: z
+        .array(z.object({ frame: keyframeFrame, x: offset, y: offset }))
+        .min(2)
+        .max(100_000)
+        .refine(
+          (points) =>
+            points.every(
+              (point, index) =>
+                index === 0 || point.frame > points[index - 1]!.frame,
+            ),
+          "Points are in frame order, one per frame.",
+        )
+        .describe(
+          "The path: Position offsets in composition pixels at clip-local frames inside the clip, in frame order",
+        ),
+      tolerance: z
+        .number()
+        .min(0)
+        .max(1_000)
+        .default(2)
+        .describe(
+          "How far, in composition pixels, the saved motion may stray from a point. 0 keeps every bend",
+        ),
+    })
+    .describe(
+      "Move a clip along a path, as recording a drag on the picture does. Saves only the Position keyframes needed to stay within tolerance of every point, straight between them. They replace the Position keyframes from the first point's frame to the last's and leave the others.",
+    ),
   z
     .object({
       type: z.literal("setTransition"),
@@ -1920,6 +1963,8 @@ export type CutMark = z.infer<typeof CutMarkSchema>;
 
 export const TimelineViewSchema = z.object({
   audioTail: z.object({ clipIds, pictureEnd: frame }).optional(),
+  /** The clip this edit added over captions that would otherwise show, and their track. */
+  coversCaptions: z.object({ clipId, track: frame }).optional(),
   notices: z.array(z.string()).optional(),
   rippleCuts: RippleCutsSchema.optional(),
   skippedClips: z

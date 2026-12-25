@@ -8,6 +8,7 @@ import {
   pickHit,
   snapLines,
   snapTurn,
+  takePath,
   turnBetween,
 } from "../src/client/edit/pictureDrag";
 
@@ -222,4 +223,13 @@ test("a turn counts past half a circle, steps with Shift and holds near 45°", (
   expect(snapTurn(88.4, false, true)).toBe(90);
   expect(snapTurn(88.4, false, false)).toBe(88.4);
   expect(snapTurn(87.93, false, true)).toBe(87.9);
+});
+
+test("a take follows the pointer's own times when the page falls behind", () => {
+  // The hand moves 1 px each millisecond. The page heard nothing between 40 and 140 ms.
+  const placed = [0, 20, 40, 140, 160].map((at) => ({ at, x: at, y: 0 }));
+  const frames = new Map([0, 33, 66, 100, 133, 166].map((due, i) => [i, due]));
+  expect(takePath({ frames, placed }).map(({ x }) => x)).toEqual([
+    0, 33, 66, 100, 133, 160,
+  ]);
 });

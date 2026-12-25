@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -792,6 +792,81 @@ test("Review holds the agent's rows while you read them and hands keyboard focus
     ).toHaveCount(0);
   } finally {
     await client.close();
+  }
+});
+
+test("Review keeps waiting changes and note times right while you move between timelines", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Review between timelines", duration: 6 },
+      })
+    ).json(),
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const index = SourceSchema.parse(
+    await (await request.get(`${base}/source`)).json(),
+  );
+  await writeFile(join(project.path, "second.html"), index.content);
+  for (const [compositionPath, body] of [
+    ["index.html", "Trim the opening"],
+    ["second.html", "Hold the ending"],
+  ]) {
+    const noted = await request.post(`${base}/review`, {
+      data: { compositionPath, body, time: 2.5 },
+    });
+    expect(noted.ok(), await noted.text()).toBe(true);
+  }
+  const { revision, timeline } = TimelineViewSchema.parse(
+    await (await request.get(`${base}/timeline`)).json(),
+  );
+  const edited = await request.post(`${base}/commands`, {
+    headers: { "x-cutroom-agent": "external" },
+    data: {
+      expectedRevision: revision,
+      label: "Dim the first card",
+      commands: [
+        { type: "setClip", clipId: timeline.clips[0]!.id, opacity: 0.5 },
+      ],
+    },
+  });
+  expect(edited.ok(), await edited.text()).toBe(true);
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  const change = page
+    .getByRole("list", { name: "Agent changes" })
+    .getByRole("listitem");
+  const accept = change.getByRole("button", { name: "Accept", exact: true });
+  await expect(accept).toBeVisible();
+  const time = (body: string) =>
+    page
+      .locator(".review-row")
+      .filter({ hasText: body })
+      .getByRole("button", { name: /^00:/ });
+  const second = page
+    .getByRole("navigation", { name: "Composition" })
+    .filter({ hasText: "second" });
+  await time("Hold the ending").click();
+  await expect(second).toBeVisible();
+  await expect(change.getByText("Resolved")).toHaveCount(0);
+  await time("Trim the opening").click();
+  await expect(second).toHaveCount(0);
+  await expect(accept).toBeVisible();
+
+  // A new frame rate shows on notes for the open timeline and for the others.
+  await expect(time("Trim the opening")).toHaveText("00:00:02:15");
+  for (const [path, body] of [
+    ["index.html", "Trim the opening"],
+    ["second.html", "Hold the ending"],
+  ] as const) {
+    const file = join(project.path, path);
+    const html = await readFile(file, "utf8");
+    await writeFile(file, html.replace('data-fps="30"', 'data-fps="24"'));
+    await expect(time(body)).toHaveText("00:00:02:12");
   }
 });
 

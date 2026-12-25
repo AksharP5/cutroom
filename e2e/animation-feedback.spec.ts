@@ -14,7 +14,7 @@ import { expect, test } from "./fixtures";
 async function open(
   page: Page,
   request: APIRequestContext,
-  label = false,
+  conditional = false,
   count = 1,
   overlap = false,
 ) {
@@ -30,10 +30,8 @@ async function open(
     new URL("./fixtures/animation-feedback/index.html", import.meta.url),
     "utf8",
   );
-  if (label)
-    html = html
-      .replace('tl.fromTo("#cta"', 'tl.addLabel("cta",36);\ntl.fromTo("#cta"')
-      .replace("duration: 0.5 }, 36)", 'duration: 0.5 }, "cta")');
+  if (conditional)
+    html = html.replace('tl.fromTo("#cta"', 'if (tl) tl.fromTo("#cta"');
   if (count > 1) {
     const extras = Array.from(
       { length: count - 1 },
@@ -42,7 +40,8 @@ async function open(
     ).join("");
     const tweens = Array.from(
       { length: count - 1 },
-      (_, index) => `tl.to("#extra-${index}",{opacity:1,duration:.5},"cta");`,
+      (_, index) =>
+        `if (tl) tl.to("#extra-${index}",{opacity:1,duration:.5},36);`,
     ).join("\n");
     html = html
       .replace("</main>", `${extras}</main>`)
@@ -61,7 +60,7 @@ async function open(
       .replace(/id="shot"/g, 'id="intro"')
       .replace(
         "tl.fromTo('#other',{opacity:0},{opacity:1,duration:.5,ease:'power2.out'},10)",
-        "tl.addLabel('late',10);tl.fromTo('#other',{opacity:0},{opacity:1,duration:.5,ease:'power2.out'},'late')",
+        "if(tl)tl.fromTo('#other',{opacity:0},{opacity:1,duration:.5,ease:'power2.out'},10)",
       );
   await writeFile(path, html);
   await copyFile(

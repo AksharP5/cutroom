@@ -29,9 +29,11 @@ import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { cutTitle, defaultTitle } from "../src/shared/timeline/title";
 import type { Title } from "../src/shared/timeline/schema";
 import { PreviewTimingSchema } from "../src/shared/preview";
+import type { PreviewTiming } from "../src/shared/preview";
 import { z } from "zod";
 import { renderCaptions } from "../src/server/captions/captions";
 import { trackStackingStyle } from "../src/server/timeline/composition";
+import { transitionStyle } from "../src/server/timeline/transitions";
 
 test("concurrent timing readers share approval when the compiled cache cannot finalize", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-shared-timing-"));
@@ -276,7 +278,7 @@ test("added clips go next to a clip that stays in their gap, and changed clips a
   expect(liveChange(empty, source)).toBe("reload");
 });
 
-test("a clip added right after generated captions goes after their host; other structure there still reloads", () => {
+test("a clip added right after generated captions or a scene goes after their host; other structure there still reloads", () => {
   const captions = (kind = ' data-track-kind="captions"') =>
     `\n<div id="subs" class="clip" data-composition-id="subs" data-start="0" data-duration="10" data-track-index="3"${kind}><div class="caption-group clip" data-start="0" data-duration="1">Hi</div></div>`;
   const title = (id: string) =>
@@ -296,10 +298,13 @@ test("a clip added right after generated captions goes after their host; other s
       saved(captions(), title("t1"), title("t2")),
     ),
   ).toEqual({ remove: [], insert: [{ id: "t2", after: "t1", before: null }] });
-  // Only the captions host is a known place: an authored scene, or anything between, reloads.
   expect(
     liveChange(saved(captions("")), saved(captions(""), title("t1"))),
-  ).toBe("reload");
+  ).toEqual({
+    remove: [],
+    insert: [{ id: "t1", after: "subs", before: null }],
+  });
+  // Only a host is a known place: anything between reloads.
   expect(
     liveChange(
       saved(captions(), "<span></span>"),
@@ -533,6 +538,49 @@ test("title snapshots carry the exact validated attribute and decoded text value
     ),
   );
   expect(withSceneFont.titleStyle).toBe(before.titleStyle);
+});
+
+test("the first title's rules come and go right after the track rules, and stay structure anywhere else", () => {
+  const css = (style: string) => style.replace(/^<style[^>]*>|<\/style>$/g, "");
+  const page = (rules: string, tracks: number[], title = "") =>
+    `<html><head><style data-cutroom-track-stacking="main">${css(trackStackingStyle("main", tracks))}${rules}</style></head><body><main data-composition-id="main" data-duration="10" data-fps="30"><video id="clip" data-start="0" data-duration="2" data-track-index="0"></video>${title}</main></body></html>`;
+  const title = titleSource()
+    .match(/<div id="title".*<\/div>/)![0]
+    .replace("<div", '<div data-track-index="1"');
+  const authored = "\n.a{color:red}\n.b{color:blue}";
+  const rules = `\n\n${css(titleStyle([])).trim()}`;
+  const before = snapshot(page(authored, [0]));
+  const added = snapshot(page(rules + authored, [0, 1], title));
+  expect(before.titleStyle).toBeNull();
+  expect(added.titleStyle).toBe(rules);
+  expect(added.structure).toBe(before.structure);
+  const unused = snapshot(page(rules + authored, [0]));
+  expect(unused.titleStyle).toBe(rules);
+  expect(unused.structure).toBe(before.structure);
+  const last = snapshot(page(authored + rules, [0, 1], title));
+  expect(last.titleStyle).not.toBeNull();
+  expect(last.structure).not.toBe(before.structure);
+});
+
+test("the first title joins a project with a dissolve, whose page alone quiets hidden sound's motion", () => {
+  const css = (style: string) => style.replace(/^<style[^>]*>|<\/style>$/g, "");
+  const dissolve = `\n\n${css(transitionStyle()).trim()}`;
+  const page = (rules: string, title = "") =>
+    previewDocument(
+      `<html><head><style data-cutroom-track-stacking="main">${css(trackStackingStyle("main", [0]))}${rules}</style></head><body><main data-composition-id="main" data-duration="10" data-fps="30"><audio id="sound" data-start="0" data-duration="2" data-track-index="0" data-transition-out="dissolve" data-transition-out-duration="0.5"></audio>${title}</main></body></html>`,
+      "index.html",
+      "files",
+    );
+  const before = page(dissolve);
+  const added = page(
+    `\n\n${css(titleStyle([])).trim()}${dissolve}`,
+    titleSource().match(/<div id="title".*<\/div>/)![0],
+  );
+  const quiet = ":where(audio:not([controls])):is(";
+  expect(before.html).toContain(quiet);
+  expect(added.html).not.toContain(quiet);
+  expect(added.timing!.titleStyle).not.toBeNull();
+  expect(added.timing!.structure).toBe(before.timing!.structure);
 });
 
 test("compiled title rules may share a sheet, but surrounding CSS, conditions and referenced break identities remain significant", () => {
@@ -823,6 +871,71 @@ test("a compile whose source changes after signing cannot approve the signed ver
       await app.request(`${loaded}&cutroom-timing=1`)
     ).json()) as { timing: unknown };
     expect(timing.timing).toBeNull();
+  } finally {
+    spy.mockRestore();
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("asked while a page's document compiles, the server says whether that page can take edits", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-opening-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  let signed = () => {};
+  let compile = Promise.resolve();
+  const signature = hyperframes.createProjectSignatureAsync;
+  const spy = spyOn(
+    hyperframes,
+    "createProjectSignatureAsync",
+  ).mockImplementation(async (...args) => {
+    const result = await signature(...args);
+    signed();
+    await compile;
+    return result;
+  });
+  try {
+    const project = await store.create({
+      name: "Opening page",
+      width: 320,
+      height: 240,
+      duration: 4,
+    });
+    const path = join(project.path, "index.html");
+    const page = (words: string) =>
+      `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4"><div id="title" class="clip" data-start="0" data-duration="2">${words}</div></main></body></html>`;
+    for (const [document, saved, allowed] of [
+      ["untouched", null, true],
+      ["edited", "Edited", false],
+    ] as const) {
+      await writeFile(path, page(document));
+      const url = (
+        await app.request(
+          `/api/projects/${project.id}/isolated-preview?document=${document}`,
+        )
+      ).headers.get("location")!;
+      const reached = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<void>();
+      signed = reached.resolve;
+      compile = held.promise;
+      const opened = app.request(url, {
+        headers: {
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      await reached.promise;
+      if (saved) await writeFile(path, page(saved));
+      const status = app.request(`${url}&cutroom-status=1`);
+      held.resolve();
+      expect((await opened).status).toBe(200);
+      expect(await (await status).json(), document).toEqual({ allowed });
+    }
   } finally {
     spy.mockRestore();
     await editor.dispose();
@@ -2022,25 +2135,24 @@ const fadeOut =
 const fadeIn =
   'data-transition-in="dissolve" data-transition-in-duration="0.1" data-transition-in-align="center"';
 
-for (const [kind, outcome] of [
-  [
-    "fades",
-    "is refused before compiling, and Undo on the reloaded page stays live",
-  ],
-  ["scene", "beside a scene the page can exempt still compiles"],
-  ["plain", "without fades stays live, and so does its Undo"],
+for (const [kind, described] of [
+  ["fades", "with a crossfade into the next piece"],
+  ["scene", "with a crossfade beside a scene"],
+  ["plain", "without fades"],
+  ["unspaced", "whose first clip has no space before it"],
 ] as const)
-  test(`a Script cut ${kind === "plain" ? "" : "that adds a crossfaded piece "}${outcome}`, async () => {
-    const fades = kind !== "plain";
+  test(`a Script cut ${described} is answered without compiling, as a fresh preview reads it`, async () => {
+    const fades = kind === "fades" || kind === "scene";
     const root = await mkdtemp(join(tmpdir(), "cutroom-fade-cut-"));
     const store = await createProjectStore({
       dataDir: root,
       projectsDir: join(root, "projects"),
     });
+    const media = createMediaService();
     const editor = createHyperframesApi(
       store,
       createReviewService(store),
-      createMediaService(),
+      media,
     );
     const app = new Hono().route("/api", editor);
     const signature = spyOn(hyperframes, "createProjectSignatureAsync");
@@ -2082,8 +2194,7 @@ for (const [kind, outcome] of [
         `<video id="talk-${id}" class="clip" src="talk.mp4" muted data-link="${link}" data-start="${start}" data-media-start="${media}" data-duration="${duration}" data-track-index="0"${video}></video>
 <audio id="voice-${id}" class="clip" src="talk.mp4" data-link="${link}" data-start="${start}" data-media-start="${media}" data-duration="${duration}" data-track-index="1"${extra ? ` ${extra}` : ""}></audio>`;
       const page = (clips: string[]) =>
-        `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="6">
-${clips.join("\n")}
+        `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="6">${kind === "unspaced" ? "" : "\n"}${clips.join("\n")}
 </main></body></html>`;
       const scene = kind === "scene" ? ' data-cutroom-scene="camera"' : "";
       const original = page([
@@ -2115,33 +2226,48 @@ ${clips.join("\n")}
       };
       await writeFile(path, original);
       const url = await load("fade-cut");
+      const read = async (url: string) => {
+        const response = await app.request(`${url}&cutroom-timing=1`);
+        expect(response.status).toBe(200);
+        return z
+          .object({ live: z.literal(true), timing: PreviewTimingSchema })
+          .parse(await response.json()).timing;
+      };
+      const clips = ({ clips }: PreviewTiming) =>
+        clips.map(({ html, ...clip }) => clip);
+      const markup = (timing: PreviewTiming) =>
+        new Map(
+          timing.clips.map(({ id, html }) => [
+            id,
+            new Map(
+              Array.from(
+                (html ?? "").matchAll(/ ([\w-]+)="([^"]*)"/g),
+                ([, name, value]) => [name!, value!] as const,
+              ),
+            ),
+          ]),
+        );
 
       await writeFile(path, cut);
       signature.mockClear();
-      const cutTiming = await app.request(`${url}&cutroom-timing=1`);
-      if (kind === "fades") {
-        expect(signature).not.toHaveBeenCalled();
-        expect(cutTiming.status).toBe(409);
-        expect(await cutTiming.json()).toEqual({
-          error: "This clip needs animation discovery.",
-        });
-      } else {
-        expect(cutTiming.status).toBe(200);
-        expect((await cutTiming.json()).live).toBe(true);
-        if (kind === "plain") expect(signature).not.toHaveBeenCalled();
-        else expect(signature).toHaveBeenCalled();
-      }
-      if (kind === "scene") return;
+      const live = await read(url);
+      expect(signature).not.toHaveBeenCalled();
+      const fresh = await read(await load("fade-cut-reloaded"));
+      expect(clips(live)).toEqual(clips(fresh));
+      for (const id of [
+        "talk-0-cut",
+        "voice-0-cut",
+        ...(fades ? ["voice-0"] : []),
+      ])
+        expect(markup(live).get(id)).toEqual(markup(fresh).get(id)!);
 
-      // A refused cut reloads the preview, so Undo arrives on the cut page. Its faded clips are
-      // ones that page already has.
-      const undone = kind === "fades" ? await load("fade-cut-reloaded") : url;
       await writeFile(path, original);
-      const undo = await app.request(`${undone}&cutroom-timing=1`);
-      expect(undo.status).toBe(200);
-      expect((await undo.json()).live).toBe(true);
+      signature.mockClear();
+      await read(url);
+      expect(signature).not.toHaveBeenCalled();
     } finally {
       signature.mockRestore();
+      await media.dispose();
       await editor.dispose();
       await store.close();
       await rm(root, { recursive: true, force: true });

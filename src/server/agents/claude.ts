@@ -141,10 +141,17 @@ export async function claudeCapabilities(
       env: process.env,
       stdout: "pipe",
       stderr: "ignore",
+      signal: AbortSignal.timeout(8_000),
+      killSignal: "SIGKILL",
     });
-    const authStatus = new Response(auth.stdout)
-      .text()
-      .then((raw) => authStatusSchema.parse(JSON.parse(raw)));
+    const authStatus = new Response(auth.stdout).text().then(async (raw) => {
+      await auth.exited;
+      if (auth.signalCode)
+        throw new Error(
+          "Claude Code did not answer. Check that claude runs in a terminal, then refresh.",
+        );
+      return authStatusSchema.parse(JSON.parse(raw));
+    });
     const [initial, authentication] = await Promise.all([
       session.initializationResult(),
       authStatus,
@@ -153,7 +160,6 @@ export async function claudeCapabilities(
       session.supportedCommands(),
       session.mcpServerStatus(),
     ]);
-    await auth.exited;
     const available =
       authentication.loggedIn ||
       (authentication.apiProvider !== undefined &&
@@ -427,20 +433,24 @@ export class ClaudeRuntime implements AgentRuntime {
           },
         });
       }
-      if (
+      const written = this.text.get(this.currentMessageId ?? "") ?? "";
+      const text =
         event.type === "content_block_delta" &&
-        event.delta.type === "text_delta" &&
-        this.currentMessageId
-      ) {
+        event.delta.type === "text_delta"
+          ? event.delta.text
+          : // A message's next block of text starts a paragraph of its own.
+            event.type === "content_block_start" &&
+              event.content_block.type === "text" &&
+              written
+            ? "\n\n"
+            : "";
+      if (text && this.currentMessageId) {
         this.hasAssistantText = true;
-        this.text.set(
-          this.currentMessageId,
-          (this.text.get(this.currentMessageId) ?? "") + event.delta.text,
-        );
+        this.text.set(this.currentMessageId, written + text);
         this.options.emit({
           type: "delta",
           messageId: this.currentMessageId,
-          text: event.delta.text,
+          text,
         });
       }
       return;
@@ -450,17 +460,17 @@ export class ClaudeRuntime implements AgentRuntime {
         .filter((block) => block.type === "text")
         .map((block) => block.text)
         .join("\n");
-      const accumulated = this.text.get(message.message.id);
-      this.text.delete(message.message.id);
-      if (text || accumulated) {
+      // Claude sends one of these for each block of a message, all under the message's id.
+      const streamed = this.text.get(message.message.id) ?? "";
+      const written = streamed.endsWith(text)
+        ? streamed
+        : [streamed, text].filter(Boolean).join("\n\n");
+      this.text.set(message.message.id, written);
+      if (written) {
         this.hasAssistantText = true;
         this.options.emit({
           type: "message",
-          message: completeMessage(
-            accumulated || text,
-            "assistant",
-            message.message.id,
-          ),
+          message: completeMessage(written, "assistant", message.message.id),
         });
       }
       for (const block of message.message.content) {
@@ -504,6 +514,11 @@ export class ClaudeRuntime implements AgentRuntime {
     if (message.type === "result") {
       if (this.active) this.receivedResult = true;
       this.naming?.abort();
+      // Claude reports a run that Stop ended as an error.
+      if (this.stopRequested) {
+        this.active?.resolve();
+        return;
+      }
       if (message.is_error || message.subtype !== "success") {
         this.active?.reject(
           new Error(

@@ -2786,8 +2786,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
     let snapping = reach(event.ctrlKey || event.metaKey);
     // The first clip snaps to the start from anywhere, so the video does not open on black.
     let frame = snapping && !timeline.clips.length ? 0 : frameAt(event.clientX);
-    // A library transition dropped within 8px of a cut plays over both clips: centred on the
-    // cut, on the track above.
+    // A library transition dropped within 8px of a cut plays over both clips, on the
+    // track above: the moment it hides the cut lands there, or its middle.
     const ppf = view()?.ppf;
     const cut =
       media.library?.category === "transitions" && ppf
@@ -2806,7 +2806,15 @@ export function useLaneGestures(options: LaneGestureOptions) {
             (track) =>
               !timeline.tracks.some((item) => item.index === track.index),
           );
-      frame = Math.max(0, cut - Math.floor(dragged.frames / 2));
+      const { library, start = 0 } = media;
+      const lead =
+        library?.cutAt === undefined
+          ? Math.floor(dragged.frames / 2)
+          : Math.min(
+              dragged.frames,
+              Math.max(0, toFrames(library.cutAt - start, timeline.fps)),
+            );
+      frame = Math.max(0, cut - lead);
       snapping = 0;
     }
     destinationRow.current = create.length ? row : null;

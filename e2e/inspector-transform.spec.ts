@@ -44,6 +44,65 @@ async function green(page: Page, points: [number, number][]) {
   );
 }
 
+for (const name of [
+  "Position X",
+  "Scale X",
+  "a keyframed Position X",
+  "a track's height",
+])
+  test(`dragging ${name} makes background encoding wait`, async ({
+    page,
+    request,
+  }) => {
+    const project = await createPositionProject(
+      request,
+      { name: "Drag activity", width: 640, height: 360, duration: 2 },
+      name === "a keyframed Position X"
+        ? box.replace(
+            'id="box"',
+            'id="box" data-cutroom-keyframes="position 0 0 0, 1 100 0"',
+          )
+        : box,
+    );
+    await page.goto(`/#project/${project.id}`);
+    await page.locator('[data-clip="box"]').click();
+    const handle =
+      name === "a track's height"
+        ? page.getByRole("separator", { name: "Height V1" })
+        : await scrubHandle(page, name.replace("a keyframed ", ""));
+    const at = (await handle.boundingBox())!;
+    const [x, y] = [at.x + 10, at.y + at.height / 2];
+    await page.mouse.move(x, y);
+    const activity = page.waitForResponse("/api/cutroom/media/viewer-active", {
+      timeout: 5000,
+    });
+    await page.mouse.down();
+    await page.mouse.move(x + 40, y + 20, { steps: 4 });
+    expect((await activity).ok()).toBe(true);
+    await page.mouse.up();
+  });
+
+test("holding an arrow key on Position X makes background encoding wait", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Held key activity", width: 640, height: 360, duration: 2 },
+    box,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page.locator('[data-clip="box"]').click();
+  await positionField(page).focus();
+  await page.keyboard.down("ArrowUp");
+  const activity = page.waitForResponse("/api/cutroom/media/viewer-active", {
+    timeout: 5000,
+  });
+  await page.keyboard.down("ArrowUp");
+  expect((await activity).ok()).toBe(true);
+  await page.keyboard.up("ArrowUp");
+});
+
 test("Scale, Rotation and Crop draw live while dragged, Esc restores, and release saves one undo step", async ({
   page,
   request,
@@ -433,6 +492,9 @@ test("paired rows: a cell's letter scrubs its value in one undo step, a row's la
   const color = (field: typeof top) =>
     field.evaluate((input) => getComputedStyle(input).color);
   const untouched = await color(top);
+  // The cell draws the hovered edge; the value inside it draws no second one.
+  await top.hover();
+  await expect(top).toHaveCSS("box-shadow", "none");
 
   // T, not the row's label, scrubs Crop Top alone; release saves one command.
   const handle = await scrubHandle(page, "Crop Top");

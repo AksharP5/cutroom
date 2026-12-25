@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { routeEvents, snapshotEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import type { Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
@@ -104,13 +108,10 @@ test("switching chats during a submission keeps the next draft", async ({
   await page.route("**/api/cutroom/agents/sessions", (route) =>
     route.fulfill({ status: 201, json: session }),
   );
-  await page.route(
+  await routeEvents(
+    page,
     `**/api/cutroom/agents/sessions/${session.id}/events`,
-    (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: `data: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-      }),
+    snapshotEvent(session),
   );
   let release = () => {};
   const accepted = new Promise<void>((resolve) => {
@@ -261,6 +262,63 @@ test("a transcription job survives leaving its project and retries a temporary p
   ).toBeVisible();
 });
 
+test("importing a transcript never reads as transcribing, and a Script read error goes once a read succeeds", async ({
+  page,
+  request,
+}) => {
+  await agentConfiguration(page);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Script reads" },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i", "sine=duration=2"],
+    join(project.path, "speech.wav"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="2"><audio id="speech" class="clip" src="speech.wav" data-start="0" data-duration="2" data-track-index="0"></audio></main></body></html>',
+  );
+  const base = `**/api/cutroom/projects/${project.id}`;
+  let importNow = () => {};
+  const held = new Promise<void>((resolve) => (importNow = resolve));
+  await page.route(`${base}/transcripts/import`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  let failing = false;
+  await page.route(`${base}/transcripts`, (route) =>
+    failing
+      ? route.fulfill({ status: 503, json: { error: "Not ready yet" } })
+      : route.fallback(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const transcribe = panel.getByRole("button", { name: /^Transcrib/ });
+  await expect(transcribe).toBeEnabled();
+  await panel.locator('input[type="file"]').setInputFiles({
+    name: "words.json",
+    mimeType: "application/json",
+    buffer: Buffer.from('[{"id":"hello","text":"Hello","start":0,"end":1}]'),
+  });
+  await expect(transcribe).toBeDisabled();
+  await expect(transcribe).toHaveText("Transcribe locally");
+  importNow();
+  await expect(panel.getByRole("button", { name: "Hello" })).toBeVisible();
+
+  const refresh = panel.getByRole("button", { name: "Refresh media clips" });
+  failing = true;
+  await refresh.click();
+  await expect(panel.getByRole("alert")).toContainText("Not ready yet");
+  failing = false;
+  await refresh.click();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+});
+
 test("streamed deltas remain ordered through the final idle event", async ({
   page,
   request,
@@ -301,15 +359,12 @@ test("streamed deltas remain ordered through the final idle event", async ({
     ...deltas.map((text) => ({ type: "delta", messageId, text })),
     { type: "status", status: "idle" },
   ];
-  await page.route(
+  await routeEvents(
+    page,
     `**/api/cutroom/agents/sessions/${session.id}/events`,
-    (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: events
-          .map((event, seq) => `data: ${JSON.stringify({ seq, event })}\n\n`)
-          .join(""),
-      }),
+    events
+      .map((event, seq) => `data: ${JSON.stringify({ seq, event })}\n\n`)
+      .join(""),
   );
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator(".message-assistant .markdown")).toHaveText(

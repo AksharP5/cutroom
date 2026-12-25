@@ -138,8 +138,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     held: false as Hold,
     /** The viewer still shows an earlier picture while the playhead's frame loads. */
     loadingFrame: false,
-    /** Play was pressed and waits for the picture to take an edit; Play again takes it back. */
+    /** Play was pressed and waits, for the timeline or for an edit; Play again takes it back. */
     starting: false,
+    /** The preview failed before it showed anything, so nothing plays until one loads. */
+    blocked: false,
     /** Counts frame steps, so a step's sound can follow it. */
     steps: 0,
   }));
@@ -160,11 +162,16 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   /** The start waiting on `ready`, until it runs or any other transport change replaces it. */
   let waiting = 0;
   let starts = 0;
+  /** Set while the timeline is still being read. Placing the playhead then keeps a waiting start. */
+  let opening: object | null = null;
   let observer: ((now: number) => void) | null = null;
 
   const endWait = () => {
     waiting = 0;
     if (get().starting) set({ starting: false });
+  };
+  const cancelStart = () => {
+    if (!opening) endWait();
   };
   const clamp = (frame: number) =>
     Number.isFinite(frame)
@@ -194,7 +201,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   }
 
   function park(frame: number, held: Hold = false) {
-    endWait();
+    cancelStart();
     around = null;
     cancelAnimationFrame(tick);
     player?.pause();
@@ -250,8 +257,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     settleWithin?: { first: number; end: number },
   ) {
     endWait();
-    const { state: previous, duration, frame: shown } = get();
-    if (!duration) return;
+    const { state: previous, duration, frame: shown, blocked } = get();
+    if (!duration || (blocked && velocity(next))) return;
     // Read the runtime before pausing: its last clock message can trail the picture.
     let frame = shown;
     if (previous.kind === "playing" && player) {
@@ -310,6 +317,11 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     dispatch(event: TransportEvent) {
       // Space again before a waiting start runs takes it back.
       if (waiting && event.type === "toggle") return endWait();
+      if (opening && event.type === "toggle") {
+        waiting = ++starts;
+        set({ starting: true });
+        return;
+      }
       const { state, loop, range, span } = get();
       const next = transition(state, event);
       const settlingMarkedLoop =
@@ -353,8 +365,31 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     beforeWaitedStart(next: (() => void) | null) {
       beforeStart = next;
     },
-    cancelStart() {
+    cancelStart,
+    /**
+     * A timeline is about to be read, so Play waits for it, and one already waiting still does.
+     * Call the returned function once the timeline is read and the playhead is where it was left.
+     */
+    open() {
+      const id = (opening = {});
+      return () => {
+        if (opening !== id) return;
+        opening = null;
+        if (!waiting) return;
+        endWait();
+        run({ kind: "playing" });
+      };
+    },
+    /** The project is closing: nothing pressed in it plays in the next one. */
+    close() {
+      opening = null;
       endWait();
+      set({ blocked: false });
+    },
+    /** The preview failed with nothing to show, or a new one is loading. */
+    block(blocked: boolean) {
+      if (blocked) park(get().frame);
+      if (get().blocked !== blocked) set({ blocked });
     },
     /** Calls `next` on every display frame of playback, once the playhead has moved. */
     observe(next: ((now: number) => void) | null) {
@@ -373,8 +408,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
      * Pressing again restarts the pass. Any other playback or seek ends it where it is.
      */
     playAround(first: number, end: number) {
-      const { frame, duration } = get();
-      if (!duration) return;
+      const { frame, duration, blocked } = get();
+      if (!duration || blocked) return;
       const pass = around ?? {
         first: clamp(first),
         end: Math.min(Math.max(end, first + 1), duration),

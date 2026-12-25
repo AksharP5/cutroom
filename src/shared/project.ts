@@ -8,6 +8,7 @@ import { z } from "zod";
 import { TimelineSettingsSchema } from "./timeline/schema";
 import { JobStateSchema } from "./jobs";
 import { CaptionHandEditSchema } from "./captions";
+import { NearbyCaptionsSchema } from "./captionLines";
 
 export const PROJECT_DOCUMENT_PATH = "cutroom.json";
 
@@ -136,6 +137,7 @@ export const TranscriptEditSchema = TranscriptViewSchema.extend({
     }),
   ),
   notices: z.array(z.string()).optional(),
+  nearbyCaptions: NearbyCaptionsSchema.optional(),
   /** The pauses Tighten kept, because a clip over them can't be cut there. */
   left: z.number().optional(),
 });
@@ -439,8 +441,12 @@ export const MediaListSchema = z.object({ media: z.array(MediaClipSchema) });
 export const MediaSourcesPageSchema = z.object({
   limit: z.number().int().min(1).max(100).default(25),
   offset: z.number().int().nonnegative().default(0),
-  /** Only the media this composition file places. Asking for a video's proxy starts making it. */
-  composition: z.string().min(1).optional(),
+  /** Asking for a video's proxy starts making it. */
+  composition: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Only the media this composition file places"),
 });
 
 export const HistoryPageSchema = z.object({

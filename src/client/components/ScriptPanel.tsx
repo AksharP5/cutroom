@@ -59,6 +59,7 @@ import {
   useTimeline,
 } from "../edit/timeline";
 import { transport, velocity } from "../edit/transport";
+import { keepCaptionLines } from "../edit/nearbyCaptions";
 import { frameTime } from "../../shared/timeline/time";
 import { durationLabel } from "../home";
 import { DRAG_THRESHOLD } from "../timeline/gesture";
@@ -72,6 +73,7 @@ import {
 import { ValueCell } from "../edit/inspector/ValueField";
 import { useFps, useWorkspace } from "../workspace";
 import { findInScript } from "./scriptFind";
+import { findRepeats } from "../../shared/repeats";
 
 function readJob(projectId: string) {
   try {
@@ -376,6 +378,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     { status: "unavailable" }
   > | null>(null);
   const [panelBusy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [pendingLayout, setPendingLayout] = useState<{
     transcriptId: string;
     change: CaptionLayout;
@@ -383,6 +386,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   const busy = panelBusy || !!pendingLayout;
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
+  const [readError, setReadError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const anchor = useRef<ScriptWord | null>(null);
   /** The end of the selection that Shift-click, a drag, and Shift+Left/Right move. */
@@ -484,7 +488,11 @@ export const ScriptPanel = memo(function ScriptPanel({
         if (started.captions === replies.current.captions)
           setCaptions(placed.captions);
       }),
-    ]).then(() => {});
+    ]).then(
+      () => setReadError(""),
+      (error: unknown) =>
+        setReadError(error instanceof Error ? error.message : String(error)),
+    );
   }, [projectId]);
 
   // An explicit refresh starts its reads over, so one that never answers can't hold it back.
@@ -501,9 +509,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   }, [visible]);
   useEffect(() => {
     if (!visible) return;
-    void refresh().catch((error: unknown) =>
-      setError(error instanceof Error ? error.message : String(error)),
-    );
+    void refresh();
   }, [visible, refresh, revision, transcriptVersion]);
 
   const clips = useMemo(() => {
@@ -778,10 +784,15 @@ export const ScriptPanel = memo(function ScriptPanel({
   const findInput = useRef<HTMLInputElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
   const lastFound = useRef<ScriptWord | null>(null);
-  const matches = useMemo(
-    () => (query === null ? [] : findInScript(words, query)),
+  const [showRepeats, setShowRepeats] = useState(false);
+  const repeats = useMemo(
+    () => (query === "" ? findRepeats(words.filter((word) => !word.cut)) : []),
     [words, query],
   );
+  const matches = useMemo(() => {
+    if (query === null) return [];
+    return showRepeats ? repeats : findInScript(words, query);
+  }, [words, query, showRepeats, repeats]);
   const foundAt = matches.findIndex(
     (match) =>
       match.length === selectedWords.length &&
@@ -791,12 +802,14 @@ export const ScriptPanel = memo(function ScriptPanel({
     buttons.current?.[word.index]?.scrollIntoView({ block: "center" });
   function find(text: string) {
     setQuery(text);
+    setShowRepeats(false);
     lastFound.current = null;
     const first = findInScript(words, text)[0]?.[0];
     if (first) showWord(first);
   }
   function closeFind() {
     setQuery(null);
+    setShowRepeats(false);
     findButton.current?.focus();
   }
   function stepFound(step: 1 | -1) {
@@ -1085,6 +1098,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   async function transcribe() {
     if (!selectedClip || busy || job?.status === "running") return;
     setBusy(true);
+    setStarting(true);
     setError("");
     setPollError("");
     try {
@@ -1099,6 +1113,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       setError(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
+      setStarting(false);
     }
   }
 
@@ -1132,18 +1147,25 @@ export const ScriptPanel = memo(function ScriptPanel({
           SourceSchema,
         );
         let entry: string | null = null;
-        const { removed, revision, notices, ...view } = await api(
-          `/projects/${projectId}/transcripts/${active.id}/cuts`,
-          TranscriptEditSchema,
-          json("POST", {
-            ...input,
-            ...(wordIds.length && { wordIds }),
-            expectedVersion: source.version,
-          }),
-          (headers) => {
-            entry = headers.get(EDIT_HISTORY_HEADER);
-          },
-        );
+        const { fps, frame } = transport.use.getState();
+        const { removed, revision, notices, nearbyCaptions, ...view } =
+          await api(
+            `/projects/${projectId}/transcripts/${active.id}/cuts`,
+            TranscriptEditSchema,
+            json("POST", {
+              ...input,
+              ...(wordIds.length && { wordIds }),
+              expectedVersion: source.version,
+              captionTimes: [
+                frameTime(frame, fps),
+                word?.timelineStart ?? [],
+              ].flat(),
+            }),
+            (headers) => {
+              entry = headers.get(EDIT_HISTORY_HEADER);
+            },
+          );
+        if (nearbyCaptions) keepCaptionLines(revision, nearbyCaptions);
         const middle =
           word && word.timelineStart !== null && word.timelineEnd !== null
             ? (word.timelineStart + word.timelineEnd) / 2
@@ -1370,13 +1392,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 aria-label="Refresh media clips"
                 data-tip="Refresh media clips"
                 disabled={busy}
-                onClick={() =>
-                  void reread().catch((error: unknown) =>
-                    setError(
-                      error instanceof Error ? error.message : String(error),
-                    ),
-                  )
-                }
+                onClick={() => void reread()}
               >
                 <ArrowClockwise size={14} />
               </button>
@@ -1390,7 +1406,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             onClick={() => void transcribe()}
           >
             <Waveform />
-            {busy || job?.status === "running"
+            {starting || job?.status === "running"
               ? "Transcribing…"
               : "Transcribe locally"}
           </button>
@@ -1433,9 +1449,9 @@ export const ScriptPanel = memo(function ScriptPanel({
           </button>
         </div>
       )}
-      {(error || pollError) && (
+      {(error || readError || pollError) && (
         <div className="inline-error" role="alert">
-          <p>{error || pollError}</p>
+          <p>{error || readError || pollError}</p>
           {selectedWords.length > 0 && (
             <button className="text-button" onClick={askAboutSelection}>
               Ask agent about this edit
@@ -1572,7 +1588,22 @@ export const ScriptPanel = memo(function ScriptPanel({
                     else stepFound(event.shiftKey ? -1 : 1);
                   }}
                 />
-                {query.trim() && (
+                {(repeats.length > 0 || showRepeats) && (
+                  <button
+                    className="text-button"
+                    aria-pressed={showRepeats}
+                    data-tip="Words said twice in a row"
+                    onClick={() => {
+                      setShowRepeats(!showRepeats);
+                      lastFound.current = null;
+                      const first = repeats[0]?.[0];
+                      if (!showRepeats && first) showWord(first);
+                    }}
+                  >
+                    Repeats
+                  </button>
+                )}
+                {(query.trim() || showRepeats) && (
                   <span role="status">
                     {foundAt >= 0
                       ? `${foundAt + 1} of ${matches.length}`

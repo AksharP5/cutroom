@@ -72,6 +72,7 @@ import {
   nearestEditPoint,
   pruneSelection,
   selectAll,
+  selectedSpan,
   selectionAtPlayhead,
   selectionFromPlayhead,
 } from "./selection";
@@ -838,7 +839,7 @@ export function ProjectTimeline({
           title={`${openFx.name ?? "Track"} effects`}
           onClose={() => setFxTrack(null)}
         >
-          <div className="clip-inspector">
+          <div className="track-fx">
             <FxRack
               fx={openFx.fx}
               onChange={(label, fx) =>
@@ -1062,6 +1063,10 @@ export function ProjectTimeline({
                     label: "Fit timeline",
                     keys: keymap.viewZoomSubZoomToFit.keys[0],
                     run: () => runAction("viewZoomSubZoomToFit"),
+                  },
+                  {
+                    action: "cutroomZoomToSelection",
+                    disabled: !selectedSpan(view.timeline, selection),
                   },
                 ],
             anchor,

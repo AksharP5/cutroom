@@ -36,7 +36,7 @@ for (const ending of ["cancel", "conflict", "all fail"]) {
       if (${ending === "cancel"} && outputPath.includes('camera')) {
         console.log('CUTROOM_RENDER:'+JSON.stringify({type:'progress',progress:50,stage:'Capturing frames'}));
         setInterval(()=>{},1000);
-      } else console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
+      } else console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete',encoder:'libx264',gpuFailure:'No NVENC'}));`,
     );
     const workers = createRenderWorkers({
       scratchDir: join(root, "scratch"),
@@ -94,6 +94,10 @@ for (const ending of ["cancel", "conflict", "all fail"]) {
         expect(job.files).toEqual([]);
       } else {
         expect(await readFile(join(root, "cut.mp4"), "utf8")).toBe("video");
+        expect(job.angles?.[0]).toMatchObject({
+          encoder: "libx264",
+          gpuFailure: "No NVENC",
+        });
         if (ending === "cancel") {
           expect(job.status).toBe("cancelled");
           expect(results).toEqual(["complete", "cancelled", "cancelled"]);
@@ -198,6 +202,39 @@ test("a finished export moves into place and leaves no scratch beside it", async
       "worker.mjs",
     ]);
     expect(await readdir(join(root, "scratch"))).toEqual([]);
+  } finally {
+    await workers.cancelAll();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an export saved elsewhere finishes when the project's own renders folder cannot be written", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-export-elsewhere-"));
+  const workerPath = join(root, "worker.mjs");
+  await writeFile(
+    workerPath,
+    `import {writeFile} from 'node:fs/promises';let raw='';for await(const chunk of process.stdin)raw+=chunk;await writeFile(JSON.parse(raw).outputPath,'video');console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
+  );
+  const workers = createRenderWorkers({
+    scratchDir: join(root, "scratch"),
+    workerPath,
+  });
+  try {
+    const state = workers.start(
+      {
+        project: { id: "test", dir: root },
+        outputPath: join(root, "deleted", "internal.mp4"),
+        format: "mp4",
+        fps: { num: 30, den: 1 },
+        quality: "standard",
+        jobId: "test",
+      },
+      { filename: "Cut.mp4", directory: root, range: null },
+    );
+    await until(() => state.status !== "rendering");
+    expect(state.error).toBeUndefined();
+    expect(state.status).toBe("complete");
+    expect(await readFile(join(root, "Cut.mp4"), "utf8")).toBe("video");
   } finally {
     await workers.cancelAll();
     await rm(root, { recursive: true, force: true });

@@ -493,6 +493,15 @@ test("the source viewer sounds its own file: shuttle, drags, steps and K with L,
         ...["-c:v", "libx264", "-pix_fmt", "yuv420p"],
         join(directory, "mute.mp4"),
       ]);
+      await exec("ffmpeg", [
+        ...["-v", "error", "-f", "lavfi"],
+        ...["-i", "sine=frequency=1000:sample_rate=48000:duration=4"],
+        ...["-itsoffset", "0.5", "-f", "lavfi"],
+        ...["-i", "testsrc=size=160x120:rate=30:duration=3"],
+        ...["-fps_mode", "passthrough", "-c:v", "libx264"],
+        ...["-pix_fmt", "yuv420p", "-c:a", "aac"],
+        join(directory, "late.mp4"),
+      ]);
     },
   });
   const source = page.getByRole("group", { name: "Source" });
@@ -629,6 +638,17 @@ test("the source viewer sounds its own file: shuttle, drags, steps and K with L,
   await expect.poll(() => peakOver(page, 100)).toBeGreaterThan(0.05);
   await page.keyboard.press("k");
   await page.keyboard.press("Shift+S");
+
+  // A picture that starts half a second into its sound hears the sound under it.
+  await expect(row("late.mp4")).toHaveAttribute("draggable", "true");
+  await row("late.mp4").dblclick();
+  await viewer.click();
+  await expect
+    .poll(async () => {
+      const { low } = await reads(() => page.keyboard.press("ArrowRight"));
+      return low - (await frame()) * 1600;
+    })
+    .toBe(24_000);
 
   // A source with no sound stays silent.
   await expect(row("mute.mp4")).toHaveAttribute("draggable", "true");

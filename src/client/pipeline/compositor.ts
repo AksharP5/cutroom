@@ -270,6 +270,7 @@ export function pictureLayer(
       height,
       bars,
     },
+    ...(!layer.zoom && { offset: { x: layer.x, y: layer.y } }),
   };
   return {
     clipId,

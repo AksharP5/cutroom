@@ -34,6 +34,7 @@ import {
 import type { Project } from "../../shared/project";
 import type { ReviewItem } from "../../shared/review";
 import { ApiError, api, json } from "../api";
+import { EventStream } from "../eventStream";
 import { useWorkspace } from "../workspace";
 import { EditorToolsContext } from "../edit/editorTools";
 import { keymap, runAction } from "../keymap";
@@ -258,8 +259,9 @@ export function ChatPanel({
       .then((value) => {
         if (!cancelled) setAlwaysAllow(value.alwaysAllowCutroomEdits);
       })
-      .catch((error) => {
-        if (!cancelled) setError(String(error));
+      .catch((error: unknown) => {
+        if (!cancelled)
+          setError(error instanceof Error ? error.message : String(error));
       });
     return () => {
       cancelled = true;
@@ -342,16 +344,14 @@ export function ChatPanel({
   pendingDraft.current = { version: 1, text: draft, attachments, skillChoices };
 
   useEffect(() => {
-    setSkillChoices((previous) => {
-      const named = Object.entries(previous);
-      if (!named.length) return previous;
-      const mentions = skillMentions(draft);
-      const remaining = named.filter(([name]) => mentions.has(name));
-      return remaining.length === named.length
-        ? previous
-        : Object.fromEntries(remaining);
-    });
-  }, [draft]);
+    const named = Object.entries(skillChoices);
+    const mentions = skillMentions(draft);
+    const remaining = named.filter(([name]) => mentions.has(name));
+    // An update that changes nothing still counts towards React's limit, and a fast burst of
+    // typing that reaches it loses a letter.
+    if (remaining.length !== named.length)
+      setSkillChoices(Object.fromEntries(remaining));
+  }, [draft, skillChoices]);
 
   const saveDraft = useCallback(() => {
     try {
@@ -488,7 +488,7 @@ export function ChatPanel({
   useEffect(() => {
     if (!sessionId) return;
     const openedView = view.current;
-    const source = new EventSource(
+    const source = new EventStream(
       `/api/cutroom/agents/sessions/${encodeURIComponent(sessionId)}/events`,
     );
     let pending: AgentEvent[] = [];
@@ -514,7 +514,7 @@ export function ChatPanel({
       if (events.some((event) => event.type === "status"))
         void loadSessions().catch(() => {});
     };
-    source.onmessage = (message) => {
+    source.listen("message", (message) => {
       if (closed) return;
       let value: unknown;
       try {
@@ -540,7 +540,7 @@ export function ChatPanel({
       frame = requestAnimationFrame(flush);
       // Background windows can suspend animation frames; still consume native output.
       timer = setTimeout(flush, 50);
-    };
+    });
     return () => {
       closed = true;
       source.close();
@@ -1029,7 +1029,11 @@ export function ChatPanel({
                 json("PATCH", { alwaysAllowCutroomEdits: false }),
               )
                 .then(() => setAlwaysAllow(false))
-                .catch((error) => setError(String(error)));
+                .catch((error: unknown) =>
+                  setError(
+                    error instanceof Error ? error.message : String(error),
+                  ),
+                );
             }}
           >
             Revoke

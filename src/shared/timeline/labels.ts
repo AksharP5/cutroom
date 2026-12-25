@@ -588,16 +588,18 @@ export function editLabel(
             );
           if (command.carve !== undefined)
             details.push(`${pending ? "Carve" : "Carved"} under voices`);
+          if (command.automation !== undefined)
+            details.push(
+              command.automation === null
+                ? `${pending ? "Clear" : "Cleared"} audio automation`
+                : `${pending ? "Edit" : "Edited"} volume automation`,
+            );
           // The app names these edits itself, down to the effect.
           if (tense !== "history" || parts.length) parts.push(...details);
-          if (pending && command.automation !== undefined)
-            parts.push(
-              command.automation === null
-                ? "Clear audio automation"
-                : "Edit volume automation",
-            );
           return `${parts.join("; ") || (pending ? fallback : "")}${named && (pending || parts.length) ? ` for ${target([command.clipId])}` : ""}`;
         }
+        case "recordMove":
+          return `${pending ? "Record" : "Recorded"} a move${named ? ` on ${target([command.clipId])}` : ""}`;
         case "setKeyframe":
         case "removeKeyframe":
         case "moveKeyframe": {

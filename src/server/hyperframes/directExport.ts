@@ -7,6 +7,7 @@ import {
   displaySize,
   extractMediaMetadata,
   getEncoderPreset,
+  hdrCanvasColourFilters,
   isHdrColorSpace,
   parseMasterFxChain,
   runFfmpeg,
@@ -39,6 +40,7 @@ import type { CubeLut3D } from "@hyperframes/core/color-luts";
 import type { BlendMode } from "../../shared/timeline/elementStyle.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
+import { regionMask } from "./regionMask.ts";
 import { vignetteMask } from "./vignette.ts";
 import { NVENC, NvencError, nvencReason } from "./nvenc.ts";
 import {
@@ -47,11 +49,17 @@ import {
   sourcePartCache,
   validSourcePart,
 } from "./sourcePartCache.ts";
-import type { DirectPlan, Placement, SourceSegment } from "./directSchema.ts";
+import type {
+  DirectPlan,
+  Finish,
+  Placement,
+  SourceSegment,
+} from "./directSchema.ts";
 import {
   contentRect,
   cropSize,
   placeOnFrame,
+  roundedCorners,
   seeThrough,
   visibleRect,
   wholePixels,
@@ -85,12 +93,23 @@ type MediaInput = {
   video?: {
     metadata: VideoMetadata;
     source: SourcePictures;
+    /** The filters that tone map HDR as the browser path does. */
+    toneMap?: string[];
     revision?: string;
   };
 };
 /** A run with its file on disk and, when graded, the baked grade FFmpeg reads. */
 /** A run as one picture; the pictures beneath it are pieces of their own. */
-type Picture = Omit<SourceSegment, "under" | "overlays">;
+type Picture = Omit<
+  SourceSegment,
+  "under" | "overlays" | "underFinish" | "finish"
+>;
+type Mask = { path: string; digest: string };
+/** A finish with what FFmpeg reads for it: a grade's lookups, or a box's mask. */
+type FinishStep =
+  | { cubes: string[] }
+  | (Extract<Finish, { box: unknown }> &
+      Omit<ReturnType<typeof regionMask>, "mask"> & { mask: Mask });
 type Piece = Picture &
   MediaInput & {
     /** Lookups for the clip's grade, and the adjustments above it when they follow at once. */
@@ -100,7 +119,9 @@ type Piece = Picture &
     foregrounds?: (TitleLayer | Piece)[];
     adjustmentCubes: string[];
     overTitleCubes: string[];
-    mask?: { path: string; digest: string };
+    mask?: Mask;
+    underFinish?: FinishStep[];
+    finish?: FinishStep[];
     /** The pictures beneath this one that still show, bottom-up. */
     under?: Piece[];
   };
@@ -210,7 +231,7 @@ export async function prepareDirectExport(
       .catch(() => undefined);
     if (!path) return { reason: `${src} is not a file in the project` };
     // The server read the still's header when it planned the export.
-    if (still) return { path };
+    if (still) return { path: still.painted ?? path };
     signal.throwIfAborted();
     // Bind the cache to the file both probes read, before either can retain a result.
     const before = cacheSources.has(src)
@@ -228,13 +249,17 @@ export async function prepareDirectExport(
     if (size.width * height !== size.height * width)
       return { reason: `${src} is not the shape it was planned at` };
     if (
-      isHdrColorSpace(metadata.colorSpace) ||
-      (cutout
+      cutout
         ? !metadata.hasAlpha || metadata.videoCodec !== "prores"
         : metadata.hasAlpha ||
-          ["vp8", "vp9", "prores"].includes(metadata.videoCodec))
+          ["vp8", "vp9", "prores"].includes(metadata.videoCodec)
     )
-      return { reason: `${src} needs HDR or alpha compositing` };
+      return { reason: `${src} needs alpha compositing` };
+    const toneMap = isHdrColorSpace(metadata.colorSpace)
+      ? await hdrCanvasColourFilters(path, metadata)
+      : undefined;
+    if (toneMap === null)
+      return { reason: `${src} is HDR, and this FFmpeg cannot tone map it` };
     const source = await sourcePictures(path, {
       projectDir: cutout ? undefined : projectDir,
       signal,
@@ -246,7 +271,7 @@ export async function prepareDirectExport(
       before && before.revision === after?.revision
         ? before.revision
         : undefined;
-    return { path, video: { metadata, source, revision } };
+    return { path, video: { metadata, source, toneMap, revision } };
   };
   const sources = new Map<string, MediaInput>();
   const uses = new Map(layers.map((layer) => [layer.src, layer]));
@@ -279,11 +304,21 @@ export async function prepareDirectExport(
   // parsed once if a fold needs it. Write one cube per distinct run for its FFmpeg parts. Drop
   // each parsed cube after its last stack, and delete its file unless a run uses it alone.
   const baked = new Map<string, string>();
-  const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
-    ...(grade ? [grade] : []),
-    ...(adjustments ?? []),
-    ...(overTitle ?? []),
+  const finishes = segments.flatMap(({ underFinish, finish }) => [
+    ...(underFinish ?? []),
+    ...(finish ?? []),
   ]);
+  const finishGrades = finishes.flatMap((step) =>
+    "grade" in step ? [step.grade] : [],
+  );
+  const grades = [
+    ...layers.flatMap(({ grade, adjustments, overTitle }) => [
+      ...(grade ? [grade] : []),
+      ...(adjustments ?? []),
+      ...(overTitle ?? []),
+    ]),
+    ...finishGrades,
+  ];
   for (const grade of grades) {
     const key = JSON.stringify(grade);
     if (baked.has(key)) continue;
@@ -321,9 +356,10 @@ export async function prepareDirectExport(
   };
   const pending = new Map<string, number>();
   const distinct = new Map(
-    layers
-      .flatMap((segment) => Object.values(stacksOf(segment)))
-      .map((stack) => [JSON.stringify(stack), stack]),
+    [
+      ...layers.flatMap((segment) => Object.values(stacksOf(segment))),
+      ...finishGrades.map((grade) => [grade]),
+    ].map((stack) => [JSON.stringify(stack), stack]),
   );
   for (const stack of distinct.values())
     for (const key of new Set(stack.map((grade) => JSON.stringify(grade))))
@@ -391,24 +427,53 @@ export async function prepareDirectExport(
     }
     return paths;
   };
-  const masks = new Map<string, NonNullable<Piece["mask"]>>();
+  const masks = new Map<string, Mask>();
+  /** Writes a mask once for every run that draws with it. */
+  const saveMask = async (data: Buffer) => {
+    const digest = createHash("sha256").update(data).digest("hex");
+    const saved = masks.get(digest);
+    if (saved) return saved;
+    const path = join(workDir, "grades", `${masks.size}.yuv`);
+    if (!masks.size) await mkdir(join(workDir, "grades"), { recursive: true });
+    await writeFile(path, data);
+    const mask = { path, digest };
+    masks.set(digest, mask);
+    return mask;
+  };
+  const vignettes = new Map<string, Mask>();
+  const boxes = new Map<
+    string,
+    Omit<Extract<FinishStep, { mask: Mask }>, "box" | "fade">
+  >();
+  const finishSteps = async (steps: Finish[] = []) => {
+    const drawn: FinishStep[] = [];
+    for (const step of steps) {
+      if ("grade" in step) {
+        drawn.push({ cubes: await lookups([step.grade]) });
+        continue;
+      }
+      const key = JSON.stringify(step.box);
+      let drawing = boxes.get(key);
+      if (!drawing) {
+        const { mask, ...parts } = regionMask(step.box, plan);
+        drawing = { ...parts, mask: await saveMask(mask) };
+        boxes.set(key, drawing);
+      }
+      drawn.push({ ...step, ...drawing });
+    }
+    return drawn;
+  };
   const piece = async (segment: Picture): Promise<Piece> => {
     const { cubes, adjustmentCubes, overTitleCubes } = stacksOf(segment);
     let mask;
     if (segment.vignette) {
       const key = JSON.stringify(segment.vignette);
-      mask = masks.get(key);
+      mask = vignettes.get(key);
       if (!mask) {
-        const data = vignetteMask(plan.width, plan.height, segment.vignette);
-        const path = join(workDir, "grades", `${masks.size}.yuv`);
-        if (!masks.size)
-          await mkdir(join(workDir, "grades"), { recursive: true });
-        await writeFile(path, data);
-        mask = {
-          path,
-          digest: createHash("sha256").update(data).digest("hex"),
-        };
-        masks.set(key, mask);
+        mask = await saveMask(
+          vignetteMask(plan.width, plan.height, segment.vignette),
+        );
+        vignettes.set(key, mask);
       }
     }
     return {
@@ -427,8 +492,12 @@ export async function prepareDirectExport(
     const overlays = [];
     for (const layer of overlaysOf(segment) ?? [])
       overlays.push(typeof layer === "string" ? layer : await piece(layer));
+    const underFinish = await finishSteps(segment.underFinish);
+    const finish = await finishSteps(segment.finish);
     pieces.push({
       ...(await piece(segment)),
+      underFinish,
+      finish,
       ...(under.length && { under }),
       ...(overlays.length && { overlays }),
     });
@@ -467,10 +536,12 @@ const graphPath = (path: string) =>
 const gradeLookup = (cube: string) =>
   `lut3d=file=${graphPath(cube)}:interp=trilinear`;
 
+const decoded = "scale=flags=accurate_rnd+full_chroma_int";
+
 const gradeFilters = (cubes: string[], cutout = false) =>
   cubes.length
     ? [
-        "scale=flags=accurate_rnd+full_chroma_int",
+        decoded,
         cutout ? "format=gbrap" : "format=gbrp",
         ...cubes.map(gradeLookup),
       ]
@@ -652,6 +723,118 @@ const deliveryTags =
   "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
 const delivered = [deliveryMatrix, deliveryFormat, deliveryTags];
 
+/** How many times smaller a picture can be before a Gaussian this wide shows it. */
+const shrinkFor = (sigma: number) =>
+  2 ** Math.max(0, Math.floor(Math.log2(sigma / 2)));
+
+/**
+ * The finished picture labelled `from` with blur and highlight boxes drawn on it and the grades above
+ * them, in order, labelled `to`: each box's part of the picture, blurred then darkened, merged by its
+ * mask, whose strength follows the box's fade.
+ */
+function finishChains(
+  piece: Piece,
+  steps: FinishStep[],
+  from: string,
+  to: string,
+  openMask: (mask: Mask, size: { width: number; height: number }) => number,
+  { fps, width, height }: EncodePart,
+) {
+  const rate = `${fps.num}/${fps.den}`;
+  const frames = piece.end - piece.start;
+  const timed = `${from}t`;
+  const chains = [`[${from}]settb=${fps.den}/${fps.num},setpts=N[${timed}]`];
+  let below = timed;
+  for (const [order, step] of steps.entries()) {
+    const name = (part: string) => `${from}${order}${part}`;
+    const next = order === steps.length - 1 ? to : name("n");
+    if ("cubes" in step) {
+      chains.push(
+        `[${below}]${[...gradeFilters(step.cubes), ...delivered].join(",")}[${next}]`,
+      );
+      below = next;
+      continue;
+    }
+    const { area, reads, box } = step;
+    const cut = ({ x, y, width, height }: typeof area) =>
+      `crop=${width}:${height}:${x}:${y}`;
+    const part = area.width !== width || area.height !== height;
+    const light = 1 - box.dim;
+    const shrink = shrinkFor(box.blur);
+    const small = {
+      width: Math.ceil(reads.width / shrink),
+      height: Math.ceil(reads.height / shrink),
+    };
+    // Past the frame's edge the browser blurs the picture mirrored.
+    const edge = Math.min(
+      Math.ceil((3 * box.blur) / shrink),
+      small.width,
+      small.height,
+    );
+    const effect = [
+      ...(part ? [cut(reads)] : []),
+      ...(box.blur
+        ? [
+            ...(shrink > 1
+              ? [`scale=${small.width}:${small.height}:flags=area`]
+              : []),
+            "format=yuv444p",
+            `pad=${small.width + 2 * edge}:${small.height + 2 * edge}:${edge}:${edge}`,
+            `fillborders=${Array(4).fill(edge).join(":")}:mirror`,
+            `gblur=sigma=${box.blur / shrink}:steps=3`,
+            `crop=${small.width}:${small.height}:${edge}:${edge}`,
+            `scale=${reads.width}:${reads.height}:flags=bicubic`,
+            deliveryFormat,
+          ]
+        : []),
+      ...(box.effect === "highlight" && box.dim
+        ? [
+            `lutyuv=y='round(16+(val-16)*${light})':u='round(128+(val-128)*${light})':v='round(128+(val-128)*${light})'`,
+          ]
+        : []),
+      ...(part
+        ? [
+            cut({
+              ...area,
+              x: area.x - reads.x,
+              y: area.y - reads.y,
+            }),
+          ]
+        : []),
+    ].join(",");
+    const mask = openMask(step.mask, area);
+    const strength = step.fade && name("s");
+    if (step.fade) {
+      const at = piece.start - step.fade.start;
+      const values = step.fade.opacity
+        .slice(at, at + frames)
+        .map((value) => value * 255);
+      const value = curve(values, "N", 0, 0.5);
+      chains.push(
+        `color=black:s=2x2:r=${rate},format=yuv420p,trim=end_frame=${frames},geq=lum=${value}:cb=${value}:cr=${value},${deliveryTags},scale=${area.width}:${area.height}:flags=neighbor[${name("f")}]`,
+        `[${name("f")}][${mask}:v]blend=all_mode=multiply[${strength}]`,
+      );
+    }
+    const by = `[${strength ?? `${mask}:v`}]`;
+    if (part)
+      chains.push(
+        `[${below}]${deliveryFormat},split=3[${name("k")}][${name("a")}][${name("b")}]`,
+        `[${name("a")}]${cut(area)}[${name("c")}]`,
+        `[${name("b")}]${effect}[${name("e")}]`,
+        `[${name("c")}][${name("e")}]${by}maskedmerge[${name("m")}]`,
+        `[${name("k")}][${name("m")}]overlay=x=${area.x}:y=${area.y},${deliveryTags}[${next}]`,
+      );
+    else
+      chains.push(
+        `[${below}]${deliveryFormat},split[${name("k")}][${name("b")}]`,
+        `[${name("b")}]${effect}[${name("e")}]`,
+        `[${name("k")}][${name("e")}]${by}maskedmerge,${deliveryTags}[${next}]`,
+      );
+    below = next;
+  }
+  return chains;
+}
+
 /**
  * The filter graph that draws a placed picture as the browser composites it: cropped in its box,
  * scaled, rotated and moved about the frame's centre, faded by its opacity, over the page colour
@@ -703,39 +886,54 @@ function placed({
   translucent?: boolean;
 }) {
   const content = contentRect(fit, picture, frame);
-  const shown = visibleRect(content, placement.crop, frame);
-  if (!shown)
+  const visible = visibleRect(content, placement.crop, frame);
+  if (!visible)
     throw new Error("A placed clip with nothing visible was planned.");
   const across = (content.right - content.left) / picture.width;
   const down = (content.bottom - content.top) / picture.height;
   // Round each source edge independently. An Inset can cut between samples even though
   // its destination below lands on whole pixels.
-  const x = Math.round((shown.left - content.left) / across);
-  const y = Math.round((shown.top - content.top) / down);
+  const x = Math.round((visible.left - content.left) / across);
+  const y = Math.round((visible.top - content.top) / down);
   const crop = {
     x,
     y,
-    width: Math.round((shown.right - content.left) / across) - x,
-    height: Math.round((shown.bottom - content.top) / down) - y,
+    width: Math.round((visible.right - content.left) / across) - x,
+    height: Math.round((visible.bottom - content.top) / down) - y,
   };
   // Unrotated on whole pixels, it is resized to its box and laid there with no warp.
-  const target = moves ? null : wholePixels(placement, shown, frame);
+  const landing = moves ? null : wholePixels(placement, visible, frame);
   // Resample once to about the size it is drawn at, so the warp below moves it by less than a pixel.
   // A moving picture is shrunk to its largest size and left to the warp to enlarge, as the browser does.
   const largest = (axis: "scaleX" | "scaleY") =>
     moves
       ? Math.min(1, Math.max(...moves.map((move) => move[axis])))
       : placement[axis];
-  const size = target ?? {
+  const drawn = landing ?? {
     width: Math.max(
       1,
-      Math.round((shown.right - shown.left) * largest("scaleX")),
+      Math.round((visible.right - visible.left) * largest("scaleX")),
     ),
     height: Math.max(
       1,
-      Math.round((shown.bottom - shown.top) * largest("scaleY")),
+      Math.round((visible.bottom - visible.top) * largest("scaleY")),
     ),
   };
+  const { radius } = placement;
+  const shadow =
+    placement.shadow && castShadow(index, placement.shadow, drawn, visible);
+  const cast = shadow ?? { size: drawn, shown: visible };
+  const laid = landing && {
+    ...cast.size,
+    left: landing.left - (shadow?.left ?? 0),
+    top: landing.top - (shadow?.top ?? 0),
+  };
+  const soft =
+    placement.blur &&
+    softened(placement.blur, cast.size, cast.shown, laid, frame);
+  // From here on, the picture is the sheet it lies on with its shadow and the reach of its blur.
+  const { size, shown } = soft || cast;
+  const target = soft ? soft.target : laid;
   const canvas = {
     width: Math.max(size.width, frame.width) + 2 * MARGIN,
     height: Math.max(size.height, frame.height) + 2 * MARGIN,
@@ -776,6 +974,9 @@ function placed({
   const fills =
     !!inside &&
     opaque &&
+    !radius &&
+    !shadow &&
+    !soft &&
     !inside.left &&
     !inside.top &&
     inside.right === frame.width &&
@@ -788,8 +989,10 @@ function placed({
         ]
       : [];
   // Resampled as it is, a clear pixel's own colour would bleed into the edge beside it.
-  const weigh = (filter: "premultiply" | "unpremultiply") =>
-    translucent ? [`${filter}=inplace=1`] : [];
+  const weigh = (
+    filter: "premultiply" | "unpremultiply",
+    clear = translucent,
+  ) => (clear ? [`${filter}=inplace=1`] : []);
   const picturePart = [
     ...before,
     ...(grading.length
@@ -803,8 +1006,28 @@ function placed({
     crop.height !== picture.height
       ? [`crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}`]
       : []),
-    ...(size.width !== crop.width || size.height !== crop.height
-      ? [`scale=${size.width}:${size.height}:flags=bicubic`]
+    ...(drawn.width !== crop.width || drawn.height !== crop.height
+      ? [`scale=${drawn.width}:${drawn.height}:flags=bicubic`]
+      : []),
+    ...(radius
+      ? [
+          // Every channel is weighed by its alpha already when the picture has its own.
+          `null[r${index}];color=s=${drawn.width}x${drawn.height}:r=${rate},format=gbrap,trim=end_frame=1,geq=${["r", "g", "b", "a"].map((channel) => `${channel}='${translucent || channel === "a" ? roundedCorners(radius, visible, drawn, frame) : 255}'`).join(":")}[e${index}];[r${index}][e${index}]blend=${translucent ? "all" : "c3"}_mode=multiply`,
+        ]
+      : []),
+    ...(shadow
+      ? [
+          ...weigh("unpremultiply"),
+          shadow.filter,
+          ...(target && !soft ? [] : weigh("premultiply", true)),
+        ]
+      : []),
+    ...(soft
+      ? [
+          // A blurred edge fades out with its colour, weighed by its alpha.
+          ...(shadow ? [] : weigh("premultiply", !!radius && !translucent)),
+          ...soft.filters,
+        ]
       : []),
     ...(target
       ? []
@@ -815,7 +1038,7 @@ function placed({
           warp(corners),
           `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
         ]),
-    ...weigh("unpremultiply"),
+    ...weigh("unpremultiply", !!soft || (shadow ? !target : translucent)),
     // The clip is now where it paints in the lower composite. Keep its alpha
     // while grading so the page backdrop shows through with its own colour.
     ...adjustments,
@@ -868,6 +1091,124 @@ function placed({
     // last frame has no duration, so the composite beneath ends it.
     `[${onto ?? `b${index}`}][q${index}]${[`overlay=format=gbrp${target ? `:x=${target.left}:y=${target.top}` : ""}${onto ? "" : ":shortest=1"}`, ...after].join(",")}`,
   ].join(";");
+}
+
+/**
+ * Lays a straight-alpha picture drawn at `size` for the box rectangle `rect` on a larger sheet
+ * with its shadow beneath: the size and box rectangle of the sheet, where the picture lies on it,
+ * and the filter. The first frame casts the shadow of the whole run.
+ */
+function castShadow(
+  index: number,
+  { x, y, blur, color }: NonNullable<Placement["shadow"]>,
+  size: { width: number; height: number },
+  rect: { left: number; top: number; right: number; bottom: number },
+) {
+  const across = size.width / (rect.right - rect.left);
+  const down = size.height / (rect.bottom - rect.top);
+  const reach = (shift: number) => Math.max(0, Math.ceil(shift + 3 * blur));
+  const left = Math.ceil(reach(-x) * across);
+  const top = Math.ceil(reach(-y) * down);
+  const sheet = {
+    width: left + size.width + Math.ceil(reach(x) * across),
+    height: top + size.height + Math.ceil(reach(y) * down),
+  };
+  const [red, green, blue, alpha = 255] = color
+    .slice(1)
+    .match(/../g)!
+    .map((channel) => Number.parseInt(channel, 16));
+  const cast = [
+    "trim=end_frame=1",
+    `pad=${sheet.width}:${sheet.height}:${left + Math.round(x * across)}:${top + Math.round(y * down)}:color=black@0`,
+    ...(blur
+      ? [`gblur=sigma=${blur * across}:sigmaV=${blur * down}:steps=4:planes=8`]
+      : []),
+    `lutrgb=r=${red}:g=${green}:b=${blue}:a=val*${alpha / 255}`,
+    "loop=loop=-1:size=1",
+    "setpts=N/FRAME_RATE/TB",
+  ];
+  return {
+    left,
+    top,
+    size: sheet,
+    shown: {
+      left: rect.left - left / across,
+      top: rect.top - top / down,
+      right: rect.left + (sheet.width - left) / across,
+      bottom: rect.top + (sheet.height - top) / down,
+    },
+    filter: `split[n${index}][h${index}];[h${index}]${cast.join(",")}[o${index}];[o${index}][n${index}]overlay=x=${left}:y=${top}:format=gbrp:shortest=1`,
+  };
+}
+
+/**
+ * A premultiplied picture blurred on a larger sheet that holds the blur's reach, as `castShadow` lays
+ * one out. A picture laid unwarped at `laid` keeps only the part of the sheet inside the frame.
+ */
+function softened(
+  blur: number,
+  size: { width: number; height: number },
+  rect: { left: number; top: number; right: number; bottom: number },
+  laid: { left: number; top: number } | null,
+  frame: { width: number; height: number },
+) {
+  const across = size.width / (rect.right - rect.left);
+  const down = size.height / (rect.bottom - rect.top);
+  // The sheet is a whole number of the smaller picture's pixels, so enlarging it moves nothing.
+  const shrink = shrinkFor(blur * Math.min(across, down));
+  const whole = (length: number) => shrink * Math.ceil(length / shrink);
+  const left = whole(3 * blur * across);
+  const top = whole(3 * blur * down);
+  const sheet = {
+    width: whole(2 * left + size.width),
+    height: whole(2 * top + size.height),
+  };
+  const small = { width: sheet.width / shrink, height: sheet.height / shrink };
+  const filters = [
+    `pad=${sheet.width}:${sheet.height}:${left}:${top}:color=black@0`,
+    ...(shrink > 1 ? [`scale=${small.width}:${small.height}:flags=area`] : []),
+    `gblur=sigma=${(blur * across) / shrink}:sigmaV=${(blur * down) / shrink}:steps=3`,
+  ];
+  if (!laid)
+    return {
+      size: small,
+      shown: {
+        left: rect.left - left / across,
+        top: rect.top - top / down,
+        right: rect.left + (sheet.width - left) / across,
+        bottom: rect.top + (sheet.height - top) / down,
+      },
+      target: null,
+      filters,
+    };
+  // A pixel more on each side, which the enlarged edge reads.
+  const within = (start: number, length: number, limit: number) => {
+    const from = Math.min(
+      length - 1,
+      Math.max(0, Math.floor(-start / shrink) - 1),
+    );
+    const to = Math.min(length, Math.ceil((limit - start) / shrink) + 1);
+    return { from, length: Math.max(1, to - from) };
+  };
+  const x = within(laid.left - left, small.width, frame.width);
+  const y = within(laid.top - top, small.height, frame.height);
+  const kept = { width: x.length * shrink, height: y.length * shrink };
+  return {
+    size: kept,
+    shown: rect,
+    target: {
+      ...kept,
+      left: laid.left - left + x.from * shrink,
+      top: laid.top - top + y.from * shrink,
+    },
+    filters: [
+      ...filters,
+      `crop=${x.length}:${y.length}:${x.from}:${y.from}`,
+      ...(shrink > 1
+        ? [`scale=${kept.width}:${kept.height}:flags=bicubic`]
+        : []),
+    ],
+  };
 }
 
 const secondsOf = (frames: number, fps: Fps) =>
@@ -929,6 +1270,9 @@ function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
     piece.cubes.length ||
     piece.dip ||
     piece.moves ||
+    placement.radius ||
+    placement.shadow ||
+    placement.blur ||
     placement.opacity < 1
   )
     return null;
@@ -1084,6 +1428,33 @@ async function encodePartAttempt(
   const sources: string[] = [];
   const chains: string[] = [];
   const maskInputs = new Map<string, { index: number; digest: string }>();
+  /** Opens a mask as one held picture, and returns its input. */
+  const openMask = (
+    { path, digest }: Mask,
+    { width, height }: { width: number; height: number },
+  ) => {
+    const open = maskInputs.get(path);
+    if (open) return open.index;
+    const index = opened++;
+    inputs[index] = [
+      "-f",
+      "rawvideo",
+      "-pixel_format",
+      "yuv420p",
+      "-colorspace",
+      "bt709",
+      "-color_range",
+      "tv",
+      "-video_size",
+      `${width}x${height}`,
+      "-framerate",
+      rate,
+      "-i",
+      path,
+    ];
+    maskInputs.set(path, { index, digest });
+    return index;
+  };
   const checks = new Map<number, ReturnType<typeof ordinalDecode>>();
   const rate = `${fps.num}/${fps.den}`;
   const frame = { width, height };
@@ -1154,8 +1525,15 @@ async function encodePartAttempt(
     // For plain footage, do the colour conversion at source size and resize afterwards.
     if (!piece.video)
       throw new Error(`${piece.src} was planned without a presentation index.`);
-    const { metadata, source } = piece.video;
-    const size = displaySize(metadata);
+    const { metadata, source, toneMap } = piece.video;
+    const stored = displaySize(metadata);
+    const fitted =
+      piece.placement && fittedPicture(piece, piece.placement, frame);
+    // Tone mapping is slow, so a larger HDR picture shrinks first, as the preview's copy of it does.
+    const drawn = fitted?.picture ?? frame;
+    const shrunk =
+      toneMap && drawn.width <= stored.width && drawn.height <= stored.height;
+    const size = shrunk ? drawn : stored;
     const slots = picturesAt(
       directPiece(piece, fps, source),
       source,
@@ -1205,11 +1583,12 @@ async function encodePartAttempt(
       `settb=1/${fps.num}`,
       `setpts=(${slot})*${fps.den}`,
       `fps=${rate}:start_time=0`,
-      ...sdrCanvasColourFilters(metadata),
+      ...(shrunk
+        ? [`scale=${drawn.width}:${drawn.height}:flags=bicubic,setsar=1`]
+        : []),
+      ...(toneMap ?? sdrCanvasColourFilters(metadata)),
     ];
     const sampleSize = piece.placement ? frame : size;
-    const fitted =
-      piece.placement && fittedPicture(piece, piece.placement, frame);
     if (
       fitted &&
       (size.width !== fitted.picture.width ||
@@ -1318,35 +1697,24 @@ async function encodePartAttempt(
     return [composite, ...over, ...(yuv || rgb ? [] : delivered)].join(",");
   };
   for (const [index, piece] of pieces.entries()) {
-    const out = piece.mask ? `lit${index}` : `p${index}`;
-    if (piece.mask) {
-      const { path, digest } = piece.mask;
-      let mask = maskInputs.get(path);
-      if (!mask) {
-        mask = { index: opened++, digest };
-        inputs[mask.index] = [
-          "-f",
-          "rawvideo",
-          "-pixel_format",
-          "yuv420p",
-          "-colorspace",
-          "bt709",
-          "-color_range",
-          "tv",
-          "-video_size",
-          `${width}x${height}`,
-          "-framerate",
-          rate,
-          "-i",
-          path,
-        ];
-        maskInputs.set(path, mask);
-      }
+    const composited = piece.finish?.length ? `c${index}_0` : `p${index}`;
+    if (piece.finish?.length)
+      chains.push(
+        ...finishChains(
+          piece,
+          piece.finish,
+          composited,
+          `p${index}`,
+          openMask,
+          input,
+        ),
+      );
+    const out = piece.mask ? `lit${index}` : composited;
+    if (piece.mask)
       chains.push(
         `color=black:s=${width}x${height}:r=${rate},format=yuv420p,trim=end_frame=1[black${index}]`,
-        `[${out}][black${index}][${mask.index}:v]maskedmerge,${deliveryTags}[p${index}]`,
+        `[${out}][black${index}][${openMask(piece.mask, frame)}:v]maskedmerge,${deliveryTags}[${composited}]`,
       );
-    }
     const adjustments = piece.adjustmentCubes.map(gradeLookup);
     // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
@@ -1355,6 +1723,8 @@ async function encodePartAttempt(
       !!piece.foregrounds &&
       (overTitle.length > 0 ||
         piece.foregrounds.some((layer) => !("overlay" in layer)));
+    // A box under a title reads the picture as delivered.
+    const bareRgb = rgb && !piece.underFinish?.length;
     const layers = [
       ...(piece.under ?? []).map((layer) => ({
         piece: layer,
@@ -1401,7 +1771,7 @@ async function encodePartAttempt(
           )}[u${index}]`,
         );
       chains.push(`[a${index}]${ramp}[f${index}]`);
-      base = `[${without}][f${index}]${["overlay=format=gbrp", ...adjustments, ...(rgb ? [] : delivered)].join(",")}`;
+      base = `[${without}][f${index}]${["overlay=format=gbrp", ...adjustments, ...(bareRgb ? [] : delivered)].join(",")}`;
     } else {
       // Upper adjustments grade the transparent track composite, not the page behind it.
       page = overTitle.length ? layers[0]!.piece.placement?.beneath : null;
@@ -1412,7 +1782,7 @@ async function encodePartAttempt(
       base = stack(
         layers,
         adjustments,
-        rgb,
+        bareRgb,
         page ? `clear${index}` : undefined,
       );
     }
@@ -1420,7 +1790,22 @@ async function encodePartAttempt(
       chains.push(`${base}[${out}]`);
       continue;
     }
-    chains.push(`${base}[s${index}_0]`);
+    if (piece.underFinish?.length) {
+      // Boxes under a title work on the finished picture, before the title is drawn on it.
+      const bare = rgb ? `g${index}` : `s${index}_0`;
+      chains.push(
+        `${base}[u${index}_0]`,
+        ...finishChains(
+          piece,
+          piece.underFinish,
+          `u${index}_0`,
+          bare,
+          openMask,
+          input,
+        ),
+      );
+      if (rgb) chains.push(`[${bare}]${decoded},format=gbrp[s${index}_0]`);
+    } else chains.push(`${base}[s${index}_0]`);
     const finish = rgb
       ? [...overTitle, ...(page ? ["format=gbrap"] : delivered)].join(",")
       : deliveryTags;

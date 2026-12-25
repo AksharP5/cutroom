@@ -50,13 +50,22 @@ test("desktop validates the local origin and reports a missing Bun runtime witho
   });
   const baseUrl = probe.url.origin;
   await probe.stop(true);
-  await expect(
-    connectLocalServer({
-      root: process.cwd(),
-      baseUrl,
-      env: { ...process.env, CUTROOM_BUN_PATH: "/cutroom-test-no-such-bun" },
-    }),
-  ).rejects.toThrow("could not start Bun");
+  const data = await mkdtemp(join(tmpdir(), "cutroom-desktop-"));
+  try {
+    await expect(
+      connectLocalServer({
+        root: process.cwd(),
+        baseUrl,
+        env: {
+          ...process.env,
+          CUTROOM_BUN_PATH: "/cutroom-test-no-such-bun",
+          CUTROOM_DATA_DIR: data,
+        },
+      }),
+    ).rejects.toThrow("could not start Bun");
+  } finally {
+    await rm(data, { recursive: true, force: true });
+  }
 });
 
 test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(

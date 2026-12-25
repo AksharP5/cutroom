@@ -495,6 +495,7 @@ test("grades lower footage in the GPU pipeline without HTML-in-Canvas", async ({
 for (const [kind, photo] of [
   ["photo", '<img src="photo.png"'],
   ["CSS background", "<div data-photo"],
+  ["CSS background from an imported stylesheet", "<div data-imported"],
 ] as const)
   test(`shows a ${kind} that plays under an adjustment graded in the native preview`, async ({
     page,
@@ -512,13 +513,17 @@ for (const [kind, photo] of [
       "1",
       join(project.path, "photo.png"),
     ]);
+    await writeFile(
+      join(project.path, "photo.css"),
+      "[data-imported] { background: url(photo.png); }",
+    );
     const index = join(project.path, "index.html");
     const html = await readFile(index, "utf8");
     await writeFile(
       index,
       html.replace(
         '<div id="look"',
-        `<style>[data-photo] { background: url(photo.png); }</style>${photo} id="photo" class="clip" data-start="0" data-duration="3" data-track-index="1" style="position:absolute;top:0;left:0;width:140px;height:90px">${kind === "photo" ? "" : "</div>"}$&`,
+        `<style>@import "photo.css"; [data-photo] { background: url(photo.png); }</style>${photo} id="photo" class="clip" data-start="0" data-duration="3" data-track-index="1" style="position:absolute;top:0;left:0;width:140px;height:90px">${kind === "photo" ? "" : "</div>"}$&`,
       ),
     );
     await page.goto("/#project/" + project.id);

@@ -328,7 +328,7 @@ test("a title over graded footage or b-roll keeps every frame on the source, swi
   expect(broll("opacity:0.5")).toEqual([30, 60, "broll.mp4", "name", false]);
 });
 
-test("a zoom punches into a full-frame video on the source, and a zoomed title or placed clip goes to the browser", () => {
+test("a zoom punches into a full-frame or placed video on the source, and a zoomed title goes to the browser", () => {
   const title = titleAttributes(defaultTitle(fps), fps)
     .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
     .join("");
@@ -355,10 +355,14 @@ test("a zoom punches into a full-frame video on the source, and a zoomed title o
     [30, 60, "name", true],
     [60, 90, null, true],
   ]);
-  // Moved by the inspector, the picture is placed, which the zoom does not draw on.
+  // Moved by the inspector, the picture is placed, and the zoom moves it further.
   expect(
     runs([zoom, { type: "setClip", clipId: "talk", scaleX: 1.1, scaleY: 1.1 }]),
-  ).toBe('The zoom on "talk" needs the browser');
+  ).toEqual([
+    [0, 30, null, false],
+    [30, 60, "name", false],
+    [60, 90, null, false],
+  ]);
   // A zoom layer above the title magnifies the title as well. The reason names the title, not
   // the talking head's own zoom, which the source path draws.
   const push = {
@@ -378,6 +382,46 @@ test("a zoom punches into a full-frame video on the source, and a zoomed title o
       [30, 60, 'The zoom on "name" needs the browser'],
       [60, 90, null, true],
     ]);
+});
+
+test("a blur box draws on the pictures beneath it, not under a clip that hides it, and a zoom above it needs the browser", () => {
+  const video = (id: string, track: number, start: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="${3 - start}" data-media-start="0" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0, 2])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="3">${video("talk", 0, 0)}${video("broll", 2, 1)}</main></body></html>`;
+  const layer = (
+    track: number,
+    effect: "blur" | "zoom",
+    [at, duration]: [number, number],
+  ): CommandInput => ({
+    type: "insert",
+    track,
+    at,
+    clip: {
+      kind: "adjustment",
+      id: effect,
+      label: effect,
+      duration,
+      region: { effect, box: { x: 0.1, y: 0.1, width: 0.5, height: 0.5 } },
+    },
+  });
+  const plan = planDirectExport(
+    edit(html, [layer(1, "blur", [0, 90]), layer(3, "zoom", [15, 60])]),
+    fps,
+    null,
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(
+    plan.segments.map((run) => [
+      run.start,
+      run.end,
+      run.kind === "source" ? !!run.finish : run.reason,
+    ]),
+  ).toEqual([
+    [0, 15, true],
+    [15, 30, 'Blur on "blur" reads underlying footage'],
+    [30, 75, false],
+    [75, 90, false],
+  ]);
 });
 
 test("keyframed crops send only their own clip's frames to the browser, and a keyframed title keeps its layer", () => {
@@ -1187,6 +1231,10 @@ for (const [name, html] of [
   [
     "a stylesheet on video",
     page({ head: "<style>video{filter:blur(2px)}</style>" }),
+  ],
+  [
+    "a stylesheet that names the video in capitals",
+    page({ head: "<style>VIDEO[SRC]{filter:blur(2px)}</style>" }),
   ],
   [
     "a pseudo-element on the stage",

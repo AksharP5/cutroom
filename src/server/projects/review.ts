@@ -38,8 +38,15 @@ import type {
 import { HttpError } from "../../shared/errors";
 import { ProjectDocumentError, isMissing, reportEditWarning } from "./store";
 import type { ProjectStore } from "./store";
-import { clipVersions, compositionVersions, missingSignature } from "./changes";
+import { compositionVersions, missingSignature } from "./changes";
 import type { ClipVersions } from "./changes";
+import {
+  changedParts,
+  readSaved,
+  savedParts,
+  versionTarget,
+} from "./savedParts";
+import type { Saved } from "./savedParts";
 import { projectStatePath, projectWritePath } from "./path";
 import { posix } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
@@ -240,9 +247,9 @@ export function createReviewService(store: ProjectStore) {
     string,
     { raw: string | null; ledgerRaw: string | null; state: ReviewFile }
   >();
-  // Only a live save can vouch for which clips followed these cuts. Losing the
+  // Only a live save can vouch for which clips an edit carried along, and how far. Losing the
   // snapshot drops this evidence rather than guessing from another revision.
-  const shiftedByCut = new WeakMap<CutMark[], ReadonlySet<string>>();
+  const shiftedByEdit = new WeakMap<CutMark[], ReadonlyMap<string, number>>();
   const remember = (
     project: Project,
     raw: string | null,
@@ -659,19 +666,22 @@ export function createReviewService(store: ProjectStore) {
         noteIds,
       },
       changes.flatMap(({ composition, before, after, changed, baselines }) =>
-        [...changed].map((clipId) => ({
-          composition,
-          clipId,
-          label:
-            clipId === null
-              ? (label ?? `Edited ${composition} composition`)
+        [...changed].map((key) => {
+          const target = versionTarget(key);
+          return {
+            composition,
+            ...target,
+            label:
+              target.clipId === null
+                ? (label ?? `Edited ${composition} composition`)
+                : undefined,
+            before: actor
+              ? (baselines?.get(key) ?? before.get(key) ?? missingSignature)
               : undefined,
-          before: actor
-            ? (baselines?.get(clipId) ?? before.get(clipId) ?? missingSignature)
-            : undefined,
-          after: actor ? (after.get(clipId) ?? missingSignature) : undefined,
-          accepted: !actor,
-        })),
+            after: actor ? (after.get(key) ?? missingSignature) : undefined,
+            accepted: !actor,
+          };
+        }),
       ),
       batchLabels,
       movement && { ...movement, composition: changes[0]!.composition },
@@ -789,12 +799,37 @@ export function createReviewService(store: ProjectStore) {
     });
   };
 
-  const versionsFor = async (project: Project, paths: Iterable<string>) =>
+  const savedFor = async (
+    project: Project,
+    composition: string,
+    captions: ReadonlyMap<string, string>,
+  ) =>
+    readSaved(
+      project,
+      composition,
+      captions,
+      (await store.document(project)).timelines[composition],
+    );
+  const versionsFor = async (
+    project: Project,
+    ledger: Ledger,
+    paths: Iterable<string>,
+  ) =>
     new Map(
       await Promise.all(
-        [...paths].map(
-          async (path) => [path, await clipVersions(project, path)] as const,
-        ),
+        [...paths].map(async (path) => {
+          const { versions, captions } = await compositionVersions(
+            project,
+            path,
+          );
+          const parts = ledger.targets.some(
+            ({ composition, part }) =>
+              composition === path && part !== undefined,
+          )
+            ? savedParts(await savedFor(project, path, captions))
+            : [];
+          return [path, new Map([...versions, ...parts])] as const;
+        }),
       ),
     );
 
@@ -818,7 +853,7 @@ export function createReviewService(store: ProjectStore) {
         for (const composition of compositionsOf(ledger, entry))
           if (detail || composition === path) paths.add(composition);
       }
-      const versions = await versionsFor(project, paths);
+      const versions = await versionsFor(project, ledger, paths);
       const agentChanges = new Set<string>();
       const agentMarks: AgentMark[] = [];
       const steps =
@@ -844,7 +879,7 @@ export function createReviewService(store: ProjectStore) {
         }
       };
       const reviewEntries: string[] = [];
-      const humanCuts: { clipIds: string[]; marks: CutMark[] }[] = [];
+      const humanShifts = new Map<string, number>();
       const clipEdits: PlacedEdit[] = [];
       const latest = new Map<string | null, PlacedEdit>();
       const compositions = new Map<string, PlacedEdit>();
@@ -855,15 +890,8 @@ export function createReviewService(store: ProjectStore) {
         const local = compositionsOf(ledger, entry).has(path);
         if (local) reviewEntries.push(entry.id);
         if (includeShifts && local && entry.marks) {
-          const shifted = shiftedByCut.get(entry.marks);
-          if (shifted)
-            humanCuts.push({
-              clipIds: [...shifted],
-              marks: entry.marks.map(({ frame, length }) => ({
-                frame,
-                length,
-              })),
-            });
+          for (const [id, by] of shiftedByEdit.get(entry.marks) ?? [])
+            humanShifts.set(id, (humanShifts.get(id) ?? 0) + by);
         }
         if (
           !detail &&
@@ -900,7 +928,7 @@ export function createReviewService(store: ProjectStore) {
               clipId !== null &&
               (split.get(clipId) ?? 0) > (entry.through ?? 0)
             ) &&
-            sourceResolved(member, versions.get(composition)?.get(clipId));
+            sourceResolved(member, versions.get(composition));
           if (composition === path) {
             if (unresolved && !resolved) {
               // A clip the ripple only cut is marked by its cut frame, not its length.
@@ -948,7 +976,7 @@ export function createReviewService(store: ProjectStore) {
         agentChanges: [...agentChanges],
         agentMarks: agentMarks.toSorted((a, b) => a.frame - b.frame),
         reviewEntries,
-        ...(humanCuts.length && { humanCuts }),
+        ...(humanShifts.size && { humanShifts: [...humanShifts] }),
         ...(detail && {
           clipEdits: keys
             ? [...latest.values()]
@@ -1075,7 +1103,8 @@ export function createReviewService(store: ProjectStore) {
         frame?: (result: T) => number | undefined;
         marks?: (result: T) => CutMark[] | undefined;
         movement?: (result: T) => Movement | undefined;
-        shiftedClipIds?: (result: T) => ReadonlySet<string> | undefined;
+        /** Clips the edit only carried along, and by how many frames. */
+        shiftedClips?: (result: T) => ReadonlyMap<string, number> | undefined;
         unchangedClipIds?: (result: T) => ReadonlySet<string>;
         cutClipIds?: (result: T) => ReadonlySet<string>;
         origin?: string;
@@ -1088,12 +1117,16 @@ export function createReviewService(store: ProjectStore) {
         });
         composition = posix.normalize(composition.replaceAll("\\", "/"));
         let review: Awaited<ReturnType<typeof reconcileState>>;
-        let before: ClipVersions;
+        let before: ClipVersions = new Map();
+        let savedBefore: Saved | undefined;
         try {
           review = await reconcileState(project);
-          before = options.create
-            ? new Map()
-            : await clipVersions(project, composition);
+          if (!options.create) {
+            const read = await compositionVersions(project, composition);
+            before = read.versions;
+            if (token !== undefined)
+              savedBefore = await savedFor(project, composition, read.captions);
+          }
         } catch (error) {
           // Broken review metadata cannot stop repairing source or using the timeline.
           if (
@@ -1124,23 +1157,34 @@ export function createReviewService(store: ProjectStore) {
         const noteIds =
           noteId === undefined ? claimed.map((item) => item.id) : [noteId];
         const { state } = review;
-        const baselines = actor
-          ? pendingBaselines(
-              state.ledger,
-              (await readLedger(project, state.ledger)).entries,
-              composition,
-              before,
-            )
-          : new Map<string | null, string>();
+        const entries = actor
+          ? (await readLedger(project, state.ledger)).entries
+          : [];
         const { value, entry } = await work();
         try {
-          const after = await clipVersions(project, composition);
+          const { versions: after, captions } = await compositionVersions(
+            project,
+            composition,
+          );
           const changed = new Set<string | null>();
           for (const [id, sig] of after)
             if (before.get(id) !== sig) changed.add(id);
           for (const id of before.keys()) if (!after.has(id)) changed.add(id);
-          const shifted = options.shiftedClipIds?.(value);
-          for (const id of shifted ?? []) changed.delete(id);
+          // Caption words, markers and track settings are saved outside the page.
+          if (savedBefore && !changed.size) {
+            const saved = await savedFor(project, composition, captions);
+            if (!Bun.deepEquals(savedBefore, saved)) {
+              const partsBefore = savedParts(savedBefore);
+              const partsAfter = savedParts(saved);
+              for (const key of changedParts(partsBefore, partsAfter))
+                changed.add(key);
+              for (const [key, version] of partsBefore)
+                before.set(key, version);
+              for (const [key, version] of partsAfter) after.set(key, version);
+            }
+          }
+          const shifted = options.shiftedClips?.(value);
+          for (const id of shifted?.keys() ?? []) changed.delete(id);
           for (const id of options.unchangedClipIds?.(value) ?? [])
             changed.delete(id);
           const movement = options.movement?.(value);
@@ -1157,12 +1201,24 @@ export function createReviewService(store: ProjectStore) {
             (id): id is string => id !== null && !!cutClipIds?.has(id),
           );
           const marks = options.marks?.(value);
-          if (!actor && shifted?.size && marks?.every((mark) => mark.length))
-            shiftedByCut.set(marks, shifted);
+          if (!actor && shifted && marks) shiftedByEdit.set(marks, shifted);
           await recordEdits(
             project,
             state,
-            [{ composition, before, after, changed, baselines }],
+            [
+              {
+                composition,
+                before,
+                after,
+                changed,
+                baselines: pendingBaselines(
+                  state.ledger,
+                  entries,
+                  composition,
+                  before,
+                ),
+              },
+            ],
             actor,
             noteIds,
             entry,
@@ -1206,14 +1262,14 @@ export function createReviewService(store: ProjectStore) {
       includeShifts = false,
     ) =>
       serialize(project, async () => {
-        const { clipEdits = [], humanCuts } = await clipChanges(
+        const { clipEdits = [], humanShifts } = await clipChanges(
           project,
           composition,
           true,
           entries,
           includeShifts,
         );
-        return { clipEdits, humanCuts };
+        return { clipEdits, humanShifts };
       }),
     changeSummary: (project: Project, composition: string) =>
       serialize(project, () => clipChanges(project, composition, false)),
@@ -1294,7 +1350,7 @@ export function createReviewService(store: ProjectStore) {
             paths.add(member.target.composition);
           }
         }
-        const versions = await versionsFor(project, paths);
+        const versions = await versionsFor(project, ledger, paths);
         const selections = new Map<Entry, Set<number>>();
         // Accept All also settles rows whose clip is back as it was before the agent, such as a clip
         // an agent made and later removed. They show nothing to accept, but unsettled they would
@@ -1305,7 +1361,7 @@ export function createReviewService(store: ProjectStore) {
         for (const entry of entries) {
           if (entry.by !== "agent" || entry.accepted === true) continue;
           for (const member of members(ledger, entry)) {
-            const { composition: path, clipId } = member.target;
+            const { composition: path } = member.target;
             if (
               !pending(member) ||
               !versions.has(path) ||
@@ -1313,7 +1369,7 @@ export function createReviewService(store: ProjectStore) {
               (inRow && !inRow(member))
             )
               continue;
-            if (sourceResolved(member, versions.get(path)?.get(clipId))) {
+            if (sourceResolved(member, versions.get(path))) {
               if (all)
                 settled.set(
                   entry,

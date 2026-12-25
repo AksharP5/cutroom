@@ -101,7 +101,7 @@ test("first lifts persist inferred tracks on disk, with history and MCP targetin
   };
   const server = Bun.serve({
     hostname: "127.0.0.1",
-    port: 4918,
+    port: 0,
     fetch: createMcpHttpHandler({
       fetch: (url, init) => fixture.app.request(url, init),
     }),

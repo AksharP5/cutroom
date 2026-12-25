@@ -7,7 +7,7 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 - Cut and mix footage, [grade a clip or its source](docs/editing.md#colour) without losing HyperFrames effects, add a vignette to one shot or the whole video, match a camera's colours to a reference still, animate clip properties, and edit HyperFrames compositions. Select a video or audio clip and press Ctrl+D for Duration or R for Speed in the inspector.
 - Switch between a synced camera, screen and combined views with the [scene keys](docs/keyboard.md#editing) while the timeline plays. Click a scene above the video tracks to select its clips, or either angle in the viewer to inspect it. [Export](docs/editing.md#export) one view throughout without changing the cut.
 - Draw on the viewer or pin a timed comment, then send your notes to an agent.
-- Transcribe footage locally and read the [script](docs/editing.md#script) by clip or in paragraphs. Read just the edit or show cut words and restore them to the timeline. Find a phrase, or every "um", and cut them all at once. Add [captions](docs/editing.md#captions) that fit the frame and correct a caption in place.
+- Transcribe footage locally and read the [script](docs/editing.md#script) by clip or in paragraphs. Read just the edit or show cut words and restore them to the timeline. Find a phrase, every "um" or words said twice in a row, and cut them all at once. Add [captions](docs/editing.md#captions) that fit the frame and correct a caption in place.
 - [Find the beats](docs/editing.md#beats) in a song and snap cuts to them.
 - Even out dialogue levels across selected clips. Use Shift+T to [crossfade sound](docs/editing.md#transitions) and adjust the length without adding a picture dissolve. Export at -16 or -14 LUFS without changing the timeline mix.
 - Save the finished mix as a 48 kHz, 24-bit stereo WAV, with optional dialogue, music and effects stems.
@@ -43,7 +43,7 @@ Right-click a file in Media and choose **Place on top** to add B-roll without cu
 
 Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
 
-If you move or rename a project's folder, click the project on Home and choose the new place. It keeps its chats and undo history. **Open folder** also recognizes a folder moved on the same disk.
+If you move or rename a project's folder, Cutroom asks where it went, at once if the project is open and otherwise when you click it on Home. Choose the new place. It keeps its chats and undo history. **Open folder** also recognizes a folder moved on the same disk.
 
 Install and authenticate Codex or Claude Code to use the Agent panel. Type `$` in the composer to choose a native skill. Cutroom uses the provider's own configuration and shows its approvals in chat. [Agent setup and review workflow](docs/agents.md).
 

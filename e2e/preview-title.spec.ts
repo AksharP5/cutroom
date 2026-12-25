@@ -640,6 +640,84 @@ for (const failure of [
     ).toHaveText("Saved words");
   });
 
+test("a title added after a scene that is last in the page joins the paused document, and undo takes it out", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "Title after scene",
+          width: 640,
+          height: 360,
+          duration: 60,
+        },
+      })
+    ).json(),
+  );
+  await mkdir(join(project.path, "compositions"), { recursive: true });
+  await writeFile(
+    join(project.path, "compositions", "card.html"),
+    `<template><div data-composition-id="card" data-width="640" data-height="360" data-duration="10"><p id="card-words" style="color:#fff">Card</p></div></template>`,
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="60">
+<div id="background" class="clip" data-start="0" data-duration="60" data-track-index="0" style="position:absolute;inset:0;background:#335"></div>
+</main></body></html>`,
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  // An earlier title, so the new one needs no stylesheet of its own.
+  const inserted = await request.post(`${path}/commands`, {
+    data: {
+      composition: "index.html",
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "insert",
+          track: 1,
+          at: 0,
+          clip: { kind: "title", id: "intro", text: "Intro", duration: 30 },
+        },
+      ],
+    },
+  });
+  expect(inserted.ok(), await inserted.text()).toBe(true);
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      "</main>",
+      `<div id="card" class="clip" data-composition-id="card" data-composition-src="compositions/card.html" data-start="0" data-duration="10" data-track-index="0" data-width="640" data-height="360"></div>\n</main>`,
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await ready(page);
+  await eligible(page);
+  await seekFrame(page, 900);
+  // Reopened past the scene, so its host is already empty when the page is read for edits.
+  await page.reload();
+  await ready(page);
+  await eligible(page);
+  const original = await live(page);
+  const preview = page.locator("iframe[data-live]").contentFrame();
+  const title = preview.locator("[data-cutroom-title]:not(#intro)");
+  await expect(preview.locator("#card-words")).toHaveCount(0);
+
+  await page.keyboard.press("Alt+Shift+T");
+  await expect(title).toHaveText("Title");
+  await page.keyboard.press("Escape");
+  await historyStep(page, "Undo");
+  await expect(title).toHaveCount(0);
+  expect(await live(page)).toBe(original);
+  await seekFrame(page, 90);
+  await expect(preview.locator("#card-words")).toHaveText("Card");
+});
+
 test("a title added after generated captions joins the paused document, types in place and matches a fresh one", async ({
   page,
   request,
@@ -871,4 +949,102 @@ test("a title that needs a new track joins the paused document above the others,
   await historyStep(page, "Redo");
   await expect(title).toHaveText("Title");
   expect(await live(page)).toBe(original);
+});
+
+test("a project's first title joins the paused document, fades as in a fresh one, and undo and delete take it out in place", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "First title", width: 640, height: 360, duration: 10 },
+      })
+    ).json(),
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      "</main>",
+      `<div id="background" class="clip" data-start="0" data-duration="10" data-track-index="5" style="position:absolute;inset:0;background:#335"></div>\n</main>`,
+    ),
+  );
+  // The first edit writes the track rules, as adding footage does.
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const saved = await request.post(`${path}/commands`, {
+    data: {
+      composition: "index.html",
+      expectedRevision: revision,
+      commands: [{ type: "trim", clipId: "background", edge: "end", to: 290 }],
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await ready(page);
+  await eligible(page);
+  await seekFrame(page, 60);
+  const original = await live(page);
+  const title = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("[data-cutroom-title]");
+  const matchesFresh = async () => {
+    const fresh = await page.context().newPage();
+    try {
+      await fresh.goto(`/#project/${project.id}`);
+      await ready(fresh);
+      // Before the title, inside it, and twice while it fades out.
+      for (const frame of [30, 90, 204, 207]) {
+        await seekFrame(page, frame);
+        await seekFrame(fresh, frame);
+        await paint(page);
+        await paint(fresh);
+        expect(
+          (await page.locator("iframe[data-live]").screenshot()).equals(
+            await fresh.locator("iframe[data-live]").screenshot(),
+          ),
+          `frame ${frame}`,
+        ).toBe(true);
+      }
+    } finally {
+      await fresh.close();
+    }
+  };
+
+  await page.keyboard.press("Alt+Shift+T");
+  await expect(title).toHaveText("Title");
+  await page.keyboard.type("Chapter one");
+  await page.keyboard.press("Enter");
+  await expect(title).toHaveText("Chapter one");
+  await page.keyboard.press("Escape");
+  expect(await live(page)).toBe(original);
+  await matchesFresh();
+
+  await historyStep(page, "Undo");
+  await expect(title).toHaveText("Title");
+  await historyStep(page, "Undo");
+  await expect(title).toHaveCount(0);
+  expect(await live(page)).toBe(original);
+  await matchesFresh();
+  await historyStep(page, "Redo");
+  await expect(title).toHaveText("Title");
+  expect(await live(page)).toBe(original);
+  await matchesFresh();
+
+  // Deleting the only title leaves its stylesheet in the file.
+  await page.locator("[data-clip^=title-]").click();
+  await page.keyboard.press("Delete");
+  await expect(title).toHaveCount(0);
+  expect(await live(page)).toBe(original);
+  await page.keyboard.press("Alt+Shift+T");
+  await expect(title).toHaveText("Title");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  expect(await live(page)).toBe(original);
+  await matchesFresh();
 });

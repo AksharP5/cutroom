@@ -33,7 +33,7 @@ const FOUND_BY_ID = "A script finds it by its ID.";
 const MOVED_BY_OTHERS =
   "A script also finds it by something other than its ID.";
 const TIMED_BY_OTHERS =
-  "Its animation is timed from a label or another animation.";
+  "Its animation is timed from another animation, or from a label placed after one.";
 const OVERLAP = "Two animations move the same part of it at once.";
 const VARYING_VALUES = "Its animation uses more than plain numbers and text.";
 const OTHER_TIMELINE =

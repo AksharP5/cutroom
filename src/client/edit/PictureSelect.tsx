@@ -7,7 +7,12 @@ import type {
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import { SNAP_PX } from "../timeline/gesture";
-import { clickSelection, emptySelection } from "../timeline/selection";
+import { isWholePath, movePath } from "../timeline/keyframeGroup";
+import {
+  clickSelection,
+  emptySelection,
+  keyframeKey,
+} from "../timeline/selection";
 import { useWorkspace } from "../workspace";
 import { sameValue } from "./anchors";
 import { inspectorSubject } from "./inspector/fields";
@@ -23,6 +28,7 @@ import {
   planeOf,
   snapLines,
   snapTurn,
+  takePath,
   turnBetween,
 } from "./pictureDrag";
 import type { Corner } from "./pictureDrag";
@@ -39,6 +45,7 @@ import {
 import type { Placement } from "./inspector/Keyframes";
 import {
   cancelPositionPreview,
+  commitKeyframePreview,
   commitPositionPreview,
   hitPicture,
   watchPicture,
@@ -50,9 +57,20 @@ import {
   usePositionWarning,
   useTextEdit,
 } from "./preview";
+import { selectKeyframes } from "./keyframeKeys";
+import { MotionPath, pathOrigin } from "./MotionPath";
 import { openClipMenu } from "./openClipMenu";
+import { showHudAction } from "./hud";
+import {
+  disarmRecordMove,
+  recordMoveCommand,
+  startTake,
+  TAKE_REACH,
+  useRecordMove,
+} from "./recordMove";
+import type { Take } from "./recordMove";
 import { editTimeline, useTimeline } from "./timeline";
-import { useTransport } from "./transport";
+import { transport, useTransport } from "./transport";
 
 /** Travel before a press becomes a drag, as on the timeline. */
 const DRAG_PX = 3;
@@ -221,10 +239,17 @@ const playheadIn = (clip: Clip) =>
     Math.min(clip.duration - 1, useTransport.getState().frame - clip.start),
   );
 
+const pathSelected = (clip: Clip) => {
+  const { keyframes } = useTimeline.getState().selection;
+  return keyframes?.clip === clip.id && isWholePath(clip, keyframes.keys);
+};
+
 /** One Position change in flight: where the clip was and where the gesture has put it. */
 interface Move {
   timeline: Timeline;
   clip: Clip;
+  /** Every Position keyframe is selected, so the whole path moves. */
+  path: boolean;
   from: Offset;
   to: Offset;
 }
@@ -282,9 +307,17 @@ interface Press {
   at: Offset;
   cycle: boolean;
   toggle: boolean;
+  /** The point of the selected clip's path that was pressed, and where it lies. */
+  point: { clip: Clip; frame: number; box: PictureBox } | null;
   /** Null until the preview answers what lies under the press. */
   hits: PictureHit[] | null;
-  latest: { client: Offset; axis: boolean; bypass: boolean };
+  latest: {
+    client: Offset;
+    /** Page time of the event. */
+    at: number;
+    axis: boolean;
+    bypass: boolean;
+  };
   /** Pointer-up can leave this press waiting for its hit reply. */
   released: boolean;
   drag:
@@ -292,6 +325,8 @@ interface Press {
         box: PictureBox | null;
         /** The other clips drawn on the picture, once the preview says where. */
         others: PictureBox[];
+        /** Set while the drag records a move. */
+        take: Take | null;
       })
     | null;
   /** A drag that began over nothing, or on a locked track, moves nothing. */
@@ -336,9 +371,12 @@ export function PictureSelect({
     clip &&
     view?.timeline.tracks.find((track) => track.index === clip.track)?.locked,
   );
+  const armed = useRecordMove((state) => state.clipId);
+  const recording = useRecordMove((state) => state.recording);
   /** Only a clip whose Transform fields can be edited has handles. */
   const shapeable =
     active &&
+    !armed &&
     clip !== null &&
     !locked &&
     !clip.adjustment &&
@@ -538,6 +576,17 @@ export function PictureSelect({
     const { projectId } = latest.current;
     // The timeline already shows the edit, so the fields go straight to the new value.
     usePictureMove.setState({ move: null });
+    if (move.path) {
+      void commitKeyframePreview(() =>
+        editTimeline(
+          projectId,
+          { name: "Move path" },
+          () => movePath(clip, { x: to.x - from.x, y: to.y - from.y }),
+          move.timeline,
+        ),
+      );
+      return;
+    }
     // A keyframed position saves as the keyframe at the playhead.
     if (isKeyed(clip, "position")) {
       void commitKeyframe(projectId, clip, "position", playheadIn(clip), to);
@@ -664,6 +713,23 @@ export function PictureSelect({
       pictureBox.publish({ clipId: hit.clipId, box: hit.box });
   };
 
+  /** Goes to a pressed point's keyframe. A click selects it alone, and a drag keeps it selected. */
+  const pickPoint = (
+    { clip, frame }: NonNullable<Press["point"]>,
+    how: "click" | "add" | "drag",
+  ) => {
+    const { keyframes } = useTimeline.getState().selection;
+    const keys = new Set(keyframes?.clip === clip.id ? keyframes.keys : []);
+    const key = keyframeKey("position", frame);
+    if (how === "add") {
+      if (!keys.delete(key)) keys.add(key);
+      selectKeyframes(clip.id, keys);
+      return;
+    }
+    if (how === "click" || !keys.has(key)) selectKeyframes(clip.id, [key]);
+    transport.seek(clip.start + frame);
+  };
+
   /** Runs on every pointer event and when the preview answers, whichever comes last. */
   const act = (current: Press) => {
     if (
@@ -694,13 +760,30 @@ export function PictureSelect({
         end(true);
         return;
       }
-      const hit = pickHit(
-        pickable(view.timeline, current.hits),
-        clip?.id ?? null,
-        current.cycle,
-      );
+      const { point } = current;
+      const hits = pickable(view.timeline, current.hits);
+      const armed = useRecordMove.getState().clipId;
+      // A take moves the clip it was readied for, whatever is drawn over it.
+      const hit = point
+        ? { clipId: point.clip.id, box: point.box, painted: true }
+        : armed
+          ? (hits.find(({ clipId }) => clipId === armed) ?? null)
+          : pickHit(hits, clip?.id ?? null, current.cycle);
+      if (armed && (!moved || current.released || !hit)) {
+        if (current.released) end(true);
+        else current.idle = true;
+        return;
+      }
       if (!moved) {
         end(false);
+        if (point) {
+          grab();
+          pickPoint(
+            point,
+            current.toggle || current.latest.axis ? "add" : "click",
+          );
+          return;
+        }
         // A click that picks something else, or nothing, leaves the arrows with the playhead.
         // The picture takes them once the selected clip itself is grabbed.
         if (hit && hit.clipId === clip?.id && !current.toggle) grab();
@@ -717,17 +800,21 @@ export function PictureSelect({
         surface.current?.blur();
         return;
       }
-      if (target.id !== clip?.id) select(hit, false);
+      if (point) pickPoint(point, "drag");
+      else if (target.id !== clip?.id) select(hit, false);
       const from = valueAt(target, "position", playheadIn(target));
       const drag: NonNullable<Press["drag"]> = {
         timeline: current.timeline,
         clip: target,
+        path: pathSelected(target),
         from,
         to: from,
         box: hit.box,
         others: [],
+        take: null,
       };
       current.drag = drag;
+      if (armed) drag.take = startTake(target, () => end(false));
       // Other clips join the snap lines when the preview answers; the drag never waits for them.
       if (!current.released)
         void shownClips().then(
@@ -748,6 +835,7 @@ export function PictureSelect({
     const { drag, latest: pointer } = current;
     const snapping =
       useTimeline.getState().snapping &&
+      !drag.take &&
       !pointer.bypass &&
       // An overridden Position moves the picture by some other amount than the offset.
       !usePositionWarning.getState().warning;
@@ -764,10 +852,13 @@ export function PictureSelect({
       },
     );
     // A drag leaves the clip on a whole pixel. An axis it did not move keeps a typed fraction.
-    drag.to = {
-      x: dx ? Math.round(drag.from.x + dx) : drag.from.x,
-      y: dy ? Math.round(drag.from.y + dy) : drag.from.y,
+    // A path moves by whole pixels instead, since the playhead can rest between two keyframes.
+    const placed = (from: number, by: number) => {
+      if (!by) return from;
+      return drag.path ? from + Math.round(by) : Math.round(from + by);
     };
+    drag.to = { x: placed(drag.from.x, dx), y: placed(drag.from.y, dy) };
+    drag.take?.placed.push({ ...drag.to, at: pointer.at });
     show(drag);
     if (current.released) end(false);
     else showGuides(guides);
@@ -784,8 +875,46 @@ export function PictureSelect({
       return;
     }
     if (!current.released) useWorkspace.setState({ gesture: false });
-    if (cancel) restore(current.drag);
+    if (current.drag.take) endTake(current.drag, current.drag.take, cancel);
+    else if (cancel) restore(current.drag);
     else commit(current.drag);
+  };
+  /** Saves a take as one edit. Esc, or a take too short to move, leaves the clip ready for another. */
+  const endTake = (move: Move, take: Take, cancel: boolean) => {
+    take.stop();
+    const path = takePath(take);
+    const last = path.at(-1);
+    if (cancel || !last || path.length < 2) {
+      restore(move);
+      transport.seek(take.start);
+      return;
+    }
+    const { clip, timeline, to } = move;
+    // The clip stays where it was let go.
+    Object.assign(last, to);
+    transport.seek(last.frame);
+    usePictureMove.setState({ move: null });
+    disarmRecordMove();
+    const { projectId } = latest.current;
+    const commit = () =>
+      editTimeline(
+        projectId,
+        "Record move",
+        () => [
+          recordMoveCommand(
+            clip,
+            path.map((point) => ({
+              ...point,
+              frame: point.frame - clip.start,
+            })),
+            TAKE_REACH / latest.current.scale.x,
+          ),
+        ],
+        timeline,
+      );
+    void (isKeyed(clip, "position")
+      ? commitKeyframePreview(commit)
+      : commitPositionPreview(commit));
   };
 
   const endNudge = (cancel: boolean) => {
@@ -805,6 +934,20 @@ export function PictureSelect({
         hover.current.cycle = event.altKey;
         if (hover.current.hits) drawHover();
         else probe();
+      }
+      if (
+        !current &&
+        event.key === "Escape" &&
+        event.type === "keydown" &&
+        useRecordMove.getState().clipId &&
+        event.target instanceof Node &&
+        (event.target === document.body ||
+          surface.current?.contains(event.target))
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        disarmRecordMove();
+        return;
       }
       const held = shaping.current;
       if (held) {
@@ -830,6 +973,7 @@ export function PictureSelect({
         return;
       }
       if (!current.drag || current.released) return;
+      current.latest.at = event.timeStamp;
       current.latest.axis = event.shiftKey;
       current.latest.bypass = event.ctrlKey || event.metaKey;
       act(current);
@@ -878,6 +1022,15 @@ export function PictureSelect({
     }
   }, [active]);
   useEffect(() => () => endNudge(false), [clip?.id]);
+  useEffect(() => {
+    if (armed && (!active || armed !== clip?.id)) disarmRecordMove();
+  }, [armed, active, clip?.id]);
+  useEffect(() => disarmRecordMove, []);
+  useEffect(() => {
+    if (!armed) return;
+    showHudAction(transport, { kind: "record", recording });
+    return () => showHudAction(transport, { kind: "record", recording: null });
+  }, [armed, recording]);
 
   return (
     <div
@@ -977,6 +1130,21 @@ export function PictureSelect({
           x: (client.x - bounds.left) / scale.x,
           y: (client.y - bounds.top) / scale.y,
         };
+        const pressed =
+          event.target instanceof Element
+            ? event.target.closest<HTMLElement>("[data-point]")
+            : null;
+        const origin = clip && pressed && pathOrigin(clip.id);
+        let point: Press["point"] = null;
+        if (origin) {
+          const frame = Number(pressed.dataset.point);
+          const { x, y } = valueAt(clip, "position", frame);
+          point = {
+            clip,
+            frame,
+            box: { x: origin.x + x, y: origin.y + y, width: 0, height: 0 },
+          };
+        }
         event.currentTarget.setPointerCapture(event.pointerId);
         const transport = useTransport.getState();
         const current: Press = {
@@ -989,9 +1157,11 @@ export function PictureSelect({
           at,
           cycle: event.altKey,
           toggle: event.ctrlKey || event.metaKey,
-          hits: null,
+          point,
+          hits: point && [],
           latest: {
             client,
+            at: event.timeStamp,
             axis: event.shiftKey,
             bypass: event.ctrlKey || event.metaKey,
           },
@@ -1003,6 +1173,10 @@ export function PictureSelect({
         // The pointer rested here first, so its question may already be on the way.
         const asked = hover.current.pending;
         dropHover();
+        if (point) {
+          event.currentTarget.style.cursor = "move";
+          return;
+        }
         void (
           asked?.x === at.x && asked.y === at.y
             ? asked.hits
@@ -1054,7 +1228,7 @@ export function PictureSelect({
             useTransport.getState().state.kind === "stopped" &&
             !(
               event.target instanceof Element &&
-              event.target.closest("[data-corner]")
+              event.target.closest("[data-corner],[data-point]")
             );
           if (state.over) probe();
           else dropHover();
@@ -1063,6 +1237,7 @@ export function PictureSelect({
         }
         current.latest = {
           client: { x: event.clientX, y: event.clientY },
+          at: event.timeStamp,
           axis: event.shiftKey,
           bypass: event.ctrlKey || event.metaKey,
         };
@@ -1130,6 +1305,7 @@ export function PictureSelect({
           // An unanswered pick must use the released gesture even if the keys change next.
           current.latest = {
             client: { x: event.clientX, y: event.clientY },
+            at: event.timeStamp,
             axis: event.shiftKey,
             bypass: event.ctrlKey || event.metaKey,
           };
@@ -1229,6 +1405,7 @@ export function PictureSelect({
         const current = (nudge.current ??= {
           timeline: view.timeline,
           clip,
+          path: pathSelected(clip),
           from,
           to: from,
           keys: new Set(),
@@ -1256,7 +1433,8 @@ export function PictureSelect({
       <span id="edit-select-help" hidden>
         Click a clip to select it. Drag it, or click it again and use the arrow
         keys, to move it. Drag a corner to scale it, or just outside a corner to
-        rotate it. Double-click a text clip to edit its words.
+        rotate it. Drag a point on its path to move that keyframe. Double-click
+        a text clip to edit its words.
       </span>
       <div ref={guides} className="edit-select-guides" aria-hidden="true">
         <i data-axis="x" hidden />
@@ -1299,6 +1477,14 @@ export function PictureSelect({
           <b key={name} data-corner={name} />
         ))}
       </div>
+      {clip?.keyframes?.position && !recording && (
+        <MotionPath
+          clip={clip}
+          local={() => playheadIn(clip)}
+          scale={scale}
+          draggable={active && !armed && !locked}
+        />
+      )}
     </div>
   );
 }

@@ -220,15 +220,28 @@ const newer = (wanted: string, have: string) => {
 };
 
 /**
+ * The transitions that play over a cut, with the second each covers or lights the picture most.
+ * HyperFrames gives its transition tag to demos too, which play scenes of their own over the
+ * picture or draw nothing until code drives them. An item new to a release is one until checked.
+ */
+const TRANSITION_CUTS = new Map([
+  ["editorial-flash-overlay", 2.36],
+  ["fade-through", 0.35],
+  ["hw-scribble-transition", 1.2],
+  ["organic-light-leak-overlay", 1.5],
+]);
+
+/**
  * HyperFrames' block category (`resolveBlockCategory` in @hyperframes/core, not exported), with
  * titles and lower thirds split out because they are most of what an editor reaches for.
  */
-export function libraryCategory(tags: readonly string[]): LibraryCategory {
+function libraryCategory({ name, tags }: RegistryItem): LibraryCategory {
   const has = (...names: string[]) => names.some((name) => tags.includes(name));
   if (has("lower-third")) return "lower-thirds";
   if (has("title-card")) return "titles";
   if (has("captions", "caption-style")) return "captions";
-  if (has("transition")) return "transitions";
+  if (has("transition"))
+    return TRANSITION_CUTS.has(name) ? "transitions" : "demos";
   if (has("social", "overlay")) return "overlays";
   if (has("data", "chart", "map")) return "data";
   if (has("html-in-canvas", "webgl", "shader")) return "vfx";
@@ -571,13 +584,14 @@ export function createLibrary({
     name: entry.name,
     title: entry.title,
     kind: entry.type === "hyperframes:block" ? "block" : "component",
-    category: libraryCategory(entry.tags),
+    category: libraryCategory(entry),
     description: entry.description,
     tags: entry.tags,
     duration: entry.duration,
     dimensions: entry.dimensions,
     hasPoster: !!entry.preview?.poster || !!frames.get(entry.name)?.poster,
     fullyOn: frames.get(entry.name)?.at,
+    cutAt: TRANSITION_CUTS.get(entry.name),
     variables: entry.variables.map(({ id, type, default: value }) => ({
       id,
       type,

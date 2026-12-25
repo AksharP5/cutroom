@@ -44,7 +44,7 @@ import type { Context } from "hono";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
-import type { OfflinePictures } from "../../shared/preview";
+import type { OfflinePictures, PreviewRevision } from "../../shared/preview";
 import type { Annotation, Project, ProjectSummary } from "../../shared/project";
 import {
   TimelineError,
@@ -178,6 +178,8 @@ import {
   placedCaptions,
   resizeHosts,
 } from "../captions/project";
+import { formatTimecode } from "../../shared/timeline/timecode";
+import { coveredCaptions } from "../captions/covered";
 import { linkedBoxes } from "../hyperframes/linkedFootage";
 import { titleNotices } from "./titleNotice";
 import {
@@ -374,7 +376,7 @@ function rippleDiff(
     src === null ||
     (Bun.deepEquals(before.sourceGrades?.[src], after.sourceGrades?.[src]) &&
       Bun.deepEquals(before.sources?.[src], after.sources?.[src]));
-  const shiftedClipIds = new Set<string>();
+  const shiftedClips = new Map<string, number>();
   const unchangedClipIds = new Set<string>();
   const shiftedByDelta = new Map<number, number>();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
@@ -411,7 +413,7 @@ function rippleDiff(
       !namedClipIds.has(prev.id) &&
       Bun.deepEquals({ ...prev, start: 0 }, { ...next, start: 0 })
     ) {
-      shiftedClipIds.add(prev.id);
+      shiftedClips.set(prev.id, delta);
       const earliest = shiftedByDelta.get(delta);
       if (earliest === undefined || next.start < earliest)
         shiftedByDelta.set(delta, next.start);
@@ -432,7 +434,7 @@ function rippleDiff(
   }
 
   return {
-    shiftedClipIds,
+    shiftedClips,
     unchangedClipIds,
     cutClipIds,
     frames: [...cutFrames].sort((a, b) => a - b),
@@ -452,6 +454,13 @@ const AgentReplySchema = z.object({
   fullTimeline: z.literal("1").optional(),
 });
 
+/** Clips a paste adds, as they were in the composition they were copied from. */
+export interface CopiedClips {
+  composition: string;
+  clipIds: readonly string[];
+  parsed: ParsedComposition;
+}
+
 export function createTimelineRoutes(
   store: ProjectStore,
   reviews: ReviewService,
@@ -461,15 +470,7 @@ export function createTimelineRoutes(
     string,
     Set<(feedback: z.infer<typeof AnimationFeedbackSchema>) => void>
   >();
-  const clipboards = new Map<
-    string,
-    {
-      projectId: string;
-      composition: string;
-      clipIds: string[];
-      parsed: ParsedComposition;
-    }
-  >();
+  const clipboards = new Map<string, CopiedClips & { projectId: string }>();
   const views = projectViews;
   const read = async (project: Project, composition: string) => {
     const [source, document] = await Promise.all([
@@ -621,6 +622,8 @@ export function createTimelineRoutes(
     /** The composition as the caller read it in the same window. */
     known?: Awaited<ReturnType<typeof read>>,
     rippleTakes?: ReadonlySet<string>,
+    /** Copies the batch pastes, by clipboard id, that only this edit can use. */
+    copies?: ReadonlyMap<string, CopiedClips>,
   ) => {
     const { composition } = batch;
     const current = known ?? (await read(project, composition));
@@ -719,8 +722,11 @@ export function createTimelineRoutes(
     const snapshots = new Map<string, ParsedComposition>();
     for (const command of batch.commands) {
       if (command.type !== "paste") continue;
-      const snapshot = clipboards.get(command.clipboardId);
-      if (!snapshot || snapshot.projectId !== project.id)
+      const copied = clipboards.get(command.clipboardId);
+      const snapshot =
+        copies?.get(command.clipboardId) ??
+        (copied?.projectId === project.id ? copied : undefined);
+      if (!snapshot)
         throw new TimelineError(
           "not_found",
           "The clip clipboard is unavailable in this project. Copy the clips again.",
@@ -1207,6 +1213,25 @@ export function createTimelineRoutes(
       for (const notice of titleNotices(written, size ?? frame, named))
         notices.add(notice);
     }
+    const footage = new Set(
+      written.clips.flatMap(({ id, kind }) => {
+        const origin = origins.get(id);
+        return origin && "insert" in origin && !isAudioKind(kind) ? [id] : [];
+      }),
+    );
+    const covered =
+      footage.size && written.clips.some(({ captions }) => captions)
+        ? coveredCaptions(
+            written,
+            await placedCaptions(project, composition, writtenSource),
+            footage,
+            sizes,
+          )
+        : undefined;
+    if (covered)
+      notices.add(
+        `Covers the captions from ${formatTimecode(covered.from, written.fps)}.`,
+      );
     if (!timelineReadbackMatches(written, timeline))
       throw new TimelineError(
         "unsupported",
@@ -1405,9 +1430,7 @@ export function createTimelineRoutes(
             ),
           )
         : diff.frames.map((frame) => ({ frame })),
-      shiftedClipIds: diff.shiftedClipIds.size
-        ? diff.shiftedClipIds
-        : undefined,
+      shiftedClips: diff.shiftedClips.size ? diff.shiftedClips : undefined,
       unchangedClipIds: diff.unchangedClipIds,
       // A bed or grade the ripple only cut is marked by its cut frame, not its whole length.
       cutClipIds: diff.cutClipIds,
@@ -1506,6 +1529,9 @@ export function createTimelineRoutes(
           ),
           timeline: written,
           ...(audioTail && { audioTail }),
+          ...(covered && {
+            coversCaptions: { clipId: covered.clipId, track: covered.track },
+          }),
           size: compositionSize(writtenSource.root),
           drawsOutsideClips: drawsOutsideClips(writtenSource) || undefined,
           detectAnimation,
@@ -1540,6 +1566,7 @@ export function createTimelineRoutes(
         splitClipIds: ReadonlySet<string>;
       },
     ) => void,
+    copies?: ReadonlyMap<string, CopiedClips>,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1553,11 +1580,12 @@ export function createTimelineRoutes(
       undefined,
       current,
       rippleTakes,
+      copies,
     );
     check?.(current.parsed, prepared);
     return {
       ...(await prepared.save()),
-      shiftedClipIds: prepared.shiftedClipIds,
+      shiftedClips: prepared.shiftedClips,
       marks: prepared.marks,
       movement: prepared.movement,
       ripples: prepared.cutSuffix,
@@ -1607,6 +1635,24 @@ export function createTimelineRoutes(
       c.req.query("clipEdits") === "1",
     );
     return c.json(snapshot, snapshot.error === undefined ? 200 : 422);
+  });
+  // What a tab compares with the timeline it shows, without the timeline being read.
+  api.get("/projects/:id/timeline/revision", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
+    const [source, document] = await Promise.all([
+      readSource(project, composition),
+      store.document(project),
+    ]);
+    return c.json({
+      source: source.version,
+      timeline: revisionOf(
+        source.version,
+        document.timelines[composition] ?? emptyTimelineSettings(),
+      ),
+    } satisfies PreviewRevision);
   });
   // The picture clips at a frame whose file is missing or on the web. The frame itself draws without them.
   api.get("/projects/:id/timeline/offline", async (c) => {
@@ -2212,7 +2258,7 @@ export function createTimelineRoutes(
               frame: prepared.frame,
               marks: prepared.marks,
               movement: prepared.movement,
-              shiftedClipIds: prepared.shiftedClipIds,
+              shiftedClips: prepared.shiftedClips,
               unchangedClipIds: prepared.unchangedClipIds,
               cutClipIds: prepared.cutClipIds,
             },
@@ -2225,7 +2271,7 @@ export function createTimelineRoutes(
           frame: (result) => result.frame,
           marks: (result) => result.marks,
           movement: (result) => result.movement,
-          shiftedClipIds: (result) => result.shiftedClipIds,
+          shiftedClips: (result) => result.shiftedClips,
           unchangedClipIds: (result) => result.unchangedClipIds,
           cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,

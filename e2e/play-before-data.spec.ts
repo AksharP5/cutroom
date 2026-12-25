@@ -30,7 +30,7 @@ test("Play before the sound has loaded starts it from the playhead", async ({
     "-f",
     "lavfi",
     "-i",
-    "anoisesrc=duration=120:seed=1",
+    "anoisesrc=duration=300:seed=1",
     "-c:a",
     "aac",
     "-b:a",
@@ -41,11 +41,12 @@ test("Play before the sound has loaded starts it from the playhead", async ({
   ]);
   await writeFile(
     join(project.path, "index.html"),
-    '<!doctype html><html><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio id="voice" src="voice.m4a" data-start="0" data-duration="2" data-media-start="100" data-track-index="0"></audio></main></body></html>',
+    '<!doctype html><html><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio id="voice" src="voice.m4a" data-start="0" data-duration="2" data-media-start="250" data-track-index="0"></audio></main></body></html>',
   );
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
-  // The file opens, so the clip knows its length, but the sound at its start is still on the way.
+  // The file opens, so the clip knows its length, but the sound at its start is still on the way:
+  // it lies past what the server sends in its first answer.
   await page.route("**/voice.m4a*", async (route) => {
     if (!/^bytes=0-/.test((await route.request().headerValue("range")) ?? ""))
       await held;
@@ -81,6 +82,17 @@ test("Play before the sound has loaded starts it from the playhead", async ({
       return frame.__player?.getTime() ?? -1;
     });
 
+  // Someone who looks around before pressing Play still hears the start.
+  await voice.evaluate(() => {
+    const now = performance.now.bind(performance);
+    performance.now = () => now() + 9_000;
+  });
+  expect(
+    await voice.evaluate(
+      (voice: HTMLMediaElement) =>
+        voice.readyState < HTMLMediaElement.HAVE_FUTURE_DATA,
+    ),
+  ).toBe(true);
   await page.getByRole("button", { name: "Play", exact: true }).click();
   // Nothing can sound yet, so the playhead waits where Play was pressed.
   await page.waitForTimeout(300);
@@ -94,7 +106,75 @@ test("Play before the sound has loaded starts it from the playhead", async ({
       const frame: Window & { startedFrom?: number } = window;
       return frame.startedFrom;
     }),
-  ).toBeLessThan(100.01);
+  ).toBeLessThan(250.01);
+});
+
+const silent = (script = "") =>
+  `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="10"><h1 id="title" class="clip" data-start="0" data-duration="10" data-track-index="0">Title</h1></main>${script}</body></html>`;
+
+for (const [reading, url] of [
+  ["the project list is", "**/api/cutroom/projects"],
+  ["the timeline is", "**/timeline-open"],
+] as const)
+  test(`Space while ${reading} still being read plays the project once it opens`, async ({
+    page,
+    request,
+  }) => {
+    const project = ProjectSchema.parse(
+      await (
+        await request.post("/api/cutroom/projects", {
+          data: { name: "Early Space", width: 640, height: 360, duration: 10 },
+        })
+      ).json(),
+    );
+    await writeFile(join(project.path, "index.html"), silent());
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(url, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const asked = page.waitForRequest(url);
+    await page.goto(`/#project/${project.id}`);
+    await asked;
+    await page.keyboard.press("Space");
+    release();
+    await waitForPreview(page);
+    await expect(
+      page.getByRole("button", { name: "Play", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+test("Space on a preview that failed to start does not play it once the file is repaired", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Repaired", width: 640, height: 360, duration: 10 },
+      })
+    ).json(),
+  );
+  const file = join(project.path, "index.html");
+  await writeFile(
+    file,
+    silent(
+      '<script>window.__hf ??= {}; window.__hf.buildReady = { main: Promise.reject(new Error("Scene setup rejected")) };</script>',
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(
+    page.getByText(/The preview failed to start/).first(),
+  ).toBeVisible();
+  await page.keyboard.press("Space");
+  await writeFile(file, silent());
+  await waitForPreview(page);
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  // Read once: a preview that did play would stop by itself at the end.
+  expect(await play.getAttribute("aria-pressed")).toBe("false");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "true");
 });
 
 // A host that streams the rest of a file for an open range, as plain static servers do. A played

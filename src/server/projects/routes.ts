@@ -48,6 +48,8 @@ import {
 } from "../../shared/review";
 import type { ReviewActor } from "../../shared/review";
 import { AcceptRowSchema } from "../../shared/timeline/reviewChanges";
+import { CaptionTimesSchema } from "../../shared/captionLines";
+import { nearbyCaptions } from "../captions/nearby";
 import { HttpError } from "../../shared/errors";
 import {
   ExportDefaultsSchema,
@@ -79,6 +81,7 @@ import {
   timelineReplayEffects,
   createTimeline,
   duplicateTimeline,
+  renameScene,
   renameTimeline,
   timelineName,
 } from "./timelines";
@@ -348,6 +351,15 @@ export function createProjectRoutes(
   api.post("/projects/:id/media/rename", async (c) => {
     const project = await store.get(c.req.param("id"));
     const input = parseInput(MediaRenameSchema, await c.req.json());
+    if (/\.html?$/i.test(input.path)) {
+      const { composition, historyId } = await reviews.renameTimeline(
+        project,
+        c.req.header(AGENT_HEADER),
+        canonicalProjectPath(input.path),
+        () => renameScene(store, project, input, agentWho(c, project)),
+      );
+      return c.json({ path: composition, historyId });
+    }
     return c.json(
       await reviews.editAssets(
         project,
@@ -433,6 +445,11 @@ export function createProjectRoutes(
   api.post("/projects/:id/media/remove", async (c) => {
     const project = await store.get(c.req.param("id"));
     const input = parseInput(MediaRemoveSchema, await c.req.json());
+    if (exporting(project) === canonicalProjectPath(input.path))
+      throw new HttpError(
+        409,
+        `${input.path} is exporting. Wait for the export to finish or cancel it, then remove it.`,
+      );
     const result = await reviews.editAssets(
       project,
       c.req.header(AGENT_HEADER),
@@ -808,7 +825,12 @@ export function createProjectRoutes(
   api.post("/projects/:id/transcripts/:transcriptId/cuts", async (c) => {
     const project = await store.get(c.req.param("id"));
     const transcriptId = c.req.param("transcriptId");
-    const input = parseInput(CutWordsSchema, await c.req.json());
+    const body: unknown = await c.req.json();
+    const input = parseInput(CutWordsSchema, body);
+    const { captionTimes } = parseInput(
+      z.object({ captionTimes: CaptionTimesSchema }),
+      body,
+    );
     const transcript = (await store.document(project)).transcripts.find(
       (item) => item.id === transcriptId,
     );
@@ -825,6 +847,7 @@ export function createProjectRoutes(
           transcriptId,
           input,
           agentWho(c, project),
+          captionTimes,
         );
         review = result.review;
         label = result.label;
@@ -833,7 +856,7 @@ export function createProjectRoutes(
       input.noteId,
       {
         label: () => label,
-        shiftedClipIds: () => review?.shifted,
+        shiftedClips: () => review?.shifted,
         marks: () => review?.marks,
         movement: () => review?.movement,
       },
@@ -930,6 +953,15 @@ export function createProjectRoutes(
         ...result,
         ...effects,
         view: activeView,
+        ...(activeView?.timeline &&
+          input.captionTimes && {
+            nearbyCaptions: await nearbyCaptions(
+              project,
+              composition,
+              activeView.timeline,
+              input.captionTimes,
+            ),
+          }),
         history: await historySummary(project, history.list(), actor.who),
       });
       if (

@@ -1983,6 +1983,7 @@ test("Space keeps the step it was set to through save, undo and reload, and rese
     .click({ position: { x: 40, y: 7 } });
   await rack.getByRole("button", { name: "Reverb", exact: true }).click();
   expect((await music()).fx[0]?.params).toMatchObject({ wet: 0.31 });
+  await expect(space).toHaveValue("0.52");
   await agree();
 
   // At 50%, Wet changed by hand, then a double-click on Space puts the profile's Wet back.

@@ -42,6 +42,7 @@ import { useFreezeExportSources } from "./freezeSources";
 import { dropSilentVersions } from "./silentVersions";
 import { planWithShapes } from "./directShapes";
 import { placeStills } from "./directStill";
+import { stillPainter } from "./redrawStill";
 import {
   createOwnedDirectory,
   sweepOwnedDirectories,
@@ -71,6 +72,7 @@ import {
   ExportDeliveryGainSchema,
   ExportStageSchema,
   compositionExportName,
+  retimeFrames,
 } from "../../shared/export";
 import {
   estimateExportStage,
@@ -309,6 +311,8 @@ async function directPlan(
   options: RenderOptions,
   sources: Record<string, string> | undefined,
   output: ExportRequest | undefined,
+  painter: ReturnType<typeof stillPainter>,
+  signal: AbortSignal,
 ): Promise<
   | {
       plan: DirectPlan;
@@ -384,7 +388,7 @@ async function directPlan(
   const plan =
     "reason" in planned
       ? planned
-      : await placeStills(planned, options.project.dir);
+      : await placeStills(planned, options.project.dir, painter, signal);
   if ("reason" in plan) {
     console.info(`Exporting with frame capture: ${plan.reason}.`);
     return plan;
@@ -486,6 +490,8 @@ function renderAngles(
           loudness: state?.loudness,
           audioLoweredDb: state?.audioLoweredDb,
           captureNotes: state?.captureNotes,
+          encoder: state?.encoder,
+          gpuFailure: state?.gpuFailure,
           error: state?.error,
         };
       });
@@ -682,6 +688,7 @@ export function createRenderWorkers(configuration: {
       let rampRuns: Awaited<
         ReturnType<NonNullable<typeof configuration.prepareRampRuns>>
       > = null;
+      let painter: ReturnType<typeof stillPainter> | undefined;
       /** From the moment the file is linked into place the export has happened; a late cancel can't undo it. */
       let publishing = false;
       let published: Stats | undefined;
@@ -806,6 +813,8 @@ export function createRenderWorkers(configuration: {
               status: "complete",
               durationMs: Math.round(performance.now() - started),
             }),
+          ).catch((error: unknown) =>
+            console.warn("Could not save the export's details:", error),
           );
         state.stage = "Finished";
       };
@@ -930,8 +939,15 @@ export function createRenderWorkers(configuration: {
               },
             })) ?? null);
         if (isCancelling()) return;
+        painter = stillPainter(options.project.dir, cancellation.signal);
         const planned = useDirect
-          ? await directPlan(options, sources, output)
+          ? await directPlan(
+              options,
+              sources,
+              output,
+              painter,
+              cancellation.signal,
+            )
           : undefined;
         const direct = planned && "plan" in planned ? planned : undefined;
         const nvenc =
@@ -1012,17 +1028,13 @@ export function createRenderWorkers(configuration: {
           sourcePixels?: number,
         ) => {
           if (!workload) return;
-          const { num, den } = options.fps;
           const frames = ranges
             ? ranges.reduce((total, { start, end }) => total + end - start, 0)
-            : Math.ceil(
-                (frameTime(
-                  workload.durationFrames,
-                  workload.fps ?? options.fps,
-                ) *
-                  num) /
-                  den,
-              );
+            : retimeFrames(
+                { start: 0, end: workload.durationFrames },
+                workload.fps ?? options.fps,
+                options.fps,
+              ).end;
           return planCaptureBrowsers({
             available,
             frames,
@@ -1118,17 +1130,13 @@ export function createRenderWorkers(configuration: {
               ({ start, end, reason }) => ({ start, end, reason }),
             );
           else {
-            const frames = output?.range ?? {
-              start: 0,
-              end: Math.ceil(
-                (frameTime(
-                  workload?.durationFrames ?? 0,
-                  workload?.fps ?? options.fps,
-                ) *
-                  options.fps.num) /
-                  options.fps.den,
-              ),
-            };
+            const frames =
+              output?.range ??
+              retimeFrames(
+                { start: 0, end: workload?.durationFrames ?? 0 },
+                workload?.fps ?? options.fps,
+                options.fps,
+              );
             state.captureNotes = [{ ...frames, reason: planned.reason }];
           }
         }
@@ -1402,6 +1410,7 @@ export function createRenderWorkers(configuration: {
             if (scratch) cleanup.push(remove(scratch));
             if (matteCleanup) cleanup.push(matteCleanup());
             rampRuns?.release();
+            if (painter) cleanup.push(painter.release());
             if (worker && options.format !== "wav") cleanup.push(pruneFrames());
             // A folder moved mid-export takes staging with it; say so rather than claim it was removed.
             if (staging)

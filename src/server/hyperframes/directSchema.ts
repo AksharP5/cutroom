@@ -4,15 +4,20 @@ import {
   ExportCaptureNoteSchema,
   ExportRangeSchema,
 } from "../../shared/export.ts";
-import { BLEND_NAMES } from "../../shared/timeline/elementStyle.ts";
+import {
+  BLEND_NAMES,
+  ElementStyleSchema,
+} from "../../shared/timeline/elementStyle.ts";
 import { GradeSchema, VignetteSchema } from "../../shared/timeline/grade.ts";
+import { RegionSchema } from "../../shared/timeline/region.ts";
 
 const frame = z.number().int().nonnegative();
 const edge = z.number().nonnegative();
 /**
  * How Cutroom's inspector placed a clip that is not a plain full-frame copy: its Position offset,
  * Scale and Rotation about the frame's centre, an inset Crop of its box in CSS pixels, and
- * Opacity, which the browser applies in that order.
+ * Opacity, which the browser applies in that order, with the box's rounded corners, the shadow it
+ * casts and its blur.
  */
 const PlacementSchema = z.object({
   x: z.number(),
@@ -23,6 +28,11 @@ const PlacementSchema = z.object({
   rotation: z.number(),
   crop: z.object({ top: edge, right: edge, bottom: edge, left: edge }),
   opacity: z.number().min(0).max(1),
+  /** The radius of the box's corners, in CSS pixels. */
+  radius: z.number().positive().optional(),
+  shadow: ElementStyleSchema.shape.shadow,
+  /** The Gaussian blur of the box with its shadow, in CSS pixels. */
+  blur: z.number().positive().optional(),
   /**
    * The page colour drawn where the lowest picture leaves the frame uncovered or shows through, as
    * `#rrggbb`. Null when an unknown background lies beneath, so the lowest picture must cover the
@@ -49,6 +59,8 @@ const SourceLayerSchema = z.object({
       height: z.number().int().positive().optional(),
       /** The file has transparency of its own, as a logo does. */
       translucent: z.literal(true).optional(),
+      /** The plain PNG drawn in its place, when FFmpeg would show the file's own colours wrongly. */
+      painted: z.string().optional(),
     })
     .optional(),
   /**
@@ -128,6 +140,25 @@ const SourceLayerSchema = z.object({
     })
     .optional(),
 });
+/** One change to the finished picture: a blur or highlight box, or a grade over one. */
+const FinishSchema = z.union([
+  z.object({ grade: GradeSchema }),
+  z.object({
+    box: RegionSchema.pick({
+      effect: true,
+      box: true,
+      blur: true,
+      dim: true,
+      area: true,
+      radius: true,
+      feather: true,
+    }),
+    /** The box's opacity on each frame from `start`, while it eases in or out. */
+    fade: z
+      .object({ start: frame, opacity: z.array(z.number().min(0).max(1)) })
+      .optional(),
+  }),
+]);
 /**
  * A run drawn from the sources: its top picture, any pictures beneath that still show, and the
  * overlays captured on their own layers above.
@@ -161,6 +192,10 @@ const SourceSegmentSchema = SourceLayerSchema.extend({
   adjustments: z.array(GradeSchema).optional(),
   /** Grades on tracks above the overlays, applied to the footage and overlays together, in track order. */
   overTitle: z.array(GradeSchema).optional(),
+  /** Blur and highlight boxes under the overlays, and the grades above them, in track order. */
+  underFinish: z.array(FinishSchema).min(1).optional(),
+  /** Those over the whole frame, after its vignette. */
+  finish: z.array(FinishSchema).min(1).optional(),
 });
 /** A run of frames the browser draws. */
 const CaptureSegmentSchema = ExportCaptureNoteSchema.extend({
@@ -181,6 +216,8 @@ export const DirectPlanSchema = z.object({
 });
 export type SourceSegment = z.infer<typeof SourceSegmentSchema>;
 export type SourceLayer = z.infer<typeof SourceLayerSchema>;
+export type Finish = z.infer<typeof FinishSchema>;
+export type FinishBox = Extract<Finish, { box: unknown }>["box"];
 export type Placement = z.infer<typeof PlacementSchema>;
 export type DirectPlan = z.infer<typeof DirectPlanSchema>;
 

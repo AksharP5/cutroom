@@ -21,10 +21,8 @@ const composition = (script: string, extra = "") =>
   `<!doctype html><html><body><main id="main" data-composition-id="main" data-fps="30" data-duration="48"><div id="cta" class="clip title cta" data-start="36" data-duration="8" data-track-index="0">CTA</div><div id="shot-b" class="clip" data-start="36" data-duration="8" data-track-index="1">Shot${extra}</div></main><script>${script}</script></body></html>`;
 const simple =
   'const tl=gsap.timeline({paused:true});tl.to("#cta",{opacity:1,duration:1},36);window.__timelines.main=tl;';
-/** Timed from a label, which Cutroom leaves where it is. */
-const labelled = simple
-  .replace("{opacity:1,duration:1},36)", '{opacity:1,duration:1},"late")')
-  .replace(";tl.to", ';tl.addLabel("late",36);tl.to');
+/** Behind a condition, which Cutroom leaves where it is. */
+const conditional = simple.replace(";tl.to", ";if(tl)tl.to");
 
 for (const command of [
   { type: "remove", clipIds: ["shot"], ripple: true },
@@ -171,7 +169,7 @@ test("head trim plus displacement in one batch moves the animation by the displa
 
 for (const [name, script] of Object.entries({
   ...reviewTweenScripts,
-  laterInline: 'const hint="gsap.timeline";</script><script>' + labelled,
+  laterInline: 'const hint="gsap.timeline";</script><script>' + conditional,
   loop: 'const tl=gsap.timeline({paused:true});for(let i=0;i<2;i++)tl.to("#cta",{x:i*100},36+i);window.__timelines.main=tl;',
 }))
   test(`R1 ${name} is toast-only`, async () => {
@@ -393,7 +391,7 @@ test("sub-composition hosts never warn, even when a root tween names the host", 
 });
 
 test("MCP acknowledges an edit before its warning follow-up", async () => {
-  const f = await fixture(composition(labelled));
+  const f = await fixture(composition(conditional));
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } =
     await import("@modelcontextprotocol/sdk/inMemory.js");
@@ -469,7 +467,7 @@ for (const unrelated of [
   'const byId=new Map();byId.set("#shot-b",{label:"Shot"});',
 ])
   test(`resolved GSAP target ignores unrelated lookup ${unrelated}`, async () => {
-    const f = await fixture(composition(unrelated + labelled));
+    const f = await fixture(composition(unrelated + conditional));
     try {
       expect(
         (
@@ -517,7 +515,7 @@ for (const script of [
   });
 
 test("rapid MCP edit notifications identify their request and saved revision", async () => {
-  const f = await fixture(composition(labelled));
+  const f = await fixture(composition(conditional));
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } =
     await import("@modelcontextprotocol/sdk/inMemory.js");
@@ -597,7 +595,7 @@ test("rapid MCP edit notifications identify their request and saved revision", a
 });
 
 test("project SSE delivers animation feedback only to the command's tab origin", async () => {
-  const f = await fixture(composition(labelled));
+  const f = await fixture(composition(conditional));
   const { createWorkspaceRoutes } = await import("../src/server/workspace");
   f.app.route(
     "/api/cutroom",

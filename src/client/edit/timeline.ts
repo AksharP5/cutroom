@@ -9,6 +9,7 @@ import {
   copyClips,
   randomClipId,
 } from "../../shared/timeline/apply";
+import { putUnderCaptions } from "../../shared/timeline/tracks";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { isTimelineErrorCode } from "../../shared/timeline/errors";
 import {
@@ -18,7 +19,6 @@ import {
   TAB_ORIGIN_HEADER,
   TIMELINE_SAVE_ECHO_HEADER,
   CommandSchema,
-  CutMarkSchema,
   ClipboardSchema,
   TimelineViewSchema,
 } from "../../shared/timeline/schema";
@@ -44,7 +44,12 @@ import type { Selection } from "../timeline/selection";
 import { reportEditorError, showToast, useWorkspace } from "../workspace";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { pasteAttributes } from "./pasteAttributes";
-import { anchorsChanged, editAnchors, undoOver } from "./anchors";
+import {
+  anchorsChanged,
+  editAnchors,
+  keepUnchanged,
+  undoOver,
+} from "./anchors";
 import {
   outsideChanges,
   outsideMessage,
@@ -72,7 +77,10 @@ import {
   heldKeyEpoch,
   showHudRefusal,
 } from "./hud";
-import { transport } from "./transport";
+import { transport, useTransport } from "./transport";
+import { keepCaptionLines } from "./nearbyCaptions";
+import { NearbyCaptionsSchema } from "../../shared/captionLines";
+import { frameTime } from "../../shared/timeline/time";
 import {
   dismissAnimationFeedback,
   showAnimationFeedback,
@@ -157,14 +165,7 @@ const historyControls = (projectId: string) =>
     : confirmedHistory;
 const TimelineEditsSchema = TimelineViewSchema.pick({ clipEdits: true }).extend(
   {
-    humanCuts: z
-      .array(
-        z.object({
-          clipIds: z.array(z.string()),
-          marks: z.array(CutMarkSchema),
-        }),
-      )
-      .optional(),
+    humanShifts: z.array(z.tuple([z.string(), z.number()])).optional(),
   },
 );
 export function readReviewEntries(
@@ -196,6 +197,7 @@ const HistoryReplaySchema = z.object({
     })
     .nullable(),
   view: TimelineViewSchema.nullish(),
+  nearbyCaptions: NearbyCaptionsSchema.optional(),
   history: HistorySchema.optional(),
   message: z.string().optional(),
   skipped: z.object({ id: z.string(), label: z.string() }).optional(),
@@ -484,7 +486,11 @@ export function isNavigatingComposition(projectId: string) {
 let confirmed: { projectId: string; view: TimelineView } | null = null;
 export function savedView() {
   const { view } = useTimeline.getState();
-  return view && confirmed?.view.timeline === view.timeline ? view : null;
+  return view &&
+    confirmed?.view.timeline === view.timeline &&
+    confirmed.view.revision === view.revision
+    ? view
+    : null;
 }
 /** Only this tab's uninterrupted In/Out saves may carry a first-drop offer forward. */
 let rangeEdits: { from: string; to: string } | undefined;
@@ -1219,6 +1225,13 @@ function shown(projectId: string): TimelineView | null {
   return timeline === view.timeline ? view : { ...view, timeline };
 }
 
+/** An answer that keeps the clips it did not change as the timeline on screen holds them. */
+function answered(projectId: string, view: TimelineView): TimelineView {
+  const { view: seen, projectId: open } = useTimeline.getState();
+  if (open !== projectId || seen?.composition !== view.composition) return view;
+  return { ...view, timeline: keepUnchanged(seen.timeline, view.timeline) };
+}
+
 /** Whether the editor shows this project and composition, so an answer for them may be shown. */
 function isOpen(projectId: string, composition: string) {
   const state = useTimeline.getState();
@@ -1295,7 +1308,7 @@ async function read(
   } = {},
 ) {
   const historyRead = readHistory(projectId, signal);
-  const [view, history] = await Promise.all([
+  const [answer, history] = await Promise.all([
     api(
       `${project(projectId)}/timeline${
         composition === ROOT_COMPOSITION
@@ -1326,6 +1339,7 @@ async function read(
     }),
     historyRead,
   ]);
+  const view = answered(projectId, answer);
   if (signal?.aborted || useTimeline.getState().projectId !== projectId)
     return view;
   answers.set(view.composition, view);
@@ -1572,7 +1586,7 @@ async function send(edit: Edit) {
         new TextEncoder().encode(request.body).length <= 64 * 1024
       )
         request.keepalive = true;
-      const result = await api(
+      const saved = await api(
         `${project(edit.projectId)}/commands`,
         TimelineViewSchema,
         {
@@ -1590,6 +1604,7 @@ async function send(edit: Edit) {
           historyId = headers.get(EDIT_HISTORY_HEADER) ?? undefined;
         },
       );
+      const result = answered(edit.projectId, saved);
       if (useTimeline.getState().projectId === edit.projectId) {
         answers.set(result.composition, result);
         if (historyId) {
@@ -1718,6 +1733,9 @@ function humanReason(message: string, timeline: Timeline) {
     );
 }
 
+/** What a notice offers to put right in place of Undo. */
+type NoticeFix = Pick<TimelineView, "audioTail" | "coversCaptions">;
+
 /**
  * Says what a burst's saves removed beyond their targets, once its last save lands, after any
  * report of the save that ended it. A refusal or failure shown during the burst keeps its place
@@ -1728,7 +1746,7 @@ function tellBurst(
   projectId: string,
   report = "",
   followed = "",
-  audioTail?: TimelineView["audioTail"],
+  { audioTail, coversCaptions }: NoticeFix = {},
 ) {
   const queued = queuedNotice;
   queuedNotice = null;
@@ -1771,7 +1789,11 @@ function tellBurst(
     message,
     undoable
       ? {
-          label: audioTail ? "Trim to picture" : "Undo",
+          label: audioTail
+            ? "Trim to picture"
+            : coversCaptions
+              ? "Put under captions"
+              : "Undo",
           run: () => {
             dismissRipple();
             if (
@@ -1780,6 +1802,19 @@ function tellBurst(
               pending.length
             )
               return;
+            if (coversCaptions && !audioTail)
+              return void editTimeline(
+                projectId,
+                { name: "Put under captions" },
+                (timeline) => {
+                  const clip = timeline.clips.find(
+                    ({ id }) => id === coversCaptions.clipId,
+                  );
+                  return clip
+                    ? putUnderCaptions(timeline, clip, coversCaptions.track)
+                    : [];
+                },
+              );
             if (!audioTail)
               return void stepHistory(projectId, "undo", id).catch(
                 (error: unknown) =>
@@ -1987,7 +2022,7 @@ export async function editTimeline(
     onApply?.(timeline, commands, named.origins);
     let report = "";
     let noticed = false;
-    let audioTail: TimelineView["audioTail"];
+    let fix: NoticeFix = {};
     let revision: string | undefined;
     let historyId: string | undefined;
     const commit = async () => {
@@ -1997,7 +2032,10 @@ export async function editTimeline(
         if (draft?.invalidated)
           throw new TimelineError("unsupported", heldEditRefusal);
         const result = await send(made);
-        audioTail = result?.audioTail;
+        fix = {
+          audioTail: result?.audioTail,
+          coversCaptions: result?.coversCaptions,
+        };
         revision = result?.revision;
         historyId = result?.historyId;
         if (result?.skippedClips?.length) {
@@ -2095,7 +2133,7 @@ export async function editTimeline(
     await save;
     if (made.dropped || useTimeline.getState().projectId !== projectId)
       return accepted;
-    if (removed.size || feedback || audioTail || noticed) {
+    if (removed.size || feedback || noticed) {
       queuedNotice ??= { removed: new Map(), extras: [], edits: new Map() };
       for (const [track, { name, count }] of removed)
         queuedNotice.removed.set(track, {
@@ -2107,7 +2145,7 @@ export async function editTimeline(
     }
     // A burst speaks once, when its last save lands.
     if (pending.length && !report) return accepted;
-    tellBurst(projectId, report, followed, audioTail);
+    tellBurst(projectId, report, followed, fix);
     return accepted;
   } catch (error) {
     if (edit) pending = pending.filter((item) => item !== edit);
@@ -2327,7 +2365,9 @@ export function stepHistory(
 
         let replay: z.output<typeof HistoryReplaySchema>;
         try {
+          const { fps, frame } = useTransport.getState();
           const request = json("POST", {
+            captionTimes: here ? [frameTime(frame, fps)] : undefined,
             entryId: expectedHistoryId,
             expectedEntryId:
               expectedHistoryId === undefined ? target : undefined,
@@ -2422,7 +2462,8 @@ export function stepHistory(
           );
           return;
         }
-        const { entry, view, history } = replay;
+        const { entry, history } = replay;
+        const view = replay.view && answered(projectId, replay.view);
         // The answer replaces the step it showed.
         if (painted) dropStep(painted);
         if (replay.skipped) {
@@ -2461,6 +2502,8 @@ export function stepHistory(
         if (view && history && isOpen(projectId, view.composition)) {
           const before = useTimeline.getState().view;
           answers.set(view.composition, view);
+          if (replay.nearbyCaptions)
+            keepCaptionLines(view.revision, replay.nearbyCaptions);
           confirmed = { projectId, view };
           if (painted && standing) {
             const before = replay.markersOnly

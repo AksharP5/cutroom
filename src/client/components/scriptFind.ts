@@ -1,10 +1,5 @@
+import { plain } from "../../shared/repeats";
 import type { ScriptWord } from "./scriptLines";
-
-const plain = (text: string) =>
-  text
-    .normalize("NFKD")
-    .replace(/[^\p{L}\p{N}]+/gu, "")
-    .toLowerCase();
 
 function matchesIn(words: readonly ScriptWord[], sought: string) {
   let text = "";

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -23,7 +23,6 @@ const input = join(
 );
 const rate = 48000;
 const run = promisify(execFile);
-let createdInput = false;
 test.use({
   permissions: ["microphone"],
   launchOptions: {
@@ -57,12 +56,10 @@ test.beforeAll(async () => {
     new Uint8Array(
       voiceoverWav([{ frame: 0, samples }], 0, samples.length, rate).bytes,
     ),
-    { flag: "wx" },
   );
-  createdInput = true;
 });
 test.afterAll(async () => {
-  if (createdInput) await rm(input);
+  await rm(input, { force: true });
 });
 
 async function pcm(path: string) {
@@ -1147,6 +1144,78 @@ test("project switches and reload refuse to abandon a recording or a failed save
   ).toBe(false);
 });
 
+test("a folder moved under an unsaved take is said once, without taking the focus, and the take still downloads", async ({
+  page,
+  request,
+}, info) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Moved under a take" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Arm A1", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Record voiceover", exact: true }),
+  ).toBeEnabled();
+  await page.route("**/upload?dir=assets/voiceover", (route) =>
+    route.fulfill({ status: 503, json: { error: "Unavailable" } }),
+  );
+  await page.keyboard.press("Control+Alt+Shift+V");
+  await expect(
+    page.getByRole("button", { name: "Stop voiceover" }),
+  ).toBeVisible();
+  await page.waitForTimeout(350);
+  await page.keyboard.press("Space");
+  const toast = page.locator(".toast");
+  await expect(toast).toContainText("could not be saved (503)");
+  await page.unroute("**/upload?dir=assets/voiceover");
+  await page.getByRole("button", { name: "Microphone input A1" }).click();
+  const retry = page.getByRole("button", { name: "Retry save", exact: true });
+  await retry.focus();
+
+  await rename(project.path, `${project.path}-away`);
+  await expect(toast).toContainText(
+    "This project's folder was moved. Download or discard the voiceover take, then open the project from Home.",
+  );
+  await expect(retry).toBeFocused();
+  await retry.press("Enter");
+  await expect(toast).toContainText("could not be saved (404)");
+
+  // Looking at the window again neither repeats it nor takes the focus.
+  await retry.focus();
+  let checks = 0;
+  page.on("request", (sent) => {
+    if (sent.url().endsWith(`/api/cutroom/projects/${project.id}`)) checks++;
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(500);
+  expect(checks).toBe(0);
+  await expect(toast).toContainText("could not be saved (404)");
+  await expect(retry).toBeFocused();
+
+  const downloading = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Download take", exact: true })
+    .click();
+  await (await downloading).saveAs(info.outputPath("moved.wav"));
+  expect((await readFile(info.outputPath("moved.wav"))).length).toBeGreaterThan(
+    44,
+  );
+  await page.getByRole("button", { name: "Discard take", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Discard voiceover take?" })
+    .getByRole("button", { name: "Discard take", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.locator(`.home-project[data-project="${project.id}"]`).click();
+  await expect(
+    page.getByRole("dialog", { name: `Where did ${project.name} go?` }),
+  ).toBeVisible();
+});
+
 test("a take is placed on the timeline it was recorded on after another one opens, at once and on Retry", async ({
   page,
   request,
@@ -1782,7 +1851,9 @@ for (const audio of ["occupied", "locked"] as const)
         .getByRole("dialog", { name: "Discard voiceover take?" })
         .getByRole("button", { name: "Discard take", exact: true })
         .click();
-      await expect(page.locator(".toast")).toContainText("discarded");
+      await expect(
+        page.getByRole("status").filter({ hasText: "discarded" }),
+      ).toBeVisible();
       expect(await takes()).toEqual([]);
       // The new track was never made, so nothing on screen could disarm it.
       await expect
@@ -2422,8 +2493,13 @@ test("unarmed Record skips locked and occupied audio tracks", async ({
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator("iframe[data-live]")).toBeVisible();
   await page.keyboard.press("Control+Alt+Shift+V");
+  // A narrow header hides Arm while its track records.
   await expect(
-    page.getByRole("button", { name: "Arm A3", exact: true }),
+    page.getByRole("button", {
+      name: "Arm A3",
+      exact: true,
+      includeHidden: true,
+    }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".toast")).toContainText("Recording on A3.");
   await page.waitForTimeout(1000);
