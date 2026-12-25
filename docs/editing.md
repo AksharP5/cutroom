@@ -349,7 +349,7 @@ An agent's edit or an undo shows on the timeline as soon as the file changes. Vi
 - **A boxed switch** is a setting that costs you something: locked, disabled, muted, solo, and sync lock off, which lets a ripple pull the track out of sync. Auto-select off is a quiet, struck glyph, and FX goes quiet when every effect is bypassed.
 - **The destination track** of each kind, where Insert and Overwrite land, has its id on a paper chip.
 - **Gain and effects:** an audio track's gain plays on top of each clip's own. A clip's volume points ride its gain line; Alt-click adds one, and [Keys](keyboard.md) has the rest. An audio header shows FX when the track has effects; click it, or choose Effects... in the header's menu, to open the track's rack.
-- **During playback:** You may hear a level change at once or only after a fresh preview. On a long timeline you may hear it only on replay.
+- **During playback:** You hear gain, mute, solo and a clip's level within a second or two, and playback doesn't skip. Effects, speed and sound inside a scene wait for a fresh preview. On a long timeline you may hear those only on replay.
 - **On a compact lane**, hover over the name to read it in full and check Auto-select and Sync lock. Right-click the header or press Shift+F10 with the name focused to change them. On audio tracks, a struck **Auto** means Auto-select is off. When Sync lock is off, the crossed arrows stay visible and arming the track moves Lock to the menu. A padlock under the name means the track is locked.
 
 When a picture has several linked sounds, each Audio section shows the clip label or filename. When you select several clips, **Total length** counts overlapping time once and skips gaps. **Span** includes the gaps.
