@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { joinEditLabels } from "../../shared/timeline/labels";
 import {
   MAX_VERSIONS,
   TimelineViewSchema,
@@ -91,7 +92,7 @@ export function registerVersionTools(
       {
         composition: before.composition,
         expectedRevision: before.revision,
-        label,
+        label: joinEditLabels([label], label),
         commands,
       },
       {

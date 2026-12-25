@@ -199,6 +199,25 @@ test("an agent gives a title four versions; each edit carries them and only the 
       (await read()).timeline.clips.find((clip) => clip.id === "pasted")
         ?.versions,
     ).toEqual(versions);
+
+    // A title can take versions again after an undo.
+    const text = "A long line ".repeat(12).trim();
+    await edit([
+      {
+        type: "insert",
+        track: 6,
+        at: 0,
+        clip: { kind: "title", id: "long", text, duration: 90 },
+      },
+    ]);
+    await result("clip_versions_set", { clipId: "long", versions });
+    await result("history_undo", {});
+    const again = z
+      .object({ clipId: z.string() })
+      .parse(await result("clip_versions_set", { clipId: "long", versions }));
+    expect(
+      (await read()).timeline.clips.find(({ id }) => id === again.clipId),
+    ).toMatchObject({ label: text, versions });
   } finally {
     await client.close();
     server.stop(true);
