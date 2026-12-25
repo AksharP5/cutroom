@@ -1776,22 +1776,22 @@ test("Export groups repeated crop notices and keeps details open during progress
     route.fulfill({ json: { jobs: [job] } }),
   );
   const update = Promise.withResolvers<void>();
-  await page.route(`**/projects/${project.id}/events?**`, async (route) => {
-    await update.promise;
-    const next = {
-      ...job,
-      progress: 42,
-      captureNotes: [
-        ...captureNotes,
-        { start: 2424, end: 2430, reason: "No clip covers the frame" },
-      ],
-      notes: ["Audio lowered 1.0 dB to prevent clipping."],
-    };
-    await route.fulfill({
-      contentType: "text/event-stream",
-      body: `event: export\ndata: ${JSON.stringify(next)}\n\n`,
-    });
-  });
+  await page.routeWebSocket(
+    `**/projects/${project.id}/events?**`,
+    async (socket) => {
+      await update.promise;
+      const next = {
+        ...job,
+        progress: 42,
+        captureNotes: [
+          ...captureNotes,
+          { start: 2424, end: 2430, reason: "No clip covers the frame" },
+        ],
+        notes: ["Audio lowered 1.0 dB to prevent clipping."],
+      };
+      socket.send(`event: export\ndata: ${JSON.stringify(next)}\n\n`);
+    },
+  );
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: /^Exporting / }).click();
   const dialog = page.getByRole("dialog", { name: "Export", exact: true });

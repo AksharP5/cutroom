@@ -35,8 +35,8 @@ async function open(page: Page, request: APIRequestContext) {
     TimelineViewSchema.parse(
       await (await request.get(base + "/timeline")).json(),
     );
-  const connected = page.waitForRequest((r) =>
-    r.url().includes(`/projects/${project.id}/events`),
+  const connected = page.waitForEvent("websocket", (socket) =>
+    socket.url().includes(`/projects/${project.id}/events`),
   );
   await page.goto(`/#project/${project.id}`);
   const origin =

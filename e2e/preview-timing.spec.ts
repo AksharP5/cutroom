@@ -18,6 +18,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
 import { capture } from "./capture";
+import { onServerEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 import { readRow } from "./menus";
@@ -2977,11 +2978,8 @@ test("a newer edit keeps the prepared page on screen until its own page replaces
   const covering = await live(page);
 
   const delivered = new Promise<void>((resolve) =>
-    network.on("Network.eventSourceMessageReceived", (event) => {
-      if (
-        event.eventName === "file-change" &&
-        JSON.parse(event.data).path === "index.html"
-      )
+    onServerEvent(network, (type, data) => {
+      if (type === "file-change" && JSON.parse(data).path === "index.html")
         resolve();
     }),
   );
@@ -3045,11 +3043,8 @@ test("undoing a root edit keeps a prepared page that also carries a stylesheet e
 
   // The page from before the stylesheet edit has the root's bytes again, but not the stylesheet.
   const delivered = new Promise<void>((resolve) =>
-    network.on("Network.eventSourceMessageReceived", (event) => {
-      if (
-        event.eventName === "file-change" &&
-        JSON.parse(event.data).path === "index.html"
-      )
+    onServerEvent(network, (type, data) => {
+      if (type === "file-change" && JSON.parse(data).path === "index.html")
         resolve();
     }),
   );
