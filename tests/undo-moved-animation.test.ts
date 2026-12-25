@@ -116,3 +116,24 @@ test("undoing an older move is refused when its animation can no longer go back 
     await f.close();
   }
 });
+
+test("undoing a move is refused when a piece cut since would take back animation the move left behind", async () => {
+  const f = await fixture(`      tl.from("#one", { x: 80, duration: 0.5 }, 4);
+      tl.to("#one", { y: 9, duration: 0.5 }, 5.25);
+      tl.to("#two", { opacity: 1, duration: 0.5 }, "+=0.5");`);
+  try {
+    const older = await f.edit(move("one", 6));
+    await f.edit({
+      type: "split",
+      at: 156,
+      clipIds: ["one"],
+      ids: { one: ["end"] },
+    });
+    const standing = await f.source();
+    expect(standing).toContain(`tl.to("#end", { y: 9, duration: 0.5 }, 5.25);`);
+    expect(await f.step("undo", older)).toBe(409);
+    expect(await f.source()).toBe(standing);
+  } finally {
+    await f.close();
+  }
+});
