@@ -331,7 +331,6 @@ export function createVoiceoverSession(projectId: string) {
 
   async function save(track: Track, take: Take) {
     transition("save", { kind: "saving", track });
-    clearMessage();
     try {
       if (!take.file) {
         const body = new FormData();
@@ -425,6 +424,7 @@ export function createVoiceoverSession(projectId: string) {
       return;
     }
     transition("stop", { kind: "saving", track: recording.track });
+    clearMessage();
     transport.dispatch({ type: "stop" });
     const { frame, fps } = useTransport.getState();
     const played = (playedThrough ?? frame) - recording.start;
@@ -552,7 +552,9 @@ export function createVoiceoverSession(projectId: string) {
     answerDiscard,
     retry() {
       const state = get().state;
-      if (state.kind === "save-failed") void save(state.track, state.take);
+      if (state.kind !== "save-failed") return;
+      clearMessage();
+      void save(state.track, state.take);
     },
     async discardUnsaved() {
       const state = get().state;
