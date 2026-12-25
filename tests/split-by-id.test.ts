@@ -468,6 +468,68 @@ test("Script won't restore a word into a gap between pieces of an animated clip"
   }
 });
 
+test.each([
+  { frames: 20, at: 190 },
+  { frames: 22, at: 192 },
+  { frames: 23, at: 190 },
+  { frames: 25, at: 192 },
+])(
+  "Script cuts a $frames frame word before an animated clip that lost a stretch at frame $at",
+  async ({ frames, at }) => {
+    const f = await fixture(
+      page({
+        body: `<video id="talk" class="clip" src="talk.mp4" muted data-start="0" data-duration="5" data-track-index="0"></video>
+      <video id="shot" class="clip" src="shot.mp4" muted data-start="5" data-duration="8" data-track-index="0"></video>`,
+        script: 'tl.to("#shot", { x: 100, duration: 6 }, 5);',
+      }).replace('data-duration="8">', 'data-duration="13">'),
+      { "talk.mp4": "media", "shot.mp4": "media" },
+    );
+    const service = createTranscriptService(f.store, f.editInWindow);
+    const shots = async () =>
+      (await f.read()).timeline.clips
+        .filter(({ src }) => src === "shot.mp4")
+        .map(({ start }) => start);
+    const animations = async () =>
+      [...(await f.source()).matchAll(/tl\.to\("#shot.*, ([\d.]+)\);/g)].map(
+        ([, start]) => Number(start),
+      );
+    try {
+      const response = await f.edit({
+        type: "removeRange",
+        from: at,
+        to: at * 2 - 179,
+        ripple: true,
+      });
+      expect(response.status).toBe(200);
+      const [first, second] = await shots();
+      const animated = await animations();
+      expect(animated).toHaveLength(2);
+      const transcript = await service.importTranscript(f.project, {
+        sourceFile: "index.html",
+        mediaPath: "talk.mp4",
+        language: "en",
+        words: [
+          { id: "one", text: "One", start: 1, end: 1.5 },
+          { id: "two", text: "Two", start: 2, end: 2 + frames / 30 },
+          { id: "three", text: "Three", start: 4, end: 4.5 },
+        ],
+      });
+      await service.cutWords(f.project, transcript.id, {
+        wordIds: ["two"],
+        action: "cut",
+      });
+      expect(await shots()).toEqual([first! - frames, second! - frames]);
+      const after = await animations();
+      expect(after).toHaveLength(2);
+      for (const [index, start] of after.entries())
+        expect(start).toBeCloseTo(animated[index]! - frames / 30, 5);
+    } finally {
+      await service.dispose();
+      await f.close();
+    }
+  },
+);
+
 test("Tighten keeps the pauses under a clip the page animates, shortens the rest and says how many it kept", async () => {
   const html = (card: string) =>
     page({

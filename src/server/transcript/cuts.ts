@@ -1550,7 +1550,9 @@ export function keepAnimatedPieces(
       );
     const whole = elements.get(clip.id)?.attrs[CUT_FROM_ATTRIBUTE] ?? clip.id;
     const shift = shifts.get(clip.id) ?? 0;
-    if (shift !== (moved.get(whole) ?? shift))
+    // Each piece's distance is between two times rounded to a millionth, so equal ones can differ
+    // by that much. A frame is thousands of times more.
+    if (Math.abs(shift - (moved.get(whole) ?? shift)) > 2e-6)
       throw new HttpError(
         422,
         `Script can't change the words at a cut in ${clipName(clip)}. The page animates it, so the piece after the cut would fall out of step. Edit it in the timeline instead.`,
