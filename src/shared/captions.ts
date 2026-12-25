@@ -192,6 +192,8 @@ export const CaptionsViewSchema = z.object({
   edits: z.record(z.string(), z.string()),
   /** Geometry overrides by transcript word ID. */
   wordTransforms: wordTransforms.default({}),
+  /** What an agent should know about how these captions sit on the picture. */
+  notices: z.array(z.string()).optional(),
 });
 
 const noteId = z

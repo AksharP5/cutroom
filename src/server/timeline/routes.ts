@@ -171,6 +171,8 @@ import { addLut, bakeGrade, readCube } from "../grade/luts";
 import {
   followEdit,
   generatedCaptionIds,
+  insetNotice,
+  placedCaptions,
   resizeHosts,
 } from "../captions/project";
 import { linkedBoxes } from "../hyperframes/linkedFootage";
@@ -1086,6 +1088,20 @@ export function createTimelineRoutes(
       ...readBack,
     });
     const { timeline: written } = writtenSource;
+    // Captions this edit rewrites are not on disk yet; captions_list has their notice after it.
+    if (
+      agent &&
+      !captionFiles.length &&
+      batch.commands.some(
+        (command) => command.type === "setScene" && command.scene === "inset",
+      )
+    ) {
+      const notice = insetNotice(
+        await placedCaptions(project, composition, writtenSource),
+        written,
+      );
+      if (notice) notices.add(notice);
+    }
     let audioTail: TimelineView["audioTail"];
     if (
       applied.some(
