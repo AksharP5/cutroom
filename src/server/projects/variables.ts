@@ -10,6 +10,7 @@ import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import {
   VariableDeclareSchema,
   VariableBindSchema,
+  VariableRemoveSchema,
   VariableDefaultSchema,
   VariableError,
   VariablesPreviewSchema,
@@ -18,9 +19,9 @@ import {
   VariableIdSchema,
   VariableValueSchema,
   VariableValuesSchema,
-  isEditable,
   variableValueSchema,
-  sceneImageUrl,
+  plainVariableValue,
+  shapedVariableValue,
   checkVariableValues,
   imageVariablePath,
 } from "../../shared/variables";
@@ -107,6 +108,8 @@ function bindSource(
     throw new HttpError(422, "Bind words to a string variable.");
   if (bind.to === "color" && variable.type !== "color")
     throw new HttpError(422, "Bind a text colour to a color variable.");
+  if (bind.to === "font" && variable.type !== "font")
+    throw new HttpError(422, "Bind a font to a font variable.");
   if (bind.to === "image" && variable.type !== "image")
     throw new HttpError(422, "Bind an image source to an image variable.");
   const parsed = parseComposition(html, settings, {
@@ -236,14 +239,13 @@ export function createVariableRoutes(
         Object.fromEntries(
           declarations.flatMap((variable) => {
             if (
-              !isEditable(variable) ||
               !VariableIdSchema.safeParse(variable.id).success ||
               !Object.hasOwn(instance.values, variable.id)
             )
               return [];
             const raw = instance.values[variable.id];
             const value = VariableValueSchema.safeParse(
-              variable.type === "image" ? sceneImageUrl(raw) : raw,
+              plainVariableValue(variable.type, raw),
             );
             return value.success ? [[variable.id, value.data]] : [];
           }),
@@ -383,9 +385,9 @@ export function createVariableRoutes(
             "The scene changed. Inspect its variables again.",
           );
         const [variable, duplicate] = matches(id);
-        if (!variable || duplicate || !isEditable(variable))
+        if (!variable || duplicate)
           throw new VariableError(
-            `${id} must name one editable variable in the mounted scene.`,
+            `${id} must name one variable in the mounted scene.`,
           );
         const previous = instance.values[id];
         if (input.value === null) {
@@ -400,17 +402,18 @@ export function createVariableRoutes(
           );
         if (variable.type === "image" && typeof next.data === "string") {
           await checkProjectImage(project, "index.html", id, next.data);
-          if (sceneImageUrl(previous) === next.data) return html;
-          const shape = previous ?? variable.default;
-          const value =
-            shape && typeof shape === "object" && "url" in shape
-              ? { ...shape, url: next.data }
-              : next.data;
-          return instance.write({ ...instance.values, [id]: value });
         }
-        return Object.hasOwn(instance.values, id) && previous === next.data
+        return Object.hasOwn(instance.values, id) &&
+          plainVariableValue(variable.type, previous) === next.data
           ? html
-          : instance.write({ ...instance.values, [id]: next.data });
+          : instance.write({
+              ...instance.values,
+              [id]: shapedVariableValue(
+                variable.type,
+                previous ?? variable.default,
+                next.data,
+              ),
+            });
       },
     );
     return c.json(await readScene(project, composition, clipId));
@@ -470,8 +473,9 @@ export function createVariableRoutes(
           { [input.id]: input.value },
           matches,
         );
-        if (!Object.hasOwn(changed, input.id)) return html;
-        return variables.setDefault(variable, input.value);
+        const value = changed[input.id];
+        if (value === undefined) return html;
+        return variables.setDefault(variable, value);
       },
     );
     const latest = previews.get(project.id)?.get(composition);
@@ -514,6 +518,42 @@ export function createVariableRoutes(
         );
       },
     );
+    return c.json(await read(project, composition));
+  });
+
+  api.post("/projects/:id/variables/remove", async (c) => {
+    const input = parseInput(VariableRemoveSchema, await c.req.json());
+    const project = await store.get(c.req.param("id"));
+    const composition = compositionPath(input.composition);
+    const { declarations } = await read(project, composition);
+    const label = declarations.find((item) => item.id === input.id)?.label;
+    await edit(
+      c,
+      project,
+      composition,
+      input.noteId,
+      `Remove ${label ?? input.id}`,
+      (html) => {
+        const variables = sourceVariables(html, compositionScope(composition));
+        const [variable, duplicate] = variables.matches(input.id);
+        if (!variable)
+          throw new HttpError(
+            404,
+            `${composition} declares no variable ${input.id}.`,
+          );
+        if (duplicate)
+          throw new HttpError(
+            422,
+            `${input.id} must name one declared variable.`,
+          );
+        return variables.remove(variable);
+      },
+    );
+    const latest = previews.get(project.id)?.get(composition);
+    if (latest && Object.hasOwn(latest, input.id)) {
+      const { [input.id]: _, ...rest } = latest;
+      setPreview(project, composition, rest);
+    }
     return c.json(await read(project, composition));
   });
 

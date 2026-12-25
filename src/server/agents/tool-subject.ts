@@ -251,6 +251,7 @@ export async function toolSubject(
         : undefined;
     }
     case "variables_bind":
+    case "variables_remove":
     case "variables_instance_set":
     case "variables_set_default":
       return text("id");

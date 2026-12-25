@@ -74,7 +74,7 @@ export function AudioGroupRouting({
       </FieldRow>
       {name !== null && (
         <form
-          className="inspector-audio-group-form"
+          className="inspector-inline-form"
           aria-label="New bus"
           onSubmit={(event) => {
             event.preventDefault();
