@@ -38,9 +38,10 @@ import {
 
 /** Changes whenever the way a mix is rendered or measured changes. */
 const VERSION = 3;
-/** Rendered group WAVs a project keeps, about eight 22-minute tracks. */
-const MAX_UNIT_BYTES = 4 * 1024 ** 3;
-const MAX_REPORTS = 100;
+/** Rendered groups and prepared clips a project keeps, about eight 22-minute tracks. */
+const MAX_SOUND_BYTES = 4 * 1024 ** 3;
+/** Reports and stem levels; a scan writes up to four. */
+const MAX_REPORTS = 400;
 /** The true-peak meter's parts, and the fade in seconds that hides each part's cut from its
  * oversampling. Every sample is at full level in one part. */
 const PEAK_PARTS = 4;
@@ -71,6 +72,10 @@ const Input = z.object({
     z.string(),
     z.object({ stem: z.enum(loudnessStems), track: z.int() }),
   ),
+});
+const Level = z.object({
+  lufs: z.number().nullable(),
+  peak: z.number().nullable(),
 });
 export type MixInput = z.infer<typeof Input>;
 
@@ -243,8 +248,10 @@ async function scan() {
   }
 
   const unitsDir = join(input.cacheDir, "units");
+  const clipsDir = join(input.cacheDir, "clips");
   progress("Rendering tracks", 10);
   await mkdirWithinProjectAsync(input.projectDir, unitsDir);
+  await mkdirWithinProjectAsync(input.projectDir, clipsDir);
   const signal = abort.signal;
   const unitPath = (key: string) => join(unitsDir, `${key}.wav`);
   const total = planned.reduce((n, unit) => n + unit.elements.length, 0);
@@ -283,6 +290,15 @@ async function scan() {
         {
           keepEncoderInputAt: kept,
           skipEncode: true,
+          keptClipPath: async (made) => {
+            if (made.src.startsWith(dir)) return;
+            const file = await fileStamp(made.src);
+            const key = hash({ version: VERSION, file, made });
+            const path = join(clipsDir, `${key}.wav`);
+            const now = new Date();
+            await utimes(path, now, now).catch(() => {});
+            return path;
+          },
           onProgress: (stage, done) => {
             if (stage === "prepare" && done) advance(1);
           },
@@ -542,25 +558,38 @@ async function scan() {
     truePeak: null,
     shortTerm: [],
   };
-  const [stemLogs, main] = await Promise.all([
-    Promise.all(
-      heard.map((stem, s) =>
-        ffmpeg([
-          "-i",
-          outputs[s]!,
-          "-af",
-          `ebur128@${stem}=peak=sample:framelog=verbose`,
-          "-f",
-          "null",
-          "-",
-        ]),
-      ),
-    ),
+  /** A stem's level, read again only when its sound changed. */
+  const measureStem = async (stem: LoudnessStem) => {
+    const made = planned
+      .filter((unit) => unit.stem === stem)
+      .map(({ key, weight }) => [key, weight]);
+    const path = join(input.cacheDir, `${hash(made)}.json`);
+    const known = await readFile(path, "utf8").catch(() => undefined);
+    if (known) {
+      const now = new Date();
+      await utimes(path, now, now).catch(() => {});
+      return Level.parse(JSON.parse(known));
+    }
+    const log = await ffmpeg([
+      "-i",
+      outputs[heard.indexOf(stem)]!,
+      "-af",
+      `ebur128@${stem}=peak=sample:framelog=verbose`,
+      "-f",
+      "null",
+      "-",
+    ]);
+    const { lufs, peak } = summary(log, stem);
+    await writeFile(path, JSON.stringify({ lufs, peak }));
+    return { lufs, peak };
+  };
+  const [levels, main] = await Promise.all([
+    Promise.all(heard.map(measureStem)),
     heard.length ? measureMain() : silence,
   ]);
   const { shortTerm } = main;
   const stems = loudnessStems.map((stem) => {
-    const { lufs, peak } = summary(stemLogs.join("\n"), stem);
+    const { lufs, peak } = levels[heard.indexOf(stem)] ?? silence;
     const tracks = planned.flatMap((unit) =>
       unit.stem === stem ? [...unit.tracks] : [],
     );
@@ -622,9 +651,13 @@ async function scan() {
         )
       ).sort((a, b) => b.mtimeMs - a.mtimeMs);
     let kept = 0;
-    for (const unit of await dated(unitsDir, ".wav")) {
-      kept += unit.size;
-      if (kept > MAX_UNIT_BYTES) await rm(unit.path, { force: true });
+    const sounds = [
+      ...(await dated(unitsDir, ".wav")),
+      ...(await dated(clipsDir, ".wav")),
+    ].sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const sound of sounds) {
+      kept += sound.size;
+      if (kept > MAX_SOUND_BYTES) await rm(sound.path, { force: true });
     }
     for (const old of (await dated(input.cacheDir, ".json")).slice(MAX_REPORTS))
       await rm(old.path, { force: true });
