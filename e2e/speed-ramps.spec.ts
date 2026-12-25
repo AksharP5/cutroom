@@ -585,6 +585,47 @@ test("an edit made while several undos are still saving is kept", async ({
     ]);
 });
 
+test("three quick undos pass an edit and the one that reversed it", async ({
+  page,
+  request,
+}) => {
+  await rampProject(page, request);
+  const enable = page.getByRole("button", { name: "Enable V1", exact: true });
+  const marker = page.locator(".tl-marker");
+  // History answers as it was before these edits, as a read that started before them does.
+  const project = `/api/cutroom/projects/${page.url().split("#project/")[1]!}`;
+  const earlier = await (await request.get(`${project}/history`)).text();
+  let stale = true;
+  await page.route(/\/history$/, (route) =>
+    stale
+      ? route.fulfill({ contentType: "application/json", body: earlier })
+      : route.continue(),
+  );
+  const save = async (edit: () => Promise<void>) => {
+    const saved = page.waitForResponse("**/commands");
+    await edit();
+    expect((await saved).ok()).toBe(true);
+  };
+  await save(() => page.keyboard.press("m"));
+  await expect(marker).toHaveCount(1);
+  await save(() => enable.click());
+  await expect(enable).toHaveAttribute("aria-pressed", "false");
+  await save(() => enable.click());
+  await expect(enable).toHaveAttribute("aria-pressed", "true");
+  for (let undo = 0; undo < 3; undo++) await page.keyboard.press("Control+z");
+  await expect(marker).toHaveCount(0, { timeout: 1000 });
+  stale = false;
+  await expect
+    .poll(async () => {
+      const { timeline } = TimelineViewSchema.parse(
+        await (await request.get(`${project}/timeline`)).json(),
+      );
+      return [timeline.markers.length, timeline.tracks[0]!.enabled];
+    })
+    .toEqual([0, true]);
+  await expect(marker).toHaveCount(0);
+});
+
 test("the timeline fills only the speed point at the playhead", async ({
   page,
   request,

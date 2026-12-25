@@ -352,18 +352,26 @@ function predictStep(projectId: string, step: "undo" | "redo") {
       : undefined;
   // History read before this tab's newest edit misses it and may miss others saved just before
   // it. Each of those starts from the revision the one before it saved.
-  let unread = own;
-  while (unread && !entries.some(({ id }) => id === unread)) {
-    const picture = historyPictures.get(unread);
-    if (step !== "undo" || !picture) return null;
-    if (!taken.has(unread)) return unread;
-    unread = [...historyPictures].findLast(
-      ([, { from, replay }]) =>
-        !replay &&
-        from.composition === picture.to.composition &&
-        from.revision === picture.to.revision,
-    )?.[0];
-    if (!unread) return null;
+  // Walking only towards older edits ends even when an edit put back an earlier revision.
+  if (own && !entries.some(({ id }) => id === own)) {
+    if (step !== "undo") return null;
+    let later: TimelineView | undefined;
+    let listed = false;
+    for (const [id, { from, to, replay }] of [...historyPictures].reverse()) {
+      if (
+        later
+          ? replay ||
+            from.composition !== later.composition ||
+            from.revision !== later.revision
+          : id !== own
+      )
+        continue;
+      listed = entries.some((entry) => entry.id === id);
+      if (listed) break;
+      if (!taken.has(id)) return id;
+      later = to;
+    }
+    if (!listed) return null;
   }
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   for (const entry of entries.toReversed()) {
