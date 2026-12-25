@@ -178,6 +178,8 @@ import {
   placedCaptions,
   resizeHosts,
 } from "../captions/project";
+import { formatTimecode } from "../../shared/timeline/timecode";
+import { coveredCaptions } from "../captions/covered";
 import { linkedBoxes } from "../hyperframes/linkedFootage";
 import { titleNotices } from "./titleNotice";
 import {
@@ -1207,6 +1209,25 @@ export function createTimelineRoutes(
       for (const notice of titleNotices(written, size ?? frame, named))
         notices.add(notice);
     }
+    const footage = new Set(
+      written.clips.flatMap(({ id, kind }) => {
+        const origin = origins.get(id);
+        return origin && "insert" in origin && !isAudioKind(kind) ? [id] : [];
+      }),
+    );
+    const covered =
+      footage.size && written.clips.some(({ captions }) => captions)
+        ? coveredCaptions(
+            written,
+            await placedCaptions(project, composition, writtenSource),
+            footage,
+            sizes,
+          )
+        : undefined;
+    if (covered)
+      notices.add(
+        `Covers the captions from ${formatTimecode(covered.from, written.fps)}.`,
+      );
     if (!timelineReadbackMatches(written, timeline))
       throw new TimelineError(
         "unsupported",
@@ -1506,6 +1527,9 @@ export function createTimelineRoutes(
           ),
           timeline: written,
           ...(audioTail && { audioTail }),
+          ...(covered && {
+            coversCaptions: { clipId: covered.clipId, track: covered.track },
+          }),
           size: compositionSize(writtenSource.root),
           drawsOutsideClips: drawsOutsideClips(writtenSource) || undefined,
           detectAnimation,

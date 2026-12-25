@@ -1953,6 +1953,8 @@ export type CutMark = z.infer<typeof CutMarkSchema>;
 
 export const TimelineViewSchema = z.object({
   audioTail: z.object({ clipIds, pictureEnd: frame }).optional(),
+  /** The clip this edit added over captions that would otherwise show, and their track. */
+  coversCaptions: z.object({ clipId, track: frame }).optional(),
   notices: z.array(z.string()).optional(),
   rippleCuts: RippleCutsSchema.optional(),
   skippedClips: z
