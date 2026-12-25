@@ -655,6 +655,13 @@ export function registerTimelineTools(
     ({ projectId, composition, ...carve }) =>
       applyPlan(projectId, composition, "carve", carve),
   );
+  const measurement = async (response: Response) => {
+    const result: unknown = await response.json();
+    return {
+      content: [{ type: "text" as const, text: JSON.stringify(result) }],
+      structuredContent: { result },
+    };
+  };
   server.registerTool(
     "audio_loudness",
     {
@@ -691,21 +698,12 @@ export function registerTimelineTools(
           `/api/projects/${id(projectId)}/loudness?composition=${id(composition)}`,
         );
         if (!scan.ok) return failedResponse(scan);
-        if (scan.status === 200)
-          return {
-            content: [
-              { type: "text", text: JSON.stringify(await scan.json()) },
-            ],
-          };
+        if (scan.status === 200) return measurement(scan);
         await scan.body?.cancel();
       }
       const measuring = await fetchLocal(`/api/render/${id(jobId)}/loudness`);
       if (!measuring.ok) return failedResponse(measuring);
-      return {
-        content: [
-          { type: "text", text: JSON.stringify(await measuring.json()) },
-        ],
-      };
+      return measurement(measuring);
     },
   );
   server.registerTool(
