@@ -365,6 +365,7 @@ export function EditPage({
       const frame = placeOf(projectId, composition)?.frame;
       openTimeline(projectId, closing.signal, composition);
       await loadTimeline(projectId, closing.signal);
+      if (closing.signal.aborted) return;
       if (frame && useTimeline.getState().composition === composition)
         transport.seek(frame);
     });
