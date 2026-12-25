@@ -109,7 +109,6 @@ function startBridge({
     },
     close() {
       child.stdin.end();
-      setTimeout(() => child.kill(), 5_000);
     },
   };
 }
