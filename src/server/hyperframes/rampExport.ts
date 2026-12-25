@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { bundleToSingleHtml } from "@hyperframes/core/compiler";
 import { PREVIEW_BUNDLE_OPTIONS } from "@hyperframes/studio-server";
+import { mountedCaptions } from "../captions/mounted";
 import { localMediaPath } from "../../shared/media";
 import type { Project } from "../../shared/project";
 import { placedMedia } from "../../shared/timeline/placedMedia";
@@ -35,6 +36,7 @@ export async function prepareRampExport(options: {
     return null;
   const html = await bundleToSingleHtml(project.path, {
     ...PREVIEW_BUNDLE_OPTIONS,
+    transformMount: mountedCaptions,
     entryFile: composition,
   });
   if (!html.includes("data-automation")) return null;

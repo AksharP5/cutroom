@@ -925,6 +925,48 @@ test("a split captions clip shows its lines on both pieces, through a nudge, a t
     .toEqual([true, true, true, false, true]);
 });
 
+test("a piece of split captions trimmed shorter shows its lines again when it is made longer", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Trimmed captions piece");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: { mediaPath: "talk.mp4", format: "srt", text: SRT },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  const { clipId } = CaptionsViewSchema.parse(await generated.json());
+  const edit = async (...commands: CommandInput[]) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (await request.get(`${path}/timeline`)).json(),
+    );
+    const saved = await request.post(`${path}/commands`, {
+      data: { expectedRevision: revision, commands },
+    });
+    expect(saved.ok(), await saved.text()).toBe(true);
+  };
+  // The cues play 0.5-2, 2.5-4 and 4.5-6 s.
+  await edit({ type: "split", clipIds: [clipId], at: 4.2 * FPS });
+  await edit({ type: "trim", clipId, edge: "end", to: 2 * FPS });
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const shown = page
+    .frameLocator("iframe[data-live]")
+    .locator(".caption-group:visible");
+  await seek(page, 5 * FPS);
+  await expect(shown).toHaveText("Keep the ending");
+  await seek(page, 3 * FPS);
+  await expect(shown).toHaveCount(0);
+
+  await edit({ type: "trim", clipId, edge: "end", to: 4 * FPS });
+  await expect(shown).toHaveText("Cut these words");
+});
+
 test("each piece of a split captions clip shows its lines in a duplicate of the timeline, where each plays its own file", async ({
   page,
   request,
