@@ -17,6 +17,7 @@ import { PREVIEW_TIMING_TIMEOUT_MS } from "../src/shared/preview";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 import { readRow } from "./menus";
@@ -458,8 +459,8 @@ test("paused timing keeps the document and matches fresh pictures at NTSC cuts, 
       await waitForPreview(control);
       await seek(page, 0);
       await seek(control, 0);
-      const patched = await page.locator(".edit-picture").screenshot();
-      const fresh = await control.locator(".edit-picture").screenshot();
+      const patched = await capture(page.locator(".edit-picture"));
+      const fresh = await capture(control.locator(".edit-picture"));
       await info.attach("history live.png", {
         body: patched,
         contentType: "image/png",
@@ -475,11 +476,11 @@ test("paused timing keeps the document and matches fresh pictures at NTSC cuts, 
     }
     for (const frame of [0, 30, 31, 49, 50, 51, 52]) {
       await seek(page, frame);
-      const patched = await page.locator(".edit-picture").screenshot();
+      const patched = await capture(page.locator(".edit-picture"));
       await control.goto(`/#project/${project.id}`);
       await waitForPreview(control);
       await seek(control, frame);
-      const fresh = await control.locator(".edit-picture").screenshot();
+      const fresh = await capture(control.locator(".edit-picture"));
       expect(patched.equals(fresh), `frame ${frame}`).toBe(true);
       expect(await corrections(page), `frame ${frame}`).toBe(0);
       expect(await live(page)).toBe(original);
@@ -524,8 +525,8 @@ async function matchesFresh(
     for (const frame of frames) {
       await seek(page, frame);
       await seek(control, frame);
-      const patched = await page.locator(".edit-picture").screenshot();
-      const fresh = await control.locator(".edit-picture").screenshot();
+      const patched = await capture(page.locator(".edit-picture"));
+      const fresh = await capture(control.locator(".edit-picture"));
       if (!patched.equals(fresh)) {
         // Record what each preview held, so a rare mismatch on CI can be explained.
         const state = (tab: Page) =>

@@ -876,10 +876,43 @@ export function Viewer({
             (preview.beneath ||
               useTransport.getState().state.kind === "playing")
           ) {
-            const joined = joinSavedSounds(change.path);
+            const joined = joinSavedSounds();
             // An Undo first takes back the sounds it undoes, so the check can keep this page.
             if (preview.beneath) await joined;
             if (signal.aborted || !isLatest()) return;
+            if (
+              joined &&
+              (/\.html?$/i.test(change.path) ||
+                change.path === PROJECT_DOCUMENT_PATH)
+            ) {
+              // Read again: an outside edit can reach the disk before the timeline shows it.
+              const sounds = await preview.readSounds();
+              if (signal.aborted || !isLatest()) return;
+              if (sounds?.mix) {
+                await joined;
+                if (sounds.version !== pipeline.current?.drawnSource) {
+                  await readOutsideEdit(projectId);
+                  await pipeline.current?.planning;
+                }
+                if (signal.aborted || !isLatest()) return;
+                if (mayHear(picture.gen, preview, sounds))
+                  await preview.joinSounds(sounds).catch(() => false);
+                // The page plays the whole edit now, so no other page has to replace it.
+                if (
+                  sounds.version === pipeline.current?.drawnSource &&
+                  mayTakeSounds(picture.gen) &&
+                  !pipeline.current.holding &&
+                  (await preview.mix(sounds.mix, signal).catch(() => false))
+                ) {
+                  if (signal.aborted || !isLatest()) return;
+                  setMixedRevision(change.revision);
+                  transition({ type: "mixed", revision: change.revision });
+                  reportEditorError("viewer", null);
+                  return;
+                }
+                if (signal.aborted || !isLatest()) return;
+              }
+            }
           }
           if (
             preview &&
@@ -1104,19 +1137,25 @@ export function Viewer({
     unconfirmedClipPage.current !== gen &&
     !owner.current.retained;
   /** Whether a page may take saved sounds: the canvas must draw that same saved edit already. */
-  const mayHear = <Sounds extends Pick<PreviewSounds, "version">>(
+  const mayHear = <Sounds extends Pick<PreviewSounds, "version" | "signature">>(
     gen: number,
     preview: ReturnType<typeof connectPreview>,
     sounds: Sounds | null | undefined,
   ): sounds is Sounds =>
     !!sounds &&
-    sounds.version !== preview.heard &&
+    (sounds.version !== preview.heard ||
+      sounds.signature !== preview.state.mixSignature) &&
     sounds.version === pipeline.current?.drawnSource &&
     mayTakeSounds(gen);
   const joining = useRef<{
     preview: ReturnType<typeof connectPreview>;
     revision: string;
     done: Promise<void>;
+  } | null>(null);
+  /** The timeline a page played before it took newer sounds. */
+  const beneathTimeline = useRef<{
+    preview: ReturnType<typeof connectPreview>;
+    timeline: Timeline;
   } | null>(null);
   const soundRead = useRef<{
     preview: ReturnType<typeof connectPreview>;
@@ -1137,7 +1176,7 @@ export function Viewer({
    * Gives the page that has the transport the shown edit's sounds, once it is saved and the canvas
    * draws it. Its replacement takes longer than playback can take to reach the edit.
    */
-  const joinSavedSounds = (path = ROOT_COMPOSITION) => {
+  const joinSavedSounds = () => {
     const shown = shownPreview();
     const revision = useTimeline.getState().view?.revision;
     if (!shown || !revision || !usePipeline.getState().active) return;
@@ -1149,19 +1188,19 @@ export function Viewer({
       return joining.current.done;
     preview.dropLoadingSounds();
     const join = async () => {
-      const read =
-        path === PROJECT_DOCUMENT_PATH ? null : readSavedSounds(preview);
+      const read = readSavedSounds(preview);
       await pipeline.current?.planning;
-      // Changes that arrive together keep only the last one's path, which can hide the root's.
-      if (!read && pipeline.current?.drawnSource === preview.heard) return;
       // An Undo needs no read: the page still holds what it played before.
       const { beneath } = preview;
+      const own = beneathTimeline.current;
       if (
+        own?.preview === preview &&
+        sameValue(savedView()?.timeline.tracks, own.timeline.tracks) &&
         mayHear(gen, preview, beneath) &&
         (await preview.joinSounds(beneath).catch(() => false))
       )
         return;
-      let sounds = await (read ?? readSavedSounds(preview));
+      let sounds = await read;
       await pipeline.current?.planning;
       if (sounds && sounds.version !== pipeline.current?.drawnSource) {
         // An outside edit, such as an agent's, that the timeline has yet to show.
@@ -1250,27 +1289,25 @@ export function Viewer({
   // Playback may be about to reach a saved cut, so its sounds do not wait for the file's event.
   useLayoutEffect(() => {
     let last = savedView();
-    let clips = last?.timeline.clips;
-    /** The timeline a page played before it took newer sounds. */
-    let own: {
-      preview: ReturnType<typeof connectPreview>;
-      timeline: Timeline;
-    } | null = null;
     /** An Undo's sounds went ahead of its answer, which may still refuse it. */
     let ahead = false;
+    const keepOwn = () => {
+      const preview = shownPreview()?.preview;
+      if (
+        preview &&
+        !preview.beneath &&
+        last &&
+        pipeline.current?.plannedSource(last.revision) === preview.heard
+      )
+        beneathTimeline.current = { preview, timeline: last.timeline };
+    };
     const goBack = () => {
       const shown = shownPreview();
       if (!shown) return;
       const { gen, preview } = shown;
       const { beneath } = preview;
-      if (!beneath) {
-        if (
-          last &&
-          pipeline.current?.plannedSource(last.revision) === preview.heard
-        )
-          own = { preview, timeline: last.timeline };
-        return;
-      }
+      if (!beneath) return keepOwn();
+      const own = beneathTimeline.current;
       const view = useTimeline.getState().view;
       if (
         ahead ||
@@ -1288,12 +1325,17 @@ export function Viewer({
     return useTimeline.subscribe(() => {
       const view = savedView();
       if (!view) return goBack();
-      last = view;
-      const saved = view.timeline.clips;
-      if (saved === clips && !ahead) return;
-      const edited = ahead || (!!clips && !sameValue(saved, clips));
+      const { clips, tracks } = view.timeline;
+      const edited =
+        ahead ||
+        (!!last &&
+          !(
+            sameValue(clips, last.timeline.clips) &&
+            sameValue(tracks, last.timeline.tracks)
+          ));
       ahead = false;
-      clips = saved;
+      if (edited) keepOwn();
+      last = view;
       if (!edited || !usePipeline.getState().active) return;
       // Paused, the whole update shows the edit. Play may not wait for it to end.
       if (useTransport.getState().state.kind !== "playing") {

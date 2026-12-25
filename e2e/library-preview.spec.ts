@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ExportJobSchema } from "../src/shared/export";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
 import { seedLibrary } from "./library-fixture";
 
@@ -280,13 +281,14 @@ test("a library preview that never becomes ready closes and shows the timeline",
     await route.abort().catch(() => {});
   });
   try {
+    await hurryDeadlines(page);
     await openLibraryItem(page, "Lower Third, Fixture");
     const source = page.getByRole("group", { name: "Source" });
     await expect(source).toBeVisible();
     await blocked.promise;
     await expect(page.locator(".toast")).toContainText(
       "Lower Third, Fixture could not be opened. The preview did not finish loading.",
-      { timeout: 18_000 },
+      { timeout: 8_000 },
     );
     await expect(source).toHaveCount(0);
     await expect(timelinePreview).toBeVisible();

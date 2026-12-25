@@ -21,6 +21,7 @@ import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
 import type { HistoryWho } from "../history/historyLog";
 import { randomClipId, toSeconds } from "../../shared/timeline/apply";
+import { animationStayed } from "../../shared/timeline/labels";
 import {
   emptyTimelineSettings,
   isAudioKind,
@@ -42,8 +43,10 @@ import {
   cutCommands,
   cutEdges,
   keepAnimatedPieces,
+  pausesLeft,
   restoreCommands,
   tightenCommands,
+  uncuttableClips,
   transcriptView,
 } from "./cuts";
 import { playedTranscript } from "./played";
@@ -378,6 +381,8 @@ export function createTranscriptService(
     // Other tracks the edit also cut, or left empty time on, as a ripple delete names them.
     let ripples = "";
     let tightened = 0;
+    let detectAnimation:
+      Awaited<ReturnType<typeof editInWindow>>["detectAnimation"] | undefined;
     const label = () =>
       input.action === "tighten"
         ? `Tighten ${tightened} ${tightened === 1 ? "pause" : "pauses"} to ${input.leave} s${ripples}`
@@ -432,7 +437,7 @@ export function createTranscriptService(
                 await quietLevels(project, transcript.mediaPath),
               )
             : undefined;
-        const { commands, removed } =
+        const plan =
           cut ??
           (input.action === "tighten"
             ? tightenCommands(
@@ -442,6 +447,7 @@ export function createTranscriptService(
                 input.wordIds && wordIds,
                 await quietLevels(project, transcript.mediaPath),
                 input.edges,
+                uncuttableClips(parsed, transcript),
               )
             : {
                 commands: restoreCommands(
@@ -458,13 +464,21 @@ export function createTranscriptService(
                 ),
                 removed: [],
               });
+        const { commands, removed } = plan;
+        const left = "left" in plan ? plan.left : [];
         const result = (
           after: Timeline,
           revision: string,
           notices?: string[],
         ) => ({
           revision,
-          ...(notices && { notices }),
+          ...((notices || left.length) && {
+            notices: [
+              ...(left.length ? [pausesLeft(left)] : []),
+              ...(notices ?? []),
+            ],
+          }),
+          ...(input.action === "tighten" && { left: left.length }),
           ...transcriptView(transcript, after),
           removed: removed.map(({ from, to, also }) => ({
             start: toSeconds(from, timeline.fps),
@@ -537,6 +551,7 @@ export function createTranscriptService(
               [transcript.id]: [...kept, ...added],
             });
         }
+        detectAnimation = edited.detectAnimation;
         return {
           ...result(edited.timeline, edited.revision, edited.notices),
           ...(captionTimes && {
@@ -552,7 +567,18 @@ export function createTranscriptService(
       who,
       { relabel: label },
     );
-    return { ...result, review, label: label() };
+    // The edit is saved by now, so a failed check only loses the notice.
+    const behind =
+      (await detectAnimation?.().catch((error: unknown) => {
+        console.error("Animation check failed", error);
+      })) ?? [];
+    const value = behind.length
+      ? {
+          ...result.value,
+          notices: [...(result.value.notices ?? []), animationStayed(behind)],
+        }
+      : result.value;
+    return { ...result, value, review, label: label() };
   };
 
   const addWords = async (

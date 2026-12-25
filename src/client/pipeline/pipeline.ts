@@ -44,6 +44,7 @@ import {
   clipOwner,
   coversFrame,
   frameLayersAt,
+  playingLayersAt,
   scenePlacements,
   waitingForAngle,
 } from "./layers";
@@ -186,6 +187,8 @@ export function attachPipeline(
   /** The draw waiting for a drag to rest. */
   let resting: number | undefined;
   const grades = acquireGrades(projectId);
+  /** LUT files the viewer has drawn with. */
+  const looks = new Set<string>();
   // A GPU under memory pressure can drop the context; HyperFrames draws until it comes back.
   canvas.addEventListener(
     "webglcontextlost",
@@ -971,23 +974,28 @@ export function attachPipeline(
               sameValue({ ...clip, ...item.fields }, clip),
           )),
     );
-    const shown = frameLayersAt(
-      view.timeline,
-      drawingPlan,
-      frame,
-      drawsHtml,
-      draft?.clipId,
-      placing.length
-        ? (clip) =>
-            placing.reduce(
-              (placed, item) =>
-                item?.clipId === clip.id
-                  ? { ...placed, ...item.fields }
-                  : placed,
-              clip,
-            )
-        : undefined,
-    );
+    const layersAt = (at: number) =>
+      frameLayersAt(
+        view.timeline,
+        drawingPlan,
+        at,
+        drawsHtml,
+        draft?.clipId,
+        placing.length
+          ? (clip) =>
+              placing.reduce(
+                (placed, item) =>
+                  item?.clipId === clip.id
+                    ? { ...placed, ...item.fields }
+                    : placed,
+                clip,
+              )
+          : undefined,
+      );
+    const shown =
+      state.kind === "playing"
+        ? playingLayersAt(view.timeline, drawingPlan, frame, layersAt)
+        : layersAt(frame);
     // Cutouts over HyperFrames' layers go on the canvas above the preview; the rest below it.
     const layers = shown && [...shown.pictures, ...(shown.above ?? [])];
     const lowerCount = shown?.pictures.length ?? 0;
@@ -1040,6 +1048,7 @@ export function attachPipeline(
           ? vignetteParameters(grade.details)
           : undefined;
       if (!key) return vignette ? { cube: null, vignette } : null;
+      if (key.lutPath) looks.add(key.lutPath);
       return grades.get(key).then((cube) => ({ cube, vignette }));
     };
     const textures = Promise.all(layers!.map(textureOf)).catch(
@@ -1755,6 +1764,13 @@ export function attachPipeline(
           replaced = true;
         }
         if (replaced) return void refresh();
+        // Drawn now, a look whose version just arrived or changed does not wait for the next edit.
+        if (
+          [...looks].some(
+            (path) => state.fileChanges[path] !== previous.fileChanges[path],
+          )
+        )
+          return void draw();
       }
       if (state.inspector !== previous.inspector && scopesShown()) void draw();
     }),

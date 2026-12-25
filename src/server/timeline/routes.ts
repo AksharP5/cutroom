@@ -95,7 +95,7 @@ import { cutMarks } from "../transcript/cuts";
 import { playedTranscript } from "../transcript/played";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { historyWho, parseInput } from "../projects/routes";
-import { scenesWithFootage } from "../projects/sceneSources";
+import { sceneElements, scenesWithFootage } from "../projects/sceneSources";
 import { isMissing, readSource } from "../projects/store";
 import {
   STILL_SECONDS,
@@ -139,6 +139,8 @@ import type { HostedComposition, ParsedComposition } from "./composition";
 import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
+import { moveAnimation } from "./moveAnimation";
+import { hasRamp } from "../../shared/timeline/speed";
 import {
   mediaFacts,
   missingMediaPaths,
@@ -362,6 +364,7 @@ function rippleDiff(
       .map(({ id }) => id),
   );
   const shiftedClipIds = new Set<string>();
+  const unchangedClipIds = new Set<string>();
   const shiftedByDelta = new Map<number, number>();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
   const movement: Movement = { ripples, splits: [], removed: [] };
@@ -384,6 +387,13 @@ function rippleDiff(
       continue;
     }
     const delta = next.start - prev.start;
+    // Track mixing writes a route on every clip with sound, which is not a change to the clip.
+    if (
+      (prev.kind === "audio" || prev.kind === "voiceover") &&
+      !namedClipIds.has(prev.id) &&
+      (prev === next || Bun.deepEquals(prev, next))
+    )
+      unchangedClipIds.add(prev.id);
     if (
       delta !== 0 &&
       !namedClipIds.has(prev.id) &&
@@ -411,6 +421,7 @@ function rippleDiff(
 
   return {
     shiftedClipIds,
+    unchangedClipIds,
     cutClipIds,
     frames: [...cutFrames].sort((a, b) => a - b),
     movement:
@@ -782,6 +793,8 @@ export function createTimelineRoutes(
     const ripples: Ripple[] = [];
     const allRipples: Ripple[] = [];
     const shifts = new Map<string, number>();
+    /** Clips that slipped or changed speed, so what they show didn't only move. */
+    const retimed = new Set<string>();
     let last = current.parsed.timeline;
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
@@ -791,9 +804,6 @@ export function createTimelineRoutes(
     const shortened = new Map<number, Set<string>>();
     const gaps = new Map<number, { name: string; count: number }>();
     const applied: Command[] = [];
-    const hasScript = [current.parsed, ...snapshots.values()].some((source) =>
-      /<script\b/i.test(source.html),
-    );
     let joinSourceRefusal;
     if (batch.commands.some(({ type }) => type === "join")) {
       const policy = previewTimingPolicy(project.path);
@@ -879,7 +889,6 @@ export function createTimelineRoutes(
               editLabel([command], before, "Edited timeline", "done"),
             );
             if (
-              !hasScript ||
               command.type === "setVersions" ||
               command.type === "setVersion" ||
               command.type === "addVersion" ||
@@ -897,6 +906,22 @@ export function createTimelineRoutes(
                 animationOrigin(clip, after.fps) -
                   animationOrigin(old, before.fps),
               );
+              const slid =
+                old.duration === clip.duration &&
+                delta ===
+                  canonicalSeconds(
+                    frameTime(clip.start - old.start, after.fps),
+                  );
+              if (
+                delta &&
+                (before.fps !== after.fps ||
+                  (!slid &&
+                    (old.duration === clip.duration ||
+                      old.playbackRate !== clip.playbackRate ||
+                      hasRamp(old) ||
+                      hasRamp(clip))))
+              )
+                retimed.add(clip.id);
               if (delta)
                 shifts.set(
                   clip.id,
@@ -936,32 +961,31 @@ export function createTimelineRoutes(
           retired: await usedClipIds(project),
         }),
     );
-    // How far each new piece's content moved, so its own animation can move with it.
-    const pieceShifts = new Map<string, number>();
+    // How far each clip's content moved, so what is timed or animated inside it can move with it.
+    const contentShifts = new Map(shifts);
     const splitClipIds = new Set<string>();
-    if (origins.size) {
-      const sources = new Map(
-        timelineBefore.clips.map((clip) => [clip.id, clip]),
-      );
-      for (const clip of last.clips) {
-        const origin = origins.get(clip.id);
-        const source =
-          origin && "copyOf" in origin && sources.get(origin.copyOf);
-        if (!source) continue;
-        splitClipIds.add(source.id);
-        pieceShifts.set(
-          clip.id,
-          frameTime(
-            Math.round(
-              ((animationOrigin(clip, last.fps) -
-                animationOrigin(source, timelineBefore.fps)) *
-                last.fps.num) /
-                last.fps.den,
-            ),
-            last.fps,
+    for (const clip of last.clips) {
+      const origin = origins.get(clip.id);
+      if (!origin || !("copyOf" in origin || "clipboardId" in origin)) continue;
+      const [from, id] =
+        "copyOf" in origin
+          ? [timelineBefore, origin.copyOf]
+          : [snapshots.get(origin.clipboardId)!.timeline, origin.clipId];
+      const source = from.clips.find((item) => item.id === id);
+      if (!source) continue;
+      if ("copyOf" in origin) splitClipIds.add(source.id);
+      contentShifts.set(
+        clip.id,
+        frameTime(
+          Math.round(
+            ((animationOrigin(clip, last.fps) -
+              animationOrigin(source, from.fps)) *
+              last.fps.num) /
+              last.fps.den,
           ),
-        );
-      }
+          last.fps,
+        ),
+      );
     }
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
@@ -1055,6 +1079,33 @@ export function createTimelineRoutes(
       mediaFiles: files,
       footageScenes,
     };
+    const { page } = current.parsed;
+    const animated =
+      shifts.size > 0 && page.scripts.some(({ uses }) => uses?.tweens.length);
+    const animation = moveAnimation(current.parsed, timeline, {
+      shifts,
+      moved: new Set([...shifts.keys()].filter((id) => !retimed.has(id))),
+      split: splitClipIds,
+      pasted: [...origins.values()].flatMap((origin) =>
+        "clipboardId" in origin
+          ? (snapshots.get(origin.clipboardId)!.elements.get(origin.clipId) ??
+            [])
+          : [],
+      ),
+      scenes: await sceneElements(
+        project.path,
+        composition,
+        animated
+          ? [
+              ...new Set(
+                page.elements.flatMap(
+                  ({ attrs }) => attrs["data-composition-src"] ?? [],
+                ),
+              ),
+            ]
+          : [],
+      ),
+    });
     const html = resizeHosts(
       patchComposition(
         current.parsed,
@@ -1065,7 +1116,8 @@ export function createTimelineRoutes(
         freezeExports,
         format,
         readBack,
-        pieceShifts,
+        format ? undefined : contentShifts,
+        animation.edits,
       ),
       resized,
       size ?? frame,
@@ -1168,6 +1220,7 @@ export function createTimelineRoutes(
           });
           return source?.content ?? null;
         },
+        animation.followed,
       );
     const agentLabel =
       agent && batch.label ? agentLabelSuffix(batch.label) : "";
@@ -1302,6 +1355,7 @@ export function createTimelineRoutes(
       shiftedClipIds: diff.shiftedClipIds.size
         ? diff.shiftedClipIds
         : undefined,
+      unchangedClipIds: diff.unchangedClipIds,
       // A bed or grade the ripple only cut is marked by its cut frame, not its whole length.
       cutClipIds: diff.cutClipIds,
       movement: diff.movement,
@@ -2104,6 +2158,7 @@ export function createTimelineRoutes(
               marks: prepared.marks,
               movement: prepared.movement,
               shiftedClipIds: prepared.shiftedClipIds,
+              unchangedClipIds: prepared.unchangedClipIds,
               cutClipIds: prepared.cutClipIds,
             },
           };
@@ -2116,6 +2171,7 @@ export function createTimelineRoutes(
           marks: (result) => result.marks,
           movement: (result) => result.movement,
           shiftedClipIds: (result) => result.shiftedClipIds,
+          unchangedClipIds: (result) => result.unchangedClipIds,
           cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,
         },

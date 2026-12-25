@@ -1,4 +1,5 @@
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import type { HistoryWho } from "../history/historyLog";
 import { HttpError } from "../../shared/errors";
 import { PROJECT_FONT_DIR } from "../../shared/fonts";
@@ -94,7 +95,7 @@ export async function addFontFaces(
           allowMissing: true,
           sourceOnly: false,
         });
-        await mkdir(directory, { recursive: true });
+        await mkdirWithinProjectAsync(project.path, directory);
         const written: string[] = [];
         try {
           const rules: string[] = [];

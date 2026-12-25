@@ -1229,6 +1229,15 @@ function isOpen(projectId: string, composition: string) {
   return state.projectId === projectId && state.composition === composition;
 }
 
+/** Whether the timeline that slow work began on is still open. If not, says why it wasn't applied. */
+export function stillOpen(composition: string, outcome = "Nothing changed") {
+  if (useTimeline.getState().composition === composition) return true;
+  showToast(
+    `${outcome} because ${compositionName(composition)} is no longer open. Open it and try again.`,
+  );
+  return false;
+}
+
 const readHistory = (projectId: string, signal?: AbortSignal) =>
   api(`${project(projectId)}/history`, HistorySchema, { signal });
 
@@ -2578,9 +2587,8 @@ export function clipboardEdit(
   at: number,
   onCopied?: (count: number) => void,
 ) {
-  const { selection, view } = useTimeline.getState();
+  const { selection, view, composition } = useTimeline.getState();
   const epoch = currentRefusalEpoch();
-  const composition = view?.composition;
   const clipIds = [...selection.ids];
   const seen = view?.timeline;
   clipboardTask = clipboardTask
@@ -2603,7 +2611,8 @@ export function clipboardEdit(
           clipIds,
           ripple: action === "rippleCut",
         } as const;
-        const cut = () =>
+        const cut = async () =>
+          stillOpen(composition) &&
           editTimeline(
             projectId,
             action === "cut" ? "Cut clips" : "Ripple cut clips",
@@ -2624,7 +2633,7 @@ export function clipboardEdit(
           }
         }
         const copied = await enqueue(async () => {
-          const view = await read(projectId);
+          const view = await read(projectId, undefined, true, composition);
           if (
             anchorsChanged({ clips: targets, destinations: [] }, view.timeline)
           )
@@ -2674,9 +2683,8 @@ export function clipboardEdit(
         });
         return;
       }
+      if (!stillOpen(composition)) return;
       if (action === "attributes") {
-        if (view?.composition !== useTimeline.getState().view?.composition)
-          return;
         const copied = clipboards.get(clipboardId);
         const source = clipboardSources.get(clipboardId);
         if (!copied || !source) return;

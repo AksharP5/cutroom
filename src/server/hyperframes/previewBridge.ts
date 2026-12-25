@@ -141,6 +141,7 @@ interface PreviewWindow extends DiagnosticWindow {
   };
   __cutroomParkedMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
   __cutroomEditMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
+  __cutroomCapturedPictures?: ReadonlyMap<Element, HTMLCanvasElement>;
   __cutroomRefreshAudition?: () => void;
   __cutroomAuditionResident?: (
     media: HTMLMediaElement,
@@ -441,6 +442,9 @@ function installPreviewBridge(
       check();
     });
   const seekRuntime = (time: number) => {
+    // A seek must not take a second still of a video the bridge already holds.
+    for (const { canvas } of holds.values())
+      canvas.removeAttribute("data-cutroom-settled-hold");
     const generation = recordRuntime();
     try {
       const pending = win.__player?.seek(time);
@@ -843,8 +847,15 @@ function installPreviewBridge(
     if (!style) keyframeOriginals.delete(element);
     scheduleBox();
   };
-  const writeWords = (clipId: string, text: string | null) => {
-    const element = clipElement(clipId);
+  const writeWords = (
+    clipId: string,
+    text: string | null,
+    layerId: string | undefined,
+  ) => {
+    const clip = clipElement(clipId);
+    const element = layerId
+      ? clip?.querySelector(`#${CSS.escape(layerId)}`)
+      : clip;
     if (!element) return;
     const saved = savedWords.get(element) ?? [...element.childNodes];
     if (text === null) {
@@ -2597,9 +2608,7 @@ function installPreviewBridge(
             sound.values["data-fade-in"]
           )
             return false;
-          const template = document.createElement("template");
-          template.innerHTML = sound.html;
-          const markup = template.content.firstElementChild;
+          const markup = parseSound(sound);
           return (
             !!markup &&
             [
@@ -2676,10 +2685,13 @@ function installPreviewBridge(
     if (run) {
       const kept: HTMLMediaElement[] = [];
       let end = 0;
+      const level = next.get(run.owner);
       for (const element of [run.owner, ...run.followers]) {
         const values = next.get(element as HTMLAudioElement);
         if (
           !values ||
+          values["data-volume"] !== level?.["data-volume"] ||
+          values["data-hidden"] !== level["data-hidden"] ||
           element.dataset.start !== values["data-start"] ||
           (element.dataset.mediaStart ?? null) !== values["data-media-start"]
         )
@@ -2939,10 +2951,10 @@ function installPreviewBridge(
   };
   const holdStyle = document.createElement("style");
   holdStyle.textContent =
-    // A hidden video can still report a new decoded frame while Chromium retains the
-    // old video layer. Mask it while playback submits the frame that will take over.
-    "video[data-cutroom-held]:has(+canvas[data-cutroom-playback-hold]) { mask-image: linear-gradient(transparent, transparent) !important; }" +
-    "video[data-cutroom-held]:not(:has(+canvas[data-cutroom-playback-hold])) { visibility: hidden !important; }" +
+    // Keep Chromium painting the video beneath the still. A hidden video can report
+    // a decoded frame before its layer is ready to take over on Play.
+    "video[data-cutroom-held]:has(+canvas:is([data-cutroom-playback-hold], [data-cutroom-settled-hold])) { mask-image: linear-gradient(transparent, transparent) !important; }" +
+    "video[data-cutroom-held]:not(:has(+canvas:is([data-cutroom-playback-hold], [data-cutroom-settled-hold]))) { visibility: hidden !important; }" +
     "video[data-cutroom-held][data-cutroom-flow] { position: absolute !important; }" +
     // While a video seeks, the runtime shows a still copy and sets the video to display:none,
     // which cancels its transition animations. Its CSS adapter keeps their handles and its next
@@ -2958,6 +2970,7 @@ function installPreviewBridge(
     delete hold.cancelPlayback;
     delete hold.timer;
     hold.canvas.removeAttribute("data-cutroom-playback-hold");
+    hold.canvas.removeAttribute("data-cutroom-settled-hold");
   };
   const removeHold = (video: HTMLVideoElement) => {
     cancelRelease(video);
@@ -3128,6 +3141,10 @@ function installPreviewBridge(
           proxy || captureFromSource(video) ? undefined : video.currentSrc,
       });
       canvas.toggleAttribute("data-cutroom-proxy", proxy);
+      canvas.toggleAttribute(
+        "data-cutroom-settled-hold",
+        !proxy && !capturePage,
+      );
     } finally {
       const hold = holds.get(video);
       if (hold) {
@@ -3187,6 +3204,12 @@ function installPreviewBridge(
       `[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${Math.max(width, height) / 2}px) auto no-repeat ${offlineSign.body}!important;}`,
     );
   };
+  /** Whether a video is one of the open timeline's own clips, not a mounted scene's. */
+  const timelineClip = (video: HTMLVideoElement) =>
+    video.hasAttribute("data-hf-cutroom-clip-id") &&
+    video.parentElement?.closest("[data-composition-id]") ===
+      (document.querySelector('[data-composition-id][data-root="true"]') ??
+        document.querySelector("[data-composition-id]"));
   /**
    * Sets failed videos aside when their file is gone, and rejects for any other failure, such as
    * a file that is present but cannot be decoded. A capture sets aside only the open timeline's
@@ -3201,12 +3224,7 @@ function installPreviewBridge(
       const response = web
         ? null
         : await fetch(video.currentSrc, { method: "HEAD" }).catch(() => null);
-      const root =
-        document.querySelector('[data-composition-id][data-root="true"]') ??
-        document.querySelector("[data-composition-id]");
-      const named =
-        video.hasAttribute("data-hf-cutroom-clip-id") &&
-        video.parentElement?.closest("[data-composition-id]") === root;
+      const named = timelineClip(video);
       if (web && capturePage && !named)
         throw new Error(
           `${failure(video.getAttribute("src"))} It is on the web, which the preview never loads. Download it into the project first.`,
@@ -3348,8 +3366,13 @@ function installPreviewBridge(
     unmade.has(video) ||
     (!!(video.error || (video.readyState && !video.videoWidth)) &&
       browserHostile(video));
+  /** An export cuts out the open timeline's own clips. */
+  const cutsOut = (video: HTMLVideoElement) =>
+    video.hasAttribute("data-cutroom-matte") && timelineClip(video);
   const captureFromSource = (video: HTMLVideoElement) =>
-    capturePage && browserHostile(video) && scrubPath(video) !== null;
+    capturePage &&
+    (browserHostile(video) || cutsOut(video)) &&
+    scrubPath(video) !== null;
   const canCaptureVideo = (video: HTMLVideoElement) =>
     captureFromSource(video) || !awaitingProxy(video);
   document.addEventListener(
@@ -3518,11 +3541,11 @@ function installPreviewBridge(
               : showing;
             // A graded video shows through the runtime's grading canvas, which keeps the last
             // picture the video presented. It must rest on its own picture too.
+            const graded = visibleVideos(false, true);
+            const gradedOriginals = graded.filter(captureFromSource);
             const placed = [
               ...videos,
-              ...visibleVideos(false, true).filter(
-                (video) => !captureFromSource(video),
-              ),
+              ...graded.filter((video) => !captureFromSource(video)),
             ];
             const failed = placed.filter((video) => video.error);
             if (failed.length) {
@@ -3677,18 +3700,29 @@ function installPreviewBridge(
               continue;
             }
             try {
-              if (originals.length) {
-                const captured = await Promise.allSettled(
-                  originals.map(async (video) => {
+              const gradedPictures = new Map<Element, HTMLCanvasElement>();
+              if (originals.length || gradedOriginals.length) {
+                const captured = await Promise.allSettled([
+                  ...originals.map(async (video) => {
                     frames.set(video, await captureSourceFrame(video));
                   }),
-                );
+                  ...gradedOriginals.map(async (video) => {
+                    const frame = await captureSourceFrame(video);
+                    const canvas = document.createElement("canvas");
+                    canvas.width = frame.displayWidth;
+                    canvas.height = frame.displayHeight;
+                    canvas.getContext("2d")!.drawImage(frame, 0, 0);
+                    frame.close();
+                    gradedPictures.set(video, canvas);
+                  }),
+                ]);
                 const failed = captured.find(
                   (result) => result.status === "rejected",
                 );
                 if (failed) throw failed.reason;
               }
               if (!current()) return;
+              win.__cutroomCapturedPictures = gradedPictures;
               // Pending footage can hold its last frame only while it belongs in the picture.
               for (const [video] of holds) {
                 if (
@@ -3703,7 +3737,7 @@ function installPreviewBridge(
               }
               // The runtime decides whether an added video that has no frame here shows.
               const grading = win.__hf?.colorGrading;
-              let redrawGrade = false;
+              let redrawGrade = gradedPictures.size > 0;
               for (const video of pendingVideos) {
                 pendingVideos.delete(video);
                 if (holds.has(video)) continue;
@@ -4148,12 +4182,25 @@ function installPreviewBridge(
         "The preview could not find the source picture to capture.",
       );
     const query = new URLSearchParams({ path, ordinal: String(ordinal) });
+    if (cutsOut(video)) {
+      const from = Number(video.dataset.mediaStart ?? 0) || 0;
+      const played =
+        Number(video.dataset.duration) *
+        Number(video.dataset.playbackRate ?? 1);
+      query.set("background", video.dataset.cutroomMatte!);
+      query.set("at", String(rest?.at ?? mediaTime.get.call(video)));
+      query.set("from", String(from));
+      query.set("to", String(from + played));
+    }
     const response = await fetch(`${capability}capture-picture?${query}`, {
       signal: AbortSignal.timeout(FRAME_TIMEOUT),
     });
     if (!response.ok)
       throw new Error(`Could not capture ${path}: ${await response.text()}`);
-    const bitmap = await createImageBitmap(await response.blob());
+    // A VideoFrame multiplies its picture's colour by its alpha when it draws.
+    const bitmap = await createImageBitmap(await response.blob(), {
+      premultiplyAlpha: "none",
+    });
     try {
       return new VideoFrame(bitmap, { timestamp: 0 });
     } finally {
@@ -4437,10 +4484,12 @@ function installPreviewBridge(
     }
     if (await win.__hf?.colorGrading?.waitForActiveLuts())
       await adjustment?.render(time);
-    // A visible video with no decoded picture and no held one would screenshot as empty.
-    const blank = visibleVideos(true).find(
+    // A visible video with no decoded, held or graded picture would screenshot as empty.
+    const blank = [...visibleVideos(true), ...visibleVideos(true, true)].find(
       (video) =>
-        !holds.has(video) && (video.readyState < 2 || !video.videoWidth),
+        !holds.has(video) &&
+        !video.hasAttribute("data-hf-color-grading-source-hidden") &&
+        (video.readyState < 2 || !video.videoWidth),
     );
     if (blank)
       throw new Error(
@@ -5415,7 +5464,13 @@ function installPreviewBridge(
             !(data.text === null || typeof data.text === "string")
           )
             return;
-          writeWords(data.clipId, data.text);
+          writeWords(
+            data.clipId,
+            data.text,
+            "layerId" in data && typeof data.layerId === "string"
+              ? data.layerId
+              : undefined,
+          );
           return;
         }
         case "region": {

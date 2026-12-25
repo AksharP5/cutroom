@@ -809,13 +809,25 @@ test("Camera chosen as Screen's document takes over keeps a whole picture", asyn
   await page.keyboard.press("2");
   await takenOver;
   await page.keyboard.press("1");
-  // A screenshot would reach the screencast too, so the screencast shows when the camera is back.
+  // The last frame delivered can still be Camera from before the switch to Screen.
+  const pictures: Awaited<ReturnType<typeof picture>>[] = [];
+  const readShots = async () => {
+    pictures.push(
+      ...(await Promise.all(shots.slice(pictures.length).map(picture))),
+    );
+  };
   await expect
-    .poll(async () => (await picture(shots.at(-1)!)).angle)
+    .poll(async () => {
+      await readShots();
+      return (
+        pictures.some(({ angle }) => angle === "screen") &&
+        pictures.at(-1)?.angle
+      );
+    })
     .toBe("cam");
   await page.waitForTimeout(300);
   await session.send("Page.stopScreencast");
-  const pictures = await Promise.all(shots.map(picture));
+  await readShots();
   // Screen stays whole until the camera's document shows the camera.
   expect(
     pictures.filter(({ angle, title }) => angle === "none" || !title),

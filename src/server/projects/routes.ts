@@ -8,8 +8,9 @@ import { projectMutationGuard } from "./authorization";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { statSync, writeFileSync } from "node:fs";
-import { mkdir, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
 import { fileContentVersion } from "@hyperframes/studio-server";
@@ -522,7 +523,7 @@ export function createProjectRoutes(
             }
             if (!source) {
               checkFolder();
-              await mkdir(dirname(absolute), { recursive: true });
+              await mkdirWithinProjectAsync(project.path, dirname(absolute));
               const destination = await projectWritePath(project, body.path, {
                 allowMissing: true,
               });

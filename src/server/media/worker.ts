@@ -1,7 +1,8 @@
 import { matchProjectRate } from "../../shared/projectFormat";
 import { availableParallelism, setPriority } from "node:os";
 import { join } from "node:path";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { rename, rm, writeFile } from "node:fs/promises";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { encodePeaks, peakSampleRate } from "./peaks";
 import {
@@ -315,7 +316,7 @@ try {
         hdr: ["smpte2084", "arib-std-b67"].includes(video.color_transfer ?? ""),
       },
     });
-    await Bun.write(join(task.directory, "probe.json"), JSON.stringify(info));
+    await writeFile(join(task.directory, "probe.json"), JSON.stringify(info));
   } else if (task.kind === "ramp") {
     if (!task.ramp) throw new Error("A ramp job needs its run.");
     const { prepareLocalRun } = await import("../hyperframes/rampSource");
@@ -388,7 +389,7 @@ try {
       ],
       {
         consume: async (stream) => {
-          await Bun.write(
+          await writeFile(
             join(task.directory, "peaks.bin"),
             await encodePeaks(stream, channels),
           );
@@ -512,8 +513,8 @@ try {
       const samples = new Float64Array(sampleOffsets.length + times.length);
       samples.set(sampleOffsets);
       samples.set(times, sampleOffsets.length);
-      await Bun.write(join(task.directory, proxySamplesFile), samples);
-      await Bun.write(
+      await writeFile(join(task.directory, proxySamplesFile), samples);
+      await writeFile(
         join(task.directory, "pieces.json"),
         JSON.stringify(
           PiecesSchema.parse({
@@ -572,7 +573,7 @@ try {
             ...["-threads", "4"],
           ],
         };
-        await mkdir(directory, { recursive: true });
+        await mkdirWithinProjectAsync(task.directory, directory);
         // Each fragment goes to the piece its first frame's time falls in. A piece is whole
         // once the next one begins, or, for the run's last, once FFmpeg finishes.
         let piece: { index: number; file: Bun.FileSink } | undefined;
@@ -672,7 +673,7 @@ try {
                   // Every run writes the same header; it is kept from the first.
                   const init = Bun.file(join(directory, "init.mp4"));
                   if (!(await init.exists())) {
-                    await Bun.write(
+                    await writeFile(
                       join(directory, "init.tmp"),
                       Buffer.concat(header),
                     );

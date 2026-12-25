@@ -54,6 +54,7 @@ const reads = [
   "export_list",
   "timeline_read",
   "timeline_format_preview",
+  "timeline_commands",
   "clip_versions_list",
   "timeline_copy",
   "timeline_view",
