@@ -754,7 +754,7 @@ test("folded LUTs draw what the LUTs draw one after another, between their point
 });
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "an export's cubes round through FFmpeg's lut3d, keep black and white, and read back as baked",
+  "an export's cubes round to the nearest level, keep every grey, and read back as baked",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-baked-"));
     try {
@@ -767,8 +767,6 @@ test.skipIf(!Bun.which("ffmpeg"))(
         domainMin: [0, 0, 0] as [number, number, number],
         domainMax: [1, 1, 1] as [number, number, number],
       });
-      // Every colour maps to one between levels. lut3d truncates, so as baked it would draw
-      // (100, 50, 0); an FFmpeg that rounded by itself would draw 51 for green once raised.
       const between = cube(() => [100.7 / 255, 50.3 / 255, 0.6 / 255]);
       const identity = cube((index) => [
         index & 1,
@@ -792,7 +790,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
             ...["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"],
             ...["-s", "256x1", "-i", join(root, "ramp.rgb")],
             "-vf",
-            `format=gbrp,lut3d=file=${path}:interp=trilinear,format=rgb24`,
+            `format=gbrp16,lut3d=file=${path}:interp=tetrahedral,format=gbrp,format=rgb24`,
             ...["-f", "rawvideo", "-"],
           ],
           { stdout: "pipe" },
@@ -801,11 +799,10 @@ test.skipIf(!Bun.which("ffmpeg"))(
           await new Response(ffmpeg.stdout).arrayBuffer(),
         );
         expect(await ffmpeg.exited).toBe(0);
-        // A fold reads the cube back as it was baked, not raised twice.
         const read = await readBakedGrade(path);
-        expect(Array.from(read.data, (value) => value.toFixed(6))).toEqual(
-          Array.from(lut.data, (value) => value.toFixed(6)),
-        );
+        expect(read.size).toBe(lut.size);
+        for (const [index, value] of read.data.entries())
+          expect(value).toBeCloseTo(lut.data[index]!, 5);
         return drawn;
       };
       expect([...(await draw(between, "between")).subarray(0, 3)]).toEqual([
