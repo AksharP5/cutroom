@@ -14,7 +14,6 @@ const LINE =
 /**
  * The caption lines `timeline` plays near `times`, straight from the captions files. The preview
  * shows them with an edit's first picture, before it has the whole of a long take's captions.
- * Captions split over several clips are left out, since the preview draws one line per file.
  */
 export async function nearbyCaptions(
   project: Project,
@@ -22,34 +21,39 @@ export async function nearbyCaptions(
   { clips, fps }: Timeline,
   times: readonly number[],
 ): Promise<NearbyCaptions> {
-  const placed = clips.flatMap((clip) => {
-    const file =
-      clip.captions && clip.src && localMediaPath(composition, clip.src);
-    return file ? [{ clip, file }] : [];
-  });
+  // Clips razored from one keep its place in the file, so they ask for the same seconds.
+  const asked = new Map<string, Map<string, [number, number]>>();
+  for (const { captions, src, start, duration, mediaStart } of clips) {
+    const file = captions && src && localMediaPath(composition, src);
+    if (!file) continue;
+    const spans = asked.get(file) ?? new Map<string, [number, number]>();
+    asked.set(file, spans);
+    const from = frameTime(start, fps);
+    for (const time of times) {
+      if (from > time + REACH || from + frameTime(duration, fps) < time - REACH)
+        continue;
+      const at = time - from + (mediaStart ?? 0);
+      spans.set(at.toFixed(3), [at - REACH, at + REACH]);
+    }
+  }
   const files = await Promise.all(
-    placed.map(async ({ clip, file }) => {
-      if (placed.filter((other) => other.file === file).length > 1) return [];
+    [...asked].map(async ([file, near]) => {
+      const spans = [...near.values()];
+      if (!spans.length) return [];
       const source = await readSource(project, file).catch(() => null);
       if (!source?.content.includes(` ${CAPTIONS_ATTRIBUTE}=`)) return [];
-      const offset = (clip.mediaStart ?? 0) - frameTime(clip.start, fps);
       const lines = [...source.content.matchAll(LINE)].flatMap(
-        ([html, start, duration]) => {
-          const line = {
-            start: Number(start),
-            duration: Number(duration),
-            html,
-          };
-          return times.some(
-            (time) =>
-              line.start <= time + offset + REACH &&
-              line.start + line.duration >= time + offset - REACH,
+        ([html, from, length]) => {
+          const start = Number(from);
+          const duration = Number(length);
+          return spans.some(
+            ([first, last]) => start <= last && start + duration >= first,
           )
-            ? [line]
+            ? [{ start, duration, html }]
             : [];
         },
       );
-      return [{ file, lines }];
+      return [{ file, spans, lines }];
     }),
   );
   return files.flat();
