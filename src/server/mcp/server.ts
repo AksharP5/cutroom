@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   CallToolRequestSchema,
   CancelledNotificationSchema,
+  ErrorCode,
   isJSONRPCRequest,
 } from "@modelcontextprotocol/sdk/types.js";
 import type {
@@ -961,6 +962,12 @@ const sessionClock = {
   },
 };
 
+/** How to end each call that has no answer yet. `batched` when others share its request. */
+type OpenCalls = Map<
+  RequestId,
+  { end(response: Response): void; batched: boolean }
+>;
+
 export function createMcpHttpHandler(
   options: McpOptions = {},
   clock = sessionClock,
@@ -971,8 +978,7 @@ export function createMcpHttpHandler(
       server: ReturnType<typeof createMcpServer>;
       transport: WebStandardStreamableHTTPServerTransport;
       active: number;
-      /** How to end each call that has no answer yet. */
-      calls: Map<RequestId, (response: Response) => void>;
+      calls: OpenCalls;
       cancelExpiry(): void;
     }
   >();
@@ -989,7 +995,7 @@ export function createMcpHttpHandler(
           sessions.set(id, created);
         },
       });
-      const calls = new Map<RequestId, (response: Response) => void>();
+      const calls: OpenCalls = new Map();
       const created = {
         server,
         transport,
@@ -999,7 +1005,7 @@ export function createMcpHttpHandler(
       };
       transport.onclose = () => {
         created.cancelExpiry();
-        for (const end of calls.values()) end(sessionNotFound());
+        for (const { end } of calls.values()) end(sessionNotFound());
         if (transport.sessionId) sessions.delete(transport.sessionId);
       };
       await server.connect(transport);
@@ -1027,7 +1033,10 @@ export function createMcpHttpHandler(
         });
       for (const { id } of requested) {
         ids.push(id);
-        current.calls.set(id, ended.resolve);
+        current.calls.set(id, {
+          end: ended.resolve,
+          batched: requested.length > 1,
+        });
       }
       const response = await Promise.race([
         current.transport.handleRequest(request, { parsedBody }),
@@ -1036,10 +1045,19 @@ export function createMcpHttpHandler(
       // The library never answers a cancelled call, whose request would stay open for good.
       for (const message of messages) {
         const { data } = CancelledNotificationSchema.safeParse(message);
-        if (data?.params.requestId !== undefined)
-          current.calls.get(data.params.requestId)?.(
-            new Response(null, { status: 202 }),
-          );
+        const id = data?.params.requestId;
+        if (id === undefined) continue;
+        const call = current.calls.get(id);
+        if (!call?.batched) {
+          call?.end(new Response(null, { status: 202 }));
+          continue;
+        }
+        // The rest of its batch still gets answers, once every call in it has one.
+        await current.transport.send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: ErrorCode.ConnectionClosed, message: "Cancelled." },
+        });
       }
       if (!current.transport.sessionId || request.method === "DELETE")
         await current.server.close();
