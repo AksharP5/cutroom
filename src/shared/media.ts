@@ -212,6 +212,10 @@ export function localMediaPath(sourceFile: string, src: string): string | null {
   return parts.join("/") || ".";
 }
 
+/** The name of the file a `src` plays, as it reads on disk rather than as a URL spells it. */
+export const mediaName = (src: string) =>
+  (localMediaPath("index.html", src) ?? src).split("/").at(-1)!;
+
 /** A bare scene URL can fall back to a project-root file when there is no sibling asset. */
 export function previewMediaPath(
   sourceFile: string,

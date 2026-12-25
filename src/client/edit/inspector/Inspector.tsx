@@ -52,6 +52,7 @@ import { LayerTextFields } from "./LayerTextFields";
 import { TitleSection } from "./TitleSection";
 import { isTitle } from "../../../shared/timeline/title";
 import { clipName } from "../../../shared/timeline/labels";
+import { mediaName } from "../../../shared/media";
 import { BlendRow } from "./BlendRow";
 import { StyleSection } from "./StyleSection";
 import { canHaveGrade } from "../../../shared/timeline/grade";
@@ -568,7 +569,7 @@ export function Inspector({
   const name =
     clip &&
     (clip.label?.trim() ||
-      clip.src?.split("/").at(-1) ||
+      (clip.src && mediaName(clip.src)) ||
       (clip.title && clip.textPreview) ||
       (clip.adjustment && clipName(clip)) ||
       clip.id
