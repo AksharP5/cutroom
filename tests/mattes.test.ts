@@ -966,6 +966,24 @@ test.skipIf(!tools)(
   },
 );
 
+test("an export refuses a speed ramp Cutroom saved on a clip with its background removed", () => {
+  const ramp = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "rate",
+        points: [
+          { t: 0, v: 0.5 },
+          { t: 1, v: 2 },
+        ],
+      },
+    ],
+  }).replaceAll('"', "&quot;");
+  expect(() =>
+    mattedVideos(exportHtml("talk.mp4", ` data-automation="${ramp}"`)),
+  ).toThrow("v has a speed ramp and its background removed");
+});
+
 test.skipIf(!tools)(
   "a clip whose removal failed exports as shot, as the viewer shows it",
   async () => {
