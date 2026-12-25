@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { z } from "zod";
 import { flushSync } from "react-dom";
 import {
   PREVIEW_FRAME_TIMEOUT,
@@ -535,6 +536,63 @@ export function Viewer({
       if (kind !== "loading" && kind !== "promoting") resolve();
       else settled.current = resolve;
     });
+  /** Settles once the server has said whether the page that connected last takes edits in place. */
+  const authorizing = useRef<Promise<void> | null>(null);
+  /** Called when the page being loaded connects, before it is shown. */
+  const connected = useRef<(() => void) | null>(null);
+  /**
+   * Waits for the project's first page and says whether it can take an edit made while it loads.
+   * Loading another page in its stead would start the wait again. The canvas has to cover it, as
+   * the page shows the picture from before the edit.
+   */
+  const openingPageTakesEdit = async (signal: AbortSignal) => {
+    const gen = latest.current;
+    if (
+      !pipeline.current ||
+      shownHandoff.current.confirmed ||
+      documentCompositions.current.get(gen) !== ROOT_COMPOSITION
+    )
+      return false;
+    const kept = await new Promise<boolean>((resolve) => {
+      const check = () => {
+        const { active, stopped } = usePipeline.getState();
+        if (
+          signal.aborted ||
+          stopped !== null ||
+          useTransport.getState().state.kind !== "stopped" ||
+          (!active && connections.current.has(gen))
+        )
+          done(false);
+      };
+      const stops = [
+        usePipeline.subscribe(check),
+        useTransport.subscribe(check),
+      ];
+      const done = (kept: boolean) => {
+        for (const stop of stops) stop();
+        signal.removeEventListener("abort", check);
+        connected.current = null;
+        resolve(kept);
+      };
+      signal.addEventListener("abort", check);
+      connected.current = check;
+      check();
+      // An edit saved while the server compiled the page leaves it unable to take edits.
+      void fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/isolated-preview?document=${documentId.current}-${gen}&cutroom-status=1`,
+        { signal },
+      )
+        .then((response) => response.json())
+        .then((status) => {
+          if (!z.object({ allowed: z.boolean() }).parse(status).allowed)
+            done(false);
+        })
+        .catch(() => done(false));
+      void waitForPicture().then(() => done(!!shownHandoff.current.confirmed));
+    });
+    if (kept) await authorizing.current;
+    return kept;
+  };
   /**
    * A stopped pipeline draws a saved edit from footage it reads from the server, and reading the
    * edit's document keeps a long timeline's server busy, so the picture goes first. Ends as soon as
@@ -757,6 +815,7 @@ export function Viewer({
         if (!pipeline.current?.loadedRevision)
           await pipelineDrawsEdit(closing.signal);
         if (
+          !(await openingPageTakesEdit(closing.signal)) &&
           timingEligible.current &&
           useTransport.getState().state.kind === "stopped"
         )
@@ -1244,7 +1303,8 @@ export function Viewer({
     const show = () => {
       const { byRevision } = savedCaptionLines.getState();
       if (!last && !byRevision.size) return;
-      const preview = shownPreview()?.preview;
+      const preview =
+        shownPreview()?.preview ?? connections.current.get(latest.current);
       if (last && last.preview !== preview) last = null;
       if (!preview) return;
       const { frame, state } = useTransport.getState();
@@ -1792,6 +1852,7 @@ export function Viewer({
     const reloaded = connections.current.has(gen);
     connections.current.get(gen)?.dispose();
     connections.current.set(gen, preview);
+    connected.current?.();
     try {
       const inspection = await preview.inspect();
       preview.resize();
@@ -1808,6 +1869,7 @@ export function Viewer({
               console.debug("Ramp audio could not be prepared:", error);
           });
       }
+      showCaptionLine.current?.();
       const { active, drawn, native } = usePipeline.getState();
       const holding = pipeline.current?.holding;
       if (active && !holding) preview.pipeline(true, drawn, native);
@@ -1819,6 +1881,7 @@ export function Viewer({
         // A bridge hint can start authorization, never grant it. Painting does not wait.
         const permission = preview.authorizeTiming();
         if (owner.current.retained) await permission;
+        authorizing.current = permission.catch(() => {});
         void permission
           .then(() => {
             if (gen !== latest.current || preview.signal.aborted) return;
