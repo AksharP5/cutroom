@@ -28,8 +28,14 @@ import type {
 import type { TimelineView } from "../../shared/timeline/schema";
 import { trackLabel } from "../../shared/timeline/apply";
 import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
-import { RunningWorkSchema } from "../../shared/project";
-import { api, json, mediaUrl } from "../api";
+import { PROJECT_DOCUMENT_PATH, RunningWorkSchema } from "../../shared/project";
+import {
+  announceMissedChange,
+  api,
+  json,
+  mediaUrl,
+  subscribeProjectEvents,
+} from "../api";
 import {
   fetchMediaReady,
   fetchMediaVersion,
@@ -51,6 +57,7 @@ import {
   useSource,
 } from "../edit/source";
 import {
+  ROOT_COMPOSITION,
   currentCompositionEpoch,
   isNavigatingComposition,
   loadTimeline,
@@ -783,6 +790,17 @@ export function MediaPanel({
   const loaded = useRef(false);
   /** The files of the last listing, to tell which ones a new listing no longer has. */
   const listed = useRef({ projectUrl, files: [] as string[] });
+  const reconnected = useRef(false);
+  useEffect(
+    () =>
+      subscribeProjectEvents(projectId, "reconnected", () => {
+        reconnected.current = true;
+        useWorkspace.setState((state) => ({
+          mediaRevision: state.mediaRevision + 1,
+        }));
+      }),
+    [projectId],
+  );
 
   const load = useCallback(async () => {
     const id = ++latestLoad.current;
@@ -797,6 +815,7 @@ export function MediaPanel({
     );
     if (!active.current || id !== latestLoad.current) return;
     loaded.current = true;
+    const known = useWorkspace.getState().fileChanges;
     // A file that left the listing is gone, as the watcher will say. Saying so here keeps a
     // clip that still names it from asking the server for it before the timeline catches up.
     useWorkspace.setState(({ fileChanges, fileListingCompositions }) => ({
@@ -820,6 +839,18 @@ export function MediaPanel({
         : { ...fileListingCompositions, [composition]: true },
     }));
     listed.current = { projectUrl, files };
+    if (reconnected.current) {
+      reconnected.current = false;
+      for (const [path, version] of Object.entries(
+        useWorkspace.getState().fileChanges,
+      ))
+        // The timeline's own files are compared by its revision.
+        if (
+          known[path] !== version &&
+          ![composition, ROOT_COMPOSITION, PROJECT_DOCUMENT_PATH].includes(path)
+        )
+          announceMissedChange(projectId, path, version, path in known);
+    }
     const source = useSource.getState().file;
     if (
       source &&

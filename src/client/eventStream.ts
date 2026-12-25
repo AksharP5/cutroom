@@ -10,6 +10,7 @@ export class EventStream {
   private readonly events = new EventTarget();
   private socket: WebSocket;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  private dropped = false;
 
   constructor(private readonly path: string) {
     this.socket = this.connect();
@@ -28,20 +29,28 @@ export class EventStream {
             return [line.slice(0, colon), line.slice(colon + 2)];
           }),
         );
-        this.events.dispatchEvent(
-          new MessageEvent(fields.get("event") ?? "message", {
-            data: fields.get("data") ?? "",
-          }),
-        );
+        const type = fields.get("event") ?? "message";
+        this.announce(type, fields.get("data"));
+        if (type !== "ready" || !this.dropped) continue;
+        this.dropped = false;
+        this.announce("reconnected");
       }
     };
     socket.onclose = ({ code }) => {
       if (code === STREAM_GONE) return;
+      if (!this.dropped) {
+        this.dropped = true;
+        this.announce("dropped");
+      }
       this.retry = setTimeout(() => {
         this.socket = this.connect();
       }, RECONNECT_MS);
     };
     return socket;
+  }
+
+  announce(type: string, data = "") {
+    this.events.dispatchEvent(new MessageEvent(type, { data }));
   }
 
   /** Returns how to stop listening. */
