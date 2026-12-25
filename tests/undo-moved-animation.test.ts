@@ -105,7 +105,7 @@ test("undoing an older move is refused when its animation can no longer go back 
     await f.write(
       (await f.source()).replace(
         `tl.from("#one", { x: 80, duration: 0.5 }, 5);`,
-        `for (const id of ["#one"]) tl.from(id, { x: 80, duration: 0.5 }, 5);`,
+        `if (tl) tl.from("#one", { x: 80, duration: 0.5 }, 5);`,
       ),
     );
     await f.edit(move("two", 60));
