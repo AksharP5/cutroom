@@ -77,6 +77,7 @@ interface SpanAudioPlan {
   composition: { audios: AudioElement[]; masterFxChain?: string };
   totalFrames: number;
   workDir: string;
+  abortSignal?: AbortSignal;
 }
 
 interface SpanAudioStage {
