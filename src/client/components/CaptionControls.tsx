@@ -363,9 +363,17 @@ function CaptionLines({
     return plays;
   }, [words]);
   const shown = useMemo(() => {
+    const joined = new Map<string, string | undefined>();
+    let to: string | undefined;
+    for (const { id } of words)
+      if (edits[id] !== "") to = id;
+      else if (!joined.has(id)) joined.set(id, to);
+    let last: string | undefined;
     let reached = -Infinity;
     return lines.flatMap((ids, index) => {
       const placed = ids.flatMap((id, at) => {
+        // A word with no text of its own shows as part of the one before it, when that plays.
+        if (joined.has(id) && joined.get(id) === last) return [];
         const plays = (byId.get(id) ?? [])
           .filter(({ cut, timelineStart }) => !cut && timelineStart !== null)
           .sort((a, b) => a.timelineStart! - b.timelineStart!);
@@ -373,6 +381,7 @@ function CaptionLines({
         const word =
           plays.find((play) => play.timelineStart! >= reached) ?? plays[0];
         if (!word) return [];
+        last = id;
         reached = word.timelineStart!;
         return [{ at, word }];
       });
@@ -380,7 +389,7 @@ function CaptionLines({
         ? [{ index, placed, start: placed[0]!.word.timelineStart! }]
         : [];
     });
-  }, [byId, lines]);
+  }, [byId, edits, lines, words]);
   const active = useTransport(({ frame, fps }) => {
     const time = frameTime(frame, fps);
     let low = 0;
@@ -414,7 +423,7 @@ function CaptionLines({
     <div className="caption-lines">
       <div className="caption-line">
         {selected.placed.map(({ word, at }, index) => {
-          const text = edits[word.id] ?? word.text;
+          const text = edits[word.id] || word.text;
           return (
             <Fragment key={word.id}>
               {index > 0 && (
@@ -441,7 +450,7 @@ function CaptionLines({
         className="text-button"
         data-tip={
           previous
-            ? `Join with “${previous.placed.map(({ word }) => edits[word.id] ?? word.text).join(" ")}”`
+            ? `Join with “${previous.placed.map(({ word }) => edits[word.id] || word.text).join(" ")}”`
             : "First caption"
         }
         disabled={

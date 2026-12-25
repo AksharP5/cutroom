@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findInScript } from "../src/client/components/scriptFind";
+import { findInScript, timesSaid } from "../src/client/components/scriptFind";
 import type { ScriptWord } from "../src/client/components/scriptLines";
 import { findRepeats } from "../src/shared/repeats";
 
@@ -35,6 +35,21 @@ test("a phrase is found across punctuation, hyphens, accents and spacing", () =>
   expect(found(text, "it's")).toEqual(["It’s"]);
   expect(found("今日 は 晴れ です", "今日は")).toEqual(["今日 は"]);
   expect(found(text, " , ")).toEqual([]);
+});
+
+test("one name is counted each time it is said, however many words it was heard as", () => {
+  const times = (text: string) =>
+    timesSaid(script(text), 4)?.map((words) =>
+      words.map((word) => word.text).join(" "),
+    );
+  expect(times("Cut Room, cutroom Cut room.")).toEqual([
+    "Cut Room,",
+    "cutroom",
+    "Cut room.",
+  ]);
+  expect(times("um Um, um")).toEqual(["um", "Um,", "um"]);
+  expect(times("Jon Smyth")).toEqual(["Jon Smyth"]);
+  expect(times("Cut Room cut a room")).toBeUndefined();
 });
 
 test("a phrase is found across words cut from its middle, and cut words are found too", () => {
