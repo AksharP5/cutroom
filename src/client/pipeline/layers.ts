@@ -522,14 +522,9 @@ export function playingLayersAt(
       timeline.tracks.some(
         ({ index, enabled }) => index === clip.track && enabled,
       ) &&
-      (!shown.pictures.length ||
-        (!clip.keyframes &&
-          !clip.transitionOut &&
-          coversFrame({
-            clip,
-            opacity: clip.opacity ?? 1,
-            brightness: 1,
-          }))),
+      !clip.keyframes &&
+      !clip.transitionOut &&
+      coversFrame({ clip, opacity: clip.opacity ?? 1, brightness: 1 }),
   );
   if (!last) return shown;
   const next = layersAt(clipEnd(last));
