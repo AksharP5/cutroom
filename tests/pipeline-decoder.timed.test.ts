@@ -157,6 +157,22 @@ test("a picture request runs before the rest of an already-running lookahead", a
   }
 });
 
+test("an earlier picture is drawn as a walk to a later one passes it", async () => {
+  const codecs = fakeCodecs();
+  const decoder = track(90, 90)();
+  try {
+    const later = decoder.frame(80);
+    await codecs.started;
+    (await decoder.frame(20)).close();
+    expect(codecs.decoded).not.toContain(80);
+    (await later).close();
+    expect(codecs.decoded.filter((frame) => frame === 20)).toHaveLength(1);
+  } finally {
+    decoder.close();
+    codecs.restore();
+  }
+});
+
 test("playback that overtakes lookahead does not rewind to finish it", async () => {
   const codecs = fakeCodecs();
   const decoder = track(120, 120)();

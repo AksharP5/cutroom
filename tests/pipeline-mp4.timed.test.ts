@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LIMITS, readVideoTrack } from "../src/client/pipeline/mp4";
+import {
+  FragmentedVideoError,
+  LIMITS,
+  readVideoTrack,
+} from "../src/client/pipeline/mp4";
 
 async function run(args: string[]) {
   const child = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
@@ -361,5 +365,21 @@ test.skipIf(!ffmpeg)(
         ])
       )(),
     ).rejects.toThrow(/delays or rearranges/);
+  },
+);
+
+test.skipIf(!ffmpeg)(
+  "refuses a fragmented file, whose header lists only its first fragment",
+  async () => {
+    await expect(
+      (
+        await made("fragmented.mp4", (path) => [
+          [
+            ...["-i", path.replace("fragmented", "source"), "-g", "10"],
+            ...["-c:v", "libx264", "-movflags", "frag_keyframe", path],
+          ],
+        ])
+      )(),
+    ).rejects.toThrow(FragmentedVideoError);
   },
 );
