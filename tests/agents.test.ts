@@ -534,6 +534,7 @@ describe("agent conversations", () => {
       target: "index.html",
       text: "The file was updated.",
       status: "complete",
+      completedAt: expect.any(String),
     };
     expect(service.get(session.id).messages).toContainEqual(
       expect.objectContaining(expected),

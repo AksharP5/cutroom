@@ -1111,6 +1111,7 @@ export class AgentService {
     for (const message of this.requireSession(id).messages) {
       if (message.status !== "streaming") continue;
       message.status = status;
+      message.completedAt = new Date().toISOString();
       this.emit(id, { type: "message", message: { ...message } });
     }
   }
@@ -1123,13 +1124,20 @@ export class AgentService {
       const index = session.messages.findIndex(
         (message) => message.id === event.message.id,
       );
-      if (index < 0) session.messages.push(event.message);
-      else
-        session.messages[index] = {
+      const known = session.messages[index];
+      if (!known) session.messages.push(event.message);
+      else {
+        const ended =
+          known.status === "streaming" && event.message.status !== "streaming"
+            ? session.updatedAt
+            : known.completedAt;
+        event.message = {
           ...event.message,
-          createdAt:
-            session.messages[index]?.createdAt ?? event.message.createdAt,
+          createdAt: known.createdAt,
+          ...(ended && { completedAt: ended }),
         };
+        session.messages[index] = event.message;
+      }
     }
     if (event.type === "delta") {
       const message = session.messages.find(
