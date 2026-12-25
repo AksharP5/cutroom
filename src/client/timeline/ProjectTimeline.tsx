@@ -44,6 +44,8 @@ import { transport, useTransport, velocity } from "../edit/transport";
 import { isTyping, keymap, runAction, useKeymap } from "../keymap";
 import type { HeldKey } from "../keymap";
 import { leaveComposition, openClip } from "../edit/compositions";
+import { selectPart } from "../edit/parts";
+import { NO_CLIP } from "../../shared/preview";
 import { transitionEdit } from "../edit/transitionEdit";
 import { noteNumbers } from "../review";
 import type { Action } from "../keymap";
@@ -218,9 +220,12 @@ export function ProjectTimeline({
   };
   /** A part can't be removed by itself, and removing its whole clip instead would surprise. */
   const keepsPart = () => {
-    if (!useTimeline.getState().selection.part) return false;
+    const { part } = useTimeline.getState().selection;
+    if (!part) return false;
     showToast(
-      "Only whole clips can be removed. Press Esc to select the clip.",
+      part.clip === NO_CLIP
+        ? "Only clips can be removed here. Remove this part in Source."
+        : "Only whole clips can be removed. Press Esc to select the clip.",
       null,
       {
         tone: "info",
@@ -920,6 +925,26 @@ export function ProjectTimeline({
           />
         )}
         viewSettings={viewSettings}
+        empty={
+          view.drawsOutsideClips ? (
+            <>
+              No clips here. Click anything on the picture to edit it, or{" "}
+              <button
+                type="button"
+                className="text-button"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => {
+                  selectPart(NO_CLIP, null);
+                  useWorkspace.setState({ inspector: true });
+                }}
+              >
+                Show parts
+              </button>
+            </>
+          ) : (
+            "Drop media here"
+          )
+        }
         onViewSettings={saveViewSettings}
         destinations={{
           video: destinations.videoEnabled ? destinations.video.index : null,

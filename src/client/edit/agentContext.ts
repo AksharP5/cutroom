@@ -1,4 +1,5 @@
 import type { EditorContext, SelectedClip } from "../../shared/editor";
+import { NO_CLIP } from "../../shared/preview";
 import { clipEnd, frameTime } from "../../shared/timeline/apply";
 import { clipName } from "../../shared/timeline/labels";
 import type { Clip, Fps, TimelineView } from "../../shared/timeline/schema";
@@ -43,6 +44,9 @@ export function editorContext(): EditorContext {
     compositionPath: composition,
     selectedElementIds: clips.map((clip) => clip.id),
     selectedClips: clips,
+    ...(selection.part?.clip === NO_CLIP && {
+      selectedPart: selection.part.id,
+    }),
     ...((range.in !== null || range.out !== null) && {
       range: { in: seconds(range.in, fps), out: seconds(range.out, fps) },
     }),

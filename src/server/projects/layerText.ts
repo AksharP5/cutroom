@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { Hono } from "hono";
@@ -6,7 +7,8 @@ import {
   LayerTextQuerySchema,
   LayerTextUpdateSchema,
 } from "../../shared/layerText";
-import type { LayerTextSnapshot } from "../../shared/layerText";
+import { LOOK_FIELDS, scriptedLookReason } from "../../shared/layerText";
+import type { LayerTextSnapshot, LookField } from "../../shared/layerText";
 import type { Project } from "../../shared/project";
 import { AGENT_HEADER } from "../../shared/review";
 import { TimelineError } from "../../shared/timeline/apply";
@@ -15,13 +17,14 @@ import {
   sameStyle,
   takesStyleField,
 } from "../../shared/timeline/elementStyle";
-import { previewTimingPolicy } from "../hyperframes/previewTimingPolicy";
+import { isPinnedGsap } from "../hyperframes/previewTimingPolicy";
 import { inspectLayerText } from "../timeline/composition";
 import { compositionFonts } from "../timeline/read";
 import { undeclaredFontReason } from "../timeline/titles";
 import { projectMutationGuard } from "./authorization";
 import { lockedCompositionTracks } from "./lockedCompositionTracks";
 import { projectWritePath, resolveProjectPath } from "./path";
+import { scriptedParts } from "./scriptedParts";
 import type { ReviewService } from "./review";
 import { historyWho, parseInput } from "./routes";
 import { readSource } from "./store";
@@ -41,6 +44,43 @@ async function compositionFile(project: Project, path: string) {
   return resolved;
 }
 
+/** The code of a page's scripts, with the project's own files read in. Web libraries are not. */
+const pageScripts = (
+  project: Project,
+  composition: string,
+  scripts: readonly { src: string | null; code: string }[],
+) =>
+  Promise.all(
+    scripts.map(async ({ src, code }) => {
+      if (src === null) return code;
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(src)) return "";
+      const file = src.replace(/[?#].*$/, "");
+      const source = await resolveProjectPath(
+        project,
+        posix.join(posix.dirname(composition), file),
+      )
+        .catch(() => resolveProjectPath(project, file))
+        .then(({ absolute }) => readFile(absolute, "utf8"))
+        .catch(() => "");
+      return isPinnedGsap(source) ? "" : source;
+    }),
+  );
+
+/** The look fields a CSS property, as a script names it, draws. */
+const lookFields = (property: string): LookField[] => {
+  if (property === "filter") return ["shadow", "blur"];
+  if (property === "font")
+    return ["fontFamily", "fontSize", "fontWeight", "italic", "lineHeight"];
+  if (property === "fontStyle") return ["italic"];
+  if (/^webkitTextStroke/i.test(property)) return ["stroke"];
+  if (/^border\w*Radius$/.test(property)) return ["borderRadius"];
+  if (/^(?:border|outline)(?!Collapse|Spacing|Image)/.test(property))
+    return ["border"];
+  if (/^background(?:Color|Image)?$/.test(property)) return ["fill"];
+  if (property === "mixBlendMode") return ["blend"];
+  return LOOK_FIELDS.filter((field) => field === property);
+};
+
 export function createLayerTextRoutes(
   store: ProjectStore,
   reviews: ReviewService,
@@ -50,11 +90,8 @@ export function createLayerTextRoutes(
   const path = "/projects/:id/layer-text";
   const read = async (
     project: Project,
-    {
-      path: composition,
-      absolute,
-    }: Awaited<ReturnType<typeof compositionFile>>,
-    clipId: string,
+    { path: composition }: Awaited<ReturnType<typeof compositionFile>>,
+    clipId: string | undefined,
   ) => {
     const [source, document] = await Promise.all([
       readSource(project, composition),
@@ -65,25 +102,45 @@ export function createLayerTextRoutes(
       composition,
       document.timelines,
     );
-    const policy = previewTimingPolicy(project.path);
-    policy.read(absolute, source.content);
-    const staticSource = policy.contract() === "attributes";
-    const inspect = (content = source.content, version = source.version) => {
+    const inspect = async (
+      content = source.content,
+      version = source.version,
+    ) => {
       try {
-        const { locked, layers, parts, write } = inspectLayerText(
+        const { locked, layers, parts, elements, scripts, write } =
+          inspectLayerText(content, composition, lockedTracks, clipId);
+        const scripted = scriptedParts(
           content,
-          composition,
-          lockedTracks,
-          clipId,
-          staticSource,
+          elements,
+          await pageScripts(project, composition, scripts),
         );
+        const reasonFor = (id: string, reason: string | null) =>
+          reason ??
+          (scripted.get(id)?.words
+            ? "A script sets this text at runtime. Edit it in Source."
+            : null);
         const snapshot: LayerTextSnapshot = {
           composition,
           clipId,
           version,
           locked,
-          layers,
-          parts,
+          layers: layers.map((layer) => ({
+            ...layer,
+            reason: reasonFor(layer.id, layer.reason),
+          })),
+          parts: parts.map((part) => ({
+            ...part,
+            // An empty element a script fills has no words here, and says why.
+            reason: reasonFor(part.id, part.reason),
+            replaced: scripted.get(part.id)?.replaces ?? false,
+            scripted: [
+              ...new Set(
+                [...(scripted.get(part.id)?.properties ?? [])].flatMap(
+                  lookFields,
+                ),
+              ),
+            ],
+          })),
         };
         return { snapshot, write };
       } catch (error) {
@@ -102,7 +159,7 @@ export function createLayerTextRoutes(
     const project = await store.get(c.req.param("id"));
     const composition = await compositionFile(project, input.composition);
     const { inspect } = await read(project, composition, input.clipId);
-    return c.json(inspect().snapshot);
+    return c.json((await inspect()).snapshot);
   });
   api.post(path, async (c) => {
     const input = parseInput(LayerTextUpdateSchema, await c.req.json());
@@ -129,7 +186,7 @@ export function createLayerTextRoutes(
                 409,
                 "The source changed. Inspect layers again before editing.",
               );
-            const current = inspect();
+            const current = await inspect();
             if (current.snapshot.locked)
               throw new HttpError(422, "This graphic is on a locked track.");
             const target = current.snapshot.parts.find(
@@ -140,10 +197,10 @@ export function createLayerTextRoutes(
                 422,
                 "This layer cannot be edited here. Use Source.",
               );
-            if (text !== undefined && target.text === null)
-              throw new HttpError(422, "This part has no words of its own.");
             if (text !== undefined && target.reason)
               throw new HttpError(422, target.reason);
+            if (text !== undefined && target.text === null)
+              throw new HttpError(422, "This part has no words of its own.");
             const kind =
               target.tag === "img"
                 ? "image"
@@ -155,6 +212,13 @@ export function createLayerTextRoutes(
             );
             if (misplaced)
               throw new HttpError(422, `This part does not take ${misplaced}.`);
+            const scripted = target.scripted.filter((field) =>
+              field === "opacity"
+                ? opacity !== undefined
+                : style?.[field] !== undefined,
+            );
+            if (scripted.length)
+              throw new HttpError(422, scriptedLookReason(scripted));
             if (style?.fontFamily) {
               const fonts = await compositionFonts(
                 project,
@@ -170,7 +234,8 @@ export function createLayerTextRoutes(
 
             const after = current.write(layerId, { text, style, opacity });
             if (after === source.content) return current.snapshot;
-            const next = inspect(after, fileContentVersion(after)).snapshot;
+            const next = (await inspect(after, fileContentVersion(after)))
+              .snapshot;
             const updated = next.parts.find(({ id }) => id === layerId);
             if (
               !updated ||

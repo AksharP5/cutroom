@@ -3,12 +3,50 @@ import {
   ElementStyleEditSchema,
   ElementStyleSchema,
 } from "./timeline/elementStyle";
+import type { StyleField } from "./timeline/elementStyle";
 import { CommandBatchSchema, canonicalText } from "./timeline/schema";
 
 export const LayerTextQuerySchema = z.object({
   composition: z.string().default("index.html"),
-  clipId: z.string().min(1),
+  clipId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "A timed graphic. Leave it out for the elements of the composition outside its clips, as most of a scene's are",
+    ),
 });
+
+const LOOKS = {
+  fontFamily: "font",
+  fontSize: "size",
+  fontWeight: "weight",
+  italic: "italic",
+  letterSpacing: "tracking",
+  lineHeight: "leading",
+  color: "colour",
+  textAlign: "alignment",
+  textTransform: "case",
+  stroke: "stroke",
+  fill: "fill",
+  border: "border",
+  borderRadius: "radius",
+  shadow: "shadow",
+  blur: "blur",
+  width: "width",
+  height: "height",
+  objectFit: "fit",
+  blend: "blend",
+  opacity: "opacity",
+} as const satisfies Record<StyleField | "opacity", string>;
+export type LookField = keyof typeof LOOKS;
+export const LOOK_FIELDS = Object.keys(LOOKS) as [LookField, ...LookField[]];
+
+/** Says which of a part's look fields only the script can change. */
+export const scriptedLookReason = (fields: readonly LookField[]) =>
+  `A script sets this part's ${new Intl.ListFormat("en-GB").format(
+    fields.map((field) => LOOKS[field]),
+  )} at runtime. Edit ${fields.length > 1 ? "them" : "it"} in Source.`;
 
 export const LayerTextUpdateSchema = LayerTextQuerySchema.extend({
   expectedVersion: z.string().min(1),
@@ -46,8 +84,12 @@ export const LayerTextSnapshotSchema = LayerTextQuerySchema.extend({
       depth: z.number().int().nonnegative(),
       /** Its own words, or null when it has none. */
       text: z.string().nullable(),
-      /** Why the words can only change in the source. Its look always can. */
+      /** Why the words can only change in the source. */
       reason: z.string().nullable(),
+      /** A script shows other words in place of these later on. */
+      replaced: z.boolean(),
+      /** The look fields a script sets, which can only change in the source. */
+      scripted: z.array(z.enum(LOOK_FIELDS)),
       style: ElementStyleSchema,
       opacity: z.number().nullable(),
     }),

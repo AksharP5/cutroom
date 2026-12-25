@@ -34,7 +34,13 @@ import {
   useKeymap,
 } from "../../keymap";
 import { showToast, useWorkspace } from "../../workspace";
-import { editTimeline, loadTimeline, useTimeline } from "../timeline";
+import {
+  compositionName,
+  editTimeline,
+  loadTimeline,
+  useTimeline,
+} from "../timeline";
+import { NO_CLIP } from "../../../shared/preview";
 import { openClip } from "../compositions";
 import { useClipParts, useKeptPart } from "../parts";
 import { formatTimecode } from "../../../shared/timeline/timecode";
@@ -475,8 +481,13 @@ export function Inspector({
     );
   };
   const warning = usePositionWarning((state) => state.warning);
+  /** The clip whose parts show, or the composition itself while no clip is selected. */
+  const partsOwner =
+    clip?.id ?? (timeline && !selection.ids.size ? NO_CLIP : null);
   const pickedPart =
-    clip && selection.part?.clip === clip.id ? selection.part.id : null;
+    selection.part && selection.part.clip === partsOwner
+      ? selection.part.id
+      : null;
   // Plain words hold no parts of their own.
   const graphic =
     clip?.kind === "element" &&
@@ -486,13 +497,24 @@ export function Inspector({
   const parts = useClipParts({
     projectId,
     composition: view?.composition ?? "",
-    clipId: clip && open && (graphic || pickedPart !== null) ? clip.id : null,
+    clipId:
+      open &&
+      selection.transition === undefined &&
+      (graphic ||
+        pickedPart !== null ||
+        (!clip && view?.drawsOutsideClips === true))
+        ? partsOwner
+        : null,
     revision: view?.revision ?? "",
   });
-  useKeptPart(clip?.id ?? null, selection.part, parts);
+  useKeptPart(partsOwner, selection.part, parts);
   useEffect(() => {
     observePosition(
-      clip && !isAudioKind(clip.kind) ? clip.id : null,
+      pickedPart !== null
+        ? partsOwner
+        : clip && !isAudioKind(clip.kind)
+          ? clip.id
+          : null,
       clip?.sourceRestrictions?.text ? null : (clip?.text ?? null),
       clip ?? null,
       pickedPart,
@@ -513,16 +535,17 @@ export function Inspector({
   useEffect(() => {
     if (!textEdit || !open || selectionPending) return;
     // A scene's fields load from its file; its Scene variables section takes the request.
-    if (textEdit === clip?.id && clip.kind === "composition" && clip.src)
+    if (clip && textEdit === clip.id && clip.kind === "composition" && clip.src)
       return;
-    if (textEdit === clip?.id && pickedPart !== null && !parts.snapshot) return;
+    if (textEdit === partsOwner && pickedPart !== null && !parts.snapshot)
+      return;
     // The section opens first; its field exists on the next pass.
-    if (textEdit === clip?.id && !textOpen) {
+    if (textEdit === partsOwner && !textOpen) {
       setTextOpen(true);
       return;
     }
     useTextEdit.setState({ clipId: null });
-    if (textEdit !== clip?.id) return;
+    if (textEdit !== partsOwner) return;
     const field = root.current?.querySelector<HTMLTextAreaElement>(
       '.inspector-text textarea[aria-label="Text"]',
     );
@@ -535,7 +558,7 @@ export function Inspector({
     textEdit,
     open,
     selectionPending,
-    clip?.id,
+    partsOwner,
     clip?.kind,
     clip?.src,
     textOpen,
@@ -752,28 +775,30 @@ export function Inspector({
           timeline={timeline}
           incoming={selection.transition}
         />
+      ) : timeline && view && partsOwner && pickedPart !== null ? (
+        <PartSection
+          projectId={projectId}
+          clipId={partsOwner}
+          clipName={clip ? name || clip.id : compositionName(view.composition)}
+          partId={pickedPart}
+          built={selection.part?.built}
+          parts={parts}
+          fps={timeline.fps}
+          fonts={timeline.fonts ?? []}
+          textOpen={textOpen}
+          onTextToggle={setTextOpen}
+        />
       ) : !timeline || !view || !clip ? (
         <TimelineOverview
           projectId={projectId}
           projectPath={projectPath}
           name={projectName}
           view={view}
+          parts={parts.snapshot?.parts}
           edits={changes}
           hold={holdChanges}
           lookOpen={lookOpen}
           onLookToggle={setLookOpen}
-        />
-      ) : pickedPart !== null ? (
-        <PartSection
-          projectId={projectId}
-          clipId={clip.id}
-          clipName={name || clip.id}
-          partId={pickedPart}
-          parts={parts}
-          fps={timeline.fps}
-          fonts={timeline.fonts ?? []}
-          textOpen={textOpen}
-          onTextToggle={setTextOpen}
         />
       ) : (
         <div className="inspector-content">

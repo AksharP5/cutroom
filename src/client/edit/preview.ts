@@ -40,6 +40,7 @@ import type {
   PictureBox,
   PictureHit,
   PlaybackClock,
+  ScenePlace,
   ShownClip,
   PreviewSounds,
   PreviewState,
@@ -248,6 +249,15 @@ export async function hitPicture(x: number, y: number): Promise<PictureHit[]> {
     ...hits.filter((hit) => !Object.hasOwn(footage.reserved, hit.clipId)),
     ...footage.layers.flatMap((layer) => layer.hit(x, y) ?? []),
   ];
+}
+/** A place in a scene that is opening, picked once the scene's own page shows. */
+let opening: {
+  scope: MixScope;
+  place: ScenePlace;
+  pick(part: { clipId: string; id: string }): void;
+} | null = null;
+export function pickWhenShown(next: NonNullable<typeof opening>) {
+  opening = next;
 }
 /** Every clip drawn on the shown picture, with its box in composition pixels. */
 export async function shownClips() {
@@ -1384,6 +1394,18 @@ export function connectPreview(
       captionFrame();
       observers.add(observe);
       observe(observedClip);
+      if (
+        opening?.scope.projectId === mixScope.projectId &&
+        opening.scope.composition === mixScope.composition
+      ) {
+        const { place, pick } = opening;
+        opening = null;
+        // Without an answer the scene is open with nothing picked, as from the timeline.
+        void request("part-at", place).then(
+          ({ part }) => part && pick(part),
+          () => {},
+        );
+      }
       unwatchStripMetering();
       unwatchStripMetering = audioLevels.watchStripMetering((strips) =>
         send("meter", { enabled: true, strips }),

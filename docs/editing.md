@@ -202,7 +202,11 @@ A graphic is often one clip with several elements in it, such as a card with a p
 3. Click another part to go to it. Double-click the picked one to type over its words.
 4. Press Esc, or the clip's name in the inspector, to go back to the clip.
 
-A part's changes are written on that element in the composition, so it needs no ID. While a part is picked, dragging, Delete and Cut leave the clip alone. Words can only change in Source when markup, a variable or a script controls them, and the field says so; the part's look can still change. Elements a script adds are not listed. Save or discard changes in Code first. A part of a scene is edited by opening the scene.
+A part's changes are written on that element in the composition, so it needs no ID. While a part is picked, dragging, Delete and Cut leave the clip alone. Words can only change in Source when markup, a variable or a script controls them, and the field says so. Save or discard changes in Code first.
+
+In an open scene the same works for every element in its file, in a clip or not. One outside every clip is picked with one click, and a double-click types over its words. With nothing selected, **Parts** in the inspector lists them all. When the scene has no clips, its timeline says so, and **Show parts** there opens that list. From the timeline that plays the scene, double-click something in it to open the scene at that moment with that part picked. What fills the whole picture still goes full screen, and words a [variable](#variables) sets change on the clip instead.
+
+A script in the scene does not stop you. Only what the script sets itself stays in Source, and the inspector names it: words it writes, or a look it decides, such as the opacity of a title it fades in. Elements a script adds, such as the bars of a chart it draws, are not in the file, so a click on one picks the part that holds it and says so.
 
 ### Background removal
 
@@ -832,4 +836,4 @@ A shared selector lists every affected element. Source-only fields and unsupport
 
 Select the graphic on the timeline and choose a child element under **Inspector → Text → Layer**. Edit the words and press Enter or leave the field to save. Shift+Enter inserts a line break, and Escape discards typing. The viewer refreshes at the current frame and one Undo restores the old words.
 
-The picker uses authored HTML element IDs in this composition. Markup, duplicate IDs, variable-bound words, and custom spacing the inspector cannot preserve stay in Source. Compositions with authored JavaScript use Source for text edits, and the starter project's pinned GSAP library is supported. Open a separate scene to edit its own graphics. [Agents can edit the same layers through MCP.](mcp.md#parts-of-a-graphic) To change how a part looks, or to pick one on the picture, see [Parts of a graphic](#parts-of-a-graphic).
+The picker uses authored HTML element IDs in this composition. Markup, duplicate IDs, variable-bound words, words a script sets, and custom spacing the inspector cannot preserve stay in Source. Open a separate scene to edit its own graphics. [Agents can edit the same layers through MCP.](mcp.md#parts-of-a-graphic) To change how a part looks, or to pick one on the picture, see [Parts of a graphic](#parts-of-a-graphic).

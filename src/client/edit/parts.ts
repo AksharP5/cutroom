@@ -5,8 +5,10 @@ import type {
   LayerTextSnapshot,
   LayerTextUpdate,
 } from "../../shared/layerText";
+import { NO_CLIP } from "../../shared/preview";
 import { editStyle } from "../../shared/timeline/elementStyle";
 import { api, json } from "../api";
+import { emptySelection } from "../timeline/selection";
 import { showToast } from "../workspace";
 import { useCode } from "./code/code";
 import {
@@ -15,13 +17,20 @@ import {
   useTimeline,
 } from "./timeline";
 
-/** Selects an element inside the selected graphic; null goes back to the whole clip. */
-export const selectPart = (clip: string, id: string | null) =>
+/**
+ * Selects an element inside the selected graphic, or one outside every clip under `NO_CLIP`; null
+ * goes back to the whole clip.
+ */
+export const selectPart = (clip: string, id: string | null, built?: true) =>
   useTimeline.setState(({ selection: { ids, anchor } }) => ({
     selection: {
-      ids: ids.has(clip) ? ids : new Set([clip]),
-      anchor: ids.has(clip) ? anchor : clip,
-      ...(id !== null && { part: { clip, id } }),
+      ...(clip === NO_CLIP
+        ? emptySelection
+        : {
+            ids: ids.has(clip) ? ids : new Set([clip]),
+            anchor: ids.has(clip) ? anchor : clip,
+          }),
+      ...(id !== null && { part: { clip, id, ...(built && { built }) } }),
     },
   }));
 
@@ -96,12 +105,12 @@ export function useKeptPart(
       shown.current?.part === part ? shown.current.snapshot : snapshot;
     shown.current = { part, snapshot };
     if (samePart(before, snapshot, part.id, true)) return;
-    showToast("This graphic changed. Pick the part again to edit it.");
+    showToast("This part changed. Pick it again to edit it.");
     selectPart(part.clip, null);
   }, [clipId, part, snapshot, current]);
 }
 
-/** What is inside a graphic, read while `clipId` names one, and the edits to it. */
+/** What is inside a graphic, or outside every clip for `NO_CLIP`, and the edits to it. */
 export function useClipParts({
   projectId,
   composition,
@@ -124,10 +133,12 @@ export function useClipParts({
   /** What the server last said is inside the graphic, without edits still on their way. */
   const answered = useRef<LayerTextSnapshot>(undefined);
   const path = `/projects/${encodeURIComponent(projectId)}/layer-text`;
+  const owner: Record<string, string> =
+    clipId === null || clipId === NO_CLIP ? {} : { clipId };
   const query =
     clipId === null
       ? null
-      : `${path}?${new URLSearchParams({ composition, clipId })}`;
+      : `${path}?${new URLSearchParams({ composition, ...owner })}`;
   const codeBusy = useCode(
     (state) =>
       state.projectId === projectId &&
@@ -162,12 +173,13 @@ export function useClipParts({
 
   const retry = () => setReload((value) => value + 1);
   const snapshot =
-    loaded?.snapshot.clipId === clipId &&
+    loaded &&
+    (loaded.snapshot.clipId ?? NO_CLIP) === clipId &&
     loaded.snapshot.composition === composition
       ? loaded.snapshot
       : undefined;
   const save = async (partId: string, change: PartChange) => {
-    if (query === null || clipId === null) return false;
+    if (query === null) return false;
     saving.current++;
     setLoaded(
       (current) =>
@@ -188,18 +200,18 @@ export function useClipParts({
             (code.edited || code.saving)
           )
             throw new Error(
-              "Save or discard Source changes before editing this graphic.",
+              "Save or discard Source changes before editing this part.",
             );
           // The file may have changed elsewhere while the words were typed.
           const fresh = await api(query, LayerTextSnapshotSchema);
           if (!answered.current || !samePart(answered.current, fresh, partId))
-            throw new Error("Not saved. This graphic changed meanwhile.");
+            throw new Error("Not saved. This part changed meanwhile.");
           return api(
             path,
             LayerTextSnapshotSchema,
             json("POST", {
               composition,
-              clipId,
+              ...owner,
               expectedVersion: fresh.version,
               layerId: partId,
               ...change,

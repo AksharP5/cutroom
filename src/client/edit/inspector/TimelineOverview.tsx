@@ -14,6 +14,9 @@ import type { InspectorChange } from "../../../shared/timeline/reviewChanges";
 import { VariablesSection } from "./VariablesSection";
 import { ColorSection } from "./ColorSection";
 import { MotionParts } from "./MotionParts";
+import { PartsList } from "./PartSection";
+import { NO_CLIP } from "../../../shared/preview";
+import type { ClipPart } from "../../../shared/layerText";
 import { lookClip } from "../../../shared/timeline/look";
 import { useWorkspace } from "../../workspace";
 
@@ -30,6 +33,7 @@ export function TimelineOverview({
   projectPath,
   name,
   view,
+  parts,
   edits,
   hold,
   lookOpen,
@@ -40,6 +44,8 @@ export function TimelineOverview({
   name: string;
   /** Null until the timeline loads, when only the heading shows. */
   view: TimelineView | null;
+  /** The elements outside every clip, once they are read. */
+  parts?: readonly ClipPart[];
   edits: InspectorChange[];
   /** Passed to the Changes list: see `ChangeList`. */
   hold: boolean;
@@ -133,6 +139,13 @@ export function TimelineOverview({
           </p>
         )}
       </section>
+      {parts && (
+        <PartsList
+          key={`${view.composition}:parts`}
+          clipId={NO_CLIP}
+          parts={parts}
+        />
+      )}
       <MotionParts
         key={`${projectId}:${view.composition}`}
         projectId={projectId}

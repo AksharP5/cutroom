@@ -1,3 +1,4 @@
+import { NO_CLIP } from "../../shared/preview";
 import type {
   PictureBox,
   PictureHit,
@@ -71,11 +72,15 @@ export function pickHit(
   hits: readonly PictureHit[],
   selected: string | null,
   cycle: boolean,
+  /** The selected part, when it is in no clip. */
+  part?: string,
 ): PictureHit | null {
   const targets = hits.filter((hit) => hit.painted || hit.clipId === selected);
   if (!cycle) return targets[0] ?? null;
   const painted = hits.filter((hit) => hit.painted);
-  const at = painted.findIndex((hit) => hit.clipId === selected);
+  const at = painted.findIndex((hit) =>
+    hit.clipId === NO_CLIP ? hit.part?.id === part : hit.clipId === selected,
+  );
   return painted[(at + 1) % painted.length] ?? null;
 }
 

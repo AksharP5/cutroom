@@ -181,6 +181,8 @@ export interface TimelineProps {
   /** The bar's place for the zoom slider. */
   zoomSlot?: HTMLElement | null;
   viewSettings: TimelineViewSettings;
+  /** Shown across a timeline without clips. */
+  empty: ReactNode;
   onViewSettings(settings: TimelineViewSettings): void;
   /** The index of the track of each kind that media placed without a drag goes to. */
   destinations: Record<Track["kind"], number | null>;
@@ -1274,6 +1276,7 @@ export function Timeline({
   timeline,
   zoomSlot,
   viewSettings,
+  empty,
   onViewSettings,
   destinations,
   onDestination,
@@ -2947,7 +2950,7 @@ export function Timeline({
             </div>
             {timeline.clips.length === 0 && (
               <p className="tl-empty">
-                <span>Drop media here</span>
+                <span>{empty}</span>
               </p>
             )}
             {[timeline.range.in, timeline.range.out].map(

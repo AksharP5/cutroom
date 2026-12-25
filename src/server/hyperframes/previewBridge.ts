@@ -600,8 +600,26 @@ function installPreviewBridge(
   };
   const clipElement = (id: string) =>
     document.querySelector(`[data-hf-cutroom-clip-id="${CSS.escape(id)}"]`);
-  const partElement = (clip: Element | null, part: string) =>
-    clip?.querySelector(`[data-hf-cutroom-part="${CSS.escape(part)}"]`) ?? null;
+  const ownerOf = (element: Element) =>
+    element
+      .closest("[data-hf-cutroom-clip-id]")
+      ?.getAttribute("data-hf-cutroom-clip-id") ?? "cutroom-composition";
+  const partElement = (clipId: string, part: string) =>
+    [
+      ...document.querySelectorAll(
+        `[data-hf-cutroom-part="${CSS.escape(part)}"]`,
+      ),
+    ].find((element) => ownerOf(element) === clipId) ?? null;
+  /**
+   * The elements a scene's file holds, in its order, whether a clip plays it or it is open on its
+   * own. What scripts add later has no stamp.
+   */
+  const sceneElements = (host: Element) => {
+    const inside = [...host.querySelectorAll("[data-hf-id]")];
+    return host.hasAttribute("data-hf-cutroom-clip-id")
+      ? inside
+      : [host, ...inside];
+  };
   /**
    * The look is lifted out of clips, so it has no clip marker. Before the first look is saved, its
    * draft grades a stand-in layer above every track that the saved document replaces.
@@ -953,8 +971,8 @@ function installPreviewBridge(
     partId: string | null,
     style: Map<string, string | null> | null,
   ) => {
-    const clip = clipElement(clipId);
-    const element = partId === null ? clip : partElement(clip, partId);
+    const element =
+      partId === null ? clipElement(clipId) : partElement(clipId, partId);
     if (!(element instanceof HTMLElement || element instanceof SVGElement))
       return;
     liftLook(element);
@@ -993,8 +1011,9 @@ function installPreviewBridge(
     text: string | null,
     layerId: string | undefined,
   ) => {
-    const clip = clipElement(clipId);
-    const element = layerId ? partElement(clip, layerId) : clip;
+    const element = layerId
+      ? partElement(clipId, layerId)
+      : clipElement(clipId);
     if (!element) return;
     const saved = savedWords.get(element) ?? [...element.childNodes];
     if (text === null) {
@@ -1790,12 +1809,11 @@ function installPreviewBridge(
     boxAnimations = [];
     boxClips.clear();
     for (const clipId of clipIds) {
-      const clip = clipElement(clipId);
       boxClips.set(clipId, {
         element:
           observedPart && clipId === observedClip
-            ? partElement(clip, observedPart)
-            : clip,
+            ? partElement(clipId, observedPart)
+            : clipElement(clipId),
         posted: null,
       });
     }
@@ -1976,10 +1994,36 @@ function installPreviewBridge(
   /**
    * The clips under a point, topmost first, as the timeline names them: the outermost timed
    * element inside the root. `painted` is false where only a clip's empty box covers the point.
+   * Elements outside every clip are found where they paint, each as itself.
    */
   const clipsAt = (x: number, y: number) => {
     const root = document.querySelector("[data-composition-id]");
-    const hits = new Map<Element, { painted: boolean; part: Element | null }>();
+    const hits = new Map<
+      Element,
+      {
+        painted: boolean;
+        part: Element | null;
+        built: boolean;
+        scene: { index: number; tag: string } | null;
+      }
+    >();
+    const placeIn = (clip: Element, source: Element) => {
+      if (!clip.hasAttribute("data-composition-id")) return null;
+      const place = source.closest("[data-hf-id]");
+      // A variable's words change on the clip, for this copy of the scene alone.
+      if (!place || source.closest("[data-var-text]")) return null;
+      // On what fills the frame, a double-click still toggles full screen.
+      const box = boxOf(place);
+      const frame = root && boxOf(root);
+      if (
+        !box ||
+        !frame ||
+        (box.width >= frame.width - 1 && box.height >= frame.height - 1)
+      )
+        return null;
+      const index = sceneElements(clip).indexOf(place);
+      return index < 0 ? null : { index, tag: place.localName };
+    };
     const styles = new Map<Element, CSSStyleDeclaration>();
     const styleOf = (element: Element) => {
       let style = styles.get(element);
@@ -2019,17 +2063,21 @@ function installPreviewBridge(
         const source = element.hasAttribute("data-cutroom-video-hold")
           ? element.previousElementSibling
           : element;
-        const clip = source?.closest("[data-hf-cutroom-clip-id]");
-        if (!clip) continue;
-        if (hits.get(clip)?.painted) continue;
+        if (!source) continue;
+        const clip = source.closest("[data-hf-cutroom-clip-id]");
+        const part = source.closest("[data-hf-cutroom-part]");
+        const key = clip ?? part;
+        if (!key || hits.get(key)?.painted) continue;
         const painted = paintsAt(element, x, y, styleOf);
-        const part = painted ? source!.closest("[data-hf-cutroom-part]") : null;
-        hits.set(clip, {
+        if (!clip && !painted) continue;
+        hits.set(key, {
           painted,
-          part: part && clip.contains(part) ? part : null,
+          part: painted && part && key.contains(part) ? part : null,
+          built: painted && !!part && !source.hasAttribute("data-hf-id"),
+          scene: painted && clip ? placeIn(clip, source) : null,
         });
       }
-      return [...hits].flatMap(([clip, { painted, part }]) => {
+      return [...hits].flatMap(([clip, { painted, part, built, scene }]) => {
         const box = boxOf(clip);
         const partBox = part && boxOf(part);
         // The bars beside a fitted picture are not part of it, so what lies under them is hit.
@@ -2048,8 +2096,10 @@ function installPreviewBridge(
         return box && inside
           ? [
               {
-                clipId: clip.getAttribute("data-hf-cutroom-clip-id")!,
+                clipId: ownerOf(clip),
                 painted,
+                ...(built && { built }),
+                ...(scene && { scene }),
                 ...(partBox && {
                   part: {
                     id: part.getAttribute("data-hf-cutroom-part")!,
@@ -2194,10 +2244,12 @@ function installPreviewBridge(
     {
       hits,
       boxes,
+      part,
       mixApplied,
     }: {
       hits?: ReturnType<typeof clipsAt>;
       boxes?: ReturnType<typeof shownClips>;
+      part?: { clipId: string; id: string } | null;
       mixApplied?: boolean;
     } = {},
   ) => {
@@ -2212,6 +2264,7 @@ function installPreviewBridge(
         error,
         hits,
         boxes,
+        part,
         mixApplied,
         ...(diagnostics?.length ? { diagnostics } : {}),
       },
@@ -5925,6 +5978,30 @@ function installPreviewBridge(
             });
             performance.clearMeasures("cutroom:picture-hit");
             reply(id, undefined, { hits });
+          }
+          return;
+        case "part-at":
+          if (
+            !("index" in data) ||
+            typeof data.index !== "number" ||
+            !("tag" in data)
+          )
+            return;
+          {
+            const root = document.querySelector("[data-composition-id]");
+            const place = root && sceneElements(root)[data.index];
+            const part =
+              place?.localName === data.tag
+                ? place?.closest("[data-hf-cutroom-part]")
+                : null;
+            reply(id, undefined, {
+              part: part
+                ? {
+                    clipId: ownerOf(part),
+                    id: part.getAttribute("data-hf-cutroom-part")!,
+                  }
+                : null,
+            });
           }
           return;
         case "position-fold":
