@@ -1669,7 +1669,7 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * The engine's reason in the editor's terms: tracks as V1 and A1, frames as timecode, and clips by
  * the names the timeline shows. MCP clients keep the engine's own text.
  */
-function humanReason(message: string, timeline: Timeline) {
+export function humanReason(message: string, timeline: Timeline) {
   const text = message.replace(/^Command \d+ \(\w+\): /, "");
   const rows = trackRows(timeline.tracks, noSizes).rows;
   const tracksByName = new Map<string, Set<number>>();
@@ -1689,33 +1689,37 @@ function humanReason(message: string, timeline: Timeline) {
     }),
   );
   const ids = [...names.keys()].sort((a, b) => b.length - a.length);
+  // One pass, so nothing inside a name is read as an id, a track or a frame.
   const pattern = new RegExp(
-    `(?<![\\w.-])(${ids.map(escaped).join("|")})(?![\\w-]|\\.[\\w.-])( on track \\d+)?`,
+    `${
+      ids.length
+        ? `(?<![\\w.-])(?<id>${ids.map(escaped).join("|")})(?![\\w-]|\\.[\\w.-])(?: on track (?<on>\\d+))?|`
+        : ""
+    }\\b[Tt]rack (?<track>\\d+)\\b|\\bframe (?<frame>\\d+)\\b`,
     "g",
   );
-  // Quoted text is a file name as written: shown without its quotes, never searched for ids.
-  const withNames = text
+  const trackId = (index: string) =>
+    rows.find((row) => row.track.index === Number(index))?.id;
+  // Quoted text is a file name as written: shown without its quotes, never searched.
+  return text
     .split(/("[^"]*")/)
     .map((part) =>
       part.startsWith('"')
         ? part.slice(1, -1)
-        : ids.length
-          ? part.replace(pattern, (_, id: string, onTrack?: string) => {
+        : part.replace(pattern, (whole, ...match) => {
+            const { id, on, track, frame }: Record<string, string | undefined> =
+              match.at(-1);
+            if (id) {
               const { name, place } = names.get(id)!;
-              return name + (onTrack ?? place);
-            })
-          : part,
+              return (
+                name + (on ? ` on ${trackId(on) ?? `track ${on}`}` : place)
+              );
+            }
+            if (track) return trackId(track) ?? whole;
+            return frame ? formatTimecode(Number(frame), timeline.fps) : whole;
+          }),
     )
     .join("");
-  return withNames
-    .replace(
-      /\btrack (\d+)\b/gi,
-      (whole, index: string) =>
-        rows.find((row) => row.track.index === Number(index))?.id ?? whole,
-    )
-    .replace(/\bframe (\d+)\b/g, (_, frame: string) =>
-      formatTimecode(Number(frame), timeline.fps),
-    );
 }
 
 /**
