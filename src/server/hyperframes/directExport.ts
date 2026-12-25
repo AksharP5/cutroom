@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   buildEncoderArgs,
   concatVideoFiles,
+  displaySize,
   extractMediaMetadata,
   getEncoderPreset,
   isHdrColorSpace,
@@ -218,9 +219,12 @@ export async function prepareDirectExport(
     signal.throwIfAborted();
     if (metadata.sampleAspectRatio && metadata.sampleAspectRatio !== 1)
       return { reason: `${src} has non-square pixels` };
-    if (metadata.rotation) return { reason: `${src} is rotated` };
+    // FFmpeg turns each picture as it decodes, in quarter turns as a phone records them.
+    if ((metadata.rotation ?? 0) % 90)
+      return { reason: `${src} is turned by part of a quarter turn` };
+    const size = displaySize(metadata);
     const { width, height } = shape ?? plan;
-    if (metadata.width * height !== metadata.height * width)
+    if (size.width * height !== size.height * width)
       return { reason: `${src} is not the shape it was planned at` };
     if (
       isHdrColorSpace(metadata.colorSpace) ||
@@ -295,15 +299,16 @@ export async function prepareDirectExport(
     baked.set(key, path);
   }
   const stacksOf = (segment: SourceSegment) => {
-    const metadata = sources.get(segment.src)!.video?.metadata;
+    const video = sources.get(segment.src)!.video;
+    const size = video && displaySize(video.metadata);
     const adjacent =
-      !!metadata &&
+      !!size &&
       !segment.placement &&
       !segment.dissolve &&
       !segment.under &&
       !segment.zoom &&
-      metadata.width === plan.width &&
-      metadata.height === plan.height;
+      size.width === plan.width &&
+      size.height === plan.height;
     const grade = segment.grade ? [segment.grade] : [];
     const adjustments = segment.adjustments ?? [];
     return {
@@ -975,6 +980,7 @@ async function encodePartAttempt(
     if (!piece.video)
       throw new Error(`${piece.src} was planned without a presentation index.`);
     const { metadata, source } = piece.video;
+    const size = displaySize(metadata);
     const slots = picturesAt(
       directPiece(piece, fps, source),
       source,
@@ -1026,13 +1032,13 @@ async function encodePartAttempt(
       `fps=${rate}:start_time=0`,
       ...sdrCanvasColourFilters(metadata),
     ];
-    const sampleSize = piece.placement ? frame : metadata;
+    const sampleSize = piece.placement ? frame : size;
     const fitted =
       piece.placement && fittedPicture(piece, piece.placement, frame);
     if (
       fitted &&
-      (metadata.width !== fitted.picture.width ||
-        metadata.height !== fitted.picture.height)
+      (size.width !== fitted.picture.width ||
+        size.height !== fitted.picture.height)
     )
       // Without the matrix, FFmpeg 7 drops the one the colour filters just set and converts twice.
       layer.push(

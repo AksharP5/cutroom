@@ -2270,6 +2270,104 @@ ${clips.join("\n")}
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a phone clip stored on its side exports from the source, turned as frame capture draws it",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-phone-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    // Each file stores the picture turned one way and asks the player to turn it back.
+    const phone = async (
+      name: string,
+      size: string,
+      stored: string,
+      turn: number,
+    ) => {
+      const upright = join(root, `upright-${name}`);
+      const sideways = join(root, `stored-${name}`);
+      await source(upright, size, "30", BT709, true);
+      await command([
+        ...["ffmpeg", "-v", "error", "-i", upright, "-vf", stored],
+        ...["-c:v", "libx264", "-preset", "veryfast", "-crf", "12"],
+        ...["-g", "15", "-c:a", "copy", sideways],
+      ]);
+      await command([
+        ...["ffmpeg", "-v", "error", "-display_rotation", String(turn)],
+        ...["-i", sideways, "-c", "copy", join(root, name)],
+      ]);
+    };
+    try {
+      await Promise.all([
+        phone("left.mp4", "360x640", "transpose=cclock", -90),
+        phone("right.mp4", "360x640", "transpose=clock", 90),
+        phone("over.mp4", "640x360", "hflip,vflip", 180),
+        command([
+          "ffmpeg",
+          ...["-v", "error", "-f", "lavfi", "-i"],
+          "aevalsrc=0.2*sin(2*PI*(150*t+40*t*t)):s=48000:c=stereo:d=2",
+          join(root, "bed.wav"),
+        ]),
+      ]);
+      const fps = { num: 30, den: 1 };
+      const length = 10;
+      const clips = ["left.mp4", "right.mp4", "over.mp4"];
+      const end = clips.length * length;
+      await writeFile(
+        join(root, "index.html"),
+        project(
+          fps,
+          clips.map((src, index) => ({
+            src,
+            start: index * length,
+            frames: length,
+            mediaStart: 1 + index,
+          })),
+        ),
+      );
+      const outputs = [];
+      for (const [workers, renderer] of [
+        [capture, "capture"],
+        [direct, "direct"],
+      ] as const) {
+        const filename = `${renderer}.mp4`;
+        const state = workers.start(
+          {
+            project: { id: "phone", dir: root },
+            outputPath: join(root, filename),
+            format: "mp4",
+            fps,
+            quality: "high",
+            jobId: filename,
+          },
+          { filename, directory: root, range: null },
+        );
+        const deadline = Date.now() + 90_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(50);
+        expect(state.error).toBeUndefined();
+        expect(state.captureNotes).toBeUndefined();
+        expect(state.renderer).toBe(renderer);
+        outputs.push(state.outputPath);
+      }
+      // An upright phone clip is 202 pixels wide in the middle of the frame.
+      const upright: Drawn = (x) => [219 + (x * 202) / WIDTH, 5];
+      await expectParity(outputs[1]!, outputs[0]!, end, (frame) =>
+        frame < 2 * length ? upright : undefined,
+      );
+      const last = (await decode(outputs[1]!)).subarray(
+        (end - 1) * WIDTH * HEIGHT * 3,
+      );
+      expect(frameNumber(last)).toBe(3 * 30 + length - 1);
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "direct adjustment grades match capture after downscaling and placement",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-adjustment-"));
