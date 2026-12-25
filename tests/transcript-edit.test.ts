@@ -24,6 +24,7 @@ import { encodePeaks, peakSampleRate } from "../src/server/media/peaks";
 import { createCaptionRoutes } from "../src/server/captions/routes";
 import { transcriptsReply } from "../src/server/mcp/transcriptReply";
 import { cutMarks } from "../src/server/transcript/cuts";
+import { missingWords } from "../src/server/transcript/gaps";
 import { volumePoints } from "../src/shared/timeline/mix";
 import { listMedia } from "../src/server/projects/media";
 import {
@@ -679,6 +680,37 @@ for (const finish of [
     }
   });
 }
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "the search for missing words never reports more than the whole",
+  async () => {
+    const fixture = await projectFixture();
+    try {
+      const recording = join(fixture.directory, "recording.wav");
+      execFileSync("ffmpeg", [
+        ...["-v", "error", "-f", "lavfi", "-i", "sine=d=22", recording],
+      ]);
+      const reported: number[] = [];
+      await missingWords(
+        recording,
+        fixture.directory,
+        [
+          { start: 2, end: 2.01 },
+          { start: 20, end: 20.1 },
+        ],
+        new AbortController().signal,
+        async (_file, progress) => {
+          reported.push(progress(Infinity));
+          return [];
+        },
+      );
+      expect(reported).toHaveLength(2);
+      expect(reported[1]).toBe(1);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
 
 test("transcription admission is exclusive and shutdown prevents a late start", async () => {
   const fixture = await projectFixture();
