@@ -24,12 +24,16 @@ const roles = [
   { value: "screen", label: "Screen" },
 ] as const;
 
+/** Each side of the box, with the one it shares the picture's length with. */
 const cells = [
-  ["x", "X"],
-  ["y", "Y"],
-  ["width", "W"],
-  ["height", "H"],
-] as const satisfies readonly (readonly [keyof Box, string])[];
+  ["x", "X", "width"],
+  ["y", "Y", "height"],
+  ["width", "W", "x"],
+  ["height", "H", "y"],
+] as const satisfies readonly (readonly [keyof Box, string, keyof Box])[];
+
+/** What is left of the picture beside `side`, in hundredths of a percent. */
+const room = (side: number) => Math.floor((1 - side) * 1e4 + 1e-6) / 1e4;
 
 /** What a video file is in a synced take, and for a camera where its head sits. */
 export function SourceSection({
@@ -129,7 +133,7 @@ export function SourceSection({
       </FieldRow>
       {source?.role === "camera" && (
         <FieldRow label="Head box" onReset={() => source.head && setHead(null)}>
-          {cells.map(([key, axis]) => (
+          {cells.map(([key, axis, other]) => (
             <ValueCell
               key={`${src}:${key}`}
               axis={axis}
@@ -138,7 +142,7 @@ export function SourceSection({
               initial={DEFAULT_HEAD[key]}
               unit="percent"
               min={key === "x" || key === "y" ? 0 : 0.01}
-              max={1}
+              max={room(head[other])}
               fps={fps}
               onPreview={(value) => draft({ ...head, [key]: value })}
               onCancel={cancel}
