@@ -1434,6 +1434,152 @@ test("a slower speed plays a bed on only as far as its file and later pieces all
   ]);
 });
 
+/** The volume lane's gain at a clip-local frame, to four places. */
+const volumeAt = (clip: Clip, frame: number) =>
+  Number(
+    sampleAutomationLane(
+      parseAutomation(clip.automation!).lanes.find(
+        ({ target }) => target === "volume",
+      )!,
+      frame / 30,
+    ).toFixed(4),
+  );
+
+/** Slowing "edit" puts 30 frames back at frame 60, on tracks below it too. */
+const slowed = (clips: Clip[]) =>
+  run(
+    timeline([
+      clip("edit", 0, 30, 30, { sourceDuration: 60 }),
+      clip("next", 0, 60, 30),
+      ...clips,
+    ]),
+    { type: "setSpeed", clipId: "edit", speed: 0.5 },
+  );
+
+test("time put back inside a Hold keeps the picture and the sound still until the next keyframe", () => {
+  const result = slowed([
+    clip("overlay", 1, 20, 60, {
+      src: "overlay.mp4",
+      sourceDuration: 60,
+      keyframes: {
+        opacity: [
+          { frame: 10, value: 0.2, ease: "hold" },
+          { frame: 55, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+    clip("bed", 2, 20, 60, {
+      kind: "audio",
+      src: "bed.m4a",
+      sourceDuration: 60,
+      automation: JSON.stringify({
+        version: 1,
+        lanes: [
+          {
+            target: "volume",
+            points: [
+              { t: 1 / 3, v: 0.2, ease: "hold" },
+              { t: 55 / 30, v: 1 },
+            ],
+          },
+        ],
+      }),
+    }),
+  ]);
+  const overlay = result.clips.find((item) => item.id === "overlay")!;
+  expect(overlay.duration).toBe(90);
+  expect(
+    [20, 45, 70, 80, 84, 85].map((frame) => valueAt(overlay, "opacity", frame)),
+  ).toEqual([0.2, 0.2, 0.2, 0.2, 0.2, 1]);
+  const bed = result.clips.find((item) => item.id === "bed")!;
+  expect([20, 45, 70, 80, 84, 85].map((frame) => volumeAt(bed, frame))).toEqual(
+    [0.2, 0.2, 0.2, 0.2, 0.2, 1],
+  );
+});
+
+test("pieces that meet again across a Hold with time to spare keep it until the next keyframe", () => {
+  // The cut took 20 frames out, and 30 go back in.
+  const result = slowed([
+    clip("left", 1, 0, 60, {
+      src: "overlay.mp4",
+      sourceDuration: 60,
+      keyframes: {
+        opacity: [
+          { frame: 10, value: 0.2, ease: "hold" },
+          { frame: 90, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+    clip("right", 1, 60, 60, {
+      src: "overlay.mp4",
+      sourceDuration: 60,
+      mediaStart: 80 / 30,
+      keyframes: {
+        opacity: [
+          { frame: -70, value: 0.2, ease: "hold" },
+          { frame: 10, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+  ]);
+  const [joined, ...rest] = result.clips.filter((item) => item.track === 1);
+  expect(rest).toEqual([]);
+  expect(
+    [10, 59, 80, 90, 99, 100].map((frame) =>
+      valueAt(joined!, "opacity", frame),
+    ),
+  ).toEqual([0.2, 0.2, 0.2, 0.2, 0.2, 1]);
+});
+
+test("a piece without keyframes or volume points still shows and sounds once it rejoins one that fades in", () => {
+  const result = slowed([
+    clip("picture", 1, 0, 60, { src: "overlay.mp4", sourceDuration: 60 }),
+    clip("picture-later", 1, 60, 60, {
+      src: "overlay.mp4",
+      sourceDuration: 60,
+      mediaStart: 3,
+      keyframes: {
+        opacity: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 20, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+    clip("bed", 2, 0, 60, {
+      kind: "audio",
+      src: "bed.m4a",
+      sourceDuration: 60,
+    }),
+    clip("bed-later", 2, 60, 60, {
+      kind: "audio",
+      src: "bed.m4a",
+      sourceDuration: 60,
+      mediaStart: 3,
+      automation: withVolumePoints(
+        null,
+        [
+          { frame: 0, gain: 0 },
+          { frame: 20, gain: 1 },
+        ],
+        { num: 30, den: 1 },
+      ),
+    }),
+  ]);
+  expect(positions(result)).toMatchObject({
+    picture: [1, 0, 150],
+    bed: [2, 0, 150],
+  });
+  const at = [0, 59, 89, 90, 100, 110, 140];
+  const picture = result.clips.find((item) => item.id === "picture")!;
+  expect(at.map((frame) => valueAt(picture, "opacity", frame))).toEqual([
+    1, 1, 1, 0, 0.5, 1, 1,
+  ]);
+  const bed = result.clips.find((item) => item.id === "bed")!;
+  expect(at.map((frame) => volumeAt(bed, frame))).toEqual([
+    1, 1, 1, 0, 0.5, 1, 1,
+  ]);
+});
+
 test("speeding a clip up and slowing it back down restores every other track, rejoining its bed and linked B-roll", () => {
   const state = timeline([
     clip("shot", 0, 60, 60, { sourceDuration: 60 }),
