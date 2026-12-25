@@ -218,6 +218,7 @@ function TightenPauses({
 }) {
   const saved = useWorkspace((state) => state.tightenLeave);
   const [draft, setDraft] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
   const leave = draft ?? saved;
   const rate = useFps();
   const [included, setIncluded] = useState({ opening: false, ending: false });
@@ -270,6 +271,8 @@ function TightenPauses({
     edges.length;
   const round = (value: number) => Math.round(value * 100) / 100;
   if (!gaps.length && !offered.length) return null;
+  // With words selected, the bar holds only what acts on them, unless the length is being set.
+  if (selectedIds && !count && draft === null && !focused) return null;
   return (
     <>
       {offered.length > 0 && (
@@ -289,7 +292,11 @@ function TightenPauses({
           ))}
         </div>
       )}
-      <div className="script-tighten">
+      <div
+        className="script-tighten"
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+      >
         <ValueCell
           axis="Leave"
           label="Pause length"
@@ -307,7 +314,7 @@ function TightenPauses({
               useWorkspace.setState({ tightenLeave: round(value) });
           }}
         />
-        {count > 0 && (
+        {count > 0 ? (
           <button
             className="text-button"
             disabled={busy}
@@ -318,6 +325,8 @@ function TightenPauses({
           >
             Tighten {count} {count === 1 ? "pause" : "pauses"}
           </button>
+        ) : (
+          <span>No pauses to tighten</span>
         )}
       </div>
     </>

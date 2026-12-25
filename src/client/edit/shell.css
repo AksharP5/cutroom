@@ -26,20 +26,19 @@
 }
 .shell-head-left {
   grid-area: head;
-  min-width: 0;
-  max-width: var(--width-left-base);
+  position: relative;
+  z-index: 1;
+  width: max-content;
+  max-width: var(--width-project);
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 0 var(--space-2);
 }
 
-/* The column's layout and its toggle end the column's head, where the inspector's toggle mirrors
-   them on the right, and keep their place in every layout. */
-.shell-head-left > :is(.shell-left-split, .shell-left-toggle) {
-  margin-left: auto;
-}
-.shell-left-split + .shell-left-toggle {
+/* The column's toggle and its layout follow the project's name, so they keep their place in every
+   layout. */
+.shell-left-toggle + .shell-left-split {
   margin-left: calc(var(--space-1) - 10px);
 }
 :is(.shell-left-split, .shell-left-toggle) svg {
@@ -103,16 +102,21 @@
   > :is(.media-panel, .work-panel, .media-divider, .workspace-divider) {
   display: none;
 }
+/* The editor's notices keep clear of a project's cell that reaches past the column. */
+.workspace .edit-page > .shell-head {
+  padding-left: max(
+    0px,
+    var(--width-project) - var(--left-width, var(--width-left))
+  );
+}
+/* Media above goes with the column; its room stays, so a long name doesn't move the toggle. */
 .workspace[data-left="closed"] > .shell-head-left {
-  position: relative;
-  z-index: 1;
-  width: min(var(--left-width, var(--width-left)), var(--width-left-base));
+  padding-right: calc(
+    var(--size-icon-button) + var(--space-1) + var(--space-2)
+  );
 }
 .workspace[data-left="closed"] .edit-page > .shell-head {
-  padding-left: min(
-    var(--left-width, var(--width-left)),
-    var(--width-left-base)
-  );
+  padding-left: var(--width-project);
 }
 
 /* A panel: the panel tone, rounded, with its ring drawn over its content so a row or a strip of
