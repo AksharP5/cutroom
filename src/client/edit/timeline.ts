@@ -9,6 +9,7 @@ import {
   copyClips,
   randomClipId,
 } from "../../shared/timeline/apply";
+import { putUnderCaptions } from "../../shared/timeline/tracks";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { isTimelineErrorCode } from "../../shared/timeline/errors";
 import {
@@ -1736,6 +1737,9 @@ function humanReason(message: string, timeline: Timeline) {
     );
 }
 
+/** What a notice offers to put right in place of Undo. */
+type NoticeFix = Pick<TimelineView, "audioTail" | "coversCaptions">;
+
 /**
  * Says what a burst's saves removed beyond their targets, once its last save lands, after any
  * report of the save that ended it. A refusal or failure shown during the burst keeps its place
@@ -1746,7 +1750,7 @@ function tellBurst(
   projectId: string,
   report = "",
   followed = "",
-  audioTail?: TimelineView["audioTail"],
+  { audioTail, coversCaptions }: NoticeFix = {},
 ) {
   const queued = queuedNotice;
   queuedNotice = null;
@@ -1789,7 +1793,11 @@ function tellBurst(
     message,
     undoable
       ? {
-          label: audioTail ? "Trim to picture" : "Undo",
+          label: audioTail
+            ? "Trim to picture"
+            : coversCaptions
+              ? "Put under captions"
+              : "Undo",
           run: () => {
             dismissRipple();
             if (
@@ -1798,6 +1806,19 @@ function tellBurst(
               pending.length
             )
               return;
+            if (coversCaptions && !audioTail)
+              return void editTimeline(
+                projectId,
+                { name: "Put under captions" },
+                (timeline) => {
+                  const clip = timeline.clips.find(
+                    ({ id }) => id === coversCaptions.clipId,
+                  );
+                  return clip
+                    ? putUnderCaptions(timeline, clip, coversCaptions.track)
+                    : [];
+                },
+              );
             if (!audioTail)
               return void stepHistory(projectId, "undo", id).catch(
                 (error: unknown) =>
@@ -2005,7 +2026,7 @@ export async function editTimeline(
     onApply?.(timeline, commands, named.origins);
     let report = "";
     let noticed = false;
-    let audioTail: TimelineView["audioTail"];
+    let fix: NoticeFix = {};
     let revision: string | undefined;
     let historyId: string | undefined;
     const commit = async () => {
@@ -2015,7 +2036,10 @@ export async function editTimeline(
         if (draft?.invalidated)
           throw new TimelineError("unsupported", heldEditRefusal);
         const result = await send(made);
-        audioTail = result?.audioTail;
+        fix = {
+          audioTail: result?.audioTail,
+          coversCaptions: result?.coversCaptions,
+        };
         revision = result?.revision;
         historyId = result?.historyId;
         if (result?.skippedClips?.length) {
@@ -2113,7 +2137,7 @@ export async function editTimeline(
     await save;
     if (made.dropped || useTimeline.getState().projectId !== projectId)
       return accepted;
-    if (removed.size || feedback || audioTail || noticed) {
+    if (removed.size || feedback || noticed) {
       queuedNotice ??= { removed: new Map(), extras: [], edits: new Map() };
       for (const [track, { name, count }] of removed)
         queuedNotice.removed.set(track, {
@@ -2125,7 +2149,7 @@ export async function editTimeline(
     }
     // A burst speaks once, when its last save lands.
     if (pending.length && !report) return accepted;
-    tellBurst(projectId, report, followed, audioTail);
+    tellBurst(projectId, report, followed, fix);
     return accepted;
   } catch (error) {
     if (edit) pending = pending.filter((item) => item !== edit);
