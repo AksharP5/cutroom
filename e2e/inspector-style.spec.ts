@@ -456,6 +456,131 @@ for (const [shape, width, height] of [
     expect(await source()).toBe(saved);
   });
 
+for (const [shape, width, height] of [
+  ["landscape", 1920, 1080],
+  ["portrait", 1080, 1920],
+] as const)
+  test(`a ${shape} box and a part of a graphic take a project image, fitted and placed one undo step at a time`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const project = ProjectSchema.parse(
+      await (
+        await request.post("/api/cutroom/projects", {
+          data: { name: "Image fill", width, height, duration: 4 },
+        })
+      ).json(),
+    );
+    await writeFile(
+      join(project.path, "assets/paper (1).svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="40" height="40" fill="red"/></svg>',
+    );
+    const index = join(project.path, "index.html");
+    const saved = (await readFile(index, "utf8"))
+      .replace(
+        "</style>",
+        `#plate,#card{position:absolute;left:8%;top:12%;width:600px;height:400px;background:#3a6df0}
+#card{top:55%}.panel{position:absolute;inset:40px;background:#26324a}
+</style>`,
+      )
+      .replace(
+        /(<main[^>]*>)[^]*<\/main>/,
+        `$1
+<div id="plate" class="clip" data-start="0" data-duration="4" data-track-index="2"></div>
+<div id="card" class="clip" data-start="0" data-duration="4" data-track-index="3"><div class="panel"></div></div>
+</main>`,
+      );
+    await writeFile(index, saved);
+    await page.goto(`/#project/${project.id}`);
+    await waitForPreview(page);
+    const { inspector, choose } = controls(page);
+    await page.locator('.tl-lanes [data-clip="plate"]').click();
+    await inspector.locator("summary", { hasText: /^Style$/ }).click();
+    const source = () => readFile(index, "utf8");
+    const url = "url(&quot;assets/paper%20%281%29.svg&quot;)";
+    const files: string[] = [];
+    /** One change, which must write exactly this fill. */
+    const step = async (fill: string, act: () => Promise<unknown>) => {
+      files.push(await source());
+      await act();
+      await expect
+        .poll(source)
+        .toBe(
+          saved.replace(
+            'data-track-index="2"',
+            `data-track-index="2" style="background: ${url} ${fill}"`,
+          ),
+        );
+    };
+
+    // Nothing is saved until there is an image, and Auto still leaves the page's own colour.
+    const picker = inspector.getByRole("combobox", { name: "Fill image" });
+    await choose("Fill", "Image");
+    await expect(picker).toHaveText("Choose image");
+    await choose("Fill", "Auto");
+    await expect(picker).toHaveCount(0);
+    await expect(
+      inspector.getByRole("textbox", { name: "Fill colour hex" }),
+    ).toHaveValue("#3a6df0");
+    expect(await source()).toBe(saved);
+
+    await choose("Fill", "Image");
+    await step("50% 50% / cover no-repeat", () =>
+      choose("Fill image", "assets/paper (1).svg"),
+    );
+    const plate = shown(page, "plate");
+    await expect(plate).toHaveCSS("background-image", /paper/);
+    await expect
+      .poll(() =>
+        plate.evaluate(async (element) => {
+          const { backgroundImage } = getComputedStyle(element);
+          const image = new Image();
+          image.src = /url\("(.*)"\)/.exec(backgroundImage)![1]!;
+          await image.decode();
+          return image.naturalWidth;
+        }),
+      )
+      .toBe(80);
+
+    // A drag moves the picture at once and saves once.
+    const box = (await (await scrubHandle(page, "Image X")).boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 20, y, { steps: 4 });
+    await expect(plate).toHaveCSS("background-position", "70% 50%");
+    await expect(plate).toHaveCSS("background-image", /paper/);
+    expect(await source()).toContain("50% 50% / cover");
+    await step("70% 50% / cover no-repeat", () => page.mouse.up());
+    await step("70% 50% / auto no-repeat", () =>
+      choose("Fill fit", "Original size"),
+    );
+    await step("70% 50% / auto repeat", () =>
+      inspector.getByRole("button", { name: "Repeat image" }).click(),
+    );
+    await expect(plate).toHaveCSS("background-repeat", "repeat");
+
+    await page.locator('.tl-lanes [data-clip="card"]').click();
+    await inspector
+      .getByRole("region", { name: "Parts" })
+      .getByRole("button", { name: "panel" })
+      .click();
+    files.push(await source());
+    await choose("Fill", "Image");
+    await choose("Fill image", "assets/paper (1).svg");
+    await expect
+      .poll(source)
+      .toContain(
+        `class="panel" style="background: ${url} 50% 50% / cover no-repeat"`,
+      );
+    for (const file of files.reverse()) {
+      await historyStep(page, "Undo");
+      await expect.poll(source).toBe(file);
+    }
+    expect(await source()).toBe(saved);
+  });
+
 test("a corner dragged on footage rounds the picture before it is let go", async ({
   page,
   request,

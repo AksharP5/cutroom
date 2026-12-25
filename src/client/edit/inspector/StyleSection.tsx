@@ -1,4 +1,5 @@
 import { ArrowCounterClockwise, CaretRight } from "@phosphor-icons/react";
+import { useState } from "react";
 import {
   STYLE_ALIGNMENTS,
   STYLE_CASES,
@@ -16,6 +17,7 @@ import { SelectMenu } from "../../components/SelectMenu";
 import { ColourFields } from "./ColourFields";
 import { FontMenu, WEIGHT_LABELS } from "./FontMenu";
 import { GradientRows } from "./GradientRows";
+import { ImageRows } from "./ImageRows";
 import { ItalicToggle, RadiusRow } from "./LookRows";
 import { usePageLook } from "./pageLook";
 import type { PageLook } from "./pageLook";
@@ -34,7 +36,7 @@ const CASE_LABELS: Record<(typeof STYLE_CASES)[number], string> = {
   lowercase: "Lowercase",
   capitalize: "Capitalise",
 };
-const FIT_LABELS: Record<(typeof STYLE_FITS)[number], string> = {
+export const FIT_LABELS: Record<(typeof STYLE_FITS)[number], string> = {
   contain: "Contain",
   cover: "Cover",
   fill: "Stretch",
@@ -419,8 +421,12 @@ export function StyleSection({
   const off = (field: StyleField) => disabled || scripted.includes(field);
   const media = clip.kind === "video" || clip.kind === "image";
   const { fill, shadow } = style;
+  // Image is chosen before the image is, and nothing is saved until there is one.
+  const [choosing, setChoosing] = useState<string | null>(null);
+  const image = typeof fill === "object" && "src" in fill ? fill : undefined;
+  const picturing = image !== undefined || choosing === clip.id;
   const gradient =
-    typeof fill === "object"
+    typeof fill === "object" && !("src" in fill)
       ? wholeGradient(fill)
       : fill === undefined
         ? page.gradient
@@ -505,11 +511,13 @@ export function StyleSection({
         <SelectMenu
           label="Fill"
           value={
-            fill === undefined
-              ? ""
-              : typeof fill === "object"
-                ? "gradient"
-                : "colour"
+            picturing
+              ? "image"
+              : fill === undefined
+                ? ""
+                : gradient
+                  ? "gradient"
+                  : "colour"
           }
           unset={pageFill ? "Colour" : page.fill}
           disabled={off("fill")}
@@ -517,23 +525,27 @@ export function StyleSection({
             { value: "", label: "Auto" },
             { value: "colour", label: "Colour" },
             { value: "gradient", label: "Gradient" },
+            { value: "image", label: "Image" },
           ]}
-          onChange={(kind) =>
+          onChange={(kind) => {
+            setChoosing(kind === "image" ? clip.id : null);
+            // Leaving Image before choosing one goes back to the saved fill.
+            if (kind === "image" || (!kind && fill === undefined)) return;
             set({
               fill:
                 kind === "colour"
-                  ? (gradient?.stops[0]?.color ?? pageFill ?? DEFAULT_FILL)
+                  ? (gradient?.stops[0]?.color ?? plain ?? DEFAULT_FILL)
                   : kind === "gradient"
                     ? (gradient ?? {
                         ...DEFAULT_GRADIENT,
                         from: plain ?? DEFAULT_GRADIENT.from,
                       })
                     : null,
-            })
-          }
+            });
+          }}
         />
       </Row>
-      {plain !== undefined && (
+      {!picturing && plain !== undefined && (
         <Row label="Colour">
           <ColourFields
             key={`${clip.id}:fill`}
@@ -546,7 +558,20 @@ export function StyleSection({
           />
         </Row>
       )}
-      {gradient && (
+      {picturing && (
+        <ImageRows
+          key={`${clip.id}:image`}
+          value={image}
+          fps={fps}
+          disabled={off("fill")}
+          onEdit={(fill) => {
+            setChoosing(null);
+            set({ fill });
+          }}
+          onDraft={onDraft && ((fill) => onDraft(fill && { fill }))}
+        />
+      )}
+      {!picturing && gradient && (
         <GradientRows
           key={`${clip.id}:gradient`}
           value={gradient}
