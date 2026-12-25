@@ -47,6 +47,14 @@ import { transcriptView } from "../transcript/cuts";
 import type { PlayedTranscript } from "../transcript/cuts";
 import { playedTranscript } from "../transcript/played";
 import {
+  SCENE_LAYOUT,
+  angleOf,
+  scenePartners,
+  sceneSpans,
+} from "../../shared/timeline/scene";
+import { captionInset } from "../../shared/safeZones";
+import {
+  clipVisible,
   mixHides,
   mixSilences,
   newTrack,
@@ -56,6 +64,7 @@ import {
 import { readTimeline } from "../timeline/read";
 import {
   HOLD,
+  LINE_HEIGHT,
   captionLayout,
   carryChange,
   groupWords,
@@ -718,6 +727,63 @@ export function transcriptCues(
   return lines.toSorted((a, b) => a.start - b.start).map(cue);
 }
 
+/** A caption character's average width in font sizes: Instrument Sans at caption weight, spaces and padding included. */
+const CHARACTER_WIDTH = 0.5;
+
+/** What to tell an agent when caption lines run across the camera inset, or undefined when none do. */
+export function insetNotice(
+  pieces: readonly PlacedCaptions[],
+  timeline: Timeline,
+) {
+  const inset = SCENE_LAYOUT.inset.camera!;
+  const partners = scenePartners(timeline);
+  const mix = trackMix(timeline);
+  const spans = timeline.clips.flatMap((clip) => {
+    if (angleOf(timeline, clip)?.role !== "camera" || !clipVisible(clip, mix))
+      return [];
+    return sceneSpans(clip)
+      .filter(({ scene }) => scene === "inset")
+      .flatMap(({ from, to }) =>
+        partners(clip, "camera").map((screen) => ({
+          start: toSeconds(Math.max(from, screen.start), timeline.fps),
+          end: toSeconds(
+            Math.min(to, screen.start + screen.duration),
+            timeline.fps,
+          ),
+        })),
+      );
+  });
+  if (!spans.length) return;
+  const files = new Map(pieces.map((piece) => [piece.file, piece]));
+  const across = [...files.values()].flatMap(({ file, captions, frame }) => {
+    const { bottom, fontSize } = captionLayout(captions, frame);
+    const box = 1 - (2 * captionInset(frame).side) / 100;
+    const character = (fontSize * CHARACTER_WIDTH) / frame.width;
+    const room = 2 * (inset.x - 0.5);
+    const base = 1 - bottom / 100;
+    return transcriptCues(pieces.filter((piece) => piece.file === file))
+      .filter(({ start, end, text }) => {
+        const width = text.length * character;
+        const height =
+          (Math.ceil(width / box) * fontSize * LINE_HEIGHT) / frame.height;
+        return (
+          Math.min(width, box) > room &&
+          base > inset.y &&
+          base - height < inset.y + inset.height &&
+          spans.some((span) => start < span.end && end > span.start)
+        );
+      })
+      .map((line) => ({ ...line, fits: Math.floor(room / character) }));
+  });
+  const first = across.toSorted((a, b) => a.start - b.start)[0];
+  if (!first) return;
+  const count =
+    across.length === 1
+      ? "1 caption line runs"
+      : `${across.length} caption lines run`;
+  return `${count} across the camera inset, the first at ${first.start} seconds: "${first.text}". With captions_edit, layout lines of about ${first.fits} characters or fewer clear it, or layout bottom ${Math.ceil((1 - inset.y) * 100)} puts every line above it.`;
+}
+
 /** The editor's and agents' view of a transcript's captions, with lines in composition time. */
 export function captionsView(
   [placed, ...rest]: readonly [PlacedCaptions, ...PlacedCaptions[]],
@@ -738,6 +804,7 @@ export function captionsView(
     // A transcript whose clip left the timeline has nothing to follow; its captions stay as written.
     if (!(error instanceof HttpError)) throw error;
   }
+  const notice = insetNotice(pieces, timeline);
   return {
     transcriptId: transcript.id,
     sourceFile,
@@ -752,6 +819,7 @@ export function captionsView(
     cues: transcriptCues([placed]),
     edits: Object.fromEntries(edits),
     wordTransforms: placed.captions.wordTransforms,
+    ...(notice && { notices: [notice] }),
   };
 }
 
