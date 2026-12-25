@@ -825,6 +825,22 @@ test("Shrink and Soften draw while they move, save once, and match the MP4; Show
   await page.keyboard.press("Control+z");
   await expect.poll(saved).toEqual({ shrink: 1, soften: 1 });
 
+  // A drag let go where it began leaves no draft over the edge Redo brings back.
+  await page.locator('.tl-clip[data-clip="subject"]').click();
+  await page.mouse.move(toward(1.5), track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(toward(4), track.y + track.height / 2, { steps: 4 });
+  await page.mouse.move(toward(1.5), track.y + track.height / 2, { steps: 4 });
+  await expect(shrink).toHaveValue("1");
+  await page.mouse.up();
+  await page.locator(".tl-scroll").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+Shift+z");
+  await expect.poll(saved).toEqual({ shrink: dragged, soften: 1 });
+  await page.locator('.tl-clip[data-clip="subject"]').click();
+  await expect(page.locator(".matte-slider output").first()).toHaveText(
+    `${dragged} px`,
+  );
+
   // Show matte draws the clip's matte in black and white until the selection moves.
   await page.locator('.tl-clip[data-clip="subject"]').click();
   await page.getByRole("button", { name: "Show matte" }).click();

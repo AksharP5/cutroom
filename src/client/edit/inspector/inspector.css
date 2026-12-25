@@ -1013,7 +1013,7 @@ details.inspector-section:not([open]) {
   font: var(--weight-regular) var(--type-xs) / var(--leading-tight)
     var(--font-sans);
 }
-.inspector-variables .inspector-value > button {
+.inspector-variables .inspector-value > button:not(.select-trigger) {
   flex: none;
 }
 /* Add font: Google search above the weights of the family picked, files dropped anywhere on it. */
