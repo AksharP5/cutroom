@@ -363,7 +363,7 @@ function rippleDiff(
       })
       .map(({ id }) => id),
   );
-  const shiftedClipIds = new Set<string>();
+  const shiftedClips = new Map<string, number>();
   const unchangedClipIds = new Set<string>();
   const shiftedByDelta = new Map<number, number>();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
@@ -399,7 +399,7 @@ function rippleDiff(
       !namedClipIds.has(prev.id) &&
       Bun.deepEquals({ ...prev, start: 0 }, { ...next, start: 0 })
     ) {
-      shiftedClipIds.add(prev.id);
+      shiftedClips.set(prev.id, delta);
       const earliest = shiftedByDelta.get(delta);
       if (earliest === undefined || next.start < earliest)
         shiftedByDelta.set(delta, next.start);
@@ -420,7 +420,7 @@ function rippleDiff(
   }
 
   return {
-    shiftedClipIds,
+    shiftedClips,
     unchangedClipIds,
     cutClipIds,
     frames: [...cutFrames].sort((a, b) => a - b),
@@ -1352,9 +1352,7 @@ export function createTimelineRoutes(
             ),
           )
         : diff.frames.map((frame) => ({ frame })),
-      shiftedClipIds: diff.shiftedClipIds.size
-        ? diff.shiftedClipIds
-        : undefined,
+      shiftedClips: diff.shiftedClips.size ? diff.shiftedClips : undefined,
       unchangedClipIds: diff.unchangedClipIds,
       // A bed or grade the ripple only cut is marked by its cut frame, not its whole length.
       cutClipIds: diff.cutClipIds,
@@ -1504,7 +1502,7 @@ export function createTimelineRoutes(
     check?.(current.parsed, prepared);
     return {
       ...(await prepared.save()),
-      shiftedClipIds: prepared.shiftedClipIds,
+      shiftedClips: prepared.shiftedClips,
       marks: prepared.marks,
       movement: prepared.movement,
       ripples: prepared.cutSuffix,
@@ -2157,7 +2155,7 @@ export function createTimelineRoutes(
               frame: prepared.frame,
               marks: prepared.marks,
               movement: prepared.movement,
-              shiftedClipIds: prepared.shiftedClipIds,
+              shiftedClips: prepared.shiftedClips,
               unchangedClipIds: prepared.unchangedClipIds,
               cutClipIds: prepared.cutClipIds,
             },
@@ -2170,7 +2168,7 @@ export function createTimelineRoutes(
           frame: (result) => result.frame,
           marks: (result) => result.marks,
           movement: (result) => result.movement,
-          shiftedClipIds: (result) => result.shiftedClipIds,
+          shiftedClips: (result) => result.shiftedClips,
           unchangedClipIds: (result) => result.unchangedClipIds,
           cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,

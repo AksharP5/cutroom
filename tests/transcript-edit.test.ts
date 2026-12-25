@@ -2707,7 +2707,7 @@ test("a Script cut keeps a ducked bed continuous and moves its volume points wit
       ),
     ).toEqual([0, 290, 543, 553]);
     // Review marks the clips the cut changed, not the B-roll and title it only moved.
-    expect([...(cut.review.shifted ?? [])]).toEqual(
+    expect([...(cut.review.shifted?.keys() ?? [])]).toEqual(
       expect.arrayContaining(["broll", "title"]),
     );
     expect(cut.review.shifted?.has("bed")).toBe(false);
@@ -2773,6 +2773,71 @@ test("a Script cut reports only outside changes, even if track settings changed 
         ["fixed", "moved"],
       ]),
     );
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a Script restore reports only outside changes, not the clips it moves along", async () => {
+  const { service, fixture, project, index } = await wordsProject(
+    "Restore attribution",
+    '<div id="title" class="clip" data-start="22" data-duration="2" data-track-index="2">Title</div>',
+  );
+  const base = `/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await fixture.request(`${base}/timeline`)).json(),
+    );
+  const [transcript] = (await service.list(project)).transcripts;
+  const script = async (action: "cut" | "restore", ...wordIds: string[]) => {
+    const response = await fixture.request(
+      `${base}/transcripts/${transcript!.id}/cuts`,
+      "POST",
+      { action, wordIds },
+    );
+    expect(response.ok).toBe(true);
+  };
+  try {
+    await script("cut", "w3");
+    await script("cut", "w5");
+    const before = await read();
+    await script("restore", "w3");
+    await script("restore", "w5");
+    const restored = await read();
+    const start = ({ timeline }: typeof before) =>
+      timeline.clips.find(({ id }) => id === "title")!.start;
+    expect(start(restored)).toBeGreaterThan(start(before));
+    const added = restored.reviewEntries!.filter(
+      (id) => !before.reviewEntries!.includes(id),
+    );
+    const details = await fixture.review.entryChanges(
+      project,
+      restored.composition,
+      new Set(added),
+      true,
+    );
+    expect(
+      outsideChanges(before, { ...restored, ...details }).timelineChanged,
+    ).toBe(false);
+    // A long history drops the owner's older entries and keeps an agent's unreviewed ones.
+    expect(
+      outsideChanges(
+        {
+          ...before,
+          reviewEntries: ["agent", "dropped", ...before.reviewEntries!],
+        },
+        {
+          ...restored,
+          ...details,
+          reviewEntries: ["agent", ...restored.reviewEntries!],
+        },
+      ).timelineChanged,
+    ).toBe(false);
+    const html = await readFile(index, "utf8");
+    await writeFile(index, html.replace('data-start="22"', 'data-start="21"'));
+    const change = outsideChanges(before, { ...(await read()), ...details });
+    expect(change.changes).toEqual(new Map([["title", "moved"]]));
   } finally {
     await service.dispose();
     await fixture.close();
