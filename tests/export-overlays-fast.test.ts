@@ -23,6 +23,7 @@ import {
   overlayCache,
   type Overlay,
 } from "../src/server/hyperframes/overlayCache";
+import { PARALLEL_ENCODES } from "../src/server/hyperframes/exportMemory";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import type { ForegroundSpanInput } from "../src/server/hyperframes/renderForeground";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
@@ -46,13 +47,16 @@ async function runCommand(args: string[]) {
   return Buffer.from(stdout);
 }
 
-async function decodeRgba(movPath: string) {
+/** The first `frames` a layer shows, with each held picture repeated for as long as it stands. */
+async function decodeRgba(movPath: string, frames: number) {
   return runCommand([
     "ffmpeg",
     "-v",
     "error",
     "-i",
     movPath,
+    "-vf",
+    `fps=${FPS.num}/${FPS.den},tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames}`,
     "-f",
     "rawvideo",
     "-pix_fmt",
@@ -394,6 +398,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
         scratchDir: string,
         spans: ForegroundSpanInput[],
         cache = true,
+        browsers = 1,
       ) => {
         await mkdir(scratchDir, { recursive: true });
         return runNodeScript<BatchRunResult>(batchRunnerScript, {
@@ -401,7 +406,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
           entryFile: "index.html",
           fps: FPS,
           cache,
-          browsers: 1,
+          browsers,
           scratchDir,
           spans,
         });
@@ -440,8 +445,11 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
       const frameSize = WIDTH * HEIGHT * 4;
       const decodedFrames: Buffer[] = [];
       for (const [i, span] of specs.spans.entries()) {
-        const rgba = await decodeRgba(first.data.results[i]!.path);
         const expectedFrames = span.end - span.start;
+        const rgba = await decodeRgba(
+          first.data.results[i]!.path,
+          expectedFrames,
+        );
         expect(rgba.length).toBe(expectedFrames * frameSize);
 
         // Middle frame must have both transparent background pixels (alpha=0) and visible title pixels (alpha>0).
@@ -480,9 +488,34 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
         [{ ...specs.spans[1]!, scratchDir: join(singleScratch, "overlay-0") }],
         false,
       );
-      const batchRgba = await decodeRgba(first.data.results[1]!.path);
-      const singleRgba = await decodeRgba(single.data.results[0]!.path);
+      const batchRgba = await decodeRgba(first.data.results[1]!.path, 14);
+      const singleRgba = await decodeRgba(single.data.results[0]!.path, 14);
       expect(batchRgba.equals(singleRgba)).toBe(true);
+
+      // A long layer shared between browsers has the same frames in the same order as from one.
+      const [long] = makeTitleOverlaySpecs(FPS, [
+        { id: "long", text: "Long", start: 0, frames: 90, animated: true },
+      ]).spans;
+      const layers = [];
+      for (const browsers of [1, 3]) {
+        const directory = join(refScratch, `long-${browsers}`);
+        const run = await runBatchChild(
+          directory,
+          [
+            {
+              ...long!,
+              holds: Array.from({ length: 90 }, (_, frame) => frame),
+              scratchDir: join(directory, "overlay-0"),
+            },
+          ],
+          false,
+          browsers,
+        );
+        expect(run.chromiumLaunches).toBe(Math.min(browsers, PARALLEL_ENCODES));
+        layers.push(await decodeRgba(run.data.results[0]!.path, 90));
+      }
+      expect(layers[0]!.length).toBe(90 * frameSize);
+      expect(layers[1]!.equals(layers[0]!)).toBe(true);
 
       // Run 2: all 6 titles hit cache with 0 worker spawns and 0 Chromium launches.
       const second = await runBatchChild(
@@ -692,7 +725,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
         })),
       });
       expect(retry.data.map((r) => r.reused)).toEqual([true, true, false]);
-      const rgba0 = await decodeRgba(retry.data[0]!.path);
+      const rgba0 = await decodeRgba(retry.data[0]!.path, 10);
       expect(rgba0.length).toBe(10 * WIDTH * HEIGHT * 4);
     } finally {
       await rm(projectDir, { recursive: true, force: true });
@@ -1111,8 +1144,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
       expect(run1.data.workerSpawns).toBe(2);
       expect(run2.data.workerSpawns).toBe(2);
 
-      const rgba1 = await decodeRgba(run1.data.results[0]!.path);
-      const rgba2 = await decodeRgba(run2.data.results[0]!.path);
+      const rgba1 = await decodeRgba(run1.data.results[0]!.path, 6);
+      const rgba2 = await decodeRgba(run2.data.results[0]!.path, 6);
       const frameSize = WIDTH * HEIGHT * 4;
       expect(rgba1.length).toBe(6 * frameSize);
       expect(rgba1.equals(rgba2)).toBe(true);
@@ -1218,7 +1251,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
       // Must fall back from the batch worker (adjustment=false) to the standard worker (adjustment=true).
       expect(run.data.workerSpawns).toBe(2);
 
-      const rgba = await decodeRgba(run.data.results[0]!.path);
+      const rgba = await decodeRgba(run.data.results[0]!.path, 4);
       const frameSize = WIDTH * HEIGHT * 4;
       expect(rgba.length).toBe(4 * frameSize);
 

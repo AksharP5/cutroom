@@ -34,6 +34,7 @@ import type {
 import type { ExportDeliveryGain } from "../../shared/export.ts";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
+import { PARALLEL_ENCODES } from "./exportMemory.ts";
 import { ExportStageError } from "./renderFailure.ts";
 import { lockFrameCache } from "./renderCache.ts";
 import { pngFrameBytes } from "./pngFrameBytes.ts";
@@ -117,6 +118,7 @@ const OverlayBatchInput = z.object({
     projectDir: z.string(),
     entryFile: z.string(),
     fps: FpsSchema,
+    browsers: z.int().positive(),
     scratchDir: z.string(),
     overlays: z.array(
       z.object({
@@ -135,6 +137,9 @@ const OverlayBatchInput = z.object({
 });
 
 type OverlayBatch = z.infer<typeof OverlayBatchInput>["overlayBatch"];
+
+/** Starting a browser takes as long as capturing about this many overlay frames. */
+const FRAMES_PER_OVERLAY_BROWSER = 40;
 
 const VIRTUAL_TIME_SCRIPT_PATTERN =
   /\b(?:Date|Math\.random|performance\.now|requestAnimationFrame|setTimeout|setInterval)\b/;
@@ -313,7 +318,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
     getEncoderPreset,
     initializeSession,
   } = await import("@hyperframes/engine");
-  const { holdProRes } = await import("./holdProRes.ts");
+  const { capturedFrames, holdProRes } = await import("./holdProRes.ts");
 
   const logger = createConsoleLogger("warn");
   const batchCompiledDir = join(batch.scratchDir, "compiled");
@@ -344,11 +349,11 @@ async function runOverlayBatch(batch: OverlayBatch) {
   type Lease = Awaited<ReturnType<typeof acquireBrowser>>;
   type Session = Awaited<ReturnType<typeof createCaptureSession>>;
   const keepAliveLeases = new Map<string, Lease>();
-  let activeSession: Session | null = null;
+  const activeSessions = new Set<Session>();
 
   const onAbort = () => {
     for (const lease of keepAliveLeases.values()) lease.forceRelease();
-    activeSession?.browserLease?.forceRelease();
+    for (const session of activeSessions) session.browserLease?.forceRelease();
   };
   abort.signal.addEventListener("abort", onAbort, { once: true });
 
@@ -448,22 +453,8 @@ async function runOverlayBatch(batch: OverlayBatch) {
           throw new Error("Composition has no duration.");
         }
 
-        const heldFrames = item.holds
-          ? Array.from(
-              new Set([
-                item.start,
-                ...item.holds.filter(
-                  (frame) => frame > item.start && frame < item.end,
-                ),
-              ]),
-            ).sort((a, b) => a - b)
-          : undefined;
-        const useHolds = Boolean(
-          heldFrames && heldFrames.length < totalSpanFrames,
-        );
-        const framesToCapture = useHolds
-          ? heldFrames!
-          : Array.from({ length: totalSpanFrames }, (_, i) => item.start + i);
+        const framesToCapture = capturedFrames(item);
+        const useHolds = framesToCapture.length < totalSpanFrames;
 
         // Swap the compiled overlay HTML & sub-compositions in the shared compiledDir.
         await rm(batchCompiledDir, { recursive: true, force: true });
@@ -501,6 +492,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
               height: compiled.height,
               captureMode: "screenshot",
               requiresWebGpu,
+              injectsVideoFrames: false,
             },
             captureCfg,
           );
@@ -528,32 +520,33 @@ async function runOverlayBatch(batch: OverlayBatch) {
           pageMotionBlur: "distributed-render" as const,
           lockWarmupTicks: true,
           requiresWebGpu,
+          injectsVideoFrames: false,
         };
 
-        const session = await createCaptureSession(
-          fileServer.url,
-          framesDir,
-          captureOptions,
-          null,
-          captureCfg,
-        );
-        activeSession = session;
-        try {
+        const openSession = async (config: typeof captureCfg) => {
+          const session = await createCaptureSession(
+            fileServer.url,
+            framesDir,
+            captureOptions,
+            null,
+            config,
+          );
+          activeSessions.add(session);
           await initializeSession(session);
           abort.signal.throwIfAborted();
-          if (compiled.staticDuration <= 0) {
-            const dynamicDuration = await getCompositionDuration(session);
-            if (!dynamicDuration || dynamicDuration <= 0) {
-              throw new Error("Composition has no duration.");
-            }
-          }
-          let lastReportedAt = 0;
-          for (let i = 0; i < framesToCapture.length; i++) {
+          return session;
+        };
+        let next = 0;
+        let done = 0;
+        let lastReportedAt = 0;
+        const captureNext = async (session: Session) => {
+          while (next < framesToCapture.length) {
             abort.signal.throwIfAborted();
-            const frame = framesToCapture[i]!;
+            const index = next++;
+            const frame = framesToCapture[index]!;
             const time = (frame * batch.fps.den) / batch.fps.num;
-            await captureFrame(session, i, time);
-            const done = i + 1;
+            await captureFrame(session, index, time);
+            done++;
             const now = Date.now();
             if (
               done === 1 ||
@@ -573,9 +566,55 @@ async function runOverlayBatch(batch: OverlayBatch) {
               });
             }
           }
+        };
+        // Only Cutroom's own captions and titles have holds, and any of their frames can be drawn
+        // without the ones before it. A scene's script may count on seeing every frame in order.
+        const browsers = item.holds
+          ? Math.min(
+              batch.browsers,
+              PARALLEL_ENCODES,
+              Math.ceil(framesToCapture.length / FRAMES_PER_OVERLAY_BROWSER),
+            )
+          : 1;
+        try {
+          const first = async () => {
+            const session = await openSession(captureCfg);
+            if (compiled.staticDuration <= 0) {
+              const dynamicDuration = await getCompositionDuration(session);
+              if (!dynamicDuration || dynamicDuration <= 0) {
+                throw new Error("Composition has no duration.");
+              }
+            }
+            await captureNext(session);
+          };
+          // A further browser that cannot start leaves its frames to the others.
+          const further = async () => {
+            const session = await openSession({
+              ...captureCfg,
+              enableBrowserPool: false,
+            }).catch((error: unknown) => {
+              console.warn("Could not start another overlay browser:", error);
+            });
+            if (session) await captureNext(session);
+          };
+          const lanes = [
+            first(),
+            ...Array.from({ length: browsers - 1 }, further),
+          ].map((lane) =>
+            lane.catch((error: unknown) => {
+              next = framesToCapture.length;
+              throw error;
+            }),
+          );
+          await Promise.allSettled(lanes);
+          await Promise.all(lanes);
         } finally {
-          activeSession = null;
-          await closeCaptureSession(session).catch(() => {});
+          await Promise.all(
+            Array.from(activeSessions, (session) =>
+              closeCaptureSession(session).catch(() => {}),
+            ),
+          );
+          activeSessions.clear();
         }
         abort.signal.throwIfAborted();
 
@@ -653,6 +692,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
                 frames: framesToCapture,
                 end: item.end,
                 fps: batch.fps,
+                repeat: false,
                 signal: abort.signal,
               });
             }
@@ -702,10 +742,6 @@ async function runOverlayBatch(batch: OverlayBatch) {
   } finally {
     abort.signal.removeEventListener("abort", onAbort);
     await waitPendingEncode().catch(() => {});
-    if (activeSession) {
-      await closeCaptureSession(activeSession).catch(() => {});
-      activeSession = null;
-    }
     if (abort.signal.aborted) {
       for (const lease of keepAliveLeases.values()) lease.forceRelease();
     } else {

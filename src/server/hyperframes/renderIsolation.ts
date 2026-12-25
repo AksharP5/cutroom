@@ -125,6 +125,7 @@ async function encodeCaptured<Input extends ChunkEncode>(
       frames: capture.frames,
       end: capture.holdTo,
       fps: capture.fps,
+      repeat: true,
       signal: capture.signal,
     });
     return;
