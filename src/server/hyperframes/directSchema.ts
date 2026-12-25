@@ -1,3 +1,4 @@
+import type { RateSpec } from "@hyperframes/core/speed-ramp";
 import { z } from "zod";
 import {
   ExportCaptureNoteSchema,
@@ -38,6 +39,8 @@ const SourceLayerSchema = z.object({
   src: z.string().min(1),
   /** The authored in-point and its timeline anchor, even when a range starts later. */
   mediaStart: z.number().nonnegative(),
+  /** The clip's constant speed or its ramp over clip time. Absent at normal speed. */
+  playbackRate: z.custom<RateSpec>().optional(),
   /** A still image's fit and pixel size, which the server reads from the file once planned. */
   still: z
     .object({
