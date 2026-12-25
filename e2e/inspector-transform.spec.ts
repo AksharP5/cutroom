@@ -596,3 +596,53 @@ test("a field being typed in keeps its place while its own commits land, and Cha
     /^Set rotation to 1°/,
   ]);
 });
+
+test("a shadow follows the crop while it is dragged, once saved, and after Undo", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Cropped shadow", width: 640, height: 360, duration: 2 },
+    box.replace(
+      'class="clip"',
+      'class="clip" style="filter: drop-shadow(30px 0px 0px #00ff00)"',
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page.locator('[data-clip="box"]').click();
+  // The box spans x 220 to 420 and its shadow, in the same green, 30 px more.
+  const edges = () =>
+    green(page, [
+      [310, 180],
+      [340, 180],
+      [360, 180],
+      [440, 180],
+    ]);
+  await expect.poll(edges).toEqual([true, true, true, true]);
+  const saved = await readFile(join(project.path, "index.html"), "utf8");
+
+  const right = positionField(page, "Crop Right");
+  const at = (await (await scrubHandle(page, "Crop Right")).boundingBox())!;
+  await page.mouse.move(at.x + 5, at.y + 5);
+  await page.mouse.down();
+  for (let i = 1; i <= 50; i++) {
+    await page.mouse.move(at.x + 5 + i * 2, at.y + 5);
+    await waitFrames(page, 1);
+  }
+  await expect(right).toHaveValue("100");
+  await expect.poll(edges).toEqual([true, true, false, false]);
+  expect(await readFile(join(project.path, "index.html"), "utf8")).toBe(saved);
+  await page.mouse.up();
+  await expect
+    .poll(async () => readFile(join(project.path, "index.html"), "utf8"))
+    .toMatch(/filter: url\([^)]+#crop\) drop-shadow\(/);
+  await expect.poll(edges).toEqual([true, true, false, false]);
+  await expect(right).toHaveValue("100");
+
+  await page.keyboard.press("Control+z");
+  await expect
+    .poll(async () => readFile(join(project.path, "index.html"), "utf8"))
+    .toBe(saved);
+  await expect.poll(edges).toEqual([true, true, true, true]);
+});

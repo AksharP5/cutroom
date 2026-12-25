@@ -9,6 +9,7 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import {
   parseComposition,
   patchComposition,
+  refreshGeneratedStyles,
   settingsOf,
   timelineContent,
 } from "../src/server/timeline/composition";
@@ -211,6 +212,18 @@ test("a video's fit, corners, shadow and blur keep the direct export", () => {
   expect(styled({ borderRadius: 40, shadow })).toMatchObject({
     segments: [{ kind: "source", placement: { radius: 40, shadow } }],
   });
+  const crop = { top: 10, right: 20, bottom: 0, left: 40 };
+  expect(
+    planDirectExport(
+      edit(paged, [
+        { type: "setClip", clipId: "shot", crop, style: { shadow } },
+      ]),
+      fps,
+      null,
+    ),
+  ).toMatchObject({
+    segments: [{ kind: "source", placement: { crop, shadow } }],
+  });
   expect(styled({ borderRadius: 40, blur: 4 })).toMatchObject({
     segments: [{ kind: "source", placement: { radius: 40, blur: 4 } }],
   });
@@ -257,4 +270,58 @@ test("a blend mode is one line of CSS on any picture, title included, and leaves
     { type: "setClip", clipId: "lower", style: { blend: null } },
   ]);
   expect(normal).not.toContain("mix-blend-mode");
+});
+
+const shadowed =
+  "position:absolute; inset:0; width:100%; height:100%; object-fit:contain";
+const cast = "drop-shadow(0px 4px 12px #000000b3)";
+
+test("a crop goes ahead of the shadow it would cut off, and each leaves on its own", () => {
+  const crop = { top: 10, right: 20.5, bottom: 0, left: 40 };
+  const both = edit(page(shot), [
+    { type: "setClip", clipId: "shot", crop },
+    {
+      type: "setClip",
+      clipId: "shot",
+      style: { shadow: { x: 0, y: 4, blur: 12, color: "#000000b3" } },
+    },
+  ]);
+  expect(tag(both, "shot")).toMatch(
+    /filter: url\(data:image\/svg\+xml,[^)]+#crop\) drop-shadow\(0px 4px 12px #000000b3\)"/,
+  );
+  expect(tag(both, "shot")).not.toContain("clip-path");
+  expect(clip(both, "shot")).toMatchObject({ crop });
+
+  const uncropped = edit(both, [
+    { type: "setClip", clipId: "shot", crop: null },
+  ]);
+  expect(tag(uncropped, "shot")).toContain(
+    `style="${shadowed}; filter: ${cast}"`,
+  );
+  const unshadowed = edit(both, [
+    { type: "setClip", clipId: "shot", style: { shadow: null } },
+  ]);
+  expect(tag(unshadowed, "shot")).toContain(
+    `style="${shadowed}; clip-path: inset(10px 20.5px 0px 40px)"`,
+  );
+  const pieces = parse(edit(both, [{ type: "split", at: 90 }])).timeline.clips;
+  expect(pieces).toHaveLength(2);
+  for (const piece of pieces)
+    expect(piece).toMatchObject({ crop, style: { shadow: { blur: 12 } } });
+});
+
+test("a project saved with the shadow cut off gets it back, changing only that clip", () => {
+  const cut = shot.replace(
+    "object-fit:contain",
+    `object-fit:contain; clip-path: inset(10px 20px 0px 40px); filter: ${cast}`,
+  );
+  const html = page(`${headline}\n${cut}\n${shape}`);
+  const opened = refreshGeneratedStyles(parse(html))!;
+  expect(opened.split("\n").filter((line) => !html.includes(line))).toEqual([
+    expect.stringContaining('id="shot"'),
+  ]);
+  expect(clip(opened, "shot")).toEqual(clip(html, "shot"));
+  expect(tag(opened, "shot")).toMatch(/filter: url\([^)]+\) drop-shadow\(/);
+  expect(tag(opened, "shot")).not.toContain("clip-path");
+  expect(refreshGeneratedStyles(parse(opened))).toBeNull();
 });

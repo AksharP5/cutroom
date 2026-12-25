@@ -63,12 +63,14 @@ import {
   readColourVariable,
   readFontVariable,
   readElementStyle,
+  uncutShadow,
   writeClipStyle,
 } from "./style";
 import { readPosition, positionAttributes } from "./position";
 import {
   KEYFRAMES_ATTRIBUTE,
   KEYFRAME_STYLE_ATTRIBUTE,
+  croppedShadows,
   keyframeStyle,
   keyframesAttribute,
   readKeyframes,
@@ -2703,7 +2705,9 @@ function clipChanges(
     changes.push(["data-playback-rate", String(after.playbackRate)]);
   if (before.x !== after.x || before.y !== after.y)
     changes.push(...positionAttributes(element.attrs, after));
+  const uncut = uncutShadow(element.attrs.style);
   if (
+    uncut !== null ||
     before.opacity !== after.opacity ||
     before.scaleX !== after.scaleX ||
     before.scaleY !== after.scaleY ||
@@ -2718,8 +2722,11 @@ function clipChanges(
           styleBefore[property as keyof typeof styleBefore] !== value,
       ),
     );
-    if (Object.keys(style).length)
-      changes.push(["style", writeClipStyle(element.attrs.style, style)]);
+    if (uncut !== null || Object.keys(style).length)
+      changes.push([
+        "style",
+        writeClipStyle(uncut ?? element.attrs.style, style),
+      ]);
   }
   if (rewriteTiming || before.keyframes !== after.keyframes) {
     const keyframes = keyframesAttribute(after.keyframes, fps);
@@ -3997,7 +4004,7 @@ function insertMarkup(
   colorGroup?: string,
 ): string {
   const authoredStyle = template
-    ? template.style
+    ? (uncutShadow(template.style) ?? template.style)
     : clip.kind === "video" || clip.kind === "image"
       ? fittedMedia
       : undefined;
@@ -4438,6 +4445,28 @@ function transitionChanges(
   ].filter(([name, value]) => (attrs[name] ?? null) !== value);
 }
 
+/** The stylesheet that draws these clips' keyframes, or null when none needs it. */
+export function clipKeyframeStyle(clips: readonly Clip[], fps: Fps) {
+  const drawn = clips.flatMap((clip) => {
+    if (!clip.keyframes && !clip.style.shadow) return [];
+    return {
+      id: clip.id,
+      [KEYFRAMES_ATTRIBUTE]: keyframesAttribute(
+        elementClip(clip, fps).keyframes,
+        fps,
+      ),
+      style: writeClipStyle(undefined, clipStyle(clip)),
+      "data-transition-in": clip.transitionIn?.kind,
+      "data-transition-out": clip.transitionOut?.kind,
+    };
+  });
+  return keyframeStyle(
+    drawn.flatMap((attrs) => attrs[KEYFRAMES_ATTRIBUTE] ?? []),
+    fps,
+    croppedShadows(drawn),
+  );
+}
+
 /** The edits that write the stylesheets Cutroom generates from a timeline, as this build writes them. */
 function generatedStyleEdits(
   parsed: ParsedComposition,
@@ -4457,7 +4486,6 @@ function generatedStyleEdits(
   let hasTitle = false;
   let hasTransition = false;
   const titleFonts: string[] = [];
-  const keyframeValues: string[] = [];
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i]!;
     if (clip.title) {
@@ -4465,10 +4493,6 @@ function generatedStyleEdits(
       if (clip.title.font) titleFonts.push(clip.title.font);
     }
     if (clip.transitionIn || clip.transitionOut) hasTransition = true;
-    if (clip.keyframes) {
-      const value = keyframesAttribute(elementClip(clip, fps).keyframes, fps);
-      if (value) keyframeValues.push(value);
-    }
   }
   const edits: Edit[] = [];
   if (hasTitle)
@@ -4500,7 +4524,7 @@ function generatedStyleEdits(
       parsed,
       styles,
       KEYFRAME_STYLE_ATTRIBUTE,
-      keyframeValues.length ? keyframeStyle(keyframeValues, fps) : null,
+      clipKeyframeStyle(clips, fps),
       true,
       getLocation,
     ),
@@ -4539,14 +4563,29 @@ export function refreshSourceStyles(
  * The source with each generated stylesheet it has rewritten as this build writes it for the
  * document's own timeline, or null when every one already matches. A file saved by an earlier
  * build keeps its old sheets until something rewrites them, and the preview, the footage pipeline
- * and the export only trust a sheet this build would write. On read only the sheet text changes.
+ * and the export only trust a sheet this build would write. On read only the sheet text changes,
+ * and the style of a clip whose crop cut its shadow off.
  */
 export function refreshGeneratedStyles(parsed: ParsedComposition) {
-  return refreshSourceStyles(
-    parsed.html,
-    parsed.scope,
-    existingStyleEdits(parsed).filter(({ text }) => text),
+  const uncut = parsed.timeline.clips.flatMap((clip) => {
+    const element = parsed.elements.get(clip.id);
+    const style = element && uncutShadow(element.attrs.style);
+    return style
+      ? openingTagEdits(parsed.html, element, clip.id, [["style", style]])
+      : [];
+  });
+  const size = compositionSize(parsed.root);
+  const styles = generatedStyleEdits(
+    parsed,
+    storedTimeline(parsed.timeline, size),
+    regionStyle(parsed.timeline, size),
+  ).filter(
+    ({ start, end, text }) =>
+      text &&
+      (start !== end ||
+        (uncut.length && text.includes(`<style ${KEYFRAME_STYLE_ATTRIBUTE}=`))),
   );
+  return refreshSourceStyles(parsed.html, parsed.scope, [...styles, ...uncut]);
 }
 
 /**

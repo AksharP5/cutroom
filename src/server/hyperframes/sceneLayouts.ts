@@ -5,6 +5,7 @@ import { parseFpsWithDefault } from "@hyperframes/core";
 import {
   KEYFRAME_STYLE_ATTRIBUTE,
   KEYFRAMES_ATTRIBUTE,
+  croppedShadows,
   keyframeStyle,
 } from "../timeline/keyframes";
 import type { SceneLayoutUpdate, TrackGainPreview } from "../../shared/preview";
@@ -216,7 +217,14 @@ export function sceneLayouts(
     return null;
   // The source keeps the generated sheet as its own element. The compiler trims each head sheet
   // and joins them with a blank line into the first one.
-  const style = keyframeStyle(keyframes, fps.value);
+  const shadows = croppedShadows(
+    elements.map((element) =>
+      Object.fromEntries(element.attrs.map(({ name, value }) => [name, value])),
+    ),
+  );
+  // A layout written in place can't rewrite the crop a shadow follows.
+  if (shadows.some(({ motion }) => motion)) return null;
+  const style = keyframeStyle(keyframes, fps.value, shadows);
   if (style) {
     const block = style
       .slice(style.indexOf(">") + 1, style.lastIndexOf("<"))
