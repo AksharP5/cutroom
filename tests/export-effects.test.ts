@@ -154,20 +154,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const html = patchComposition(base, timeline, origins);
       const plan = planDirectExport(html, fps, range);
       if ("reason" in plan) throw new Error(plan.reason);
-      expect(plan.segments.filter(({ kind }) => kind === "capture")).toEqual([
-        {
-          kind: "capture",
-          start: 36,
-          end: 42,
-          reason: 'Blur on "blur" reads underlying footage',
-        },
-        {
-          kind: "capture",
-          start: 44,
-          end: 50,
-          reason: 'Highlight on "highlight" affects underlying footage',
-        },
-      ]);
+      expect(plan.segments.map(({ kind }) => kind)).not.toContain("capture");
       // The zoom layer's run eases in, holds where the box fills the frame, and eases out.
       const zoomed = plan.segments.find(({ start }) => start === 4);
       expect(zoomed).toMatchObject({ kind: "source", end: 34 });
@@ -230,8 +217,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         (
           [
             [capture, "capture", undefined],
-            [direct, "mixed", "libx264"],
-            [gpu, "mixed", nvenc],
+            [direct, "layered", "libx264"],
+            [gpu, "layered", nvenc],
           ] as const
         ).map(async ([workers, renderer, encoder], index) => {
           const filename = `effects-${index}.mp4`;

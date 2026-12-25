@@ -27,11 +27,13 @@ import {
 } from "../../shared/timeline/grade.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look.ts";
+import type { Region } from "../../shared/timeline/region.ts";
 import {
   ADJUSTMENT_ATTRIBUTE,
   REGION_ATTRIBUTE,
   REGION_STYLE_ATTRIBUTE,
   elementSpan,
+  regionOpacity,
   regionStyle,
   regionZooms,
   zoomAt,
@@ -82,6 +84,7 @@ import type { Size } from "./directPlacement.ts";
 import type {
   DirectPlan,
   DirectPlanRefusal,
+  Finish,
   Placement,
   SourceLayer,
   SourceSegment,
@@ -92,6 +95,8 @@ type Element = DefaultTreeAdapterTypes.Element;
 
 /** Why the export needs the browser, for the logs; never shown as an error. */
 type Refusal = { reason: string };
+/** A blur or highlight layer, over the tracks beneath it. */
+type Box = Frames & Refusal & { id: string; track: number; region: Region };
 
 /** Cutroom's starter page loads GSAP, which does nothing until a script uses it. */
 export const LIBRARY_SCRIPTS = new Set(["assets/vendor/gsap.min.js"]);
@@ -863,6 +868,37 @@ export const seconds = (value: string | undefined) => {
 const TRANSITION_ATTRIBUTE =
   /^data-transition-(in|out)(-duration|-align|-under)?$/;
 
+/** The most blur and highlight boxes FFmpeg draws on one frame. */
+const MOST_BOXES = 6;
+
+/** A box over the frames from `start` to `end`, or undefined where its fade hides it on all of them. */
+function finishBox(
+  { region, ...layer }: Box,
+  start: number,
+  end: number,
+): Finish | undefined {
+  const opacity = Array.from({ length: end - start }, (_, index) =>
+    Number(
+      regionOpacity(
+        region,
+        layer.end - layer.start,
+        start + index - layer.start,
+      ).toFixed(4),
+    ),
+  );
+  if (opacity.every((value) => value === 0)) return;
+  const { effect, box, blur, dim, area, radius, feather } = region;
+  return {
+    box: { effect, box, blur, dim, area, radius, feather },
+    ...(opacity.some((value) => value !== 1) && { fade: { start, opacity } }),
+  };
+}
+
+const regionReason = ({ effect }: Region, name: string) =>
+  effect === "blur"
+    ? `Blur on "${name}" reads underlying footage`
+    : `${effect === "highlight" ? "Highlight" : "Zoom"} on "${name}" affects underlying footage`;
+
 /** Accept the generated region sheet only when its inputs still match the saved document. */
 export function regionFrames(
   html: string,
@@ -902,17 +938,16 @@ export function regionFrames(
     const size = { width, height };
     if (regionStyle(timeline, size)?.css !== css) return null;
     const spans = timeline.clips.flatMap(
-      ({ id, label, enabled, track, start, duration, region }) =>
+      ({ id, label, enabled, track, start, duration, region, adjustment }) =>
         enabled && !hidden.has(track) && region
           ? [
               {
                 start,
                 end: start + duration,
                 zoom: region.effect === "zoom",
-                reason:
-                  region.effect === "blur"
-                    ? `Blur on "${label ?? id}" reads underlying footage`
-                    : `${region.effect === "highlight" ? "Highlight" : "Zoom"} on "${label ?? id}" affects underlying footage`,
+                // The root's own element says whether FFmpeg can draw this box.
+                box: adjustment && region.effect !== "zoom",
+                reason: regionReason(region, label ?? id),
               },
             ]
           : [],
@@ -957,6 +992,15 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   GRADE_ATTRIBUTE,
   LOOK_ATTRIBUTE,
 ]);
+/** Whether an adjustment layer is that markup, with a blur or highlight box in place of a grade or not. */
+const plainLayer = (element: Element) =>
+  element.tagName === "div" &&
+  element.childNodes.every((node) => "value" in node && !node.value.trim()) &&
+  element.attrs.every(
+    ({ name }) =>
+      ADJUSTMENT_ATTRIBUTES.has(name) ||
+      (name === REGION_ATTRIBUTE && !isGradedAdjustment(element)),
+  );
 
 /**
  * Plans the frames FFmpeg can draw directly from source, including colour-only adjustments on
@@ -1093,7 +1137,8 @@ export function planDirectExport(
           if (sheet) {
             regions = true;
             for (const span of sheet.spans)
-              (span.zoom ? zoomSpans : effects).push(span);
+              if (span.zoom) zoomSpans.push(span);
+              else if (!span.box) effects.push(span);
             zoomed = sheet.zoomed;
             continue;
           }
@@ -1166,6 +1211,7 @@ export function planDirectExport(
   /** `middle` is the first frame of a dip's second half, where one clip hides and the other shows. */
   const dips: ((typeof dissolves)[number] & { middle: number })[] = [];
   const adjustments: (Frames & { track: number; grade: Grade })[] = [];
+  const boxes: Box[] = [];
   const pictures: Element[] = [];
   const cutouts = new Set<Element>();
   const colorGroups = new Map<string, string | undefined>();
@@ -1276,26 +1322,37 @@ export function planDirectExport(
       cutouts.add(element);
     const layer = attribute(element, ADJUSTMENT_ATTRIBUTE) !== undefined;
     const adjustment = isGradedAdjustment(element);
-    const region = attribute(element, REGION_ATTRIBUTE);
     // A zoom layer draws nothing itself: the accepted region sheet moves the pictures below it.
-    if (
-      layer &&
-      !adjustment &&
-      (region === undefined ||
-        (regions && readRegion(region, fps)?.effect === "zoom"))
-    )
-      continue;
+    if (layer && !adjustment) {
+      const region = regions
+        ? readRegion(attribute(element, REGION_ATTRIBUTE), fps)
+        : null;
+      if (
+        attribute(element, REGION_ATTRIBUTE) === undefined ||
+        region?.effect === "zoom"
+      )
+        continue;
+      if (region) {
+        const reason = regionReason(
+          region,
+          attribute(element, "data-timeline-label") ?? id ?? "unnamed",
+        );
+        const track = Number(attribute(element, "data-track-index"));
+        if (id && plainLayer(element) && Number.isInteger(track)) {
+          pictures.push(element);
+          if (region.blur || (region.effect === "highlight" && region.dim))
+            boxes.push({ start: first, end: last, reason, id, track, region });
+        } else effects.push({ start: first, end: last, reason });
+        continue;
+      }
+    }
     if (adjustment) {
       const grade = readGrade(attribute(element, GRADE_ATTRIBUTE), "layer");
       const track = Number(attribute(element, "data-track-index"));
       if (
         "restriction" in grade ||
         !Number.isInteger(track) ||
-        element.tagName !== "div" ||
-        element.childNodes.some(
-          (node) => !("value" in node) || node.value.trim(),
-        ) ||
-        element.attrs.some(({ name }) => !ADJUSTMENT_ATTRIBUTES.has(name))
+        !plainLayer(element)
       ) {
         effects.push({
           start: first,
@@ -1504,6 +1561,7 @@ export function planDirectExport(
   addBoundaries(effects);
   addBoundaries(zoomSpans);
   addBoundaries(adjustments);
+  addBoundaries(boxes);
   addBoundaries(resting);
   addBoundaries(dissolves);
   addBoundaries(
@@ -1525,6 +1583,7 @@ export function planDirectExport(
     frames.start,
     frames.end,
   );
+  const advanceBoxes = createIntervalSweep(boxes, frames.start, frames.end);
   const advanceEffects = createIntervalSweep(effects, frames.start, frames.end);
   const advanceDissolves = createIntervalSweep(
     dissolves,
@@ -1601,6 +1660,9 @@ export function planDirectExport(
     const stacked = advanceVisual(start);
     const top = stacked.at(-1);
     const activeAdjustments = advanceAdjustments(start);
+    const activeBoxes = advanceBoxes(start).toSorted(
+      (a, b) => a.track - b.track,
+    );
     let below = -1;
     for (let position = stacked.length - 1; position >= 0; position--) {
       const clip = stacked[position]!;
@@ -1896,14 +1958,44 @@ export function planDirectExport(
       continue;
     }
     const { clip: picture, ...layer } = drawn.at(-1)!;
-    const under =
+    const beneath =
       drawn.length > 1
         ? drawn
             .slice(0, -1)
             .map(({ clip, ...layer }) => ({ ...layer, clipStart: clip.origin }))
         : [];
     // A fully covering picture hides every lower grade, so the grades between it and the title,
-    // or above it when there is none, see only that picture. Grades above a title see both.
+    // or above it when there is none, see only that picture. Grades above a title see both, and
+    // grades above a box see the box.
+    const tracks = drawn.map(({ clip }) => clip.track);
+    const bottom = drawn[0]!;
+    const covered = !bottom.still && !bottom.placement?.beneath;
+    const layered =
+      stacking.authored ||
+      ![...tracks, ...overlayTracks].every(Number.isInteger);
+    const shown = activeBoxes.filter(
+      (box) => layered || !covered || box.track > Math.min(...tracks),
+    );
+    const lowestOverlay = overlays ? Math.min(...overlayTracks) : Infinity;
+    const under = overlays
+      ? shown.filter((box) => box.track < lowestOverlay)
+      : [];
+    const over = shown.slice(under.length);
+    const unplaced =
+      shown.length > MOST_BOXES
+        ? shown[0]
+        : shown.find(
+            (box) =>
+              layered ||
+              box.track < Math.max(...tracks) ||
+              // Between overlays, or moved by a zoom layer above it.
+              (box.track > lowestOverlay && box.track < track) ||
+              (zooming && zoomRuns((frame) => zoomed?.(box.id, frame))),
+          );
+    if (unplaced) {
+      capture(unplaced.reason);
+      continue;
+    }
     const gradesBetween = (floor: number, ceiling: number) => {
       if (activeAdjustments.length === 0) return [];
       const byTrack = new Map<number, Grade>();
@@ -1912,14 +2004,24 @@ export function planDirectExport(
           byTrack.set(layer.track, layer.grade);
       return [...byTrack].sort(([a], [b]) => a - b).map(([, grade]) => grade);
     };
+    const finishWith = (boxes: Box[], ceiling: number): Finish[] =>
+      boxes.flatMap((box, index) => [
+        ...[finishBox(box, start, end) ?? []].flat(),
+        ...gradesBetween(box.track, boxes[index + 1]?.track ?? ceiling).map(
+          (grade) => ({ grade }),
+        ),
+      ]);
+    const underFinish = finishWith(under, lowestOverlay);
+    const finish = finishWith(over, Infinity);
+    const highest = over[0]?.track ?? Infinity;
     const grades = gradesBetween(
       picture.track,
-      overlays ? Math.min(...overlayTracks) : Infinity,
+      Math.min(under[0]?.track ?? Infinity, lowestOverlay, highest),
     );
-    const overTitle = overlays ? gradesBetween(track, Infinity) : [];
+    const overTitle = overlays ? gradesBetween(track, highest) : [];
     // A vignette darkens the finished frame, so its grade has to be the last one over everything.
     const whole =
-      !under.length &&
+      !beneath.length &&
       !overlays &&
       !layer.placement &&
       !layer.shape &&
@@ -1937,6 +2039,9 @@ export function planDirectExport(
       overlays?.some(
         (item) => typeof item !== "string" && item.grade?.details?.vignette,
       ) ||
+      [...underFinish, ...finish].some(
+        (step) => "grade" in step && step.grade.details?.vignette,
+      ) ||
       (vignette &&
         (layer.zoom ||
           // The browser darkens the pictures, not the page colour showing around them.
@@ -1946,6 +2051,14 @@ export function planDirectExport(
           )))
     ) {
       capture("The vignette needs the composited picture");
+      continue;
+    }
+    if (
+      bottom.placement?.beneath &&
+      ((underFinish.length && overTitle.length) ||
+        [...underFinish, ...finish].some((step) => "grade" in step))
+    ) {
+      capture("A colour adjustment grades a box over the page colour");
       continue;
     }
     if (vignette && last) {
@@ -1961,10 +2074,12 @@ export function planDirectExport(
       ...layer,
       ...(vignette && { vignette }),
       ...(picture.origin !== start && { clipStart: picture.origin }),
-      ...(under.length && { under }),
+      ...(beneath.length && { under: beneath }),
       ...(overlays && { overlays }),
       ...(grades.length && { adjustments: grades }),
       ...(overTitle.length && { overTitle }),
+      ...(underFinish.length && { underFinish }),
+      ...(finish.length && { finish }),
     });
   }
   if (!segments.some((segment) => segment.kind === "source"))
