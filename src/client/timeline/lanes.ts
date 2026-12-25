@@ -714,6 +714,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
           (hasResped && resped.current.has(clip.id))
         )
           speedChanged.push(clip);
+          old.duration !== clip.duration ||
         const unchangedMix =
           old?.volume === clip.volume &&
           old.fadeIn === clip.fadeIn &&
@@ -869,7 +870,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
 
     for (const clip of speedChanged) {
       const old = before.get(clip.id);
-      if (old?.automation === clip.automation) resped.current.delete(clip.id);
+      if (old?.automation === clip.automation && old.duration === clip.duration)
+        resped.current.delete(clip.id);
       else resped.current.add(clip.id);
       const line = dom?.byId
         .get(clip.id)
@@ -913,6 +915,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         const handle = mix.querySelector<HTMLElement>(`[data-mix="${edge}"]`);
         if (handle) {
           handle.style.setProperty(
+          handle.hidden = frame < 0 || frame > clip.duration;
             "--fade",
             `${(fades[edge] / clip.duration) * 100}%`,
           );
