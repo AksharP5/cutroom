@@ -217,12 +217,20 @@ export function Viewer({
         return;
       active();
     });
+    const listening = { capture: true, signal: closing.signal };
     window.addEventListener(
       "pointermove",
       ({ buttons }) => {
         if (buttons) active();
       },
-      { capture: true, signal: closing.signal },
+      listening,
+    );
+    window.addEventListener(
+      "keydown",
+      ({ repeat }) => {
+        if (repeat) active();
+      },
+      listening,
     );
     return () => {
       unsubscribe();

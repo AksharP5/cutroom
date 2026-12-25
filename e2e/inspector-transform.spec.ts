@@ -82,6 +82,27 @@ for (const name of [
     await page.mouse.up();
   });
 
+test("holding an arrow key on Position X makes background encoding wait", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Held key activity", width: 640, height: 360, duration: 2 },
+    box,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page.locator('[data-clip="box"]').click();
+  await positionField(page).focus();
+  await page.keyboard.down("ArrowUp");
+  const activity = page.waitForResponse("/api/cutroom/media/viewer-active", {
+    timeout: 5000,
+  });
+  await page.keyboard.down("ArrowUp");
+  expect((await activity).ok()).toBe(true);
+  await page.keyboard.up("ArrowUp");
+});
+
 test("Scale, Rotation and Crop draw live while dragged, Esc restores, and release saves one undo step", async ({
   page,
   request,
