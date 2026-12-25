@@ -2021,6 +2021,7 @@ function projectMarkup(
       ),
     }),
     ...(settings.sources && { sources: settings.sources }),
+    ...(settings.takenByRipple && { takenByRipple: settings.takenByRipple }),
   });
   const authored = authoredCode(markup);
   const parsed: ParsedComposition = {
@@ -2089,6 +2090,7 @@ export function authoredAudioGroupContent({
 /** Source restrictions describe the current document; they are not authored timeline content. */
 export function timelineContent({
   footageScenes: _footageScenes,
+  cutWords: _cutWords,
   ...timeline
 }: Timeline) {
   return {
@@ -2168,6 +2170,7 @@ export function settingsOf(timeline: Timeline): TimelineSettings {
       ({ id, solo }) => (solo ? [id] : []),
     ),
     ...(timeline.sources && { sources: timeline.sources }),
+    ...(timeline.takenByRipple && { takenByRipple: timeline.takenByRipple }),
   };
 }
 

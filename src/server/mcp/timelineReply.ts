@@ -118,8 +118,9 @@ function agentTimelineWithOffsets(
   backgrounds?: ReadonlyMap<string, ClipBackground>,
 ) {
   const main = agentMain(timeline.main);
+  const { cutWords: _cutWords, takenByRipple: _taken, ...shown } = timeline;
   return {
-    ...timeline,
+    ...shown,
     authoredAudioGroups: agentAudioGroups(
       timeline.authoredAudioGroups,
       whole.clips,
