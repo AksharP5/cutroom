@@ -3,7 +3,8 @@
 // leave proxy decisions to the preload pass, keep media its footage pipeline parked, read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window. Play, Pause and paused seeks visit the clips near the
-// playhead. Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
+// playhead, and Play paints the next video out of sight before its cut.
+// Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
@@ -104,6 +105,7 @@ import {
   capturePageIn,
   inPlayerFrame,
   STUDIO_PREVIEW_MARK_META,
+  PAINTS_EARLY_ATTR,
   PREVIEW_ONLY_ATTRS,
   RUNTIME_STAMPED_ATTR,
   STUDIO_PREVIEW_FAR_SCENE_ATTR as FAR_SCENE_ATTR,
@@ -250,7 +252,7 @@ import { applyVariableBindings, unproxiedMediaSrc } from "./applyVariableBinding
 import { holdRenderUntilRuntimeGifsAreRead, scriptSetGifs } from "./runtimeGif";
 import { createColorGradingRuntime } from "./colorGrading";
 import type { RuntimeColorGradingApi } from "./colorGradingApi";
-import { COLOR_GRADING_AUTHORED_OPACITY_ATTR } from "../colorGrading";
+import { COLOR_GRADING_AUTHORED_OPACITY_ATTR, HF_COLOR_GRADING_ATTR } from "../colorGrading";
 import { initVfx, paintVfx, rebuildLostVfx } from "./vfx";
 import { watchSceneWebglContexts } from "./webglContextRecovery";
 import {
@@ -279,7 +281,7 @@ import {
   isSilencedByHidden,
   readMasterFxChain,
 } from "../audioGroups";
-import { ensureColorGroupInertStyle } from "../colorGroups";
+import { ensureColorGroupInertStyle, HF_COLOR_GROUP_ATTR } from "../colorGroups";
 import { quantizeTimeToFrame } from "../inline-scripts/parityContract";
 import { createManualEditGestureWatch } from "./manualEditGestureWatch";
 import type {
@@ -3472,6 +3474,9 @@ export function initSandboxRuntimeModular(): void {
       visibleAt(node, t + ahead)
     );
   };
+  const PAINT_BEFORE_CUT_SECONDS = 0.5;
+  const paintsBeforeCut = (start: number, t: number) =>
+    start > t && start <= t + PAINT_BEFORE_CUT_SECONDS;
   // Where Studio's loop wraps to (window.__hf.setLoopStart); null when it does not loop.
   let loopStartSeconds: number | null = null;
   // Unauthored-length videos enter the window once their length is cached (sourceLength.ts); on a capture page
@@ -3847,7 +3852,7 @@ export function initSandboxRuntimeModular(): void {
     if (!own || !Number.isFinite(own.start)) return null;
     // Which clip is next on its file flips at every other clip's start.
     if (playerFrame && isMediaElement(node)) return null;
-    const edges: number[] = [];
+    const edges: number[] = [own.start - PAINT_BEFORE_CUT_SECONDS];
     for (const ahead of [0, LOOKAHEAD_SECONDS, RELEASE_LOOKAHEAD_SECONDS])
       edges.push(own.start - ahead, own.end - ahead, own.end + ahead);
     for (let el = node.parentElement; el && el !== rootComp; el = el.parentElement) {
@@ -3983,9 +3988,20 @@ export function initSandboxRuntimeModular(): void {
         const passHid = style.getPropertyPriority("visibility") === "important";
         if (!isVisibleNow && !passHid && !authoredInlineHidden.has(rawNode))
           scriptVisibility.set(rawNode, style.getPropertyValue("visibility"));
+        // A hidden video has no picture painted when its cut shows it, so a busy page flashes its background.
+        // A graded clip shows through its own canvas, which grading would draw early for a visible source.
+        const paintsEarly =
+          !isVisibleNow &&
+          clock.isPlaying() &&
+          isVideoElement(rawNode) &&
+          paintsBeforeCut(resolveAbsoluteMediaStartSeconds(rawNode), currentTime) &&
+          !rawNode.matches(`[${HF_COLOR_GRADING_ATTR}], [${HF_COLOR_GROUP_ATTR}]`);
+        rawNode.toggleAttribute(PAINTS_EARLY_ATTR, paintsEarly);
         const shown = isVisibleNow
           ? (passHid && scriptVisibility.get(rawNode)) || "visible"
-          : "hidden";
+          : paintsEarly
+            ? "visible"
+            : "hidden";
         const priority = isVisibleNow ? "" : "important";
         if (
           style.getPropertyValue("visibility") !== shown ||

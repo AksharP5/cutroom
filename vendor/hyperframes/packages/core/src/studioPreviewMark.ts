@@ -1,3 +1,4 @@
+// Modified by Cutroom to mark a video painted before its cut.
 import { isWebKit } from "./runtime/mediaClock.js";
 
 export {
@@ -91,7 +92,9 @@ export const CLIP_HIDDEN_ATTR = "data-hf-clip-hidden";
 export const STUDIO_PREVIEW_FAR_SCENE_ATTR = "data-hf-far-scene";
 export const STUDIO_PREVIEW_PARKED_SCENE_ATTR = "data-hf-parked-scene";
 export const PREVIEW_FILE_SIZE_ATTR = "data-hf-file-size";
+export const PAINTS_EARLY_ATTR = "data-hf-paints-early";
 export const PREVIEW_ONLY_ATTRS = [
+  PAINTS_EARLY_ATTR,
   PREVIEW_VIDEO_FRAME_ATTR,
   PREVIEW_VIDEO_SOURCE_ATTR,
   PREVIEW_VIDEO_CANVAS_ATTR,

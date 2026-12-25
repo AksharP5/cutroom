@@ -332,8 +332,12 @@ function installPreviewBridge(
   const removedMedia = new Map<string, HTMLMediaElement>();
   let updatingTiming = false;
   let confirmedStructure: string | null = null;
-  // The bridge runs inside the page, so it names HyperFrames' attribute itself.
+  // The bridge runs inside the page, so it names HyperFrames' attributes itself.
   const GRADE_ATTRIBUTE = "data-color-grading";
+  /** HyperFrames paints the next video behind a mask before its cut; it does not show yet. */
+  const isShown = (element: Element, options: CheckVisibilityOptions) =>
+    !element.hasAttribute("data-hf-paints-early") &&
+    element.checkVisibility(options);
   /**
    * The saved `data-color-grading` of each clip with a grade draft showing. HyperFrames' runtime
    * watches the attribute and redraws the clip; the structure comparison reads the saved value.
@@ -936,7 +940,7 @@ function installPreviewBridge(
     picture = picture.then(() => {
       if (
         !holds.has(video) &&
-        video.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+        isShown(video, { checkOpacity: true, checkVisibilityCSS: true })
       )
         return holdPaused(version, ungraded);
     });
@@ -1062,7 +1066,7 @@ function installPreviewBridge(
         text: observedText,
         time: win.__player?.getTime() ?? 0,
         overridden:
-          element.checkVisibility({ checkVisibilityCSS: true }) &&
+          isShown(element, { checkVisibilityCSS: true }) &&
           rendered !== observedText,
       },
       "*",
@@ -1148,7 +1152,7 @@ function installPreviewBridge(
         element instanceof HTMLVideoElement
           ? (holds.get(element)?.canvas ?? element)
           : element;
-      if ((x || y) && picture.checkVisibility({ checkVisibilityCSS: true })) {
+      if ((x || y) && isShown(picture, { checkVisibilityCSS: true })) {
         const style = getComputedStyle(picture);
         const saved = positions.get(element);
         const original =
@@ -1224,8 +1228,7 @@ function installPreviewBridge(
           time: win.__player?.getTime() ?? 0,
           overridden: [
             ...(overridden ? ["Position"] : []),
-            ...(transformed &&
-            picture.checkVisibility({ checkVisibilityCSS: true })
+            ...(transformed && isShown(picture, { checkVisibilityCSS: true })
               ? overriddenTransform(element, picture)
               : []),
           ],
@@ -1405,7 +1408,7 @@ function installPreviewBridge(
         ? (holds.get(element)?.canvas ?? element)
         : element;
     if (
-      !picture.checkVisibility({
+      !isShown(picture, {
         checkVisibilityCSS: true,
         checkOpacity: opaque,
       })
@@ -1626,7 +1629,7 @@ function installPreviewBridge(
     y: number,
     styleOf: (element: Element) => CSSStyleDeclaration,
   ) => {
-    if (!element.checkVisibility({ checkOpacity: true })) return false;
+    if (!isShown(element, { checkOpacity: true })) return false;
     if (
       element instanceof HTMLImageElement ||
       element instanceof HTMLVideoElement ||
@@ -1736,7 +1739,7 @@ function installPreviewBridge(
       for (const element of root?.querySelectorAll("*") ?? []) {
         if (
           !(element instanceof HTMLElement || element instanceof SVGElement) ||
-          !element.checkVisibility({ checkVisibilityCSS: true }) ||
+          !isShown(element, { checkVisibilityCSS: true }) ||
           styleOf(element).pointerEvents !== "none"
         )
           continue;
@@ -3402,7 +3405,7 @@ function installPreviewBridge(
         !offline.has(video) &&
         (video.hasAttribute("data-hf-color-grading-source-hidden") ||
           !!win.__hf?.colorGrading?.isGraded(video)) === graded &&
-        video.checkVisibility({
+        isShown(video, {
           checkOpacity: true,
           checkVisibilityCSS: true,
         }) &&
