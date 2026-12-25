@@ -56,7 +56,7 @@ import { useSource } from "./source";
 import { actionFor } from "../keymap";
 import { preparedAt, usePreparation } from "./preparation";
 import { recordPlayback } from "./playbackLog";
-import { connectPreview, usePreparing, usePreviewPlacement } from "./preview";
+import { connectPreview, usePreparing } from "./preview";
 import { previewRefresh } from "./previewRefresh";
 import { previewVariablesQuery, useVariables } from "./variables";
 import {
@@ -210,21 +210,22 @@ export function Viewer({
         signal: closing.signal,
       }).catch(() => {});
     };
-    const unsubscribe = [
-      useTransport.subscribe((state, previous) => {
-        if (state.frame === previous.frame && state.state === previous.state)
-          return;
-        if (state.state.kind === "stopped" && !usePipeline.getState().active)
-          return;
-        active();
-      }),
-      usePreviewPlacement.subscribe(({ position, transform }) => {
-        if ([position, transform].some((draft) => draft && !draft.settled))
-          active();
-      }),
-    ];
+    const unsubscribe = useTransport.subscribe((state, previous) => {
+      if (state.frame === previous.frame && state.state === previous.state)
+        return;
+      if (state.state.kind === "stopped" && !usePipeline.getState().active)
+        return;
+      active();
+    });
+    window.addEventListener(
+      "pointermove",
+      ({ buttons }) => {
+        if (buttons) active();
+      },
+      { capture: true, signal: closing.signal },
+    );
     return () => {
-      for (const stop of unsubscribe) stop();
+      unsubscribe();
       closing.abort();
     };
   }, [projectId]);
