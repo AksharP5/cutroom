@@ -1722,7 +1722,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
     if (current.phase !== "dragging" || !ppf) return;
     if (current.intent.kind === "marquee") return drawMarquee();
     if (!active) return;
-    if (active.intent.kind === "gain" && current.intent.kind === "move") {
+    if (
+      (active.intent.kind === "gain" || active.intent.kind === "speedLine") &&
+      current.intent.kind === "move"
+    ) {
       active = beginDrag(
         active.timeline,
         current.intent,
@@ -1765,6 +1768,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
               y: body.top + speedLevel(point.speed) * body.body,
             };
         }
+      speedHeld.current = null;
       }
       const { intent } = active;
       if (intent.kind === "blade") {
