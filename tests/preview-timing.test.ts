@@ -835,6 +835,71 @@ test("a compile whose source changes after signing cannot approve the signed ver
   }
 });
 
+test("asked while a page's document compiles, the server says whether that page can take edits", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-opening-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  let signed = () => {};
+  let compile = Promise.resolve();
+  const signature = hyperframes.createProjectSignatureAsync;
+  const spy = spyOn(
+    hyperframes,
+    "createProjectSignatureAsync",
+  ).mockImplementation(async (...args) => {
+    const result = await signature(...args);
+    signed();
+    await compile;
+    return result;
+  });
+  try {
+    const project = await store.create({
+      name: "Opening page",
+      width: 320,
+      height: 240,
+      duration: 4,
+    });
+    const path = join(project.path, "index.html");
+    const page = (words: string) =>
+      `<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4"><div id="title" class="clip" data-start="0" data-duration="2">${words}</div></main></body></html>`;
+    for (const [document, saved, allowed] of [
+      ["untouched", null, true],
+      ["edited", "Edited", false],
+    ] as const) {
+      await writeFile(path, page(document));
+      const url = (
+        await app.request(
+          `/api/projects/${project.id}/isolated-preview?document=${document}`,
+        )
+      ).headers.get("location")!;
+      const reached = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<void>();
+      signed = reached.resolve;
+      compile = held.promise;
+      const opened = app.request(url, {
+        headers: {
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      await reached.promise;
+      if (saved) await writeFile(path, page(saved));
+      const status = app.request(`${url}&cutroom-status=1`);
+      held.resolve();
+      expect((await opened).status).toBe(200);
+      expect(await (await status).json(), document).toEqual({ allowed });
+    }
+  } finally {
+    spy.mockRestore();
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("media cache writes during a compile keep live timing for the opening tab and a tab sharing the compile", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-app-state-"));
   const store = await createProjectStore({
