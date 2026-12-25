@@ -374,7 +374,7 @@ test.each([
     to: 80,
     followers: [
       makeClip("layer", 1, 90, 60, {
-        sourceRestrictions: { copy: "CSS targets #layer" },
+        sourceRestrictions: { split: "CSS targets #layer" },
       }),
     ],
   },

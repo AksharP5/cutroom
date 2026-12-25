@@ -222,6 +222,28 @@ export async function playedCompositions(
   return played;
 }
 
+/** The pages that play `composition`, through their scenes too. */
+export async function compositionHosts(
+  projectDir: string,
+  composition: string,
+) {
+  const pages = new Set(await rootHtmlFiles({ path: projectDir }));
+  const parents = new Map<string, string[]>();
+  for (const path of pages) {
+    if (path === composition) continue;
+    for (const child of (await sceneContents(projectDir, path)).mounts) {
+      pages.add(child);
+      const hosts = parents.get(child) ?? [];
+      hosts.push(path);
+      parents.set(child, hosts);
+    }
+  }
+  const hosts = new Set(parents.get(composition));
+  for (const child of hosts)
+    for (const parent of parents.get(child) ?? []) hosts.add(parent);
+  return [...hosts];
+}
+
 /** Which of the scenes `owner` names by `src` play video or audio, through their own scenes too. */
 export async function scenesWithFootage(
   projectDir: string,

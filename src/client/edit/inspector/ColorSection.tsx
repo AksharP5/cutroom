@@ -1,7 +1,13 @@
 import { ArrowCounterClockwise, CaretRight } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
-import { isMediaItem, mediaKind, sourceUrl } from "../../../shared/media";
+import {
+  isMediaItem,
+  localMediaPath,
+  mediaKind,
+  mediaName,
+  sourceUrl,
+} from "../../../shared/media";
 import {
   adjustmentScale,
   editGrade,
@@ -680,14 +686,18 @@ export function ColorSection({
                 type="button"
                 role="radio"
                 aria-checked={scope === each}
-                data-tip={each === "source" ? media : undefined}
+                data-tip={
+                  each === "source"
+                    ? (localMediaPath("index.html", media) ?? media)
+                    : undefined
+                }
                 tabIndex={scope === each ? 0 : -1}
                 disabled={disabled}
                 onClick={() => setChoice({ id: clip.id, scope: each })}
               >
                 {each === "clip"
                   ? "This clip"
-                  : `Whole file: ${media.split("/").at(-1)}`}
+                  : `Whole file: ${mediaName(media)}`}
               </button>
             ))}
           </div>
@@ -760,7 +770,7 @@ export function ColorSection({
               label: lut.title ?? lut.path.split("/").at(-1)!,
             })),
             ...(grade?.lut && !luts?.some((lut) => lut.path === current)
-              ? [{ value: current, label: current.split("/").at(-1)! }]
+              ? [{ value: current, label: mediaName(current) }]
               : []),
             { value: IMPORT, label: "Import .cube…" },
           ]}

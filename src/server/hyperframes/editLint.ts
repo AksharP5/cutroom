@@ -2,6 +2,7 @@ import type { HyperframeLintFinding } from "@hyperframes/core/lint";
 import type { Clip, TimelineSettings } from "../../shared/timeline/schema";
 import {
   SCENE_NAMES,
+  sceneFlashes,
   scenePlacement,
   shownScenes,
 } from "../../shared/timeline/scene";
@@ -143,6 +144,17 @@ export function lintEdit(
       first.clip,
       `${SCENE_NAMES[first.scene]} crops the head in ${first.src} on ${count} piece${count === 1 ? "" : "s"}, first at ${at(first.from)}.`,
       "Check the source's head box or use a scene with a wider camera box.",
+    );
+  }
+
+  for (const { clip, scene, from, to, cut } of sceneFlashes(timeline)) {
+    if (!enabledTracks.has(clip.track)) continue;
+    const frames = to - from;
+    warn(
+      "scene_flash",
+      clip,
+      `${SCENE_NAMES[scene]} shows for ${frames} frame${frames === 1 ? "" : "s"} beside the cut at ${at(cut)}.`,
+      `Set the scene change on the cut, frame ${cut}.`,
     );
   }
 

@@ -49,6 +49,7 @@ import {
   TimelineError,
   applyAll,
   animationOrigin,
+  frameTime,
   canonicalSeconds,
   canonicalTimeline,
   clipEnd,
@@ -935,23 +936,31 @@ export function createTimelineRoutes(
           retired: await usedClipIds(project),
         }),
     );
-    // How far each clip's content moved, so the elements timed inside it can move with it.
+    // How far each clip's content moved, so what is timed or animated inside it can move with it.
     const contentShifts = new Map(shifts);
+    const splitClipIds = new Set<string>();
     for (const clip of last.clips) {
       const origin = origins.get(clip.id);
       if (!origin || !("copyOf" in origin || "clipboardId" in origin)) continue;
       const [from, id] =
         "copyOf" in origin
-          ? [current.parsed.timeline, origin.copyOf]
+          ? [timelineBefore, origin.copyOf]
           : [snapshots.get(origin.clipboardId)!.timeline, origin.clipId];
       const source = from.clips.find((item) => item.id === id);
-      if (source)
-        contentShifts.set(
-          clip.id,
-          canonicalSeconds(
-            animationOrigin(clip, last.fps) - animationOrigin(source, from.fps),
+      if (!source) continue;
+      if ("copyOf" in origin) splitClipIds.add(source.id);
+      contentShifts.set(
+        clip.id,
+        frameTime(
+          Math.round(
+            ((animationOrigin(clip, last.fps) -
+              animationOrigin(source, from.fps)) *
+              last.fps.num) /
+              last.fps.den,
           ),
-        );
+          last.fps,
+        ),
+      );
     }
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
@@ -1251,6 +1260,8 @@ export function createTimelineRoutes(
     return {
       label,
       before: current.parsed,
+      shifts,
+      splitClipIds,
       history: {
         category: markers
           ? ("marker" as const)
@@ -1411,6 +1422,16 @@ export function createTimelineRoutes(
     ripples: boolean,
     /** Clips a ripple range may take whole from a track that only follows through sync lock. */
     rippleTakes?: ReadonlySet<string>,
+    /** Throws to stop the edit. */
+    check?: (
+      before: ParsedComposition,
+      edit: {
+        /** The seconds each clip's content moves. */
+        shifts: ReadonlyMap<string, number>;
+        /** The clips it cuts in two. */
+        splitClipIds: ReadonlySet<string>;
+      },
+    ) => void,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1425,6 +1446,7 @@ export function createTimelineRoutes(
       current,
       rippleTakes,
     );
+    check?.(current.parsed, prepared);
     return {
       ...(await prepared.save()),
       shiftedClipIds: prepared.shiftedClipIds,

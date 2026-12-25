@@ -40,6 +40,7 @@ import { followTranscript, placedCaptions } from "../captions/project";
 import {
   cutCommands,
   cutEdges,
+  keepAnimatedPieces,
   restoreCommands,
   tightenCommands,
   transcriptView,
@@ -501,6 +502,7 @@ export function createTranscriptService(
           () => commands,
           true,
           captionIds,
+          keepAnimatedPieces,
         ).catch((error: unknown) => {
           throw error instanceof TimelineError
             ? new HttpError(422, error.message)

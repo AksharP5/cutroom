@@ -12,6 +12,7 @@ import {
   rename,
   statfs,
   unlink,
+  writeFile,
 } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -27,7 +28,12 @@ import type {
   MediaImportProgress,
 } from "../../local/mediaImport";
 import { HttpError } from "../../shared/errors";
+import { isHeic } from "../../shared/media";
+import type { MediaImportResult } from "../../shared/media";
 import type { Project } from "../../shared/project";
+import { heicToJpeg, jpegName } from "../media/heic";
+import { pooled } from "../pooled";
+import { mediaRefusal } from "../timeline/media";
 import { projectStatePath, unavailableProjectFile } from "./path";
 import type { ReviewService } from "./review";
 import type { ProjectStore } from "./store";
@@ -54,7 +60,7 @@ type StagedMedia = {
   name: string;
   temp: string;
   copyBytes: bigint;
-  linked: boolean;
+  ready: boolean;
 };
 
 const directoryFlags =
@@ -121,8 +127,29 @@ export async function importMedia(
     who?: HistoryWho;
     accepts?: Parameters<typeof openImportSource>[2];
   },
-) {
+): Promise<MediaImportResult> {
   const { signal } = options;
+  signal.throwIfAborted();
+  const checked = await pooled(sources, async (source) => {
+    signal.throwIfAborted();
+    const { file, name, canonical } = await openImportSource(
+      source.path,
+      source.identity,
+      options.accepts,
+    );
+    await file.close();
+    const reason =
+      options.accepts || isHeic(name)
+        ? undefined
+        : await mediaRefusal(canonical);
+    return { source, name, reason };
+  });
+  const refused: NonNullable<MediaImportResult["invalid"]> = checked.flatMap(
+    ({ name, reason }) => (reason ? { name, reason } : []),
+  );
+  const invalid = () => (refused.length ? { invalid: refused } : {});
+  const readable = checked.filter(({ reason }) => !reason);
+  if (!readable.length) return { files: [], ...invalid() };
   signal.throwIfAborted();
   const assets = await projectStatePath(project, "assets", true);
   await mkdir(assets).catch((error: unknown) => {
@@ -136,7 +163,7 @@ export async function importMedia(
     if ((await realpath(pinned)) !== assets)
       throw new HttpError(403, "The project's assets folder changed.");
     const { dev } = await directory.stat({ bigint: true });
-    for (const source of sources) {
+    for (const { source } of readable) {
       signal.throwIfAborted();
       const original = await openImportSource(
         source.path,
@@ -147,6 +174,25 @@ export async function importMedia(
         join(pinned, `.import-${process.pid}-${randomUUID()}`),
       );
       try {
+        if (isHeic(original.name)) {
+          const photo = await heicToJpeg(await original.file.readFile());
+          if ("reason" in photo) {
+            refused.push({ name: original.name, reason: photo.reason });
+            continue;
+          }
+          staged.push({
+            source,
+            name: jpegName(original.name),
+            temp,
+            copyBytes: 0n,
+            ready: true,
+          });
+          await writeFile(temp, photo.jpeg, {
+            flag: "wx",
+            mode: Number(original.info.mode & 0o777n),
+          });
+          continue;
+        }
         const linked =
           dev === original.info.dev &&
           (await link(original.canonical, temp).then(
@@ -161,7 +207,7 @@ export async function importMedia(
           name: original.name,
           temp,
           copyBytes: linked ? 0n : original.info.size,
-          linked,
+          ready: linked,
         });
         if (linked) {
           const info = await lstat(temp, { bigint: true });
@@ -176,7 +222,8 @@ export async function importMedia(
       }
     }
 
-    const copies = staged.filter((entry) => !entry.linked);
+    if (!staged.length) return { files: [], ...invalid() };
+    const copies = staged.filter((entry) => !entry.ready);
     if (copies.length) {
       await onCopyQueue(async () => {
         signal.throwIfAborted();
@@ -220,7 +267,7 @@ export async function importMedia(
               throw error;
             }
             for (const file of files) paths.add(`assets/${file}`);
-            return { files: [...paths] };
+            return { files: [...paths], ...invalid() };
           },
           options.who,
           { moves: paths, category: "import" },

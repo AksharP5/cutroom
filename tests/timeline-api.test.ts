@@ -1785,7 +1785,8 @@ test("MCP reports clips left whole by auto-select razor and refuses an explicit 
         {
           clipId: "lower",
           label: "Lower third",
-          reason: expect.stringContaining("animated by its id"),
+          reason:
+            "Lower third can't be split. A script on this page uses code Cutroom can't follow, such as a loop or a function.",
         },
       ]);
       expect(edited.timeline).not.toEqual(before.timeline);
@@ -1809,7 +1810,7 @@ test("MCP reports clips left whole by auto-select razor and refuses an explicit 
     });
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused.content)).toContain(
-      "Edit it in the source instead.",
+      "A script on this page uses code Cutroom can't follow, such as a loop or a function.",
     );
     expect((await read()).timeline).toEqual(before.timeline);
   } finally {
@@ -1923,7 +1924,7 @@ for (const [name, command, expectedPicture] of [
       );
       const before = await read();
       const files = await fixture.files();
-      const reason = `Command 1 (${command.type}): Lower third on V2 can't be cut here. Turn off sync lock on V2 to ripple without it.`;
+      const reason = `Command 1 (${command.type}): Lower third on V2 can't be cut here. A script on this page uses code Cutroom can't follow, such as a loop or a function. Turn off sync lock on V2 to ripple without it.`;
       const response = await fixture.request(`${api}/commands`, "POST", {
         expectedRevision: before.revision,
         commands: [command],
@@ -3708,7 +3709,7 @@ test("what a clip holds moves with it: starts, ends and the part of a file that 
   }
 });
 
-test("a clip that holds sound is not cut in two, so the sound never plays twice", async () => {
+test("a clip that holds sound is not cut in two, and a pasted copy plays it at the new time", async () => {
   const fixture = await timelineFixture();
   try {
     const file = join(fixture.project.path, "index.html");
@@ -3736,6 +3737,34 @@ ${clip('<video src="talk.mp4" muted></video>', 1)}
       error: expect.stringContaining("It holds sound"),
     });
     expect(await readFile(file, "utf8")).toBe(html);
+    const { revision } = TimelineViewSchema.parse(
+      await (await fixture.request(`${base}/timeline`)).json(),
+    );
+    const copied = ClipboardSchema.parse(
+      await (
+        await fixture.request(`${base}/timeline/copy`, "POST", {
+          expectedRevision: revision,
+          clipIds: ["card-0"],
+        })
+      ).json(),
+    );
+    const pasted = await fixture.request(`${base}/commands`, "POST", {
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "paste",
+          clipboardId: copied.id,
+          at: 300,
+          mode: "overwrite",
+        },
+      ],
+    });
+    expect(pasted.status, await pasted.clone().text()).toBe(200);
+    const sounds = (await readFile(file, "utf8")).match(/<audio[^>]*>/g);
+    expect(sounds).toEqual([
+      '<audio src="talk.mp4" data-start="0" data-duration="8">',
+      '<audio src="talk.mp4" data-start="10" data-duration="8">',
+    ]);
     expect((await razor("card-1")).status).toBe(200);
   } finally {
     await fixture.close();

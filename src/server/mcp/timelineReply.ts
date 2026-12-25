@@ -10,6 +10,7 @@ import {
   versionSeconds,
   versionShortReason,
 } from "../../shared/timeline/versions";
+import { SCENE_NAMES, sceneFlashes } from "../../shared/timeline/scene";
 import { syncOffsets } from "../../shared/timeline/sync";
 import { sourceOutFrame, speedPoints } from "../../shared/timeline/speed";
 import type {
@@ -764,6 +765,19 @@ export function editReply(
           warning: versionShortReason(version, after.timeline.fps),
         });
     }
+  }
+  // Report a scene change that misses its cut once, on the edit that leaves it there.
+  const flashKey = ({ clip, cut }: ReturnType<typeof sceneFlashes>[number]) =>
+    `${clip.id} ${cut - clip.start}`;
+  const flashes = new Set(sceneFlashes(before.timeline).map(flashKey));
+  for (const flash of sceneFlashes(after.timeline)) {
+    if (flashes.has(flashKey(flash))) continue;
+    const { clip, scene, from, to, cut } = flash;
+    const frames = to - from;
+    warnings.push({
+      clipId: clip.id,
+      warning: `${SCENE_NAMES[scene]} shows for ${frames} frame${frames === 1 ? "" : "s"} beside the cut at frame ${cut}. Set the scene change on frame ${cut} to avoid a flash.`,
+    });
   }
   const result = {
     revision: after.revision,

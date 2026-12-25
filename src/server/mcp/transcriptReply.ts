@@ -18,7 +18,8 @@ type Range = { from?: number; to?: number };
  * tokens an agent's MCP client takes in one reply.
  */
 const WORD_DETAIL_BUDGET = 64 * 1024;
-/** A transcription's line breaks at a sentence's end or at this many words. */
+/** A transcription's line breaks at a sentence's end, after a pause this long or at this many words. */
+const LINE_PAUSE_SECONDS = 0.8;
 const LINE_WORDS = 12;
 
 const seconds = (value: number) => value.toFixed(2);
@@ -44,8 +45,9 @@ const within = (
 ) => start < to && (end > from || start >= from);
 
 /**
- * Subtitle words break where their cues do; transcribed ones at a sentence's end. Either breaks
- * where the timeline plays a word before the one ahead of it, so every line reads forward.
+ * Subtitle words break where their cues do; transcribed ones at a sentence's end, and at a pause in
+ * the recording, so a false start and its retake read apart. Either breaks where the timeline plays
+ * a word before the one ahead of it, so every line reads forward.
  */
 function lines(words: readonly Word[]) {
   const grouped: Word[][] = [];
@@ -61,7 +63,9 @@ function lines(words: readonly Word[]) {
         word.timelineStart < played) ||
       (cue !== undefined
         ? cue !== cueOf(last.id)
-        : /[.?!]$/.test(last.text) || line!.length >= LINE_WORDS);
+        : /[.?!]$/.test(last.text) ||
+          word.start - last.end >= LINE_PAUSE_SECONDS ||
+          line!.length >= LINE_WORDS);
     if (breaks) {
       grouped.push([word]);
       played = null;

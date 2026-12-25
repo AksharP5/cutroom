@@ -84,10 +84,14 @@ export const useWorkspace = create(() => ({
   /**
    * Media's own import, while it is there: the files given, or the ones picked from its dialog.
    * With `place`, Media stays in the background unless the import takes a while or has a problem,
-   * and `place` gets the new files' paths once they are listed.
+   * and `place` gets the new files' paths once they are listed. The import runs until it is done.
    */
   importMedia: null as
-    ((files?: FileList, place?: (paths: string[]) => void) => void) | null,
+    | ((
+        files?: FileList,
+        place?: (paths: string[]) => Promise<unknown>,
+      ) => void)
+    | null,
   /** The open editor can refuse navigation while it holds an unsaved take. */
   beforeProjectChange: null as (() => boolean) | null,
   /**

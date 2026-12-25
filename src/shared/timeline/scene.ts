@@ -568,6 +568,36 @@ export function shownScenes(timeline: Pick<Timeline, "clips" | "sources">) {
   };
 }
 
+/** A layout this short beside a cut is a flash, not a shot someone meant. */
+const FLASH_FRAMES = 3;
+
+/**
+ * Layouts that show for a few frames between a cut and a scene change that misses it, on the camera,
+ * whose screen changes with it. `cut` is the frame the change belongs on.
+ */
+export function sceneFlashes(timeline: Pick<Timeline, "clips" | "sources">) {
+  const shown = shownScenes(timeline);
+  return timeline.clips.flatMap((clip) => {
+    const spans = clip.sceneSteps ? shown(clip) : [];
+    return [
+      { span: spans[0], next: spans[1], cut: clip.start },
+      {
+        span: spans.at(-1),
+        next: spans.at(-2),
+        cut: clip.start + clip.duration,
+      },
+    ].flatMap(({ span, next, cut }) =>
+      span?.role === "camera" &&
+      next &&
+      span.scene !== next.scene &&
+      (span.from === cut || span.to === cut) &&
+      span.to - span.from <= FLASH_FRAMES
+        ? [{ clip, scene: span.scene, from: span.from, to: span.to, cut }]
+        : [],
+    );
+  });
+}
+
 function samePlacement(clip: Placement, placed: Placement): boolean {
   if (clip.enabled !== placed.enabled) return false;
   if (!placed.enabled) return true;

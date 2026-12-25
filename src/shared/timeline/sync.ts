@@ -9,6 +9,7 @@ import {
   subtract,
 } from "./piece";
 import type { Curve, Piece, SourceMap } from "./piece";
+import { mediaName } from "../media";
 import { TimelineError } from "./errors";
 import { isAudioKind } from "./schema";
 import type { Clip, CommandInput, Fps, Timeline } from "./schema";
@@ -161,8 +162,6 @@ export function syncOffsets({
   }
 }
 
-const fileName = (src: string) => src.split("/").at(-1)!;
-
 /**
  * The files of a sync by sound: every named clip with a source and its linked partners, by file.
  * One offset moves a whole file, so each file must still play its source on one line at 1x. The
@@ -199,13 +198,13 @@ export function syncFiles(
     if (clips.some((clip) => clip.playbackRate !== 1 || clip.automation))
       throw new TimelineError(
         "unsupported",
-        `${fileName(src)} is retimed. Sync it at normal speed.`,
+        `${mediaName(src)} is retimed. Sync it at normal speed.`,
       );
     const zeros = clips.map((clip) => clip.start - clip.mediaStart! * rate);
     if (Math.max(...zeros) - Math.min(...zeros) > 0.01)
       throw new TimelineError(
         "unsupported",
-        `${fileName(src)} is cut. Sync it before cutting.`,
+        `${mediaName(src)} is cut. Sync it before cutting.`,
       );
     const pictures = clips.filter((clip) => !isAudioKind(clip.kind));
     return {

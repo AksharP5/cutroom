@@ -1,4 +1,5 @@
 import type { MediaImportProgress } from "../local/mediaImport";
+import type { MediaImportResult } from "../shared/media";
 import type { DesktopUpdateState } from "../desktop/updater";
 
 declare global {
@@ -9,7 +10,7 @@ declare global {
         projectId: string,
         files: File[],
         progress: (event: MediaImportProgress) => void,
-      ): Promise<{ files: string[] } | null>;
+      ): Promise<MediaImportResult | null>;
       cancelMediaImport(projectId: string, id: string): Promise<void>;
       exportFile(path: string, action: "open" | "reveal"): Promise<void>;
       /** Shows a file or folder in the system's file manager. */

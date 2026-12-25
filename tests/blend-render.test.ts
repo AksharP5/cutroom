@@ -5,13 +5,15 @@ import { z } from "zod";
 import { BLEND_NAMES } from "../src/shared/timeline/elementStyle";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { MIXED_GREYS } from "./blend-greys";
 import { projectFixture } from "./project-fixture";
 
 const WIDTH = 320;
 const HEIGHT = 240;
-/** Frames each blend mode holds. */
+/** Frames each blend mode, and each placement after them, holds. */
 const HOLD = 6;
 
 async function run(args: string[], input?: Uint8Array) {
@@ -34,20 +36,32 @@ const generate = (path: string, source: string, args: string[]) =>
     ...[...args, path],
   ]);
 
-/** Grey 160 over grey 96 in each mode, from the W3C compositing formulas. */
-const MIXED: Record<(typeof BLEND_NAMES)[number], number> = {
-  screen: 196,
-  add: 255,
-  lighten: 160,
-  "color-dodge": 255,
-  multiply: 60,
-  darken: 96,
-  "color-burn": 2,
-  overlay: 120,
-  "soft-light": 111,
-  "hard-light": 137,
-  difference: 64,
-};
+/** Blended pictures that do not simply fill the frame, over the footage. */
+const PLACED = [
+  {
+    name: "scaled past an edge and faded",
+    video: { style: { blend: "difference" }, scale: 0.5, x: 120, opacity: 0.6 },
+    image: { style: { blend: "add" }, opacity: 0.5 },
+  },
+  {
+    name: "cropped, off whole pixels",
+    video: {
+      style: { blend: "screen" },
+      crop: { top: 40, right: 0, bottom: 0, left: 60 },
+    },
+    image: { style: { blend: "hard-light" }, scale: 0.777, x: 3, y: -5 },
+  },
+  {
+    name: "scaled past the frame",
+    video: { style: { blend: "add" }, scale: 1.5, x: 40, opacity: 0.4 },
+    image: { style: { blend: "multiply" }, scale: 1.25 },
+  },
+  {
+    name: "under a colour adjustment",
+    video: { style: { blend: "overlay" } },
+    image: { style: { blend: "soft-light" } },
+  },
+] as const;
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "every blend mode mixes video and transparent images with the footage alike in the preview and the export",
@@ -97,7 +111,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const box = "position:absolute;inset:0;width:100%;height:100%";
       const times = (index: number) =>
         `data-start="${(index * HOLD) / 30}" data-duration="${HOLD / 30}"`;
-      const length = (BLEND_NAMES.length * HOLD) / 30;
+      const spans = BLEND_NAMES.length + PLACED.length;
+      const length = (spans * HOLD) / 30;
       await writeFile(
         inside("index.html"),
         `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}</style></head><body><main data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-fps="30" data-duration="${length}">
@@ -106,6 +121,11 @@ ${BLEND_NAMES.map(
   (name, index) =>
     `<video id="leak-${name}" muted src="leak.mp4" style="${box}" ${times(index)} data-track-index="1"></video>
 <img id="glass-${name}" class="clip" src="glass.png" style="${box}" ${times(index)} data-track-index="2">`,
+).join("\n")}
+${PLACED.map(
+  (_, index) =>
+    `<video id="placed-${index}" muted src="base.mp4" style="${box}" ${times(BLEND_NAMES.length + index)} data-track-index="1"></video>
+<img id="over-${index}" class="clip" src="glass.png" style="${box}" ${times(BLEND_NAMES.length + index)} data-track-index="2">`,
 ).join("\n")}
 </main></body></html>`,
       );
@@ -119,19 +139,37 @@ ${BLEND_NAMES.map(
           composition: "index.html",
           expectedRevision: revision,
           label: "Blend",
-          commands: BLEND_NAMES.flatMap((blend) =>
-            ["leak", "glass"].map((clip) => ({
-              type: "setClip",
-              clipId: `${clip}-${blend}`,
-              style: { blend },
-            })),
-          ),
+          commands: [
+            ...BLEND_NAMES.flatMap((blend) =>
+              ["leak", "glass"].map((clip) => ({
+                type: "setClip",
+                clipId: `${clip}-${blend}`,
+                style: { blend },
+              })),
+            ),
+            ...PLACED.flatMap(({ video, image }, index) => [
+              { type: "setClip", clipId: `placed-${index}`, ...video },
+              { type: "setClip", clipId: `over-${index}`, ...image },
+            ]),
+            {
+              type: "insert",
+              track: 3,
+              at: (spans - 1) * HOLD,
+              clip: {
+                kind: "adjustment",
+                duration: HOLD,
+                grade: { adjust: { exposure: 0.4, saturation: -1 } },
+              },
+            },
+          ],
         },
       );
       expect(edited.status, await edited.clone().text()).toBe(200);
-      expect(await readFile(inside("index.html"), "utf8")).toContain(
-        "mix-blend-mode: plus-lighter",
-      );
+      const html = await readFile(inside("index.html"), "utf8");
+      expect(html).toContain("mix-blend-mode: plus-lighter");
+      const plan = planDirectExport(html, { num: 30, den: 1 }, null);
+      expect(plan).toHaveProperty("segments");
+      expect(JSON.stringify(plan)).not.toContain('"kind":"capture"');
 
       const exported = await f.app.request(
         `/api/projects/${project.id}/export`,
@@ -139,7 +177,7 @@ ${BLEND_NAMES.map(
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            range: { start: 0, end: BLEND_NAMES.length * HOLD },
+            range: { start: 0, end: spans * HOLD },
             quality: "high",
             directory: project.path,
             filename: "blends.mp4",
@@ -152,7 +190,10 @@ ${BLEND_NAMES.map(
       const progress = await f.app.request(`/api/render/${jobId}/progress`);
       expect(await progress.text()).toContain('"status":"complete"');
 
-      for (const [index, name] of BLEND_NAMES.entries()) {
+      for (const [index, name] of [
+        ...BLEND_NAMES,
+        ...PLACED.map(({ name }) => name),
+      ].entries()) {
         const frame = index * HOLD + HOLD / 2;
         const picture = await fetch(
           `${server.url.origin}/api/projects/${project.id}/thumbnail/index.html?t=${(frame + 0.5) / 30}&format=png&output=source`,
@@ -169,11 +210,13 @@ ${BLEND_NAMES.map(
           ...["-vf", `select=eq(n\\,${frame})`, ...raw],
         ]);
         const left = (HEIGHT / 2) * WIDTH * 3 + (WIDTH / 4) * 3;
-        for (const shown of [preview, video])
-          expect(
-            Math.abs(shown[left]! - MIXED[name]),
-            `${name}: ${shown[left]}`,
-          ).toBeLessThanOrEqual(3);
+        const mode = BLEND_NAMES.find((mode) => mode === name);
+        if (mode)
+          for (const shown of [preview, video])
+            expect(
+              Math.abs(shown[left]! - MIXED_GREYS[mode]),
+              `${name}: ${shown[left]}`,
+            ).toBeLessThanOrEqual(3);
         let total = 0;
         for (let byte = 0; byte < video.length; byte++)
           total += Math.abs(video[byte]! - preview[byte]!);
