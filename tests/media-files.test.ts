@@ -252,6 +252,26 @@ test("a rename moves the file and every source reference in one undo step", asyn
   expect(await readFile(at("index.html"), "utf8")).toBe(after);
 });
 
+test("a rename leaves the other pictures in a srcset alone", async () => {
+  await writeFile(at("assets/a$&b.png"), "1x");
+  await writeFile(at("assets/wide.png"), "2x");
+  await writeFile(
+    at("compositions/intro.html"),
+    '<img srcset="../assets/a$&b.png 1x, ../assets/wide.png 2x">',
+  );
+  const response = await post("rename", {
+    path: "assets/wide.png",
+    name: "large.png",
+  });
+  expect(response.status).toBe(200);
+  expect(
+    (await readFile(at("compositions/intro.html"), "utf8")).replaceAll(
+      "&amp;",
+      "&",
+    ),
+  ).toBe('<img srcset="../assets/a$&b.png 1x, ../assets/large.png 2x">');
+});
+
 test("a rename is the owner's edit on every clip that plays the file", async () => {
   expect(
     (await post("rename", { path: "assets/my clip.mp4", name: "talk.mp4" }))
