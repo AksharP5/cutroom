@@ -56,6 +56,8 @@ const SourceLayerSchema = z.object({
       height: z.number().int().positive().optional(),
       /** The file has transparency of its own, as a logo does. */
       translucent: z.literal(true).optional(),
+      /** The plain PNG drawn in its place, when FFmpeg would show the file's own colours wrongly. */
+      painted: z.string().optional(),
     })
     .optional(),
   /**
