@@ -936,32 +936,31 @@ export function createTimelineRoutes(
           retired: await usedClipIds(project),
         }),
     );
-    // How far each new piece's content moved, so its own animation can move with it.
-    const pieceShifts = new Map<string, number>();
+    // How far each clip's content moved, so what is timed or animated inside it can move with it.
+    const contentShifts = new Map(shifts);
     const splitClipIds = new Set<string>();
-    if (origins.size) {
-      const sources = new Map(
-        timelineBefore.clips.map((clip) => [clip.id, clip]),
-      );
-      for (const clip of last.clips) {
-        const origin = origins.get(clip.id);
-        const source =
-          origin && "copyOf" in origin && sources.get(origin.copyOf);
-        if (!source) continue;
-        splitClipIds.add(source.id);
-        pieceShifts.set(
-          clip.id,
-          frameTime(
-            Math.round(
-              ((animationOrigin(clip, last.fps) -
-                animationOrigin(source, timelineBefore.fps)) *
-                last.fps.num) /
-                last.fps.den,
-            ),
-            last.fps,
+    for (const clip of last.clips) {
+      const origin = origins.get(clip.id);
+      if (!origin || !("copyOf" in origin || "clipboardId" in origin)) continue;
+      const [from, id] =
+        "copyOf" in origin
+          ? [timelineBefore, origin.copyOf]
+          : [snapshots.get(origin.clipboardId)!.timeline, origin.clipId];
+      const source = from.clips.find((item) => item.id === id);
+      if (!source) continue;
+      if ("copyOf" in origin) splitClipIds.add(source.id);
+      contentShifts.set(
+        clip.id,
+        frameTime(
+          Math.round(
+            ((animationOrigin(clip, last.fps) -
+              animationOrigin(source, from.fps)) *
+              last.fps.num) /
+              last.fps.den,
           ),
-        );
-      }
+          last.fps,
+        ),
+      );
     }
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
@@ -1065,7 +1064,7 @@ export function createTimelineRoutes(
         freezeExports,
         format,
         readBack,
-        pieceShifts,
+        format ? undefined : contentShifts,
       ),
       resized,
       size ?? frame,
