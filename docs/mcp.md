@@ -558,7 +558,7 @@ The edit is one undo step, and the matte job runs after it. Setting `{"mode": "r
 
 To put words behind the subject, place the video on V1, a title on V2 and the same stretch of video on V3. Remove the background on V3 only. At the timeline's size and rate, `export_start` can composite the cutout over the title in MP4 without whole-frame capture.
 
-`matte_status` reports the model (`ready`, `missing` with `bytes`, `downloading`, `failed`, or `no-runtime` when the ONNX runtime is not installed, with the command that installs it in `error`), every matte job in the project with its progress, and each video clip's `background`. Poll it when you need the cutout before rendering; an export waits for missing mattes by itself. `matte_cancel` stops a job and keeps the frames already made; the clip stays `mode: "remove"` until set back. `matte_download` fetches the 168 MB model, once, and always asks first.
+`matte_status` reports the model (`ready`, `missing` with `bytes`, `downloading`, `failed`, or `no-runtime` when the ONNX runtime is not installed, with the command that installs it in `error`), every matte job in the project with its progress, and each video clip's `background`. Poll it when you need the cutout before rendering; an export waits for missing mattes by itself. `timeline_view` and `export_frame` show the cutout once the clip is `ready`. Before that, `timeline_view` shows the original picture and adds a line such as `Background still shown on V3: assets/talk.mp4 is not cut out in this frame.`, and `export_frame` refuses the frame. `matte_cancel` stops a job and keeps the frames already made; the clip stays `mode: "remove"` until set back. `matte_download` fetches the 168 MB model, once, and always asks first.
 
 ### Transitions
 
