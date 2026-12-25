@@ -12,7 +12,7 @@ import {
 } from "../../shared/timeline/versions";
 import { usePipeline } from "../pipeline/setting";
 import { auditionPicture } from "./preview";
-import { editTimeline, useTimeline } from "./timeline";
+import { editTimeline, stillOpen, useTimeline } from "./timeline";
 import { transport, useTransport } from "./transport";
 import { PLAYBACK_START_LEAD_SECONDS } from "./viewerHandoff";
 import { api } from "../api";
@@ -76,11 +76,13 @@ export async function addMediaVersion(
   clip: Clip,
   path: string,
 ) {
+  const { composition } = useTimeline.getState();
   try {
     const marks = await api(
       `/projects/${encodeURIComponent(projectId)}/source-marks?path=${encodeURIComponent(path)}`,
       SourceViewSchema,
     );
+    if (!stillOpen(composition)) return;
     const state = useTimeline.getState();
     const kind = mediaKind(path)?.kind;
     if (
