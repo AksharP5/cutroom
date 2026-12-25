@@ -141,7 +141,7 @@ The timeline marks a clip's keyframes with diamonds along the foot of its body, 
 
 - Click a diamond to move the playhead to it.
 - Drag it along the clip to retime the keyframes on that frame as one undo step; Esc during the drag puts it back. A keyframe cannot move onto another of the same property or off the clip.
-- Right-click it to set the ease of the keyframes on its frame (Linear, Ease in, Ease out, Ease in and out, or Hold, which keeps the value until the next keyframe) or to delete them. A held keyframe is drawn square. An ease shapes the motion from its keyframe to the next. An agent can also give a keyframe a custom curve, which plays and exports the same way.
+- Right-click it to set the ease of the keyframes on its frame (Linear, Ease in, Ease out, Ease in and out, or Hold, which keeps the value until the next keyframe) or to delete them. A held keyframe is drawn square. An ease shapes the motion from its keyframe to the next.
 
 To work on one property at a time, open the clip: press the arrow beside its name, or Shift+C with the clip selected. A row opens under its track for each property it animates, in place of the diamonds on the clip.
 
@@ -150,6 +150,8 @@ To work on one property at a time, open the clip: press the arrow beside its nam
 - Comma and period move the selection a frame, or five with Shift.
 - Ctrl+C and Ctrl+V paste the selection at the playhead with its spacing, on this clip or another selected one. Ctrl+X cuts it.
 - Delete removes it, and right-click sets its ease. While keyframes are selected these keys leave the clip alone; Esc goes back to the clip.
+
+To shape the motion between two keyframes, press the line between them, or choose Edit curve from the first one's right-click menu. Pick an ease, or drag either handle to draw your own curve: across for time, up for how far it has moved. A handle past the upper line overshoots and comes back. The picture follows as you drag, Esc puts the curve back, and a change shapes every selected keyframe.
 
 Each change is one undo step. One clip is open at a time, and Shift+C or the arrow closes it.
 

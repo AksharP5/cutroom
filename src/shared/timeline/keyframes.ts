@@ -101,7 +101,7 @@ const CLEARED = {
 } satisfies Record<KeyframeProperty, Partial<Clip>>;
 
 /** CSS easing for each named ease, applied from a keyframe to the next. */
-const EASE_CURVES = {
+export const EASE_CURVES = {
   linear: [0, 0, 1, 1],
   "ease-in": [0.42, 0, 1, 1],
   "ease-out": [0, 0, 0.58, 1],
@@ -455,6 +455,30 @@ export function moveKeyframe<P extends KeyframeProperty>(
       )
       .sort((a, b) => a.frame - b.frame),
   );
+}
+
+/** The clip with one ease on the keyframes `picked` answers true for. */
+export function easeKeyframes(
+  clip: Clip,
+  picked: (property: KeyframeProperty, frame: number) => boolean,
+  ease: KeyframeEase,
+): Clip {
+  const tracks = tracksOf(clip);
+  const eased = <P extends KeyframeProperty>(property: P): Tracks =>
+    tracks[property]
+      ? {
+          [property]: tracks[property].map((keyframe) =>
+            picked(property, keyframe.frame) ? { ...keyframe, ease } : keyframe,
+          ),
+        }
+      : {};
+  return {
+    ...clip,
+    keyframes: KEYFRAME_PROPERTIES.reduce<Tracks>(
+      (all, property) => ({ ...all, ...eased(property) }),
+      {},
+    ),
+  };
 }
 
 /** Keyframes on a clip whose first frame moves `by` frames later in its content. */
