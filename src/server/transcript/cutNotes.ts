@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { isMissing, projectStatePath } from "../projects/path";
@@ -51,9 +52,10 @@ export async function readCutNotes(project: Project): Promise<CutNotes> {
 
 /** Runs inside the project's mutation, so reads and writes never interleave. */
 export async function writeCutNotes(project: Project, notes: CutNotes) {
-  await mkdir(await projectStatePath(project, ".cutroom", true), {
-    recursive: true,
-  });
+  await mkdirWithinProjectAsync(
+    project.path,
+    await projectStatePath(project, ".cutroom", true),
+  );
   const path = await projectStatePath(project, CUT_NOTES_PATH, true);
   const temporary = `${path}.${randomUUID()}.tmp`;
   await writeFile(temporary, `${JSON.stringify(notes)}\n`);

@@ -1,6 +1,7 @@
 import { replaceFileAtomically } from "@hyperframes/core/atomic-file";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { isMissing, projectStatePath } from "./path";
@@ -30,7 +31,7 @@ export async function recordHistorySkip(
   log: readonly { id: string }[],
 ) {
   const file = await projectStatePath(project, path, true);
-  await mkdir(dirname(file), { recursive: true });
+  await mkdirWithinProjectAsync(project.path, dirname(file));
   const live = new Set(log.map((entry) => entry.id));
   const entries = [...skipped, id].filter((entry) => live.has(entry));
   await replaceFileAtomically(

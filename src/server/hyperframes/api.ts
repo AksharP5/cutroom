@@ -44,7 +44,7 @@ import {
   rebaseSceneMediaSources,
 } from "../projects/sceneSources";
 import { watch } from "node:fs";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { readFile, realpath, stat, writeFile } from "node:fs/promises";
 import {
   dirname,
   extname,
@@ -56,6 +56,7 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -1050,7 +1051,7 @@ export function createHyperframesApi(
           .catch(() => frame.text())}`,
       );
     const directory = await projectStatePath(project, ".cutroom/renders", true);
-    await mkdir(directory, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, directory);
     const name = exportFilename(project.name).replace(
       /\.mp4$/,
       ` ${timecode.replaceAll(":", "-")}.png`,
@@ -1207,7 +1208,7 @@ export function createHyperframesApi(
       );
     const defaultDirectory = await projectStatePath(project, "renders", true);
     if (cutroom.directory === defaultDirectory)
-      await mkdir(defaultDirectory, { recursive: true });
+      await mkdirWithinProjectAsync(project.path, defaultDirectory);
     const directory = await realpath(cutroom.directory);
     const frames = cutroom.range ?? { start: 0, end: timeline.duration };
     const names = sidecarNames(cutroom.filename, cutroom);
