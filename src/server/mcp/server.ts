@@ -924,12 +924,21 @@ export function createMcpServer(options: McpOptions = {}) {
       {
         description:
           action === "undo"
-            ? "Undo this session's most recent applied edit, or select one of its edits by entryId."
+            ? "Undo this session's most recent applied edit, or select one of its edits by entryId. When later edits of this session are in the way, the refusal has conflict.undoTogether: pass its entryId and withEntries to undo them all together. Another author's edit in the way is named, and never undone."
             : "Redo this session's most recently undone edit, or pass the exact undo entryId.",
         inputSchema: {
           ...project,
           entryId: z.string().optional(),
           requestId: z.uuid().optional(),
+          ...(action === "undo" && {
+            withEntries: z
+              .array(z.string())
+              .min(1)
+              .optional()
+              .describe(
+                "The later edits to undo with entryId, exactly as conflict.undoTogether lists them",
+              ),
+          }),
         },
         annotations: edit,
       },
