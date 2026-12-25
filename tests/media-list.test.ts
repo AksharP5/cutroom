@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listMedia } from "../src/server/projects/media";
+import { createProjectRoutes } from "../src/server/projects/routes";
+import { projectViews } from "../src/server/projects/view";
 import { projectFixture } from "./project-fixture";
 
 test("Footage lists each file once per timeline, however many clips cut it", async () => {
@@ -42,6 +44,48 @@ test("Footage lists each file once per timeline, however many clips cut it", asy
       ["index.html", "music.wav", "music.wav", "audio", 1],
       ["index.html", "talk.mp4", "talk.mp4", "video", 962],
     ]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("Footage starts editing proxies only for videos the open timeline plays", async () => {
+  const fixture = await projectFixture();
+  try {
+    const project = await fixture.store.create({ name: "Two timelines" });
+    const page = (id: string, body: string) =>
+      writeFile(
+        join(project.path, `${id}.html`),
+        `<html><body><main data-composition-id="${id}" data-duration="2">${body}</main></body></html>`,
+      );
+    const video = (id: string) =>
+      `<video id="${id}" src="${id}.mov" data-start="0" data-duration="1"></video>`;
+    await page(
+      "index",
+      `${video("main")}<div data-composition-src="scene.html" data-start="1" data-duration="1"></div>`,
+    );
+    await page("scene", video("nested"));
+    await page("promo", video("other"));
+    for (const file of ["main.mov", "nested.mov", "other.mov"])
+      await writeFile(join(project.path, file), "media");
+    const started: string[] = [];
+    const routes = createProjectRoutes(
+      fixture.store,
+      fixture.review,
+      undefined,
+      async (_, path) => {
+        started.push(path);
+        return null;
+      },
+    );
+    const list = async () => {
+      started.length = 0;
+      await routes.request(`/projects/${project.id}/media`);
+      return started.toSorted();
+    };
+    expect(await list()).toEqual(["main.mov", "nested.mov"]);
+    await projectViews.saveOpen(project, "promo.html");
+    expect(await list()).toEqual(["other.mov"]);
   } finally {
     await fixture.close();
   }

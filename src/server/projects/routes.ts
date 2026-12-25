@@ -76,6 +76,7 @@ import {
   renameTimeline,
   timelineName,
 } from "./timelines";
+import { playedCompositions } from "./sceneSources";
 import { projectViews } from "./view";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
@@ -261,10 +262,17 @@ export function createProjectRoutes(
     for (const file of media)
       if (named.get(`${file.sourceFile}\0${file.label}`)! > 1)
         file.label = file.mediaPath;
+    // Asking for a video's proxy starts making it, so only the open timeline's are asked for.
+    const played = await playedCompositions(
+      project.path,
+      (await projectViews.readOpen(project)) ?? "index.html",
+    );
     const videos = [
       ...new Set(
         media.flatMap((clip) =>
-          clip.kind === "video" ? [clip.mediaPath] : [],
+          clip.kind === "video" && played.has(clip.sourceFile)
+            ? [clip.mediaPath]
+            : [],
         ),
       ),
     ];
