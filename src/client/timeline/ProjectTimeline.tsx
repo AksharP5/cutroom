@@ -29,7 +29,7 @@ import {
   editKeys,
   editedPlayhead,
 } from "../edit/keys";
-import { placeImported } from "../edit/placeMedia";
+import { placeImported, playheadPlacementFrame } from "../edit/placeMedia";
 import { useTextEdit } from "../edit/preview";
 import { showSource, useSource } from "../edit/source";
 import { pendingBatchLabel } from "../edit/reviewChanges";
@@ -411,7 +411,13 @@ export function ProjectTimeline({
     action: Exclude<Parameters<typeof clipboardEdit>[1], "copy">,
   ) => {
     revealTimeline();
-    clipboardEdit(projectId, action, clock.frame());
+    clipboardEdit(
+      projectId,
+      action,
+      action === "overwrite" || action === "insert"
+        ? playheadPlacementFrame()
+        : clock.frame(),
+    );
   };
   const chooseDestination = ({
     kind,

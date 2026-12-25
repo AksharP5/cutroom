@@ -2681,6 +2681,7 @@ export function clipboardEdit(
   const epoch = currentRefusalEpoch();
   const clipIds = [...selection.ids];
   const seen = view?.timeline;
+  const afterEnd = !!seen?.duration && at === seen.duration;
   const made = Promise.withResolvers<void>();
   if (action !== "copy") {
     const editing = { projectId, made: made.promise };
@@ -2835,12 +2836,15 @@ export function clipboardEdit(
           );
         return;
       }
+      let saved = () => {};
       await edit(
         projectId,
         "Pasted clips",
         () => [{ type: "paste", clipboardId, at, mode: action }],
         undefined,
-        (_timeline, _commands, origins) => {
+        (timeline, _commands, origins) => {
+          // The playhead stays at the end, so another paste goes after this one.
+          if (afterEnd) saved = transport.follow(timeline.duration);
           // Destination heads and tails are new pieces too; select only the clipboard copies.
           const ids = new Set(
             [...origins].flatMap(([id, origin]) =>
@@ -2853,7 +2857,7 @@ export function clipboardEdit(
         },
         undefined,
         { epoch, target: { frame: at } },
-      );
+      ).finally(() => saved());
     })
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
