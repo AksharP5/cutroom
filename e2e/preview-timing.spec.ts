@@ -1371,7 +1371,7 @@ async function scriptCut(
   markup = "",
   quietEdge = false,
 ) {
-  const { project, edit } = await fixture(request, page, markup, "", {
+  const { project, edit, read } = await fixture(request, page, markup, "", {
     pipeline: true,
     audio: quietEdge
       ? "aevalsrc=if(between(t\\,0.412\\,0.456)\\,0\\,0.2*sin(880*PI*t)):s=48000:d=10"
@@ -1399,7 +1399,7 @@ async function scriptCut(
   );
   const picture = page.locator("iframe[data-live]").contentFrame();
   const cut = panel.getByRole("button", { name: "Cut", exact: true });
-  return { picture, cut, play, url, panel, project, edit };
+  return { picture, cut, play, url, panel, project, edit, read };
 }
 
 for (const [next, title] of [
@@ -1551,49 +1551,57 @@ for (const [next, title] of [
     }
   });
 
-test("a Script cut and its Undo show their caption with the picture, before the preview has the edit", async ({
-  page,
-  request,
-}) => {
-  const { cut, panel, picture, project, url } = await scriptCut(request, page);
-  const { transcripts } = TranscriptListSchema.parse(
-    await (await request.get(url)).json(),
-  );
-  const captions = await request.post(
-    `/api/cutroom/projects/${project.id}/captions`,
-    { data: { action: "generate", transcriptId: transcripts[0]!.id } },
-  );
-  expect(captions.ok(), await captions.text()).toBe(true);
-  const caption = picture.locator(".caption-group:visible");
-  await expect(caption).toHaveText("First Second");
-  await page.reload();
-  await page.getByRole("button", { name: "Script", exact: true }).click();
-  await panel.getByRole("button", { name: "First", exact: true }).click();
-  await waitForPreview(page, { timing: true });
-  await expect(caption).toHaveText("First Second");
-  const shown = await live(page);
+for (const razored of [false, true])
+  test(`a Script cut and its Undo show ${razored ? "razored captions" : "their caption"} with the picture, before the preview has the edit`, async ({
+    page,
+    request,
+  }) => {
+    const opened = await scriptCut(request, page);
+    const { cut, panel, picture, project, url } = opened;
+    const { transcripts } = TranscriptListSchema.parse(
+      await (await request.get(url)).json(),
+    );
+    const captions = await request.post(
+      `/api/cutroom/projects/${project.id}/captions`,
+      { data: { action: "generate", transcriptId: transcripts[0]!.id } },
+    );
+    expect(captions.ok(), await captions.text()).toBe(true);
+    if (razored) {
+      const { clips } = (await opened.read()).timeline;
+      const { id } = clips.find((clip) => clip.captions)!;
+      await opened.edit([{ type: "split", clipIds: [id], at: 9 }]);
+    }
+    const line = picture.locator("[data-cutroom-caption-line]");
+    const caption = picture.locator(".caption-group:visible");
+    await expect(caption).toHaveText("First Second");
+    await page.reload();
+    await page.getByRole("button", { name: "Script", exact: true }).click();
+    await panel.getByRole("button", { name: "First", exact: true }).click();
+    await waitForPreview(page, { timing: true });
+    await expect(caption).toHaveText("First Second");
+    const shown = await live(page);
 
-  for (const [edit, text] of [
-    [() => cut.click(), "Second"],
-    [() => page.keyboard.press("Control+z"), "First Second"],
-  ] as const) {
-    const hold = Promise.withResolvers<void>();
-    await page.route(/cutroom-timing=1/, async (route) => {
-      await hold.promise;
-      await route.continue();
-    });
-    const before = await token(page);
-    await edit();
-    await expect(caption).toHaveText(text);
-    await expect(picture.locator("[data-cutroom-caption-line]")).toHaveCount(1);
-    hold.resolve();
-    await waitForPreview(page, { after: before });
-    await expect(caption).toHaveText(text);
-    await expect(picture.locator("[data-cutroom-caption-line]")).toHaveCount(0);
-    await page.unroute(/cutroom-timing=1/);
-  }
-  expect(await live(page)).toBe(shown);
-});
+    for (const [edit, text] of [
+      [() => cut.click(), "Second"],
+      [() => page.keyboard.press("Control+z"), "First Second"],
+    ] as const) {
+      const hold = Promise.withResolvers<void>();
+      await page.route(/cutroom-timing=1/, async (route) => {
+        await hold.promise;
+        await route.continue();
+      });
+      const before = await token(page);
+      await edit();
+      await expect(caption).toHaveText(text);
+      await expect(line).not.toHaveCount(0);
+      hold.resolve();
+      await waitForPreview(page, { after: before });
+      await expect(caption).toHaveText(text);
+      await expect(line).toHaveCount(0);
+      await page.unroute(/cutroom-timing=1/);
+    }
+    if (!razored) expect(await live(page)).toBe(shown);
+  });
 
 test("a Script cut made while the project opens shows on the page already opening", async ({
   page,

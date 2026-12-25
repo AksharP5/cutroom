@@ -38,16 +38,17 @@ export function captionLinesAt(
   { composition, timeline: { clips, fps } }: TimelineView,
   frame: number,
 ): ShownCaptionLine[] | null {
-  const shown = captions.map(({ file, lines }) => {
-    const clip = clips.find(
-      (clip) =>
-        clip.captions &&
-        clip.src &&
-        localMediaPath(composition, clip.src) === file,
+  const shown = captions.map(({ file, spans, lines }) => {
+    const [clip, other] = clips.filter(
+      ({ captions, src, start, duration }) =>
+        captions &&
+        src &&
+        localMediaPath(composition, src) === file &&
+        frame >= start &&
+        frame < start + duration,
     );
-    if (!clip) return null;
-    if (frame < clip.start || frame >= clip.start + clip.duration)
-      return { file, html: null, at: 0 };
+    if (!clip) return { file, html: null, at: 0 };
+    if (other) return null;
     const time = frameTime(frame - clip.start, fps) + (clip.mediaStart ?? 0);
     // As the runtime shows clips: a boundary within a thousandth of a frame is on that frame.
     const edge = time + frameTime(1e-3, fps);
@@ -55,10 +56,9 @@ export function captionLinesAt(
       ({ start, duration }) => start <= edge && edge < start + duration,
     );
     if (line) return { file, html: line.html, at: time - line.start };
-    const between =
-      lines.some(({ start }) => start > edge) &&
-      lines.some(({ start }) => start <= edge);
-    return between ? { file, html: null, at: 0 } : null;
+    return spans.some(([from, to]) => from <= edge && edge < to)
+      ? { file, html: null, at: 0 }
+      : null;
   });
   return shown.every((line) => line !== null) && shown.length ? shown : null;
 }

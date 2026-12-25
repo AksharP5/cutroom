@@ -5209,10 +5209,6 @@ function installPreviewBridge(
               typeof line.at !== "number"
             )
               continue;
-            const stages = document.querySelectorAll(
-              `[data-composition-file="${CSS.escape(line.file)}"] .caption-stage`,
-            );
-            if (stages.length !== 1) continue;
             const template = document.createElement("template");
             if (typeof line.html === "string") template.innerHTML = line.html;
             const group = template.content.firstElementChild;
@@ -5227,8 +5223,15 @@ function installPreviewBridge(
             shown.setAttribute("data-cutroom-caption-line", "");
             shown.style.setProperty("animation", "none");
             shown.style.setProperty("--cutroom-caption-t", `${line.at}s`);
-            stages[0]!.append(shown);
-            captionLines.add(shown);
+            // A file razored into several clips has a stage in each, and the edit can have moved
+            // which of them is at the playhead. This page shows one of them at a time.
+            for (const stage of document.querySelectorAll(
+              `[data-composition-file="${CSS.escape(line.file)}"] .caption-stage`,
+            )) {
+              const copy = document.importNode(shown, true);
+              stage.append(copy);
+              captionLines.add(copy);
+            }
           }
           return;
         }
