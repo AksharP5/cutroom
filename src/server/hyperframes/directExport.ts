@@ -52,6 +52,7 @@ import {
   contentRect,
   cropSize,
   placeOnFrame,
+  seeThrough,
   visibleRect,
   wholePixels,
 } from "./directPlacement.ts";
@@ -476,39 +477,129 @@ const gradeFilters = (cubes: string[], cutout = false) =>
     : [];
 
 /**
+ * One number per frame as an expression of `counter`, which counts those frames from `first`: cubics,
+ * each as long as it stays within `error` of every value it stands for. A term per frame would
+ * outgrow a command line.
+ */
+function curve(
+  values: number[],
+  counter: string,
+  first: number,
+  error = 0.005,
+) {
+  const spans: { from: number; text: string }[] = [];
+  for (let from = 0; from < values.length;) {
+    let text = "";
+    let to = from;
+    while (to < values.length) {
+      const next = cubic(values, from, to, error);
+      if (!next) break;
+      text = next(counter, first + from);
+      to++;
+    }
+    spans.push({ from, text });
+    from = to;
+  }
+  const pick = (from: number, to: number): string => {
+    if (to - from === 1) return spans[from]!.text;
+    const mid = (from + to) >>> 1;
+    return `if(lt(${counter}\\,${first + spans[mid]!.from})\\,${pick(from, mid)}\\,${pick(mid, to)})`;
+  };
+  return pick(0, spans.length);
+}
+
+/** The cubic through four of the values from `from` to `to`, or null when it strays from another. */
+function cubic(values: number[], from: number, to: number, error: number) {
+  const length = to - from;
+  const nodes = [
+    ...new Set([0, 1, 2, 3].map((n) => Math.round((n * length) / 3))),
+  ];
+  // Newton's divided differences.
+  const terms = nodes.map((node) => values[from + node]!);
+  for (let order = 1; order < nodes.length; order++)
+    for (let at = nodes.length - 1; at >= order; at--)
+      terms[at] =
+        (terms[at]! - terms[at - 1]!) / (nodes[at]! - nodes[at - order]!);
+  for (let at = 0; at <= length; at++) {
+    const value = terms.reduceRight(
+      (sum, term, order) => term + (at - nodes[order]!) * sum,
+      0,
+    );
+    if (Math.abs(value - values[from + at]!) > error) return null;
+  }
+  return (counter: string, origin: number) =>
+    terms.reduceRight((sum, term, order) => {
+      const number = String(Number(term.toPrecision(12)));
+      return sum
+        ? `${number}+(${counter}-${origin + nodes[order]!})*(${sum})`
+        : Number(number) || !order
+          ? number
+          : "";
+    }, "");
+}
+
+type Point = { x: number; y: number };
+/**
+ * Draws each frame with its corners where `corners` puts them for that frame: top left, top right,
+ * bottom left and bottom right. Bilinear, as the compositor samples a transformed layer.
+ */
+function warp(corners: Point[][]) {
+  // perspective counts its output frames from 1.
+  const at = [0, 1, 2, 3].flatMap((corner) =>
+    (["x", "y"] as const).map(
+      (axis) =>
+        `${axis}${corner}=${curve(
+          corners.map((frame) => frame[corner]![axis]),
+          "on",
+          1,
+        )}`,
+    ),
+  );
+  return `perspective=${at.join(":")}:sense=destination:interpolation=linear:eval=frame`;
+}
+
+/** The entry of `runs` that covers each frame of a piece, in order. */
+const perFrame = <Run extends { start: number; end: number }>(
+  runs: Run[],
+  { start, end }: { start: number; end: number },
+) =>
+  runs.flatMap((run) =>
+    Array.from(
+      {
+        length: Math.max(
+          0,
+          Math.min(run.end, end) - Math.max(run.start, start),
+        ),
+      },
+      () => run,
+    ),
+  );
+
+/**
  * A zoom's punch-in over this piece's frames, as the browser draws it: each frame's picture scaled
- * about the frame's top left and moved, its corners chosen per output frame from the zoom's runs.
- * Bilinear, as the compositor samples a transformed layer. The browser maps pixel centres and
- * `perspective` maps pixel indices, so the corners move by (scale - 1) / 2 to sample where the
- * browser does.
+ * about the frame's top left and moved.
+ * The browser maps pixel centres and `perspective` maps pixel indices, so the corners move by
+ * (scale - 1) / 2 to sample where the browser does.
  */
 function zoomFilter(
   piece: Piece,
   zoom: NonNullable<Piece["zoom"]>,
   frame: { width: number; height: number },
 ) {
-  const runs = zoom.filter(
-    ({ start, end }) => end > piece.start && start < piece.end,
+  return warp(
+    perFrame(zoom, piece).map(({ x, y, scale }) => {
+      const left = x + (scale - 1) / 2;
+      const top = y + (scale - 1) / 2;
+      const right = left + scale * frame.width;
+      const bottom = top + scale * frame.height;
+      return [
+        { x: left, y: top },
+        { x: right, y: top },
+        { x: left, y: bottom },
+        { x: right, y: bottom },
+      ];
+    }),
   );
-  type Run = (typeof runs)[number];
-  const pick = (
-    value: (run: Run) => number,
-    from = 0,
-    to = runs.length,
-  ): string => {
-    if (to - from === 1) return String(Number(value(runs[from]!).toFixed(4)));
-    const mid = (from + to) >>> 1;
-    // perspective counts its output frames from 1.
-    return `if(lt(on\\,${runs[mid]!.start - piece.start + 1})\\,${pick(value, from, mid)}\\,${pick(value, mid, to)})`;
-  };
-  const centred = (offset: number, scale: number) => offset + (scale - 1) / 2;
-  const left = pick(({ x, scale }) => centred(x, scale));
-  const top = pick(({ y, scale }) => centred(y, scale));
-  const right = pick(({ x, scale }) => centred(x, scale) + scale * frame.width);
-  const bottom = pick(
-    ({ y, scale }) => centred(y, scale) + scale * frame.height,
-  );
-  return `perspective=x0=${left}:y0=${top}:x1=${right}:y1=${top}:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}:sense=destination:interpolation=linear:eval=frame`;
 }
 
 /** One channel of each mode as CSS defines it: the picture beneath in register 0, the blended one in 1. */
@@ -540,6 +631,15 @@ function blendFilter(mode: BlendMode, opacity = 1) {
   return `lut2=c0=${channel}:c1=${channel}:c2=${channel}`;
 }
 
+/**
+ * Multiplies a picture's alpha by one opacity per frame. `eq` is the filter that takes a level per
+ * frame; a gamma a hair from 1 keeps it on its exact table, as its fast path rounds to 1%.
+ */
+const fadeAlpha = (index: number, opacities: number[]) => {
+  const opacity = curve(opacities, "n", 0, 0.0005);
+  return `split[f${index}q][g${index}q];[g${index}q]alphaextract,eq=contrast=${opacity}:brightness=(${opacity}-1)/2+0.002:gamma=1.0001:eval=frame[h${index}q];[f${index}q][h${index}q]alphamerge`;
+};
+
 /** Pixels of transparent margin around a placed picture, so resampling at its edges blends to nothing. */
 const MARGIN = 2;
 
@@ -567,6 +667,7 @@ function placed({
   fit,
   picture,
   placement,
+  moves,
   frame,
   rate,
   after,
@@ -583,6 +684,8 @@ function placed({
   fit: "contain" | "cover" | "fill";
   picture: { width: number; height: number };
   placement: Placement;
+  /** Where it sits in each frame instead, when it moves. */
+  moves?: Placement[];
   frame: { width: number; height: number };
   rate: string;
   after: string[];
@@ -613,41 +716,45 @@ function placed({
     height: Math.round((shown.bottom - content.top) / down) - y,
   };
   // Unrotated on whole pixels, it is resized to its box and laid there with no warp.
-  const target = wholePixels(placement, shown, frame);
+  const target = moves ? null : wholePixels(placement, shown, frame);
   // Resample once to about the size it is drawn at, so the warp below moves it by less than a pixel.
+  // A moving picture is shrunk to its largest size and left to the warp to enlarge, as the browser does.
+  const largest = (axis: "scaleX" | "scaleY") =>
+    moves
+      ? Math.min(1, Math.max(...moves.map((move) => move[axis])))
+      : placement[axis];
   const size = target ?? {
     width: Math.max(
       1,
-      Math.round((shown.right - shown.left) * placement.scaleX),
+      Math.round((shown.right - shown.left) * largest("scaleX")),
     ),
     height: Math.max(
       1,
-      Math.round((shown.bottom - shown.top) * placement.scaleY),
+      Math.round((shown.bottom - shown.top) * largest("scaleY")),
     ),
   };
   const canvas = {
     width: Math.max(size.width, frame.width) + 2 * MARGIN,
     height: Math.max(size.height, frame.height) + 2 * MARGIN,
   };
-  const place = placeOnFrame(placement, frame);
   // Where each canvas corner lands, in output pixel indexes: pixel i is centred on i + 0.5.
-  const corner = (x: number, y: number) => {
-    const at = place({
-      x:
-        shown.left +
-        ((x - MARGIN + 0.5) * (shown.right - shown.left)) / size.width,
-      y:
-        shown.top +
-        ((y - MARGIN + 0.5) * (shown.bottom - shown.top)) / size.height,
-    });
-    return [at.x - 0.5 + MARGIN, at.y - 0.5 + MARGIN].map((value) =>
-      value.toFixed(6),
+  const corners = (moves ?? [placement]).map((placement) => {
+    const place = placeOnFrame(placement, frame);
+    return [0, canvas.height].flatMap((y) =>
+      [0, canvas.width].map((x) => {
+        const at = place({
+          x:
+            shown.left +
+            ((x - MARGIN + 0.5) * (shown.right - shown.left)) / size.width,
+          y:
+            shown.top +
+            ((y - MARGIN + 0.5) * (shown.bottom - shown.top)) / size.height,
+        });
+        return { x: at.x - 0.5 + MARGIN, y: at.y - 0.5 + MARGIN };
+      }),
     );
-  };
-  const [x0, y0] = corner(0, 0);
-  const [x1, y1] = corner(canvas.width, 0);
-  const [x2, y2] = corner(0, canvas.height);
-  const [x3, y3] = corner(canvas.width, canvas.height);
+  });
+  const opacities = moves?.map(({ opacity }) => opacity);
   const beneath = (placement.beneath ?? "#000000").replace("#", "0x");
   // A blend reads both pictures at the frame's size, so the placed one is cut and padded to it.
   const blended = blend && onto ? { mode: blend, onto } : null;
@@ -696,7 +803,9 @@ function placed({
       ? []
       : [
           `pad=${canvas.width}:${canvas.height}:${MARGIN}:${MARGIN}:color=black@0`,
-          `perspective=x0=${x0}:y0=${y0}:x1=${x1}:y1=${y1}:x2=${x2}:y2=${y2}:x3=${x3}:y3=${y3}:sense=destination`,
+          // A still is drawn once up to here, then moved.
+          ...(moves ? hold : []),
+          warp(corners),
           `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
         ]),
     // The clip is now where it paints in the lower composite. Keep its alpha
@@ -707,7 +816,10 @@ function placed({
     ...(placement.opacity < 1 && !(blended && fills)
       ? [`colorchannelmixer=aa=${placement.opacity}`]
       : []),
-    ...hold,
+    ...(opacities?.some((opacity) => opacity < 1)
+      ? [fadeAlpha(index, opacities)]
+      : []),
+    ...(moves ? [] : hold),
   ];
   if (blended) {
     const picture = `[${index}:${stream}]${picturePart.join(",")}`;
@@ -808,6 +920,7 @@ function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
     piece.blend ||
     piece.cubes.length ||
     piece.dip ||
+    piece.moves ||
     placement.opacity < 1
   )
     return null;
@@ -983,6 +1096,12 @@ async function encodePartAttempt(
     const graded = gradeFilters(piece.cubes, piece.cutout);
     const dimmed = piece.dip ? dipFade(piece.dip, piece.start, fps) : [];
     const finish = rgb ? [] : delivered;
+    const moves =
+      piece.moves &&
+      perFrame(piece.moves, piece).map((move) => ({
+        ...piece.placement!,
+        ...move,
+      }));
     sources[index] = piece.src;
     if (piece.zoom && (piece.still || piece.placement))
       throw new Error(`${piece.src} was planned zoomed and placed.`);
@@ -999,12 +1118,13 @@ async function encodePartAttempt(
         // An adjustment grades the dimmed picture.
         ...(dimmed.length ? [...dimmed, ...adjustments] : []),
       ];
-      const early = onto || dimmed.length;
+      const early = onto || dimmed.length || moves;
       return placed({
         index,
         fit: still.fit,
         picture: { width: still.width, height: still.height },
         placement,
+        moves,
         frame,
         rate,
         after: early ? finish : [...finish, ...hold],
@@ -1136,6 +1256,7 @@ async function encodePartAttempt(
         index,
         ...fitted,
         placement: piece.placement,
+        moves,
         frame,
         rate,
         after: [...finish, ...trim],
@@ -1164,8 +1285,12 @@ async function encodePartAttempt(
     const [only] = layers;
     if (layers.length === 1)
       return draw(only!.piece, only!.input, adjustments, rgb, onto);
-    // A blend reads finished colours, so grades over the stack wait for the whole of it.
-    const over = layers.some(({ piece }) => piece.blend) ? adjustments : [];
+    // A blend or a see-through picture reads finished colours, so grades over the stack wait for the whole of it.
+    const over = layers.some(
+      ({ piece }, order) => piece.blend || (order && seeThrough(piece)),
+    )
+      ? adjustments
+      : [];
     const each = over.length ? [] : adjustments;
     const yuv =
       !rgb &&
