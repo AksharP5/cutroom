@@ -97,6 +97,7 @@ export function editAnchors(
         type === "freeze" ||
         type === "move" ||
         type === "pasteGrade" ||
+        type === "setScene" ||
         type === "setClip",
     )
   )

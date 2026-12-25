@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { anchorsChanged, editAnchors } from "../src/client/edit/anchors";
 import {
   HF_AUDIO_AUTOMATION_VERSION,
   MAX_AUTOMATION_POINTS,
@@ -5503,6 +5504,24 @@ const runsOf = (timeline: Timeline, id: string) =>
   sceneRuns(timeline, { width: 1920, height: 1080 })(
     timeline.clips.find((c) => c.id === id)!,
   );
+
+test("a scene key waiting to save is refused once someone moves the clips under it", () => {
+  const state = take([
+    clip("cam", 1, 0, 300, { src: "camera.mp4", link: "g" }),
+    clip("scr", 0, 0, 300, { src: "screen.mp4", link: "g" }),
+  ]);
+  const commands = [
+    CommandSchema.parse({ type: "setScene", from: 90, to: 180, scene: "side" }),
+  ];
+  const anchors = editAnchors(state, placeIn(state, ...commands), commands);
+  expect(anchorsChanged(anchors, { ...state, markers: [] })).toBe(false);
+  expect(
+    anchorsChanged(anchors, {
+      ...state,
+      clips: state.clips.map((c) => ({ ...c, start: c.start + 30 })),
+    }),
+  ).toBe(true);
+});
 
 test("setScene places both angles of a side by side only inside the range, without cutting the take", () => {
   const state = take([
