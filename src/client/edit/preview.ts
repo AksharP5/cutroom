@@ -484,12 +484,18 @@ export async function commitGradePreview(commit: () => Promise<boolean>) {
 
 export type MixScope = { projectId: string; composition: string };
 /** A strip's whole gain while its fader moves, Main's included; the preview makes up the rest. */
-type MixDraft = MixScope & { strip: string; volume: number };
+type MixDraft = MixScope & { strip: string } & (
+    { volume: number } | { silent: boolean }
+  );
 const mixTargets = new Set<(draft: MixDraft) => void>();
 /** Heard in the playing and incoming previews of the composition being edited. */
 export function previewMix(scope: MixScope, strip: string, volume: number) {
   const draft = { ...scope, strip, volume };
   for (const target of mixTargets) target(draft);
+}
+/** Silences a strip, or lets it sound again, without moving its fader. */
+export function silenceMix(scope: MixScope, strip: string, silent: boolean) {
+  for (const target of mixTargets) target({ ...scope, strip, silent });
 }
 
 /** Shift+D shows every clip ungraded in the viewer until pressed again. */
@@ -892,12 +898,12 @@ export function connectPreview(
   const bypass = ({ bypass }: { bypass: boolean }) => {
     send("grade-bypass", { bypass });
   };
-  const mixDraft = ({ projectId, composition, strip, volume }: MixDraft) => {
+  const mixDraft = ({ projectId, composition, ...draft }: MixDraft) => {
     if (
       projectId === mixScope.projectId &&
       composition === mixScope.composition
     )
-      send("mix-draft", { strip, volume });
+      send("mix-draft", draft);
   };
   mixTargets.add(mixDraft);
   let unwatchStripMetering = () => {};

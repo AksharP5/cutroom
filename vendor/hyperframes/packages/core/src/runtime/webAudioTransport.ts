@@ -1,5 +1,5 @@
 // Modified by Cutroom to gate auditioned media versions after their effects, and to let its mixer
-// move faders live, meter what each track sends into a bus, route clips before playback and take a
+// move faders and mute buses live, meter what each track sends into a bus, route clips before playback and take a
 // saved edit of clips still to come without restarting the mix.
 import { setRuntimeVolume } from "./runtimeVolume.js";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
@@ -951,6 +951,13 @@ export class WebAudioTransport {
   fadeFader(groupId: string | null, gain: number): void {
     const fader = groupId === null ? this._busOut : this._groups.get(groupId)?.fader;
     if (fader && this._ctx) fader.gain.setTargetAtTime(gain, this._ctx.currentTime, 0.004);
+  }
+
+  /** Cutroom mutes a bus before the edit is saved, leaving its fader at the saved level. */
+  silenceGroup(groupId: string, silent: boolean): void {
+    const group = this._groups.get(groupId);
+    if (group && this._ctx)
+      group.muteGain.gain.setTargetAtTime(silent ? 0 : 1, this._ctx.currentTime, 0.004);
   }
 
   /** Where automation holds each of these groups' faders now. */
