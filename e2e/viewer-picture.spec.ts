@@ -8,6 +8,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import type { CommandInput } from "../src/shared/timeline/schema";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 
@@ -32,9 +33,7 @@ const numberIn = (rgba: Uint8Array) => {
 
 /** The ordinal the viewer's resting picture carries. */
 async function shownLabel(page: Page) {
-  const png = (await page.locator(".edit-picture").screenshot()).toString(
-    "base64",
-  );
+  const png = (await capture(page.locator(".edit-picture"))).toString("base64");
   return page.evaluate(async (png) => {
     const bitmap = await createImageBitmap(
       new Blob([Uint8Array.from(atob(png), (char) => char.charCodeAt(0))], {

@@ -218,6 +218,7 @@ function TightenPauses({
 }) {
   const saved = useWorkspace((state) => state.tightenLeave);
   const [draft, setDraft] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
   const leave = draft ?? saved;
   const rate = useFps();
   const [included, setIncluded] = useState({ opening: false, ending: false });
@@ -270,6 +271,8 @@ function TightenPauses({
     edges.length;
   const round = (value: number) => Math.round(value * 100) / 100;
   if (!gaps.length && !offered.length) return null;
+  // With words selected, the bar holds only what acts on them, unless the length is being set.
+  if (selectedIds && !count && draft === null && !focused) return null;
   return (
     <>
       {offered.length > 0 && (
@@ -289,7 +292,11 @@ function TightenPauses({
           ))}
         </div>
       )}
-      <div className="script-tighten">
+      <div
+        className="script-tighten"
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+      >
         <ValueCell
           axis="Leave"
           label="Pause length"
@@ -307,7 +314,7 @@ function TightenPauses({
               useWorkspace.setState({ tightenLeave: round(value) });
           }}
         />
-        {count > 0 && (
+        {count > 0 ? (
           <button
             className="text-button"
             disabled={busy}
@@ -318,6 +325,8 @@ function TightenPauses({
           >
             Tighten {count} {count === 1 ? "pause" : "pauses"}
           </button>
+        ) : (
+          <span>No pauses to tighten</span>
         )}
       </div>
     </>
@@ -940,6 +949,14 @@ export const ScriptPanel = memo(function ScriptPanel({
     focus.current = null;
   }, [active?.id]);
   useEffect(() => setCaptionEdit(null), [selected]);
+  /** Goes back to the edited word, unless the person has moved on while the edit saved. */
+  function closeCaptionEdit() {
+    setCaptionEdit(null);
+    const at = document.activeElement;
+    if (at !== document.body && !at?.closest(".script-selection-bar")) return;
+    if (focus.current)
+      buttons.current?.[focus.current.index]?.focus({ preventScroll: true });
+  }
 
   function saveLayout(change: CaptionLayout) {
     if (!activeCaptions) return;
@@ -1173,7 +1190,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       );
       setSelected((current) => (current === selected ? [] : current));
       if (input.action === "cut") setLastCut({ at: also, wordIds });
-      if (input.action === "tighten" && !saved)
+      if (input.action === "tighten" && !saved && !notices?.length)
         setNotice(`No pause is longer than ${input.leave} s.`);
       else if (notices?.length)
         setNotice(
@@ -1776,7 +1793,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                     ...(others.length
                       ? { action: "words", wordIds: edit.wordIds }
                       : { action: "word", wordId: wordId! }),
-                  }).then(() => setCaptionEdit(null)),
+                  }).then(closeCaptionEdit),
                 );
               }}
             >
@@ -1791,7 +1808,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 onKeyDown={(event) => {
                   if (event.key !== "Escape") return;
                   event.stopPropagation();
-                  setCaptionEdit(null);
+                  closeCaptionEdit();
                 }}
               />
               <button
@@ -1808,11 +1825,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               captions={activeCaptions}
               wordIds={[...selectedIds]}
               busy={busy}
-              onCancel={() => {
-                setCaptionEdit(null);
-                if (focus.current)
-                  buttons.current?.[focus.current.index]?.focus();
-              }}
+              onCancel={closeCaptionEdit}
               onApply={(transform) =>
                 run(() =>
                   editCaptions(projectId, {
@@ -1820,7 +1833,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                     transcriptId: active.id,
                     wordIds: [...selectedIds],
                     transform,
-                  }).then(() => setCaptionEdit(null)),
+                  }).then(closeCaptionEdit),
                 )
               }
             />

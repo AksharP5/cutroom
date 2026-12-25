@@ -22,18 +22,14 @@ export function addTitleCommands(
   at: number,
 ): CommandInput[] {
   const duration = toFrames(TITLE_SECONDS, timeline.fps);
-  const { track, create } = higherPlacementTrack(
+  const { track, prepare } = higherPlacementTrack(
     timeline,
     destination,
     at,
     duration,
   );
   return [
-    ...create.map(({ index, kind }): CommandInput => ({
-      type: "setTrack",
-      index,
-      kind,
-    })),
+    ...prepare,
     {
       type: "insert",
       track: track.index,
