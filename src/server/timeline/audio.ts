@@ -70,7 +70,7 @@ async function sourceOf(
   return projectPath(project, path);
 }
 
-const probe = (path: string) =>
+export const probeSound = (path: string) =>
   extractAudioMetadata(path).catch((error: unknown) => {
     throw new HttpError(
       422,
@@ -117,11 +117,19 @@ async function run(
 }
 
 /**
- * The source a clip's sound plays, mono at the analysis rate and at the source's own speed.
+ * The source a clip's sound plays, mono at `rate` and at the source's own speed.
  * Paths and numbers are the only things FFmpeg is given.
  */
-async function decode(path: string, sound: SourceWindow) {
-  const read = exactAudioRead(sound.from, sound.seconds, await probe(path));
+export async function decodeSound(
+  path: string,
+  sound: SourceWindow,
+  rate = ANALYSIS_RATE,
+) {
+  const read = exactAudioRead(
+    sound.from,
+    sound.seconds,
+    await probeSound(path),
+  );
   const { stdout } = await run(
     [
       "-v",
@@ -136,7 +144,7 @@ async function decode(path: string, sound: SourceWindow) {
       "-ac",
       "1",
       "-ar",
-      String(ANALYSIS_RATE),
+      String(rate),
       "-f",
       "f32le",
       "pipe:1",
@@ -193,7 +201,7 @@ async function decodeClips(
   }
   const samples: Float32Array[] = [];
   await pooled(reads, async ({ path, from, to, pieces }) => {
-    const all = await decode(path, { from, seconds: to - from });
+    const all = await decodeSound(path, { from, seconds: to - from });
     for (const { index, sound } of pieces) {
       const start = Math.round((sound.from - from) * ANALYSIS_RATE);
       samples[index] = all.subarray(
@@ -260,7 +268,7 @@ async function measureLevels(
     const outputs: string[] = [];
     for (const [i, clip] of batch.entries()) {
       const path = await sourceOf(project, composition, clip);
-      const file = await probe(path);
+      const file = await probeSound(path);
       const { from, seconds } = soundWindow(clip, fps);
       const read = exactAudioRead(from, seconds, file);
       inputs.push(...localMediaInputOptions, ...read.input, "-i", path);

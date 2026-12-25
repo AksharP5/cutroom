@@ -10,6 +10,7 @@ import {
   nameStrip,
 } from "./mix";
 import type { GainDrag } from "./mix";
+import type { BeatsOf } from "../../shared/timeline/beats";
 import { audioGainToText, gainTimesLane } from "@hyperframes/core/audio-gain";
 import { sampleAutomationLane } from "@hyperframes/core/audio-automation";
 import {
@@ -127,6 +128,7 @@ export interface LaneGestureOptions {
   linkedSelection: boolean;
   tool: Tool;
   snapping: boolean;
+  beats: BeatsOf | null;
   lanes: RefObject<HTMLDivElement | null>;
   viewport: RefObject<TimelineViewport | null>;
   bodies: RefObject<Bodies | null>;
@@ -394,6 +396,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const hoverTargets = useRef<{
     timeline: Timeline;
     playhead: number;
+    beats: BeatsOf | null;
     frames: SnapTarget[];
   } | null>(null);
   const snapLine = useRef<HTMLElement>(null);
@@ -1729,6 +1732,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         new Set(active.named.map((clip) => clip.id)),
         active.origin,
         latest.current.playhead(),
+        latest.current.beats,
       );
       drag.current = active;
       gain.current = null;
@@ -2228,14 +2232,25 @@ export function useLaneGestures(options: LaneGestureOptions) {
       return;
     }
     const frame = playhead();
+    const { beats } = latest.current;
     if (
       hoverTargets.current?.timeline !== timeline ||
-      hoverTargets.current.playhead !== frame
+      hoverTargets.current.playhead !== frame ||
+      hoverTargets.current.beats !== beats
     )
       hoverTargets.current = {
         timeline,
         playhead: frame,
-        frames: snapTargets(timeline, frame),
+        beats,
+        frames: snapTargets(
+          timeline,
+          frame,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          beats,
+        ),
       };
     const cut = bladePreview(
       timeline,
@@ -2407,6 +2422,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       selected.ids,
       exactFrameAt(event.clientX),
       playhead(),
+      latest.current.beats,
     );
     const heldIds =
       intent.kind === "move" || intent.kind === "slide"
@@ -2768,6 +2784,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         snapping,
         create,
         mode,
+        latest.current.beats,
       ),
     };
   }
@@ -2798,7 +2815,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
         at:
           snapping && !timeline.clips.length
             ? 0
-            : snapDrop(timeline, frameAt(event.clientX), playhead(), snapping),
+            : snapDrop(
+                timeline,
+                frameAt(event.clientX),
+                playhead(),
+                snapping,
+                latest.current.beats,
+              ),
         mode: event.shiftKey && command ? "insert" : "overwrite",
       },
     };

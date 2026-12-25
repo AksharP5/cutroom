@@ -513,6 +513,16 @@ const cutroomTools: Record<
     kind: "edit",
     object: () => "loudness",
   },
+  beats_read: {
+    verb: read,
+    kind: "project",
+    object: () => "the beats in the music",
+  },
+  beats_edit: {
+    verb: edited,
+    kind: "edit",
+    object: () => "the beats in the music",
+  },
   clip_versions_set: {
     verb: ["Added versions to", "Adding versions to", "Add versions to"],
     kind: "edit",

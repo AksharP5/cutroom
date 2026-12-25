@@ -485,6 +485,8 @@ export async function createProjectStore(options: {
         incomplete: (recorded) => {
           if (!finished && !recorded.size) return false;
           for (const [path, changes] of scope.changes) {
+            // A moved file rewritten in place starts from nothing at its new path.
+            if (options?.moves?.has(path)) continue;
             const before = changes[0]?.before;
             const after = changes.at(-1)?.after;
             if (before === after) continue;

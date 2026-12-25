@@ -30,6 +30,7 @@ import type { Project } from "../../shared/project";
 import { TimelineError } from "../../shared/timeline/errors";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { compositionScope, parseComposition } from "../timeline/composition";
+import { beatFilePath } from "../beats/beats";
 import { compositionSources } from "./media";
 import { mediaRemoveLabel, mediaTrashPath } from "./mediaTrash";
 import { isMissing, projectStatePath, projectWritePath } from "./path";
@@ -323,6 +324,30 @@ export async function renameMedia(
         moves.push({
           absolute: file.companion.absolute,
           destination: exportAbsolute,
+        });
+      }
+      const beats = beatFilePath(file.canonical);
+      const beatsAbsolute = await projectWritePath(project, beats, {
+        allowMissing: true,
+      });
+      const renamedBeats = beatFilePath(
+        posix.join(posix.dirname(file.canonical), input.name),
+      );
+      const renamedBeatsAbsolute = await projectWritePath(
+        project,
+        renamedBeats,
+        { allowMissing: true },
+      );
+      if (
+        (await exists(beatsAbsolute)) &&
+        !(await exists(renamedBeatsAbsolute))
+      ) {
+        names.set(beats, renamedBeats);
+        historyPaths.add(beats);
+        historyPaths.add(renamedBeats);
+        moves.push({
+          absolute: beatsAbsolute,
+          destination: renamedBeatsAbsolute,
         });
       }
       const edits = await referenceEdits(
