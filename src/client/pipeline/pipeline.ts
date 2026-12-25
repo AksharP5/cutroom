@@ -5,7 +5,12 @@ import {
   PipelineResponseSchema,
 } from "../../shared/pipeline";
 import type { FootageColour, PipelinePlan } from "../../shared/pipeline";
-import type { Clip, TimelineView, Version } from "../../shared/timeline/schema";
+import type {
+  Clip,
+  Fps,
+  TimelineView,
+  Version,
+} from "../../shared/timeline/schema";
 import {
   activeVersion,
   auditionNeighbours,
@@ -105,6 +110,45 @@ const laneFor = (source: Source, index: number) => {
 /** Playing, frames of lookahead before a clip comes into view, and its opening frames. */
 const LOOKAHEAD = 45;
 const OPENING = 12;
+/**
+ * Playing, how far ahead one more clip may be prepared. An opening far past its keyframe takes
+ * longer to decode, so it starts a frame earlier for each frame before it.
+ */
+const EARLIEST = 180;
+/** Frames decoded ahead when the playing decoder goes on across a cut, to cover the skipped ones. */
+const RUN_UP = 24;
+
+/**
+ * Seconds of a file a cut can skip that its playing decoder always goes on across. Two decoders at
+ * work slow each other down on a weak machine, more than their speed so far tells.
+ */
+const SHORT = 0.75;
+
+/**
+ * The cut from one part of a file to a later one, when its playing decoder should go on across it
+ * rather than hand over to the other. Going on decodes each frame once. Handing over has both
+ * decode the whole way, so it is only for a long cut that would hold the picture otherwise.
+ */
+const cutAcross = (
+  found: Source,
+  { layer, after }: Appearance,
+  framesLeft: number,
+  fps: Fps,
+) => {
+  if (!after) return null;
+  const last = indexAt(found, after.time, after.source());
+  const next = indexAt(found, layer.time, layer.source());
+  if (next < last) return null;
+  const spare = found.lanes.find((lane) => lane !== found.playing)!;
+  const held = found.playing.holdAcross(
+    { last, next },
+    found.playing.room(RUN_UP),
+  );
+  const other = spare.secondsTo(next) - (framesLeft * fps.den) / fps.num;
+  return layer.time - after.time <= SHORT || held <= Math.max(0, other)
+    ? { last, next }
+    : null;
+};
 /** At rest, how far ahead the next clip to come into view is prepared: an edit often shows it. */
 const NEXT = 300;
 const PREPARED = 3;
@@ -536,6 +580,7 @@ export function attachPipeline(
         return asking;
       },
     };
+    opened.set(path, found);
     if (!pictures)
       void indexed.then((late) => {
         if (!late || signal.aborted) return;
@@ -545,6 +590,8 @@ export function attachPipeline(
     return found;
   });
   const source = (src: string) => sources.get(pathOf(src));
+  /** The sources that are ready to draw. */
+  const opened = new Map<string, Source>();
 
   const closeSource = ({ lanes, proxy }: Source) => {
     for (const lane of lanes) lane.close();
@@ -554,6 +601,7 @@ export function attachPipeline(
     pictureSources.remove(path);
     media.remove(path);
     scrubs.remove(path);
+    opened.delete(path);
     void sources.remove(path)?.then(closeSource, () => {});
   };
   const discardFootage = (path: string) => {
@@ -1463,14 +1511,34 @@ export function attachPipeline(
       closeMattes();
     }
     if (!isCurrent()) return;
-    for (const { found, lane, index } of frames) {
+    for (const [at, { found, lane, index }] of frames.entries()) {
       if (moving) continue;
       if (found) found.playing = lane;
+      const ending =
+        playing &&
+        found &&
+        appearing(view, frame, EARLIEST).find(
+          ({ after }) => after?.clip.id === layers![at]!.clip.id,
+        );
+      const cut = ending
+        ? cutAcross(found, ending, ending.frame - frame, view.timeline.fps)
+        : null;
+      lane.playAcross(cut);
       // Decode on from the frame shown, so Play and repeated keyboard trims start from frames in
       // hand, not from the keyframe.
-      lane.prefetch(index + 1, index + lane.room(8));
+      lane.prefetch(index + 1, index + lane.room(cut ? RUN_UP : 8));
     }
-    if (playing) prepare(view, frame, LOOKAHEAD, OPENING);
+    if (playing)
+      prepare(
+        view,
+        frame,
+        LOOKAHEAD,
+        OPENING,
+        new Set(frames.map(({ lane }) => lane)),
+        // One file on screen leaves its other decoder room. Several share what the machine has.
+        new Set(frames.map(({ found }) => found)).size < 2 ||
+          frames.every(({ lane }) => lane.keepsUp),
+      );
     else if (!moving) prepare(view, frame, NEXT, PREPARED);
   };
 
@@ -1482,24 +1550,15 @@ export function attachPipeline(
     list: Appearance[];
     handBacks: number[];
   } | null = null;
-  /**
-   * Decodes the openings of clips that come into view within `span` frames, whether they start
-   * or what covered them ends, on the lane the playhead is not on.
-   */
-  const prepare = (
-    view: TimelineView,
-    frame: number,
-    span: number,
-    count: number,
-  ) => {
-    if (!plan) return;
+  const appearing = (view: TimelineView, frame: number, reach: number) => {
+    if (!plan) return [];
     if (
       upcoming?.view !== view ||
       upcoming.plan !== plan ||
       frame < upcoming.from ||
-      frame + span > upcoming.to
+      frame + reach > upcoming.to
     ) {
-      const to = frame + Math.max(span, NEXT);
+      const to = frame + NEXT;
       upcoming = {
         view,
         plan,
@@ -1509,16 +1568,39 @@ export function attachPipeline(
         handBacks: handBacks(view.timeline, plan, frame, to, drawsHtml),
       };
     }
+    return upcoming.list.filter(
+      ({ frame: at }) => at > frame && at <= frame + reach,
+    );
+  };
+  /**
+   * Decodes the openings of clips that come into view within `span` frames, whether they start
+   * or what covered them ends, on the lane the playhead is not on. `drawn` lanes are on screen.
+   */
+  const prepare = (
+    view: TimelineView,
+    frame: number,
+    span: number,
+    count: number,
+    drawn: ReadonlySet<SourceDecoder> = new Set(),
+    keepsUp = true,
+  ) => {
+    if (!plan) return;
+    const reach = count === OPENING ? EARLIEST : span;
+    const openings = appearing(view, frame, reach);
     const handsBackAt =
-      upcoming.handBacks.find((at) => at > frame && at <= frame + LOOKAHEAD) ??
+      upcoming?.handBacks.find((at) => at > frame && at <= frame + LOOKAHEAD) ??
       null;
     if (handsBackAt !== usePipeline.getState().handsBackAt)
       usePipeline.setState({ handsBackAt });
     const sources = new Set<string>();
+    const unneeded = new Map<string, SourceDecoder>();
     let preparedGrade = false;
-    for (const { frame: at, layer } of upcoming.list) {
-      if (at <= frame || at > frame + span) continue;
+    let earliest: number | null = null;
+    for (const appearance of openings) {
+      const { frame: at, layer } = appearance;
+      const early = at - frame - span;
       if (
+        early <= 0 &&
         !preparedGrade &&
         layer.clip.grade &&
         !useGradeBypass.getState().bypass
@@ -1532,20 +1614,42 @@ export function attachPipeline(
         if (key) void grades.get(key).catch(() => {});
       }
       const src = layer.clip.src!;
-      // At rest, only the next opening of each file: the spare lane holds one.
-      if (count === PREPARED && sources.has(src)) continue;
+      // Only the next opening of each file: the spare lane holds one.
+      if (sources.has(src)) continue;
+      const found = opened.get(pathOf(src));
+      if (
+        count === OPENING &&
+        found &&
+        cutAcross(found, appearance, at - frame, view.timeline.fps)
+      ) {
+        const spare = found.lanes.find((lane) => lane !== found.playing)!;
+        if (!drawn.has(spare)) unneeded.set(src, spare);
+        continue;
+      }
+      // Early, only the next cut is prepared, in each file that cuts there.
+      if (early > 0 && at !== (earliest ??= at)) break;
+      // Where the clips on screen barely decode in time, an early opening would only hold them up.
+      if (early > 0 && !keepsUp) {
+        const spare = found?.lanes.find((lane) => lane !== found.playing);
+        if (spare && !drawn.has(spare)) unneeded.set(src, spare);
+        continue;
+      }
+      unneeded.delete(src);
       sources.add(src);
       void source(src)
         .then((found) => {
           const index = indexAt(found, layer.time, layer.source());
           // The playing lane may hold it now, but drops it as the playhead moves on.
           const spare = found.lanes.find((lane) => lane !== found.playing)!;
+          if (drawn.has(spare) || early > spare.preroll(index)) return;
           spare.use();
-          if (!spare.has(index) && !spare.reaches(index))
-            spare.prefetch(index, index + spare.room(count) - 1);
+          if (!keepsUp && spare.has(index)) return;
+          const opening = spare.room(early > 0 ? PREPARED : count);
+          spare.prepare(index, index + opening - 1);
         })
         .catch(() => {});
     }
+    for (const spare of unneeded.values()) spare.abandon();
   };
 
   let planRequest = 0;
