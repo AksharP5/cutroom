@@ -1406,6 +1406,7 @@ type EncodePart = {
   encoder: EncoderOptions;
   signal: AbortSignal;
   timeout: number;
+  decodeThreads?: number;
   onFrames: (frames: number) => void;
   cache?: NonNullable<Awaited<ReturnType<typeof sourcePartCache>>>;
 };
@@ -1598,6 +1599,7 @@ async function encodePartAttempt(
     checks.set(index, decode);
     inputs[index] = [
       ...localMediaInputOptions,
+      ...(input.decodeThreads ? ["-threads", String(input.decodeThreads)] : []),
       ...decode.args,
       "-i",
       piece.path,
@@ -2056,6 +2058,8 @@ type Encoding = {
   gpu: boolean;
   /** Parts encoding at once, fewer than `PARALLEL_ENCODES` when frame capture leaves less memory. */
   encoders?: number;
+  /** Threads each source decodes on, when memory is short. FFmpeg uses one per CPU otherwise. */
+  decodeThreads?: number;
   engineConfig: EngineConfig;
   partCache?: { dir: string; projectDir: string };
   /** The title layers, which may still be capturing: parts with a title wait for them. */
@@ -2209,6 +2213,7 @@ export async function encodeSourceParts(
                     encoder: options,
                     signal,
                     timeout: input.engineConfig.ffmpegEncodeTimeout,
+                    decodeThreads: input.decodeThreads,
                     cache:
                       cache && part.pieces.every(cacheablePiece)
                         ? cache
