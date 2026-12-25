@@ -8,7 +8,11 @@ import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import { SNAP_PX } from "../timeline/gesture";
 import { isWholePath, movePath } from "../timeline/keyframeGroup";
-import { clickSelection, emptySelection } from "../timeline/selection";
+import {
+  clickSelection,
+  emptySelection,
+  keyframeKey,
+} from "../timeline/selection";
 import { useWorkspace } from "../workspace";
 import { sameValue } from "./anchors";
 import { inspectorSubject } from "./inspector/fields";
@@ -53,6 +57,8 @@ import {
   usePositionWarning,
   useTextEdit,
 } from "./preview";
+import { selectKeyframes } from "./keyframeKeys";
+import { MotionPath, pathOrigin } from "./MotionPath";
 import { openClipMenu } from "./openClipMenu";
 import { showHudAction } from "./hud";
 import {
@@ -301,6 +307,8 @@ interface Press {
   at: Offset;
   cycle: boolean;
   toggle: boolean;
+  /** The point of the selected clip's path that was pressed, and where it lies. */
+  point: { clip: Clip; frame: number; box: PictureBox } | null;
   /** Null until the preview answers what lies under the press. */
   hits: PictureHit[] | null;
   latest: {
@@ -705,6 +713,23 @@ export function PictureSelect({
       pictureBox.publish({ clipId: hit.clipId, box: hit.box });
   };
 
+  /** Goes to a pressed point's keyframe. A click selects it alone, and a drag keeps it selected. */
+  const pickPoint = (
+    { clip, frame }: NonNullable<Press["point"]>,
+    how: "click" | "add" | "drag",
+  ) => {
+    const { keyframes } = useTimeline.getState().selection;
+    const keys = new Set(keyframes?.clip === clip.id ? keyframes.keys : []);
+    const key = keyframeKey("position", frame);
+    if (how === "add") {
+      if (!keys.delete(key)) keys.add(key);
+      selectKeyframes(clip.id, keys);
+      return;
+    }
+    if (how === "click" || !keys.has(key)) selectKeyframes(clip.id, [key]);
+    transport.seek(clip.start + frame);
+  };
+
   /** Runs on every pointer event and when the preview answers, whichever comes last. */
   const act = (current: Press) => {
     if (
@@ -735,12 +760,15 @@ export function PictureSelect({
         end(true);
         return;
       }
+      const { point } = current;
       const hits = pickable(view.timeline, current.hits);
       const armed = useRecordMove.getState().clipId;
       // A take moves the clip it was readied for, whatever is drawn over it.
-      const hit = armed
-        ? (hits.find(({ clipId }) => clipId === armed) ?? null)
-        : pickHit(hits, clip?.id ?? null, current.cycle);
+      const hit = point
+        ? { clipId: point.clip.id, box: point.box, painted: true }
+        : armed
+          ? (hits.find(({ clipId }) => clipId === armed) ?? null)
+          : pickHit(hits, clip?.id ?? null, current.cycle);
       if (armed && (!moved || current.released || !hit)) {
         if (current.released) end(true);
         else current.idle = true;
@@ -748,6 +776,14 @@ export function PictureSelect({
       }
       if (!moved) {
         end(false);
+        if (point) {
+          grab();
+          pickPoint(
+            point,
+            current.toggle || current.latest.axis ? "add" : "click",
+          );
+          return;
+        }
         // A click that picks something else, or nothing, leaves the arrows with the playhead.
         // The picture takes them once the selected clip itself is grabbed.
         if (hit && hit.clipId === clip?.id && !current.toggle) grab();
@@ -764,7 +800,8 @@ export function PictureSelect({
         surface.current?.blur();
         return;
       }
-      if (target.id !== clip?.id) select(hit, false);
+      if (point) pickPoint(point, "drag");
+      else if (target.id !== clip?.id) select(hit, false);
       const from = valueAt(target, "position", playheadIn(target));
       const drag: NonNullable<Press["drag"]> = {
         timeline: current.timeline,
@@ -1093,6 +1130,21 @@ export function PictureSelect({
           x: (client.x - bounds.left) / scale.x,
           y: (client.y - bounds.top) / scale.y,
         };
+        const pressed =
+          event.target instanceof Element
+            ? event.target.closest<HTMLElement>("[data-point]")
+            : null;
+        const origin = clip && pressed && pathOrigin(clip.id);
+        let point: Press["point"] = null;
+        if (origin) {
+          const frame = Number(pressed.dataset.point);
+          const { x, y } = valueAt(clip, "position", frame);
+          point = {
+            clip,
+            frame,
+            box: { x: origin.x + x, y: origin.y + y, width: 0, height: 0 },
+          };
+        }
         event.currentTarget.setPointerCapture(event.pointerId);
         const transport = useTransport.getState();
         const current: Press = {
@@ -1105,7 +1157,8 @@ export function PictureSelect({
           at,
           cycle: event.altKey,
           toggle: event.ctrlKey || event.metaKey,
-          hits: null,
+          point,
+          hits: point && [],
           latest: {
             client,
             at: event.timeStamp,
@@ -1120,6 +1173,10 @@ export function PictureSelect({
         // The pointer rested here first, so its question may already be on the way.
         const asked = hover.current.pending;
         dropHover();
+        if (point) {
+          event.currentTarget.style.cursor = "move";
+          return;
+        }
         void (
           asked?.x === at.x && asked.y === at.y
             ? asked.hits
@@ -1171,7 +1228,7 @@ export function PictureSelect({
             useTransport.getState().state.kind === "stopped" &&
             !(
               event.target instanceof Element &&
-              event.target.closest("[data-corner]")
+              event.target.closest("[data-corner],[data-point]")
             );
           if (state.over) probe();
           else dropHover();
@@ -1376,7 +1433,8 @@ export function PictureSelect({
       <span id="edit-select-help" hidden>
         Click a clip to select it. Drag it, or click it again and use the arrow
         keys, to move it. Drag a corner to scale it, or just outside a corner to
-        rotate it. Double-click a text clip to edit its words.
+        rotate it. Drag a point on its path to move that keyframe. Double-click
+        a text clip to edit its words.
       </span>
       <div ref={guides} className="edit-select-guides" aria-hidden="true">
         <i data-axis="x" hidden />
@@ -1419,6 +1477,14 @@ export function PictureSelect({
           <b key={name} data-corner={name} />
         ))}
       </div>
+      {clip?.keyframes?.position && !recording && (
+        <MotionPath
+          clip={clip}
+          local={() => playheadIn(clip)}
+          scale={scale}
+          draggable={active && !armed && !locked}
+        />
+      )}
     </div>
   );
 }

@@ -133,6 +133,11 @@ export const PictureBoxSchema = z.object({
   height: z.number().positive().finite(),
   /** Left out for a clip with no box of its own, or one turned out of the picture's plane. */
   plane: PicturePlaneSchema.optional(),
+  /**
+   * The clip's Position as drawn here. Left out where a step of Position is not the same step
+   * across the picture: under a zoom, or inside a layer that is itself scaled or turned.
+   */
+  offset: z.object({ x: FiniteSchema, y: FiniteSchema }).optional(),
 });
 export type PictureBox = z.infer<typeof PictureBoxSchema>;
 

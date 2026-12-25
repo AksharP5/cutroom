@@ -158,6 +158,8 @@ To shape the motion between two keyframes, press the line between them, or choos
 
 Each change is one undo step. One clip is open at a time, and Shift+C or the arrow closes it.
 
+A selected clip with Position keyframes shows its path on the picture: a point for each keyframe, with a line where it moves between them. Click a point to select that keyframe and move the playhead there; Shift- or Ctrl-click adds one. Drag a point to move that keyframe. The clip goes there and follows, release saves one undo step, and Esc puts it back. A point under the clip leaves the press to the clip. The path hides while a zoom runs or another animation replaces Position.
+
 To record a move by hand:
 
 1. Put the playhead where the move starts and select the clip.
