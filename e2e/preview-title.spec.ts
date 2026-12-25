@@ -8,6 +8,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
 import { afterPaint, seekFrame } from "./position-helpers";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 import { historyStep } from "./menus";
 
@@ -125,8 +126,8 @@ async function parity(
     await paint(page);
     await seekFrame(fresh, frame);
     await paint(fresh);
-    const patched = await page.locator("iframe[data-live]").screenshot();
-    const loaded = await fresh.locator("iframe[data-live]").screenshot();
+    const patched = await capture(page.locator("iframe[data-live]"));
+    const loaded = await capture(fresh.locator("iframe[data-live]"));
     if (!patched.equals(loaded)) {
       const rendered = (tab: Page) =>
         tab
@@ -613,7 +614,7 @@ for (const failure of [
       const path = join(project.path, "index.html");
       await afterPaint(page, () =>
         readFile(path, "utf8").then((html) =>
-          writeFile(path, html.replace("line-height:1.15", "line-height:2")),
+          writeFile(path, html.replace("background:#111}", "background:#222}")),
         ),
       );
     }

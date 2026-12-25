@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  mkdir,
   open,
   readFile,
   rename,
@@ -11,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { isMissing, projectStatePath } from "../projects/path.ts";
 import {
@@ -1705,12 +1705,13 @@ async function readCachedPictures(artifact: string) {
 
 type PictureData = Omit<SourcePictures, "path">;
 async function cachePictures(
+  projectDir: string,
   directory: string,
   read: () => Promise<PictureData | null>,
   signal: AbortSignal | undefined,
 ) {
   try {
-    await mkdir(directory, { recursive: true });
+    await mkdirWithinProjectAsync(projectDir, directory);
   } catch (error) {
     if (
       error instanceof Error &&
@@ -1812,6 +1813,7 @@ export async function sourcePictures(
   const pending = (async () => {
     const data = projectDir
       ? await cachePictures(
+          projectDir,
           await projectStatePath(
             { path: projectDir },
             `.cutroom/cache/${key}`,

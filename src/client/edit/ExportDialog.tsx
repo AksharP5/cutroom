@@ -315,10 +315,10 @@ export function ExportControl({
             setDialog("hidden");
           }}
           onSetup={() => useExport.setState({ job: null, controlError: "" })}
-          onClose={() => {
+          onClose={(resolving) => {
             const job = useExport.getState().job;
             setDialog(
-              exportActive(job) || job?.status === "failed"
+              resolving || exportActive(job) || job?.status === "failed"
                 ? "hidden"
                 : "closed",
             );
@@ -436,7 +436,7 @@ function ExportDialog({
   onSetup,
   onCapture,
   onSeek,
-  onClose,
+  onClose: close,
 }: {
   visible: boolean;
   projectId: string;
@@ -444,7 +444,7 @@ function ExportDialog({
   onSetup(): void;
   onCapture(): void;
   onSeek(frame: number): void;
-  onClose(): void;
+  onClose(resolving: boolean): void;
 }) {
   const timeline = useTimeline((state) => state.view?.timeline);
   // The dialog renders the composition the editor shows.
@@ -498,6 +498,7 @@ function ExportDialog({
     resolveExport !== null && resolveExport !== "working"
       ? resolveExport
       : null;
+  const onClose = () => close(resolveExport === "working");
   const [gifLoop, setGifLoop] = useState("0");
   const [maxBitrate, setMaxBitrate] = useState("");
   const [chosenLoudness, setChosenLoudness] = useState<ExportLoudness | null>();
@@ -507,7 +508,10 @@ function ExportDialog({
   const [sizeChoice, setSizeChoice] = useState<ExportSize>("project");
   const [rate, setRate] = useState<RateChoice>("project");
   const [gpu, setGpu] = useState(true);
-  const [variableDrafts, setVariableDrafts] = useState(previewDrafts);
+  const [typedVariables, setTypedVariables] = useState<
+    ReturnType<typeof previewDrafts>
+  >({});
+  const variableDrafts = { ...previewDrafts(), ...typedVariables };
   const [gpuAvailable, setGpuAvailable] = useState<boolean | null>(
     cachedExportGpuAvailable,
   );
@@ -867,11 +871,11 @@ function ExportDialog({
       ? `Saved as ${renamed.to} because ${renamed.from} already exists.`
       : null;
   useEffect(() => {
-    if (scene !== "multiple" && (!visible || job?.status === "complete")) {
+    if (scene !== "multiple" && job?.status === "complete") {
       setScene("cut");
       setIncludeOverlays(true);
     }
-  }, [visible, job?.status, scene]);
+  }, [job?.status, scene]);
   if (!visible) return null;
   return (
     <>
@@ -1284,7 +1288,7 @@ function ExportDialog({
                 <ExportVariables
                   drafts={variableDrafts}
                   onChange={(id, value) =>
-                    setVariableDrafts((drafts) => ({ ...drafts, [id]: value }))
+                    setTypedVariables((typed) => ({ ...typed, [id]: value }))
                   }
                 />
                 <div className="export-group">

@@ -417,6 +417,81 @@ function hasVideoAudio({ tag, attrs }: SourceElement) {
   );
 }
 
+const isScene = ({ attrs }: SourceElement) =>
+  attrs["data-composition-id"] !== undefined ||
+  attrs["data-composition-src"] !== undefined;
+
+/** Whether an element inside this one plays sound. */
+const holdsSound = (
+  element: SourceElement,
+  silent: ReadonlySet<string>,
+): boolean =>
+  element.children.some(
+    (child) =>
+      ((child.tag === "audio" || hasVideoAudio(child)) &&
+        !silent.has(sourceOf(child) ?? "")) ||
+      holdsSound(child, silent),
+  );
+
+/**
+ * The timing changes for what a clip holds when its content moves by `shift` seconds. HyperFrames
+ * counts the start of an element inside a clip from the scene's start, not the clip's, and never
+ * before 0, so one that would start earlier loses that much from its beginning.
+ */
+function innerTiming(clip: SourceElement, shift: number) {
+  const found: { element: SourceElement; changes: AttributeChange[] }[] = [];
+  const visit = (element: SourceElement) => {
+    const { tag, attrs } = element;
+    const media = tag === "video" || tag === "audio";
+    const start =
+      attrs["data-start"] === undefined && media
+        ? 0
+        : parseNumeric(attrs["data-start"]);
+    if (start !== null) {
+      const next = canonicalSeconds(start + shift);
+      const early = Math.max(0, -next);
+      const changes: AttributeChange[] = [
+        ["data-start", String(Math.max(0, next))],
+      ];
+      const end = parseNumeric(attrs["data-end"]);
+      if (end !== null)
+        changes.push([
+          "data-end",
+          String(Math.max(0, canonicalSeconds(end + shift))),
+        ]);
+      if (early) {
+        const duration = parseNumeric(attrs["data-duration"]);
+        if (duration !== null && duration > early)
+          changes.push([
+            "data-duration",
+            String(canonicalSeconds(duration - early)),
+          ]);
+        if (
+          (duration !== null && duration <= early) ||
+          (end !== null && end + shift <= 0)
+        )
+          changes.push(["data-hidden", ""]);
+        if (media || isScene(element))
+          changes.push([
+            attrs["data-playback-start"] === undefined
+              ? "data-media-start"
+              : "data-playback-start",
+            String(
+              canonicalSeconds(
+                readMediaOffsetSeconds((name) => attrs[name] ?? null) +
+                  early * (parseNumeric(attrs["data-playback-rate"]) ?? 1),
+              ),
+            ),
+          ]);
+      }
+      found.push({ element, changes });
+    }
+    if (!isScene(element)) element.children.forEach(visit);
+  };
+  if (shift && !isScene(clip)) clip.children.forEach(visit);
+  return found;
+}
+
 const AUDIO_MUTED = "data-cutroom-audio-muted";
 
 /**
@@ -1694,8 +1769,19 @@ function projectMarkup(
     const transformRestriction = isAudioKind(kind)
       ? undefined
       : style.restriction;
-    if (titleReason || transformRestriction || fxError || gradeError)
+    const splitRestriction =
+      kind === "element" && holdsSound(element, silentMedia)
+        ? "It holds sound, which a second piece would play again. Put the sound on its own track in the source first."
+        : undefined;
+    if (
+      titleReason ||
+      transformRestriction ||
+      fxError ||
+      gradeError ||
+      splitRestriction
+    )
       precomputed.set(id, {
+        ...(splitRestriction && { splitRestriction }),
         ...(titleReason && { titleReason }),
         ...(transformRestriction && { transformRestriction }),
         ...(fxError && { fxRestriction: fxError }),
@@ -3299,6 +3385,7 @@ function sourceRestrictions(
         transformRestriction?: string;
         fxRestriction?: string;
         gradeRestriction?: string;
+        splitRestriction?: string;
       }
     | undefined,
   referencedIds: ReadonlySet<string>,
@@ -3313,7 +3400,9 @@ function sourceRestrictions(
   const transform = precomputed?.transformRestriction;
   const fx = precomputed?.fxRestriction;
   const grade = precomputed?.gradeRestriction;
+  const split = precomputed?.splitRestriction;
   const all = {
+    ...(split && { split }),
     ...restrictions,
     ...(title && { title }),
     ...(transform && { transform }),
@@ -3422,6 +3511,7 @@ function copyMarkup(
   hosted: (src: string) => HostedComposition,
   implicitLength: boolean | undefined,
   colorGroup: string | undefined,
+  shift: number,
   piece: SplitPiece | null = null,
 ): string {
   const element = parsed.elements.get(template.id)!;
@@ -3431,6 +3521,12 @@ function copyMarkup(
   );
   const [first, ...inner] = scanHtmlOpeningTags(source);
   const origin = element.attrs["data-sync-origin"];
+  const timing = new Map(
+    innerTiming(element, shift).map(({ element: { start }, changes }) => [
+      start - element.start,
+      changes,
+    ]),
+  );
   const changes: AttributeChange[] = [
     ["id", clip.id],
     ["data-hf-id", null],
@@ -3473,7 +3569,10 @@ function copyMarkup(
     return applyEdits(source, [
       ...attributeEdits(first!, source, changes),
       ...inner.flatMap((span) =>
-        attributeEdits(span, source, [["data-hf-id", null]]),
+        attributeEdits(span, source, [
+          ["data-hf-id", null],
+          ...(timing.get(span.start) ?? []),
+        ]),
       ),
     ]);
   const own = piece.attributes(
@@ -3496,6 +3595,7 @@ function copyMarkup(
       );
       const edits = attributeEdits(span, source, [
         ["data-hf-id", null],
+        ...(timing.get(span.start) ?? []),
         ...piece.attributes(attrs, element.start + span.start),
       ]);
       if (tag !== "script" && tag !== "style") return edits;
@@ -4649,7 +4749,7 @@ export function patchComposition(
   format?: ProjectFormat,
   /** The media facts the caller reads the written source back with, so the two reads share one projection. */
   _readBack?: Pick<ProjectionOptions, "silentMedia" | "mediaFiles">,
-  /** Seconds each new piece plays later than the content it was cut from. A piece left out stays put. */
+  /** How many seconds each clip's content moved, new pieces from what they were cut or copied from. */
   shifts: ReadonlyMap<string, number> = new Map(),
 ): string {
   const { html } = parsed;
@@ -5081,6 +5181,18 @@ export function patchComposition(
     });
   }
 
+  for (const [id, shift] of shifts) {
+    const next = current.get(id);
+    const clip = previous.get(id);
+    // New words replace everything a text clip holds.
+    if (!next || !clip || next.text !== clip.text) continue;
+    for (const { element, changes } of innerTiming(
+      parsed.elements.get(id)!,
+      shift,
+    ))
+      edits.push(...openingTagEdits(html, element, id, changes));
+  }
+
   const inserts = new Map<number, string[]>();
   const takenIds = new Set([
     ...parsed.ids,
@@ -5217,6 +5329,7 @@ export function patchComposition(
         hostedComposition,
         implicit.get(clip.id),
         colorGroup,
+        shifts.get(clip.id) ?? 0,
       );
       audioGroupAfterPass1 =
         clip.authoredAudioGroupId !== template.authoredAudioGroupId
@@ -5295,6 +5408,7 @@ export function patchComposition(
         hostedComposition,
         implicit.get(clip.id),
         colorGroup,
+        shifts.get(clip.id) ?? 0,
         piece,
       );
       audioGroupAfterPass1 =

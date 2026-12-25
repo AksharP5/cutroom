@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { posix } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { ExportLoudnessSchema } from "../../shared/export";
@@ -129,9 +130,10 @@ export function createProjectViewStore() {
         const current = await readViews(project);
         const value = update(current);
         if (value === current) return;
-        await mkdir(await projectStatePath(project, ".cutroom", true), {
-          recursive: true,
-        });
+        await mkdirWithinProjectAsync(
+          project.path,
+          await projectStatePath(project, ".cutroom", true),
+        );
         const path = await projectStatePath(project, VIEW_PATH, true);
         const temporary = `${path}.${randomUUID()}.tmp`;
         await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {

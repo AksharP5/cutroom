@@ -1337,6 +1337,77 @@ test("the first edit after opening a project keeps the picture without drawing i
   expect(await draws()).toBe(before);
 });
 
+test("a look drawn before the file listing arrives is drawn again then, not on the first edit", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const grade = JSON.stringify({ lut: { src: "look.cube", intensity: 1 } });
+  const created = await project(request, { num: 30, den: 1 }, (seconds) =>
+    [
+      `<video id="v0" src="a.mp4" muted data-start="0" data-duration="${seconds(60)}" data-media-start="0" data-track-index="0" data-color-grading='${grade}' style="${fill}"></video>`,
+      `<video id="v1" src="a.mp4" muted data-start="${seconds(60)}" data-duration="${seconds(50)}" data-media-start="2" data-track-index="0" style="${fill}"></video>`,
+    ].join("\n"),
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  await writeFile(
+    join(created.path, "look.cube"),
+    "LUT_3D_SIZE 2\n0 0 0\n0.5 0 0\n0 1 0\n0.5 1 0\n0 0 1\n0.5 0 1\n0 1 1\n0.5 1 1\n",
+  );
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    localStorage.setItem("cutroom.footagePipeline", "true");
+    const clear = WebGL2RenderingContext.prototype.clear;
+    const counts = { draws: 0 };
+    WebGL2RenderingContext.prototype.clear = function (mask) {
+      if ((this.canvas as HTMLCanvasElement).matches(".edit-pipeline"))
+        counts.draws++;
+      clear.call(this, mask);
+    };
+    Object.assign(window, { viewerDraws: counts });
+  });
+  const draws = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { viewerDraws: { draws: number } }).viewerDraws
+          .draws,
+    );
+  const listing = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.searchParams.has("mediaComposition"),
+    async (route) => {
+      await listing.promise;
+      await route.continue();
+    },
+  );
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(
+    page.locator('.edit-pipeline[data-standin="false"]'),
+  ).toHaveAttribute("data-frame", "0");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const early = await draws();
+  listing.resolve();
+  await expect.poll(draws).toBe(early + 1);
+
+  const last = (await readTimeline(request, created.id)).clips.find(
+    ({ id }) => id === "v1",
+  )!;
+  const { x, y } = await timelinePick(page, last);
+  await page.mouse.click(x, y);
+  await expect(page.locator('[data-clip-outline="v1"]')).toBeVisible();
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith("/pipeline") && response.ok(),
+  );
+  await page.keyboard.press("Delete");
+  await saved;
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await page.waitForTimeout(300);
+  expect(await draws()).toBe(early + 1);
+});
+
 test("a cutout without its matte stays on screen when the title under it is lifted and restored at rest", async ({
   page,
   request,
