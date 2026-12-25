@@ -1063,7 +1063,7 @@ export function connectPreview(
   /** The saved source whose sounds this page plays, once it is not the one it loaded. */
   let heard: string | undefined;
   /** The mix of the page's last whole update, while it plays newer sounds than that. */
-  let beneath: Omit<PreviewSounds, "sounds"> | undefined;
+  let beneath: Pick<PreviewSounds, "version" | "signature"> | undefined;
   let savedSounds: PreviewSounds | null = null;
   let soundReads = 0;
   return {

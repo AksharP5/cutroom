@@ -198,7 +198,13 @@ const takes = JSON.stringify([
 ]);
 
 test.each<
-  [name: string, before: string, after: string, files?: Record<string, string>]
+  [
+    name: string,
+    before: string,
+    after: string,
+    files?: Record<string, string>,
+    saved?: Record<string, string>,
+  ]
 >([
   ["a ripple delete", page([...ripple()[0]]), page([...ripple()[1]])],
   ["linked clips", page(linked(false)), page(linked(true))],
@@ -260,6 +266,28 @@ test.each<
     { [PROJECT_DOCUMENT_PATH]: JSON.stringify(settings(false)) },
   ],
   [
+    "a clip's new level",
+    page([...ripple()[0]]),
+    page([...ripple()[0]]).replace(
+      'id="music"',
+      'id="music" data-volume="0.5"',
+    ),
+  ],
+  [
+    "a track muted with a cut",
+    page([...ripple()[0]]),
+    page([...ripple()[1]]),
+    { [PROJECT_DOCUMENT_PATH]: JSON.stringify(settings(false)) },
+    { [PROJECT_DOCUMENT_PATH]: JSON.stringify(settings(true)) },
+  ],
+  [
+    "a track unmuted",
+    page([...ripple()[0]]),
+    page([...ripple()[0]]),
+    { [PROJECT_DOCUMENT_PATH]: JSON.stringify(settings(true)) },
+    { [PROJECT_DOCUMENT_PATH]: JSON.stringify(settings(false)) },
+  ],
+  [
     "an authored bus",
     page([
       '<hf-audio-group id="bus" data-volume="0.4"></hf-audio-group>',
@@ -296,8 +324,8 @@ test.each<
     ),
   ],
 ])("the saved sounds of %s are what a fresh page plays", async (...args) => {
-  const [, before, after, files] = args;
-  const { response, load } = await readings(before, after, files);
+  const [, before, after, files, saved] = args;
+  const { response, load } = await readings(before, after, files, saved);
   const sounds = await played(response);
   expect(sounds).toEqual((await load("fresh")).sounds);
   expect(sounds.length).toBeGreaterThan(0);
@@ -313,7 +341,6 @@ test.each<
     saved?: Record<string, string>,
   ]
 >([
-  ["a level", before, after.replace('id="c"', 'id="c" data-volume="0.5"')],
   ["a speed", before, after.replace('id="c"', 'id="c" data-playback-rate="2"')],
   ["another file", before, after.replace("media.mp4", "other.mp4")],
   [
@@ -367,13 +394,6 @@ test.each<
     { "scene.html": scene(sound("inner", 0, 4)) },
   ]),
   [
-    "a track muted with the cut",
-    before,
-    after,
-    { [PROJECT_DOCUMENT_PATH]: JSON.stringify(settings(false)) },
-    { [PROJECT_DOCUMENT_PATH]: JSON.stringify(settings(true)) },
-  ],
-  [
     "a scene file that changed",
     page([...ripple()[0], host(8)]),
     page([...ripple()[1], host(6)]),
@@ -418,6 +438,24 @@ test("an Undo gives back the loaded page's own mix, and only the page that holds
   expect(signature).toBe(loaded.signature);
   expect(await played(undone)).toEqual(loaded.sounds);
   expect((await read("another page's mix")).status).toBe(409);
+});
+
+test("only an edit to sounds alone needs no other page", async () => {
+  const camera = (start: number, volume: number) =>
+    page([
+      sound("voice", 0, 8, { volume }),
+      element("video", { id: "camera", start, duration: 4, "track-index": 0 }),
+    ]);
+  const { response, loaded, read, write } = await readings(
+    camera(0, 1),
+    camera(0, 0.5),
+  );
+  const { mix, signature } = PreviewSoundsSchema.parse(await response.json());
+  expect(signature).not.toBe(loaded.signature);
+  expect(mix?.signature).toBe(signature);
+  await write({ "index.html": camera(2, 0.5) });
+  const moved = PreviewSoundsSchema.parse(await (await read()).json());
+  expect(moved.mix).toBeNull();
 });
 
 test("an edit that changes no sound keeps the loaded page's mix", async () => {
