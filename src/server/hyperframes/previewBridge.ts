@@ -2591,9 +2591,7 @@ function installPreviewBridge(
             sound.values["data-fade-in"]
           )
             return false;
-          const template = document.createElement("template");
-          template.innerHTML = sound.html;
-          const markup = template.content.firstElementChild;
+          const markup = parseSound(sound);
           return (
             !!markup &&
             [
@@ -2670,10 +2668,13 @@ function installPreviewBridge(
     if (run) {
       const kept: HTMLMediaElement[] = [];
       let end = 0;
+      const level = next.get(run.owner);
       for (const element of [run.owner, ...run.followers]) {
         const values = next.get(element as HTMLAudioElement);
         if (
           !values ||
+          values["data-volume"] !== level?.["data-volume"] ||
+          values["data-hidden"] !== level["data-hidden"] ||
           element.dataset.start !== values["data-start"] ||
           (element.dataset.mediaStart ?? null) !== values["data-media-start"]
         )

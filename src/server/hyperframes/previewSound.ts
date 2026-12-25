@@ -14,7 +14,7 @@ import { soundSrc } from "./soundPreview";
 
 type Node = DefaultTreeAdapterTypes.Element;
 type Sound = { id: string; shape: string; node: Node };
-export type SoundRead = { rest: string; sounds: Sound[] };
+export type SoundRead = { rest: string; page: string; sounds: Sound[] };
 
 const ROOT = "index.html";
 /** What names a clip or groups it with others, which nothing plays differently for. */
@@ -60,7 +60,7 @@ const soundless = (node: Node): boolean =>
   attribute(node, "data-composition-src") === undefined &&
   children(node).every(soundless);
 
-/** What a clip plays apart from its place, automation and fades: equal for pieces of one clip. */
+/** What a clip plays apart from its place, level, automation and fades: equal for pieces of one clip. */
 const shapeOf = (node: Node) =>
   JSON.stringify(
     node.attrs
@@ -71,7 +71,8 @@ const shapeOf = (node: Node) =>
 
 /**
  * Every sound at the top of a saved timeline as its preview would play it, without compiling, and
- * a hash of all else that could be heard. Null when only a compile can say.
+ * hashes of all else that could be heard and of all else on the page. Null when only a compile can
+ * say.
  * `silentScenes` are the scene files known to hold no sound, whose hosts may move.
  */
 export function readSounds(
@@ -119,6 +120,14 @@ export function readSounds(
     if (scene !== undefined && silentScenes.has(scene)) continue;
     if (!soundless(node)) kept.push(node);
   }
+  const hash = () =>
+    createHash("sha256").update(serialize(document)).digest("hex");
+  root.childNodes = root.childNodes.filter(
+    (node) =>
+      !("tagName" in node && node.tagName === "audio") &&
+      !("value" in node && !node.value.trim()),
+  );
+  const rendered = hash();
   root.childNodes = kept;
   root.attrs = root.attrs.filter(({ name }) => name !== "data-duration");
   // No stylesheet changes what a sound plays, and generated ones follow the clips.
@@ -131,10 +140,7 @@ export function readSounds(
     for (const node of children(parent)) drop(node);
   };
   drop(document);
-  return {
-    rest: createHash("sha256").update(serialize(document)).digest("hex"),
-    sounds,
-  };
+  return { rest: hash(), page: rendered, sounds };
 }
 
 /** The scenes a page mounts whose files hold nothing that plays or runs. */
@@ -232,7 +238,7 @@ export const sameSounds = (before: SoundRead, after: SoundRead) =>
 
 /**
  * The saved timeline's sounds for a page that loaded `before`, or null when anything heard changed
- * other than where its sounds start and end, their automation and fades. `compiled` is the page's
+ * other than where its sounds start and end, their levels, automation and fades. `compiled` is the page's
  * own timing: a quick read that disagrees with its compile about any sound is not trusted.
  */
 export function savedSounds(
