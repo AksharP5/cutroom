@@ -6054,6 +6054,113 @@ export function changedFields(
   });
 }
 
+/** How much of the start, or with `end` the end, two texts share. */
+function sharedLength(a: string, b: string, end = false) {
+  let shared = 0;
+  let limit = Math.min(a.length, b.length);
+  while (shared < limit) {
+    const length = Math.ceil((shared + limit) / 2);
+    const same = end
+      ? a.slice(a.length - length) === b.slice(b.length - length)
+      : a.slice(0, length) === b.slice(0, length);
+    if (same) shared = length;
+    else limit = length - 1;
+  }
+  return shared;
+}
+
+const TIMED = " data-start=";
+
+/** Where the tag starts that holds the attribute at `at`, passing over any < inside its values. */
+function tagAround(html: string, at: number) {
+  let start = html.lastIndexOf("<", at);
+  while (
+    start > 0 &&
+    !/^<[a-z][^"]*(?:"[^"]*"[^"]*)*$/i.test(html.slice(start, at))
+  )
+    start = html.lastIndexOf("<", start - 1);
+  return start;
+}
+
+/** The page's own markup before the root, without the styles Cutroom writes there. */
+const authoredHead = (html: string) =>
+  html
+    .replace(/<style\b[^>]*\bdata-cutroom-[^>]*>[^]*?<\/style>/gi, "")
+    .replace(/<\/?head>|\s+/gi, "");
+
+/**
+ * What an edit changed: attribute names by clip id, `body` for a clip's content, `clip` for one it
+ * added or removed, and `outside` under an empty id for the page around the clips.
+ */
+export function changesBetween(
+  before: HistoryComposition,
+  after: HistoryComposition,
+) {
+  const changes = new Map<string, Set<string>>();
+  const page = new Set(
+    Object.keys({ ...before.root.attrs, ...after.root.attrs }).filter(
+      (name) =>
+        name !== "data-duration" &&
+        before.root.attrs[name] !== after.root.attrs[name],
+    ),
+  );
+  if (before.outside !== after.outside) page.add("outside");
+  if (page.size) changes.set("", page);
+  for (const { id, names, body } of changedFields(before, after))
+    changes.set(id, new Set(body ? [...names, "body"] : names));
+  for (const id of new Set([
+    ...before.elements.keys(),
+    ...after.elements.keys(),
+  ]))
+    if (before.elements.has(id) !== after.elements.has(id))
+      changes.set(id, new Set(["clip"]));
+  return changes;
+}
+
+/**
+ * What an edit changed on a page, or null when that can't be told. Only the clips around the
+ * changed text are parsed, so it is quick enough to ask of every edit in a long history.
+ */
+export function historyChanges(before: string, after: string) {
+  const pages = [before, after].map((html) => {
+    const root = /<[a-z][^>]*\sdata-composition-id\b[^>]*>/i.exec(html);
+    return (
+      root && {
+        head: html.slice(0, root.index),
+        root: root[0],
+        rest: html.slice(root.index + root[0].length),
+      }
+    );
+  });
+  const [old, edited] = pages;
+  if (!old || !edited) return null;
+  const from = sharedLength(old.rest, edited.rest);
+  const kept = Math.min(
+    sharedLength(old.rest, edited.rest, true),
+    Math.min(old.rest.length, edited.rest.length) - from,
+  );
+  const previous = old.rest.lastIndexOf(TIMED, from);
+  const first = previous < 0 ? 0 : tagAround(old.rest, previous);
+  const suffix = old.rest.slice(old.rest.length - kept);
+  let next = suffix.indexOf(TIMED);
+  while (next >= 0 && tagAround(suffix, next) < 0)
+    next = suffix.indexOf(TIMED, next + 1);
+  const unchanged = next < 0 ? 0 : suffix.length - tagAround(suffix, next);
+  const [was, now] = [old, edited].map(({ root, rest }) =>
+    historyComposition(
+      readMarkup(
+        root + rest.slice(Math.max(0, first), rest.length - unchanged),
+        "document",
+      ),
+    ),
+  );
+  if (!was || !now) return null;
+  const changes = changesBetween(was, now);
+  if (authoredHead(old.head) !== authoredHead(edited.head))
+    changes.set("", (changes.get("") ?? new Set()).add("outside"));
+  return { changes, before: was, after: now };
+}
+
 /** Clips cut from others: the clip each came from, and where the cut left it. */
 export type Pieces = Map<string, { source: string; start: number }>;
 
