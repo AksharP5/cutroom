@@ -92,6 +92,7 @@ export function structureMarkup(
     } else if (
       attributes.has("data-cutroom-video-hold") ||
       attributes.has("data-cutroom-edit-frame") ||
+      attributes.has("data-cutroom-caption-line") ||
       // The runtime draws a graded video on its own canvas and moves it beside whichever
       // element it draws above; a fresh document makes its own.
       attributes.has("data-hf-color-grading-canvas")

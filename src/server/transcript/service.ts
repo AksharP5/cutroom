@@ -36,6 +36,7 @@ import { projectPath, readSource } from "../projects/store";
 import { canonicalAssetPath, projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import { localMediaPath } from "../../shared/media";
+import { nearbyCaptions } from "../captions/nearby";
 import { followTranscript, placedCaptions } from "../captions/project";
 import {
   cutCommands,
@@ -366,6 +367,7 @@ export function createTranscriptService(
     transcriptId: string,
     input: CutWords,
     who?: HistoryWho,
+    captionTimes?: readonly number[],
   ) => {
     // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
     let review: {
@@ -535,7 +537,17 @@ export function createTranscriptService(
               [transcript.id]: [...kept, ...added],
             });
         }
-        return result(edited.timeline, edited.revision, edited.notices);
+        return {
+          ...result(edited.timeline, edited.revision, edited.notices),
+          ...(captionTimes && {
+            nearbyCaptions: await nearbyCaptions(
+              project,
+              sourceFile,
+              edited.timeline,
+              captionTimes,
+            ),
+          }),
+        };
       },
       who,
       { relabel: label },

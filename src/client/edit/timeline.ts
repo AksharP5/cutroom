@@ -72,7 +72,10 @@ import {
   heldKeyEpoch,
   showHudRefusal,
 } from "./hud";
-import { transport } from "./transport";
+import { transport, useTransport } from "./transport";
+import { keepCaptionLines } from "./nearbyCaptions";
+import { NearbyCaptionsSchema } from "../../shared/captionLines";
+import { frameTime } from "../../shared/timeline/time";
 import {
   dismissAnimationFeedback,
   showAnimationFeedback,
@@ -196,6 +199,7 @@ const HistoryReplaySchema = z.object({
     })
     .nullable(),
   view: TimelineViewSchema.nullish(),
+  nearbyCaptions: NearbyCaptionsSchema.optional(),
   history: HistorySchema.optional(),
   message: z.string().optional(),
   skipped: z.object({ id: z.string(), label: z.string() }).optional(),
@@ -2315,7 +2319,9 @@ export function stepHistory(
 
         let replay: z.output<typeof HistoryReplaySchema>;
         try {
+          const { fps, frame } = useTransport.getState();
           const request = json("POST", {
+            captionTimes: here ? [frameTime(frame, fps)] : undefined,
             entryId: expectedHistoryId,
             expectedEntryId:
               expectedHistoryId === undefined ? target : undefined,
@@ -2449,6 +2455,8 @@ export function stepHistory(
         if (view && history && isOpen(projectId, view.composition)) {
           const before = useTimeline.getState().view;
           answers.set(view.composition, view);
+          if (replay.nearbyCaptions)
+            keepCaptionLines(view.revision, replay.nearbyCaptions);
           confirmed = { projectId, view };
           if (painted && standing) {
             const before = replay.markersOnly

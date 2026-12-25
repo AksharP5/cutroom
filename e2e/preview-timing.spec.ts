@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ProjectSchema } from "../src/shared/project";
+import { ProjectSchema, TranscriptListSchema } from "../src/shared/project";
 import { PREVIEW_TIMING_TIMEOUT_MS } from "../src/shared/preview";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
@@ -1329,6 +1329,50 @@ for (const [next, title] of [
       expect(await live(page)).toBe(original);
     }
   });
+
+test("a Script cut and its Undo show their caption with the picture, before the preview has the edit", async ({
+  page,
+  request,
+}) => {
+  const { cut, panel, picture, project, url } = await scriptCut(request, page);
+  const { transcripts } = TranscriptListSchema.parse(
+    await (await request.get(url)).json(),
+  );
+  const captions = await request.post(
+    `/api/cutroom/projects/${project.id}/captions`,
+    { data: { action: "generate", transcriptId: transcripts[0]!.id } },
+  );
+  expect(captions.ok(), await captions.text()).toBe(true);
+  const caption = picture.locator(".caption-group:visible");
+  await expect(caption).toHaveText("First Second");
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await panel.getByRole("button", { name: "First", exact: true }).click();
+  await waitForPreview(page, { timing: true });
+  await expect(caption).toHaveText("First Second");
+  const shown = await live(page);
+
+  for (const [edit, text] of [
+    [() => cut.click(), "Second"],
+    [() => page.keyboard.press("Control+z"), "First Second"],
+  ] as const) {
+    const hold = Promise.withResolvers<void>();
+    await page.route(/cutroom-timing=1/, async (route) => {
+      await hold.promise;
+      await route.continue();
+    });
+    const before = await token(page);
+    await edit();
+    await expect(caption).toHaveText(text);
+    await expect(picture.locator("[data-cutroom-caption-line]")).toHaveCount(1);
+    hold.resolve();
+    await waitForPreview(page, { after: before });
+    await expect(caption).toHaveText(text);
+    await expect(picture.locator("[data-cutroom-caption-line]")).toHaveCount(0);
+    await page.unroute(/cutroom-timing=1/);
+  }
+  expect(await live(page)).toBe(shown);
+});
 
 test("Play after an immediate Script Undo accepts the restored picture without a watcher hash", async ({
   page,

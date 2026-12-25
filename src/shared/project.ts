@@ -8,6 +8,7 @@ import { z } from "zod";
 import { TimelineSettingsSchema } from "./timeline/schema";
 import { JobStateSchema } from "./jobs";
 import { CaptionHandEditSchema } from "./captions";
+import { NearbyCaptionsSchema } from "./captionLines";
 
 export const PROJECT_DOCUMENT_PATH = "cutroom.json";
 
@@ -134,6 +135,7 @@ export const TranscriptEditSchema = TranscriptViewSchema.extend({
     }),
   ),
   notices: z.array(z.string()).optional(),
+  nearbyCaptions: NearbyCaptionsSchema.optional(),
 });
 /** A project's scripts as the timeline plays them, and the compositions whose timeline can't be read. */
 export const TranscriptListSchema = z.object({
