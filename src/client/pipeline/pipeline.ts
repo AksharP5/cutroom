@@ -38,7 +38,7 @@ import { createCompositor, pictureLayer } from "./compositor";
 import type { FootagePicture } from "../edit/preview";
 import type { DrawGrade, Layer } from "./compositor";
 import { SourceDecoder, nextDraw } from "./decoder";
-import { openRanges, readVideoTrack } from "./mp4";
+import { FragmentedVideoError, openRanges, readVideoTrack } from "./mp4";
 import {
   appearances,
   clipOwner,
@@ -477,7 +477,9 @@ export function attachPipeline(
       }
       if (!response.ok) throw error;
       return openSource(url, signal, {
-        allowInitialDelay: /\.mkv$/i.test(path),
+        // A rewrapped copy starts when its source does.
+        allowInitialDelay:
+          /\.mkv$/i.test(path) || error instanceof FragmentedVideoError,
       });
     });
     // A long recording's first scan takes seconds. Draw its frames at their own times until
