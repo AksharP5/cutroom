@@ -543,12 +543,17 @@ function installPreviewBridge(
           after: null,
         }),
       );
-    // Words being typed are not saved, so the comparison reads the saved ones.
+    // Words being typed and looks being tried are not saved, so the comparison reads the saved ones.
     const typed = [...savedWords].map(([element, saved]) => {
       const nodes = [...element.childNodes];
       element.replaceChildren(...saved);
       return () => element.replaceChildren(...nodes);
     });
+    for (const [element, saved] of looks) {
+      const style = element.getAttribute("style");
+      restoreStyle(element, saved);
+      typed.push(() => restoreStyle(element, style));
+    }
     try {
       return structure(document.documentElement, {
         omit: lookStandIn,
@@ -592,6 +597,8 @@ function installPreviewBridge(
   };
   const clipElement = (id: string) =>
     document.querySelector(`[data-hf-cutroom-clip-id="${CSS.escape(id)}"]`);
+  const partElement = (clip: Element | null, part: string) =>
+    clip?.querySelector(`[data-hf-cutroom-part="${CSS.escape(part)}"]`) ?? null;
   /**
    * The look is lifted out of clips, so it has no clip marker. Before the first look is saved, its
    * draft grades a stand-in layer above every track that the saved document replaces.
@@ -901,15 +908,34 @@ function installPreviewBridge(
     if (!style) keyframeOriginals.delete(element);
     scheduleBox();
   };
+  /** Each part whose look is being drafted, with its saved inline style. */
+  const looks = new Map<Element, string | null>();
+  const writeLook = (
+    clipId: string,
+    partId: string,
+    style: Map<string, string | null> | null,
+  ) => {
+    const element = partElement(clipElement(clipId), partId);
+    if (!(element instanceof HTMLElement || element instanceof SVGElement))
+      return;
+    const saved = looks.has(element)
+      ? looks.get(element)!
+      : element.getAttribute("style");
+    if (looks.delete(element)) restoreStyle(element, saved);
+    if (style) {
+      looks.set(element, saved);
+      for (const [property, value] of style)
+        element.style.setProperty(property, value);
+    }
+    scheduleBox();
+  };
   const writeWords = (
     clipId: string,
     text: string | null,
     layerId: string | undefined,
   ) => {
     const clip = clipElement(clipId);
-    const element = layerId
-      ? clip?.querySelector(`#${CSS.escape(layerId)}`)
-      : clip;
+    const element = layerId ? partElement(clip, layerId) : clip;
     if (!element) return;
     const saved = savedWords.get(element) ?? [...element.childNodes];
     if (text === null) {
@@ -1034,6 +1060,8 @@ function installPreviewBridge(
     if (gradeBypass) writeGradeBypass();
   };
   let observedClip: string | null = null;
+  /** The part of the observed clip whose box is followed instead of the clip's. */
+  let observedPart: string | null = null;
   let observedText: string | null = null;
   /** The clip's saved transform longhands, which the warning compares while no draft shows. */
   let observedTransform: TransformCss | null = null;
@@ -1559,7 +1587,13 @@ function installPreviewBridge(
     performance.clearMeasures("cutroom:clip-box");
     for (const { clipId, box } of moved)
       parent.postMessage(
-        { source: "cutroom-preview", type: "clip-box", clipId, box },
+        {
+          source: "cutroom-preview",
+          type: "clip-box",
+          clipId,
+          partId: clipId === observedClip ? observedPart : null,
+          box,
+        },
         "*",
       );
   };
@@ -1633,8 +1667,16 @@ function installPreviewBridge(
     boxFrame = 0;
     boxAnimations = [];
     boxClips.clear();
-    for (const clipId of clipIds)
-      boxClips.set(clipId, { element: clipElement(clipId), posted: null });
+    for (const clipId of clipIds) {
+      const clip = clipElement(clipId);
+      boxClips.set(clipId, {
+        element:
+          observedPart && clipId === observedClip
+            ? partElement(clip, observedPart)
+            : clip,
+        posted: null,
+      });
+    }
     for (const ancestor of boxAncestors())
       boxMutations.observe(ancestor, {
         attributes: true,
@@ -1815,7 +1857,7 @@ function installPreviewBridge(
    */
   const clipsAt = (x: number, y: number) => {
     const root = document.querySelector("[data-composition-id]");
-    const hits = new Map<Element, boolean>();
+    const hits = new Map<Element, { painted: boolean; part: Element | null }>();
     const styles = new Map<Element, CSSStyleDeclaration>();
     const styleOf = (element: Element) => {
       let style = styles.get(element);
@@ -1857,10 +1899,17 @@ function installPreviewBridge(
           : element;
         const clip = source?.closest("[data-hf-cutroom-clip-id]");
         if (!clip) continue;
-        hits.set(clip, hits.get(clip) || paintsAt(element, x, y, styleOf));
+        if (hits.get(clip)?.painted) continue;
+        const painted = paintsAt(element, x, y, styleOf);
+        const part = painted ? source!.closest("[data-hf-cutroom-part]") : null;
+        hits.set(clip, {
+          painted,
+          part: part && clip.contains(part) ? part : null,
+        });
       }
-      return [...hits].flatMap(([clip, painted]) => {
+      return [...hits].flatMap(([clip, { painted, part }]) => {
         const box = boxOf(clip);
+        const partBox = part && boxOf(part);
         // The bars beside a fitted picture are not part of it, so what lies under them is hit.
         const media =
           clip instanceof HTMLVideoElement || clip instanceof HTMLImageElement;
@@ -1879,6 +1928,12 @@ function installPreviewBridge(
               {
                 clipId: clip.getAttribute("data-hf-cutroom-clip-id")!,
                 painted,
+                ...(partBox && {
+                  part: {
+                    id: part.getAttribute("data-hf-cutroom-part")!,
+                    box: partBox,
+                  },
+                }),
                 box,
               },
             ]
@@ -5701,6 +5756,10 @@ function installPreviewBridge(
           )
             return;
           observedClip = data.clipId;
+          observedPart =
+            "partId" in data && typeof data.partId === "string"
+              ? data.partId
+              : null;
           observedText = data.text;
           observedTransform =
             ("transform" in data ? transformCss(data.transform) : null) ?? null;
@@ -5807,6 +5866,29 @@ function installPreviewBridge(
             "layerId" in data && typeof data.layerId === "string"
               ? data.layerId
               : undefined,
+          );
+          return;
+        }
+        case "look": {
+          if (
+            !("clipId" in data) ||
+            typeof data.clipId !== "string" ||
+            !("partId" in data) ||
+            typeof data.partId !== "string" ||
+            !("style" in data) ||
+            typeof data.style !== "object"
+          )
+            return;
+          writeLook(
+            data.clipId,
+            data.partId,
+            data.style &&
+              new Map(
+                Object.entries(data.style).filter(
+                  (entry): entry is [string, string | null] =>
+                    entry[1] === null || typeof entry[1] === "string",
+                ),
+              ),
           );
           return;
         }
@@ -7382,6 +7464,10 @@ function installPreviewBridge(
   addEventListener("message", receive);
 }
 
+const CLIP_IDENTITY = "data-hf-cutroom-clip-id";
+/** An element inside a graphic, by the address `inspectLayerText` gives it. */
+const PART_IDENTITY = "data-hf-cutroom-part";
+
 /** Bind the source timeline's identities before compilation's generated HF ids can rename them.
  * The compiler and this adapter use the same HF stamping function. Our data-hf marker is excluded
  * from its content hash, so it cannot change the runtime's identities or animation targets.
@@ -7392,7 +7478,7 @@ export function withPreviewClipIdentities(
   scope: CompositionScope = "document",
   mediaLengths: ReadonlyMap<string, number> = new Map(),
 ) {
-  let locations: Map<number, string>;
+  let locations: ReturnType<typeof compositionClipLocations>;
   try {
     locations = compositionClipLocations(source, scope, mediaLengths);
   } catch (error) {
@@ -7413,15 +7499,17 @@ export function withPreviewClipIdentities(
   };
   const mark = (
     html: string,
-    identify: (node: DefaultTreeAdapterTypes.Element) => string | undefined,
+    identify: (
+      node: DefaultTreeAdapterTypes.Element,
+    ) => readonly [name: string, id: string] | undefined,
   ) => {
     const edits: { at: number; end: number; text: string }[] = [];
     visit(compositionDocument(html, scope).childNodes, (node) => {
-      const id = identify(node);
+      const identity = identify(node);
       const start = node.sourceCodeLocation?.startTag;
-      if (!id || !start) return;
-      const existing =
-        node.sourceCodeLocation?.attrs?.["data-hf-cutroom-clip-id"];
+      if (!identity || !start) return;
+      const [name, id] = identity;
+      const existing = node.sourceCodeLocation?.attrs?.[name];
       const at = start.startOffset + node.tagName.length + 1;
       const value = id
         .replaceAll("&", "&amp;")
@@ -7430,23 +7518,32 @@ export function withPreviewClipIdentities(
       edits.push({
         at: existing?.startOffset ?? at,
         end: existing?.endOffset ?? at,
-        text: `${existing ? "" : " "}data-hf-cutroom-clip-id="${value}"`,
+        text: `${existing ? "" : " "}${name}="${value}"`,
       });
     });
     return applyPreviewEdits(html, edits);
   };
-  const marked = mark(source, (node) =>
-    locations.get(node.sourceCodeLocation?.startOffset ?? -1),
-  );
+  const marked = mark(source, (node) => {
+    const at = node.sourceCodeLocation?.startOffset ?? -1;
+    const clip = locations.clips.get(at);
+    if (clip !== undefined) return [CLIP_IDENTITY, clip];
+    const part = locations.parts.get(at);
+    return part === undefined ? undefined : [PART_IDENTITY, part];
+  });
   if (source === html) return marked;
-  const identities = new Map<string, (string | undefined)[]>();
+  const identities = new Map<
+    string,
+    (readonly [name: string, id: string] | undefined)[]
+  >();
   visit(parse(ensureHfIds(marked)).childNodes, (node) => {
     const attrs = new Map(node.attrs.map(({ name, value }) => [name, value]));
-    const id = attrs.get("data-hf-cutroom-clip-id");
     const hfId = attrs.get("data-hf-id");
     if (hfId) {
+      const name = [CLIP_IDENTITY, PART_IDENTITY].find((name) =>
+        attrs.has(name),
+      );
       const matches = identities.get(hfId) ?? [];
-      matches.push(id);
+      matches.push(name ? [name, attrs.get(name)!] : undefined);
       identities.set(hfId, matches);
     }
   });

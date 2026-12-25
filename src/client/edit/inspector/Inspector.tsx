@@ -36,6 +36,7 @@ import {
 import { showToast, useWorkspace } from "../../workspace";
 import { editTimeline, loadTimeline, useTimeline } from "../timeline";
 import { openClip } from "../compositions";
+import { useClipParts, useKeptPart } from "../parts";
 import { formatTimecode } from "../../../shared/timeline/timecode";
 import { TimecodeText } from "../../components/TimecodeText";
 import { combinedGainText, inspectorSubject, timingCommands } from "./fields";
@@ -49,6 +50,7 @@ import { AudioGroupRouting } from "./AudioGroupRouting";
 import { FadeRow, MuteRow } from "./SoundRows";
 import { TextField } from "./TextField";
 import { LayerTextFields } from "./LayerTextFields";
+import { PartSection, PartsList } from "./PartSection";
 import { TitleSection } from "./TitleSection";
 import { isTitle } from "../../../shared/timeline/title";
 import { clipName } from "../../../shared/timeline/labels";
@@ -468,15 +470,32 @@ export function Inspector({
     );
   };
   const warning = usePositionWarning((state) => state.warning);
+  const pickedPart =
+    clip && selection.part?.clip === clip.id ? selection.part.id : null;
+  // Plain words hold no parts of their own.
+  const graphic =
+    clip?.kind === "element" &&
+    !clip.adjustment &&
+    !isTitle(clip) &&
+    (clip.text === null || !!clip.sourceRestrictions?.text);
+  const parts = useClipParts({
+    projectId,
+    composition: view?.composition ?? "",
+    clipId: clip && open && (graphic || pickedPart !== null) ? clip.id : null,
+    revision: view?.revision ?? "",
+  });
+  useKeptPart(clip?.id ?? null, selection.part, parts);
   useEffect(() => {
     observePosition(
       clip && !isAudioKind(clip.kind) ? clip.id : null,
       clip?.sourceRestrictions?.text ? null : (clip?.text ?? null),
       clip ?? null,
+      pickedPart,
     );
   }, [
     projectId,
     clip?.id,
+    pickedPart,
     clip?.text,
     clip?.sourceRestrictions?.text,
     clip?.scaleX,
@@ -491,6 +510,7 @@ export function Inspector({
     // A scene's fields load from its file; its Scene variables section takes the request.
     if (textEdit === clip?.id && clip.kind === "composition" && clip.src)
       return;
+    if (textEdit === clip?.id && pickedPart !== null && !parts.snapshot) return;
     // The section opens first; its field exists on the next pass.
     if (textEdit === clip?.id && !textOpen) {
       setTextOpen(true);
@@ -514,6 +534,8 @@ export function Inspector({
     clip?.kind,
     clip?.src,
     textOpen,
+    pickedPart,
+    parts.snapshot,
   ]);
   // A ramp you can't see is the bug: Timing opens the first time a ramped clip is selected.
   const ramped = !!clip && hasRamp(clip);
@@ -627,7 +649,13 @@ export function Inspector({
       key={clip.id}
       value={clip.text}
       disabled={track?.track.locked}
-      reason={clip.sourceRestrictions?.text}
+      reason={
+        parts.snapshot?.parts.some(
+          ({ text, reason }) => text !== null && reason === null,
+        )
+          ? "These words are in several parts. Choose one below to edit it."
+          : clip.sourceRestrictions?.text
+      }
       onDraft={(text) => previewText(clip.id, text)}
       onCommit={(text) => {
         void commitTextPreview(() =>
@@ -730,6 +758,18 @@ export function Inspector({
           lookOpen={lookOpen}
           onLookToggle={setLookOpen}
         />
+      ) : pickedPart !== null ? (
+        <PartSection
+          projectId={projectId}
+          clipId={clip.id}
+          clipName={name || clip.id}
+          partId={pickedPart}
+          parts={parts}
+          fps={timeline.fps}
+          fonts={timeline.fonts ?? []}
+          textOpen={textOpen}
+          onTextToggle={setTextOpen}
+        />
       ) : (
         <div className="inspector-content">
           <div className="inspector-clip" data-kind={clip.kind}>
@@ -809,11 +849,8 @@ export function Inspector({
               {clip.kind === "element" && clip.sourceRestrictions?.text ? (
                 <LayerTextFields
                   key={`${projectId}:${view!.composition}:${clip.id}`}
-                  projectId={projectId}
-                  composition={view!.composition}
                   clipId={clip.id}
-                  revision={view!.revision}
-                  active={open && textOpen}
+                  parts={parts}
                   disabled={track?.track.locked}
                   fallback={textField}
                 />
@@ -839,6 +876,13 @@ export function Inspector({
                 />
               )}
             </details>
+          )}
+          {parts.snapshot && (
+            <PartsList
+              key={`${clip.id}:parts`}
+              clipId={clip.id}
+              parts={parts.snapshot.parts}
+            />
           )}
           {titled && (
             <TitleSection
@@ -1008,9 +1052,13 @@ export function Inspector({
                 disabled={track?.track.locked}
               />
               <BlendRow
-                projectId={projectId}
-                clip={clip}
+                value={clip.style.blend}
                 disabled={track?.track.locked ?? false}
+                onChange={(blend) =>
+                  void editTimeline(projectId, "Edit blend mode", () => [
+                    { type: "setClip", clipId: clip.id, style: { blend } },
+                  ])
+                }
               />
               {canRemoveBackground(clip) && (
                 <BackgroundRow
@@ -1051,6 +1099,11 @@ export function Inspector({
               disabled={track?.track.locked ?? false}
               open={styleOpen}
               onToggle={setStyleOpen}
+              onEdit={(style) =>
+                void editTimeline(projectId, "Edit style", () => [
+                  { type: "setClip", clipId: clip.id, style },
+                ])
+              }
             />
           )}
           {subject?.audio.map((audio, index) => {

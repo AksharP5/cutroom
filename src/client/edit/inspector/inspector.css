@@ -155,6 +155,9 @@
 .inspector-parts .inspector-markers li > button::before {
   content: none;
 }
+.inspector-parts .inspector-markers li > button > span {
+  padding-inline-start: calc(var(--part-depth, 0) * var(--space-2));
+}
 .inspector-parts .inspector-markers li > button > svg {
   flex: none;
   color: var(--glyph);
@@ -223,6 +226,17 @@
   grid-column: 2;
   justify-self: start;
   margin-inline-start: calc(-1 * var(--space-1));
+}
+.inspector-part-back {
+  max-width: 100%;
+}
+.inspector-part-back > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inspector-part-blocked {
+  padding-inline: var(--space-3) var(--inspector-end);
 }
 .inspector-section {
   position: relative;

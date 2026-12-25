@@ -187,6 +187,9 @@ export function openClipMenu(
 ) {
   const { view, selection, keyframeRows } = useTimeline.getState();
   if (!view) return;
+  // The menu acts on the whole clip, so a part of it is let go.
+  const { part, ...clips } = selection;
+  if (part) useTimeline.setState({ selection: clips });
   const { gap } = selection;
   const row = mediaRow(
     view.composition,

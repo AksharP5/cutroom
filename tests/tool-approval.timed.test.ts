@@ -218,7 +218,7 @@ test("approvals name every clip an edit changes, by its name on the timeline", a
         expectedVersion: "v",
         text: "Ada",
       },
-      "Edit text in Lower third?",
+      "Edit a part of Lower third?",
     ],
   ];
   for (const [name, input, title] of edits)

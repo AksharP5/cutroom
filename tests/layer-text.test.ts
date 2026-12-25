@@ -389,3 +389,64 @@ test("an agent working on several notes names the one its edit is for", async ()
     await f.close();
   }
 });
+
+test("every part of a graphic lists its look, and one changes without an ID or touching the rest", async () => {
+  const f = await fixture();
+  try {
+    const source = `<main data-composition-id="main" data-duration="4"><div id="card" data-start="0" data-duration="2">
+  <div class="plate" style="left:4px;background:#112233"></div>
+  <p>Monthly</p><p id="price">$12</p>
+  <img src="a.png"><div data-start="0" data-duration="1"><i>Timed</i></div>
+</div></main>`;
+    await writeFile(f.file, source);
+    const before = await f.list();
+    expect(
+      before.parts.map(({ id, name, text, depth }) => [id, name, text, depth]),
+    ).toEqual([
+      ["@0", "plate", null, 0],
+      ["@1", "Monthly", "Monthly", 0],
+      ["price", "$12", "$12", 0],
+      ["@3", "Image", null, 0],
+    ]);
+    expect(before.parts[0]?.style).toEqual({ fill: "#112233" });
+    const change = async (layerId: string, fields: object) =>
+      f.request(f.path, "POST", {
+        composition: "index.html",
+        clipId: "card",
+        expectedVersion: (await f.list()).version,
+        layerId,
+        ...fields,
+      });
+
+    const styled = await change("@0", {
+      style: { fill: "#445566", borderRadius: 8 },
+      opacity: 0.5,
+    });
+    expect(styled.status, await styled.clone().text()).toBe(200);
+    const after = LayerTextSnapshotSchema.parse(await styled.json());
+    expect(after.parts[0]).toMatchObject({
+      style: { fill: "#445566", borderRadius: 8 },
+      opacity: 0.5,
+    });
+    expect(after.parts.slice(1)).toEqual(before.parts.slice(1));
+    expect((await change("@1", { text: "Yearly" })).status).toBe(200);
+    const saved = await readFile(f.file, "utf8");
+    expect(saved).toContain("<p>Yearly</p>");
+    expect(saved).toContain("left:4px");
+
+    for (const [id, fields, reason] of [
+      ["@0", { text: "Words" }, "no words"],
+      ["@1", { style: { fontFamily: "Nowhere" } }, "Nowhere"],
+      ["@3", { style: { fontSize: 20 } }, "fontSize"],
+      ["@1", {}, "to change"],
+      ["@9", { opacity: 1 }, "cannot be edited"],
+    ] as const) {
+      const refused = await change(id, fields);
+      expect(refused.ok, reason).toBe(false);
+      expect(await refused.text()).toContain(reason);
+    }
+    expect(await readFile(f.file, "utf8")).toBe(saved);
+  } finally {
+    await f.close();
+  }
+});
