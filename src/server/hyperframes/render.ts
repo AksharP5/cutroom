@@ -2,14 +2,18 @@ import { closeSync, openSync, readSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
-  STUDIO_MANUAL_EDITS_PATH,
   STUDIO_MOTION_PATH,
-  createStudioManualEditsRenderBodyScript,
   createStudioMotionRenderBodyScript,
 } from "@hyperframes/studio-server";
 
-async function readManifest(projectDir: string, path: string) {
-  return readFile(join(projectDir, path), "utf8").catch((error: unknown) => {
+export async function studioMotionScript(
+  projectDir: string,
+  composition?: string,
+) {
+  const manifest = await readFile(
+    join(projectDir, STUDIO_MOTION_PATH),
+    "utf8",
+  ).catch((error: unknown) => {
     if (
       error &&
       typeof error === "object" &&
@@ -19,21 +23,9 @@ async function readManifest(projectDir: string, path: string) {
       return "";
     throw error;
   });
-}
-
-export async function studioRenderScripts(
-  projectDir: string,
-  composition?: string,
-) {
-  const [manual, motion] = await Promise.all([
-    readManifest(projectDir, STUDIO_MANUAL_EDITS_PATH),
-    readManifest(projectDir, STUDIO_MOTION_PATH),
-  ]);
-  const options = { activeCompositionPath: composition ?? null };
-  return [
-    createStudioManualEditsRenderBodyScript(manual, options),
-    createStudioMotionRenderBodyScript(motion, options),
-  ].filter((script): script is string => script !== null);
+  return createStudioMotionRenderBodyScript(manifest, {
+    activeCompositionPath: composition ?? null,
+  });
 }
 
 export function browserExecutable() {
