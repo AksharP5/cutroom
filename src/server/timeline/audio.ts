@@ -440,10 +440,10 @@ export async function loudnessPlan(
     return clip;
   });
   const even = request.mode === "even";
-  if (even && clips.length > MAX_BATCH_COMMANDS)
+  if (clips.length > MAX_BATCH_COMMANDS)
     throw new HttpError(
       422,
-      `Select at most ${MAX_BATCH_COMMANDS} clips to even out levels in one edit.`,
+      `Select at most ${MAX_BATCH_COMMANDS} clips to ${even ? "even out levels" : "normalize"} in one edit.`,
     );
   const levels = await measureLevels(
     project,

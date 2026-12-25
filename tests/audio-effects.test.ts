@@ -8,6 +8,7 @@ import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import {
   CommandSchema,
+  MAX_BATCH_COMMANDS,
   emptyTimelineSettings,
 } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
@@ -438,6 +439,24 @@ test("Duck under voice finds a voice whose name only contains a music word", asy
     expect(await duck(src), src).not.toBe(none);
   for (const src of ["rain%20bed.wav", "ThemeSong.mp3", "music/01.mp3"])
     expect(await duck(src), src).toBe(none);
+});
+
+test("Normalize refuses more clips than one edit holds before measuring them", async () => {
+  const { timeline } = parseComposition(voice(), emptyTimelineSettings(), {
+    mediaLengths,
+  });
+  const clips = Array.from({ length: MAX_BATCH_COMMANDS + 1 }, (_, index) => ({
+    ...timeline.clips[0]!,
+    id: `voice-${index}`,
+  }));
+  await expect(
+    loudnessPlan(
+      { path: "/nowhere" },
+      "index.html",
+      { ...timeline, clips },
+      LoudnessRequestSchema.parse({ clipIds: clips.map(({ id }) => id) }),
+    ),
+  ).rejects.toThrow(`Select at most ${MAX_BATCH_COMMANDS} clips to normalize`);
 });
 
 test("a bed at +12 dB keeps its points within the limit with or without speech to duck under", () => {
