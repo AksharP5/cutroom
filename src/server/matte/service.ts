@@ -15,6 +15,7 @@ import {
   videoStartOnMediaTimeline,
 } from "@hyperframes/engine";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { hasCode } from "../../local/mediaImport.ts";
 import type { Project } from "../../shared/project.ts";
 import { HttpError } from "../../shared/errors.ts";
 import { mediaKind } from "../../shared/media.ts";
@@ -791,7 +792,11 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           ? null
           : {
               status: "failed",
-              error: error instanceof Error ? error.message : String(error),
+              error: hasCode(error, "ENOSPC", "EDQUOT")
+                ? "The disk is full. Free some space, then try again."
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
             };
       } finally {
         download = null;
