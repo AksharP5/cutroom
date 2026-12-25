@@ -222,12 +222,14 @@ export function putUnderCaptions(
  * It goes under captions showing there, so it never hides them; footage above them hides them
  * unless it is scaled down or cropped, as a camera inset is. With no such track there is a new
  * one, under those captions or at the top. `prepare` makes the tracks, before the clip goes in.
+ * `overGraphics` puts it above scenes, titles and other graphics showing there too.
  */
 export function higherPlacementTrack(
   timeline: Pick<Timeline, "tracks" | "clips">,
   destination: Track,
   at: number,
   duration: number,
+  overGraphics = false,
 ): { track: Track; prepare: CommandInput[] } {
   const during = timeline.clips.filter(
     (clip) => clip.start < at + duration && clip.start + clip.duration > at,
@@ -262,8 +264,13 @@ export function higherPlacementTrack(
       )
       .map(({ track }) => track),
   );
+  const under = overGraphics
+    ? shown.filter(
+        (clip) => !clip.background && !clip.captions && !clip.adjustment,
+      )
+    : footage;
   const below = Math.max(
-    ...[destination.index, ...footage.map(({ track }) => track)].filter(
+    ...[destination.index, ...under.map(({ track }) => track)].filter(
       (index) => index < captions,
     ),
   );
