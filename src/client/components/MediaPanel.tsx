@@ -706,7 +706,7 @@ export function MediaPanel({
   const list = useRef<HTMLUListElement>(null);
   /** The row that takes focus once the list shows it: a renamed file, or a removed one's neighbour. */
   const focusNext = useRef<string | null>(undefined);
-  const busy = useRef(false);
+  const changes = useRef(Promise.resolve());
   const pendingRename = useRef<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -863,16 +863,14 @@ export function MediaPanel({
     setMessage(error instanceof Error ? error.message : String(error));
 
   /** One file action at a time, each ending with the list read again. */
-  async function change(work: () => Promise<void>) {
-    if (busy.current) return;
-    busy.current = true;
-    setMessage("");
-    try {
+  function change(work: () => Promise<void>) {
+    const next = changes.current.then(async () => {
+      setMessage("");
       await work();
       await load();
-    } finally {
-      busy.current = false;
-    }
+    });
+    changes.current = next.catch(() => {});
+    return next;
   }
 
   /** False when the name was refused after Enter, which leaves the field open to correct. */
@@ -927,6 +925,8 @@ export function MediaPanel({
     const neighbour =
       visibleMedia?.[index + 1]?.path ?? visibleMedia?.[index - 1]?.path;
     await change(async () => {
+      // A second Delete on the row waits for the first, which took the file.
+      if (!listed.current.files.includes(path)) return;
       if (!confirmUsed) {
         const { uses } = await api(
           `${cutroomUrl}/media/uses?path=${encodeURIComponent(path)}`,

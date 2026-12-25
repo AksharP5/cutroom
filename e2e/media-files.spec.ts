@@ -555,7 +555,10 @@ test("the delete keys remove the file reached by keyboard, and stay the timeline
   page,
   request,
 }) => {
-  const { timeline, media, row, sources, present } = await open(page, request);
+  const { project, timeline, media, row, sources, present } = await open(
+    page,
+    request,
+  );
 
   // After a click on a row, X still lifts the selected clip and the file stays.
   await timeline.locator('[data-clip="picture"]').click();
@@ -597,6 +600,18 @@ test("the delete keys remove the file reached by keyboard, and stay the timeline
   await expect(row("music.wav")).toBeVisible();
   expect(await present("assets/music.wav")).toBe(true);
   expect(await present("assets/spare.wav")).toBe(true);
+
+  // A file removed while the list is still catching up with the last one goes too.
+  await page.route(`**/api/projects/${project.id}?*`, async (route) => {
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await page.waitForTimeout(500);
+    await route.continue();
+  });
+  for (const name of ["music.wav", "spare.wav"]) {
+    await row(name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+  }
+  await expect(media.getByRole("listitem")).toHaveCount(2);
 });
 
 test("review: undo or MCP rename cannot leave a missing source available to Insert", async ({
