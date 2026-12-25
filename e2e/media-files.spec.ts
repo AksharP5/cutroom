@@ -1852,6 +1852,22 @@ test("menu resolved while open still checks file version after replacement befor
     versionChecks++;
     await route.continue();
   });
+  // The server reports a changed file after 100 ms, sooner than a slow runner can click.
+  await page.addInitScript(() => {
+    const listen = EventSource.prototype.addEventListener;
+    const hold = (event: Event) => {
+      if (Reflect.get(window, "holdProjectEvents"))
+        event.stopImmediatePropagation();
+    };
+    Reflect.set(
+      EventSource.prototype,
+      "addEventListener",
+      function (this: EventSource, type: string, listener: EventListener) {
+        listen.call(this, type, hold);
+        listen.call(this, type, listener);
+      },
+    );
+  });
 
   const media = page.getByRole("region", { name: "Media", exact: true });
   const row = (name: string) =>
@@ -1873,12 +1889,13 @@ test("menu resolved while open still checks file version after replacement befor
     releaseProbe.resolve();
     await expect(row("swap.mp4")).toHaveAttribute("draggable", "true");
 
-    // Replace the 2s file with the 4s file and click Overwrite immediately before watcher SSE lands.
+    // Replace the 2s file with the 4s file and click Overwrite before the page hears of the change.
+    await page.evaluate(() => Reflect.set(window, "holdProjectEvents", true));
     await rename(replacementPath, targetPath);
     await menu.getByRole("menuitem", { name: "Overwrite at playhead" }).click();
     await page.waitForTimeout(250);
 
-    expect(versionChecks).toBeGreaterThanOrEqual(1);
+    await expect.poll(() => versionChecks).toBeGreaterThanOrEqual(1);
     const clips = TimelineViewSchema.parse(
       await (
         await request.get(`/api/cutroom/projects/${project.id}/timeline`)

@@ -20,6 +20,7 @@
   "project-switch.spec.ts",
   "rail-frame-preview.spec.ts",
   "ramp-preview.spec.ts",
+  "refused-drop.spec.ts",
   "ruler-skim.spec.ts",
   "scene-angle.spec.ts",
   "scrub-audio.spec.ts",
