@@ -111,10 +111,11 @@ async function scan() {
   await mkdirWithinProjectAsync(input.projectDir, input.cacheDir);
   const dir = await mkdtemp(join(input.cacheDir, ".work-"));
   work = dir;
+  const downloads = join(dir, "downloads");
   const compiled = await compileForRender(
     input.projectDir,
     join(input.projectDir, input.entryFile),
-    join(dir, "downloads"),
+    downloads,
     {
       entryFile: input.entryFile,
       variables: wav?.variables,
@@ -194,12 +195,18 @@ async function scan() {
   const seconds = samples / AUDIO_SAMPLE_RATE;
   const files = new Map<string, Promise<unknown>>();
   const fileStamp = (src: string) => {
+    const downloaded = compiled.externalAssets.get(src);
     const stamp =
       files.get(src) ??
-      stat(resolveProjectRelativeSrc(src, input.projectDir)).then(
-        ({ size, mtimeMs }) => [size, mtimeMs],
-        () => null,
-      );
+      (downloaded
+        ? // Each scan downloads web media again, so only its contents say whether it changed.
+          readFile(downloaded).then((bytes) =>
+            createHash("sha256").update(bytes).digest("hex"),
+          )
+        : stat(resolveProjectRelativeSrc(src, input.projectDir)).then(
+            ({ size, mtimeMs }) => [size, mtimeMs],
+            () => null,
+          ));
     files.set(src, stamp);
     return stamp;
   };
@@ -276,6 +283,7 @@ async function scan() {
             if (stage === "prepare" && done) advance(1);
           },
         },
+        downloads,
       ).finally(() => lease?.release());
       if (!result.success)
         throw new Error(result.error ?? "The mix could not be rendered.");
