@@ -2453,6 +2453,12 @@ export function createHyperframesApi(
       if (!(error instanceof HttpError)) throw error;
       response = c.text(error.message, error.status);
     }
+    // The runtime asks every page with captions for this file. A project without one has no overrides.
+    if (
+      response.status === 404 &&
+      /^preview\/(?:.*\/)?caption-overrides\.json$/.test(path)
+    )
+      response = c.json([]);
     const headers = new Headers(response.headers);
     if (response.ok && assetContentType)
       headers.set("Content-Type", assetContentType);
