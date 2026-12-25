@@ -3253,6 +3253,31 @@ describe("the history's copy of a file", () => {
   );
 });
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "records edits beside a file it may not read, whether found on opening or later",
+  async () => {
+    const projectDir = tempDir("hf-history-project-");
+    const historyRoot = tempDir("hf-history-root-");
+    const at = (path: string) => join(projectDir, path);
+    const lock = (path: string) => {
+      writeFileSync(at(path), "private");
+      chmodSync(at(path), 0o000);
+    };
+    writeFileSync(at("index.html"), "A");
+    lock("first.txt");
+    const history = await open(projectDir, historyRoot);
+    lock("second.txt");
+    const window = await history.beginWindow(you, "Edit");
+    writeFileSync(at("index.html"), "B");
+    const entry = await window.close();
+    expect(entry?.files.map(({ path }) => path)).toEqual(["index.html"]);
+    expect(await history.undo(entry!.id, { who: you })).toMatchObject({
+      ok: true,
+    });
+    expect(inside(projectDir, "index.html")).toBe("A");
+  },
+);
+
 describe("restore refuses to empty a project", () => {
   it.each(["restore", "back-to-before"])(
     "refuses %s from an empty start without changing files",
