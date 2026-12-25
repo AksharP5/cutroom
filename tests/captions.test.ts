@@ -12,6 +12,8 @@ import {
   TranscriptSchema,
   TranscriptViewSchema,
 } from "../src/shared/project";
+import { AGENT_HEADER } from "../src/shared/review";
+import { ReviewChangesSchema } from "../src/shared/timeline/reviewChanges";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import {
   groupWords,
@@ -165,6 +167,116 @@ test("adding captions is named for the step in Changes, not as a composition edi
         }),
       );
     expect(rows.map(({ label }) => label)).toEqual(["Add captions"]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("an agent's caption words, line breaks, markers and track settings wait in Review until accepted or undone", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  const agent = async (path: string, body: unknown) => {
+    const response = await fixture.app.request(
+      `/api/cutroom/projects/${project.id}${path}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [AGENT_HEADER]: "external",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    expect(response.ok, await response.clone().text()).toBe(true);
+  };
+  const waiting = async () =>
+    ReviewChangesSchema.parse(
+      await json("/timeline/changes?composition=index.html", "POST", {
+        view: "review",
+      }),
+    ).changes;
+  const revision = async () =>
+    TimelineViewSchema.parse(await json("/timeline")).revision;
+  try {
+    const { id } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    await json("/captions", "POST", { action: "generate", transcriptId: id });
+    await json("/captions", "POST", {
+      action: "word",
+      transcriptId: id,
+      wordId: "w2",
+      text: "Rooms",
+    });
+    expect(await waiting()).toEqual([]);
+
+    const captions = TimelineViewSchema.parse(
+      await json("/timeline"),
+    ).timeline.clips.find(({ captions }) => captions)!.id;
+
+    const word = {
+      action: "word",
+      transcriptId: id,
+      wordId: "w1",
+      text: "Made",
+    };
+    const layout = {
+      action: "layout",
+      transcriptId: id,
+      lines: [["w1"], ["w2", "w3"], ["w4", "w5"], ["w6", "w7"]],
+    };
+    for (const [path, body, label] of [
+      ["/captions", word, "Edit a caption word"],
+      ["/captions", layout, "Change caption layout"],
+    ] as const) {
+      await agent(path, body);
+      const changes = await waiting();
+      expect(changes).toMatchObject([{ label, clipIds: [captions] }]);
+      await json("/review/changes/accept", "POST");
+      expect(await waiting()).toEqual([]);
+    }
+
+    for (const [command, label] of [
+      [
+        { type: "setMarker", id: "hook", frame: 45, name: "Hook" },
+        "Set marker at 00:00:01:15",
+      ],
+      [{ type: "setTrack", index: 0, name: "Camera" }, "Camera"],
+    ] as const) {
+      await agent("/commands", {
+        expectedRevision: await revision(),
+        commands: [command],
+      });
+      const [change, ...rest] = await waiting();
+      expect(rest).toEqual([]);
+      expect(change!.label).toContain(label);
+      await json("/history/undo", "POST", { entryId: change!.historyId });
+      expect(await waiting()).toEqual([]);
+    }
+
+    // Put back by hand, a change leaves Review whatever else the owner has changed since.
+    const own = async (command: unknown) =>
+      json("/commands", "POST", {
+        expectedRevision: await revision(),
+        commands: [command],
+      });
+    await agent("/commands", {
+      expectedRevision: await revision(),
+      commands: [{ type: "setMarker", id: "beat", frame: 60, name: "Beat" }],
+    });
+    await agent("/captions", { ...word, wordId: "w4", text: "Then" });
+    expect(await waiting()).toHaveLength(2);
+    await own({ type: "setRange", in: 10, out: 60 });
+    await own({ type: "removeMarker", id: "beat" });
+    await json("/captions", "POST", { ...word, wordId: "w5", text: "Mine" });
+    await json("/captions", "POST", {
+      ...word,
+      wordId: "w4",
+      text: words[3]!.text,
+    });
+    expect(await waiting()).toEqual([]);
   } finally {
     await fixture.close();
   }
