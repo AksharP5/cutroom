@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import { COMPONENT_SECONDS, libraryTitle } from "../../shared/library";
@@ -383,7 +384,7 @@ export async function addLibraryItem({
                 placedFiles.delete(target);
                 continue;
               }
-              await mkdir(dirname(absolute), { recursive: true });
+              await mkdirWithinProjectAsync(project.path, dirname(absolute));
               await writeFile(absolute, bytes, { flag: "wx" });
               store.captureHistoryCreation(absolute, bytes);
               added.push(target);
