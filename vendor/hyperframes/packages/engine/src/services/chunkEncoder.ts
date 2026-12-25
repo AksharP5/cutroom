@@ -43,6 +43,7 @@ import {
 } from "../utils/hdr.js";
 import { withEvenDimensionPad } from "../utils/evenDimensions.js";
 import {
+  captureChromaLabelArgs,
   SDR_CAPTURE_TO_BT709_FILTER,
   SDR_CAPTURE_TO_WEBM_FILTER,
   SDR_RGB_TO_TAGGED_BT709_FILTER,
@@ -599,6 +600,8 @@ export function buildEncoderArgs(
         withEvenDimensionPad(captureFilter, pixelFormat, options.width, options.height),
       );
     }
+
+    if (!options.hdr && pixelFormat === "yuv420p") args.push(...captureChromaLabelArgs(codec));
 
     // Fixed timescale for consistent A/V timing across platforms.
     args.push("-video_track_timescale", "90000");
