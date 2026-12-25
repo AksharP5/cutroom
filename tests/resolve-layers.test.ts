@@ -9,7 +9,11 @@ import {
 import type { CommandInput, Timeline } from "../src/shared/timeline/schema";
 import { newTrack } from "../src/shared/timeline/tracks";
 import { exportResolve } from "../src/server/resolve/export";
-import { layerHtml, layerTracks } from "../src/server/resolve/layers";
+import {
+  layerHtml,
+  layerProgress,
+  layerTracks,
+} from "../src/server/resolve/layers";
 import { parseComposition } from "../src/server/timeline/composition";
 import { projectFixture } from "./project-fixture";
 
@@ -110,6 +114,14 @@ test("titles minutes apart on one track render as separate layers", () => {
     { start: 30, end: 85, clips: ["hello", "bye"] },
     { start: 1800, end: 1810, clips: ["later"] },
   ]);
+});
+
+test("a long layer takes as much of the export's progress as the frames it draws", () => {
+  const drawn = [300, 300, 2400];
+  expect(layerProgress(drawn, 0, 0)).toBe(5);
+  expect(layerProgress(drawn, 2, 0)).toBe(23);
+  expect(layerProgress(drawn, 2, 50)).toBe(59);
+  expect(layerProgress(drawn, 2, 100)).toBe(95);
 });
 
 test("a layer render shows only its own clips, silent, over a clear background", () => {

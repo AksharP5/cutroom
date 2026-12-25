@@ -54,7 +54,7 @@ import { measureLoudness } from "../timeline/audio";
 import { startMixWorker } from "../timeline/loudness";
 import type { MixInput } from "../timeline/loudnessWorker";
 import type { LoudnessStem } from "../../shared/timeline/loudness";
-import type { Clip } from "../../shared/timeline/schema";
+import type { Clip, Fps } from "../../shared/timeline/schema";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { createJobMachine } from "../../shared/jobs";
@@ -306,6 +306,32 @@ export async function pinnedLibraries(
     if (script && isPinnedGsap(script)) libraries.add(library);
   }
   return libraries;
+}
+
+/** The frames that draw a page showing only generated captions; each stands until the next. */
+export async function heldCaptions(
+  html: string,
+  projectDir: string,
+  sources: Record<string, string> | undefined,
+  range: NonNullable<ExportOptions["range"]>,
+  fps: Fps,
+) {
+  const captions = await captionExport(
+    html,
+    projectDir,
+    sources,
+    await pinnedLibraries(html, projectDir, sources),
+    fps,
+  );
+  const frames =
+    captions?.layer.length && captionHolds(captions.layer, range, fps);
+  if (!frames) return;
+  return {
+    frames,
+    sources: Object.fromEntries(
+      captions.layer.map(({ path, source }) => [path, source]),
+    ),
+  };
 }
 
 /**
@@ -972,22 +998,16 @@ export function createRenderWorkers(configuration: {
           (!options.pageMotionBlur || options.pageMotionBlur === "off") &&
           !Object.keys(options.variables ?? {}).length
         ) {
-          const captions = await captionExport(
+          const held = await heldCaptions(
             layerHtml,
             options.project.dir,
             sources,
-            await pinnedLibraries(layerHtml, options.project.dir, sources),
+            output.range,
             options.fps,
           );
-          if (captions?.layer.length) {
-            holds = captionHolds(captions.layer, output.range, options.fps);
-            if (holds)
-              sources = {
-                ...sources,
-                ...Object.fromEntries(
-                  captions.layer.map(({ path, source }) => [path, source]),
-                ),
-              };
+          if (held) {
+            holds = held.frames;
+            sources = { ...sources, ...held.sources };
           }
         }
         // One set of browsers captures every run the browser draws, sized to those frames.
