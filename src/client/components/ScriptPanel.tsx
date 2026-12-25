@@ -41,9 +41,11 @@ import {
 } from "../../shared/project";
 import {
   captionPaint,
+  captionText,
   captionedWords,
   bareWord,
   handEditsText,
+  MAX_CORRECTED_WORDS,
 } from "../../shared/captions";
 import type { CaptionLayout, CaptionsView } from "../../shared/captions";
 import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
@@ -77,7 +79,7 @@ import {
 } from "./scriptLines";
 import { ValueCell } from "../edit/inspector/ValueField";
 import { useFps, useWorkspace } from "../workspace";
-import { findInScript } from "./scriptFind";
+import { findInScript, timesSaid } from "./scriptFind";
 import { findRepeats } from "../../shared/repeats";
 
 function readJob(projectId: string) {
@@ -369,7 +371,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   );
   const [captions, setCaptions] = useState<CaptionsView[]>([]);
   const [captionEdit, setCaptionEdit] = useState<
-    | { kind: "text"; wordIds: string[]; text: string }
+    | { kind: "text"; wordIds: string[][]; text: string }
     | { kind: "transform" }
     | null
   >(null);
@@ -633,19 +635,46 @@ export const ScriptPanel = memo(function ScriptPanel({
   const captionToEdit = useMemo(() => {
     const [first] = selectedWords;
     if (!activeCaptions || !first) return null;
-    const shown = (word: ScriptWord) =>
-      activeCaptions.edits[word.id] ?? word.text;
-    const wordIds = selectedWords.map((word) => word.id);
-    if (wordIds.length === 1)
+    if (selectedWords.length === 1)
       return first.cut
         ? null
-        : { kind: "text" as const, wordIds, text: shown(first) };
-    const text = bareWord(shown(first));
-    const same = selectedWords.every(
-      (word) => bareWord(shown(word)).toLowerCase() === text.toLowerCase(),
+        : {
+            kind: "text" as const,
+            wordIds: [[first.id]],
+            text: activeCaptions.edits[first.id] || first.text,
+          };
+    const times = timesSaid(
+      selectedWords.map(({ id, text }) => ({
+        id,
+        text: activeCaptions.edits[id] ?? text,
+      })),
+      MAX_CORRECTED_WORDS,
     );
-    return text && same ? { kind: "text" as const, wordIds, text } : null;
-  }, [activeCaptions, selectedWords]);
+    if (!active || !times) return null;
+    // A name said around a cut "um" takes the "um" with it, so its words stay one run.
+    const order = new Map(active.words.map(({ id }, index) => [id, index]));
+    const chosen = new Set(selectedWords.map(({ id }) => id));
+    const runs = times.map((words) =>
+      active.words.slice(
+        order.get(words[0]!.id),
+        order.get(words.at(-1)!.id)! + 1,
+      ),
+    );
+    if (
+      runs.some(
+        (run, at) =>
+          run.length < times[at]!.length ||
+          run.length > MAX_CORRECTED_WORDS ||
+          run.some(({ id, cut }) => !cut && !chosen.has(id)),
+      )
+    )
+      return null;
+    return {
+      kind: "text" as const,
+      wordIds: runs.map((run) => run.map(({ id }) => id)),
+      text: bareWord(captionText(times[0]!.map(({ text }) => text).join(" "))),
+    };
+  }, [active, activeCaptions, selectedWords]);
   const kept = selectedWords.filter((word) => !word.cut).length;
   const removed = selectedWords.length - kept;
   const count = selectedWords.length || playing;
@@ -1825,14 +1854,14 @@ export const ScriptPanel = memo(function ScriptPanel({
               onSubmit={(event) => {
                 event.preventDefault();
                 const edit = captionEdit;
-                const [wordId, ...others] = edit.wordIds;
+                const words = edit.wordIds.flat();
                 run(() =>
                   editCaptions(projectId, {
                     transcriptId: active.id,
                     text: edit.text,
-                    ...(others.length
+                    ...(words.length > 1
                       ? { action: "words", wordIds: edit.wordIds }
-                      : { action: "word", wordId: wordId! }),
+                      : { action: "word", wordId: words[0]! }),
                   }).then(closeCaptionEdit),
                 );
               }}

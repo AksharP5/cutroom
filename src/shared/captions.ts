@@ -57,6 +57,8 @@ export const replaceBareWord = (text: string, word: string) =>
 const seconds = z.number().finite().nonnegative();
 const wordId = z.string().min(1).max(200);
 const wordText = z.string().min(1).max(2_000);
+/** The most spoken words one correction covers. */
+export const MAX_CORRECTED_WORDS = 4;
 const wordTransforms = z.record(wordId, CaptionWordTransformSchema);
 const captionLines = z.array(z.array(wordId).min(1).max(100)).max(50_000);
 const captionColor = z
@@ -139,8 +141,11 @@ export const CaptionsSchema = z.object({
   transcriptId: z.string().min(1).max(200),
   layout: CaptionLayoutSchema.optional(),
   groups: z.array(CaptionGroupSchema).max(50_000),
-  /** Corrections also belong to words which are temporarily cut from these lines. */
-  edits: z.record(wordId, wordText).default({}),
+  /**
+   * Corrections also belong to words which are temporarily cut from these lines. A word whose
+   * correction is empty shows with the word before it, as "room" does in "Cut room" read as "Cutroom".
+   */
+  edits: z.record(wordId, wordText.or(z.literal(""))).default({}),
   wordTransforms: wordTransforms.default({}),
 });
 
@@ -267,9 +272,7 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
         ),
       noteId,
     })
-    .describe(
-      "Write or rewrite the captions to follow the current timing and cuts.",
-    ),
+    .describe("Write the captions for the current timing and cuts."),
   z
     .object({
       action: z.literal("style"),
@@ -288,27 +291,36 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       noteId,
     })
     .describe("Change the font of existing captions."),
-  z
-    .object({
-      action: z.literal("word"),
-      transcriptId,
-      wordId: z.string().min(1).max(200),
-      text: z
-        .string()
-        .max(200)
-        .overwrite(captionText)
-        .refine((text) => text.length > 0, "A caption word cannot be empty.")
-        .describe(
-          "The word as captions show it, kept when regenerating. The transcript keeps its own text",
-        ),
-      noteId,
-    })
-    .describe("Change one caption word's text."),
+  z.object({
+    action: z.literal("word"),
+    transcriptId,
+    wordId: z.string(),
+    text: z
+      .string()
+      .max(200)
+      .overwrite(captionText)
+      .refine((text) => text.length > 0, "A caption word cannot be empty.")
+      .describe(
+        "As captions show it, kept when regenerating. The transcript keeps its own text",
+      ),
+    noteId,
+  }),
   z
     .object({
       action: z.literal("words"),
       transcriptId,
-      wordIds: z.array(wordId).min(1).max(200_000),
+      wordIds: z
+        .array(
+          z.union([
+            z.string(),
+            z.array(z.string()).min(1).max(MAX_CORRECTED_WORDS),
+          ]),
+        )
+        .min(1)
+        .max(200_000)
+        .describe(
+          'Nest neighbouring ids for a name heard as several words: [["w1","w2"],"w9"]',
+        ),
       text: z
         .string()
         .max(200)
@@ -318,13 +330,13 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       noteId,
     })
     .describe(
-      "Correct several words at once, such as a name misheard throughout. Each keeps its punctuation, and cut words change too.",
+      "Correct several words at once, such as a name misheard throughout. Each keeps its punctuation; cut words change too.",
     ),
   z
     .object({
       action: z.literal("transform"),
       transcriptId,
-      wordIds: z.array(wordId).min(1).max(200_000),
+      wordIds: z.array(z.string()).min(1).max(200_000),
       transform: CaptionWordTransformSchema.nullable().describe(
         "Properties to set on each word; null resets them all.",
       ),
