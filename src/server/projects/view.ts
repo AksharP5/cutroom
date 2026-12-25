@@ -202,6 +202,25 @@ export function createProjectViewStore() {
         places: {},
       });
     },
+    /** Changes a timeline's settings in the write queue, so changes made at once all land. */
+    async update(
+      project: Project,
+      composition: string,
+      change: (current: TimelineViewSettings) => TimelineViewSettings,
+    ) {
+      flush(project);
+      let settings = emptyTimelineViewSettings();
+      await write(project, (current) => {
+        settings = change(
+          preferenceAt(current.timelines, composition) ?? settings,
+        );
+        return {
+          ...current,
+          timelines: { ...current.timelines, [composition]: settings },
+        };
+      });
+      return settings;
+    },
     /** Where each timeline was left, including places still waiting to be written. */
     async readPlaces(project: Project) {
       await writes.get(project.id);

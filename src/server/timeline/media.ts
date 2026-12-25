@@ -85,36 +85,38 @@ async function probe(path: string): Promise<Probe | null> {
   if (header === null) return null;
   const { streams, format } = ProbeSchema.parse(JSON.parse(header));
   const seconds = format.duration;
-  const video = streams.find((stream) => stream.codec_type === "video");
-  const alpha =
-    /^(yuva|rgba|bgra|argb|abgr|gbrap|ya)/.test(video?.pix_fmt ?? "") ||
-    video?.tags?.alpha_mode === "1";
-  const hdr =
-    video?.color_transfer === "smpte2084" ||
-    video?.color_transfer === "arib-std-b67";
-  let footageRefusal: string | undefined;
-  if (alpha) footageRefusal = "its source has alpha";
-  else if (hdr) footageRefusal = "its source is HDR";
-  else if (
-    video?.width &&
-    video.height &&
-    video.width * video.height > FOOTAGE_PIXEL_LIMIT &&
-    !makesProxy({ codec: video.codec_name ?? "unknown", alpha, hdr })
-  )
-    footageRefusal = `its source is ${video.width} × ${video.height}, above the pipeline's 1080p limit`;
-
-  const primaries = FootageColourSchema.shape.primaries.safeParse(
-    video?.color_primaries,
-  );
-  const transfer = FootageColourSchema.shape.transfer.safeParse(
-    video?.color_transfer,
-  );
-  const matrix = FootageColourSchema.shape.matrix.safeParse(video?.color_space);
-  const range = video?.color_range;
+  // A song's cover art is a video stream too, and never plays.
   const picture = streams.find(
     (stream) =>
       stream.codec_type === "video" && !stream.disposition?.attached_pic,
   );
+  const alpha =
+    /^(yuva|rgba|bgra|argb|abgr|gbrap|ya)/.test(picture?.pix_fmt ?? "") ||
+    picture?.tags?.alpha_mode === "1";
+  const hdr =
+    picture?.color_transfer === "smpte2084" ||
+    picture?.color_transfer === "arib-std-b67";
+  let footageRefusal: string | undefined;
+  if (alpha) footageRefusal = "its source has alpha";
+  else if (hdr) footageRefusal = "its source is HDR";
+  else if (
+    picture?.width &&
+    picture.height &&
+    picture.width * picture.height > FOOTAGE_PIXEL_LIMIT &&
+    !makesProxy({ codec: picture.codec_name ?? "unknown", alpha, hdr })
+  )
+    footageRefusal = `its source is ${picture.width} × ${picture.height}, above the pipeline's 1080p limit`;
+
+  const primaries = FootageColourSchema.shape.primaries.safeParse(
+    picture?.color_primaries,
+  );
+  const transfer = FootageColourSchema.shape.transfer.safeParse(
+    picture?.color_transfer,
+  );
+  const matrix = FootageColourSchema.shape.matrix.safeParse(
+    picture?.color_space,
+  );
+  const range = picture?.color_range;
   const turn = picture?.side_data_list?.find(
     ({ rotation }) => rotation !== undefined,
   )?.rotation;
@@ -137,7 +139,7 @@ async function probe(path: string): Promise<Probe | null> {
             fps: num && den ? Math.round((num / den) * 1000) / 1000 : null,
           }
         : null,
-    colour: video && {
+    colour: picture && {
       primaries: primaries.data,
       transfer: transfer.data,
       matrix: matrix.data,

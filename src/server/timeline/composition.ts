@@ -624,12 +624,9 @@ const sourceOf = (element: SourceElement, stripAssetRevision = false) => {
 /**
  * How HyperFrames loads a composition file. The project's entry document renders its live tree, as
  * the browser builds it, so `<template>` content there is inert. Any other file is loaded as a
- * sub-composition, whose content is its first live `<template>` when it has one.
- *
- * Preview and render both inline sub-compositions through `resolveSubCompositionContent` in
- * `@hyperframes/parsers`, which takes `querySelector("template")` even when a later template is
- * named `<id>-template`. The runtime's in-browser loader prefers `<id>-template`, but it only sees
- * files the bundler skipped, and render refuses those.
+ * sub-composition, whose content is its first live `<template>` holding a composition, or its first
+ * live `<template>` when none does, as `resolveSubCompositionContent` in `@hyperframes/parsers` reads
+ * it for preview and render.
  */
 export type CompositionScope = "document" | "sub-composition";
 export const compositionScope = (path: string): CompositionScope =>
@@ -642,13 +639,20 @@ export const compositionScope = (path: string): CompositionScope =>
  */
 function sceneTemplate(live: SourceElement[], scope: CompositionScope) {
   if (scope !== "sub-composition") return undefined;
-  return live.find(
+  const templates = live.filter(
     (element) =>
       element.tag === "template" &&
       !(
         element.attrs["data-cutroom-anchor"] !== undefined &&
         !element.content.length
       ),
+  );
+  return (
+    templates.find(({ content }) =>
+      [...descendants(content)].some(
+        ({ attrs }) => attrs["data-composition-id"] !== undefined,
+      ),
+    ) ?? templates[0]
   );
 }
 
@@ -3553,7 +3557,7 @@ function copyMarkup(
     ["data-hf-id", null],
     ...(!template.authoredAudioGroupId &&
     !clip.authoredAudioGroupId &&
-    template.hasAudio
+    (template.hasAudio || template.versionSilent)
       ? [["data-audio-group", null] as const]
       : []),
     ...clipChanges(
@@ -4006,11 +4010,8 @@ function withClipSettings(
     speedSpan: undefined,
     x: 0,
     y: 0,
-    opacity: null,
-    scaleX: null,
-    scaleY: null,
-    rotation: null,
-    crop: null,
+    ...readClipStyle(element.attrs.style),
+    style: readElementStyle(element.attrs.style),
     keyframes: null,
     region: null,
     volume: null,
@@ -4028,7 +4029,7 @@ function withClipSettings(
     element,
     clip.id,
     clipChanges(unset, after, element, fps, normalizeTracks, mix).filter(
-      ([name]) => element.attrs[name] === undefined,
+      ([name]) => name === "style" || element.attrs[name] === undefined,
     ),
   );
 }
