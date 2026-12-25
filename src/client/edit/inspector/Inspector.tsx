@@ -92,6 +92,8 @@ import {
   useTextWarning,
   cancelPositionPreview,
   commitPositionPreview,
+  commitTextPreview,
+  previewText,
   usePictureMove,
   useTextEdit,
 } from "../preview";
@@ -623,10 +625,13 @@ export function Inspector({
       value={clip.text}
       disabled={track?.track.locked}
       reason={clip.sourceRestrictions?.text}
+      onDraft={(text) => previewText(clip.id, text)}
       onCommit={(text) => {
-        void editTimeline(projectId, "Edit text", () => [
-          { type: "setClip", clipId: clip.id, text },
-        ]);
+        void commitTextPreview(() =>
+          editTimeline(projectId, "Edit text", () => [
+            { type: "setClip", clipId: clip.id, text },
+          ]),
+        );
       }}
     />
   );

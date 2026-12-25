@@ -345,6 +345,25 @@ export async function commitKeyframePreview(commit: () => Promise<boolean>) {
   keyframeDraft = null;
 }
 
+type TextDraft = { clipId: string; text: string | null };
+const textTargets = new Set<(draft: TextDraft) => void>();
+let textDraft: TextDraft | null = null;
+/** A text clip's words while they are typed; null puts the saved words back. */
+export function previewText(clipId: string, text: string | null) {
+  const draft = { clipId, text };
+  textDraft = text === null ? null : draft;
+  for (const target of textTargets) target(draft);
+}
+
+export async function commitTextPreview(commit: () => Promise<boolean>) {
+  const draft = textDraft;
+  const accepted = await commit();
+  // The saved document has the drafted words; an earlier commit never clears a later draft.
+  if (textDraft !== draft) return;
+  if (!accepted && draft) previewText(draft.clipId, null);
+  textDraft = null;
+}
+
 /**
  * Region CSS drawn over the saved stylesheet while a box is dragged: a blur or highlight's new
  * look, or every zoom set aside so the frame can be aimed at. Null draws what is saved.
@@ -809,6 +828,9 @@ export function connectPreview(
   const keyframe = (draft: KeyframeDraft) => {
     send("keyframe", draft);
   };
+  const words = (draft: TextDraft) => {
+    send("text", draft);
+  };
   const region = (draft: RegionDraft) => {
     send("region", draft);
   };
@@ -905,6 +927,7 @@ export function connectPreview(
       transformDraft = null;
     if (keyframeTargets.delete(keyframe) && !keyframeTargets.size)
       keyframeDraft = null;
+    if (textTargets.delete(words) && !textTargets.size) textDraft = null;
     regionTargets.delete(region);
     mixTargets.delete(mixDraft);
     if (gradeTargets.delete(grade) && !gradeTargets.size)
@@ -1081,6 +1104,7 @@ export function connectPreview(
       positionTargets.add(position);
       transformTargets.add(transform);
       keyframeTargets.add(keyframe);
+      textTargets.add(words);
       regionTargets.add(region);
       // A region draft outlives saves: a new document takes it before it is shown.
       if (regionDraft.css) region({ ...regionDraft, seek: true });
@@ -1092,15 +1116,18 @@ export function connectPreview(
       let shown: PositionDraft | null;
       let shownTransform: TransformDraft | null;
       let shownKeyframe: KeyframeDraft | null;
+      let shownText: TextDraft | null;
       let shownGrade: GradeDraft | null;
       do {
         shown = positionDraft;
         shownTransform = transformDraft;
         shownKeyframe = keyframeDraft;
+        shownText = textDraft;
         shownGrade = usePreviewGrade.getState().draft;
         if (shown) position(shown);
         if (shownTransform) transform(shownTransform);
         if (shownKeyframe) keyframe(shownKeyframe);
+        if (shownText) words(shownText);
         if (shownGrade) grade(shownGrade);
         await request("paint");
         closing.signal.throwIfAborted();
@@ -1108,6 +1135,7 @@ export function connectPreview(
         shown !== positionDraft ||
         shownTransform !== transformDraft ||
         shownKeyframe !== keyframeDraft ||
+        shownText !== textDraft ||
         shownGrade !== usePreviewGrade.getState().draft
       );
       // A candidate follows a drag already under way before it can replace the picture.

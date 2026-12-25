@@ -337,6 +337,8 @@ function installPreviewBridge(
    * watches the attribute and redraws the clip; the structure comparison reads the saved value.
    */
   const gradeSaved = new Map<Element, string | null>();
+  /** The saved words of each text clip whose field is being typed in. */
+  const savedWords = new Map<Element, ChildNode[]>();
   // Attribute writes made by the pinned runtime for a parent seek or playback may change
   // visibility. Remember their exact before/after values without cloning per frame. The
   // runtime can apply a seek after its images decode, so the record runs until it settles.
@@ -509,13 +511,23 @@ function installPreviewBridge(
           after: null,
         }),
       );
-    return structure(document.documentElement, {
-      omit: lookStandIn,
-      grades: gradeSaved,
-      seeks,
-      gradeAttribute: GRADE_ATTRIBUTE,
-      maxGain,
+    // Words being typed are not saved, so the comparison reads the saved ones.
+    const typed = [...savedWords].map(([element, saved]) => {
+      const nodes = [...element.childNodes];
+      element.replaceChildren(...saved);
+      return () => element.replaceChildren(...nodes);
     });
+    try {
+      return structure(document.documentElement, {
+        omit: lookStandIn,
+        grades: gradeSaved,
+        seeks,
+        gradeAttribute: GRADE_ATTRIBUTE,
+        maxGain,
+      });
+    } finally {
+      for (const show of typed) show();
+    }
   };
   const sourceTexts = new Map(texts);
   const titleNodes = (element: Element) =>
@@ -824,6 +836,32 @@ function installPreviewBridge(
     if (!style) keyframeOriginals.delete(element);
     scheduleBox();
   };
+  const writeWords = (clipId: string, text: string | null) => {
+    const element = clipElement(clipId);
+    if (!element) return;
+    const saved = savedWords.get(element) ?? [...element.childNodes];
+    if (text === null) {
+      if (savedWords.delete(element)) element.replaceChildren(...saved);
+    } else {
+      // Words inside other markup are edited in the source, so their field is read-only.
+      if (
+        !saved.every(
+          (node) =>
+            node.nodeType === Node.TEXT_NODE || node instanceof HTMLBRElement,
+        )
+      )
+        return;
+      savedWords.set(element, saved);
+      element.replaceChildren(
+        ...text
+          .split("\n")
+          .flatMap((line, index) =>
+            index ? [document.createElement("br"), line] : [line],
+          ),
+      );
+    }
+    scheduleBox();
+  };
   /**
    * Region CSS the editor draws over the saved stylesheet while a box is dragged. It comes last in
    * the head, so its rules win over the saved ones they repeat.
@@ -989,7 +1027,7 @@ function installPreviewBridge(
     // against the document containing that source, never the held picture of an earlier edit.
     if (!sourceTexts.get(observedClip)?.includes(observedText)) return;
     const element = clipElement(observedClip);
-    if (!element) return;
+    if (!element || savedWords.has(element)) return;
     // Read the painted text nodes rather than innerText's CSS text-transform result: a
     // capitalized title still contains the committed words. Keep authored <br> boundaries.
     const preserveLines = /^(?:pre|pre-wrap|pre-line|break-spaces)$/.test(
@@ -5289,6 +5327,17 @@ function installPreviewBridge(
           writeKeyframe(data.clipId, style);
           return;
         }
+        case "text": {
+          if (
+            !("clipId" in data) ||
+            typeof data.clipId !== "string" ||
+            !("text" in data) ||
+            !(data.text === null || typeof data.text === "string")
+          )
+            return;
+          writeWords(data.clipId, data.text);
+          return;
+        }
         case "region": {
           if (
             !("css" in data) ||
@@ -5853,6 +5902,7 @@ function installPreviewBridge(
               // Scaled titles can paint different pixels even when their computed
               // state matches a fresh load. Keep those edits on the canonical reload path.
               const changed =
+                savedWords.has(element) ||
                 values.some(
                   ([name, value]) => element.getAttribute(name) !== value,
                 ) ||
@@ -6020,6 +6070,7 @@ function installPreviewBridge(
                 if (write(element, name, value) && text)
                   reanimated.add(element);
               if (text) {
+                savedWords.delete(element);
                 const current = titleNodes(element);
                 if (JSON.stringify(current) !== JSON.stringify(text)) {
                   const old = [...element.childNodes];

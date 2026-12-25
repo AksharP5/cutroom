@@ -201,6 +201,38 @@ async function parity(
   await fresh.goto("about:blank");
 }
 
+test("a title shows its words on the picture as they are typed, and Escape puts the saved ones back", async ({
+  page,
+  request,
+}) => {
+  const { read } = await fixture(request, page);
+  const { revision } = await read();
+  const field = page
+    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("textbox", { name: "Text", exact: true });
+  const shown = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("#lower");
+  const words = () => shown.innerText();
+  await field.fill("Grace Hopper\nRear admiral");
+  await expect.poll(words).toBe("Grace Hopper\nRear admiral");
+  expect((await read()).revision).toBe(revision);
+  await field.press("Escape");
+  await expect.poll(words).toBe("Ada Lovelace\nFounder");
+  expect((await read()).revision).toBe(revision);
+
+  await field.fill("Grace Hopper");
+  await afterPaint(page, () => field.press("Enter"));
+  expect(await words()).toBe("Grace Hopper");
+  await field.fill("");
+  await expect.poll(words).toBe("");
+  await field.press("Escape");
+  await expect.poll(words).toBe("Grace Hopper");
+  await afterPaint(page, () => historyStep(page, "Undo"));
+  await expect.poll(words).toBe("Ada Lovelace\nFounder");
+});
+
 test("inspector title controls and supported motion retain the paused document and match fresh PNGs", async ({
   page,
   request,
