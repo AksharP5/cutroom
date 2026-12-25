@@ -102,9 +102,14 @@
 
 .viewer-hud[data-icon="shuttle"] [data-icon="shuttle"],
 .viewer-hud[data-icon="play"] [data-icon="play"],
+.viewer-hud[data-icon="record"] [data-icon="record"],
 .viewer-hud[data-icon="speaker"] [data-icon="speaker"],
 .viewer-hud[data-icon="muted"] [data-icon="muted"] {
   visibility: visible;
+}
+
+.viewer-hud[data-icon="record"] .viewer-hud-glyph {
+  color: var(--danger);
 }
 
 .viewer-hud[data-reverse] .viewer-hud-glyph {

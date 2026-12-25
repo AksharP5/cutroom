@@ -105,6 +105,7 @@ import { lastTimeline, newTimeline } from "./compositions";
 import { placeOf } from "../timeline/places";
 import { Toast } from "../components/Toast";
 import { createJog, jogKeyOf } from "./jog";
+import { armRecordMove } from "./recordMove";
 import {
   bumpRefusalEpoch,
   clearHeldKeyEpoch,
@@ -824,6 +825,11 @@ export function EditPage({
         (frames, frame) => frames.find((at) => at > frame),
         "No keyframe after the playhead.",
       ),
+    cutroomRecordMove: () => {
+      setMode("select");
+      showSource(false);
+      armRecordMove(projectId);
+    },
     cutroomKeyframes: () => {
       const { view, selection, keyframeRows } = useTimeline.getState();
       if (!view) return;
