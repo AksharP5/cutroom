@@ -100,7 +100,10 @@ async function refresh() {
     else set({ file: null, outside: null });
     return;
   }
-  if (source.version === get().file?.version) return;
+  if (source.version === get().file?.version) {
+    set({ outside: null });
+    return;
+  }
   if (!get().edited || buffer() === source.content)
     set({ file: { ...source, load: ++loads }, outside: null });
   else set({ outside: { version: source.version, content: source.content } });
