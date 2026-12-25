@@ -1,7 +1,7 @@
 import type { RippleCut } from "./schema";
 import { rateLabel } from "../projectFormat";
 import { activeVersion, mediaVersions } from "./versions";
-import { audioGainToDb } from "@hyperframes/core/audio-gain";
+import { audioGainToText } from "@hyperframes/core/audio-gain";
 import { mediaName } from "../media";
 import { closableGaps, gapAt, toFrames } from "./apply";
 import { SPEED_PRESETS } from "./speed";
@@ -93,11 +93,6 @@ export const REGION_NAMES = {
   blur: "Blur",
   highlight: "Highlight",
 } as const;
-
-const decibelText = (volume: number) => {
-  const db = audioGainToDb(volume);
-  return volume === 0 ? "-inf dB" : `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
-};
 
 /**
  * A clip's name as the timeline shows it. A title without a label goes by its first line, and an
@@ -531,14 +526,12 @@ export function editLabel(
                 ? `${pending ? "Clear" : "Cleared"} clip name`
                 : `${pending ? "Rename" : "Renamed"} to ${command.label}`,
             );
-          if (command.volume !== undefined) {
-            const db = audioGainToDb(command.volume ?? 1);
+          if (command.volume !== undefined)
             parts.push(
               command.volume === 0
                 ? `${pending ? "Silence" : "Silenced"} clip`
-                : `Set gain to ${db > 0 ? "+" : ""}${db.toFixed(1)} dB`,
+                : `Set gain to ${audioGainToText(command.volume ?? 1)}`,
             );
-          }
           if (command.fadeIn !== undefined)
             parts.push(`Set fade in to ${time(command.fadeIn)}`);
           if (command.fadeOut !== undefined)
@@ -686,12 +679,10 @@ export function editLabel(
                 ? `${pending ? "Solo" : "Soloed"} track`
                 : `${pending ? "Unsolo" : "Unsoloed"} track`,
             );
-          if (command.volume !== undefined) {
-            const db = audioGainToDb(command.volume);
+          if (command.volume !== undefined)
             parts.push(
-              `Set ${trackName(command.index)} gain to ${command.volume === 0 ? "-inf" : `${db > 0 ? "+" : ""}${Number(db.toFixed(1))}`} dB`,
+              `Set ${trackName(command.index)} gain to ${audioGainToText(command.volume)}`,
             );
-          }
           if (creating)
             return [
               `Add ${command.kind ?? "video"} track ${command.index}`,
@@ -727,19 +718,22 @@ export function editLabel(
           const name = group ? (group.label ?? group.id) : "bus";
           if (command.type === "removeAudioGroup")
             return `${pending ? "Delete" : "Deleted"} ${name}`;
-          const change =
-            command.label !== undefined
-              ? `${pending ? "Rename" : "Renamed"} ${name} to ${command.label}`
-              : command.volume !== undefined
-                ? `Set ${name} gain to ${decibelText(command.volume)}`
-                : command.muted !== undefined
-                  ? `${command.muted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} ${name}`
-                  : command.solo !== undefined
-                    ? `${command.solo ? (pending ? "Solo" : "Soloed") : pending ? "Unsolo" : "Unsoloed"} ${name}`
-                    : command.fx !== undefined
-                      ? `${pending ? "Change" : "Changed"} ${name} effects`
-                      : `${pending ? "Clear" : "Cleared"} ${name} automation`;
-          return change;
+          return [
+            command.label !== undefined &&
+              `${pending ? "Rename" : "Renamed"} ${name} to ${command.label}`,
+            command.volume !== undefined &&
+              `Set ${name} gain to ${audioGainToText(command.volume)}`,
+            command.muted !== undefined &&
+              `${command.muted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} ${name}`,
+            command.solo !== undefined &&
+              `${command.solo ? (pending ? "Solo" : "Soloed") : pending ? "Unsolo" : "Unsoloed"} ${name}`,
+            command.fx !== undefined &&
+              `${pending ? "Change" : "Changed"} ${name} effects`,
+            command.automation !== undefined &&
+              `${pending ? "Clear" : "Cleared"} ${name} automation`,
+          ]
+            .filter(Boolean)
+            .join("; ");
         }
         case "setLook": {
           if (command.grade === null)
@@ -765,9 +759,14 @@ export function editLabel(
             : `${pending ? "Change" : "Changed"} the source grade for ${file}`;
         }
         case "setMaster":
-          return command.volume !== undefined && command.fx === undefined
-            ? `Set Main gain to ${decibelText(command.volume)}`
-            : `${pending ? "Change" : "Changed"} Main effects`;
+          return [
+            command.volume !== undefined &&
+              `Set Main gain to ${audioGainToText(command.volume)}`,
+            command.fx !== undefined &&
+              `${pending ? "Change" : "Changed"} Main effects`,
+          ]
+            .filter(Boolean)
+            .join("; ");
         case "removeTrack":
           return pending
             ? `Remove empty ${trackName(command.index)}`
