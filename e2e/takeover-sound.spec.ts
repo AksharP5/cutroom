@@ -126,3 +126,63 @@ test("the sound runs on without a skip when a new preview takes over during Play
     "seconds with neither preview heard, or both",
   ).toBeLessThan(0.1);
 });
+
+test("Pause while a new preview falls into step returns Play to normal speed", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Takeover speed", width: 640, height: 360 },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=20"],
+    join(project.path, "tone.wav"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="20"><audio id="tone" src="tone.wav" data-start="0" data-duration="20" data-track-index="0"></audio></main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const send = (action: string, payload = {}) =>
+    page.evaluate(
+      ([action, payload]) =>
+        document
+          .querySelector<HTMLIFrameElement>("iframe[data-live]")!
+          .contentWindow!.postMessage(
+            {
+              source: "cutroom-viewer",
+              id: crypto.randomUUID(),
+              action,
+              ...payload,
+            },
+            "*",
+          ),
+      [action, payload] as const,
+    );
+  /** Timeline seconds the page plays in each second of the next 0.6 s. */
+  const speed = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("body")
+      .evaluate(async () => {
+        const { __player } = window as unknown as {
+          __player: { getTime(): number };
+        };
+        const [from, at] = [__player.getTime(), performance.now()];
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        return ((__player.getTime() - from) * 1000) / (performance.now() - at);
+      });
+  await send("play");
+  await expect.poll(speed).toBeGreaterThan(0.9);
+  await send("nudge", { seconds: -0.99 });
+  expect(await speed()).toBeLessThan(0.7);
+  await send("pause");
+  await send("play");
+  await page.waitForTimeout(200);
+  expect(await speed()).toBeGreaterThan(0.9);
+});

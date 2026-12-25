@@ -4797,6 +4797,15 @@ function installPreviewBridge(
   const mutePlayback = (muted: boolean) => control("set-muted", { muted });
   const pageTime = () => performance.timeOrigin + performance.now();
   let fades = 0;
+  /** The change of speed that brings this page into step with the one it replaces. */
+  let nudging: { timer: number; reject: (reason: Error) => void } | null = null;
+  const endNudge = () => {
+    if (!nudging) return;
+    clearTimeout(nudging.timer);
+    nudging.reject(new Error("The replacement playback was cancelled."));
+    nudging = null;
+    control("set-playback-rate", { playbackRate: 1 });
+  };
   const captionDraft = new CSSStyleSheet();
   addEventListener("message", (event: MessageEvent<unknown>) => {
     if (
@@ -6521,6 +6530,7 @@ function installPreviewBridge(
         }
         case "play": {
           scheduledStart?.abort();
+          endNudge();
           if ("handoff" in data && data.handoff === true) {
             fades += 1;
             // Muted elements would play silence into the mix and misreport where they are.
@@ -6575,6 +6585,7 @@ function installPreviewBridge(
         }
         case "pause":
           scheduledStart?.abort();
+          endNudge();
           playRequested = false;
           win.__player?.pause();
           syncAudioResidency();
@@ -6597,6 +6608,7 @@ function installPreviewBridge(
             return;
           seeks += 1;
           scheduledStart?.abort();
+          endNudge();
           for (const [video, hold] of holds)
             if (hold.canvas.hasAttribute("data-cutroom-playback-hold"))
               cancelRelease(video);
@@ -6741,13 +6753,20 @@ function installPreviewBridge(
           )
             return;
           const { seconds } = data;
+          endNudge();
           control("set-playback-rate", {
             playbackRate: seconds < 0 ? 0.5 : 1.5,
           });
-          await new Promise((resolve) =>
-            setTimeout(resolve, Math.abs(seconds) * 2000),
-          );
-          control("set-playback-rate", { playbackRate: 1 });
+          await new Promise<void>((resolve, reject) => {
+            const timer = window.setTimeout(
+              () => {
+                resolve();
+                endNudge();
+              },
+              Math.abs(seconds) * 2000,
+            );
+            nudging = { timer, reject };
+          });
           await new Promise((resolve) => setTimeout(resolve, 50));
           break;
         }
