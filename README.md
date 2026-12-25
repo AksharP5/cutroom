@@ -17,11 +17,11 @@ A local video editor for HyperFrames projects. Edit the timeline yourself, or wo
 
 ## Install
 
-Download the [Linux release](https://github.com/AksharP5/cutroom/releases), extract it, and run `./install.sh` to add Cutroom to your app launcher. Use `./cutroom` to run the portable copy directly. On Ubuntu 23.10 or later, install it and run the command `./install.sh` prints, which allows Cutroom's sandbox. Installed copies check for new Linux releases in the background, verify the SHA-256 checksum, and switch when you restart or close the window; toggle this in **Settings → Updates**. An update waits until nothing is running. The package includes Bun and Node.js. Install FFmpeg and Google Chrome or Chromium for local exports; Chromium from the Snap Store does not work.
+Download the [Linux release](https://github.com/AksharP5/cutroom/releases), extract it, and run `./install.sh` to add Cutroom to your app launcher. Use `./cutroom` to run the portable copy directly. On Ubuntu 23.10 or later, install it and run the command `./install.sh` prints, which allows Cutroom's sandbox. Installed copies check for new Linux releases in the background, verify the SHA-256 checksum, and switch when you restart or close the window; toggle this in **Settings → Updates**. An update waits until nothing is running. The package includes Bun and Node.js. Install FFmpeg 5.1 or newer and Google Chrome or Chromium for local exports; Chromium from the Snap Store does not work.
 
 ### From source
 
-Requires Bun 1.4.4 or newer, Node.js 22.19 or newer, Git, FFmpeg, and Google Chrome or Chromium. The first install builds the bundled HyperFrames packages.
+Requires Bun 1.4.4 or newer, Node.js 22.19 or newer, Git, FFmpeg 5.1 or newer, and Google Chrome or Chromium. The first install builds the bundled HyperFrames packages.
 
 ```sh
 bun install --frozen-lockfile

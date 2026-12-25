@@ -39,6 +39,7 @@ import type { createHyperframesApi } from "./hyperframes/api";
 import type { createVariableRoutes } from "./projects/variables";
 import { timelineWriteStatus } from "./timeline/watch";
 import { projectOutputs } from "./hyperframes/renders";
+import { ffmpegReady } from "./ffmpeg";
 
 export function createWorkspaceRoutes(options: {
   projects: ProjectStore;
@@ -77,7 +78,7 @@ export function createWorkspaceRoutes(options: {
       projectsDir: options.projectsDir,
       mcpCommand: options.mcpCommand,
       // Read on each request, so an install while Cutroom runs is found.
-      ffmpeg: Boolean(Bun.which("ffmpeg") && Bun.which("ffprobe")),
+      ffmpeg: await ffmpegReady(),
       ...(options.activeWork ? { activeWork: await options.activeWork() } : {}),
     }),
   );
