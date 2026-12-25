@@ -7,8 +7,8 @@ import {
   sourceUrl,
 } from "../../../shared/media";
 import {
-  isEditable,
   MAX_LABEL,
+  renderCommand,
   variableDefaultValue,
   VariableDeclarationSchema,
   SceneVariablesSchema,
@@ -16,40 +16,61 @@ import {
 } from "../../../shared/variables";
 import type {
   CompositionVariable,
-  EditableVariable,
   SceneVariables,
-  VariableDeclaration,
   VariableValue,
 } from "../../../shared/variables";
+import { X } from "@phosphor-icons/react";
+import { CopyButton } from "../../components/CopyButton";
 import { SelectMenu } from "../../components/SelectMenu";
 import { api, json, subscribeProjectEvents } from "../../api";
 import { showToast, useWorkspace } from "../../workspace";
 import { focusByKeyboard } from "../../keymap";
 import { useCode } from "../code/code";
 import { useTextEdit } from "../preview";
-import { editCompositionSource } from "../timeline";
+import { editCompositionSource, useTimeline } from "../timeline";
+import { FontVariableMenu } from "../FontVariableMenu";
 import { ImageVariableMenu } from "../ImageVariableMenu";
 import {
   declareVariable,
   bindVariable,
   makeDefault,
   previewVariable,
+  removeVariable,
   useVariables,
 } from "../variables";
 import { ColourFields, DraftField, Row } from "./TitleSection";
 
 /**
  * The open composition's variables. Editing a value previews it without touching the source;
- * Set default writes it into the declaration. Shown only when the composition declares some.
+ * Set default writes it into the declaration.
  */
-export function VariablesSection({ projectId }: { projectId: string }) {
+export function VariablesSection({
+  projectId,
+  projectPath,
+}: {
+  projectId: string;
+  projectPath: string;
+}) {
   const state = useVariables((store) => store.state);
-  if (!state?.declarations.length) return null;
+  const [adding, setAdding] = useState(false);
+  if (!state) return null;
   return (
     <section className="inspector-section inspector-variables">
       <h3>
         Variables{" "}
-        <span className="inspector-count">{state.declarations.length}</span>
+        {state.declarations.length > 0 && (
+          <span className="inspector-count">{state.declarations.length}</span>
+        )}
+        {!adding && (
+          <button
+            className="inspector-format-edit"
+            type="button"
+            aria-label="Add variable"
+            onClick={() => setAdding(true)}
+          >
+            Add
+          </button>
+        )}
       </h3>
       {state.declarations.map((variable) => (
         <VariableRow
@@ -59,8 +80,150 @@ export function VariablesSection({ projectId }: { projectId: string }) {
           preview={state.preview[variable.id]}
         />
       ))}
+      {adding && (
+        <NewVariable
+          projectId={projectId}
+          declarations={state.declarations}
+          onClose={() => setAdding(false)}
+        />
+      )}
+      {!adding && state.declarations.length > 0 && (
+        <CopyButton
+          text={renderCommand(projectPath, state)}
+          label="Copy render command"
+          className="inspector-variables-copy"
+        />
+      )}
     </section>
   );
+}
+
+const TYPES = [
+  { value: "string", label: "Words" },
+  { value: "number", label: "Number" },
+  { value: "color", label: "Colour" },
+  { value: "boolean", label: "Switch" },
+  { value: "enum", label: "Menu" },
+  { value: "image", label: "Image" },
+  { value: "font", label: "Font" },
+] as const;
+
+/** The form for a variable no clip uses yet. A menu starts on its first choice. */
+function NewVariable({
+  projectId,
+  declarations,
+  onClose,
+}: {
+  projectId: string;
+  declarations: readonly CompositionVariable[];
+  onClose(): void;
+}) {
+  const font = useTimeline((store) => store.view?.timeline.fonts?.[0]);
+  const [name, setName] = useState("");
+  const [type, setType] = useState<CompositionVariable["type"]>("string");
+  const blank = blankVariable(type, font);
+  const [value, setValue] = useState(variableDefaultValue(blank));
+  const [choices, setChoices] = useState("");
+  const [saving, setSaving] = useState(false);
+  const add = async () => {
+    const options = [
+      ...new Set(choices.split(",").map((choice) => choice.trim())),
+    ]
+      .filter(Boolean)
+      .map((choice) => ({ value: choice, label: choice }));
+    const declaration = VariableDeclarationSchema.safeParse({
+      type,
+      id: freeId(name.trim().toLowerCase(), declarations),
+      label: name,
+      ...(type === "enum"
+        ? { default: options[0]?.value ?? "", options }
+        : { default: value }),
+    });
+    if (!declaration.success)
+      return showToast(declaration.error.issues[0]!.message);
+    setSaving(true);
+    if (await declareVariable(projectId, declaration.data)) onClose();
+    else setSaving(false);
+  };
+  return (
+    <form
+      className="inspector-inline-form"
+      aria-label="New variable"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (name.trim() && !saving) void add();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onClose();
+      }}
+    >
+      <Row label="Name">
+        <input
+          type="text"
+          aria-label="Variable name"
+          value={name}
+          maxLength={120}
+          autoFocus
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Row>
+      <Row label="Type">
+        <SelectMenu
+          label="Variable type"
+          value={type}
+          options={TYPES}
+          onChange={(next) => {
+            setType(next);
+            setValue(variableDefaultValue(blankVariable(next, font)));
+          }}
+        />
+      </Row>
+      {type === "enum" ? (
+        <Row label="Choices">
+          <input
+            type="text"
+            aria-label="Choices"
+            placeholder="Small, Large"
+            value={choices}
+            onChange={(event) => setChoices(event.target.value)}
+          />
+        </Row>
+      ) : (
+        <Row label="Value">
+          <VariableControl variable={blank} value={value} onChange={setValue} />
+        </Row>
+      )}
+      <div>
+        <button type="button" disabled={saving} onClick={onClose}>
+          Cancel
+        </button>
+        <button type="submit" disabled={saving || !name.trim()}>
+          Add
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function blankVariable(
+  type: CompositionVariable["type"],
+  font = "",
+): CompositionVariable {
+  const base = { id: "", label: "Value" };
+  switch (type) {
+    case "number":
+      return { ...base, type, default: 0 };
+    case "boolean":
+      return { ...base, type, default: false };
+    case "enum":
+      return { ...base, type, default: "", options: [] };
+    case "color":
+      return { ...base, type, default: "#ffffff" };
+    default:
+      return { ...base, type, default: type === "font" ? font : "" };
+  }
 }
 
 function VariableRow({
@@ -87,28 +250,13 @@ function VariableRow({
         {variable.label}
       </span>
       <div className="inspector-value">
-        {isEditable(variable) ? (
-          <VariableControl
-            variable={variable}
-            value={preview ?? variableDefaultValue(variable)}
-            onChange={(value) =>
-              void previewVariable(projectId, variable.id, value)
-            }
-          />
-        ) : (
-          <DraftField
-            label={variable.label}
-            className="inspector-variable-text"
-            value={
-              typeof variable.default === "string"
-                ? variable.default
-                : variable.default.name
-            }
-            disabled
-            parse={(text) => text}
-            onCommit={() => {}}
-          />
-        )}
+        <VariableControl
+          variable={variable}
+          value={preview ?? variableDefaultValue(variable)}
+          onChange={(value) =>
+            void previewVariable(projectId, variable.id, value)
+          }
+        />
         {overridden && (
           <button
             type="button"
@@ -117,6 +265,15 @@ function VariableRow({
             Set default
           </button>
         )}
+        <button
+          type="button"
+          className="icon-button inspector-variable-remove"
+          aria-label={`Remove ${variable.label}`}
+          data-tip="Remove variable"
+          onClick={() => void removeVariable(projectId, variable.id)}
+        >
+          <X size={12} aria-hidden />
+        </button>
       </div>
     </div>
   );
@@ -219,8 +376,7 @@ export function SceneVariablesSection({
     }
   };
   const fields = snapshot?.declarations.filter(
-    (variable): variable is EditableVariable =>
-      isEditable(variable) && VariableIdSchema.safeParse(variable.id).success,
+    (variable) => VariableIdSchema.safeParse(variable.id).success,
   );
   const section = useRef<HTMLElement>(null);
   const typeInto = useTextEdit((state) => state.clipId === clipId);
@@ -296,7 +452,7 @@ function VariableControl({
   disabled = false,
   imageComposition,
 }: {
-  variable: EditableVariable;
+  variable: CompositionVariable;
   value: VariableValue;
   onChange(value: VariableValue): void;
   disabled?: boolean;
@@ -310,6 +466,15 @@ function VariableControl({
           value={String(value)}
           onChange={onChange}
           composition={imageComposition}
+          disabled={disabled}
+        />
+      );
+    case "font":
+      return (
+        <FontVariableMenu
+          label={variable.label}
+          value={String(value)}
+          onChange={onChange}
           disabled={disabled}
         />
       );
@@ -451,7 +616,7 @@ export function BindImageVariable({
   );
 }
 
-/** Binds words or colour to a declared variable, or creates one with the clip's value. */
+/** Binds words, colour or font to a declared variable, or creates one with the clip's value. */
 export function BindVariable({
   projectId,
   clip,
@@ -473,23 +638,49 @@ export function BindVariable({
   if (
     !words &&
     !colour &&
+    !clip.style.fontFamily &&
     !clip.variableBindings?.text &&
-    !clip.variableBindings?.color
+    !clip.variableBindings?.color &&
+    !clip.variableBindings?.font &&
+    !state.declarations.some(({ type }) => type === "font")
   )
     return null;
-  return (["text", "color"] as const).map((to) => {
-    const text = to === "text";
-    const label = text ? "Words variable" : "Colour variable";
+  const targets = [
+    {
+      to: "text",
+      row: "Words",
+      type: "string",
+      value: clip.text ?? "",
+      allowed: words,
+      create: words,
+    },
+    {
+      to: "color",
+      row: "Colour",
+      type: "color",
+      value: colour,
+      allowed: plain && (!!colour || !!clip.variableBindings?.color),
+      create: !!colour && !clip.variableBindings?.color,
+    },
+    {
+      to: "font",
+      row: "Font",
+      type: "font",
+      value: clip.style.fontFamily,
+      allowed: plain,
+      create: !!clip.style.fontFamily && !clip.variableBindings?.font,
+    },
+  ] as const;
+  return targets.map(({ to, row, type, value, allowed, create }) => {
+    const label = `${row} variable`;
     const current = clip.variableBindings?.[to];
     const available = state.declarations.filter(
-      (variable) => variable.type === (text ? "string" : "color"),
+      (variable) => variable.type === type,
     );
-    const allowed = text ? words : plain && (!!colour || !!current);
-    const create = text ? words : !!colour && !current;
     if (!current && !create && (!allowed || !available.length)) return null;
     const binding = { clipId: clip.id, to };
     return (
-      <Row key={to} label={text ? "Words" : "Colour"}>
+      <Row key={to} label={row}>
         <SelectMenu
           label={label}
           value={current ?? ""}
@@ -511,20 +702,18 @@ export function BindVariable({
           ]}
           onChange={(id) => {
             if (id === "@new") {
-              const variable: VariableDeclaration = text
-                ? {
-                    id: freeId(`${clip.id}-text`, state.declarations),
-                    type: "string",
-                    label: labelFor(name, "text"),
-                    default: clip.text ?? "",
-                  }
-                : {
-                    id: freeId(`${clip.id}-color`, state.declarations),
-                    type: "color",
-                    label: labelFor(name, "colour"),
-                    default: colour!,
-                  };
-              void declareVariable(projectId, variable, binding);
+              const declaration = VariableDeclarationSchema.safeParse({
+                id: freeId(`${clip.id}-${to}`, state.declarations),
+                type,
+                label: labelFor(
+                  name,
+                  row === "Words" ? "text" : row.toLowerCase(),
+                ),
+                default: value,
+              });
+              if (!declaration.success)
+                return showToast(declaration.error.issues[0]!.message);
+              void declareVariable(projectId, declaration.data, binding);
             } else if (id) void bindVariable(projectId, id, binding);
           }}
         />

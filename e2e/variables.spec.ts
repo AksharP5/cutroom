@@ -756,6 +756,93 @@ test("bind existing variables from the inspector and preview their words and col
     inspector.getByRole("combobox", { name: "Words variable" }),
   ).toContainText("caption-text");
   await expect(shown(page, "caption")).toHaveText("Plain words");
+
+  // Words too long for a variable say why.
+  const long = "word ".repeat(401).trim();
+  await writeFile(index, source.replace("Plain words", long));
+  await expect(shown(page, "caption")).toHaveText(long);
+  await inspector.getByRole("combobox", { name: "Words variable" }).click();
+  await page.getByRole("option", { name: "New variable…" }).click();
+  await expect(page.locator(".toast")).toContainText(
+    "A variable holds 2,000 characters at most.",
+  );
+});
+
+test("a variable is added with nothing selected, sets a clip's font, and is removed with the picture unchanged", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Font variable", width: 640, height: 360, duration: 2 },
+      })
+    ).json(),
+  );
+  const index = join(project.path, "index.html");
+  const source = (await readFile(index, "utf8")).replace(
+    /<main([^>]*)>[\s\S]*<\/main>/,
+    `<main$1><p id="caption" class="clip" data-start="0" data-duration="2" data-track-index="0" style="color: #00ff00; font-size: 40px">Plain words</p></main>`,
+  );
+  await writeFile(index, source);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const form = inspector.getByRole("form", { name: "New variable" });
+  await inspector.getByRole("button", { name: "Add variable" }).click();
+  await page.keyboard.type("Caption face");
+  await form.getByRole("combobox", { name: "Variable type" }).click();
+  await page.getByRole("option", { name: "Font", exact: true }).click();
+  await form.getByRole("combobox", { name: "Value" }).click();
+  await page.getByRole("option", { name: "Fraunces", exact: true }).click();
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toHaveCount(0);
+  const field = inspector.getByRole("combobox", { name: "Caption face" });
+  await expect(field).toHaveText("Fraunces");
+
+  const caption = page.locator('.tl-lanes [data-clip="caption"]');
+  await caption.click();
+  await inspector.getByRole("combobox", { name: "Font variable" }).click();
+  await page
+    .getByRole("option", { name: "Caption face (caption-face)" })
+    .click();
+  await expect(shown(page, "caption")).toHaveCSS(
+    "font-family",
+    "Fraunces, sans-serif",
+  );
+  await page.keyboard.press("Escape");
+  await field.click();
+  await page.getByRole("option", { name: "Oswald", exact: true }).click();
+  await expect(shown(page, "caption")).toHaveCSS(
+    "font-family",
+    "Oswald, sans-serif",
+  );
+
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async (text) => {
+      document.title = text;
+    };
+  });
+  await inspector.getByRole("button", { name: "Copy render command" }).click();
+  await expect(page).toHaveTitle(
+    `npx hyperframes render '${project.path}' --variables '{"caption-face":"Oswald"}'`,
+  );
+
+  await inspector.getByRole("button", { name: "Set default" }).click();
+  await expect(
+    inspector.getByRole("button", { name: "Set default" }),
+  ).toHaveCount(0);
+  await inspector.getByRole("button", { name: "Remove Caption face" }).click();
+  await expect(field).toHaveCount(0);
+  await expect
+    .poll(() => readFile(index, "utf8"))
+    .not.toContain("caption-face");
+  await expect(shown(page, "caption")).toHaveCSS(
+    "font-family",
+    "Oswald, sans-serif",
+  );
+  await historyStep(page, "Undo");
+  await expect(field).toHaveText("Oswald");
 });
 
 test("repeated nested mounts keep their own saved values in preview and MP4", async ({
