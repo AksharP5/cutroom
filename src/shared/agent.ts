@@ -48,6 +48,8 @@ export const agentMessageSchema = z.object({
   role: z.enum(["user", "assistant", "tool", "system"]),
   text: z.string(),
   createdAt: z.string(),
+  /** When a message that streamed or a step that ran ended. */
+  completedAt: z.string().optional(),
   status: z.enum(["streaming", "complete", "failed"]).default("complete"),
   attachments: z.array(agentAttachmentSchema).optional(),
   tool: z.string().optional(),

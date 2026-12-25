@@ -258,8 +258,9 @@ export function ChatPanel({
       .then((value) => {
         if (!cancelled) setAlwaysAllow(value.alwaysAllowCutroomEdits);
       })
-      .catch((error) => {
-        if (!cancelled) setError(String(error));
+      .catch((error: unknown) => {
+        if (!cancelled)
+          setError(error instanceof Error ? error.message : String(error));
       });
     return () => {
       cancelled = true;
@@ -1029,7 +1030,11 @@ export function ChatPanel({
                 json("PATCH", { alwaysAllowCutroomEdits: false }),
               )
                 .then(() => setAlwaysAllow(false))
-                .catch((error) => setError(String(error)));
+                .catch((error: unknown) =>
+                  setError(
+                    error instanceof Error ? error.message : String(error),
+                  ),
+                );
             }}
           >
             Revoke

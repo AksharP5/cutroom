@@ -433,6 +433,9 @@ test("paired rows: a cell's letter scrubs its value in one undo step, a row's la
   const color = (field: typeof top) =>
     field.evaluate((input) => getComputedStyle(input).color);
   const untouched = await color(top);
+  // The cell draws the hovered edge; the value inside it draws no second one.
+  await top.hover();
+  await expect(top).toHaveCSS("box-shadow", "none");
 
   // T, not the row's label, scrubs Crop Top alone; release saves one command.
   const handle = await scrubHandle(page, "Crop Top");

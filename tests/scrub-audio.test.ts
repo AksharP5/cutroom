@@ -442,6 +442,23 @@ test("a read for a chunk that leaves the window is cancelled", async () => {
   cache.close();
 });
 
+test("a jump during a source's first read asks for the sound at the new place", async () => {
+  const fetched: number[] = [];
+  const cache = createChunkCache({
+    load: ({ index }) => {
+      fetched.push(index);
+      return new Promise(() => {});
+    },
+    send() {},
+    drop() {},
+  });
+  cache.want(chunks(0, 1));
+  cache.want(chunks(8, 9));
+  await settle();
+  expect(fetched).toEqual([0, 8]);
+  cache.close();
+});
+
 test("a window across a loop asks for both ends without fetching the middle", () => {
   const end = 4 * CHUNK_SAMPLES;
   const looping = {
