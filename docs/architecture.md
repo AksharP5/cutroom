@@ -30,7 +30,7 @@ The [project store](../src/server/projects/store.ts) serializes writes and owns 
 
 ## Footage pipeline
 
-HyperFrames plays compositions inside a sandboxed iframe. The server's [preview bridge](../src/server/hyperframes/previewBridge.ts) connects it to the editor's controls. The [GPU footage pipeline](../src/client/pipeline) draws eligible video on the same playback clock; HyperFrames draws graphics and handles footage the pipeline cannot play.
+HyperFrames plays compositions inside a sandboxed iframe. The server's [preview bridge](../src/server/hyperframes/previewBridge.ts) connects it to the editor's controls. The [GPU footage pipeline](../src/client/pipeline) draws eligible video on the same playback clock; HyperFrames draws graphics and handles footage the pipeline cannot play. The two reach the screen separately, so when a video HyperFrames plays is about to end during Play, the pipeline draws the next picture beneath it two frames early.
 
 For video drawn by the page, the bridge holds the paused frame on a canvas. A transparent mask keeps the video layer ready behind that still, so Play can uncover it without flashing the page background. Before seeking, the bridge hides the video again so HyperFrames does not make a second copy of the same frame.
 

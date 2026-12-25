@@ -104,6 +104,12 @@ function clipPiece(clip: Clip, fps: Timeline["fps"]) {
   return piece;
 }
 
+/** The frame a clip's element ends at, which runs on through its transition out. */
+const clipEnd = (clip: Clip) =>
+  clip.start +
+  clip.duration +
+  (clip.transitionOut ? framesAfter(clip.transitionOut) : 0);
+
 type FrameLayers = {
   pictures: Shown[];
   /**
@@ -196,11 +202,7 @@ function layerQuery(
       clip.start -
       (clip.transitionIn ? framesBefore(clip.transitionIn) : 0) -
       pad;
-    const end =
-      clip.start +
-      clip.duration +
-      (clip.transitionOut ? framesAfter(clip.transitionOut) : 0) +
-      pad;
+    const end = clipEnd(clip) + pad;
     if (end <= from || first > to) continue;
     if (clip.adjustment) {
       if (clip.grade || clip.id === draftClip) {
@@ -403,7 +405,12 @@ export function shownAt(timeline: Timeline, plan: Plan, frame: number) {
 }
 
 /** An opaque, unblended picture with no exposed edges or removed background covers everything beneath it. */
-export function coversFrame({ clip, fit, opacity, brightness }: Shown) {
+export function coversFrame({
+  clip,
+  fit,
+  opacity,
+  brightness,
+}: Pick<Shown, "clip" | "opacity" | "brightness"> & { fit?: Fit }) {
   return (
     opacity === 1 &&
     brightness === 1 &&
@@ -484,6 +491,49 @@ export function frameLayersAt(
       drafted,
     )(frame),
   );
+}
+
+/** The page takes its video off up to this many frames before the canvas draws the next picture. */
+const HANDOVER = 2;
+
+/**
+ * What the canvas draws at a frame during Play. The page and the canvas reach the screen on their
+ * own, so beneath a HyperFrames video about to end, the picture that follows it is drawn already.
+ */
+export function playingLayersAt(
+  timeline: Timeline,
+  plan: Plan,
+  frame: number,
+  layersAt: (frame: number) => FrameLayers | null,
+) {
+  const shown = layersAt(frame);
+  if (!shown || shown.above) return shown;
+  const ending = timeline.clips.filter((clip) => {
+    if (clip.kind !== "video" || !clip.enabled || frame < clip.start)
+      return false;
+    const left = clipEnd(clip) - frame;
+    return left > 0 && left <= HANDOVER;
+  });
+  if (!ending.length) return shown;
+  const ownerOf = clipOwner(timeline, plan);
+  const last = ending.find(
+    (clip) =>
+      ownerOf(clip) === "hyperframes" &&
+      timeline.tracks.some(
+        ({ index, enabled }) => index === clip.track && enabled,
+      ) &&
+      (!shown.pictures.length ||
+        (!clip.keyframes &&
+          !clip.transitionOut &&
+          coversFrame({
+            clip,
+            opacity: clip.opacity ?? 1,
+            brightness: 1,
+          }))),
+  );
+  if (!last) return shown;
+  const next = layersAt(clipEnd(last));
+  return next && !next.above ? next : shown;
 }
 
 /** A clip that comes into view at `frame`: it starts there, or what covered it ends. */
