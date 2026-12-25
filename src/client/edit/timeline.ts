@@ -44,7 +44,12 @@ import type { Selection } from "../timeline/selection";
 import { reportEditorError, showToast, useWorkspace } from "../workspace";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { pasteAttributes } from "./pasteAttributes";
-import { anchorsChanged, editAnchors, undoOver } from "./anchors";
+import {
+  anchorsChanged,
+  editAnchors,
+  keepUnchanged,
+  undoOver,
+} from "./anchors";
 import {
   outsideChanges,
   outsideMessage,
@@ -484,7 +489,11 @@ export function isNavigatingComposition(projectId: string) {
 let confirmed: { projectId: string; view: TimelineView } | null = null;
 export function savedView() {
   const { view } = useTimeline.getState();
-  return view && confirmed?.view.timeline === view.timeline ? view : null;
+  return view &&
+    confirmed?.view.timeline === view.timeline &&
+    confirmed.view.revision === view.revision
+    ? view
+    : null;
 }
 /** Only this tab's uninterrupted In/Out saves may carry a first-drop offer forward. */
 let rangeEdits: { from: string; to: string } | undefined;
@@ -1219,6 +1228,13 @@ function shown(projectId: string): TimelineView | null {
   return timeline === view.timeline ? view : { ...view, timeline };
 }
 
+/** An answer that keeps the clips it did not change as the timeline on screen holds them. */
+function answered(projectId: string, view: TimelineView): TimelineView {
+  const { view: seen, projectId: open } = useTimeline.getState();
+  if (open !== projectId || seen?.composition !== view.composition) return view;
+  return { ...view, timeline: keepUnchanged(seen.timeline, view.timeline) };
+}
+
 /** Whether the editor shows this project and composition, so an answer for them may be shown. */
 function isOpen(projectId: string, composition: string) {
   const state = useTimeline.getState();
@@ -1295,7 +1311,7 @@ async function read(
   } = {},
 ) {
   const historyRead = readHistory(projectId, signal);
-  const [view, history] = await Promise.all([
+  const [answer, history] = await Promise.all([
     api(
       `${project(projectId)}/timeline${
         composition === ROOT_COMPOSITION
@@ -1326,6 +1342,7 @@ async function read(
     }),
     historyRead,
   ]);
+  const view = answered(projectId, answer);
   if (signal?.aborted || useTimeline.getState().projectId !== projectId)
     return view;
   answers.set(view.composition, view);
@@ -1572,7 +1589,7 @@ async function send(edit: Edit) {
         new TextEncoder().encode(request.body).length <= 64 * 1024
       )
         request.keepalive = true;
-      const result = await api(
+      const saved = await api(
         `${project(edit.projectId)}/commands`,
         TimelineViewSchema,
         {
@@ -1590,6 +1607,7 @@ async function send(edit: Edit) {
           historyId = headers.get(EDIT_HISTORY_HEADER) ?? undefined;
         },
       );
+      const result = answered(edit.projectId, saved);
       if (useTimeline.getState().projectId === edit.projectId) {
         answers.set(result.composition, result);
         if (historyId) {
@@ -2419,7 +2437,8 @@ export function stepHistory(
           );
           return;
         }
-        const { entry, view, history } = replay;
+        const { entry, history } = replay;
+        const view = replay.view && answered(projectId, replay.view);
         // The answer replaces the step it showed.
         if (painted) dropStep(painted);
         if (replay.skipped) {
