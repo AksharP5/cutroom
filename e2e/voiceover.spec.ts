@@ -2324,8 +2324,13 @@ test("unarmed Record skips locked and occupied audio tracks", async ({
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator("iframe[data-live]")).toBeVisible();
   await page.keyboard.press("Control+Alt+Shift+V");
+  // A narrow header hides Arm while its track records.
   await expect(
-    page.getByRole("button", { name: "Arm A3", exact: true }),
+    page.getByRole("button", {
+      name: "Arm A3",
+      exact: true,
+      includeHidden: true,
+    }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".toast")).toContainText("Recording on A3.");
   await page.waitForTimeout(1000);
