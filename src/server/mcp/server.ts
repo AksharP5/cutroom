@@ -663,7 +663,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_rename",
     {
       description:
-        "Rename a media file in its folder and point every reference in the project's sources at the new name, as one undo step. Keep the file extension. Agent instructions, tool configuration, and hidden files are never rewritten.",
+        "Rename a media, CSS, script or JSON file, or a scene in a folder, and point every reference in the project's sources at the new name, as one undo step. Keep the file extension. Agent instructions, tool configuration, and hidden files are never rewritten.",
       inputSchema: MediaRenameSchema.extend(project),
       annotations: edit,
     },
@@ -718,7 +718,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_remove",
     {
       description:
-        "Move a media file to the project's trash folder, where it stays recoverable; history_undo moves it back. A file used by clips or composition CSS/scripts is refused with its use count unless confirmUsed is true. Those clips stay on the timeline and play nothing until the file is back.",
+        "Move a media or source file to the project's trash folder, where it stays recoverable; history_undo moves it back. A file used by clips or composition CSS/scripts is refused with its use count unless confirmUsed is true. Those clips stay on the timeline and play nothing until the file is back.",
       inputSchema: MediaRemoveSchema.extend(project),
       annotations: edit,
     },

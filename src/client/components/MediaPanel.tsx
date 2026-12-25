@@ -29,7 +29,7 @@ import type { TimelineView } from "../../shared/timeline/schema";
 import { trackLabel } from "../../shared/timeline/apply";
 import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
 import { RunningWorkSchema } from "../../shared/project";
-import { api, json, mediaUrl, reportCommittedEntry } from "../api";
+import { api, json, mediaUrl } from "../api";
 import {
   fetchMediaReady,
   fetchMediaVersion,
@@ -54,7 +54,6 @@ import {
   currentCompositionEpoch,
   isNavigatingComposition,
   loadTimeline,
-  stepHistory,
   useTimeline,
 } from "../edit/timeline";
 import { durationLabel, listStep } from "../home";
@@ -75,6 +74,7 @@ import {
 } from "../timeline/mediaDrag";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { useViewSettings } from "../timeline/viewSettings";
+import { ConfirmRemove, removeFile } from "../removeFile";
 import { showToast, useWorkspace } from "../workspace";
 import { openContextMenu, revealRows } from "./ContextMenu";
 import { closeModal, Modal } from "./Modal";
@@ -957,53 +957,10 @@ export function MediaPanel({
     await change(async () => {
       // A second Delete on the row waits for the first, which took the file.
       if (!listed.current.files.includes(path)) return;
-      if (!confirmUsed) {
-        const { uses } = await api(
-          `${cutroomUrl}/media/uses?path=${encodeURIComponent(path)}`,
-          z.object({ uses: z.number() }),
-        );
-        if (uses) return setUsed({ path, uses, keyboard });
-      }
-      const response = await fetch(`/api/cutroom${cutroomUrl}/media/remove`, {
-        ...json("POST", { path, confirmUsed }),
-        headers: { "content-type": "application/json" },
-      });
-      const body: unknown = await response.json();
-      const asked = z.object({ uses: z.number().positive() }).safeParse(body);
-      if (response.status === 409 && asked.success && !confirmUsed) {
-        setUsed({ path, uses: asked.data.uses, keyboard });
-        return;
-      }
-      if (!response.ok)
-        throw new Error(
-          z.object({ error: z.string() }).safeParse(body).data?.error ??
-            `The file could not be removed (${response.status}).`,
-        );
-      reportCommittedEntry(`${cutroomUrl}/media/remove`, response.headers);
+      const uses = await removeFile(projectId, path, confirmUsed);
+      if (uses) return setUsed({ path, uses, keyboard });
       if (useSource.getState().file?.path === path) closeSource();
       if (keyboard) focusNext.current = neighbour ?? null;
-      // A remove history could not record still moved the file; it just has no Undo.
-      const { historyId } = z
-        .object({ historyId: z.string().optional() })
-        .parse(body);
-      const dismiss = showToast(
-        `Moved ${fileName(path)} to the project's ${MEDIA_TRASH} folder.`,
-        historyId
-          ? {
-              label: "Undo",
-              run: () => {
-                dismiss();
-                void stepHistory(projectId, "undo", historyId).catch(
-                  (error: unknown) =>
-                    showToast(
-                      error instanceof Error ? error.message : String(error),
-                    ),
-                );
-              },
-            }
-          : null,
-        { tone: "info", transient: true },
-      );
     }).catch(failed);
   }
 
@@ -1543,33 +1500,12 @@ export function MediaPanel({
         </Modal>
       )}
       {used && (
-        <Modal
-          title={`Remove ${fileName(used.path)}?`}
+        <ConfirmRemove
+          path={used.path}
+          uses={used.uses}
           onClose={() => setUsed(undefined)}
-          initialFocus={keepButton}
-        >
-          <p className="media-confirm">
-            {`This file has ${used.uses} ${used.uses === 1 ? "use" : "uses"} in the project. Removing it leaves existing clips and references offline until you undo.`}
-          </p>
-          <footer className="modal-actions">
-            <button
-              ref={keepButton}
-              className="secondary-button"
-              onClick={closeModal}
-            >
-              Keep file
-            </button>
-            <button
-              className="secondary-button media-confirm-remove"
-              onClick={() => {
-                setUsed(undefined);
-                void remove(used.path, used.keyboard, true);
-              }}
-            >
-              Remove
-            </button>
-          </footer>
-        </Modal>
+          onRemove={() => void remove(used.path, used.keyboard, true)}
+        />
       )}
     </section>
   );

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
-import { extname } from "node:path";
+import { extname, posix } from "node:path";
 import type { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import { sourceUrl } from "../../shared/media";
+import type { MediaRenameSchema } from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import {
@@ -195,16 +196,41 @@ export async function renameTimeline(
       400,
       "Choose a timeline: an .html file at the project root.",
     );
+  const path = `${fileName(input.name)}${extname(source)}`;
+  return moveComposition(store, project, source, path, who);
+}
+
+/** Renames a scene in its folder, as `renameTimeline` does a timeline. */
+export async function renameScene(
+  store: ProjectStore,
+  project: Project,
+  input: z.output<typeof MediaRenameSchema>,
+  who?: HistoryWho,
+) {
+  const source = canonicalProjectPath(input.path);
+  if (isTimelinePath(source))
+    throw new HttpError(400, "Rename a timeline with Rename timeline.");
+  if (extname(input.name).toLowerCase() !== extname(source).toLowerCase())
+    throw new HttpError(400, `Keep the ${extname(source)} extension.`);
+  const path = posix.join(posix.dirname(source), input.name);
+  return moveComposition(store, project, source, path, who);
+}
+
+async function moveComposition(
+  store: ProjectStore,
+  project: Project,
+  source: string,
+  path: string,
+  who?: HistoryWho,
+) {
   const absolute = await projectWritePath(project, source);
-  const name = fileName(input.name);
-  const path = `${name}${extname(source)}`;
   if (path === source) return { composition: source };
   const destination = await projectWritePath(project, path, {
     allowMissing: true,
   });
   const { entry } = await store.mutateWithEntry(
     project,
-    `Rename ${timelineName(project, source)} to ${name}`,
+    `Rename ${timelineName(project, source)} to ${timelineName(project, path)}`,
     async () => {
       // Checked inside the mutation, since a rename replaces whatever file has the name. The
       // same file under another case, on a disk that ignores case, is the timeline itself.
