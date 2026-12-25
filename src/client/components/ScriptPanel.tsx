@@ -384,6 +384,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   const busy = panelBusy || !!pendingLayout;
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
+  const [readError, setReadError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const anchor = useRef<ScriptWord | null>(null);
   /** The end of the selection that Shift-click, a drag, and Shift+Left/Right move. */
@@ -485,7 +486,11 @@ export const ScriptPanel = memo(function ScriptPanel({
         if (started.captions === replies.current.captions)
           setCaptions(placed.captions);
       }),
-    ]).then(() => {});
+    ]).then(
+      () => setReadError(""),
+      (error: unknown) =>
+        setReadError(error instanceof Error ? error.message : String(error)),
+    );
   }, [projectId]);
 
   // An explicit refresh starts its reads over, so one that never answers can't hold it back.
@@ -502,9 +507,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   }, [visible]);
   useEffect(() => {
     if (!visible) return;
-    void refresh().catch((error: unknown) =>
-      setError(error instanceof Error ? error.message : String(error)),
-    );
+    void refresh();
   }, [visible, refresh, revision, transcriptVersion]);
 
   const clips = useMemo(() => {
@@ -1373,13 +1376,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 aria-label="Refresh media clips"
                 data-tip="Refresh media clips"
                 disabled={busy}
-                onClick={() =>
-                  void reread().catch((error: unknown) =>
-                    setError(
-                      error instanceof Error ? error.message : String(error),
-                    ),
-                  )
-                }
+                onClick={() => void reread()}
               >
                 <ArrowClockwise size={14} />
               </button>
@@ -1436,9 +1433,9 @@ export const ScriptPanel = memo(function ScriptPanel({
           </button>
         </div>
       )}
-      {(error || pollError) && (
+      {(error || readError || pollError) && (
         <div className="inline-error" role="alert">
-          <p>{error || pollError}</p>
+          <p>{error || readError || pollError}</p>
           {selectedWords.length > 0 && (
             <button className="text-button" onClick={askAboutSelection}>
               Ask agent about this edit
