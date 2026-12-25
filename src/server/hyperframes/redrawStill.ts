@@ -58,27 +58,40 @@ async function paint(data: string, vector: VectorSize | null, longest: number) {
   return { png: url.slice(url.indexOf(",") + 1), translucent };
 }
 
-async function prune(dir: string) {
+/** The files each running export draws from, which stay until it ends. */
+const drawing = new Set<Set<string>>();
+let pruning = Promise.resolve();
+
+async function prune(dir: string, limit: number) {
   const files = await Promise.all(
     (await readdir(dir)).map(async (name) => {
       const path = join(dir, name);
-      const { size, mtimeMs } = await lstat(path);
-      return { path, size, mtimeMs };
+      const info = await lstat(path).catch(() => undefined);
+      return { path, size: info?.size ?? 0, mtimeMs: info?.mtimeMs ?? 0 };
     }),
   );
   let bytes = 0;
   for (const { path, size } of files.sort((a, b) => b.mtimeMs - a.mtimeMs)) {
     bytes += size;
-    if (bytes > MAX_CACHE_BYTES) await rm(path, { force: true });
+    if (bytes > limit && ![...drawing].some((held) => held.has(path)))
+      await rm(path, { force: true });
   }
 }
 
 /**
  * Redraws pictures FFmpeg would show in other colours or on their side, such as a phone photo with
  * a colour profile, as plain PNGs. Each is kept in the project, so only its first export waits.
+ * Everything one painter returns stays until its `release`, which trims the folder to the limit.
  */
-export function stillPainter(projectDir: string, signal?: AbortSignal) {
+export function stillPainter(
+  projectDir: string,
+  signal?: AbortSignal,
+  limit = MAX_CACHE_BYTES,
+) {
   let browser: ReturnType<typeof launchCaptureBrowser> | undefined;
+  let painted: string | undefined;
+  const held = new Set<string>();
+  drawing.add(held);
   return {
     async paint(bytes: Buffer, vector?: VectorSize) {
       const dir = await projectStatePath(
@@ -90,8 +103,13 @@ export function stillPainter(projectDir: string, signal?: AbortSignal) {
         .update(vector ? JSON.stringify(vector) : "")
         .update(bytes)
         .digest("hex");
+      const file = (translucent: boolean) =>
+        join(dir, `${key}${translucent ? "-clear" : ""}.png`);
+      held.add(file(false)).add(file(true));
+      // One that began before this picture was held may be about to remove it.
+      await pruning;
       for (const translucent of [false, true]) {
-        const path = join(dir, `${key}${translucent ? "-clear" : ""}.png`);
+        const path = file(translucent);
         const info = await lstat(path).catch(() => undefined);
         if (!info?.isFile() || !info.size) continue;
         const now = new Date();
@@ -109,19 +127,33 @@ export function stillPainter(projectDir: string, signal?: AbortSignal) {
           vector ?? null,
           MAX_VECTOR_SIDE,
         );
-        const path = join(dir, `${key}${translucent ? "-clear" : ""}.png`);
         await mkdirWithinProjectAsync(projectDir, dir);
         const temporary = join(dir, `${randomUUID()}.tmp`);
+        held.add(temporary);
+        painted = dir;
         await writeFile(temporary, Buffer.from(png, "base64"));
-        await rename(temporary, path);
-        await prune(dir);
-        return { path, translucent };
+        await rename(temporary, file(translucent));
+        return { path: file(translucent), translucent };
       } finally {
         await page.close().catch(() => {});
       }
     },
+    /** Closes the browser. The pictures stay for the export that asked for them. */
     async close() {
-      await (await browser?.catch(() => undefined))?.close();
+      const open = browser;
+      browser = undefined;
+      await (await open?.catch(() => undefined))?.close();
+    },
+    async release() {
+      drawing.delete(held);
+      const dir = painted;
+      if (!dir) return;
+      pruning = pruning
+        .then(() => prune(dir, limit))
+        .catch((error: unknown) =>
+          console.warn("Could not trim the redrawn pictures:", error),
+        );
+      await pruning;
     },
   };
 }
