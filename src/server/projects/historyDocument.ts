@@ -2,6 +2,8 @@ import { ZodError } from "zod";
 import type { ProjectDocument } from "../../shared/project";
 import { ProjectDocumentSchema } from "../../shared/project";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
+import type { Track } from "../../shared/timeline/schema";
+import { newTrack } from "../../shared/timeline/tracks";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Value = Json | undefined;
@@ -90,20 +92,38 @@ function reverse(
   return !before && !c.size ? undefined : [...c.values()];
 }
 
+/**
+ * A timeline's first edit saves every track, so a side with none saved had them at their defaults.
+ * Fills in the ones both others have, or the edit would claim the whole of each track.
+ */
+function unsavedTracks(
+  saved: readonly Track[],
+  other: readonly Track[],
+  current: readonly Track[],
+) {
+  if (saved.length) return [...saved];
+  return other.flatMap((track) =>
+    current.some(
+      ({ index, kind }) => index === track.index && kind === track.kind,
+    )
+      ? [newTrack(track.index, track.kind)]
+      : [],
+  );
+}
+
 export function reverseDocument(
   before: ProjectDocument,
   after: ProjectDocument,
   current: ProjectDocument,
 ) {
   try {
-    const documents = [before, after, current].map((document) => ({
-      ...document,
-      timelines: { ...document.timelines },
-    }));
     const compositions = new Set(
-      documents.flatMap(({ timelines }) => Object.keys(timelines)),
+      [before, after, current].flatMap(({ timelines }) =>
+        Object.keys(timelines),
+      ),
     );
-    for (const { timelines } of documents)
+    const complete = (document: ProjectDocument) => {
+      const timelines = { ...document.timelines };
       for (const composition of compositions)
         if (!Object.hasOwn(timelines, composition))
           Object.defineProperty(timelines, composition, {
@@ -112,7 +132,28 @@ export function reverseDocument(
             writable: true,
             configurable: true,
           });
-    const document = reverse(documents[0], documents[1], documents[2]);
+      return { ...document, timelines };
+    };
+    const was = complete(before);
+    const written = complete(after);
+    const standing = complete(current);
+    for (const composition of compositions) {
+      const b = was.timelines[composition]!;
+      const a = written.timelines[composition]!;
+      const { tracks } = standing.timelines[composition]!;
+      const changed = tracks.filter(
+        (track) => !a.tracks.some((other) => Bun.deepEquals(track, other)),
+      );
+      was.timelines[composition] = {
+        ...b,
+        tracks: unsavedTracks(b.tracks, a.tracks, changed),
+      };
+      written.timelines[composition] = {
+        ...a,
+        tracks: unsavedTracks(a.tracks, b.tracks, tracks),
+      };
+    }
+    const document = reverse(was, written, standing);
     const parsed = ProjectDocumentSchema.parse(document);
     return `${JSON.stringify(parsed, null, 2)}\n`;
   } catch (error) {
