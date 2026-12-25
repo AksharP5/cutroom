@@ -1,4 +1,4 @@
-import { offerMediaFormat } from "../edit/projectFormat";
+import { matchOffer } from "../edit/projectFormat";
 import { trackDensities } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import { openContextMenu } from "../components/ContextMenu";
@@ -29,6 +29,7 @@ import {
   editKeys,
   editedPlayhead,
 } from "../edit/keys";
+import { placeImported } from "../edit/placeMedia";
 import { useTextEdit } from "../edit/preview";
 import { showSource, useSource } from "../edit/source";
 import { pendingBatchLabel } from "../edit/reviewChanges";
@@ -74,6 +75,15 @@ import {
   selectionFromPlayhead,
 } from "./selection";
 import type { Selection } from "./selection";
+import {
+  copyKeyframes,
+  deleteKeyframes,
+  forgetKeyframes,
+  pasteKeyframes,
+  selectedKeyframes,
+  shiftKeyframesBy,
+} from "../edit/keyframeKeys";
+import { isAudioKind } from "../../shared/timeline/schema";
 import type { VoiceoverSession } from "../voiceover/session";
 import { VoiceoverHeader } from "../voiceover/Voiceover";
 
@@ -103,6 +113,14 @@ const clock: TimelineClock = {
     useTransport.subscribe((state, previous) => {
       if (state.frame !== previous.frame) listener();
     }),
+};
+
+/** How far each nudge key moves selected keyframes. */
+const KEYFRAME_NUDGES: Partial<Record<string, number>> = {
+  editNudgeTrimStepNudgeReverse: -1,
+  editNudgeTrimStepNudgeForward: 1,
+  editNudgeTrimStepTrimMultiFrameLeft: -5,
+  editNudgeTrimStepTrimMultiFrameRight: 5,
 };
 
 /** Reveal the picture a timeline editing action is about to change. */
@@ -184,12 +202,34 @@ export function ProjectTimeline({
     };
   }, [projectId, composition]);
 
+  /** Delete and the nudge keys act on selected keyframes instead of their clip. */
+  const editsKeyframes = (action: string, held?: HeldKey) => {
+    const picked = selectedKeyframes();
+    const by = KEYFRAME_NUDGES[action];
+    if (!picked) return false;
+    if (by) shiftKeyframesBy(projectId, picked.clip, picked.keys, by, held);
+    else if (action === "editDelete" || action === "editBackspace")
+      deleteKeyframes(projectId, picked.clip, picked.keys);
+    else return false;
+    return true;
+  };
+  /** Pastes copied keyframes at the playhead onto the clip selected there. */
+  const pastesKeyframes = () => {
+    const { view, selection } = useTimeline.getState();
+    const clip = view?.timeline.clips.find(
+      ({ id, kind }) => selection.ids.has(id) && !isAudioKind(kind),
+    );
+    return (
+      !!clip && pasteKeyframes(projectId, clip, clock.frame() - clip.start)
+    );
+  };
   // The selection, playhead and timeline are read at the press, and the commands built from them.
   const edits = Object.entries(editKeys).map(
     ([action, { label, commands }]) => [
       action,
       (_binding: number, heldKey?: HeldKey) => {
         revealTimeline();
+        if (editsKeyframes(action, heldKey)) return;
         // The store's selection, not this render's: a click just before the key has not rendered.
         const {
           selection: { ids, transition, gap, editPoint, scene },
@@ -416,11 +456,27 @@ export function ProjectTimeline({
     editAddTransition: transitionKey("both"),
     editAddVideoTransition: transitionKey("video"),
     editAddAudioTransition: transitionKey("audio"),
-    editCopy: () => clipboardEdit(projectId, "copy", clock.frame(), onCopied),
+    editCopy: () => {
+      const picked = selectedKeyframes();
+      if (picked) return copyKeyframes(picked.clip, picked.keys);
+      forgetKeyframes();
+      clipboardEdit(projectId, "copy", clock.frame(), onCopied);
+    },
     editPasteAttributes: () => clipboard("attributes"),
-    editCut: () => clipboard("cut"),
+    editCut: () => {
+      const picked = selectedKeyframes();
+      if (picked) {
+        copyKeyframes(picked.clip, picked.keys);
+        return deleteKeyframes(projectId, picked.clip, picked.keys);
+      }
+      forgetKeyframes();
+      clipboard("cut");
+    },
     editRippleCut: () => clipboard("rippleCut"),
-    editPaste: () => clipboard("overwrite"),
+    editPaste: () => {
+      revealTimeline();
+      if (!pastesKeyframes()) clipboard("overwrite");
+    },
     editPasteInsert: () => clipboard("insert"),
     ...(Object.fromEntries(edits) as Partial<Record<Action, () => void>>),
     editSelectEditPoint: () => {
@@ -497,8 +553,9 @@ export function ProjectTimeline({
     },
     editDeselectAll: (key) => {
       // Esc with nothing selected steps out of a sub-composition, as in Studio.
-      const { ids, transition, gap, editPoint } =
+      const { ids, transition, gap, editPoint, keyframes, anchor } =
         useTimeline.getState().selection;
+      if (keyframes) return setSelection({ ids, anchor });
       if (
         keymap.editDeselectAll.keys[key] === "Esc" &&
         !ids.size &&
@@ -858,21 +915,25 @@ export function ProjectTimeline({
         onEdit={(label, commands, basis, match) => {
           // The editor shows an edit it takes before this returns.
           const before = useTimeline.getState().view;
-          const offer =
-            match &&
-            before?.composition === "index.html" &&
-            before.timeline.clips.length === 0;
           void editTimeline(
             projectId,
             label,
             () => commands,
             basis,
             undefined,
-            offer
-              ? (saved) => offerMediaFormat(projectId, saved, match)
-              : undefined,
+            matchOffer(projectId, before, match),
           );
           return useTimeline.getState().view !== before;
+        }}
+        onImport={(files, drop) => {
+          const composition = useTimeline.getState().composition;
+          useWorkspace
+            .getState()
+            .importMedia?.(
+              files,
+              (paths) =>
+                void placeImported(projectId, composition, paths, drop),
+            );
         }}
         onGesture={(gesture) => useWorkspace.setState({ gesture })}
         onSeek={transport.seek}

@@ -27,24 +27,74 @@ const PlanSchema = z.object({
   synced: z.array(z.object({ src: z.string() })).optional(),
 });
 
+const measure = (
+  projectId: string,
+  composition: string,
+  kind: string,
+  request: object,
+) =>
+  api(
+    `/projects/${encodeURIComponent(projectId)}/audio/${kind}?composition=${encodeURIComponent(composition)}`,
+    PlanSchema,
+    json("POST", request),
+  );
+
 /**
- * Measures the audio a mix edit needs on the server, where the media is, then applies its
- * commands as one undo step, like any edit. `working` shows until then; a refusal says why.
+ * One plan for every bed, such as the pieces of a music track. A bed that cannot make room, as
+ * one no voice plays over, stays as it is and the notice says why; it fails only when none can.
+ */
+async function measureBeds(
+  projectId: string,
+  composition: string,
+  kind: "duck" | "carve",
+  beds: readonly Clip[],
+  voices: readonly Clip[],
+) {
+  const plans: z.infer<typeof PlanSchema>[] = [];
+  const refusals: ApiError[] = [];
+  for (const bed of beds) {
+    try {
+      plans.push(
+        await measure(projectId, composition, kind, {
+          bed: bed.id,
+          ...(voices.length && {
+            voices: voices.map(({ id }) => id),
+          }),
+        }),
+      );
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      refusals.push(error);
+    }
+  }
+  const [first] = plans;
+  if (!first) throw refusals[0]!;
+  const notices = new Set([
+    ...plans.flatMap(({ notice }) => notice ?? []),
+    ...refusals.map(({ message }) => message),
+  ]);
+  return {
+    label:
+      plans.length > 1
+        ? `${kind === "duck" ? "Duck" : "Carve"} ${plans.length} clips under the voice`
+        : first.label,
+    commands: plans.flatMap(({ commands }) => commands),
+    ...(notices.size && { notice: [...notices].join(" ") }),
+  };
+}
+
+/**
+ * Applies the commands of a mix edit measured on the server, where the media is, as one undo
+ * step, like any edit. `working` shows until then; a refusal says why.
  */
 async function applyPlan(
   projectId: string,
-  composition: string,
-  kind: "duck" | "carve" | "loudness" | "sync",
-  request: object,
+  measured: () => Promise<z.infer<typeof PlanSchema>>,
   working: string,
 ) {
   const dismiss = showToast(working, null, { tone: "info" });
   try {
-    const plan = await api(
-      `/projects/${encodeURIComponent(projectId)}/audio/${kind}?composition=${encodeURIComponent(composition)}`,
-      PlanSchema,
-      json("POST", request),
-    );
+    const plan = await measured();
     if (
       plan.revision &&
       plan.revision !== useTimeline.getState().view?.revision
@@ -73,6 +123,9 @@ async function applyPlan(
     showToast(error.message);
   }
 }
+
+const bedNames = (beds: readonly Clip[]) =>
+  beds.length > 1 ? `${beds.length} clips` : clipName(beds[0]!);
 
 /** Offers to silence the camera once a separate recording of the take is synced to it. */
 function muteCamera(
@@ -118,7 +171,7 @@ export function openClipMenu(
   anchor: Parameters<typeof openContextMenu>[3],
   clicked?: Clip,
 ) {
-  const { view, selection } = useTimeline.getState();
+  const { view, selection, keyframeRows } = useTimeline.getState();
   if (!view) return;
   const { gap } = selection;
   const row = mediaRow(
@@ -172,6 +225,7 @@ export function openClipMenu(
           },
         ),
       clicked,
+      keyframeRows,
       onAddVersion: addClipVersion,
       onBackground: (clips, remove) =>
         void (remove ? removeBackground : keepBackground)(projectId, clips),
@@ -179,42 +233,35 @@ export function openClipMenu(
         void editTimeline(projectId, "Freeze frame", () => [
           freezeAt(clip, at),
         ]),
-      onDuck: (bed, voices) =>
+      onDuck: (beds, voices) =>
         void applyPlan(
           projectId,
-          view.composition,
-          "duck",
-          {
-            bed: bed.id,
-            ...(voices.length && { voices: voices.map((voice) => voice.id) }),
-          },
-          `Ducking ${clipName(bed)}…`,
+          () => measureBeds(projectId, view.composition, "duck", beds, voices),
+          `Ducking ${bedNames(beds)}…`,
         ),
-      onCarve: (bed, voices) =>
+      onCarve: (beds, voices) =>
         void applyPlan(
           projectId,
-          view.composition,
-          "carve",
-          {
-            bed: bed.id,
-            ...(voices.length && { voices: voices.map((voice) => voice.id) }),
-          },
-          `Carving ${clipName(bed)}…`,
+          () => measureBeds(projectId, view.composition, "carve", beds, voices),
+          `Carving ${bedNames(beds)}…`,
         ),
       onSync: (clips) =>
         void applyPlan(
           projectId,
-          view.composition,
-          "sync",
-          { clipIds: clips.map((clip) => clip.id) },
+          () =>
+            measure(projectId, view.composition, "sync", {
+              clipIds: clips.map((clip) => clip.id),
+            }),
           "Syncing by sound…",
         ),
       onNormalize: (clips, mode) =>
         void applyPlan(
           projectId,
-          view.composition,
-          "loudness",
-          { clipIds: clips.map((clip) => clip.id), mode },
+          () =>
+            measure(projectId, view.composition, "loudness", {
+              clipIds: clips.map((clip) => clip.id),
+              mode,
+            }),
           "Measuring loudness…",
         ),
     }),

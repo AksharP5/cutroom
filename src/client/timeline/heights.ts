@@ -60,6 +60,11 @@ export function useTrackResize(options: {
         }
       }
     }
+    const { under, seam } = latest.current.sizes;
+    const over = layout.rows.find((row) => row.track.index === under?.track);
+    if (over)
+      for (const element of root.querySelectorAll<HTMLElement>("[data-under]"))
+        element.style.top = `${over.top + over.height + seam}px`;
     for (const element of root.querySelectorAll<HTMLElement>(".tl-divider"))
       element.style.top = `${layout.dividerTop}px`;
     for (const element of root.querySelectorAll<HTMLElement>(

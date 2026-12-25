@@ -84,3 +84,30 @@ export function scriptLines(
   }
   return { lines, words, playing };
 }
+
+/**
+ * A long line's words in pieces short enough to draw one at a time. Each starts a new row on
+ * screen, so a piece ends with a sentence, or at the longest pause where there is none.
+ */
+export function wordRuns(words: readonly ScriptWord[]) {
+  const runs: ScriptWord[][] = [];
+  let from = 0;
+  while (words.length - from > 120) {
+    let end = -1;
+    let longest = -Infinity;
+    for (let at = from + 60; at < from + 120; at++) {
+      if (SENTENCE_END.test(words[at]!.text)) {
+        end = at;
+        break;
+      }
+      const pause = words[at + 1]!.start - words[at]!.end;
+      if (pause <= longest) continue;
+      longest = pause;
+      end = at;
+    }
+    runs.push(words.slice(from, end + 1));
+    from = end + 1;
+  }
+  runs.push(words.slice(from));
+  return runs;
+}

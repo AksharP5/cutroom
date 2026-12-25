@@ -25,7 +25,7 @@ import { z } from "zod";
 import { openImportSource } from "../../local/mediaImport";
 import { HttpError } from "../../shared/errors";
 import { FONT_FILE_EXTENSIONS } from "../../shared/fonts";
-import { mediaKind, sourceUrl } from "../../shared/media";
+import { isWebAddress, mediaKind, sourceUrl } from "../../shared/media";
 import type { Project } from "../../shared/project";
 import type { WebMedia } from "../../shared/webMedia";
 import { fontFileExtension } from "../fonts/fontFile";
@@ -46,7 +46,6 @@ const STAGING = ".cutroom/cache/web-media";
 const STYLESHEET_BYTES = 4 * 1024 * 1024;
 const DOWNLOADS_AT_ONCE = 4;
 
-const WEB_ADDRESS = /^(?:https?:)?\/\//i;
 const NAMES_WEB_ADDRESS = /(?:https?:)?\/\/(?!www\.w3\.org\/)[\w[]/i;
 const SCANNED = /\.(?:html?|css|svg|[cm]?[jt]sx?)$/i;
 
@@ -67,7 +66,7 @@ type LoadedKind = "stylesheet" | "media";
 type WebKind = LoadedKind | "script";
 
 function webAddress(value: string) {
-  if (!WEB_ADDRESS.test(value) || value.includes("${")) return null;
+  if (!isWebAddress(value) || value.includes("${")) return null;
   const url = URL.parse(value, "https://localhost");
   if (!url || url.pathname.toLowerCase().endsWith(".eot")) return null;
   const { hash } = url;

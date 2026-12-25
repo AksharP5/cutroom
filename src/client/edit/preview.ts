@@ -954,7 +954,10 @@ export function connectPreview(
         ...snapshot,
         verifyOnly,
         positionDraftClipId:
-          positionDraft?.clipId ?? transformDraft?.clipId ?? null,
+          positionDraft?.clipId ??
+          transformDraft?.clipId ??
+          keyframeDraft?.clipId ??
+          null,
       },
       signal,
     );
