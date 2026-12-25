@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Locator } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 
@@ -461,15 +462,17 @@ for (const mode of [
           "</main>",
           '<div id="new-layer" data-start="0" data-duration="6" data-track-index="2">New layer</div></main>',
         );
+        const restoreDeadlines = await hurryDeadlines(page);
         await writeFile(source, savedSource);
         await expect(stage).toHaveAttribute("data-handoff", "loading");
         await expect(page.getByText("Preparing preview")).toBeVisible({
-          timeout: 20_000,
+          timeout: 10_000,
         });
         await expect(live).toHaveAttribute("src", prepared!);
         await expect(page.locator(".editor-error")).toContainText("in time", {
-          timeout: 40_000,
+          timeout: 20_000,
         });
+        await restoreDeadlines();
         await expect(stage).toHaveAttribute("data-handoff", "showing");
         await expect(live).toHaveAttribute("src", prepared!);
         await expect(audio).toHaveCount(1);

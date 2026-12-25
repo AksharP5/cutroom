@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -13,6 +14,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { adjustmentSources } from "../src/server/hyperframes/adjustmentCapture";
@@ -41,6 +43,7 @@ import {
   project,
   expectParity,
   titledProject,
+  UNTAGGED_RGB,
 } from "./export-fixture";
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
@@ -112,37 +115,42 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   30_000,
 );
 
-test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
-  "repeated direct exports restore verified source parts and miss when source or quality changes",
-  async () => {
-    const root = await mkdtemp(join(tmpdir(), "export-source-cache-"));
-    const projectDir = join(root, "project");
-    const cache = join(root, "frames");
-    const scratchDir = join(root, "scratch");
-    const workers = createRenderWorkers({
-      scratchDir,
-      frameCache: { dir: cache, maxBytes: 1024 ** 2 },
-    });
-    const uncached = createRenderWorkers({
-      scratchDir: join(root, "uncached"),
-      frameCache: { dir: join(root, "disabled"), maxBytes: 0 },
-    });
-    const blockedCache = join(root, "blocked");
-    await writeFile(blockedCache, "This file blocks the cache directory.");
-    const unavailable = createRenderWorkers({
-      scratchDir: join(root, "unavailable"),
-      frameCache: { dir: blockedCache, maxBytes: 1024 ** 2 },
-    });
-    const fps = { num: 30, den: 1 };
-    const original = join(projectDir, "source.mp4");
-    const alternate = join(projectDir, "replacement.mp4");
-    const run = async (
+/** A half-second project that exports straight from its source, through the frame cache it is given. */
+async function cachedExports() {
+  const root = await mkdtemp(join(tmpdir(), "export-source-cache-"));
+  const projectDir = join(root, "project");
+  const cache = join(root, "frames");
+  const fps = { num: 30, den: 1 };
+  const active: ReturnType<typeof createRenderWorkers>[] = [];
+  await mkdir(projectDir);
+  const original = join(projectDir, "source.mp4");
+  await source(original, "640x360", "30", BT709, true);
+  await writeFile(
+    join(projectDir, "index.html"),
+    project(fps, [
+      { src: "source.mp4", start: 0, frames: 15, mediaStart: 0.3 },
+    ]).replace(/^<audio id="bed".*$/m, ""),
+  );
+  return {
+    root,
+    cache,
+    projectDir,
+    original,
+    workers(scratch: string, dir = cache, maxBytes = 1024 ** 2) {
+      const workers = createRenderWorkers({
+        scratchDir: join(root, scratch),
+        frameCache: { dir, maxBytes },
+      });
+      active.push(workers);
+      return workers;
+    },
+    async run(
+      workers: ReturnType<typeof createRenderWorkers>,
       filename: string,
       quality: "standard" | "high" = "standard",
-      active = workers,
-    ) => {
+    ) {
       const outputPath = join(root, filename);
-      const state = active.start(
+      const state = workers.start(
         {
           project: { id: "direct", dir: projectDir },
           outputPath,
@@ -159,67 +167,95 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(state.error).toBeUndefined();
       expect(state.renderer).toBe("direct");
       return outputPath;
-    };
-    const entries = async () =>
-      (await readdir(cache)).filter((name) =>
+    },
+    async entries() {
+      return (await readdir(cache)).filter((name) =>
         /^cutroom-source-v\d+-.*\.mp4$/.test(name),
       );
+    },
+    async close() {
+      await Promise.all(active.map((workers) => workers.cancelAll()));
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a repeated direct export restores its source part, and matches exports without the cache",
+  async () => {
+    const f = await cachedExports();
     try {
-      await mkdir(projectDir);
-      await source(original, "640x360", "30", BT709, true);
-      await writeFile(
-        join(projectDir, "index.html"),
-        project(fps, [
-          { src: "source.mp4", start: 0, frames: 15, mediaStart: 0.3 },
-        ]).replace(/^<audio id="bed".*$/m, ""),
-      );
-      const first = await run("first.mp4");
-      const [name] = await entries();
+      const workers = f.workers("scratch");
+      const first = await f.run(workers, "first.mp4");
+      const picture = await decode(first);
+      const tone = await sound(first);
+      const [name] = await f.entries();
       expect(name).toBeDefined();
-      const path = join(cache, name!);
+      const path = join(f.cache, name!);
       const old = new Date(1_000);
       await utimes(path, old, old);
       const before = await stat(path);
-      const repeat = await run("repeat.mp4");
+      const repeat = await f.run(workers, "repeat.mp4");
       const after = await stat(path);
       expect(after.ino).toBe(before.ino);
       expect(after.mtimeMs).toBeGreaterThan(before.mtimeMs);
-      expect(await entries()).toEqual([name!]);
-      expect(await decode(repeat)).toEqual(await decode(first));
-      expect(await sound(repeat)).toEqual(await sound(first));
+      expect(await f.entries()).toEqual([name!]);
+      expect(await decode(repeat)).toEqual(picture);
+      expect(await sound(repeat)).toEqual(tone);
 
-      await truncate(path, Math.floor(after.size / 2));
-      const repaired = await run("repaired.mp4");
-      expect((await stat(path)).size).toBe(after.size);
-      expect(await decode(repaired)).toEqual(await decode(first));
+      const disabled = join(f.root, "disabled");
+      const uncached = await f.run(
+        f.workers("uncached", disabled, 0),
+        "uncached.mp4",
+      );
+      expect(await decode(uncached)).toEqual(picture);
+      expect(await sound(uncached)).toEqual(tone);
+      expect(await readdir(disabled)).toEqual([]);
 
-      const high = await run("high.mp4", "high");
-      expect(await entries()).toHaveLength(2);
-      expect(await decode(high)).not.toEqual(await decode(first));
+      const blockedCache = join(f.root, "blocked");
+      await writeFile(blockedCache, "This file blocks the cache directory.");
+      const blocked = await f.run(
+        f.workers("unavailable", blockedCache),
+        "blocked.mp4",
+      );
+      expect(await decode(blocked)).toEqual(picture);
+    } finally {
+      await f.close();
+    }
+  },
+  35_000,
+);
 
-      const originalTime = await stat(original);
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "direct exports make a source part again when it is damaged, or the source or quality changes",
+  async () => {
+    const f = await cachedExports();
+    try {
+      const workers = f.workers("scratch");
+      const picture = await decode(await f.run(workers, "first.mp4"));
+      const [name] = await f.entries();
+      expect(name).toBeDefined();
+      const path = join(f.cache, name!);
+      const { size } = await stat(path);
+      await truncate(path, Math.floor(size / 2));
+      const repaired = await f.run(workers, "repaired.mp4");
+      expect((await stat(path)).size).toBe(size);
+      expect(await decode(repaired)).toEqual(picture);
+
+      const high = await f.run(workers, "high.mp4", "high");
+      expect(await f.entries()).toHaveLength(2);
+      expect(await decode(high)).not.toEqual(picture);
+
+      const alternate = join(f.projectDir, "replacement.mp4");
+      const originalTime = await stat(f.original);
       await source(alternate, "640x360", "30", `hue=h=180,${BT709}`, true);
       await utimes(alternate, originalTime.atime, originalTime.mtime);
-      await rename(alternate, original);
-      const replacement = await run("replacement.mp4");
-      expect(await entries()).toHaveLength(3);
-      expect(await decode(replacement)).not.toEqual(await decode(first));
-
-      const independent = await run("uncached.mp4", "standard", uncached);
-      expect(await decode(independent)).toEqual(await decode(replacement));
-      expect(await sound(independent)).toEqual(await sound(replacement));
-      expect(await readdir(join(root, "disabled"))).toEqual([]);
-
-      const blocked = await run("blocked.mp4", "standard", unavailable);
-      expect(await decode(blocked)).toEqual(await decode(replacement));
+      await rename(alternate, f.original);
+      const replacement = await f.run(workers, "replacement.mp4");
+      expect(await f.entries()).toHaveLength(3);
+      expect(await decode(replacement)).not.toEqual(picture);
     } finally {
-      await Promise.all([
-        workers.cancelAll(),
-        uncached.cancelAll(),
-        unavailable.cancelAll(),
-      ]);
-      await rm(root, { recursive: true, force: true });
+      await f.close();
     }
   },
   35_000,
@@ -508,6 +544,172 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   180_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "frame capture keeps a photo that plays under a look over the whole video",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-graded-photo-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    const fps = { num: 30, den: 1 };
+    try {
+      await source(join(root, "a.mp4"), "640x360", "30", BT709, true);
+      await command([
+        "ffmpeg",
+        ...["-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360"],
+        ...["-vf", `format=rgb24,${UNTAGGED_RGB}`, "-frames:v", "1"],
+        join(root, "photo.png"),
+      ]);
+      const box =
+        "position:absolute;inset:0;width:100%;height:100%;object-fit:contain";
+      const look = JSON.stringify({
+        adjust: { exposure: 0.2, contrast: 0.1 },
+      }).replaceAll('"', "&quot;");
+      // The photo sits over the footage, then holds alone after the footage ends.
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8">
+<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style></head>
+<body><main id="main" data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0" class="stage">
+<video id="a" src="a.mp4" muted style="${box}" data-start="0" data-duration="${20 / 30}" data-media-start="0" data-track-index="0"></video>
+<img id="photo" class="clip" src="photo.png" style="${box};scale:0.5" data-start="${10 / 30}" data-duration="${20 / 30}" data-track-index="1">
+<div id="look" class="clip" data-start="0" data-duration="1" data-track-index="2" data-cutroom-adjustment data-color-grading="${look}"></div>
+<audio id="voice" src="a.mp4" data-start="0" data-duration="1" data-track-index="1"></audio>
+</main></body></html>`,
+      );
+      const outputs = [];
+      for (const [workers, renderer] of [
+        [capture, "capture"],
+        [direct, "direct"],
+      ] as const) {
+        const filename = `${renderer}.mp4`;
+        const state = workers.start(
+          {
+            project: { id: "graded-photo", dir: root },
+            outputPath: join(root, filename),
+            format: "mp4",
+            fps,
+            quality: "high",
+            jobId: filename,
+          },
+          { filename, directory: root, range: null },
+        );
+        const deadline = Date.now() + 90_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(50);
+        expect(state.error).toBeUndefined();
+        expect(state.renderer).toBe(renderer);
+        outputs.push(state.outputPath);
+      }
+      await expectParity(outputs[1]!, outputs[0]!, 30);
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "frame capture keeps the pictures CSS draws under a look",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-graded-css-"));
+    const scratchDir = `${root}-scratch`;
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    try {
+      await mkdir(join(root, "css"));
+      await Promise.all([
+        ...[
+          ["picture", "0x3070c0"],
+          ["earlier", "0xc07030"],
+        ].map(([name, colour]) =>
+          command([
+            "ffmpeg",
+            ...["-v", "error", "-f", "lavfi", "-i"],
+            `color=${colour}:s=64x64,format=rgb24`,
+            ...["-frames:v", "1", join(root, `${name}.png`)],
+          ]),
+        ),
+        copyFile(
+          fileURLToPath(import.meta.resolve("gsap/dist/gsap.min.js")),
+          join(root, "gsap.min.js"),
+        ),
+        writeFile(
+          join(root, "css", "scene.css"),
+          "#linked { background: url(../picture.png); }",
+        ),
+      ]);
+      const boxes = [
+        '<img src="picture.png">',
+        "<div style=\"background-image:url('picture.png')\"></div>",
+        '<div id="before"></div>',
+        '<div id="linked"></div>',
+        '<div style="border:40px solid;border-image:url(picture.png) 40% fill"></div>',
+        '<div id="changing" style="background:url(earlier.png)"></div>',
+      ];
+      // When the last box changes, and a clip beside it starts.
+      const later = 3;
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><link rel="stylesheet" href="css/scene.css"><script src="gsap.min.js"></script>
+<style>body { margin: 0; background: #111111; } #scene { display: flex; } #scene > * { box-sizing: border-box; width: 80px; height: 80px; } #late { position: absolute; top: 0; left: 480px; width: 80px; height: 80px; background: url("picture.png?late"); } #before::before { content: ""; display: block; height: 100%; background: url("picture.png"); }</style></head>
+<body><main id="main" data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0.2">
+<div id="scene" class="clip" data-start="0" data-duration="0.2" data-track-index="0">${boxes.join("")}</div>
+<div id="late" class="clip" data-start="0.1" data-duration="0.1" data-track-index="0"></div>
+<div id="look" class="clip" data-start="0" data-duration="0.2" data-track-index="1" data-cutroom-adjustment data-color-grading="${JSON.stringify({ adjust: { exposure: -0.5 } }).replaceAll('"', "&quot;")}"></div>
+</main><script>
+const tl = gsap.timeline({ paused: true });
+tl.set("#changing", { backgroundImage: "url(picture.png)" }, 0.1);
+window.__timelines = { main: tl };
+</script></body></html>`,
+      );
+      const state = capture.start(
+        {
+          project: { id: "graded-css", dir: root },
+          outputPath: join(root, "capture.mp4"),
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "high",
+          jobId: "capture",
+        },
+        { filename: "capture.mp4", directory: root, range: null },
+      );
+      const deadline = Date.now() + 90_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(50);
+      expect(state.error).toBeUndefined();
+      const pixels = await decode(state.outputPath);
+      const middle = (frame: number, box: number) => {
+        const at = ((frame * HEIGHT + 40) * WIDTH + box * 80 + 40) * 3;
+        return [...pixels.subarray(at, at + 3)];
+      };
+      const picture = middle(0, 0);
+      // Half a stop down from the picture's own blue.
+      expect(picture[2]).toBeGreaterThan(120);
+      for (let frame = 0; frame < 6; frame++)
+        for (let box = 0; box <= boxes.length; box++) {
+          const error = Math.max(
+            ...middle(frame, box).map((value, i) =>
+              Math.abs(value - picture[i]!),
+            ),
+          );
+          const shown = `box ${box} in frame ${frame}`;
+          if (box >= 5 && frame < later)
+            expect(error, shown).toBeGreaterThan(50);
+          else expect(error, shown).toBeLessThan(4);
+        }
+    } finally {
+      await capture.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  120_000,
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
@@ -967,6 +1169,15 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(stages.has("process_audio")).toBe(true);
       expect(encoded).toBeGreaterThanOrEqual(60);
       expect(state.stageProgress?.code).toBe("assemble");
+      // A player that follows the label would shift the colour where the drawn title starts.
+      const labels = await command([
+        ...["ffprobe", "-v", "error", "-select_streams", "v"],
+        ...["-show_entries", "frame=chroma_location", "-of", "csv=p=0"],
+        state.outputPath,
+      ]);
+      expect(new Set(labels.toString().match(/[a-z]+/g))).toEqual(
+        new Set(["left"]),
+      );
     } finally {
       await workers.cancelAll();
       await rm(root, { recursive: true, force: true });

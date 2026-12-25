@@ -1061,9 +1061,13 @@ export function MediaPanel({
           body,
         });
         if (response.status === 413) throw new Error(UPLOAD_LIMIT);
+        const value: unknown = await response.json().catch(() => null);
         if (!response.ok)
-          throw new Error(`The import failed (${response.status}).`);
-        const upload = uploadSchema.parse(await response.json());
+          throw new Error(
+            z.object({ error: z.string() }).safeParse(value).data?.error ??
+              `The import failed (${response.status}).`,
+          );
+        const upload = uploadSchema.parse(value);
         refused.push(...upload.skipped.map((name) => `${name} is too large`));
         result = upload;
       }

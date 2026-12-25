@@ -118,7 +118,7 @@ export const LibraryAddSchema = z.object({
     .enum(["top", "insert", "overwrite"])
     .default("top")
     .describe(
-      "top, the default, puts the item over the picture: on the first free, unlocked video track above `track` for its whole length, or on a new track at the top, so it cuts nothing. insert and overwrite place it on `track` itself and cut what is there",
+      "top, the default, puts the item over the picture: on the first unlocked video track free for its whole length, above `track` and any video or image showing there, or on a new track at the top, so it cuts nothing. Where captions show, it goes under them, on a new track there if none is free, which moves Captions and the video tracks above it up one. insert and overwrite place it on `track` itself and cut what is there",
     ),
   duration: z
     .number()

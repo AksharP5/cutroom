@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import { COMPONENT_SECONDS, libraryTitle } from "../../shared/library";
@@ -184,7 +185,7 @@ export async function itemProjectFiles(
 /**
  * The commands that place the item: its tracks made first when they are new, then the clip. On
  * top, the clip goes on the first track above `track` with its whole length free, so it cuts
- * nothing. A part marked from an In point is inserted at its marked length and slipped by
+ * nothing, and under captions showing there. A part marked from an In point is inserted at its marked length and slipped by
  * `start`: the clip keeps its place and length and plays the item from there, and nothing past
  * the marked part is overwritten.
  */
@@ -215,15 +216,17 @@ function placement(
     newTrack(input.track, "video");
   if (destination.kind !== "video")
     throw new HttpError(422, `Place ${label} on or above a video track.`);
-  const { track, create } =
+  const { track, prepare } =
     input.mode === "top"
       ? higherPlacementTrack(timeline, destination, input.at, duration)
       : {
           track: destination,
-          create: timeline.tracks.includes(destination) ? [] : [destination],
+          prepare: timeline.tracks.includes(destination)
+            ? []
+            : [{ type: "setTrack", index: destination.index, kind: "video" }],
         };
   return z.array(CommandSchema).parse([
-    ...create.map(({ index, kind }) => ({ type: "setTrack", index, kind })),
+    ...prepare,
     {
       type: "insert",
       // The range on top is free, so nothing is cut or pushed along.
@@ -383,7 +386,7 @@ export async function addLibraryItem({
                 placedFiles.delete(target);
                 continue;
               }
-              await mkdir(dirname(absolute), { recursive: true });
+              await mkdirWithinProjectAsync(project.path, dirname(absolute));
               await writeFile(absolute, bytes, { flag: "wx" });
               store.captureHistoryCreation(absolute, bytes);
               added.push(target);

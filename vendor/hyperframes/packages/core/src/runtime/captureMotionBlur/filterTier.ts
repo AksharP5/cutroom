@@ -1,3 +1,4 @@
+// Modified by Cutroom to keep a graded clip visible while it blurs.
 /**
  * Motion blur without html-in-canvas: an SVG filter on each mover, offset copies of the element
  * averaged along its sampled path. It works in any Chrome and where capture cannot (a WebGL canvas
@@ -6,6 +7,7 @@
  */
 
 import type { Mover } from "./mover";
+import { ownFilter } from "../colorGrading";
 import { isSvgGraphicsElement } from "../domRealm";
 import { svgInkMetrics } from "./ink";
 import { swallow } from "../diagnostics";
@@ -84,7 +86,7 @@ function buildLayer(defs: Element, id: string, el: Mover, copies: number): Layer
   const soften = node(filter, "feGaussianBlur", { in: level[0] ?? "", stdDeviation: "0" });
   const kept = el.style.filter;
   el.style.filter = "";
-  const css = getComputedStyle(el).filter;
+  const css = isSvgGraphicsElement(el) ? getComputedStyle(el).filter : ownFilter(el);
   el.style.filter = kept;
   return { filter, offsets, soften, url: `url(#${id})`, css: css && css !== "none" ? css : "" };
 }

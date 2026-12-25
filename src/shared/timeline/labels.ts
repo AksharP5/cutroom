@@ -852,3 +852,9 @@ export function editLabel(
     ? [...new Set(labels)].filter(Boolean).join("; ") || fallback
     : joinEditLabels(labels, fallback);
 }
+
+/** Says which clips moved while the page's animation of them kept its old time. */
+export const animationStayed = (clips: readonly { label: string }[]) =>
+  clips.length === 1
+    ? `${clips[0]!.label}'s animation stayed behind.`
+    : `${clips.length} clips left their animation behind.`;

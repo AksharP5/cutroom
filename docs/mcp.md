@@ -12,7 +12,8 @@ An installed copy of Cutroom also runs every tool as a command, with no MCP setu
 
 ```sh
 cutroom tools                      # every tool, one line each
-cutroom tools timeline_edit        # what it does and the input it takes
+cutroom tools timeline_edit        # what it does, the input it takes and its commands
+cutroom tools timeline_edit move   # the input one command takes
 cutroom call projects_list '{}'
 cutroom call timeline_edit - < edit.json
 cutroom status                     # whether the server runs and what it is working on
@@ -86,6 +87,8 @@ History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use anot
 | `audio_duck`, `audio_carve`, `audio_loudness`                   | Duck or carve a bed under the voice; normalize clips; measure the mix.         |
 
 Start with `projects_list` and keep the returned project ID. Before saving an existing file, `source_read` it and pass its exact version to `source_write`; a stale version is refused. To create a file and its parent folders, pass `expectedVersion: null`; an existing path is refused with 409.
+
+A call with a field its tool doesn't have is refused before anything runs, and the error names the field and the closest real one: `Unknown field at commands[0].fadein. Did you mean fadeIn?` One such field refuses the whole `timeline_edit`, so nothing in the batch is saved.
 
 If the file has Cutroom's `data-cutroom-track-stacking` stylesheet, `source_write` updates it for the picture tracks in the saved HTML. Authored `z-index` rules still win. A source edit also updates existing generated rules for title fonts, keyframes and regions. Use the returned `content` and `version` for your next edit.
 
@@ -845,7 +848,7 @@ Import the entire recording in source seconds, including words left out of the e
 
 `subtitles_import` takes the file as `transcript_import` does, with `format` and the file's `text`. Cue times are seconds into the media file. Each cue's words share its time in proportion to their length, so Script cuts and karaoke work word by word, roughly. Styling tags are dropped. A file is refused, with the line at fault, when a time is malformed or past 24 hours, a cue ends before it starts, an SRT cue has no number, a WebVTT file lacks its `WEBVTT` header, a cue holds over 2,000 characters, or the file is over 2 MB or 20,000 cues.
 
-`transcript_edit` with `action: "cut"` or `"restore"` and `wordIds` cuts or restores words. It refuses to cut or tighten a clip the page's code animates, or to restore words where one was cut; use `timeline_edit` there. With `action: "tighten"` and `leave` (0.05 to 2 seconds) it shortens every pause longer than `leave` between neighbouring words to `leave` within a frame, as one ripple delete and one undo step, such as "Tighten 12 pauses to 0.25 s". With `wordIds` it tightens only the pauses between those words; without, the whole script. Words with a title or another recording between them have no pause, so that clip stays whole. The reply gives `tightened` and `removedSeconds` instead of `removed`.
+`transcript_edit` with `action: "cut"` or `"restore"` and `wordIds` cuts or restores words. It refuses to cut a clip the page's code animates, or to restore words where one was cut; use `timeline_edit` there. With `action: "tighten"` and `leave` (0.05 to 2 seconds) it shortens every pause longer than `leave` between neighbouring words to `leave` within a frame, as one ripple delete and one undo step, such as "Tighten 12 pauses to 0.25 s". With `wordIds` it tightens only the pauses between those words; without, the whole script. Words with a title or another recording between them have no pause, so that clip stays whole. A pause under a clip that can't be cut in two, such as a graphic the page animates, stays as it was. The reply gives `tightened`, `removedSeconds` and `left`, the number of pauses that stayed, instead of `removed`.
 
 For a whole-script tighten only, pass `edges: ["opening", "ending"]` to include both ends, or list one. Omit `edges` unless the person wants those stretches trimmed: they can contain picture, such as a title.
 

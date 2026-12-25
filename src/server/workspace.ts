@@ -18,6 +18,7 @@ import {
   relative,
   resolve,
 } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -146,9 +147,9 @@ export function createWorkspaceRoutes(options: {
     )
       throw new HttpError(400, "The attachment must be a PNG image.");
     const cutroom = await projectPath(project, ".cutroom", true);
-    await mkdir(cutroom, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, cutroom);
     const directory = await projectPath(project, ".cutroom/attachments", true);
-    await mkdir(directory, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, directory);
     const path = await projectPath(
       project,
       `.cutroom/attachments/${randomUUID()}.png`,
@@ -176,9 +177,10 @@ export function createWorkspaceRoutes(options: {
         "Attachments outside the project must be smaller than 50 MB. Add larger media to the project folder first.",
       );
     for (const folder of [".cutroom", ".cutroom/attachments"])
-      await mkdir(await projectPath(project, folder, true), {
-        recursive: true,
-      });
+      await mkdirWithinProjectAsync(
+        project.path,
+        await projectPath(project, folder, true),
+      );
     const folder = await projectPath(
       project,
       `.cutroom/attachments/${randomUUID()}`,
