@@ -1,5 +1,6 @@
 import { CLIP_HIDDEN_ATTR } from "@hyperframes/core/studio-preview-mark";
 import { parseSourceDocument } from "@hyperframes/studio-server";
+import { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import {
   CAPTION_COLORS,
@@ -535,6 +536,15 @@ export function carryChange(source: string, from: string, to: string) {
   return lines.join("\n");
 }
 
+/** Values that pass the schema with their keys in the order the file has them, not the schema's. */
+const inSavedOrder = <Schema extends z.ZodType>(schema: Schema) =>
+  z.custom<z.infer<Schema>>((value) => schema.safeParse(value).success);
+
+const SavedCaptionsSchema = CaptionsSchema.extend({
+  layout: inSavedOrder(CaptionsSchema.shape.layout),
+  wordTransforms: inSavedOrder(CaptionsSchema.shape.wordTransforms).default({}),
+});
+
 /**
  * Captions from a file Cutroom wrote, or null for any other composition. A file that claims to be
  * captions must pass the same schema Cutroom writes from, or it is refused rather than guessed.
@@ -562,7 +572,7 @@ export function readCaptions(
       throw unreadable();
     }
   };
-  const parsed = CaptionsSchema.safeParse({
+  const parsed = SavedCaptionsSchema.safeParse({
     layout: readOverrides("data-caption-layout"),
     edits: readOverrides("data-caption-word-edits"),
     wordTransforms: readOverrides("data-caption-word-transforms"),

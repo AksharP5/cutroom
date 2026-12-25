@@ -2555,6 +2555,24 @@ test("lines broken by hand keep their breaks in a new format", async () => {
   }
 });
 
+test("captions opened again are not taken for hand edits after a word was moved up, then sideways", async () => {
+  const f = await handEditedCaptions((html) => {
+    const { captions, frame, fileDuration } = readCaptions(html)!;
+    return renderCaptions(
+      { ...captions, wordTransforms: { w1: { y: -8, x: 10 } } },
+      frame,
+      fileDuration,
+      "",
+    );
+  });
+  try {
+    expect(f.edited).toContain("{&quot;y&quot;:-8,&quot;x&quot;:10}");
+    expect((await f.read()).handEdits).toEqual([]);
+  } finally {
+    await f.fixture.close();
+  }
+});
+
 test("a style, font, word or move changes captions edited by hand without losing the edits, or is refused", async () => {
   const f = await handEditedCaptions((html) => raised(wordPerLine(html)));
   const caption = (edit: object) =>
