@@ -542,7 +542,7 @@ function showsWords(
 /** Each caption line a piece shows, clipped to its edges and `range`, in seconds from `range.start`. */
 function placedLines(
   placed: PlacedCaptions,
-  range = { start: 0, end: Infinity },
+  range: { start: number; end: number },
 ) {
   const offset = placed.start - placed.offset;
   const end = Math.min(
@@ -578,21 +578,18 @@ const cue = ({
   text: group.words.map((word) => word.text).join(" "),
 });
 
-export function captionCues(
-  placed: PlacedCaptions,
+/**
+ * A transcript's lines across every piece of its captions, clipped to `range`, in seconds from its
+ * start. A line a split divides stays one cue while its pieces still meet; moved apart, each part
+ * keeps its own time.
+ */
+export function transcriptCues(
+  pieces: readonly PlacedCaptions[],
   range = { start: 0, end: Infinity },
 ) {
-  return placedLines(placed, range).map(cue);
-}
-
-/**
- * A transcript's lines across every piece of its captions, in composition time. A line a split
- * divides stays one cue while its pieces still meet; moved apart, each part keeps its own time.
- */
-export function transcriptCues(pieces: PlacedCaptions[]) {
   const lines: ReturnType<typeof placedLines> = [];
   for (const piece of pieces.toSorted((a, b) => a.start - b.start)) {
-    const [first, ...rest] = placedLines(piece);
+    const [first, ...rest] = placedLines(piece, range);
     const last = lines.at(-1);
     // A piece's end and the next piece's start are rounded separately, so they can sit a microsecond apart.
     const continues =
@@ -641,7 +638,7 @@ export function captionsView(
     layout: captionLayout(placed.captions, placed.frame),
     stale,
     handEdits: handEdits(pieces, transcript, timeline, composition, html),
-    cues: captionCues(placed),
+    cues: transcriptCues([placed]),
     edits: Object.fromEntries(edits),
     wordTransforms: placed.captions.wordTransforms,
   };

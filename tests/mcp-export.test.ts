@@ -672,6 +672,82 @@ test.skipIf(!Bun.which("ffmpeg"))(
   90_000,
 );
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a caption line split in two is one cue in the SRT beside the video",
+  async () => {
+    const f = await fixture();
+    try {
+      const project = await f.store.create({
+        name: "Split line",
+        duration: 1,
+        width: 320,
+        height: 240,
+      });
+      const piece = (id: string, start: number, duration: number) =>
+        `<div id="${id}" class="clip" data-composition-id="captions" data-composition-src="captions.html" data-track-kind="captions" data-start="${start}" data-duration="${duration}" data-playback-start="${start}" data-track-index="0"></div>`;
+      const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="1">${piece("first", 0, 0.5)}${piece("second", 0.5, 0.5)}</main></body></html>`;
+      await writeFile(join(project.path, "index.html"), html);
+      await writeFile(
+        join(project.path, "captions.html"),
+        renderCaptions(
+          {
+            style: "plain",
+            font: null,
+            transcriptId: "talk",
+            edits: {},
+            wordTransforms: {},
+            groups: [
+              {
+                start: 0,
+                end: 0.8,
+                words: [
+                  { id: "one", start: 0, text: "Cut" },
+                  { id: "two", start: 0.6, text: "here" },
+                ],
+              },
+              {
+                start: 0.8,
+                end: 1,
+                words: [{ id: "three", start: 0.8, text: "Next" }],
+              },
+            ],
+          },
+          { id: "captions", width: 320, height: 240 },
+          1,
+          html,
+        ),
+      );
+      const { jobId } = result(
+        Started,
+        await f.client.callTool({
+          name: "export_start",
+          arguments: { projectId: project.id, captions: "srt" },
+        }),
+      );
+      const status = async () =>
+        result(
+          ExportJobSchema,
+          await f.client.callTool({
+            name: "export_status",
+            arguments: { jobId },
+          }),
+        );
+      let job = await status();
+      while (job.status === "rendering") {
+        await Bun.sleep(100);
+        job = await status();
+      }
+      expect(job.status, job.error ?? "").toBe("complete");
+      expect(await readFile(job.files![1]!, "utf8")).toBe(
+        "1\n00:00:00,000 --> 00:00:00,800\nCut here\n\n2\n00:00:00,800 --> 00:00:01,000\nNext\n",
+      );
+    } finally {
+      await f.close();
+    }
+  },
+  90_000,
+);
+
 test("MCP refuses Resolve ranges before starting a package", async () => {
   const f = await fixture();
   try {

@@ -121,7 +121,7 @@ import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
 import { nextExportName, sidecarNames } from "./exportName";
 import { chaptersText } from "../timeline/chapters";
-import { captionCues, placedCaptions } from "../captions/project";
+import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
 import { exportResolve } from "../resolve/export";
 import { createResolveJobs } from "../resolve/jobs";
@@ -1223,8 +1223,16 @@ export function createHyperframesApi(
         start: toSeconds(frames.start, timeline.fps),
         end: toSeconds(frames.end, timeline.fps),
       };
-      const cues = placed
-        .flatMap((clip) => captionCues(clip, seconds))
+      const transcripts = new Set(
+        placed.map(({ captions }) => captions.transcriptId),
+      );
+      const cues = [...transcripts]
+        .flatMap((id) =>
+          transcriptCues(
+            placed.filter(({ captions }) => captions.transcriptId === id),
+            seconds,
+          ),
+        )
         .sort((a, b) => a.start - b.start);
       if (!cues.length) throw new HttpError(400, "No captions in this range.");
       sidecars.push({
