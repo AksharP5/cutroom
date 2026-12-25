@@ -234,7 +234,9 @@ export const VariableDeclarationSchema = z
     z.object({
       ...base,
       type: z.literal("string"),
-      default: z.string().max(MAX_VARIABLE_TEXT),
+      default: z
+        .string()
+        .max(MAX_VARIABLE_TEXT, "A variable holds 2,000 characters at most."),
       maxLength: z.number().int().positive().max(MAX_VARIABLE_TEXT).optional(),
     }),
     z.object({

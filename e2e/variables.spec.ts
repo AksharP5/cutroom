@@ -741,6 +741,16 @@ test("bind existing variables from the inspector and preview their words and col
     inspector.getByRole("combobox", { name: "Words variable" }),
   ).toContainText("caption-text");
   await expect(shown(page, "caption")).toHaveText("Plain words");
+
+  // Words too long for a variable say why.
+  const long = "word ".repeat(401).trim();
+  await writeFile(index, source.replace("Plain words", long));
+  await expect(shown(page, "caption")).toHaveText(long);
+  await inspector.getByRole("combobox", { name: "Words variable" }).click();
+  await page.getByRole("option", { name: "New variable…" }).click();
+  await expect(page.locator(".toast")).toContainText(
+    "A variable holds 2,000 characters at most.",
+  );
 });
 
 test("a variable is added with nothing selected, sets a clip's font, and is removed with the picture unchanged", async ({

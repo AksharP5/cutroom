@@ -695,13 +695,15 @@ export function BindVariable({
           ]}
           onChange={(id) => {
             if (id === "@new") {
-              const variable = VariableDeclarationSchema.parse({
+              const declaration = VariableDeclarationSchema.safeParse({
                 id: freeId(`${clip.id}-${to}`, state.declarations),
                 type,
                 label: `${name} ${row === "Words" ? "text" : row.toLowerCase()}`,
                 default: value,
               });
-              void declareVariable(projectId, variable, binding);
+              if (!declaration.success)
+                return showToast(declaration.error.issues[0]!.message);
+              void declareVariable(projectId, declaration.data, binding);
             } else if (id) void bindVariable(projectId, id, binding);
           }}
         />
