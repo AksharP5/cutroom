@@ -346,6 +346,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
     fine: boolean;
     top: number;
   } | null>(null);
+    /** Where the playhead was at the press, which a cancelled drag goes back to. */
+    playhead: number;
   /** An Alt press on a gain line or point, which a click turns into a point edit. */
   const pointClick = useRef<{ hit: Hit; x: number } | null>(null);
   /** What the last drawn preview was made from; the same input draws nothing again. */
@@ -2050,7 +2052,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
     latest.current.onTrackDrag(false);
     // The playhead stays on a speed point where it was let go, on the frame the viewer showed.
     const held = active.intent;
-    if (held.kind !== "speed" || !result?.valid) return;
+    if (held.kind !== "speed") return;
+    if (!result?.valid) {
+      if (typeof before === "number") transport.seek(before);
+      return;
+    }
     const clip = findClipById(result.shown.clips, held.clipId);
     const point = clip && speedPoints(clip, timeline.fps)?.[held.index];
     if (point) transport.seek(clip.start + Math.round(point.frame));
@@ -2069,6 +2075,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       result?.commands.length &&
       onEdit(result.label, result.commands, basis, match)
     ) {
+    const before = preview.current && speedHeld.current?.playhead;
       // The clips are where the edit puts them already.
       return;
     }
@@ -2478,6 +2485,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       const index = hit.mix.point;
       onEdit("Delete volume point", [
         {
+            playhead: playhead(),
           type: "setClip",
           clipId: clip.id,
           automation: {

@@ -400,7 +400,9 @@ test("speed points drag on the clip, with the playhead and viewer following, and
   await page.mouse.down();
   await page.mouse.move(x, y - 8, { steps: 4 });
   await expect(page.locator(".tl-readout")).toContainText("% at 00:00:07:15");
+  await expect(clock).toHaveText("00:00:07:15");
   await page.keyboard.press("Escape");
+  await expect(clock).toHaveText("00:00:00:00");
   await page.mouse.up();
   expect(await savedRamp(page, "broll")).toEqual(before);
 
