@@ -1491,7 +1491,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe("false leaves linked partners as they are"),
     })
     .describe(
-      "Set the constant speed or source in (seconds) of a clip and its linked partners. Speed preserves the source span to the nearest timeline frame, resizes the clips, and ripples following time on participating tracks; a faster speed that would remove a whole clip on any track is refused, so lift or remove it first. A source in edit alone keeps duration. A speed ramp takes setSpeed. Refuses non-media clips, compositions (captions included) or insufficient source media; a composition already off 100% can only reset to 1, and not when that would shorten it.",
+      "Set the constant speed or source in (seconds) of a clip and its linked partners. Speed preserves the source span to the nearest timeline frame, resizes the clips, and ripples following time on participating tracks, except that a clip over a video or scene on a lower track resizes in place when it has room; a faster ripple that would remove a whole clip on any track is refused, so lift or remove it first. A source in edit alone keeps duration. A speed ramp takes setSpeed. Refuses non-media clips, compositions (captions included) or insufficient source media; a composition already off 100% can only reset to 1, and not when that would shorten it.",
     ),
   z
     .object({
@@ -1500,7 +1500,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       speed: playbackRate
         .optional()
         .describe(
-          "A constant speed with no points. On a constant clip it is setTiming.playbackRate, which resizes and ripples; on a ramp it replaces the points and keeps the clip's length",
+          "A constant speed with no points. On a constant clip it is setTiming.playbackRate, which resizes and ripples, or resizes in place over a video or scene; on a ramp it replaces the points and keeps the clip's length",
         ),
       points: z
         .array(

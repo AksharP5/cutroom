@@ -1986,6 +1986,7 @@ export async function editTimeline(
       );
     onApply?.(timeline, commands, named.origins);
     let report = "";
+    let noticed = false;
     let audioTail: TimelineView["audioTail"];
     let revision: string | undefined;
     let historyId: string | undefined;
@@ -2021,8 +2022,10 @@ export async function editTimeline(
           );
           report = `${count ? `${verb} ${count} clip${count === 1 ? "" : "s"}. ` : ""}${names.join(", ")} left whole.`;
         }
-        if (result?.notices?.length)
+        if (result?.notices?.length) {
+          noticed = true;
           report = [report, ...result.notices].filter(Boolean).join(" ");
+        }
         accepted = true;
       } catch (error) {
         made.failure = humanReason(
@@ -2092,7 +2095,7 @@ export async function editTimeline(
     await save;
     if (made.dropped || useTimeline.getState().projectId !== projectId)
       return accepted;
-    if (removed.size || feedback || audioTail) {
+    if (removed.size || feedback || audioTail || noticed) {
       queuedNotice ??= { removed: new Map(), extras: [], edits: new Map() };
       for (const [track, { name, count }] of removed)
         queuedNotice.removed.set(track, {

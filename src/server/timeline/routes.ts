@@ -906,12 +906,12 @@ export function createTimelineRoutes(
                 animationOrigin(clip, after.fps) -
                   animationOrigin(old, before.fps),
               );
+              // Both ends are rounded to a millionth, so a slide's distance can be a millionth off.
+              // A frame is thousands of times that.
               const slid =
                 old.duration === clip.duration &&
-                delta ===
-                  canonicalSeconds(
-                    frameTime(clip.start - old.start, after.fps),
-                  );
+                Math.abs(delta - frameTime(clip.start - old.start, after.fps)) <
+                  2e-6;
               if (
                 delta &&
                 (before.fps !== after.fps ||
