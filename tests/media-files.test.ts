@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   chmod,
+  link,
   mkdir,
   readFile,
   readdir,
@@ -323,6 +324,24 @@ test("a rename refuses names that would lose or replace a file", async () => {
     ]);
   expect(await readFile(at("assets/my clip.mp4"))).toEqual(VIDEO);
   expect(await readFile(at("assets/taken.mp4"), "utf8")).toBe("other");
+});
+
+test("a rename that changes only letter case goes through on a disk that ignores it", async () => {
+  // Such a disk answers for the new name with the file itself, as a second link to it does here.
+  await link(at("assets/my clip.mp4"), at("assets/My Clip.mp4")).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    },
+  );
+  const response = await post("rename", {
+    path: "assets/my clip.mp4",
+    name: "My Clip.mp4",
+  });
+  expect(response.status).toBe(200);
+  expect(await readFile(at("index.html"), "utf8")).toContain(
+    'src="assets/My%20Clip.mp4"',
+  );
+  expect(await readFile(at("assets/My Clip.mp4"))).toEqual(VIDEO);
 });
 
 test("remove moves an unused file to the project trash and undo brings it back", async () => {

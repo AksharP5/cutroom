@@ -67,6 +67,15 @@ async function mediaFile(project: Project, raw: string) {
   return { path, absolute, canonical, name: posix.basename(path), companion };
 }
 
+const isSameFile = async (a: string, b: string) => {
+  const [first, second] = await Promise.all(
+    [a, b].map((path) => lstat(path).catch(() => null)),
+  );
+  return (
+    !!first && !!second && first.dev === second.dev && first.ino === second.ino
+  );
+};
+
 const exists = (path: string) =>
   lstat(path).then(
     () => true,
@@ -291,17 +300,25 @@ export async function renameMedia(
     );
   const path = posix.join(posix.dirname(file.path), input.name);
   if (path === file.path) return { path, sources: [], historyId: undefined };
-  const absolute = await projectWritePath(project, path, {
+  const found = await projectWritePath(project, path, {
     allowMissing: true,
     sourceOnly: false,
   });
+  // A disk that ignores letter case answers for the new name with the file being renamed.
+  const recased =
+    input.name.toLowerCase() === file.name.toLowerCase() &&
+    (await isSameFile(file.absolute, found));
+  const absolute = recased ? join(dirname(file.absolute), input.name) : found;
   const exportPath = freezeExportPath(path);
-  const exportAbsolute = exportPath
-    ? await projectStatePath(project, exportPath, true)
-    : undefined;
+  const exportAbsolute = !exportPath
+    ? undefined
+    : recased && file.companion
+      ? join(dirname(file.companion.absolute), posix.basename(exportPath))
+      : await projectStatePath(project, exportPath, true);
   if (
-    (await exists(absolute)) ||
-    (exportAbsolute && (await exists(exportAbsolute)))
+    !recased &&
+    ((await exists(absolute)) ||
+      (exportAbsolute && (await exists(exportAbsolute))))
   )
     throw new HttpError(
       409,
