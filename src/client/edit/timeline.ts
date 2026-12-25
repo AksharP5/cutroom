@@ -1520,11 +1520,14 @@ export function refreshTimeline(
           await refreshOpenTimeline(projectId, signal, true, next.onRead);
         })());
       const earlier = dueRead;
-      dueRead = async () => {
+      const due = async () => {
         await earlier?.();
         await read();
       };
-      await serialize(read);
+      dueRead = due;
+      await serialize(read).finally(() => {
+        if (dueRead === due) dueRead = null;
+      });
     }),
   };
   refresh = next;
