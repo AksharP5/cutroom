@@ -1,5 +1,6 @@
-import { readdir } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { extname } from "node:path";
+import { HttpError } from "../../shared/errors";
 import type { ExportOptions } from "../../shared/export";
 import { loudnessStems } from "../../shared/timeline/loudness";
 
@@ -14,6 +15,22 @@ export function sidecarNames(filename: string, options: Sidecars) {
       ? loudnessStems.map((role) => ({ role, filename: `${stem} ${role}.wav` }))
       : [],
   };
+}
+
+/** The real path of a folder someone chose to export to. */
+export async function exportFolder(directory: string) {
+  const folder = await realpath(directory).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENOENT" || error.code === "ENOTDIR")
+    )
+      throw new HttpError(400, `This folder does not exist: ${directory}`);
+    throw error;
+  });
+  if (!(await stat(folder)).isDirectory())
+    throw new HttpError(400, `This is not a folder: ${directory}`);
+  return folder;
 }
 
 /** Suggest only. Publishing still refuses a name taken after this directory read. */
