@@ -70,7 +70,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             { frame: 26, value: { x: 0.4, y: 0.4 }, ease: "linear" },
           ],
         }),
-        clip("under", 0, [30, 100]),
+        clip("under", 0, [30, end]),
         // An inset pops in turning over another clip, rests, then fades out.
         clip("inset", 1, [34, 74], {
           position: [{ frame: 0, value: { x: 150, y: 80 }, ease: "linear" }],
@@ -107,14 +107,14 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             style: ";clip-path:inset(20px 60px 40px 0px);scale:0.6",
           },
         ),
-        // The same photo fills the frame, pushed in slowly.
+        // The same photo grows until it hides the clip.
         clip(
           "push",
-          0,
+          1,
           [100, end],
           {
             scale: [
-              { frame: 0, value: { x: 1, y: 1 }, ease: "linear" },
+              { frame: 0, value: { x: 0.7, y: 0.7 }, ease: "linear" },
               { frame: 30, value: { x: 1.3, y: 1.3 }, ease: "linear" },
             ],
           },

@@ -153,7 +153,9 @@ export async function placeStills(
       !still.translucent &&
       !layer.dissolve &&
       !layer.blend &&
-      coversFrame(placement, shown, frame);
+      (layer.moves ?? [placement]).every((move) =>
+        coversFrame({ ...placement, ...move }, shown, frame),
+      );
     // Only the lowest picture may show the page colour; one above it must be opaque or blended.
     if (
       lowest ? !placement.beneath && !covers : still.translucent && !layer.blend
