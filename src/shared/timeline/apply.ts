@@ -314,11 +314,21 @@ function buildFxChain(
   inputs: readonly FxInput[],
 ): FxNode[] {
   const nodes: FxNode[] = [];
+  // A new effect takes no id in use before or named later in the command.
+  const named = inputs.flatMap((input) =>
+    "id" in input && input.id
+      ? [{ id: input.id, type: input.type, params: {} }]
+      : [],
+  );
+  const taken = () => {
+    const chain = asHfChain([...previous, ...nodes]);
+    return { ...chain, nodes: [...chain.nodes, ...named] };
+  };
   for (const input of inputs) {
     if ("preset" in input) {
       const preset = getAudioFxPreset(input.preset)!;
       nodes.push(
-        ...audioFxPresetNodes(preset, asHfChain(nodes)).map((node) => ({
+        ...audioFxPresetNodes(preset, taken()).map((node) => ({
           id: node.id!,
           type: node.type,
           enabled: true,
@@ -330,7 +340,7 @@ function buildFxChain(
       continue;
     }
     if ("job" in input) {
-      const node = audioFxJobNode(getAudioFxJob(input.job)!, asHfChain(nodes));
+      const node = audioFxJobNode(getAudioFxJob(input.job)!, taken());
       nodes.push({
         id: node.id!,
         type: node.type,
@@ -341,7 +351,7 @@ function buildFxChain(
       });
       continue;
     }
-    const id = input.id ?? mintAudioFxNodeId(asHfChain(nodes));
+    const id = input.id ?? mintAudioFxNodeId(taken());
     if (nodes.some((node) => node.id === id))
       throw new TimelineError(
         "unsupported",
@@ -2791,45 +2801,39 @@ function run(
         ...timeline,
         clips: clips.map((clip) => {
           if (clip !== target) return clip;
+          const fx = command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx;
+          const replaced = clip.fx.filter(
+            (node) =>
+              (command.carve && node.carve) ||
+              !fx.some(({ id, type }) => id === node.id && type === node.type),
+          );
           const edited = {
             ...clip,
             fadeIn,
             fadeOut,
             ...(command.label !== undefined && { label: command.label }),
             ...(command.volume !== undefined && { volume: command.volume }),
-            ...(command.fx !== undefined && {
-              fx: buildFxChain(clip.fx, command.fx),
-            }),
+            fx: command.carve ? carveChain(fx, command.carve.bands) : fx,
             ...(command.carve && {
-              fx: carveChain(
-                command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx,
-                command.carve.bands,
-              ),
               carve: {
                 sources: command.carve.sources,
                 strength: command.carve.strength,
                 enabled: true,
               },
             }),
-            ...((command.automation !== undefined || command.carve) && {
-              // A replaced cut's lanes go, so a new cut minted with its id starts static.
-              automation: withoutFxLanes(
-                command.automation === undefined
-                  ? clip.automation
-                  : command.automation
-                    ? withVolumePoints(
-                        clip.automation,
-                        command.automation.volume,
-                        timeline.fps,
-                      )
-                    : clearAudioAutomation(clip.automation),
-                new Set(
-                  command.carve
-                    ? clip.fx.filter((node) => node.carve).map(({ id }) => id)
-                    : [],
-                ),
-              ),
-            }),
+            // A replaced effect's lanes go, so a new one minted with its id starts static.
+            automation: withoutFxLanes(
+              command.automation === undefined
+                ? clip.automation
+                : command.automation
+                  ? withVolumePoints(
+                      clip.automation,
+                      command.automation.volume,
+                      timeline.fps,
+                    )
+                  : clearAudioAutomation(clip.automation),
+              new Set(replaced.map(({ id }) => id)),
+            ),
             ...(command.x !== undefined && { x: command.x }),
             ...(command.y !== undefined && { y: command.y }),
             ...(transform && editTransform(clip, command)),
