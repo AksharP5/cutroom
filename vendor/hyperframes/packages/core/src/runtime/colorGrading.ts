@@ -1,7 +1,7 @@
 import { createStillImageTracker, type StillImageTracker } from "./imageStillness";
 // Modified by Cutroom to skip media its footage pipeline parked, regrade one clip at a time, redraw a
-// playing video once per frame, read a captured video's opacity from the video, and keep a playing
-// video's fade and motion on time between its own frames.
+// playing video once per frame, read a captured video's opacity from the video, keep a playing video's
+// fade and motion on time between its own frames, and draw the source picture a frame capture supplies.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
@@ -2942,6 +2942,8 @@ function readablePixels(
 
 function getDrawableSource(element: ColorGradingMediaElement): TexImageSource | null {
   if (isVideoElement(element)) {
+    const captured = window.__cutroomCapturedPictures?.get(element);
+    if (captured) return captured;
     const renderFrame = findRenderFrameImage(element);
     if (renderFrame) return renderFrame;
     const previewFrame = getPausedVideoFrame(element);
