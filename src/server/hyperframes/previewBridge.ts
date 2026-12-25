@@ -5771,10 +5771,6 @@ function installPreviewBridge(
           const sceneVideo = (element: Element): element is HTMLVideoElement =>
             element instanceof HTMLVideoElement &&
             element.hasAttribute("data-cutroom-scene");
-          const sceneEdit = removals.some(({ element }) => sceneVideo(element));
-          const linkedSound = (element: Element) =>
-            element instanceof HTMLAudioElement &&
-            element.hasAttribute("data-link");
           const animatedInserts = new Set<Element>();
           const inserts = change.insert.map(({ id, after, before }) => {
             const html = markup.get(id);
@@ -5820,8 +5816,9 @@ function installPreviewBridge(
               throw new Error(
                 "A variable-bound source needs a fresh document.",
               );
+            // A sound's fades are levels the runtime reads; its rules keep them out of CSS.
             if (
-              !(sceneEdit && linkedSound(element)) &&
+              !(element instanceof HTMLAudioElement && !element.controls) &&
               [...element.attributes].some(({ name }) =>
                 name.startsWith("data-transition-"),
               )
