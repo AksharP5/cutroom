@@ -17,6 +17,7 @@ import {
   GROUPED_EDIT_HEADER,
   TAB_ORIGIN_HEADER,
   TIMELINE_SAVE_ECHO_HEADER,
+  TIMELINE_VERSION_HEADER,
   CommandSchema,
   CutMarkSchema,
   ClipboardSchema,
@@ -42,6 +43,7 @@ import type { FrameRange } from "../timeline/math";
 import { emptySelection, pruneSelection } from "../timeline/selection";
 import type { Selection } from "../timeline/selection";
 import { reportEditorError, showToast, useWorkspace } from "../workspace";
+import { savedViewSchema } from "./saveAnswer";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { pasteAttributes } from "./pasteAttributes";
 import { anchorsChanged, editAnchors, undoOver } from "./anchors";
@@ -1303,7 +1305,7 @@ async function read(
           : `?composition=${encodeURIComponent(composition)}`
       }`,
       TimelineViewSchema,
-      { signal },
+      { signal, headers: { [TIMELINE_VERSION_HEADER]: "" } },
     ).catch(async (error: unknown) => {
       if (error instanceof ApiError && error.status === 422) {
         const history = await historyRead.catch(() => null);
@@ -1574,11 +1576,12 @@ async function send(edit: Edit) {
         request.keepalive = true;
       const result = await api(
         `${project(edit.projectId)}/commands`,
-        TimelineViewSchema,
+        savedViewSchema(base),
         {
           ...request,
           headers: {
             [TAB_ORIGIN_HEADER]: tabOrigin,
+            [TIMELINE_VERSION_HEADER]: base.version ?? "",
             ...(edit.grouped && { [GROUPED_EDIT_HEADER]: "1" }),
             ...(base.composition === ROOT_COMPOSITION && {
               [TIMELINE_SAVE_ECHO_HEADER]: "1",
@@ -2339,12 +2342,19 @@ export function stepHistory(
             new TextEncoder().encode(request.body).length <= 64 * 1024
           )
             request.keepalive = true;
+          const held =
+            standing?.composition === open.composition ? standing : undefined;
           replay = await api(
             `${project(projectId)}/history/${step}`,
-            HistoryReplaySchema,
+            HistoryReplaySchema.extend({
+              view: savedViewSchema(held).nullish(),
+            }),
             {
               ...request,
-              headers: { [TAB_ORIGIN_HEADER]: tabOrigin },
+              headers: {
+                [TAB_ORIGIN_HEADER]: tabOrigin,
+                [TIMELINE_VERSION_HEADER]: held?.version ?? "",
+              },
               readAfter: onScreen,
             },
           );

@@ -75,6 +75,7 @@ import {
   EDIT_SUMMARY_HEADER,
   TAB_ORIGIN_HEADER,
   TIMELINE_SAVE_ECHO_HEADER,
+  TIMELINE_VERSION_HEADER,
   TabOriginSchema,
   CommandBatchSchema,
   CopyClipsSchema,
@@ -148,6 +149,7 @@ import {
   undrawnClipFiles,
 } from "./media";
 import { readTimeline, revisionOf } from "./read";
+import { versionedView } from "./saveAnswer";
 import { prepareFrozenFrames, saveFrozenFrames } from "./freeze";
 import { freezeCompanion } from "../projects/freezeAssets";
 import { versionFiles } from "./versions";
@@ -1553,7 +1555,10 @@ export function createTimelineRoutes(
       composition,
       c.req.query("clipEdits") === "1",
     );
-    return c.json(snapshot, snapshot.error === undefined ? 200 : 422);
+    if (snapshot.error !== undefined) return c.json(snapshot, 422);
+    return c.json(
+      versionedView(snapshot, c.req.header(TIMELINE_VERSION_HEADER)),
+    );
   });
   // The picture clips at a frame whose file is missing or on the web. The frame itself draws without them.
   api.get("/projects/:id/timeline/offline", async (c) => {
@@ -2197,7 +2202,11 @@ export function createTimelineRoutes(
             fullTimeline !== undefined,
             formatChanged,
           )
-        : view;
+        : versionedView(
+            view,
+            c.req.header(TIMELINE_VERSION_HEADER),
+            before.timeline,
+          );
       // Keep command metadata beside the timeline so a saved view matches a subsequent read.
       c.header(EDIT_SUMMARY_HEADER, encodedSummary);
       if (historyId) c.header(EDIT_HISTORY_HEADER, historyId);

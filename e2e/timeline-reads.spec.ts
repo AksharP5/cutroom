@@ -176,7 +176,9 @@ test("a root command whose response is lost still shows the saved edit and can b
     async (route) => {
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
-      savedRevision = TimelineViewSchema.parse(await response.json()).revision;
+      savedRevision = TimelineViewSchema.pick({ revision: true }).parse(
+        await response.json(),
+      ).revision;
       await route.abort("failed");
     },
     { times: 1 },

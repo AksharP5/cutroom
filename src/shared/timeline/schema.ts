@@ -1862,6 +1862,11 @@ export const TAB_ORIGIN_HEADER = "x-cutroom-tab-origin";
 export const GROUPED_EDIT_HEADER = "x-cutroom-grouped-edit";
 /** Marks a root command whose caller reads the saved timeline if it loses the response. */
 export const TIMELINE_SAVE_ECHO_HEADER = "x-cutroom-timeline-save-echo";
+/**
+ * Asks for the timeline's version with it, and names the version the caller holds. A save made on
+ * that version answers with only what it changed.
+ */
+export const TIMELINE_VERSION_HEADER = "x-cutroom-timeline-version";
 /** On a command batch's answer: what the edit did, naming its clips, URI-encoded. */
 export const EDIT_SUMMARY_HEADER = "x-cutroom-edit-summary";
 export const EDIT_WARNING_HEADER = "x-cutroom-edit-warning";
@@ -1926,7 +1931,22 @@ export const TimelineViewSchema = z.object({
     .optional(),
   /** The composition has a picture of its own besides its clips. */
   drawsOutsideClips: z.boolean().optional(),
+  /** Names this exact timeline, media facts included, for `TIMELINE_VERSION_HEADER`. */
+  version: z.string().optional(),
 });
+
+/** A saved timeline as what differs from the version its caller holds. */
+export const TimelineChangesSchema = TimelineSchema.omit({
+  clips: true,
+}).extend({
+  /** Every clip, in order. */
+  order: z.array(clipId),
+  /** New clips and clips that changed in more than where they start. */
+  changed: z.array(ClipSchema),
+  /** The new start of each clip that only moved. */
+  moved: z.record(clipId, frame),
+});
+export type TimelineChanges = z.infer<typeof TimelineChangesSchema>;
 
 const seconds = z.number().nonnegative();
 

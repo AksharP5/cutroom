@@ -2,6 +2,7 @@ import {
   EDIT_HISTORY_HEADER,
   EDIT_SUMMARY_HEADER,
   TAB_ORIGIN_HEADER,
+  TIMELINE_VERSION_HEADER,
   TabOriginSchema,
 } from "../../shared/timeline/schema";
 import { projectMutationGuard } from "./authorization";
@@ -18,6 +19,7 @@ import { historyActor } from "./historyActor";
 import { readId, sameFolder } from "../history/historyId";
 import { createTimelineRoutes } from "../timeline/routes";
 import { sourceWithCurrentStyles } from "../timeline/read";
+import { versionedView } from "../timeline/saveAnswer";
 import { captureTimelineWrite } from "../timeline/watch";
 import { HistoryRequestSchema, historySummary, replayHistory } from "./history";
 import {
@@ -851,6 +853,11 @@ export function createProjectRoutes(
               c.req.header(TAB_ORIGIN_HEADER),
             )
           : undefined;
+      const held = c.req.header(TIMELINE_VERSION_HEADER);
+      const before =
+        held && composition && timelineSnapshot
+          ? await timelineSnapshot(project, composition).catch(() => null)
+          : null;
       // The response carries the timeline and history that the composition and the project
       // document make together, so the tab can take their file events as its own.
       const answered = new Set([composition, PROJECT_DOCUMENT_PATH]);
@@ -901,11 +908,11 @@ export function createProjectRoutes(
         },
       );
       const history = await store.history(project);
-      const activeView = view && !view.error ? view : null;
+      const activeView = view?.error === undefined ? view : null;
       const response = c.json({
         ...result,
         ...effects,
-        view: activeView,
+        view: activeView && versionedView(activeView, held, before?.timeline),
         history: await historySummary(project, history.list(), actor.who),
       });
       if (
