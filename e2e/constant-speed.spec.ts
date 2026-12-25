@@ -225,6 +225,17 @@ test("slowing a clip in the Inspector and through MCP plays a bed under it on an
   await historyStep(page, "Undo");
   await expect.poll(() => readFile(file, "utf8")).toBe(original);
 
+  // B-roll with a clip right after it has no room to grow, so the notice names what opened.
+  await page.locator('[data-clip="before"]').click();
+  await speed.fill("50%");
+  await speed.press("Enter");
+  const opened = page.getByRole("status").filter({
+    hasText:
+      "take.mp4 had no room to grow on V2, so this also opened 1 s on V1, A1.",
+  });
+  await opened.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => readFile(file, "utf8")).toBe(original);
+
   const client = new Client({ name: "speed-ripple-bed", version: "1" });
   try {
     await client.connect(
