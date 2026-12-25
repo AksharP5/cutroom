@@ -65,7 +65,7 @@ For a video named `Walk.mp4`, you can save two more files in the same folder. Bo
 
 An MP4 draws footage straight from its sources and lays titles, captions and Library blocks over it, each on its own transparent layer. [Remove background](#background-removal) can put a cutout above a title without capturing the whole frame. Up to four pictures placed with Position, Scale and Crop also draw directly, such as the screen beside the camera or the camera in a corner. So do footage and images with a [blend mode](#blend-modes) over other footage. Inset can use the camera directly even when the head box calls for a fractional crop, provided the camera scales down to whole pixel edges. The dialog lists any stretch that still captures the whole frame in the browser, and why: a block that blends with the picture beneath it, a dip, a blur or highlight, a picture rotated, faded or zoomed over another, or a clip whose keyframes do more than punch in or pan across it.
 
-If several ranges need whole-frame capture because a crop falls between pixels, expand **Crop edges fall between pixels** to see the timecodes and clip IDs. A single crop notice appears inline.
+If several ranges need whole-frame capture because a crop falls between pixels, expand **Crop edges fall between pixels** to see the timecodes and clip names. A single crop notice appears inline.
 
 MOV, WebM and GIF leave areas the composition doesn't draw transparent. Hide or remove full-frame background clips to export a transparent title or overlay. MP4 and WebM offer Draft, Standard and High quality. Export at the composition's size or at a compatible 1080p or 4K size. Frame rate can match the composition or use 24, 25, 30 or 60 fps; changing it keeps the times set by In and Out.
 
