@@ -8,6 +8,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -43,6 +44,13 @@ import { probeMedia } from "./probe";
 import type { MediaFacts } from "./probe";
 import { oneLine, wellFormed } from "./text";
 import { storedTimeline } from "../timeline/composition";
+import { tied } from "../tied";
+import {
+  RANDOM_NAME,
+  ownerMark,
+  sweepUnfinished,
+  unfinishedName,
+} from "../unfinished";
 
 /** A name Cutroom writes inside the export folder: one path segment, no hidden or control characters. */
 export const safeName = (name: string, fallback: string) =>
@@ -53,6 +61,17 @@ export const safeName = (name: string, fallback: string) =>
       .trim()
       .slice(0, 120),
   ) || fallback;
+
+const staging = unfinishedName("\\.cutroom-render-", RANDOM_NAME);
+
+/** Removes a package an earlier export never finished, and answers whether there was one. */
+export async function sweepPackage(folder: string) {
+  if (!(await sweepUnfinished(folder, staging))) return false;
+  return rmdir(folder).then(
+    () => true,
+    () => false,
+  );
+}
 
 /** Claims a new folder in `directory`, adding a number when the name is taken. */
 async function claimFolder(directory: string, name: string) {
@@ -68,6 +87,7 @@ async function claimFolder(directory: string, name: string) {
         error.code === "EEXIST"
       ))
         throw error;
+      if (await sweepPackage(path).catch(() => false)) number--;
     }
   }
 }
@@ -234,13 +254,13 @@ async function prepareSound(
     const filters = ["aresample=async=1:first_pts=0"];
     if (audio.channels === 1) filters.push("pan=stereo|FL=c0|FR=c0");
     const child = Bun.spawn(
-      [
+      tied([
         ffmpeg,
         ...["-nostdin", "-v", "error", ...localMediaInputOptions, "-i", path],
         ...["-map", "0:a:0", "-af", filters.join(",")],
         ...["-c:a", "pcm_s24le", "-ar", String(audio.sampleRate)],
         ...["-f", "wav", "-n", target],
-      ],
+      ]),
       { stdout: "ignore", stderr: "pipe" },
     );
     const [error, code] = await Promise.all([
@@ -380,7 +400,9 @@ export async function exportResolve(
     options.folder ?? `${stem} Resolve`,
   );
   try {
-    const staged = await mkdtemp(join(folder, ".cutroom-render-"));
+    const staged = await mkdtemp(
+      join(folder, `.cutroom-render-${ownerMark()}-`),
+    );
     const result = await writePackage(
       source,
       options,

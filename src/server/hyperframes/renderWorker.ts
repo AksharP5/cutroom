@@ -38,6 +38,7 @@ import { sampleGridAudio } from "./audioClock.ts";
 import { diskFull, ExportRefusal, ExportStageError } from "./renderFailure.ts";
 import { lockFrameCache } from "./renderCache.ts";
 import { pngFrameBytes } from "./pngFrameBytes.ts";
+import { workerAbort } from "../workerAbort.ts";
 
 const Input = z.object({
   projectDir: z.string(),
@@ -110,9 +111,7 @@ class TitleCaptureError extends Error {
     super(`Could not capture "${overlay}" on a transparent layer`, { cause });
   }
 }
-const abort = new AbortController();
-process.once("SIGTERM", () => abort.abort());
-process.once("SIGINT", () => abort.abort());
+const abort = workerAbort();
 const send = (event: unknown) =>
   process.stdout.write(`CUTROOM_RENDER:${JSON.stringify(event)}\n`);
 const progress = (job: RenderProgress) => {

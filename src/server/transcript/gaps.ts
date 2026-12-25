@@ -4,9 +4,9 @@ import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
 import type { TranscriptWord } from "../../shared/project";
 import { localMediaInputOptions } from "../media/input";
 import type { Levels } from "../media/levels";
-import type { FillTask } from "../media/protocol";
+import type { TranscribeTask } from "../media/protocol";
 
-type Gap = FillTask["gaps"][number];
+type Gap = NonNullable<TranscribeTask["gaps"]>[number];
 
 export function audibleGaps(words: TranscriptWord[], levels: Levels) {
   const gaps: Gap[] = [];

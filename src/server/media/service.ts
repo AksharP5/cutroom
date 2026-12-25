@@ -42,6 +42,7 @@ import {
   pieceSpans,
   proxySamplesFile,
 } from "./pieces";
+import { ownerMark } from "../unfinished";
 import { startMediaWorker } from "./process";
 import { probeNvenc } from "../hyperframes/nvenc";
 import type { z } from "zod";
@@ -867,7 +868,9 @@ export function createMediaService(
         let failure: string | undefined;
         let cleanupFailure: string | undefined;
         try {
-          const made = (scratch = await mkdtemp(join(cache, ".media-")));
+          const made = (scratch = await mkdtemp(
+            join(cache, `.media-${ownerMark()}-`),
+          ));
           if (machine.state.status === "cancelling") return;
           // A strip runs a worker per sheet, several at once; cancelling stops them all.
           const cancels = new Set<() => void>();
@@ -1055,7 +1058,7 @@ export function createMediaService(
     if (pieces) {
       const work: ProxyWork = {
         pieces,
-        directory: join(cache, `.pieces-${key}`),
+        directory: join(cache, `.pieces-${ownerMark()}-${key}`),
         done: new Set(),
         waiters: new Map(),
         waiting: 0,

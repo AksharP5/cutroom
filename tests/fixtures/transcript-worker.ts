@@ -1,10 +1,10 @@
 import { join, dirname } from "node:path";
-import { FillTaskSchema } from "../../src/server/media/protocol";
-import { runFill } from "../../src/server/transcript/fillWorker";
+import { TranscribeTaskSchema } from "../../src/server/media/protocol";
+import { runTranscription } from "../../src/server/transcript/worker";
 import { WordSchema } from "../../src/shared/project";
 
-const task = FillTaskSchema.parse(await Bun.stdin.json());
-await runFill(task, async (options) => {
+const task = TranscribeTaskSchema.parse(await Bun.stdin.json());
+await runTranscription(task, async (options) => {
   const transcriptPath = join(task.directory, "transcript.json");
   const project = dirname(task.source);
   await Bun.write(join(project, "listening"), "ready");

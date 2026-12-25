@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
+import { readdir, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { hyperframesCacheDir } from "@hyperframes/core/cache-dir";
@@ -55,6 +55,10 @@ import {
 import { playedTranscript } from "./played";
 import { audibleGaps } from "./gaps";
 import { recognize, type Recognizer } from "./recognize";
+import {
+  createOwnedDirectory,
+  sweepOwnedDirectories,
+} from "../hyperframes/ownedDirectories";
 import { startMediaWorker } from "../media/process";
 import {
   readCutNotes,
@@ -66,6 +70,10 @@ import { fileLevels } from "../media/levels";
 import { mediaFingerprint } from "../media/cacheKeys";
 import type { MediaService } from "../media/service";
 
+const SCRATCH = "cutroom-transcribe";
+/** Clears the work of transcriptions that ended with their Cutroom. */
+export const sweepTranscriptions = () =>
+  sweepOwnedDirectories(tmpdir(), SCRATCH);
 const NormalizedWordsSchema = z.array(WordSchema);
 export type TranscriptionJob = TranscriptJob;
 
@@ -142,7 +150,7 @@ export function createTranscriptService(
   dependencies: {
     availability?: typeof transcriptionAvailability;
     transcribe?: Recognizer;
-    fillWorkerUrl?: URL;
+    workerUrl?: URL;
     /** Where peaks come from, so a Script cut's edges land in quiet; without it they keep word times. */
     media?: MediaService;
   } = {},
@@ -761,7 +769,10 @@ export function createTranscriptService(
         let failure: string | undefined;
         let cleanupFailure: string | undefined;
         try {
-          scratch = await mkdtemp(join(tmpdir(), "cutroom-transcribe-"));
+          const directory = (scratch = await createOwnedDirectory(
+            tmpdir(),
+            SCRATCH,
+          ));
           controller.signal.throwIfAborted();
           const report = (progress: number) => {
             if (machine.state.status === "running")
@@ -770,31 +781,35 @@ export function createTranscriptService(
                 progress: Math.min(0.95, progress),
               });
           };
-          if (fill) {
+          // A worker, so that a recognition of any length ends with this server.
+          const inWorker = async (gaps?: Fill["gaps"]) => {
             const worker = startMediaWorker(
               {
                 source: inputPath,
-                directory: scratch,
-                gaps: fill.gaps,
+                directory,
+                gaps,
                 model,
                 language: input.language,
               },
-              dependencies.fillWorkerUrl ??
-                new URL("./fillWorker.ts", import.meta.url),
+              dependencies.workerUrl ?? new URL("./worker.ts", import.meta.url),
               1000,
               (event) => {
                 if (event.type === "progress") report(event.progress);
+                if (event.type === "status") job.message = event.message;
               },
             );
             controller.signal.addEventListener("abort", worker.cancel);
             try {
-              await fill.media.yieldToViewer(worker);
+              await (fill ? fill.media.yieldToViewer(worker) : worker.done);
             } finally {
               controller.signal.removeEventListener("abort", worker.cancel);
             }
             controller.signal.throwIfAborted();
+            return Bun.file(join(directory, "words.json")).json();
+          };
+          if (fill) {
             const added = NormalizedWordsSchema.parse(
-              await Bun.file(join(scratch, "added.json")).json(),
+              await inWorker(fill.gaps),
             );
             await addWords(project, fill, added, controller.signal, who);
             await Bun.write(
@@ -807,15 +822,22 @@ export function createTranscriptService(
               : "No more words found";
             return;
           }
-          const words = await recognize(
-            { input: inputPath, dir: scratch, model, language: input.language },
-            controller,
-            (through) => report(through / Math.max(through + 5, 1)),
-            (message) => {
-              job.message = message;
-            },
-            dependencies.transcribe,
-          );
+          const words = dependencies.transcribe
+            ? await recognize(
+                {
+                  input: inputPath,
+                  dir: directory,
+                  model,
+                  language: input.language,
+                },
+                controller,
+                (through) => report(through / Math.max(through + 5, 1)),
+                (message) => {
+                  job.message = message;
+                },
+                dependencies.transcribe,
+              )
+            : NormalizedWordsSchema.parse(await inWorker());
           const transcript = await importTranscript(
             project,
             { ...input, words },

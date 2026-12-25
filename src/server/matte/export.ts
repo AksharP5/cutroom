@@ -29,6 +29,7 @@ import {
   projectStatePath,
   unavailableProjectFile,
 } from "../projects/path.ts";
+import { tied } from "../tied.ts";
 import type { MatteService } from "./service.ts";
 
 /** Where an export's cutouts are written: inside the project, so the render can read them, hidden. */
@@ -245,7 +246,7 @@ async function renderCutout(options: {
     await projectPath(options.project, stored.file),
   );
   const child = Bun.spawn(
-    [
+    tied([
       ...[ffmpeg, "-v", "error", "-nostdin", "-y", ...localMediaInputOptions],
       ...[
         "-ss",
@@ -271,7 +272,7 @@ async function renderCutout(options: {
       ...["-map", "[o]", "-frames:v", String(frames), "-r", String(rate)],
       ...["-c:v", "prores_ks", "-profile:v", "4444", "-vendor", "apl0"],
       ...["-pix_fmt", "yuva444p10le", ...colour, "-an", options.output],
-    ],
+    ]),
     { stdin: "pipe", stderr: "pipe", signal: options.signal },
   );
   const errors = new Response(child.stderr).text();
@@ -312,7 +313,7 @@ async function renderCutout(options: {
         throw new Error(`FFmpeg could not read the matte ${entry.file}.`);
     } catch (error) {
       decode.kill("SIGKILL");
-      child.kill("SIGKILL");
+      child.kill();
       throw error;
     }
   }

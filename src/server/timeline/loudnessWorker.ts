@@ -18,7 +18,14 @@ import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
 import type { AudioElement } from "@hyperframes/engine";
+import {
+  RANDOM_NAME,
+  ownerMark,
+  sweepUnfinished,
+  unfinishedName,
+} from "../unfinished.ts";
 import { registerRenderIsolation } from "../hyperframes/renderIsolation.ts";
+import { workerAbort } from "../workerAbort.ts";
 import {
   AUDIO_SAMPLE_RATE,
   audioFrameSample,
@@ -79,9 +86,7 @@ const Level = z.object({
 });
 export type MixInput = z.infer<typeof Input>;
 
-const abort = new AbortController();
-process.once("SIGTERM", () => abort.abort());
-process.once("SIGINT", () => abort.abort());
+const abort = workerAbort();
 const send = (event: unknown) =>
   process.stdout.write(`CUTROOM_LOUDNESS:${JSON.stringify(event)}\n`);
 const hash = (value: unknown) =>
@@ -114,7 +119,7 @@ async function scan() {
 
   // Compiled as an export compiles it, so mounted compositions and their assets are heard.
   await mkdirWithinProjectAsync(input.projectDir, input.cacheDir);
-  const dir = await mkdtemp(join(input.cacheDir, ".work-"));
+  const dir = await mkdtemp(join(input.cacheDir, `.work-${ownerMark()}-`));
   work = dir;
   const downloads = join(dir, "downloads");
   const compiled = await compileForRender(
@@ -662,15 +667,10 @@ async function scan() {
     for (const old of (await dated(input.cacheDir, ".json")).slice(MAX_REPORTS))
       await rm(old.path, { force: true });
     // Work left by a scan that was killed outright.
-    for (const name of await readdir(input.cacheDir))
-      if (name.startsWith(".work-") && join(input.cacheDir, name) !== dir) {
-        const { mtimeMs } = await stat(join(input.cacheDir, name));
-        if (Date.now() - mtimeMs > 24 * 3600_000)
-          await rm(join(input.cacheDir, name), {
-            recursive: true,
-            force: true,
-          });
-      }
+    await sweepUnfinished(
+      input.cacheDir,
+      unfinishedName("\\.work-", RANDOM_NAME),
+    );
   }
 }
 
