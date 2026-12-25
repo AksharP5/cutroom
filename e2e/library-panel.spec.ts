@@ -519,6 +519,13 @@ test("the Library shows its offline and unreachable states", async ({
   await expect(rows.first()).not.toHaveAttribute("aria-disabled");
   await expect(rows.nth(1)).toHaveAttribute("aria-disabled", "true");
   await page.screenshot({ path: testInfo.outputPath("offline.png") });
+
+  // Back online, coming back to the Library reads the list again.
+  await page.unroute("**/api/cutroom/library");
+  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  await expect(status).toHaveCount(0);
+  await expect(rows.nth(1)).not.toHaveAttribute("aria-disabled");
 });
 
 test("@performance the Library opens within 100 ms, loads posters for rows in view, and costs nothing closed", async ({
