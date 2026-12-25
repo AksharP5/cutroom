@@ -58,6 +58,7 @@ async function connect() {
     result,
     read,
     project,
+    app: fixture.app,
     request: fixture.request,
     async close() {
       await client.close();
@@ -1858,6 +1859,93 @@ test("a slower speed lengthens the bed under it, rejoins after speeding up, undo
     expect(agent.content.at(-1)!.text).toBe(
       "Set speed to 50% for head.mp4, left a gap on V2 in 1 place",
     );
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("history_undo takes back an edit with this session's later edits in its way, never another author's", async () => {
+  const mcp = await connect();
+  try {
+    const retitle = async (clipId: string, text: string) => {
+      const { revision } = await mcp.read();
+      const answer = await mcp.client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: mcp.project.id,
+          expectedRevision: revision,
+          commands: [{ type: "setClip", clipId, text }],
+        },
+      });
+      return z
+        .object({ structuredContent: z.object({ historyId: z.string() }) })
+        .parse(answer).structuredContent.historyId;
+    };
+    const refused = async (args: Record<string, unknown>) => {
+      const answer = await mcp.client.callTool({
+        name: "history_undo",
+        arguments: { projectId: mcp.project.id, ...args },
+      });
+      expect(answer.isError).toBe(true);
+      return z
+        .object({
+          structuredContent: z.object({
+            result: z.object({
+              conflict: z.object({
+                blocking: z.array(z.object({ id: z.string() })),
+                undoTogether: z
+                  .object({
+                    entryId: z.string(),
+                    withEntries: z.array(z.string()),
+                  })
+                  .optional(),
+              }),
+            }),
+          }),
+        })
+        .parse(answer).structuredContent.result.conflict;
+    };
+    const words = async () => {
+      const { clips } = (await mcp.read()).timeline;
+      return ["headline", "caption"].map(
+        (id) => clips.find((clip) => clip.id === id)?.text,
+      );
+    };
+
+    const first = await retitle("headline", "First");
+    const second = await retitle("headline", "Second");
+    await retitle("caption", "Kept");
+    const { undoTogether } = await refused({ entryId: first });
+    expect(undoTogether).toEqual({ entryId: first, withEntries: [second] });
+    await mcp.result("history_undo", undoTogether!);
+    expect(await words()).toEqual(["Replies", "Kept"]);
+
+    const mine = await retitle("headline", "Mine");
+    const response = await mcp.app.request(
+      `/api/cutroom/projects/${mcp.project.id}/commands`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expectedRevision: (await mcp.read()).revision,
+          commands: [{ type: "setClip", clipId: "headline", text: "Owner's" }],
+        }),
+      },
+    );
+    const owner = response.headers.get("x-cutroom-history-entry")!;
+    const conflict = await refused({ entryId: mine });
+    expect(conflict.undoTogether).toBeUndefined();
+    expect(conflict.blocking.map(({ id }) => id)).toEqual([owner]);
+    const forced = await mcp.client.callTool({
+      name: "history_undo",
+      arguments: {
+        projectId: mcp.project.id,
+        entryId: mine,
+        withEntries: [owner],
+      },
+    });
+    expect(forced.isError).toBe(true);
+    expect(await words()).toEqual(["Owner's", "Kept"]);
   } finally {
     await mcp.close();
   }
