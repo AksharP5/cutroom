@@ -43,12 +43,14 @@ import { useWorkspace } from "../workspace";
 import {
   cachedExportGpuAvailable,
   cancelExport,
+  cancelResolveExport,
   checkingExport,
   exportActive,
   exportForResolve,
   exportGpuAvailable,
   exportProject,
   observeExports,
+  settleResolveExport,
   useExport,
 } from "./export";
 import type { ExportJob } from "./export";
@@ -121,7 +123,7 @@ const multipleByProject = new Map<
   { selected: ExportAngle[]; includeOverlays: boolean }
 >();
 
-function angleProgress(job: ExportJob | null) {
+function angleProgress(job: Pick<ExportJob, "angles"> | null) {
   const current = job?.angles?.find(({ status }) => status === "rendering");
   if (!current || !job?.angles) return;
   return `${angleNames[current.angle]} · ${job.angles.filter(({ status }) => status === "waiting").length} left`;
@@ -149,7 +151,21 @@ function humanDuration(ms: number) {
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
 }
 
-function JobProgress({ job }: { job: ExportJob }) {
+function JobProgress({
+  job,
+}: {
+  job: Pick<
+    ExportJob,
+    | "angles"
+    | "status"
+    | "progress"
+    | "stage"
+    | "stageProgress"
+    | "estimate"
+    | "startedAt"
+    | "finishedAt"
+  >;
+}) {
   const [now, setNow] = useState(Date.now());
   const active = exportActive(job);
   const angle = angleProgress(job);
@@ -232,9 +248,14 @@ export function ExportControl({
     (state) => state.projectId === projectId && state.view !== null,
   );
   const job = useExport((state) => state.job);
-  const active = exportActive(job);
+  const resolveJob = useExport(({ resolveJob }) =>
+    resolveJob?.projectId === projectId ? resolveJob : null,
+  );
+  const resolveOutcome = useExport((state) => state.resolveExports[projectId]);
+  const resolving = resolveJob !== null || resolveOutcome === "working";
+  const active = resolving || exportActive(job);
   const observedProject =
-    job && (active || checkingExport(job))
+    job && (exportActive(job) || checkingExport(job))
       ? job.projectId
       : ready
         ? projectId
@@ -252,12 +273,16 @@ export function ExportControl({
   }, []);
   const show = () => setDialog("open");
   const capture = () => void captureFrame(projectId);
-  const percent = Math.floor(job?.progress ?? 0);
-  const angle = angleProgress(job);
-  const complete = !active && job?.status === "complete";
-  const failed = !active && job?.status === "failed";
+  const percent = Math.floor(
+    (resolving ? resolveJob?.progress : job?.progress) ?? 0,
+  );
+  const angle = resolving ? undefined : angleProgress(job);
+  const failed =
+    !active && (job?.status === "failed" || resolveOutcome instanceof Error);
+  const complete =
+    !active && !failed && (job?.status === "complete" || !!resolveOutcome);
   const missed = complete
-    ? job.angles?.filter(({ status }) => status === "failed")
+    ? job?.angles?.filter(({ status }) => status === "failed")
     : undefined;
   const partial = missed?.length
     ? `${missed.map(({ angle }) => angleNames[angle]).join(" and ")} failed`
@@ -457,7 +482,13 @@ function ExportDialog({
     useTimeline((state) => state.composition),
   );
   const composition = useWorkspace((state) => state.composition);
-  const current = useExport((state) => state.job);
+  const resolveJob = useExport(({ resolveJob }) =>
+    resolveJob?.projectId === projectId ? resolveJob : null,
+  );
+  const resolveOutcome = useExport((state) => state.resolveExports[projectId]);
+  const resolving = resolveJob !== null || resolveOutcome === "working";
+  // A Resolve export's own progress covers the layer it is rendering.
+  const current = useExport((state) => (resolving ? null : state.job));
   const dismissedFailure = useRef<string | null>(null);
   const failed =
     current?.status === "failed" &&
@@ -479,7 +510,6 @@ function ExportDialog({
   const [choice, setChoice] = useState<typeof defaultChoice>(defaultChoice);
   if (!choice && defaultChoice) setChoice(defaultChoice);
   const [quality, setQuality] = useState<ExportQuality>("standard");
-  const resolveOutcome = useExport((state) => state.resolveExports[projectId]);
   const [target, setTarget] = useState<ExportFormat | "resolve">(
     resolveOutcome ? "resolve" : "mp4",
   );
@@ -505,8 +535,12 @@ function ExportDialog({
   const hasScenes =
     video && timeline?.clips.some((clip) => clip.scene || clip.sceneSteps);
   const [copyMedia, setCopyMedia] = useState(false);
-  const resolveExport =
-    resolveOutcome instanceof Error ? null : (resolveOutcome ?? null);
+  const [stopping, setStopping] = useState<string | null>(null);
+  const resolveExport = resolving
+    ? "working"
+    : resolveOutcome instanceof Error
+      ? null
+      : (resolveOutcome ?? null);
   const setResolveExport = (
     outcome: "working" | ResolveExport | Error | null,
   ) =>
@@ -809,10 +843,16 @@ function ExportDialog({
         directory: folder,
         copyMedia,
         variables,
-      }).then(setResolveExport, (problem: unknown) =>
-        setResolveExport(
-          problem instanceof Error ? problem : new Error(String(problem)),
-        ),
+      }).then(
+        (result) => settleResolveExport(projectId, result),
+        (problem: unknown) => {
+          // Stop settles the export before this request fails.
+          if (useExport.getState().resolveExports[projectId] === "working")
+            settleResolveExport(
+              projectId,
+              problem instanceof Error ? problem : new Error(String(problem)),
+            );
+        },
       );
       return;
     }
@@ -939,10 +979,10 @@ function ExportDialog({
           }}
         >
           <div className="export-body">
-            {(job || resolved) && (
+            {(job || resolved || resolveJob) && (
               <div className="export-title">
                 {job && !resolved ? job.name : name}
-                {resolved && <span>DaVinci Resolve</span>}
+                {(resolved || resolveJob) && <span>DaVinci Resolve</span>}
                 {job && !resolved && (
                   <span>
                     {formatNames[job.format]} ·{" "}
@@ -1023,7 +1063,9 @@ function ExportDialog({
                   </p>
                 ))}
               </div>
-            ) : resolveExport === "working" && !job ? (
+            ) : resolveJob ? (
+              <JobProgress job={{ ...resolveJob, estimate: null }} />
+            ) : resolving ? (
               <div role="status" className="export-result">
                 Writing the Resolve folder.
               </div>
@@ -1651,14 +1693,38 @@ function ExportDialog({
                   Done
                 </button>
               </>
-            ) : resolveExport === "working" && !job ? (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={onClose}
-              >
-                Hide
-              </button>
+            ) : resolving ? (
+              <>
+                {resolveJob && (
+                  <button
+                    type="button"
+                    className="secondary-button export-stop"
+                    disabled={stopping === resolveJob.jobId}
+                    onClick={() => {
+                      setStopping(resolveJob.jobId);
+                      void cancelResolveExport(resolveJob).catch(
+                        (problem: unknown) => {
+                          setStopping(null);
+                          setError(
+                            problem instanceof Error
+                              ? problem.message
+                              : String(problem),
+                          );
+                        },
+                      );
+                    }}
+                  >
+                    {stopping === resolveJob.jobId ? "Stopping" : "Stop"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={onClose}
+                >
+                  Hide
+                </button>
+              </>
             ) : job ? (
               active ? (
                 <>
