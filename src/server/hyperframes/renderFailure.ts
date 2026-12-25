@@ -17,6 +17,9 @@ export class ExportStageError extends Error {
   }
 }
 
+/** Why the worker won't start the export, worded for the editor. */
+export class ExportRefusal extends Error {}
+
 const stages = {
   compile: [
     "Preparing the composition",
