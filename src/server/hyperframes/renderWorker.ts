@@ -1067,7 +1067,13 @@ try {
     version: 1,
     projectDir: input.projectDir,
     outputPath: gif ? join(input.scratchDir, "gif.mov") : input.outputPath,
-    options: { ...options, ...(gif && { format: "mov" }), engineConfig },
+    options: {
+      // The viewer and its grades are SDR, so HDR footage exports as they show it.
+      hdrMode: "force-sdr",
+      ...options,
+      ...(gif && { format: "mov" }),
+      engineConfig,
+    },
   });
   const entryFile = request.options.entryFile ?? "index.html";
   if (request.options.variables) {

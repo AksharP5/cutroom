@@ -74,6 +74,13 @@ async function compare(
         ...["-vf", UNTAGGED_RGB, "-frames:v", "1", join(root, "logo.png")],
       ]),
     ]);
+    // The same shot as a phone saves it in HDR, larger than the frame.
+    await command([
+      ...["ffmpeg", "-v", "error", "-i", join(root, "b.mp4"), "-vf"],
+      "scale=1280:720:flags=neighbor,zscale=p=bt2020:t=arib-std-b67:m=bt2020nc:npl=203,format=yuv420p10le",
+      ...["-c:v", "libx265", "-preset", "ultrafast", "-crf", "12", "-an"],
+      ...["-x265-params", "log-level=error", join(root, "hdr.mp4")],
+    ]);
     const html = `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8">
 <style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${keyframeStyle([...motions], fps) ?? ""}${head}</head>
@@ -282,6 +289,18 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         ";border-radius:50px;filter:drop-shadow(0px 20px 30px #000000b3)",
       ),
       look(2, 20, 90),
+    ]),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "HDR footage exports tone mapped from the source as frame capture draws it",
+  () =>
+    compare(60, [
+      clip("hdr", "hdr.mp4", 0, [0, 30]),
+      clip("under", "a.mp4", 0, [30, 60]),
+      clip("inset", "hdr.mp4", 1, [30, 60], null, ";scale:0.5"),
+      look(2, 15, 45),
     ]),
   300_000,
 );
