@@ -40,6 +40,7 @@ import type { PreviewTiming } from "../../shared/preview";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { trackStackingStyle } from "../timeline/composition";
+import { HIDDEN_AUDIO_RULE } from "../timeline/transitions";
 import { soundSrc } from "./soundPreview";
 import { hfReferences } from "./hfReferences";
 import { z } from "zod";
@@ -55,6 +56,8 @@ const SCENE_PARTS_META = "hf-scene-parts";
 const SceneHashesSchema = z.object({
   scenes: z.record(z.string(), z.string()),
 });
+
+const TITLE_RULE = "[data-cutroom-title]{";
 
 /** Only these attributes are re-read by the pinned runtime's timing observer. */
 const timingAttributes = [
@@ -100,7 +103,8 @@ function titleContract(
     NonNullable<PreviewTiming["clips"][number]["title"]>
   >();
   let expectedStyles: string[] = [];
-  if (roots.length === 1 && titles.length) {
+  // Taking out the last title leaves its stylesheet in the file.
+  if (roots.length === 1 && (titles.length || html.includes(TITLE_RULE))) {
     const fps = parseFpsWithDefault(attribute(roots[0]!, "data-fps"));
     const declared = declaredFonts(html);
     const fonts = new Set(declared);
@@ -329,8 +333,7 @@ function timingOf(
         (name === "data-cutroom-titles" && value === "1"),
     ),
   );
-  const sheet = allowed ? css! : null;
-  if (!sheet) titleData.clear();
+  if (!allowed) titleData.clear();
   // Exactly once in the whole document, or it stays structure.
   const regionStyles = regionCss
     ? allStyles.filter((node) => serialize(node).includes(regionCss))
@@ -390,6 +393,16 @@ function timingOf(
       ? rules
       : null;
   })();
+  // Right after the stacking rules, the title rules can come with the first title and go with it.
+  // They carry the space before them, so taking them out leaves the sheet as it was without them.
+  const rulesEnd =
+    allowed && trackStyle && managedStyle === stackingStyles[0]
+      ? content!.indexOf(trackStyle) + trackStyle.length
+      : null;
+  const titleLead =
+    rulesEnd === null ? null : content!.slice(rulesEnd, content!.indexOf(css!));
+  const followsTracks = titleLead !== null && /^\s*$/.test(titleLead);
+  const sheet = allowed ? (followsTracks ? titleLead : "") + css! : null;
   if (root && validTiming(duration ?? undefined))
     root.attrs = root.attrs.filter(({ name }) => name !== "data-duration");
   // The look lasts as long as the timeline, so its length changes with most edits, like the root's.
@@ -478,9 +491,18 @@ function timingOf(
           if (title) node.childNodes = [];
         }
       }
+      // Sound draws nothing, and a title's motion leaves this rule out of the page.
+      if (node.tagName === "style")
+        for (const child of node.childNodes)
+          if ("value" in child)
+            child.value = child.value.replace(HIDDEN_AUDIO_RULE, "");
       if (sheet && node === managedStyle) {
         for (const child of node.childNodes)
-          if ("value" in child) child.value = child.value.replace(sheet, "");
+          if ("value" in child)
+            child.value = child.value.replace(
+              sheet,
+              followsTracks ? "" : "/*cutroom-titles*/",
+            );
       }
       if (trackStyle && node === stackingStyles[0]) {
         for (const child of node.childNodes)
