@@ -8,6 +8,8 @@
 
 .programme-rail-slot {
   position: absolute;
+  /* A clip's handles reach past the picture. The playhead stays on top of them. */
+  z-index: 1;
 }
 
 .programme-rail {
