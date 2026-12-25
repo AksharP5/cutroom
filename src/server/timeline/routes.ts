@@ -365,6 +365,11 @@ function rippleDiff(
       })
       .map(({ id }) => id),
   );
+  /** A file's grade or role changes its clips' picture without changing the clips. */
+  const sameSource = (src: string | null) =>
+    src === null ||
+    (Bun.deepEquals(before.sourceGrades?.[src], after.sourceGrades?.[src]) &&
+      Bun.deepEquals(before.sources?.[src], after.sources?.[src]));
   const shiftedClipIds = new Set<string>();
   const unchangedClipIds = new Set<string>();
   const shiftedByDelta = new Map<number, number>();
@@ -391,8 +396,9 @@ function rippleDiff(
     const delta = next.start - prev.start;
     // Track mixing writes a route on every clip with sound, which is not a change to the clip.
     if (
-      (prev.kind === "audio" || prev.kind === "voiceover") &&
+      (isAudioKind(prev.kind) || prev.hasAudio) &&
       !namedClipIds.has(prev.id) &&
+      sameSource(prev.src) &&
       (prev === next || Bun.deepEquals(prev, next))
     )
       unchangedClipIds.add(prev.id);
