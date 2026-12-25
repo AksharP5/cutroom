@@ -350,6 +350,9 @@ export function GradeSlider({
         ) {
           event.stopPropagation();
           if (event.key === "Enter" || event.key === " ")
+          // A key held soon after a tap is the same run, so it saves with it.
+          clearTimeout(pause.current);
+          pause.current = undefined;
             event.preventDefault();
         }
       }}
