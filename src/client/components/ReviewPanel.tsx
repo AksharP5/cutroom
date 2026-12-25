@@ -458,6 +458,21 @@ export function ReviewPanel({
     note: string;
   } | null>(null);
   const answerOpener = useRef<HTMLButtonElement | null>(null);
+  const answerHeld =
+    !!answer?.note.trim() && items.some(({ id }) => id === answer.id);
+  useEffect(() => {
+    if (!answerHeld) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      event.returnValue = "";
+      void window.cutroomDesktop?.closeHeld(
+        "Send or cancel your answer to the agent before closing Cutroom.",
+      );
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [answerHeld]);
   const fresh = items.filter((item) => item.review.status === "open");
   const queued = items.filter((item) =>
     unfinishedStatuses.some((status) => status === item.review.status),
