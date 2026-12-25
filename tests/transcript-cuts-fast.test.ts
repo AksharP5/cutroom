@@ -895,3 +895,61 @@ test("cutCommands, cutEdges, cutMarks, tightenCommands, and restoreCommands scal
   expect(restoredCmds.length).toBeGreaterThanOrEqual(50);
   expect(restoreMs).toBeLessThan(1_000);
 });
+
+test("restoring words cut off the frame grid plays every frame of the file once", () => {
+  // Three pieces of a 5 s file, cut at word times and read as whole frames.
+  const spans = [
+    { start: 0, duration: 45, mediaStart: 0 },
+    { start: 45, duration: 45, mediaStart: 1.988333 },
+    { start: 90, duration: 31, mediaStart: 3.988333 },
+  ];
+  const timeline = makeTimeline(
+    121,
+    spans.flatMap((span, index) =>
+      (["video", "audio"] as const).map((kind, track) =>
+        makeClip({
+          ...span,
+          id: `${kind}-${index}`,
+          label: "take",
+          kind,
+          track,
+          src: "take.mp4",
+          hasAudio: kind === "audio",
+          sourceDuration: 5,
+          link: `piece-${index}`,
+        }),
+      ),
+    ),
+  );
+  const commands = restoreCommands(
+    {
+      id: "take",
+      language: "en",
+      createdAt: "",
+      mediaPath: "take.mp4",
+      files: new Map(),
+      sourceFile: "index.html",
+      words: [
+        { id: "one", text: "one", start: 1, end: 1.4 },
+        { id: "two", text: "two", start: 1.5, end: 1.988333 },
+        { id: "three", text: "three", start: 2.2, end: 3 },
+        { id: "four", text: "four", start: 3.488333, end: 3.988333 },
+        { id: "five", text: "five", start: 4.2, end: 4.8 },
+      ],
+    },
+    timeline,
+    new Set(["two", "four"]),
+    (base) => `${base}-copy`,
+  );
+  const played = (steps: typeof commands) =>
+    applyAll(timeline, steps)
+      .clips.filter(({ kind }) => kind === "video")
+      .map(({ start, duration, mediaStart }) => [start, duration, mediaStart]);
+  expect(played(commands)).toEqual([[0, 150, 0]]);
+  // Pieces the engine can't join still pick up where the one before ends.
+  expect(played(commands.filter(({ type }) => type !== "join"))).toEqual([
+    [0, 60, 0],
+    [60, 59, 2],
+    [119, 31, 3.966667],
+  ]);
+});
