@@ -2027,3 +2027,48 @@ test("a dragged clip snaps to safe zones while they show and to other clips, and
   // The release saves where the snap put it.
   await expect(positionField(page)).toHaveValue("220 px");
 });
+
+test("clips scaled to nothing drop their outline and leave snapping to the others", async ({
+  page,
+  request,
+}) => {
+  const { at, selected, drawn } = await open(
+    page,
+    request,
+    composition
+      .replace(
+        "</main>",
+        '<div id="rule" class="clip" data-start="0" data-duration="4" data-track-index="6" data-label="Rule" style="left:60px;top:160px;width:200px;height:6px;background:#fff"></div></main>',
+      )
+      .replace(
+        ".to('#slide'",
+        ".from('#title',{scale:0,duration:1},0).from('#rule',{scaleX:0,duration:1},0).to('#slide'",
+      ),
+  );
+  const outline = page.locator(".edit-select-outline");
+  for (const [name, y] of [
+    ["Title", 125],
+    ["Rule", 163],
+  ] as const) {
+    await seekFrame(page, 45);
+    await page.mouse.click(...at(100, y));
+    await expect(selected).toHaveText(name);
+    await expect(outline).toHaveAttribute("data-outlined", name.toLowerCase());
+    await seekFrame(page, 0);
+    await expect(outline).toBeHidden();
+  }
+
+  // Badge's right edge (280) dragged to three pixels short of Words' left edge (340).
+  await page.mouse.click(...at(240, 125));
+  await expect(selected).toHaveText("Badge");
+  await page.mouse.move(...at(240, 125));
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(...at(297, 125), { steps: 8 });
+  await expect.poll(async () => (await drawn("badge")).left).toBe(260);
+  await expect(
+    page.locator('.edit-select-guides i[data-axis="x"]'),
+  ).toBeVisible();
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+});
