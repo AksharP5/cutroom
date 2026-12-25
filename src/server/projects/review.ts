@@ -63,7 +63,7 @@ import {
   entryMarks,
   projectedMarks,
 } from "./reviewLedger";
-import type { Entry, Ledger, Movement } from "./reviewLedger";
+import type { Entry, Ledger, Member, Movement } from "./reviewLedger";
 import { shownLabel } from "../../shared/timeline/labels";
 import type { AgentMark, CutMark } from "../../shared/timeline/schema";
 import { fileContentVersion } from "@hyperframes/studio-server";
@@ -1235,7 +1235,7 @@ export function createReviewService(store: ProjectStore) {
       row?: z.infer<typeof AcceptRowSchema>,
     ) =>
       serialize(project, async () => {
-        let groupMembers: Set<string> | undefined;
+        let inRow: ((member: Member) => boolean) | undefined;
         if (row) {
           const { clipEdits = [] } = await clipChanges(
             project,
@@ -1244,18 +1244,25 @@ export function createReviewService(store: ProjectStore) {
           );
           const selected =
             row.clipIds === undefined ? undefined : new Set(row.clipIds);
-          groupMembers = new Set(
-            clipEdits
-              .filter(
-                (edit) =>
-                  (edit.historyId ?? edit.id) === row.groupId &&
-                  (!selected ||
-                    (edit.clipId !== null && selected.has(edit.clipId))) &&
-                  pendingEdit(edit),
-              )
-              .map((edit) => edit.id),
+          const edits = clipEdits.filter(
+            (edit) =>
+              (edit.historyId ?? edit.id) === row.groupId &&
+              (!selected ||
+                (edit.clipId !== null && selected.has(edit.clipId))) &&
+              pendingEdit(edit),
           );
-          if (!groupMembers.size) return 0;
+          if (!edits.length) return 0;
+          const ids = new Set(edits.map((edit) => edit.id));
+          // Another composition's clips share one row, which carries the id of only one of them.
+          const shared = new Set(
+            edits.flatMap(({ composition }) =>
+              composition === row.composition ? [] : [composition],
+            ),
+          );
+          inRow = (member) =>
+            ids.has(memberId(member)) ||
+            (member.entry.historyId === row.groupId &&
+              shared.has(member.target.composition));
         }
         const { state } = await reconcileState(project);
         const ledger = writableLedger(state.ledger);
@@ -1274,7 +1281,7 @@ export function createReviewService(store: ProjectStore) {
             continue;
           for (const member of members(ledger, entry)) {
             if (editId !== undefined && memberId(member) !== editId) continue;
-            if (groupMembers && !groupMembers.has(memberId(member))) continue;
+            if (inRow && !inRow(member)) continue;
             if (
               composition !== undefined &&
               member.target.composition !== composition
@@ -1293,7 +1300,7 @@ export function createReviewService(store: ProjectStore) {
         // an agent made and later removed. They show nothing to accept, but unsettled they would
         // stay in the ledger forever.
         const settled = new Map<Entry, Set<number>>();
-        const all = editId === undefined && !groupMembers;
+        const all = editId === undefined && !inRow;
         let count = 0;
         for (const entry of entries) {
           if (entry.by !== "agent" || entry.accepted === true) continue;
@@ -1303,7 +1310,7 @@ export function createReviewService(store: ProjectStore) {
               !pending(member) ||
               !versions.has(path) ||
               (editId !== undefined && memberId(member) !== editId) ||
-              (groupMembers && !groupMembers.has(memberId(member)))
+              (inRow && !inRow(member))
             )
               continue;
             if (sourceResolved(member, versions.get(path)?.get(clipId))) {

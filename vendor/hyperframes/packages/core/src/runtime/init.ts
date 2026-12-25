@@ -9,8 +9,8 @@
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 // A Play from where nothing has played yet waits for the media there to have data before the
 // clock starts. Saved sounds join a playing mix without restarting it. The runtime shuts down when
-// its page goes, not when leaving is only asked about. A scene comes
-// back at the size a fresh page gives it.
+// its page goes, not when leaving is only asked about. The clip list is sent to the parent only
+// when it asks. A scene comes back at the size a fresh page gives it.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -4698,7 +4698,6 @@ export function initSandboxRuntimeModular(): void {
     }
 
     lastTimeline = payload;
-    postRuntimeMessage(timelineMessage(payload));
     if (!assetsReadyStarted) {
       assetsReadyStarted = true;
       const playsFrom = (time: number) =>

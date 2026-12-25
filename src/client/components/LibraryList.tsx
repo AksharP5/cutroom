@@ -47,24 +47,28 @@ export function focusLibraryRow(element: HTMLElement | null | undefined) {
 
 /**
  * One observer for the whole list tells each row when it first comes into view, so opening 448
- * rows sets up one observer instead of one per row.
+ * rows sets up one observer instead of one per row. A search with no matches removes the list, so
+ * the next one gets an observer of its own.
  */
 function posterObserver(list: RefObject<HTMLUListElement | null>) {
   const waiting = new Map<Element, () => void>();
   let observer: IntersectionObserver | null = null;
   return {
     observe(element: Element, seen: () => void) {
-      observer ??= new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            waiting.get(entry.target)?.();
-            waiting.delete(entry.target);
-            observer?.unobserve(entry.target);
-          }
-        },
-        { root: list.current },
-      );
+      if (!observer || observer.root !== list.current) {
+        observer?.disconnect();
+        observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue;
+              waiting.get(entry.target)?.();
+              waiting.delete(entry.target);
+              observer?.unobserve(entry.target);
+            }
+          },
+          { root: list.current },
+        );
+      }
       waiting.set(element, seen);
       observer.observe(element);
       return () => {

@@ -486,6 +486,49 @@ test("Remove asks before taking a file the timeline uses, and Undo brings it bac
   await expect(media.getByRole("listitem")).toHaveCount(4);
 });
 
+test("Media shows what the trash holds and empties it, and Undo goes on to the edit before it", async ({
+  page,
+  request,
+}) => {
+  const { project, timeline, media, row } = await open(page, request);
+  const trash = media.locator(".media-trash");
+  await expect(trash).toHaveCount(0);
+
+  await timeline.locator('[data-clip="picture"]').click();
+  await page.keyboard.press("Backspace");
+  await expect(timeline.locator("[data-clip]")).toHaveCount(0);
+  for (const name of ["music.wav", "spare.wav"]) {
+    await row(name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+    await expect(row(name)).toHaveCount(0);
+  }
+  const sizes = await Promise.all(
+    ["music.wav", "spare.wav"].map((name) =>
+      stat(join(project.path, "trash", name)),
+    ),
+  );
+  const kilobytes = (sizes[0]!.size + sizes[1]!.size) / 1000;
+  await expect(trash).toContainText(`Trash ${Number(kilobytes.toFixed(1))} kB`);
+
+  const dialog = page.getByRole("dialog", { name: "Empty trash?" });
+  await trash.getByRole("button", { name: "Empty trash" }).click();
+  await expect(dialog).toContainText("This deletes 2 files");
+  await expect(
+    dialog.getByRole("button", { name: "Keep files" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  expect(await readdir(join(project.path, "trash"))).toHaveLength(2);
+
+  await trash.getByRole("button", { name: "Empty trash" }).click();
+  await dialog.getByRole("button", { name: "Empty trash" }).click();
+  await expect(trash).toHaveCount(0);
+  await expect(readdir(join(project.path, "trash"))).rejects.toThrow("ENOENT");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(timeline.locator("[data-clip]")).toHaveCount(2);
+});
+
 test("renaming a still on the timeline, then asking to remove it, makes no request the server refuses", async ({
   page,
   request,
@@ -555,7 +598,10 @@ test("the delete keys remove the file reached by keyboard, and stay the timeline
   page,
   request,
 }) => {
-  const { timeline, media, row, sources, present } = await open(page, request);
+  const { project, timeline, media, row, sources, present } = await open(
+    page,
+    request,
+  );
 
   // After a click on a row, X still lifts the selected clip and the file stays.
   await timeline.locator('[data-clip="picture"]').click();
@@ -597,6 +643,18 @@ test("the delete keys remove the file reached by keyboard, and stay the timeline
   await expect(row("music.wav")).toBeVisible();
   expect(await present("assets/music.wav")).toBe(true);
   expect(await present("assets/spare.wav")).toBe(true);
+
+  // A file removed while the list is still catching up with the last one goes too.
+  await page.route(`**/api/projects/${project.id}?*`, async (route) => {
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await page.waitForTimeout(500);
+    await route.continue();
+  });
+  for (const name of ["music.wav", "spare.wav"]) {
+    await row(name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+  }
+  await expect(media.getByRole("listitem")).toHaveCount(2);
 });
 
 test("review: undo or MCP rename cannot leave a missing source available to Insert", async ({
@@ -764,10 +822,12 @@ test("acting on a video row before its probe returns still opens or places it, w
 
   const releaseTalk = Promise.withResolvers<void>();
   const releaseSecond = Promise.withResolvers<void>();
+  const releaseBroken = Promise.withResolvers<void>();
   const brokenProbed = Promise.withResolvers<void>();
   await page.route("**/media/probe?*", async (route) => {
     const path = new URL(route.request().url()).searchParams.get("path");
     if (path === "assets/broken.mp4") {
+      await releaseBroken.promise;
       await route.fulfill({ status: 404, body: "" });
       brokenProbed.resolve();
       return;
@@ -806,9 +866,15 @@ test("acting on a video row before its probe returns still opens or places it, w
       timeline.locator('.tl-clip.video[data-clip^="second"]'),
     ).toBeVisible();
 
-    await brokenProbed.promise;
-    await row("broken.mp4").click({ button: "right" });
     const brokenMenu = page.getByRole("menu", { name: "assets/broken.mp4" });
+    await row("broken.mp4").click({ button: "right" });
+    await brokenMenu.getByRole("menuitem", { name: "Place on top" }).click();
+    releaseBroken.resolve();
+    await brokenProbed.promise;
+    await expect(page.getByRole("alert")).toContainText(
+      "broken.mp4 could not be read.",
+    );
+    await row("broken.mp4").click({ button: "right" });
     for (const label of [
       "Open in source viewer",
       "Insert at playhead",

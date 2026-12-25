@@ -96,7 +96,7 @@ export async function transcriptionAvailability() {
   const models = [...new Set(preferred)].filter(
     (name) => /^ggml-[a-z0-9.-]+\.bin$/.test(name) && installed.includes(name),
   );
-  // These sizes match the pinned HyperFrames 0.9.26 models; partial files must never trigger its downloader.
+  // These sizes match the models HyperFrames 0.10.69 pins; partial files must never trigger its downloader.
   const sizes: Readonly<Record<string, number>> = {
     tiny: 77_691_713,
     "tiny.en": 77_704_715,
@@ -106,6 +106,10 @@ export async function transcriptionAvailability() {
     "small.en": 487_614_201,
     medium: 1_533_763_059,
     "medium.en": 1_533_774_781,
+    "large-v1": 3_094_623_691,
+    "large-v2": 3_094_623_691,
+    "large-v3": 3_095_033_483,
+    "large-v3-turbo": 1_624_555_275,
   };
   const complete: string[] = [];
   for (const name of models) {
@@ -534,12 +538,10 @@ export function createTranscriptService(
           const kept = (notes[transcript.id] ?? []).filter(
             ({ words }) => !words.some((id) => wordIds.has(id)),
           );
-          const added = cutEdges(
-            timeline,
-            edited.timeline,
-            cut.removed,
-            captionIds,
-          );
+          const added = [
+            ...cut.silences,
+            ...cutEdges(timeline, edited.timeline, cut.removed, captionIds),
+          ];
           if (
             added.length ||
             kept.length !== (notes[transcript.id]?.length ?? 0)

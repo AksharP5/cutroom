@@ -1,6 +1,8 @@
 // The export worker loads this file in Node through schema.ts: erasable type syntax only.
 import { z } from "zod";
 
+/** An adjustment layer's length when nothing else says how long it covers. */
+export const LAYER_SECONDS = 3;
 export const REGION_EFFECTS = ["zoom", "blur", "highlight"] as const;
 export const REGION_EASES = [
   "linear",

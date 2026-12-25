@@ -969,6 +969,7 @@ test("an agent's track volume does not list the clips on other tracks as changed
     `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-duration="10">
 <audio id="voice" src="voice.wav" data-start="0" data-duration="10" data-track-index="0"></audio>
 <audio id="whoosh" src="whoosh.wav" data-start="2" data-duration="1" data-track-index="1"></audio>
+<video id="talk" src="talk.mp4" data-has-audio="true" data-start="0" data-duration="10" data-track-index="2"></video>
 </main></body></html>`,
   );
   const path = `/api/cutroom/projects/${project.id}`;
@@ -999,6 +1000,16 @@ test("an agent's track volume does not list the clips on other tracks as changed
     expect(
       await edit([{ type: "setClip", clipId: "voice", volume: 0.8 }]),
     ).toEqual(["whoosh", "voice"]);
+    // A grade on the video's file does change the video.
+    expect(
+      await edit([
+        {
+          type: "setSourceGrade",
+          src: "talk.mp4",
+          grade: { adjust: { exposure: 0.2 } },
+        },
+      ]),
+    ).toEqual(["whoosh", "voice", "talk"]);
   } finally {
     await fixture.close();
   }

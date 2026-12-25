@@ -13,7 +13,10 @@ import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
-import { affectedCompositions } from "../src/server/projects/sceneSources";
+import {
+  affectedCompositions,
+  playedCompositions,
+} from "../src/server/projects/sceneSources";
 import { compositionsAffectedBy } from "@hyperframes/studio-server";
 import { projectFixture } from "./project-fixture";
 
@@ -892,4 +895,18 @@ test("restyling, correcting or transforming a duplicate's split captions reaches
     expect(html).toContain(">Keeps</span>");
     expect(html).toContain("translate:0px -18px");
   }
+});
+
+test("a scene written before the scene it plays finds it once that file is there", async () => {
+  await mkdir(at("scenes"));
+  await writeFile(
+    at("scenes/intro.html"),
+    '<template><div data-composition-src="scenes/inner.html"></div></template>',
+  );
+  const played = async () => [
+    ...(await playedCompositions(project.path, "scenes/intro.html")),
+  ];
+  await played();
+  await writeFile(at("scenes/inner.html"), "<template></template>");
+  expect(await played()).toEqual(["scenes/intro.html", "scenes/inner.html"]);
 });

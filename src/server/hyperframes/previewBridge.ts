@@ -6564,7 +6564,7 @@ function installPreviewBridge(
           residentAudio(false);
           playRequested = true;
           win.__player?.play();
-          adjustment?.play();
+          adjustment?.play(() => playRequested);
           syncAudioResidency();
           observePlaying();
           refreshBoxAnimations();

@@ -173,6 +173,13 @@ export const MediaRemoveSchema = z.object({
     ),
 });
 
+/** What Remove has kept in the project's trash folder. */
+export const MediaTrashSchema = z.object({
+  files: z.number().int(),
+  bytes: z.number(),
+});
+export type MediaTrash = z.infer<typeof MediaTrashSchema>;
+
 export const MediaRelinkSchema = z.object({
   missing: mediaPath.describe(
     "Project-relative path of the missing file, as the clips name it",

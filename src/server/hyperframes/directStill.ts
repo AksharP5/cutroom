@@ -4,6 +4,7 @@ import {
   contentRect,
   coversFrame,
   cropsWholePixels,
+  seeThrough,
   visibleRect,
 } from "./directPlacement.ts";
 import type {
@@ -153,16 +154,20 @@ export async function placeStills(
       !still.translucent &&
       !layer.dissolve &&
       !layer.blend &&
-      coversFrame(placement, shown, frame);
-    // Only the lowest picture may show the page colour; one above it must be opaque or blended.
-    if (
-      lowest ? !placement.beneath && !covers : still.translucent && !layer.blend
-    )
+      (layer.moves ?? [placement]).every((move) =>
+        coversFrame({ ...placement, ...move }, shown, frame),
+      );
+    if (lowest && !placement.beneath && !covers)
       return `${layer.src} shows what lies beneath it`;
     return {
       layer: {
         ...layer,
-        still: { ...layer.still, width: still.width, height: still.height },
+        still: {
+          ...layer.still,
+          width: still.width,
+          height: still.height,
+          ...(still.translucent && { translucent: true as const }),
+        },
       },
       covers,
     };
@@ -195,6 +200,15 @@ export async function placeStills(
               )
               .map(({ layer }) => layer);
         placed = shown.length ? { ...top.layer, under: shown } : top.layer;
+        // A grade over a see-through picture waits for the whole stack, which must cover the page.
+        const clear = [...shown.slice(1), top.layer].find(seeThrough);
+        if (
+          segment.adjustments?.length &&
+          shown[0]?.placement?.beneath &&
+          clear &&
+          !clear.blend
+        )
+          refusal = `${clear.src} shows what lies beneath it`;
       }
     }
     if (refusal)

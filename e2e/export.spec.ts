@@ -1,6 +1,14 @@
 import { existsSync } from "node:fs";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -638,6 +646,60 @@ test("a one-camera export that fails while hidden retries with the same Scene", 
     .getByRole("button", { name: "New export", exact: true })
     .click({ timeout: 45_000 });
   await expect(scene).toHaveText("As cut");
+  expect(errors).toEqual([]);
+});
+
+test("the Export button follows a hidden Resolve export through every layer, and Stop ends all of it", async ({
+  page,
+  request,
+}) => {
+  const { project, errors } = await exportable(page, request);
+  const layer = (id: string, track: number) =>
+    `<div id="${id}" data-start="0" data-duration="3" data-track-index="${track}" style="position:absolute;top:${track * 80}px;width:200px;height:60px;background:#ed9a72"></div>`;
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body style="margin:0"><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="3">${layer("one", 0)}${layer("two", 1)}</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="two"]')).toBeVisible();
+  const button = page.locator(".export-indicator");
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await dialog.getByRole("combobox", { name: "Format" }).click();
+  await page.getByRole("option", { name: /^DaVinci Resolve/ }).click();
+  const submit = dialog.getByRole("button", { name: "Export for Resolve" });
+  const labels = await button.evaluateHandle((element) => {
+    const seen: string[] = [];
+    new MutationObserver(() =>
+      seen.push(element.getAttribute("aria-label") ?? ""),
+    ).observe(element, { attributeFilter: ["aria-label"] });
+    return seen;
+  });
+  await submit.click();
+  await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(button).toHaveAccessibleName("Export complete", {
+    timeout: 45_000,
+  });
+  const shown = await labels.jsonValue();
+  expect(shown.pop()).toBe("Export complete");
+  const percents = shown.map((label) =>
+    Number(/^Exporting (\d+)%$/.exec(label)?.[1]),
+  );
+  expect(percents.length).toBeGreaterThan(2);
+  expect(percents).toEqual(percents.toSorted((a, b) => a - b));
+  await button.click();
+  await expect(dialog).toContainText("Ready for Resolve.");
+  await dialog.getByRole("button", { name: "New export", exact: true }).click();
+
+  const renders = join(project.path, "renders");
+  const finished = await readdir(renders);
+  await submit.click();
+  await expect(dialog).toContainText("Rendering layer 1 of 2");
+  await dialog.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(submit).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(button).toHaveText("Export");
+  expect(await readdir(renders)).toEqual(finished);
   expect(errors).toEqual([]);
 });
 
