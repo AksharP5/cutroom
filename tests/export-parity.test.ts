@@ -135,6 +135,39 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           ranges: [null],
           renderer: "layered",
         },
+        {
+          // A vignette over everything darkens the titles, b-roll and punched-in footage together,
+          // light enough at the edges to read the frame number.
+          fps: { num: 30, den: 1 },
+          clips: [
+            { src: "ntsc.mp4", start: 0, frames: 20, mediaStart: 1.2 },
+            { src: "ntsc.mp4", start: 20, frames: 25, mediaStart: 0.5 },
+          ],
+          broll: { src: "hd.mp4", start: 5, frames: 10, mediaStart: 3 },
+          look: {
+            adjust: { temperature: 0.3 },
+            details: { vignette: 0.5, vignetteMidpoint: 0.3 },
+          },
+          lookEnd: 35,
+          punch: { 1: { scale: 1.15, x: 30, y: 20 } },
+          titles: [
+            { start: 10, frames: 6 },
+            { start: 25, frames: 15 },
+          ],
+          ranges: [null],
+          renderer: "layered",
+        },
+        {
+          fps: { num: 30000, den: 1001 },
+          clips: [
+            { src: "ntsc.mp4", start: 0, frames: 21, mediaStart: 1.2 },
+            { src: "dark.mp4", start: 12, frames: 23, mediaStart: 0.5 },
+          ],
+          look: { details: { vignette: 0.5, vignetteMidpoint: 0.3 } },
+          dissolve: { clip: 1, frames: 9 },
+          ranges: [null],
+          renderer: "direct",
+        },
       ] as const;
       const vendor = join(root, "assets", "vendor");
       await mkdir(vendor, { recursive: true });
@@ -257,6 +290,6 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       await rm(scratchDir, { recursive: true, force: true });
     }
   },
-  // Sixteen exports, or twenty-four with NVENC, eight of them capturing up to 54 frames in Chromium.
+  // Twenty exports, or thirty with NVENC, ten of them capturing up to 54 frames in Chromium.
   420_000,
 );
