@@ -25,6 +25,7 @@ import {
   syncOffsets,
 } from "../src/shared/timeline/sync";
 import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
+import { editReply } from "../src/server/mcp/timelineReply";
 import { volumePoints, withVolumePoints } from "../src/shared/timeline/mix";
 import { valueAt } from "../src/shared/timeline/keyframes";
 import { editKeys } from "../src/client/edit/keys";
@@ -5434,4 +5435,54 @@ test("a separate recording silences only the camera sound it plays with", () => 
     { type: "setClip", clipId: "screen", audioMuted: true },
   ]);
   expect(silenceUnderRecording(state, ["talk.mp4", "screen.mp4"])).toEqual([]);
+});
+
+test("an agent hears once that a scene change misses a cut, on either side of it", () => {
+  const cut = take([
+    clip("cam-a", 1, 0, 100, { src: "camera.mp4", link: "a" }),
+    clip("scr-a", 0, 0, 100, { src: "screen.mp4", link: "a" }),
+    clip("cam-b", 1, 100, 200, { src: "camera.mp4", link: "b" }),
+    clip("scr-b", 0, 100, 200, { src: "screen.mp4", link: "b" }),
+  ]);
+  const camera = placeIn(cut, {
+    type: "setScene",
+    from: 0,
+    to: 300,
+    scene: "camera",
+  });
+  const side = (from: number, to: number) =>
+    placeIn(camera, { type: "setScene", from, to, scene: "side" });
+  const view = (state: Timeline) => ({
+    composition: "index.html",
+    revision: "r",
+    timeline: state,
+  });
+  const warnings = (before: Timeline, after: Timeline) =>
+    editReply(view(before), view(after), false).warnings;
+
+  expect(warnings(camera, side(102, 300))).toEqual([
+    {
+      clipId: "cam-b",
+      warning: expect.stringContaining(
+        "Camera shows for 2 frames beside the cut at frame 100.",
+      ),
+    },
+  ]);
+  expect(warnings(camera, side(99, 300))).toEqual([
+    {
+      clipId: "cam-a",
+      warning: expect.stringContaining(
+        "Side by side shows for 1 frame beside the cut at frame 100.",
+      ),
+    },
+  ]);
+  expect(warnings(camera, side(100, 300))).toBeUndefined();
+  expect(warnings(camera, side(150, 300))).toBeUndefined();
+  const missed = side(102, 300);
+  expect(
+    warnings(
+      missed,
+      placeIn(missed, { type: "setClip", clipId: "scr-a", opacity: 0.5 }),
+    ),
+  ).toBeUndefined();
 });

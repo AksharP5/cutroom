@@ -163,3 +163,58 @@ ${video("screen-d", "screen.mp4", 8, 2, 1, "d", "side")}
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("lint names the cut a scene change misses by a few frames", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "scene-flash-"));
+  const linter = createLinter();
+  try {
+    const side =
+      'data-cutroom-scene-steps="[{&quot;frame&quot;:0,&quot;value&quot;:&quot;camera&quot;},{&quot;frame&quot;:1,&quot;value&quot;:&quot;side&quot;}]" data-cutroom-keyframes="position 0 0 0 hold, 0.04 640 0 hold; scale 0 1 1 hold, 0.04 1 1 hold; crop 0 0 0 0 0 hold, 0.04 0 640 0 640 hold"';
+    await writeFile(
+      join(dir, "index.html"),
+      `<!doctype html><html><body><main data-composition-id="main" data-fps="25" data-width="1920" data-height="1080" data-duration="6" data-no-timeline>
+<video id="screen-a" class="clip" src="screen.mp4" muted data-start="0" data-duration="2" data-track-index="0" data-link="a" data-cutroom-scene="camera" data-hidden></video>
+<video id="screen-b" class="clip" src="screen.mp4" muted data-start="2" data-duration="4" data-media-start="3" data-track-index="0" data-link="b" data-cutroom-scene="side"></video>
+<video id="camera-a" class="clip" src="camera.mp4" muted data-start="0" data-duration="2" data-track-index="1" data-link="a" data-cutroom-scene="camera"></video>
+<video id="camera-b" class="clip" src="camera.mp4" muted data-start="2" data-duration="4" data-media-start="3" data-track-index="1" data-link="b" ${side}></video>
+</main></body></html>`,
+    );
+    const size = { width: 1920, height: 1080 };
+    const head = { x: 0.4, y: 0.1, width: 0.2, height: 0.5 };
+    await writeFile(
+      join(dir, "cutroom.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        annotations: [],
+        transcripts: [],
+        timelines: {
+          "index.html": {
+            tracks: [],
+            markers: [],
+            range: { in: null, out: null },
+            sources: {
+              "camera.mp4": { role: "camera", size, head },
+              "screen.mp4": { role: "screen", size },
+            },
+          },
+        },
+      }),
+    );
+    const { results } = await linter.project(dir);
+    expect(
+      results[0]!.result.findings.filter(
+        ({ severity }) => severity === "warning",
+      ),
+    ).toMatchObject([
+      {
+        code: "scene_flash",
+        elementId: "camera-b",
+        message: "Camera shows for 1 frame beside the cut at 00:00:02:00.",
+        fixHint: "Set the scene change on the cut, frame 50.",
+      },
+    ]);
+  } finally {
+    await linter.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
