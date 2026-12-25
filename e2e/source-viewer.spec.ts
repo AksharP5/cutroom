@@ -12,6 +12,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { z } from "zod";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, seedLeftLayout, test } from "./fixtures";
+import { slot } from "./server-root";
 import { boxFrames } from "./timeline-picks";
 
 const exec = promisify(execFile);
@@ -1022,13 +1023,14 @@ for (const failure of ["network", "503", "503-after-ready", "409"] as const) {
     browser,
     playwright,
   }, info) => {
-    const baseURL = "http://127.0.0.1:4952";
+    const port = 4952 + slot;
+    const baseURL = `http://127.0.0.1:${port}`;
     const log = createWriteStream(info.outputPath("server.log"));
     const start = () => {
       const child = spawn("bun", ["src/server/index.ts"], {
         env: {
           ...process.env,
-          CUTROOM_PORT: "4952",
+          CUTROOM_PORT: String(port),
           CUTROOM_DATA_DIR: info.outputPath("server/data"),
           CUTROOM_PROJECTS_DIR: info.outputPath("server/projects"),
           HYPERFRAMES_NO_TELEMETRY: "1",

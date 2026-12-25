@@ -1,5 +1,5 @@
 import { chmod, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
@@ -9,6 +9,7 @@ import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { historyStep, readRow } from "./menus";
+import { serverRoot } from "./server-root";
 
 /** Three cards far enough apart that showing the last one scrolls the source. */
 const cards = Array.from(
@@ -63,11 +64,7 @@ test("an unreadable history log leaves the editor open and source saves working"
 }) => {
   test.skip(process.platform === "win32" || process.getuid?.() === 0);
   const { project, index } = await cardsProject(request);
-  const historyRoot = resolve(
-    process.env.CUTROOM_E2E_DIR ?? ".cutroom-dev/e2e",
-    "data",
-    "history",
-  );
+  const historyRoot = join(serverRoot(), "data", "history");
   const prepared = await openProjectHistory({
     projectDir: project.path,
     historyRoot,
