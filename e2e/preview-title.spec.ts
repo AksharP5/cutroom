@@ -614,7 +614,7 @@ for (const failure of [
       const path = join(project.path, "index.html");
       await afterPaint(page, () =>
         readFile(path, "utf8").then((html) =>
-          writeFile(path, html.replace("line-height:1.15", "line-height:2")),
+          writeFile(path, html.replace("background:#111}", "background:#222}")),
         ),
       );
     }
