@@ -66,6 +66,17 @@ test("media panel follows project media and imports files into assets", async ({
     "notes.txt is in a format Cutroom cannot use",
   );
 
+  const full = "Not saved: the disk is full. Free some space, then try again.";
+  await page.route(
+    "**/upload?dir=assets",
+    (route) => route.fulfill({ status: 507, json: { error: full } }),
+    { times: 1 },
+  );
+  await media
+    .locator('input[type="file"]')
+    .setInputFiles(join(outside, "narration.mp3"));
+  await expect(media.getByRole("alert")).toHaveText(full);
+
   await media
     .locator('input[type="file"]')
     .setInputFiles("tests/fixtures/iphone-photo.heic");
