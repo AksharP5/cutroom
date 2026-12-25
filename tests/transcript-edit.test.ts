@@ -1421,6 +1421,46 @@ test("an agent's lines read forward after pieces of the take swap places, with c
   }
 });
 
+test("an agent's lines read a false start apart from its retake, cut or not", async () => {
+  const { fixture, service, project } = await offsetProject("Retake");
+  try {
+    const spoken = (text: string, first: number, from: number) =>
+      text.split(" ").map((word, index) => ({
+        id: `w${first + index}`,
+        text: word,
+        start: from + index * 0.3,
+        end: from + index * 0.3 + 0.25,
+      }));
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words: [
+        ...spoken("A sync copies your", 1, 1),
+        ...spoken("A sync copies your mistakes.", 5, 3),
+      ],
+    });
+    const lines = async () => {
+      const [read] = transcriptsReply(await service.list(project), {
+        detail: "lines",
+      }).transcripts;
+      return "lines" in read! ? read.lines : [];
+    };
+    expect(await lines()).toEqual([
+      "0.97-2.12 w1..w4 A sync copies your",
+      "2.97-4.42 w5..w9 A sync copies your mistakes.",
+    ]);
+    await service.cutWords(project, transcript.id, {
+      action: "cut",
+      wordIds: ["w1", "w2", "w3", "w4"],
+    });
+    expect((await lines())[0]).toBe("cut w1..w4 [A sync copies your]");
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("word seeking follows outside trims and playback-rate changes, and restoring a word a trim took lengthens the clip", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow);
