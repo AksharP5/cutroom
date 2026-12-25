@@ -436,6 +436,21 @@ test.skipIf(!tools)(
         await Bun.sleep(5);
       await state.cancel();
       expect(state.status).toBe("cancelled");
+      // Nor one cancelled just before it starts to wait, which must not wait at all.
+      await api.write(6);
+      let asked = false;
+      await expect(
+        prepareRampExport({
+          project: api.project,
+          composition: "index.html",
+          media: api.media,
+          signal: AbortSignal.abort(),
+          onWait: () => {
+            asked = true;
+          },
+        }),
+      ).rejects.toThrow();
+      expect(asked).toBe(false);
       await api.made(5);
       await api.made(7);
       expect(await api.files()).toEqual([d]);
