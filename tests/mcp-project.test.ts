@@ -33,6 +33,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { editSummary } from "../src/shared/toolRow";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { addStarterClips } from "./starter-clips";
+import { reservePort } from "./reserve-port";
 
 test("marker names and colours round-trip through MCP, disk, and undo history", async () => {
   const fixture = await projectFixture();
@@ -537,13 +538,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "media_files tells an agent each file's length, size, picture and sound without probing it",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-media-details-"));
-    const probe = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => new Response(),
-    });
-    const port = probe.port;
-    await probe.stop(true);
+    const port = await reservePort();
     const runtime = await createApp({
       dataDir: root,
       projectsDir: join(root, "projects"),
@@ -720,13 +715,7 @@ test.skipIf(
   "media_files probes eight files at a time, and a file ffprobe cannot read or stalls on keeps its size",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-media-probes-"));
-    const probe = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => new Response(),
-    });
-    const port = probe.port;
-    await probe.stop(true);
+    const port = await reservePort();
     const runtime = await createApp({
       dataDir: root,
       projectsDir: join(root, "projects"),
