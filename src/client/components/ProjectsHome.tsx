@@ -469,7 +469,10 @@ export function ProjectsHome({
     )
       .then((job) => {
         watching.current.add(job.id);
-        setDuplicates((current) => [...current, job]);
+        // A poll can list the copy before this answer arrives.
+        setDuplicates((current) =>
+          current.some(({ id }) => id === job.id) ? current : [...current, job],
+        );
       })
       .catch(failed);
   const cancel = (job: DuplicateJob) =>
