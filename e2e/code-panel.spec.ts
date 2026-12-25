@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -371,6 +371,32 @@ test("an outside change that is undone clears its conflict, and Save works again
   expect(await readFile(index, "utf8")).toBe(
     original.replace("Card three", "Card by person"),
   );
+
+  // Discarding on the way out takes the file as it is on disk now.
+  await find(page, code, "Card by person");
+  await page.keyboard.type("Card half typed");
+  await writeFile(index, original.replace("Card three", "Card by agent"));
+  await expect(alert).toBeVisible();
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(alert).toHaveCount(0);
+  await expect(code.locator(".cm-content")).toContainText("Card by agent");
+  await expect(code.getByText("Edited", { exact: true })).toHaveCount(0);
+
+  // Discarding edits to a deleted file leaves nothing unsaved to warn about.
+  const warns = () =>
+    page.evaluate(
+      () =>
+        !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    );
+  await find(page, code, "Card by agent");
+  await page.keyboard.type("Card half typed");
+  expect(await warns()).toBe(true);
+  await rm(index);
+  await expect(alert).toContainText("Deleted outside the code panel.");
+  await alert.getByRole("button", { name: "Discard" }).click();
+  await expect(alert).toHaveCount(0);
+  await expect.poll(warns).toBe(false);
 });
 
 test("a missing composition root offers the source and undo from the timeline", async ({

@@ -17,6 +17,7 @@ export const LIBRARY_CATEGORIES = [
   { id: "data", label: "Data" },
   { id: "scenes", label: "Scenes" },
   { id: "vfx", label: "VFX" },
+  { id: "demos", label: "Demos" },
 ] as const;
 export const LibraryCategorySchema = z.enum(
   LIBRARY_CATEGORIES.map(({ id }) => id) as [
@@ -50,6 +51,8 @@ export const LibraryItemSchema = z.object({
   hasPoster: z.boolean(),
   /** Seconds into the item where its graphic is fully on: its poster's frame. */
   fullyOn: z.number().nonnegative().optional(),
+  /** Seconds into a transition where the cut under it belongs. */
+  cutAt: z.number().nonnegative().optional(),
   variables: z.array(
     z.object({ id: z.string(), type: z.string(), default: z.unknown() }),
   ),

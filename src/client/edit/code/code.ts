@@ -92,7 +92,8 @@ export function startCode(projectId: string) {
   });
   return () => {
     stop();
-    if (get().projectId === projectId) set({ projectId: null, file: null });
+    if (get().projectId === projectId)
+      set({ projectId: null, file: null, edited: false });
   };
 }
 
@@ -300,6 +301,7 @@ export function resolveOutside(keep: "theirs" | "mine") {
             version: outside.version,
             load: ++loads,
           },
+    edited: false,
     outside: null,
   }));
 }
@@ -341,11 +343,12 @@ export function codeCanLeave() {
     {
       label: "Discard",
       // The buffer takes the file back; leaving then goes ahead on the next try.
-      run: () =>
+      run: () => {
+        if (get().outside) return resolveOutside("theirs");
         set((state) => ({
           file: state.file && { ...state.file, load: ++loads },
-          outside: null,
-        })),
+        }));
+      },
     },
     { tone: "info" },
   );
