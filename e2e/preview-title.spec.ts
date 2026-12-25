@@ -813,12 +813,12 @@ test("a title that needs a new track joins the paused document above the others,
   await writeFile(
     index,
     (await readFile(index, "utf8")).replace(
-      "</main>",
-      `<div id="subs" class="clip" data-composition-id="subs" data-composition-src="compositions/subs.html" data-start="0" data-duration="10" data-track-index="2" data-width="640" data-height="360" data-track-kind="captions"></div>\n</main>`,
+      '<div id="background"',
+      `<div id="subs" class="clip" data-composition-id="subs" data-composition-src="compositions/subs.html" data-start="0" data-duration="10" data-track-index="2" data-width="640" data-height="360"></div>\n<div id="background"`,
     ),
   );
   await edit([
-    { type: "setTrack", index: 2, name: "Captions", autoSelect: false },
+    { type: "setTrack", index: 2, name: "Scene", autoSelect: false },
   ]);
   await page.goto(`/#project/${project.id}`);
   await ready(page);

@@ -1977,3 +1977,91 @@ test("a square frame's captions each fit its caption box on one line", async ({
     expect(new Set(tops).size, cue.text).toBe(1);
   }
 });
+
+test("B-roll placed on top and a new title leave the captions showing, and Undo puts the tracks back", async ({
+  page,
+  request,
+}) => {
+  const project = await footageProject(request, "Captions stay in view");
+  const path = `/api/cutroom/projects/${project.id}`;
+  const imported = await request.post(`${path}/transcripts/subtitles`, {
+    data: {
+      mediaPath: "talk.mp4",
+      elementId: "talk",
+      format: "srt",
+      text: SRT,
+    },
+  });
+  const { id: transcriptId } = z
+    .object({ id: z.string() })
+    .parse(await imported.json());
+  const generated = await request.post(`${path}/captions`, {
+    data: { action: "generate", transcriptId },
+  });
+  expect(generated.ok(), await generated.text()).toBe(true);
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${path}/timeline`)).json(),
+    );
+  const captionsTrack = async () => {
+    const { timeline } = await read();
+    const { track } = timeline.clips.find((clip) => clip.captions)!;
+    return timeline.tracks.find(({ index }) => index === track)!;
+  };
+  const lock = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: (await read()).revision,
+      commands: [
+        {
+          type: "setTrack",
+          index: (await captionsTrack()).index,
+          locked: true,
+        },
+      ],
+    },
+  });
+  expect(lock.ok(), await lock.text()).toBe(true);
+  const before = (await read()).timeline;
+  const captions = await captionsTrack();
+  /** What the video tracks hold from the bottom up. */
+  const stacked = async () => {
+    const { clips, tracks } = (await read()).timeline;
+    return tracks
+      .filter(({ kind }) => kind === "video")
+      .toSorted((a, b) => a.index - b.index)
+      .map(({ index }) =>
+        clips
+          .filter(({ track }) => track === index)
+          .map((clip) =>
+            clip.captions ? "captions" : clip.title ? "title" : clip.kind,
+          ),
+      );
+  };
+  expect(await stacked()).toEqual([["video"], ["captions"]]);
+
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const preview = page.frameLocator("iframe[data-live]");
+  await shownAt(page, preview, 30, "Make [room] for this");
+  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await page
+    .locator('.media-row[data-path="talk.mp4"]')
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Place on top" }).click();
+  await expect.poll(stacked).toEqual([["video"], ["video"], ["captions"]]);
+  await page.getByRole("region", { name: "Timeline" }).focus();
+  await page.keyboard.press("Alt+Shift+T");
+  await expect
+    .poll(stacked)
+    .toEqual([["video"], ["video"], ["title"], ["captions"]]);
+  await page.keyboard.press("Escape");
+  const { index: _, ...settings } = captions;
+  expect(await captionsTrack()).toMatchObject(settings);
+  await shownAt(page, preview, 31, "Make [room] for this");
+
+  await page.getByRole("region", { name: "Timeline" }).focus();
+  await page.keyboard.press("Control+z");
+  await expect.poll(stacked).toEqual([["video"], ["video"], ["captions"]]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).timeline).toEqual(before);
+});
