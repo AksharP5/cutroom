@@ -270,6 +270,10 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
       await page.getByRole("button", { name: "Arm A1", exact: true }).click();
       await page.getByRole("button", { name: "Record voiceover" }).click();
       await page.getByRole("button", { name: "Stop voiceover" }).waitFor();
+      await page
+        .getByRole("status")
+        .filter({ hasText: /^Recording$/ })
+        .waitFor();
       const notice = await application.evaluate(
         ({ app, dialog }) =>
           new Promise<string>((resolve) => {
