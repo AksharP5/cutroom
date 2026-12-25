@@ -1258,11 +1258,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
           "Snapshot id returned by timeline_copy, in this project and server session",
         ),
       at: frame,
-      mode: z.enum(["overwrite", "insert"]).default("overwrite"),
+      mode: z.enum(["overwrite", "insert", "restore"]).default("overwrite"),
       ids: pieceIds,
     })
     .describe(
-      "Paste copied clips on their source tracks, preserving relative timing and links. Insert opens the entire copied span once.",
+      "Paste copied clips on their source tracks, preserving relative timing and links. Insert opens the entire copied span once. Restore opens it as a restored Script cut does: music and B-roll playing there play on instead of splitting.",
     ),
   z
     .object({

@@ -370,11 +370,6 @@ async function runCase(seed: number, media: string) {
             `cut frame ${frame}\n${context}`,
           ).toBe(false);
       }
-      if (!heard.length) {
-        await call("/history/undo", "POST");
-        expect(await view(), context).toEqual(before);
-        return undefined;
-      }
       // A clip with an edge inside a stretch the cut took can't come back as it was.
       for (const { start, end } of reply.removed) {
         const from = Math.round(start * FPS);
@@ -414,7 +409,6 @@ async function runCase(seed: number, media: string) {
       const ids = choose(!cutting);
       if (!ids.length) continue;
       const reply = await edit(cutting ? "cut" : "restore", ids);
-      if (!reply) continue;
       state = words.map(
         ({ id }) => reply.words.find((word) => word.id === id)!.cut,
       );
@@ -426,7 +420,7 @@ async function runCase(seed: number, media: string) {
         .toSorted((a, b) => a.key - b.key)
         .slice(0, 1 + random.int(3))
         .map(({ id }) => id);
-      const reply = (await edit("restore", batch))!;
+      const reply = await edit("restore", batch);
       state = words.map(
         ({ id }) => reply.words.find((word) => word.id === id)!.cut,
       );

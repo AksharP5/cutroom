@@ -1700,7 +1700,7 @@ test("a script maps through every clip of its file, and importing it leaves the 
   }
 });
 
-test("a fully cut take's script stays listed, and restoring its words asks for the file back", async () => {
+test("a fully cut take's script stays listed and Restore brings the take back, while one taken off the timeline asks for its file", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow);
   try {
@@ -1718,6 +1718,18 @@ test("a fully cut take's script stays listed, and restoring its words asks for t
         { id: "last", text: "last", start: 2, end: 4 },
       ],
     });
+    const restoreAll = () =>
+      service.cutWords(project, transcript.id, {
+        wordIds: ["first", "last"],
+        action: "restore",
+      });
+    // Script never cut this take, so it has no clips of it to put back.
+    const index = join(project.path, "index.html");
+    await writeFile(index, html.replace(/<audio.*<\/audio>/, ""));
+    await expect(restoreAll()).rejects.toThrow(
+      "Place the file again to restore them.",
+    );
+    await writeFile(index, html);
     await service.cutWords(project, transcript.id, {
       wordIds: ["first"],
       action: "cut",
@@ -1737,13 +1749,10 @@ test("a fully cut take's script stays listed, and restoring its words asks for t
     expect(
       (await service.list(project)).transcripts[0]!.words.map(({ cut }) => cut),
     ).toEqual([true, true]);
-    // Nothing of the file is left to lengthen; undo is how the whole take comes back.
-    await expect(
-      service.cutWords(project, transcript.id, {
-        wordIds: ["first", "last"],
-        action: "restore",
-      }),
-    ).rejects.toThrow("Place the file again to restore them.");
+    const { value } = await restoreAll();
+    expect(value.words.map(({ cut }) => cut)).toEqual([false, false]);
+    expect(value.clips).toMatchObject([{ start: 0 }]);
+    expect((await listMedia(project)).map(({ uses }) => uses)).toEqual([1]);
   } finally {
     await service.dispose();
     await fixture.close();
@@ -3163,6 +3172,82 @@ test("restoring words under an offline bed leaves it as long as it was, never pa
     );
     await edit("restore", "w10");
     expect(await track(2)).toEqual([[0, 873, 0]]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("words cut over several goes until none of the take is left come back where they were, with no gap in the music or B-roll", async () => {
+  // The take plays from 4 s to 34 s between two other shots, under music, with B-roll across it.
+  const { service, fixture, project, commands, view, edit } =
+    await wordsProject(
+      "Emptied take",
+      '<video id="opening" src="broll.mp4" muted data-start="0" data-duration="4" data-track-index="0" data-media-start="1"></video><video id="closing" src="broll.mp4" muted data-start="34" data-duration="4" data-track-index="0" data-media-start="9"></video><audio id="bed" src="bed.m4a" data-start="0" data-duration="38" data-track-index="5" data-media-start="0"></audio><video id="broll" src="broll.mp4" muted data-start="2" data-duration="34" data-track-index="2" data-media-start="0"></video>',
+      Array.from({ length: 30 }, (_, i) => ({
+        id: `w${i}`,
+        text: "word",
+        start: i,
+        end: i < 29 ? i + 0.9 : 30,
+      })),
+      4,
+    );
+  try {
+    for (const file of ["broll.mp4", "bed.m4a"])
+      execFileSync("ffmpeg", [
+        ...["-v", "error", "-f", "lavfi", "-i", "color=s=32x32:r=30"],
+        ...["-f", "lavfi", "-i", "sine", "-t", "60"],
+        ...(file === "bed.m4a" ? ["-vn"] : ["-c:v", "libx264"]),
+        join(project.path, file),
+      ]);
+    await commands([
+      { type: "setClip", clipId: "take", scale: 1.2, opacity: 0.9 },
+      { type: "setClip", clipId: "take-sound", volume: 0.5 },
+    ]);
+    const settled = async () =>
+      (await view()).clips
+        .map(({ id: _, link, ...clip }) => ({ ...clip, linked: !!link }))
+        .toSorted((a, b) => a.track - b.track || a.start - b.start);
+    const original = await settled();
+    const all = Array.from({ length: 30 }, (_, i) => `w${i}`);
+    await edit("cut", ...all.slice(10, 20));
+    await edit("cut", ...all.slice(0, 10));
+    await edit("cut", ...all.slice(20));
+    const played = (await view()).clips.map(({ src }) => src);
+    expect(played).not.toContain("footage.mp4");
+
+    const some = await edit("restore", "w12", "w13");
+    expect(
+      some.value.words.flatMap(({ id, cut }) => (cut ? [] : [id])),
+    ).toEqual(["w12", "w13"]);
+    const lane = async (track: number) =>
+      (await view()).clips
+        .filter((clip) => clip.track === track)
+        .toSorted((a, b) => a.start - b.start);
+    const [opening, ...rest] = await lane(0);
+    const closing = rest.pop()!;
+    expect([opening!.src, closing.src]).toEqual(["broll.mp4", "broll.mp4"]);
+    expect(rest.map(({ src }) => src)).toEqual(["footage.mp4"]);
+    expect(rest[0]!.start).toBe(opening!.duration);
+    expect(closing.start).toBe(rest[0]!.start + rest[0]!.duration);
+    expect(rest[0]).toMatchObject({ scaleX: 1.2, opacity: 0.9 });
+    const sound = (await lane(1))[0]!;
+    expect(sound).toMatchObject({
+      start: rest[0]!.start,
+      duration: rest[0]!.duration,
+      mediaStart: rest[0]!.mediaStart,
+      link: rest[0]!.link,
+      volume: 0.5,
+    });
+    expect(await lane(5)).toHaveLength(1);
+    const broll = await lane(2);
+    broll.slice(1).forEach((clip, index) => {
+      const before = broll[index]!;
+      expect(clip.start).toBe(before.start + before.duration);
+    });
+
+    await edit("restore", ...all);
+    expect(await settled()).toEqual(original);
   } finally {
     await service.dispose();
     await fixture.close();
