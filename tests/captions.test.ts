@@ -627,6 +627,16 @@ test("a split captions clip exports every piece, one cue where its pieces meet a
         "4\n00:00:05,500 --> 00:00:07,000\nKeep the ending\n",
       ].join("\n"),
     );
+    // An agent listing the captions reads the same lines.
+    const { captions } = z
+      .object({ captions: z.array(CaptionsViewSchema) })
+      .parse(await json("/captions"));
+    expect(captions[0]!.cues.map(({ text }) => text)).toEqual([
+      "Make room",
+      "Cut these words",
+      "Cut these words",
+      "Keep the ending",
+    ]);
   } finally {
     await fixture.close();
   }

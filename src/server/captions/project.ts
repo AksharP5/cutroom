@@ -746,7 +746,7 @@ export function captionsView(
     layout: captionLayout(placed.captions, placed.frame),
     stale,
     handEdits: handEdits(pieces, transcript, timeline, composition, html),
-    cues: transcriptCues([placed]),
+    cues: transcriptCues(pieces),
     edits: Object.fromEntries(edits),
     wordTransforms: placed.captions.wordTransforms,
   };
