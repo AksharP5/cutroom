@@ -1403,8 +1403,13 @@ export function cutEdges(
  */
 export function keepAnimatedPieces(
   { timeline, elements }: ParsedComposition,
-  shifts: ReadonlyMap<string, number>,
-  splitClipIds: ReadonlySet<string>,
+  {
+    shifts,
+    splitClipIds,
+  }: {
+    shifts: ReadonlyMap<string, number>;
+    splitClipIds: ReadonlySet<string>;
+  },
 ) {
   const moved = new Map<string, number>();
   for (const clip of timeline.clips) {

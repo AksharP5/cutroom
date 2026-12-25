@@ -468,6 +468,47 @@ test("Script won't restore a word into a gap between pieces of an animated clip"
   }
 });
 
+test("Tighten pauses won't cut a clip the page animates in two, and still tightens under one it can shorten", async () => {
+  const html = (card: string) =>
+    page({
+      body: `<video id="talk" class="clip" src="mute.mp4" muted data-start="0" data-duration="8" data-track-index="0"></video><div id="card" class="clip" data-label="Card" data-start="3.4" data-duration="4.4" data-track-index="2">${card}</div>`,
+      script: 'tl.to("#card", { x: 200, duration: 4, ease: "none" }, 3.4);',
+    });
+  const f = await fixture(html(""), { "mute.mp4": "media" });
+  const service = createTranscriptService(f.store, f.editInWindow);
+  try {
+    const transcript = await service.importTranscript(f.project, {
+      sourceFile: "index.html",
+      mediaPath: "mute.mp4",
+      language: "en",
+      words: [
+        { id: "one", text: "One", start: 0, end: 1 },
+        { id: "two", text: "Two", start: 3, end: 5 },
+        { id: "three", text: "Three", start: 6, end: 8 },
+      ],
+    });
+    const tighten = () =>
+      service.cutWords(f.project, transcript.id, {
+        action: "tighten",
+        leave: 0.1,
+      });
+    await expect(tighten()).rejects.toThrow(
+      "Card can't be split. The page animates it",
+    );
+    expect(await f.source()).toBe(html(""));
+
+    await writeFile(join(f.project.path, "index.html"), html("Title"));
+    await tighten();
+    const cards = (await f.read()).timeline.clips.filter(
+      ({ track }) => track === 2,
+    );
+    expect(cards.map(({ id }) => id)).toEqual(["card"]);
+  } finally {
+    await service.dispose();
+    await f.close();
+  }
+});
+
 test("Script leaves a clip the page animates alone, and still cuts one that is only styled", async () => {
   const html = (look: { style?: string; script?: string }) =>
     page({

@@ -616,7 +616,7 @@ These are refused:
 - inline event handlers inside the clip
 - a scene written in the page whose script reaches outside it
 
-A split and a speed change in the same edit are refused for a clip the page animates. Script doesn't cut an animated clip in two either, because restored words would no longer line up with the animation. Cut it in the timeline instead. After that, Script refuses any change that would move one piece without the other, such as bringing the words back.
+A split and a speed change in the same edit are refused for a clip the page animates. Script doesn't cut an animated clip in two either, whether you cut words, restore them or tighten pauses, because restored words would no longer line up with the animation. Cut it in the timeline instead. After that, Script refuses any change that would move one piece without the other, such as bringing the words back.
 
 Put motion like that in a [scene file](mcp.md#animated-titles), which can always be cut.
 
