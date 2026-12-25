@@ -631,15 +631,17 @@ A GSAP animation in the page's own script starts at a time on the whole video: a
 
 Cutroom moves an animation when it can be sure where it belongs:
 
-- it can follow the whole script, by the same rules as [a cut](#cutting-clips-your-code-names)
+- it can follow the whole script, by the same rules as [a cut](#cutting-clips-your-code-names), and also through functions, lists and loops
 - the start is written as a plain number, as in `tl.to("#title", { x: 100 }, 4)`, or counts from a label, as in `"intro+=0.5"`
 - everything it moves is in clips that went the same distance
 
-A label stays where it is: when a clip moves a second later, `"intro+=0.5"` becomes `"intro+=1.5"`, so other animation timed from `intro` keeps its place. A start such as `"<"` or `"+=1"` is never rewritten, and follows when the animation before it moves. An animation that would have to start before 0, or would pull another clip's animation along with it, stays where it was. So does one in a script with a loop, condition or function.
+A label stays where it is: when a clip moves a second later, `"intro+=0.5"` becomes `"intro+=1.5"`, so other animation timed from `intro` keeps its place. A start such as `"<"` or `"+=1"` is never rewritten, and follows when the animation before it moves. An animation that would have to start before 0, or would pull another clip's animation along with it, stays where it was. So does one in a script with a condition or a callback such as `onUpdate`.
+
+In a function, a list or a loop, Cutroom changes the number that sets the start, wherever it is written. When `#title` moves a second later, `fade("#title", 4)` becomes `fade("#title", 5)`, `{ clip: "#title", at: 4 }` becomes `{ clip: "#title", at: 5 }`, and `4 + i * 0.1` becomes `5 + i * 0.1`. The animation stays where it was when that number also sets something else or starts the animation of a clip that didn't move as far, or when a clip's start comes only from its place in the list, as in `i * 2`.
 
 Trimming a clip, slipping it or changing its speed leaves its animation at the same time in the video. Pasted copies aren't animated by the original's script when it finds the clip by its ID.
 
-When a clip moves and its animation can't, the tab that made the edit shows a toast naming the clip, or "3 clips left their animation behind." **Ask agent** saves a Review note asking for a clip-local sub-composition, and **Dismiss** closes the toast; it also leaves after four seconds. MCP callers get the warning as a follow-up notification. Sub-composition hosts never warn. Detection reads scripts and selectors without running them, so it can warn on ambiguous scripts and miss animation set up in helpers or loops.
+When a clip moves and its animation can't, the tab that made the edit shows a toast naming the clip, or "3 clips left their animation behind." **Ask agent** saves a Review note asking for a clip-local sub-composition, and **Dismiss** closes the toast; it also leaves after four seconds. MCP callers get the warning as a follow-up notification. Sub-composition hosts never warn. Detection reads scripts and selectors without running them, so it can warn on ambiguous scripts and miss animation set up in helpers or loops it can't follow.
 
 ### Cutting clips your code names
 
