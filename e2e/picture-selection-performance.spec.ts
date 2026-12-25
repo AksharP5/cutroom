@@ -4,6 +4,7 @@ import { timelineWorkload } from "../scripts/timeline-performance";
 import { filmstripSettle, watchFilmstrip } from "./filmstrip-performance";
 import { expect, test } from "./fixtures";
 import { positionField, waitFrames } from "./position-helpers";
+import { waitForPreview } from "./preview-ready";
 import {
   readTimeline,
   showWholeTimeline,
@@ -53,17 +54,11 @@ test(
     for (let run = 0; run < 3; run++) {
       await page.goto("about:blank");
       await page.goto(`/#project/${project.id}`);
-      await expect(
-        page.locator(".edit-stage[data-preview-ready]"),
-      ).toBeVisible();
+      await waitForPreview(page, { timing: true });
       await waitForTimelineBodies(page);
       // Each run reopens the project, which comes back where the last run left it.
       await showWholeTimeline(page);
-      // The first complete filmstrip can still be followed by background media decoding.
-      await Promise.all([
-        filmstripSettle(page, clips),
-        page.waitForTimeout(4500),
-      ]);
+      await filmstripSettle(page, clips);
       const hits = await page
         .frameLocator("iframe[data-live]")
         .locator("#title-0")
