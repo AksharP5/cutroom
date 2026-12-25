@@ -875,14 +875,14 @@ function ExportDialog({
       setError(error instanceof Error ? error.message : String(error)),
     );
   };
-  const openFile = (action: "open" | "reveal", path = job?.outputPath) => {
-    if (!path) return;
+  const showFile = (shown: Promise<void> | undefined) => {
     setFileError("");
-    void window.cutroomDesktop
-      ?.exportFile(path, action)
-      .catch((error: unknown) =>
-        setFileError(error instanceof Error ? error.message : String(error)),
-      );
+    void shown?.catch((error: unknown) =>
+      setFileError(error instanceof Error ? error.message : String(error)),
+    );
+  };
+  const openFile = (action: "open" | "reveal", path = job?.outputPath) => {
+    if (path) showFile(window.cutroomDesktop?.exportFile(path, action));
   };
   const changeDirectory = (next: string) => {
     if (current?.status === "failed") {
@@ -1599,12 +1599,12 @@ function ExportDialog({
                     {controlError}
                   </p>
                 )}
-                {fileError && (
-                  <p className="export-error" role="alert">
-                    {fileError}
-                  </p>
-                )}
               </div>
+            )}
+            {fileError && (
+              <p className="export-error" role="alert">
+                {fileError}
+              </p>
             )}
             {error && (
               <p className="export-error" role="alert">
@@ -1630,15 +1630,7 @@ function ExportDialog({
                     type="button"
                     className="secondary-button"
                     onClick={() =>
-                      void window.cutroomDesktop
-                        ?.reveal(resolved.timeline)
-                        .catch((problem: unknown) =>
-                          setFileError(
-                            problem instanceof Error
-                              ? problem.message
-                              : String(problem),
-                          ),
-                        )
+                      showFile(window.cutroomDesktop?.reveal(resolved.timeline))
                     }
                   >
                     Reveal in folder
