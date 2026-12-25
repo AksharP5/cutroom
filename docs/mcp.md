@@ -281,7 +281,7 @@ Video with sound becomes a muted picture and a linked audio clip. Overwrite puts
 
 A composition's own animation can override position, scale, rotation and crop. The values still save; check with `timeline_view`. The editor warns in Transform and Text when what it draws differs from the saved value.
 
-`setTiming` sets a constant `playbackRate` or `mediaStart` in source seconds. A new rate keeps the source span, resizes linked clips unless `linked: false`, and ripples later time. Volume points, effect automation and keyframes move with the footage, so a muted word stays muted; fades keep their length in frames. Keyframes land on whole frames: faster and back can leave one a frame or so off, and keyframes that would share a frame are kept one frame apart. Undo restores them exactly. On a speed ramp (`setSpeed` with `points` or `preset`) they stay on their clip frames.
+`setTiming` sets a constant `playbackRate` or `mediaStart` in source seconds. A new rate keeps the source span, resizes linked clips unless `linked: false`, and ripples later time. Volume points, effect automation and keyframes move with the footage, so a muted word stays muted; fades keep their length in frames. Keyframes land on whole frames: faster and back can leave one a frame or so off, and keyframes that would share a frame are kept one frame apart. Undo restores them exactly. A speed ramp (`setSpeed` with `points` or `preset`) moves them the same way, and since it keeps the clip's length, points can end up past the clip's end, where they wait for a later speed change.
 
 `setSpeed` sets a clip's speed with its linked partners unless `linked: false`. Give one of `speed`, `points` or `preset`:
 
