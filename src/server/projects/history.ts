@@ -34,7 +34,7 @@ import { protectedPath } from "../../shared/sourcePaths";
 import { reverseComposition } from "../timeline/composition";
 import { ownerWho } from "./historyActor";
 import type { historyActor } from "./historyActor";
-import { reverseDocument } from "./historyDocument";
+import { reverseDocument, settingsSetAgain } from "./historyDocument";
 import {
   piecesSince,
   reverseTimeline,
@@ -491,8 +491,18 @@ function replayCache(project: Project, history: ProjectHistory) {
     before && after
       ? timeline.changes(await text(before), await text(after))
       : null;
+  const entries = history.list();
+  const byId = lineage(entries);
   return {
-    entries: history.list(),
+    entries,
+    /** Every undo, and each redo of an edit that was undone again: none of them sets a value of its own. */
+    undos: new Set(
+      entries.flatMap(({ id, undoes }) =>
+        undoes && (!byId.get(undoes)?.entry.undoes || byId.get(id)!.root.undone)
+          ? [id]
+          : [],
+      ),
+    ),
     text,
     document,
     timeline,
@@ -536,6 +546,7 @@ function replayPlan(
       let restoredDocument = document ? document.before : currentDocument;
       const conflict = new Set<string>();
       const clips: string[][] = [];
+      let setAgainBy: Entry | undefined;
       const checkedReferences = new Set<string>();
       const movingMedia = isMediaOperation(original);
       if (
@@ -549,61 +560,49 @@ function replayPlan(
         for (const row of later)
           for (const { path } of row.files) conflict.add(path);
       }
-      if (document && document.after === currentDocument) {
-        // Compare the authored inverse with both sides of later edits. Returning to
-        // the same bytes still claims any fields those edits changed along the way.
-        for (const { entry, files } of later) {
-          if (entry.undoes || entry.who.kind === "outside") continue;
-          const newer = files.find(({ path }) => path === document.path);
-          if (!newer) continue;
+      if (document) {
+        const read = async (hash: string | null) => {
+          const value = hash
+            ? await cache.document(hash, blobs.get(hash))
+            : undefined;
+          return value?.success ? value.data : undefined;
+        };
+        const versions = async (file: HistoryFileChange, entry: Entry) => {
+          const [before, after] = await Promise.all([
+            read(file.before),
+            read(file.after),
+          ]);
+          return before && after ? { before, after, entry } : undefined;
+        };
+        const newer = later.flatMap(({ entry, files }) => {
+          if (cache.undos.has(entry.id) || entry.who.kind === "outside")
+            return [];
+          const file = files.find(({ path }) => path === document.path);
+          if (!file) return [];
+          return entry.incomplete ? [undefined] : [versions(file, entry)];
+        });
+        const [edit, current, edits] = await Promise.all([
+          versions(document, target),
+          read(currentDocument),
+          Promise.all(newer),
+        ]);
+        const known = edits.filter((version) => version !== undefined);
+        // Returning to the same settings still claims any that later edits changed along the way.
+        setAgainBy = edit && settingsSetAgain(edit, known)?.entry;
+        if (document.after === currentDocument) {
           if (
-            movingMedia ||
-            entry.incomplete ||
-            !document.before ||
-            !document.after ||
-            !newer.before ||
-            !newer.after
-          ) {
+            edits.length &&
+            (movingMedia || !edit || known.length < edits.length || setAgainBy)
+          )
             conflict.add(document.path);
-            break;
-          }
-          const [before, after, ...versions] = await Promise.all(
-            [document.before, document.after, newer.before, newer.after].map(
-              (hash) => cache.document(hash, blobs.get(hash)),
-            ),
-          );
-          if (
-            !before?.success ||
-            !after?.success ||
-            versions.some(
-              (version) =>
-                !version?.success ||
-                reverseDocument(before.data, after.data, version.data) === null,
-            )
-          ) {
-            conflict.add(document.path);
-            break;
-          }
-        }
-      } else if (document) {
-        if (
-          !movingMedia &&
-          document.before &&
-          document.after &&
-          currentDocument
-        ) {
-          const [before, after, current] = await Promise.all(
-            [document.before, document.after, currentDocument].map((hash) =>
-              cache.document(hash, blobs.get(hash)),
-            ),
-          );
+        } else {
           const merged =
-            before?.success && after?.success && current?.success
-              ? reverseDocument(before.data, after.data, current.data)
+            !movingMedia && edit && current && !setAgainBy
+              ? reverseDocument(edit.before, edit.after, current)
               : null;
           if (merged !== null) restoredDocument = remember(merged);
           else conflict.add(document.path);
-        } else conflict.add(document.path);
+        }
       }
       const settingsClash = conflict.has(PROJECT_DOCUMENT_PATH);
       for (const file of target.files) {
@@ -699,7 +698,8 @@ function replayPlan(
           }
           const versions = later.flatMap(({ entry, files }) => {
             const newer = files.find(({ path }) => path === file.path);
-            if (entry.undoes || entry.who.kind === "outside") return [];
+            if (cache.undos.has(entry.id) || entry.who.kind === "outside")
+              return [];
             if (!newer?.before || !newer.after) return [];
             return [{ before: newer.before, after: newer.after }];
           });
@@ -741,7 +741,8 @@ function replayPlan(
           // Later writes can return the same bytes. Compare their versions with
           // the authored inverse so a write to another clip does not claim it.
           for (const { entry, files } of later) {
-            if (entry.undoes || entry.who.kind === "outside") continue;
+            if (cache.undos.has(entry.id) || entry.who.kind === "outside")
+              continue;
             const newer = files.find(({ path }) => path === file.path);
             if (!newer) continue;
             if (
@@ -764,11 +765,18 @@ function replayPlan(
             if (
               !before ||
               !after ||
-              versions.some(
+              (versions.some(
                 (version) =>
                   !version ||
                   !reverseComposition(before, after, version, () => false),
-              )
+              ) &&
+                // Those versions can hold an edit undone since, so ask what this one changed itself.
+                (before.outside === null ||
+                  after.outside === null ||
+                  sharesChange(
+                    await cache.changes(file),
+                    await cache.changes(newer),
+                  )))
             ) {
               conflict.add(file.path);
               break;
@@ -778,7 +786,8 @@ function replayPlan(
         if (restored !== standing)
           changes.push({ path: file.path, before: standing, after: restored });
       }
-      if (conflict.size) return { files: [...conflict], clips, settingsClash };
+      if (conflict.size)
+        return { files: [...conflict], clips, settingsClash, setAgainBy };
       for (const file of later.length ? changes : []) {
         if (
           !file.after ||
@@ -805,7 +814,12 @@ function replayPlan(
               }
             ).after !== null;
           if (path && !exists(path) && !(rootPath && exists(rootPath)))
-            return { files: [file.path, path], clips, settingsClash };
+            return {
+              files: [file.path, path],
+              clips,
+              settingsClash,
+              setAgainBy,
+            };
         }
       }
       for (const change of changes) current.set(change.path, change.after);
@@ -814,6 +828,22 @@ function replayPlan(
     },
   };
 }
+
+type Changes = Awaited<ReturnType<ReturnType<typeof replayCache>["changes"]>>;
+
+/** Whether two edits changed the same part of a page, or that can't be told. */
+const sharesChange = (one: Changes, other: Changes) =>
+  !one ||
+  !other ||
+  [...other].some(([id, names]) => {
+    const mine = one.get(id);
+    return (
+      !!mine &&
+      (mine.has("clip") ||
+        names.has("clip") ||
+        [...names].some((name) => mine.has(name)))
+    );
+  });
 
 type Conflict = NonNullable<
   Awaited<ReturnType<ReturnType<typeof replayPlan>["add"]>>
@@ -831,7 +861,7 @@ async function editsInTheWay(
   cache: ReturnType<typeof replayCache>,
   step: Entry,
   later: ReturnType<typeof relatedEdits>,
-  { files, clips, settingsClash }: Conflict,
+  { files, clips, settingsClash, setAgainBy }: Conflict,
 ) {
   const found = new Map<Entry, boolean>();
   const add = (entry: Entry, sure = false) =>
@@ -860,9 +890,9 @@ async function editsInTheWay(
           reverseDocument(before, after, standing) !== null
         );
       };
-      // Settings changed and changed back aren't in the way, so only the last break counts.
-      let broke: Entry | undefined;
-      for (const { entry, file } of rows)
+      // Without an edit that set them again, only the last one to break the undo counts.
+      let broke = rows.find(({ entry }) => entry === setAgainBy)?.entry;
+      for (const { entry, file } of broke ? [] : rows)
         if ((await works(file.before)) && !(await works(file.after)))
           broke = entry;
       if (broke) add(broke, true);

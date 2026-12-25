@@ -750,6 +750,108 @@ test("an undone split isn't taken for the edit in the way of an earlier delete",
   }
 });
 
+const opacity = (clipId: string, value: number): CommandInput => ({
+  type: "setClip",
+  clipId,
+  opacity: value,
+});
+const rename = (index: number, name: string): CommandInput => ({
+  type: "setTrack",
+  index,
+  name,
+});
+const twoTracks: CommandInput[] = [
+  rename(0, "Picture"),
+  { type: "setTrack", index: 1, kind: "audio", name: "Sound" },
+];
+
+test.each([
+  {
+    value: "opacity",
+    start: [opacity("t0", 0.9), opacity("t1", 0.9)],
+    set: [opacity("t0", 0.3), opacity("t0", 0.6)],
+    elsewhere: [opacity("t1", 0.5), opacity("t1", 0.9)],
+  },
+  {
+    value: "track name",
+    start: twoTracks,
+    set: [rename(0, "Interview"), rename(0, "Host")],
+    elsewhere: [rename(1, "Dialogue"), rename(1, "Sound")],
+  },
+])(
+  "undoing one $value with the edit in its way keeps one changed and set back elsewhere",
+  async ({ start, set, elsewhere }) => {
+    const { fixture, edit, read, step } = await projectWithHistory();
+    try {
+      await edit([...start]);
+      const { timeline } = await read();
+      const first = await edit([set[0]!]);
+      const inTheWay = await edit([set[1]!]);
+      for (const command of elsewhere) await edit([command]);
+      const { status, body } = await step("undo", { entryId: first });
+      expect(status).toBe(409);
+      expect(body.conflict.undoTogether?.withEntries).toEqual([inTheWay]);
+      expect(await step("undo", body.conflict.undoTogether)).toMatchObject({
+        status: 200,
+      });
+      expect((await read()).timeline).toEqual(timeline);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test.each([
+  {
+    value: "track name",
+    start: twoTracks,
+    set: [
+      rename(0, "Interview"),
+      rename(0, "Host"),
+      rename(0, "Interview"),
+      rename(1, "Dialogue"),
+    ],
+  },
+  {
+    value: "opacity",
+    start: [opacity("t0", 0.9), opacity("t1", 0.9)],
+    set: [
+      opacity("t0", 0.3),
+      opacity("t0", 0.6),
+      opacity("t0", 0.3),
+      opacity("t1", 0.5),
+    ],
+  },
+])(
+  "undoing an old $value keeps a later one set to the same, also once all were undone and redone",
+  async ({ start, set }) => {
+    const { fixture, edit, read, step } = await projectWithHistory();
+    try {
+      await edit([...start]);
+      const ids: string[] = [];
+      for (const command of set) ids.push(await edit([command]));
+      const [first, between, again] = ids;
+      const saved = await read();
+      const refused = async () => {
+        const { status, body } = await step("undo", { entryId: first });
+        expect(status).toBe(409);
+        expect(body.conflict.undoTogether?.withEntries).toEqual([
+          again,
+          between,
+        ]);
+        expect((await read()).timeline).toEqual(saved.timeline);
+      };
+      await refused();
+      for (const direction of ["undo", "redo"] as const)
+        for (const _ of ids)
+          expect(await step(direction)).toMatchObject({ status: 200 });
+      await refused();
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
 test("a blocked undo names the edit in its way, not a later one to another clip", async () => {
   const { fixture, agent, edit, step } = await projectWithHistory();
   try {

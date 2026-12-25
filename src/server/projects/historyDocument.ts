@@ -161,3 +161,56 @@ export function reverseDocument(
     throw error;
   }
 }
+
+type SettingsEdit = { before: ProjectDocument; after: ProjectDocument };
+
+/** The path of each value that differs, with rows named by the key `reverse` matches them on. */
+function changedPaths(
+  before: Value,
+  after: Value,
+  path: (string | number)[] = [],
+): string[] {
+  if (Bun.deepEquals(before, after)) return [];
+  const key = path.at(-1) === "tracks" ? "index" : "id";
+  const rows = (value: Value) =>
+    value === undefined || object(value)
+      ? new Map<string | number, Json>(Object.entries(value ?? {}))
+      : keyed(value, key);
+  const [b, a] = [rows(before), rows(after)];
+  if (!b || !a) return [JSON.stringify(path)];
+  return [...new Set([...b.keys(), ...a.keys()])].flatMap((name) =>
+    changedPaths(b.get(name), a.get(name), [...path, name]),
+  );
+}
+
+/** The first later edit that set what this one had set, whatever it set it to. */
+export function settingsSetAgain<Later extends SettingsEdit>(
+  edit: SettingsEdit,
+  later: readonly Later[],
+) {
+  const changes = ({ before, after }: SettingsEdit) => {
+    const saved = (one: ProjectDocument, other: ProjectDocument) =>
+      Object.fromEntries(
+        Object.entries({ ...other.timelines, ...one.timelines }).map(
+          ([composition]) => {
+            const settings =
+              one.timelines[composition] ?? emptyTimelineSettings();
+            const tracks = other.timelines[composition]?.tracks ?? [];
+            return [
+              composition,
+              {
+                ...settings,
+                tracks: unsavedTracks(settings.tracks, tracks, tracks),
+              },
+            ];
+          },
+        ),
+      );
+    return changedPaths(
+      { ...before, timelines: saved(before, after) },
+      { ...after, timelines: saved(after, before) },
+    );
+  };
+  const set = new Set(changes(edit));
+  return later.find((other) => changes(other).some((path) => set.has(path)));
+}
