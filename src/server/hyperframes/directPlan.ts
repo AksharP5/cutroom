@@ -359,7 +359,10 @@ type CompiledSelector = {
   readonly hasPseudoElement: boolean;
 };
 
-/** Pre-extract a selector's subject compound constraints. Unknown parts remain unconstrained. */
+/**
+ * Pre-extract a selector's subject compound constraints. Unknown parts remain unconstrained. HTML
+ * matches tag and attribute names in any case, and the parser gives elements lower-case ones.
+ */
 function compileSelector(selector: SelectorComponent[]): CompiledSelector {
   let combinator = -1;
   let hasPseudoElement = false;
@@ -376,10 +379,12 @@ function compileSelector(selector: SelectorComponent[]): CompiledSelector {
   for (let index = combinator + 1; index < selector.length; index++) {
     const component = selector[index]!;
     switch (component.type) {
-      case "type":
-        if (tag !== null && tag !== component.name) impossible = true;
-        else tag = component.name;
+      case "type": {
+        const name = component.name.toLowerCase();
+        if (tag !== null && tag !== name) impossible = true;
+        else tag = name;
         break;
+      }
       case "id":
         if (id !== null && id !== component.name) impossible = true;
         else id = component.name;
@@ -388,7 +393,7 @@ function compileSelector(selector: SelectorComponent[]): CompiledSelector {
         classes.push(component.name);
         break;
       case "attribute":
-        attrs.push(component.name);
+        attrs.push(component.name.toLowerCase());
         break;
       default:
         break;

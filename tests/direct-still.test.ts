@@ -129,10 +129,11 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         expect(await placeStills(plan(src, "#111111"), root)).toMatchObject({
           segments: [{ kind: "source" }, { kind: "capture", start: 10 }],
         });
-      // A file outside the project is refused like any other source.
-      expect(await placeStills(plan("../outside.png"), root)).toMatchObject({
-        segments: [{ kind: "source" }, { kind: "capture" }],
-      });
+      // A file outside the project, or a name no address decodes to, is refused like any other.
+      for (const src of ["../outside.png", "100%.png"])
+        expect(await placeStills(plan(src), root)).toMatchObject({
+          segments: [{ kind: "source" }, { kind: "capture" }],
+        });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
