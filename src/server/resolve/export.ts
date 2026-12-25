@@ -211,6 +211,7 @@ async function prepareSound(
   folder: string,
   media: Map<string, ClipMedia>,
   files: ReadonlyMap<string, NonNullable<MediaFacts["audio"]>>,
+  onStage?: (stage: string) => void,
 ) {
   if (!files.size) return [];
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
@@ -221,6 +222,11 @@ async function prepareSound(
   );
   const decoded = new Map<string, MediaFacts>();
   for (const [path, audio] of files) {
+    onStage?.(
+      files.size > 1
+        ? `Converting sound ${decoded.size + 1} of ${files.size}`
+        : "Converting sound",
+    );
     // Resolve swaps a WAV named like its video (a.wav, a.mp4) back to the video's silent sound.
     const stem = `${safeName(basename(path, extname(path)), "Media")} sound`;
     const target = join(folder, freeName(taken, stem, ".wav"));
@@ -271,7 +277,8 @@ export async function exportResolve(
     folder?: string;
     copyMedia: boolean;
     signal?: AbortSignal;
-    onAssemble?: () => void;
+    /** Hears what the export is doing, in words for the person waiting. */
+    onStage?: (stage: string) => void;
     indexOutput?: (path: string, staged: string) => Promise<void>;
     /**
      * Renders one layer as a ProRes 4444 MOV in `directory`, answering its path. Only the scenes in
@@ -578,9 +585,15 @@ async function writePackage(
   sound: ReadonlyMap<string, NonNullable<MediaFacts["audio"]>>,
   ramped: ReadonlySet<string>,
 ): Promise<ResolveExport> {
-  const decoded = await prepareSound(join(folder, "Sound"), media, sound);
+  const decoded = await prepareSound(
+    join(folder, "Sound"),
+    media,
+    sound,
+    options.onStage,
+  );
   options.signal?.throwIfAborted();
-  if (options.copyMedia)
+  if (options.copyMedia) {
+    options.onStage?.("Copying media");
     await copyMedia(
       join(folder, "Media"),
       media,
@@ -589,6 +602,7 @@ async function writePackage(
         ...layers.flatMap(({ clips }) => clips.map(({ id }) => id)),
       ]),
     );
+  }
   options.signal?.throwIfAborted();
   const { fps } = source.timeline;
   const replaced = new Map<string, Clip>();
@@ -718,7 +732,7 @@ async function writePackage(
         files: [filename],
       });
   }
-  await prepareSound(join(folder, "Sound"), media, layerSound);
+  await prepareSound(join(folder, "Sound"), media, layerSound, options.onStage);
   const layerNotes = [...layerFiles.values()].map(
     ({ track, flatten, files }) => {
       const where =
@@ -733,7 +747,7 @@ async function writePackage(
     },
   );
   options.signal?.throwIfAborted();
-  options.onAssemble?.();
+  options.onStage?.("Writing Resolve package");
   const timelineIn = replaced.size
     ? {
         ...source.timeline,

@@ -851,10 +851,10 @@ export function createHyperframesApi(
                 folder: input.filename,
                 copyMedia: input.copyMedia,
                 signal,
-                onAssemble: () => update("Writing Resolve package", 95),
+                onStage: update,
                 rampRun: media
                   ? async (path, run, frames) => {
-                      update("Preparing ramp audio", 5);
+                      update("Preparing ramp audio");
                       const result = await media.rampRun(
                         project,
                         path,

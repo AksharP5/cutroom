@@ -33,6 +33,7 @@ import type {
   ExportScene,
   ExportSize,
   ResolveExport,
+  ResolveExportJob,
 } from "../../shared/export";
 import { api } from "../api";
 import { FileDialog } from "../components/FileDialog";
@@ -160,13 +161,15 @@ function JobProgress({
     ExportJob,
     | "angles"
     | "status"
-    | "progress"
     | "stage"
     | "stageProgress"
     | "estimate"
     | "startedAt"
     | "finishedAt"
-  >;
+  > & {
+    /** Null while nothing says how far along the export is. */
+    progress: number | null;
+  };
 }) {
   const [now, setNow] = useState(Date.now());
   const active = exportActive(job);
@@ -178,7 +181,7 @@ function JobProgress({
   }, [active]);
   const elapsed = (job.finishedAt ?? now) - job.startedAt;
   const remaining = job.status === "rendering" ? job.estimate : null;
-  const percent = Math.floor(job.progress);
+  const percent = job.progress === null ? null : Math.floor(job.progress);
   const stageFrames =
     active &&
     job.stageProgress?.code !== "process_audio" &&
@@ -209,18 +212,22 @@ function JobProgress({
             <span className="export-progress-frames mono">{stageFrames}</span>
           )}
         </span>
-        <span className="export-progress-percent mono">{percent}%</span>
+        {percent !== null && (
+          <span className="export-progress-percent mono">{percent}%</span>
+        )}
       </div>
-      <div
-        className="export-bar"
-        role="progressbar"
-        aria-label="Export progress"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-      >
-        <span style={{ transform: `scaleX(${percent / 100})` }} />
-      </div>
+      {percent !== null && (
+        <div
+          className="export-bar"
+          role="progressbar"
+          aria-label="Export progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+        >
+          <span style={{ transform: `scaleX(${percent / 100})` }} />
+        </div>
+      )}
       <div className="export-clock mono">
         <span>
           {job.status === "complete"
@@ -236,6 +243,10 @@ function JobProgress({
     </div>
   );
 }
+
+/** Only a Resolve export's layers say how far along they are. Copying and converting do not. */
+const measuredProgress = (job: ResolveExportJob | null) =>
+  job?.progress || null;
 
 /** One entry point owns the dialog and shortcut; the job outlives either. */
 export function ExportControl({
@@ -275,9 +286,8 @@ export function ExportControl({
   }, []);
   const show = () => setDialog("open");
   const capture = () => void captureFrame(projectId);
-  const percent = Math.floor(
-    (resolving ? resolveJob?.progress : job?.progress) ?? 0,
-  );
+  const progress = resolving ? measuredProgress(resolveJob) : job?.progress;
+  const percent = active && progress != null ? Math.floor(progress) : null;
   const angle = resolving ? undefined : angleProgress(job);
   const failed =
     !active && (job?.status === "failed" || resolveOutcome instanceof Error);
@@ -300,7 +310,13 @@ export function ExportControl({
         aria-haspopup="dialog"
         aria-label={
           active
-            ? `Exporting ${angle ? `${angle} · ` : ""}${percent}%`
+            ? [
+                "Exporting",
+                angle && `${angle} ·`,
+                percent !== null && `${percent}%`,
+              ]
+                .filter(Boolean)
+                .join(" ")
             : complete
               ? (partial ?? "Export complete")
               : failed
@@ -315,17 +331,19 @@ export function ExportControl({
         {active ? (
           <span className="export-indicator-active">
             <span>{angle ?? "Exporting"}</span>
-            <span className="export-indicator-percent mono">{percent}%</span>
+            {percent !== null && (
+              <span className="export-indicator-percent mono">{percent}%</span>
+            )}
           </span>
         ) : (
           <span className="export-indicator-label">
             <span>{partial ?? "Export"}</span>
           </span>
         )}
-        {(active || complete) && (
+        {(complete || percent !== null) && (
           <span
             className="export-indicator-bar"
-            style={{ transform: `scaleX(${active ? percent / 100 : 1})` }}
+            style={{ transform: `scaleX(${(percent ?? 100) / 100})` }}
           />
         )}
       </button>
@@ -1066,7 +1084,13 @@ function ExportDialog({
                 ))}
               </div>
             ) : resolveJob ? (
-              <JobProgress job={{ ...resolveJob, estimate: null }} />
+              <JobProgress
+                job={{
+                  ...resolveJob,
+                  progress: measuredProgress(resolveJob),
+                  estimate: null,
+                }}
+              />
             ) : resolving ? (
               <div role="status" className="export-result">
                 Writing the Resolve folder.

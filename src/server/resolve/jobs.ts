@@ -12,7 +12,8 @@ type ResolveJob = {
 type ResolveJobControl = {
   jobId: string;
   signal: AbortSignal;
-  update: (stage: string, progress: number) => void;
+  /** Without `progress`, the step can't say how far along it is. */
+  update: (stage: string, progress?: number) => void;
 };
 
 export function createResolveJobs() {
@@ -66,7 +67,7 @@ export function createResolveJobs() {
           const result = await exportPackage({
             jobId: state.jobId,
             signal: cancel.signal,
-            update(stage, progress) {
+            update(stage, progress = 0) {
               state.stage = stage;
               state.progress = Math.max(state.progress, progress);
             },

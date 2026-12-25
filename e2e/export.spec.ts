@@ -682,7 +682,8 @@ test("the Export button follows a hidden Resolve export through every layer, and
   });
   const shown = await labels.jsonValue();
   expect(shown.pop()).toBe("Export complete");
-  const percents = shown.map((label) =>
+  const measured = shown.slice(shown.lastIndexOf("Exporting") + 1);
+  const percents = measured.map((label) =>
     Number(/^Exporting (\d+)%$/.exec(label)?.[1]),
   );
   expect(percents.length).toBeGreaterThan(2);
@@ -700,6 +701,42 @@ test("the Export button follows a hidden Resolve export through every layer, and
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(button).toHaveText("Export");
   expect(await readdir(renders)).toEqual(finished);
+  expect(errors).toEqual([]);
+});
+
+test("a Resolve export with nothing to render shows no percentage", async ({
+  page,
+  request,
+}) => {
+  const { project, errors } = await exportable(page, request);
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x240:r=30:d=4"],
+    ...["-f", "lavfi", "-i", "sine=d=4", "-pix_fmt", "yuv420p"],
+    ...["-shortest", join(project.path, "talk.mp4")],
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="4"><video id="talk" src="talk.mp4" data-start="0" data-duration="4" data-track-index="0" data-has-audio="true"></video></main></body></html>',
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="talk"]')).toBeVisible();
+  const button = page.locator(".export-indicator");
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await dialog.getByRole("combobox", { name: "Format" }).click();
+  await page.getByRole("option", { name: /^DaVinci Resolve/ }).click();
+  const labels = await button.evaluateHandle((element) => {
+    const seen: string[] = [];
+    new MutationObserver(() =>
+      seen.push(element.getAttribute("aria-label") ?? ""),
+    ).observe(element, { attributeFilter: ["aria-label"] });
+    return seen;
+  });
+  await dialog.getByRole("button", { name: "Export for Resolve" }).click();
+  await expect(button).toHaveAccessibleName("Export complete", {
+    timeout: 45_000,
+  });
+  expect(await labels.jsonValue()).toEqual(["Exporting", "Export complete"]);
   expect(errors).toEqual([]);
 });
 

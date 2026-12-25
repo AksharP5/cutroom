@@ -218,7 +218,7 @@ export function layerHtml(
     : `${clear}${html}`;
 }
 
-/** How far a whole export is, from 5 to 95, when each layer counts by the frames it draws. */
+/** How far a whole export is, from 0 to 95, when each layer counts by the frames it draws. */
 export function layerProgress(
   drawn: readonly number[],
   index: number,
@@ -227,9 +227,8 @@ export function layerProgress(
   const sum = (frames: readonly number[]) =>
     frames.reduce((total, count) => total + count, 0);
   return (
-    5 +
-    (90 * (sum(drawn.slice(0, index)) + (drawn[index]! * percent) / 100)) /
-      sum(drawn)
+    (95 * (sum(drawn.slice(0, index)) + (drawn[index]! * percent) / 100)) /
+    sum(drawn)
   );
 }
 
