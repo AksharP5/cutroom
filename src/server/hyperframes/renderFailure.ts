@@ -48,6 +48,11 @@ const stages = {
 export const MISSING_BROWSER =
   "Cutroom needs Google Chrome or Chromium for this. Install one, then try again. Chromium from the Snap Store does not work.";
 
+export const diskFull = (cause: string) =>
+  /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded|MB of temporary frame storage/i.test(
+    cause,
+  );
+
 /** Keep browser diagnostics and stacks in the server log, and give the editor a next step. */
 export function renderFailure(reported: ExportStage["code"], cause: string) {
   // HyperFrames' chunk renderer fails inside capture, whichever startup step was last reported.
@@ -62,11 +67,7 @@ export function renderFailure(reported: ExportStage["code"], cause: string) {
   if (/\[BrowserManager\] No verified browser/.test(cause))
     return MISSING_BROWSER;
   const prefix = `${label} failed.`;
-  if (
-    /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded|MB of temporary frame storage/i.test(
-      cause,
-    )
-  )
+  if (diskFull(cause))
     return `${prefix} Free space on the export and Cutroom data drives, then try again.`;
   if (/\b(?:EPIPE|EIO)\b|unknown error, write|broken pipe/i.test(cause))
     return `${prefix} A write stopped before it finished. Check available disk space. ${retry}`;

@@ -35,7 +35,7 @@ import type { ExportDeliveryGain } from "../../shared/export.ts";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
-import { ExportStageError } from "./renderFailure.ts";
+import { diskFull, ExportStageError } from "./renderFailure.ts";
 import { lockFrameCache } from "./renderCache.ts";
 import { pngFrameBytes } from "./pngFrameBytes.ts";
 
@@ -1116,10 +1116,19 @@ try {
       engineConfig,
     },
   });
-  /** Renders pages, once more in software when a GPU that passed its check fails to draw them. */
+  /**
+   * Renders pages, once more in software when a GPU that passed its check fails to draw them. A
+   * full disk, and the sound, encode and assembly that `ExportStageError` marks, would fail again.
+   */
   const drawPages = async (render: () => Promise<void>) => {
     await render().catch(async (error: unknown) => {
-      if (!triesGpu || abort.signal.aborted) throw error;
+      if (
+        !triesGpu ||
+        abort.signal.aborted ||
+        error instanceof ExportStageError ||
+        diskFull(String(error))
+      )
+        throw error;
       const { probedHardwareGpu } = await import("@hyperframes/engine");
       if (!(await probedHardwareGpu())) throw error;
       console.warn("The GPU could not draw this export:", error);
@@ -1344,7 +1353,8 @@ try {
           !(
             error instanceof ExportStageError &&
             error.cause instanceof NvencError
-          )
+          ) ||
+          diskFull(error.message)
         )
           throw error;
         gpuFailure = nvencReason(error.cause);
