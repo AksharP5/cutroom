@@ -5,10 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createStudioApi } from "@hyperframes/studio-server";
 import { z } from "zod";
-import {
-  STAGING_PREFIX,
-  createRenderWorkers,
-} from "../src/server/hyperframes/jobs";
+import { createRenderWorkers } from "../src/server/hyperframes/jobs";
+import { RENDER_STAGING_PREFIX } from "../src/server/hyperframes/ownedDirectories";
 import { createThumbnailRenderer } from "../src/server/hyperframes/thumbnails";
 
 async function waitFor(check: () => boolean) {
@@ -400,7 +398,7 @@ test.skipIf(process.platform !== "linux")(
       expect(existsSync(scratch)).toBe(false);
       expect(
         readdirSync(directory).filter((name) =>
-          name.startsWith(STAGING_PREFIX),
+          name.startsWith(RENDER_STAGING_PREFIX),
         ),
       ).toEqual([]);
     } finally {
