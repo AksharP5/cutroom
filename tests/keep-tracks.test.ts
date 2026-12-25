@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -143,6 +143,7 @@ test("first lifts persist inferred tracks on disk, with history and MCP targetin
     ).structuredContent.result;
     expect(agentRead.timeline.tracks).toEqual(before.timeline.tracks);
     // Target a row with no remaining clip, using its stable index.
+    await writeFile(join(project.path, "still.png"), "still");
     const placed = result.parse(
       await client.callTool({
         name: "timeline_edit",

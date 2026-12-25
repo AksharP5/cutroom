@@ -136,9 +136,10 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         mode: "even",
         clipIds: parts.map(({ id }) => id).reverse(),
       });
-      const { clips, spread } = z
+      const { clips, spread, notice } = z
         .object({
           measured: z.object({
+            notice: z.string(),
             clips: z.array(
               z.object({
                 clipId: z.string(),
@@ -158,15 +159,14 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(gains["quiet-0"]).toBeCloseTo(7, 1);
       expect(gains.soft).toBeCloseTo(9.02, 1);
       expect(gains.tail).toBe(gains.soft);
-      expect(gains.silence).toBe(gains.soft);
-      expect(
-        clips.find(({ clipId }) => clipId === "silence")!.samplePeak,
-      ).toBeNull();
+      expect(gains).not.toHaveProperty("silence");
+      expect(notice).toBe("Left 1 silent clip at its own gain.");
       expect(gains.peak).toBeCloseTo(-2, 2);
       expect(spread.before).toBeCloseTo(3.39, 1);
       expect(spread.after).toBeCloseTo(2.52, 1);
       const saved = (await mcp.read()).timeline.clips;
-      for (const { id, volume } of saved) {
+      expect(saved.find(({ id }) => id === "silence")!.volume).toBe(0.25);
+      for (const { id, volume } of saved.filter(({ id }) => id !== "silence")) {
         expect(volume).toBe(clips.find((clip) => clip.clipId === id)!.volume);
         expect(volume).toBeCloseTo(10 ** (gains[id]! / 20), 5);
       }

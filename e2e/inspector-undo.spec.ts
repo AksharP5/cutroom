@@ -149,7 +149,13 @@ async function addFontThenClose(page: Page, font: Uint8Array) {
     .click();
   await page.getByRole("option", { name: "Add font...", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add font" });
-  await dialog.getByLabel("Font files").setInputFiles({
+  // Escape is lost on a search field disabled in the same frame. A person's click on Import files
+  // has already taken focus from it.
+  const chooser = page.waitForEvent("filechooser");
+  await dialog.getByRole("button", { name: "Import files" }).click();
+  await (
+    await chooser
+  ).setFiles({
     name: "block.ttf",
     mimeType: "font/ttf",
     buffer: Buffer.from(font),

@@ -66,6 +66,7 @@ import {
   isTemplateEntry,
 } from "@hyperframes/core/compiler";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
+import { createPreviewFontFetch } from "./previewFonts";
 import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { AUDITION_PARAM, auditionDocument } from "./audition";
 import { rewriteIsolatedPreviewUrls } from "./previewUrls";
@@ -170,7 +171,7 @@ import {
   SCENE_ATTRIBUTE,
   sourceVariables,
 } from "../timeline/composition";
-import { mediaFacts, offlineClipFiles, picturesAt } from "../timeline/media";
+import { mediaFacts, picturesAt, undrawnClipFiles } from "../timeline/media";
 import {
   VariableError,
   VariableValuesSchema,
@@ -718,9 +719,9 @@ export function createHyperframesApi(
         throw error;
       }
     };
-    /** The missing files of these clips, with each image variable at its override or default. */
-    const offline = (clips: readonly Clip[], values?: VariableValues) =>
-      offlineClipFiles(project, composition, clips, declarations, values);
+    /** The files of these clips the preview draws nothing for, with each image variable at its override or default. */
+    const undrawn = (clips: readonly Clip[], values?: VariableValues) =>
+      undrawnClipFiles(project, composition, clips, declarations, values);
     return {
       parsed,
       timeline,
@@ -731,7 +732,7 @@ export function createHyperframesApi(
       },
       variables,
       declarations,
-      offline,
+      undrawn,
     };
   };
   /** A composition named by a caller, as the project path the timeline routes use. */
@@ -986,7 +987,7 @@ export function createHyperframesApi(
       .parse(await c.req.json());
     const project = await store.get(c.req.param("id"));
     const composition = exportedComposition(input.composition);
-    const { timeline, offline } = await readComposition(
+    const { timeline, undrawn } = await readComposition(
       project.id,
       composition,
     );
@@ -1000,8 +1001,8 @@ export function createHyperframesApi(
     } else {
       ({ time, timecode } = input);
     }
-    // The capture leaves an offline clip out of the picture; a saved frame never does.
-    const missing = await offline(
+    // The capture leaves such a clip out of the picture; a saved frame never does.
+    const { missing, web } = await undrawn(
       picturesAt(
         timeline.clips,
         Math.floor((time * timeline.fps.num) / timeline.fps.den + 1e-6),
@@ -1011,6 +1012,11 @@ export function createHyperframesApi(
       throw new HttpError(
         422,
         `Restore these offline files before saving this frame: ${missing.join(", ")}.`,
+      );
+    if (web.length)
+      throw new HttpError(
+        422,
+        `Download these web files before saving this frame: ${web.join(", ")}.`,
       );
     const frame = await api.request(
       new URL(
@@ -1135,7 +1141,7 @@ export function createHyperframesApi(
       sizes,
       size: composed,
       variables,
-      offline,
+      undrawn,
     } = frozen?.base ?? (await readComposition(project.id, source));
     // Every override must fit its declaration; the render route only checks that they are an object.
     const overrides = z
@@ -1153,9 +1159,9 @@ export function createHyperframesApi(
         sizes,
         cutroom.includeOverlays,
       );
-    const missing = frozen
-      ? []
-      : await offline(
+    const { missing } = frozen
+      ? { missing: [] }
+      : await undrawn(
           format === "wav"
             ? timeline.clips.filter((clip) => clip.hasAudio)
             : (scene?.clips ?? timeline.clips),
@@ -1320,7 +1326,7 @@ export function createHyperframesApi(
                 )
               : variant.html;
           }
-          const missing = await offline(clips, values);
+          const { missing } = await undrawn(clips, values);
           if (missing.length)
             error = `Restore these offline files before exporting: ${missing.join(", ")}.`;
         } catch (problem) {
@@ -1592,6 +1598,7 @@ export function createHyperframesApi(
     return resolved;
   };
 
+  const fontFetch = createPreviewFontFetch();
   const adapter: StudioApiAdapter & {
     previewDocuments: ReturnType<typeof createPreviewDocumentStore>;
   } = {
@@ -1690,6 +1697,7 @@ export function createHyperframesApi(
           scope,
           lengths,
         ),
+        { fetchImpl: fontFetch },
       );
     },
     async getProjectSignature(dir) {
