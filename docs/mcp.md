@@ -411,19 +411,21 @@ A title is words on screen with a preset entrance and exit: a lower third, a nam
 
 `clip.title` takes any of these:
 
-| Field      | Values                                                                                | Default      |
-| ---------- | ------------------------------------------------------------------------------------- | ------------ |
-| `position` | `lower-left`, `lower-center`, `lower-right`, `center`, `top`                          | `lower-left` |
-| `font`     | a family the project declares with `@font-face`, or `null`                            | `null`       |
-| `size`     | whole composition pixels, 8 to 2000                                                   | by the frame |
-| `weight`   | `400`, `500`, `600`, `700`                                                            | `600`        |
-| `color`    | `#rrggbb`                                                                             | `#ffffff`    |
-| `align`    | `left`, `center`, `right`                                                             | `left`       |
-| `plate`    | `#rrggbbaa` background behind the words, or `null`                                    | `null`       |
-| `shadow`   | `{ "color": "#rrggbbaa", "blur": 0 to 200 px }` under the words, or `null`            | `null`       |
-| `stroke`   | `{ "color": "#rrggbb", "width": 1 to 100 px }` outline outside the letters, or `null` | `null`       |
-| `in`       | `{ "preset": "none" \| "fade" \| "slide" \| "scale" \| "wipe", "frames": n }`         | fade, 0.4 s  |
-| `out`      | the same                                                                              | fade, 0.3 s  |
+| Field      | Values                                                                                                      | Default      |
+| ---------- | ----------------------------------------------------------------------------------------------------------- | ------------ |
+| `position` | `lower-left`, `lower-center`, `lower-right`, `center`, `top`                                                | `lower-left` |
+| `font`     | a family the project declares with `@font-face`, or `null`                                                  | `null`       |
+| `size`     | whole composition pixels, 8 to 2000                                                                         | by the frame |
+| `weight`   | `400`, `500`, `600`, `700`                                                                                  | `600`        |
+| `italic`   | `true`, `false`                                                                                             | `false`      |
+| `color`    | `#rrggbb`                                                                                                   | `#ffffff`    |
+| `align`    | `left`, `center`, `right`                                                                                   | `left`       |
+| `plate`    | `#rrggbbaa` background behind the words, or `null`                                                          | `null`       |
+| `radius`   | the plate's corners: pixels, or four as in [`borderRadius`](#style), or `null` for a tenth of the font size | `null`       |
+| `shadow`   | `{ "color": "#rrggbbaa", "blur": 0 to 200 px }` under the words, or `null`                                  | `null`       |
+| `stroke`   | `{ "color": "#rrggbb", "width": 1 to 100 px }` outline outside the letters, or `null`                       | `null`       |
+| `in`       | `{ "preset": "none" \| "fade" \| "slide" \| "scale" \| "wipe", "frames": n }`                               | fade, 0.4 s  |
+| `out`      | the same                                                                                                    | fade, 0.3 s  |
 
 When a title you add or change looks to cover the speaker's head in a synced camera's picture, the reply's `notices` names the title and the time. The head is where the file's `head` box is (see `setSource`), or the middle of the picture when it has none.
 
@@ -467,25 +469,30 @@ A title is one text element marked `data-cutroom-title`. It must hold non-empty 
 }
 ```
 
-| Field             | Value                                                     | Written as                                                                        |
-| ----------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `fontFamily`      | a family in `timeline.fonts`                              | `font-family: "Oswald", sans-serif`                                               |
-| `fontSize`        | composition pixels, 1 to 2000                             | `font-size: 140px`                                                                |
-| `fontWeight`      | 100 to 900 in hundreds                                    | `font-weight: 700`                                                                |
-| `letterSpacing`   | em, -1 to 2: 0.08 is 8% of the font size                  | `letter-spacing: 0.08em`                                                          |
-| `lineHeight`      | multiple of the font size, 0.5 to 5                       | `line-height: 1.1`                                                                |
-| `color`           | `#rrggbb` or `#rrggbbaa`                                  | `color: #ffcc00`                                                                  |
-| `textAlign`       | `left`, `center`, `right`, `justify`                      | `text-align`                                                                      |
-| `textTransform`   | `none`, `uppercase`, `lowercase`, `capitalize`            | `text-transform`                                                                  |
-| `fill`            | a colour, or `{from, to, angle}` with colours and degrees | `background: #000000b3` or `background: linear-gradient(90deg, #ff0000, #0000ff)` |
-| `borderRadius`    | pixels                                                    | `border-radius: 24px`                                                             |
-| `shadow`          | `{x, y, blur, color}`, pixels and a colour                | `filter: drop-shadow(0px 4px 12px #000000b3)`                                     |
-| `blur`            | pixels                                                    | `filter: blur(2px)`, after any shadow                                             |
-| `width`, `height` | composition pixels                                        | `width: 480px`                                                                    |
-| `objectFit`       | `contain`, `cover`, `fill`, `none`, `scale-down`          | `object-fit: cover`                                                               |
-| `blend`           | a [blend mode](#blend-modes)                              | `mix-blend-mode: screen`                                                          |
+| Field             | Value                                                                     | Written as                                                                        |
+| ----------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `fontFamily`      | a family in `timeline.fonts`                                              | `font-family: "Oswald", sans-serif`                                               |
+| `fontSize`        | composition pixels, 1 to 2000                                             | `font-size: 140px`                                                                |
+| `fontWeight`      | 100 to 900 in hundreds                                                    | `font-weight: 700`                                                                |
+| `italic`          | `true`, or `false` for upright letters                                    | `font-style: italic`                                                              |
+| `letterSpacing`   | em, -1 to 2: 0.08 is 8% of the font size                                  | `letter-spacing: 0.08em`                                                          |
+| `lineHeight`      | multiple of the font size, 0.5 to 5                                       | `line-height: 1.1`                                                                |
+| `color`           | `#rrggbb` or `#rrggbbaa`                                                  | `color: #ffcc00`                                                                  |
+| `textAlign`       | `left`, `center`, `right`, `justify`                                      | `text-align`                                                                      |
+| `textTransform`   | `none`, `uppercase`, `lowercase`, `capitalize`                            | `text-transform`                                                                  |
+| `stroke`          | `{color, width}`: a line outside the letters, 0 to 500 pixels wide        | `-webkit-text-stroke: 6px #000000; paint-order: stroke fill` for a width of 3     |
+| `fill`            | a colour, or `{from, to, angle}` with colours and degrees                 | `background: #000000b3` or `background: linear-gradient(90deg, #ff0000, #0000ff)` |
+| `border`          | `{color, width}`: a line just inside the box's edge, 0 to 500 pixels wide | `border-color: transparent; outline: 4px solid #ffffff; outline-offset: -4px`     |
+| `borderRadius`    | pixels, or four: `[top left, top right, bottom right, bottom left]`       | `border-radius: 24px` or `border-radius: 24px 24px 0px 0px`                       |
+| `shadow`          | `{x, y, blur, color}`, pixels and a colour                                | `filter: drop-shadow(0px 4px 12px #000000b3)`                                     |
+| `blur`            | pixels                                                                    | `filter: blur(2px)`, after any shadow                                             |
+| `width`, `height` | composition pixels                                                        | `width: 480px`                                                                    |
+| `objectFit`       | `contain`, `cover`, `fill`, `none`, `scale-down`                          | `object-fit: cover`                                                               |
+| `blend`           | a [blend mode](#blend-modes)                                              | `mix-blend-mode: screen`                                                          |
 
-Text fields need a text element and `objectFit` a video or image; other clips and audio are refused with `unsupported`, as is an undeclared font. A title takes only `blend`; the rest of its look is `setClip.title`. Each field is written into the clip's own `style` attribute, leaving every other declaration, stylesheet and script alone. Inline style beats the composition's stylesheets but not its animation of the same property, so check with `timeline_view`. `timeline_read` returns `style` with the fields set inline in this form; a value written another way, such as `color: var(--accent)`, is left out and kept until you set that field. Shadow and blur share `filter`, and a dip transition hides them while it runs, except on a cropped clip with a shadow. There the crop is written in `filter` too, as `url(...#crop)` ahead of the shadow, because a `clip-path` would cut the shadow off; set it with `setClip.crop`.
+`stroke` and `border` are set whole. A width of 0 hides a line the composition's styles draw, while `null` brings it back. Neither moves anything around it.
+
+Text fields, `stroke` included, need a text element and `objectFit` a video or image; other clips and audio are refused with `unsupported`, as is an undeclared font. A title takes only `blend`; the rest of its look is `setClip.title`. Each field is written into the clip's own `style` attribute, leaving every other declaration, stylesheet and script alone. Inline style beats the composition's stylesheets but not its animation of the same property, so check with `timeline_view`. `timeline_read` returns `style` with the fields set inline in this form; a value written another way, such as `color: var(--accent)`, is left out and kept until you set that field. Shadow and blur share `filter`, and a dip transition hides them while it runs, except on a cropped clip with a shadow. There the crop is written in `filter` too, as `url(...#crop)` ahead of the shadow, because a `clip-path` would cut the shadow off; set it with `setClip.crop`.
 
 #### Blend modes
 
@@ -1015,4 +1022,4 @@ When `motion_read` gives `fadeReason: null`, `motion_add_fade` adds a fade-in to
 
 `layer_text_list` takes `projectId`, a timed graphic's `clipId` and its HTML `composition` (`index.html` by default). It returns the source `version` and `parts`: every element inside the graphic, in source order, with its `id`, `name`, `tag`, `depth`, own `text`, `style` and `opacity`. `reason` says why its words can only be edited in Source; its look always can. A part without an authored ID gets one such as `@2.0`, its place in the graphic, so list again after adding or removing elements. `layers` holds only the texts with an authored ID. Nested timed elements and scenes are edited on their own.
 
-`layer_text_update` takes the same fields with `layerId`, `expectedVersion` and any of `text`, `style` and `opacity`, and changes that part as one undo step. `layerId` is the `id` of a part or layer. `style` takes the same fields as `setClip.style`, written inline on the part, and `null` puts a field or the opacity back to the composition's styles. The clip must be on an unlocked track. List again after a conflict.
+`layer_text_update` takes the same fields with `layerId`, `expectedVersion` and any of `text`, `style` and `opacity`, and changes that part as one undo step. `layerId` is the `id` of a part or layer. `style` takes the same fields as `setClip.style`, which `timeline_commands` gives for `setClip`, written inline on the part, and `null` puts a field or the opacity back to the composition's styles. The clip must be on an unlocked track. List again after a conflict.

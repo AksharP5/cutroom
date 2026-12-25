@@ -558,6 +558,40 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "corners of different sizes export from the sources as frame capture draws them",
+  () =>
+    compare(40, [
+      clip(
+        "alone",
+        "a.mp4",
+        0,
+        [0, 10],
+        null,
+        ";border-radius:90px 0px 240px 30px",
+      ),
+      clip("under", "a.mp4", 0, [10, 40]),
+      // Two corners longer than the edge between them shrink together.
+      clip(
+        "leaf",
+        "b.mp4",
+        1,
+        [10, 25],
+        null,
+        ";scale:0.5;border-radius:900px 0px 900px 0px;filter:drop-shadow(20px 40px 24px #000000cc)",
+      ),
+      clip(
+        "turned",
+        "photo.png",
+        1,
+        [25, 40],
+        null,
+        ";scale:0.45;rotate:12deg;border-radius:0px 120px 0px 60px",
+      ),
+    ]),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a clip's own blur exports from the source as frame capture draws it",
   () =>
     compare(

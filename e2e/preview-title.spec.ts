@@ -7,7 +7,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
-import { afterPaint, seekFrame } from "./position-helpers";
+import { afterPaint, scrubHandle, seekFrame } from "./position-helpers";
 import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 import { historyStep } from "./menus";
@@ -234,6 +234,51 @@ test("a title shows its words on the picture as they are typed, and Escape puts 
   await expect.poll(words).toBe("Ada Lovelace\nFounder");
 });
 
+test("a title's plate corner shows as it is dragged, saves once on release, and Auto brings its own radius back", async ({
+  page,
+  request,
+}) => {
+  const { read, edit } = await fixture(request, page);
+  await afterPaint(page, () =>
+    edit([{ type: "setClip", clipId: "lower", title: { plate: "#442266ff" } }]),
+  );
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const shown = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("#lower");
+  const { revision } = await read();
+  const radius = inspector.getByRole("textbox", { name: "Radius" });
+  // A tenth of the 32 px font.
+  await expect(radius).toHaveValue("3.2 px");
+  await expect(radius).toHaveAccessibleDescription("Not set here");
+  await inspector.getByRole("button", { name: "Link corners" }).click();
+  const box = (await (
+    await scrubHandle(page, "Top right radius")
+  ).boundingBox())!;
+  const drag = async () => {
+    await page.mouse.move(box.x + 6, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 26, box.y + box.height / 2, { steps: 4 });
+    await expect(shown).toHaveCSS("border-top-right-radius", /^2[\d.]+px$/);
+    expect((await read()).revision).toBe(revision);
+  };
+  await drag();
+  await page.keyboard.press("Escape");
+  await expect(shown).toHaveCSS("border-top-right-radius", "3.2px");
+  await page.mouse.up();
+  expect((await read()).revision).toBe(revision);
+  await drag();
+  await afterPaint(page, () => page.mouse.up());
+  const corners = async () =>
+    (await read()).timeline.clips.find(({ id }) => id === "lower")!.title!
+      .radius;
+  expect(await corners()).toEqual([3.2, expect.any(Number), 3.2, 3.2]);
+  await afterPaint(page, () => historyStep(page, "Undo"));
+  expect(await corners()).toBeNull();
+  await expect(shown).toHaveCSS("border-top-right-radius", "3.2px");
+});
+
 test("inspector title controls and supported motion retain the paused document and match fresh PNGs", async ({
   page,
   request,
@@ -273,6 +318,8 @@ test("inspector title controls and supported motion retain the paused document a
         inspector.getByLabel("Plate colour", { exact: true }).fill("#442266"),
     ],
     ["plate opacity", () => type("Plate opacity", "45")],
+    ["plate corners", () => type("Radius", "16")],
+    ["italic", () => inspector.getByRole("button", { name: "Italic" }).click()],
     [
       "shadow",
       () => inspector.getByRole("checkbox", { name: "Shadow" }).check(),

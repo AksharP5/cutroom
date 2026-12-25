@@ -549,10 +549,13 @@ function installPreviewBridge(
       element.replaceChildren(...saved);
       return () => element.replaceChildren(...nodes);
     });
-    for (const [element, saved] of looks) {
+    for (const [element, look] of [...lookDrafts]) {
       const style = element.getAttribute("style");
-      restoreStyle(element, saved);
-      typed.push(() => restoreStyle(element, style));
+      liftLook(element);
+      typed.push(() => {
+        restoreStyle(element, style);
+        lookDrafts.set(element, look);
+      });
     }
     try {
       return structure(document.documentElement, {
@@ -908,24 +911,80 @@ function installPreviewBridge(
     if (!style) keyframeOriginals.delete(element);
     scheduleBox();
   };
-  /** Each part whose look is being drafted, with its saved inline style. */
-  const looks = new Map<Element, string | null>();
-  const writeLook = (
-    clipId: string,
-    partId: string,
-    style: Map<string, string | null> | null,
+  /** Each clip or part whose look is being drafted, with its inline style before and since. */
+  const lookDrafts = new Map<
+    Element,
+    {
+      saved: string | null;
+      drafted: string | null;
+      properties: Map<string, { value: string; priority: string }>;
+    }
+  >();
+  /** A parked video is represented by its held canvas, which copies the video's computed look. */
+  const copyLook = (
+    element: HTMLElement | SVGElement,
+    properties: Iterable<string>,
   ) => {
-    const element = partElement(clipElement(clipId), partId);
+    const canvas =
+      element instanceof HTMLVideoElement && holds.get(element)?.canvas;
+    if (!canvas) return;
+    const style = getComputedStyle(element);
+    for (const property of properties)
+      canvas.style.setProperty(property, style.getPropertyValue(property));
+  };
+  /** Puts back the look an element had before its draft. */
+  const liftLook = (element: Element) => {
     if (!(element instanceof HTMLElement || element instanceof SVGElement))
       return;
-    const saved = looks.has(element)
-      ? looks.get(element)!
-      : element.getAttribute("style");
-    if (looks.delete(element)) restoreStyle(element, saved);
+    const look = lookDrafts.get(element);
+    if (!look) return;
+    lookDrafts.delete(element);
+    // The runtime can place or animate the clip while a draft shows; those declarations stay.
+    if (element.getAttribute("style") === look.drafted)
+      restoreStyle(element, look.saved);
+    else
+      for (const [property, { value, priority }] of look.properties)
+        if (value) element.style.setProperty(property, value, priority);
+        else element.style.removeProperty(property);
+    copyLook(element, look.properties.keys());
+  };
+  const writeLook = (
+    clipId: string,
+    partId: string | null,
+    style: Map<string, string | null> | null,
+  ) => {
+    const clip = clipElement(clipId);
+    const element = partId === null ? clip : partElement(clip, partId);
+    if (!(element instanceof HTMLElement || element instanceof SVGElement))
+      return;
+    liftLook(element);
     if (style) {
-      looks.set(element, saved);
+      const properties = new Map(
+        [...style].flatMap(([property, value]) => {
+          cssProbe.cssText = "";
+          cssProbe.setProperty(property, value || "inherit");
+          return [property, ...cssProbe].map(
+            (name) =>
+              [
+                name,
+                {
+                  value: element.style.getPropertyValue(name),
+                  priority: element.style.getPropertyPriority(name),
+                },
+              ] as const,
+          );
+        }),
+      );
+      cssProbe.cssText = "";
+      const saved = element.getAttribute("style");
       for (const [property, value] of style)
         element.style.setProperty(property, value);
+      lookDrafts.set(element, {
+        saved,
+        drafted: element.getAttribute("style"),
+        properties,
+      });
+      copyLook(element, properties.keys());
     }
     scheduleBox();
   };
@@ -1369,6 +1428,7 @@ function installPreviewBridge(
           }
           checkText();
           checkPosition(foldedClip);
+          postLook();
           foldedClip = null;
           observePlaying();
         },
@@ -1637,6 +1697,7 @@ function installPreviewBridge(
           return;
         }
         postBoxes();
+        postLook();
         if (
           boxAnimations.some((animation) => animation.playState === "running")
         )
@@ -1646,6 +1707,67 @@ function installPreviewBridge(
         // The owning seek/paint request reports picture failures.
         if (boxFrame === frame) boxFrame = 0;
       },
+    );
+  };
+  /** What the Style section shows for a field the clip leaves to the page's own styles. */
+  const lookProperties = [
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "letter-spacing",
+    "line-height",
+    "color",
+    "text-align",
+    "direction",
+    "text-transform",
+    "-webkit-text-stroke-width",
+    "-webkit-text-stroke-color",
+    "paint-order",
+    "background-color",
+    "background-image",
+    "border-top-width",
+    "border-top-color",
+    "outline-width",
+    "outline-style",
+    "outline-color",
+    "border-top-left-radius",
+    "border-top-right-radius",
+    "border-bottom-right-radius",
+    "border-bottom-left-radius",
+    "filter",
+    "width",
+    "height",
+    "object-fit",
+  ];
+  let postedLook = "";
+  /** Playback can change a look on every frame, so the editor hears where it comes to rest. */
+  const postLook = () => {
+    const element = observedClip && boxClips.get(observedClip)?.element;
+    // An edit can take the element out for a moment, when it has no styles to read.
+    if (
+      !element ||
+      !element.isConnected ||
+      lookDrafts.has(element) ||
+      win.__player?.isPlaying()
+    )
+      return;
+    const style = getComputedStyle(element);
+    const look = Object.fromEntries(
+      lookProperties.map((name) => [name, style.getPropertyValue(name)]),
+    );
+    const key = JSON.stringify([observedClip, observedPart, look]);
+    if (key === postedLook) return;
+    postedLook = key;
+    parent.postMessage(
+      {
+        source: "cutroom-preview",
+        type: "clip-look",
+        clipId: observedClip,
+        partId: observedPart,
+        look,
+      },
+      "*",
     );
   };
   const boxMutations = new MutationObserver((records) => {
@@ -5763,6 +5885,7 @@ function installPreviewBridge(
           observedText = data.text;
           observedTransform =
             ("transform" in data ? transformCss(data.transform) : null) ?? null;
+          postedLook = "";
           observeBoxes([
             ...(data.clipId === null ? [] : [data.clipId]),
             ...("followed" in data && Array.isArray(data.followed)
@@ -5874,7 +5997,7 @@ function installPreviewBridge(
             !("clipId" in data) ||
             typeof data.clipId !== "string" ||
             !("partId" in data) ||
-            typeof data.partId !== "string" ||
+            !(data.partId === null || typeof data.partId === "string") ||
             !("style" in data) ||
             typeof data.style !== "object"
           )
@@ -6483,6 +6606,7 @@ function installPreviewBridge(
               // state matches a fresh load. Keep those edits on the canonical reload path.
               const changed =
                 savedWords.has(element) ||
+                lookDrafts.has(element) ||
                 values.some(
                   ([name, value]) => element.getAttribute(name) !== value,
                 ) ||
@@ -6717,6 +6841,7 @@ function installPreviewBridge(
                   reanimated.add(element);
               if (text) {
                 savedWords.delete(element);
+                liftLook(element);
                 const current = titleNodes(element);
                 if (JSON.stringify(current) !== JSON.stringify(text)) {
                   const old = [...element.childNodes];

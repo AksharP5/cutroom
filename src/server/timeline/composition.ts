@@ -212,6 +212,7 @@ import type {
   Fps,
   InsertClip,
   Timeline,
+  Title,
   TimelineSettings,
 } from "../../shared/timeline/schema";
 
@@ -4596,29 +4597,26 @@ function generatedStyleEdits(
   let location: ReturnType<typeof stylesheetLocation> | undefined;
   const getLocation = () =>
     (location ??= stylesheetLocation(parsed.roots, parsed.scope));
-  let hasTitle = false;
   let hasTransition = false;
-  const titleFonts: string[] = [];
+  const titles: Title[] = [];
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i]!;
-    if (clip.title) {
-      hasTitle = true;
-      if (clip.title.font) titleFonts.push(clip.title.font);
-    }
+    if (clip.title) titles.push(clip.title);
     if (clip.transitionIn || clip.transitionOut) hasTransition = true;
   }
   const edits: Edit[] = [];
-  if (hasTitle)
+  if (titles.length)
     edits.push(
       ...managedStyleEdits(
         parsed,
         styles,
         "data-cutroom-titles",
         titleStyle(
-          titleFonts,
+          titles.flatMap(({ font }) => font ?? []),
           declaredFontsOf(
             markup ?? compositionMarkup(parsed.html, parsed.scope),
           ),
+          titles,
         ),
         false,
         getLocation,

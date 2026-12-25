@@ -13,6 +13,7 @@ import type { Fps } from "../../../shared/timeline/schema";
 import { selectPart } from "../parts";
 import type { ClipParts } from "../parts";
 import {
+  changedCss,
   commitLookPreview,
   commitTextPreview,
   previewLook,
@@ -80,14 +81,11 @@ export function PartsList({
 }
 
 /** The inline CSS a style change writes, as its live draft. */
-function declarationsOf(style: ElementStyle, change: ElementStyleEdit) {
-  const before: Record<string, string | null> = styleDeclarations(style);
-  return Object.fromEntries(
-    Object.entries(styleDeclarations(editStyle(style, change))).filter(
-      ([property, value]) => value !== before[property],
-    ),
+const declarationsOf = (style: ElementStyle, change: ElementStyleEdit) =>
+  changedCss(
+    styleDeclarations(style),
+    styleDeclarations(editStyle(style, change)),
   );
-}
 
 /** One element inside a graphic: its words, its look and how it mixes. */
 export function PartSection({
@@ -205,6 +203,7 @@ export function PartSection({
               text: part.text,
               style: part.style,
             }}
+            picture={{ clipId, partId }}
             fps={fps}
             fonts={fonts}
             disabled={disabled}

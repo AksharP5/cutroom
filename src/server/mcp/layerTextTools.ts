@@ -1,11 +1,23 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { ElementStyleEditSchema } from "../../shared/timeline/elementStyle";
 import {
   LayerTextQuerySchema,
   LayerTextSnapshotSchema,
   LayerTextUpdateSchema,
 } from "../../shared/layerText";
+
+/**
+ * The look as a client is shown it: its fields by name. In full they take the tool's input past the
+ * 5,000 bytes at which Codex drops nested fields.
+ */
+const styleInput = ElementStyleEditSchema.meta({
+  type: "object",
+  properties: undefined,
+  additionalProperties: undefined,
+  description: `The part's look, with the fields of setClip.style, which timeline_commands gives for setClip: ${Object.keys(ElementStyleEditSchema.shape).join(", ")}. null puts a field back to the composition's styles`,
+});
 
 export function registerLayerTextTools(
   server: Pick<McpServer, "registerTool">,
@@ -39,7 +51,10 @@ export function registerLayerTextTools(
     {
       description:
         "Change one part of a timed graphic as one editor Undo step: its words (text), its look (style) or its opacity. Use a part's or layer's id as layerId, and expectedVersion, from layer_text_list. The parent clip must be unlocked. Newlines become line breaks. Read again after a conflict.",
-      inputSchema: LayerTextUpdateSchema.extend({ projectId }),
+      inputSchema: LayerTextUpdateSchema.extend({
+        projectId,
+        style: styleInput.optional(),
+      }),
       outputSchema,
       annotations: {
         readOnlyHint: false,

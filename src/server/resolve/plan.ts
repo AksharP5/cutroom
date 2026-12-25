@@ -688,6 +688,7 @@ function animation<V>(
 
 const UNSUPPORTED_STYLES = [
   ["fill", "background fill"],
+  ["border", "border"],
   ["borderRadius", "corner radius"],
   ["shadow", "drop shadow"],
   ["blur", "blur"],

@@ -7,6 +7,7 @@ import { audioLevels } from "./levels";
 import {
   CompositionDiagnosticsSchema,
   ClipBoxSchema,
+  ClipLookSchema,
   PositionWarningSchema,
   TextWarningSchema,
   PositionFoldSchema,
@@ -134,6 +135,14 @@ export function followClips(clipIds: readonly string[]) {
   publishFootage();
   for (const observe of observers) observe(observedClip);
 }
+
+/** The look of the observed clip or part as the page draws it, in computed CSS. */
+export const usePictureLook = create<{
+  shown: Pick<
+    z.infer<typeof ClipLookSchema>,
+    "clipId" | "partId" | "look"
+  > | null;
+}>(() => ({ shown: null }));
 
 type ShownBox = {
   clipId: string;
@@ -470,22 +479,39 @@ export async function commitTextPreview(commit: () => Promise<boolean>) {
   textDraft = null;
 }
 
-/** A part's inline CSS while its look is dragged; null values are left out of it. */
+/** A clip's or a part's inline CSS while its look is dragged; null values are left out of it. */
 type LookDraft = {
   clipId: string;
-  partId: string;
+  partId: string | null;
   style: Record<string, string | null> | null;
 };
+/** Only the declarations that differ, which are all a draft needs to write. */
+export const changedCss = (
+  before: Record<string, string | null>,
+  after: Record<string, string | null>,
+) =>
+  Object.fromEntries(
+    Object.entries(after).filter(
+      ([property, value]) => value !== before[property],
+    ),
+  );
+/** The clip whose look is being dragged, which the footage pipeline leaves to the page. */
+export const usePreviewLook = create<{
+  clipId: string | null;
+  /** Saved, but the footage pipeline can still be drawing the timeline from before it. */
+  settled: boolean;
+}>(() => ({ clipId: null, settled: false }));
 const lookTargets = new Set<(draft: LookDraft) => void>();
 let lookDraft: LookDraft | null = null;
 /** Null puts the part's saved look back. */
 export function previewLook(
   clipId: string,
-  partId: string,
+  partId: string | null,
   style: LookDraft["style"],
 ) {
   const draft = { clipId, partId, style };
   lookDraft = style && draft;
+  usePreviewLook.setState({ clipId: style && clipId, settled: false });
   for (const target of lookTargets) target(draft);
 }
 
@@ -496,6 +522,7 @@ export async function commitLookPreview(commit: () => Promise<boolean>) {
   if (lookDraft !== draft) return;
   if (!accepted && draft) previewLook(draft.clipId, draft.partId, null);
   lookDraft = null;
+  usePreviewLook.setState({ settled: true });
 }
 
 /**
@@ -740,6 +767,17 @@ export function connectPreview(
           useTextWarning.setState({
             warning: overridden ? { clipId, time, text } : null,
           });
+        return;
+      }
+      const look = ClipLookSchema.safeParse(event.data);
+      if (look.success) {
+        const { clipId, partId } = look.data;
+        if (
+          frame === warningSource &&
+          clipId === observedClip &&
+          partId === observedPart
+        )
+          usePictureLook.setState({ shown: look.data });
         return;
       }
       const box = ClipBoxSchema.safeParse(event.data);

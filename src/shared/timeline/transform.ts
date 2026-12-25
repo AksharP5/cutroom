@@ -78,6 +78,14 @@ export function cropAndFilter({
       };
 }
 
+/** The inline CSS that draws a clip's style, with its crop where a shadow moves it. */
+export const lookCss = (
+  clip: Pick<Clip, "crop" | "style">,
+): Record<string, string | null> => ({
+  ...styleDeclarations(clip.style),
+  ...cropAndFilter(clip),
+});
+
 /**
  * Applies a `setClip` transform change. The identity is stored as null, so a clip at 100%,
  * 0° and no crop carries no inline style, and one axis set alone leaves the other at 1.

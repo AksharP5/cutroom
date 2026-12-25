@@ -26,7 +26,7 @@ import {
   windowEnd,
 } from "../../shared/timeline/piece";
 import { authoredWindow } from "../../shared/timeline/placedMedia";
-import type { Fps } from "../../shared/timeline/schema";
+import type { Fps, Title } from "../../shared/timeline/schema";
 import { canonicalText } from "../../shared/timeline/schema";
 import {
   declaredFonts,
@@ -111,15 +111,15 @@ function titleContract(
     const fps = parseFpsWithDefault(attribute(roots[0]!, "data-fps"));
     const declared = declaredFonts(html);
     const fonts = new Set(declared);
-    const usedFonts = new Set<string>();
+    const read: Title[] = [];
     for (const node of titles) {
       const attrs = Object.fromEntries(
         node.attrs.map(({ name, value }) => [name, value]),
       );
-      const read = fps.ok && readTitle(attrs, fps.value, fonts);
+      const result = fps.ok && readTitle(attrs, fps.value, fonts);
       if (
-        !read ||
-        !("title" in read) ||
+        !result ||
+        !("title" in result) ||
         attrs["data-cutroom-title"] !== "1" ||
         !attrs["data-hf-cutroom-clip-id"] ||
         attrs["data-composition-id"] !== undefined ||
@@ -155,19 +155,22 @@ function titleContract(
         )
       )
         break;
-      if (read.title.font) usedFonts.add(read.title.font);
+      read.push(result.title);
       // Keep the decoded strings from the actual saved/compiled document, including exact
       // seconds and text-node boundaries. Validation never regenerates or rounds a live value.
       titleData.set(node, {
-        attributes: titleAttributes(read.title, fps.value)
+        attributes: titleAttributes(result.title, fps.value)
           .filter(([name]) => name !== "data-cutroom-title")
           .map(([name]) => [name, attrs[name] ?? null]),
         text,
       });
     }
-    if (titleData.size === titles.length)
-      expectedStyles = [titleStyle(usedFonts, declared), titleStyle(usedFonts)];
-    else titleData.clear();
+    if (titleData.size === titles.length) {
+      const used = read.flatMap(({ font }) => font ?? []);
+      expectedStyles = [declared, []].map((declared) =>
+        titleStyle(used, declared, read),
+      );
+    } else titleData.clear();
   }
   return { titleData, expectedStyles, styles, elements };
 }

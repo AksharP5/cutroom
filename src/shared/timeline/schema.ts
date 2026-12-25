@@ -16,6 +16,7 @@ import {
 import { GradeEditSchema, GradeExtrasSchema, GradeSchema } from "./grade.ts";
 import { BackgroundEditSchema, BackgroundSchema } from "./background.ts";
 import {
+  CornersSchema,
   ElementStyleEditSchema,
   ElementStyleSchema,
   fontFamily,
@@ -273,11 +274,15 @@ export const TitleSchema = z.object({
     .max(2000)
     .describe("Font size in composition pixels"),
   weight: z.union(TITLE_WEIGHTS.map((weight) => z.literal(weight))),
+  italic: z.boolean(),
   color: titleColor(6),
   align: z.enum(TITLE_ALIGNMENTS),
   plate: titleColor(8)
     .nullable()
     .describe("Background plate colour with alpha; null for no plate"),
+  radius: CornersSchema.nullable().describe(
+    "The plate's corner radius in pixels, or four: [top left, top right, bottom right, bottom left]; null for a tenth of the font size",
+  ),
   shadow: z
     .object({
       color: titleColor(8),
