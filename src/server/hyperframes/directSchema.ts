@@ -170,13 +170,10 @@ const SourceSegmentSchema = SourceLayerSchema.extend({
   vignette: VignetteSchema.optional(),
   /** One on the pictures alone, under the overlays. */
   underVignette: VignetteSchema.optional(),
-  /** Captured overlay ids and prepared cutouts in paint order. */
+  /** Captured overlay ids, and the cutouts and stills between and above them, in paint order. */
   overlays: z
     .array(
-      z.union([
-        z.string(),
-        SourceLayerSchema.extend({ clipStart: frame, cutout: z.literal(true) }),
-      ]),
+      z.union([z.string(), SourceLayerSchema.extend({ clipStart: frame })]),
     )
     .min(1)
     .optional(),
