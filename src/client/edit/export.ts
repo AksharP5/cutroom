@@ -246,7 +246,7 @@ export const exportGpuAvailable = (): Promise<boolean> => {
  * Writes a DaVinci Resolve folder of the composition the editor shows, once the edits already
  * shown have settled. Its layers render as ordinary jobs, which the dialog follows meanwhile.
  */
-export function exportForResolve(
+export async function exportForResolve(
   projectId: string,
   options: {
     directory: string;
@@ -254,27 +254,28 @@ export function exportForResolve(
     variables: VariableValues;
   },
 ) {
-  return afterTimelineEdits(projectId, () => {
-    const composition = useTimeline.getState().view?.composition;
-    return renderApi(
-      `/projects/${encodeURIComponent(projectId)}/export`,
-      ResolveExportSchema,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          format: "resolve",
-          range: "timeline",
-          directory: options.directory,
-          copyMedia: options.copyMedia,
-          ...(composition &&
-            composition !== ROOT_COMPOSITION && { composition }),
-          ...(Object.keys(options.variables).length && {
-            variables: options.variables,
-          }),
+  // Later edits save in the same queue, so only the start of the export waits in it.
+  const composition = await afterTimelineEdits(
+    projectId,
+    async () => useTimeline.getState().view?.composition,
+  );
+  return renderApi(
+    `/projects/${encodeURIComponent(projectId)}/export`,
+    ResolveExportSchema,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        format: "resolve",
+        range: "timeline",
+        directory: options.directory,
+        copyMedia: options.copyMedia,
+        ...(composition && composition !== ROOT_COMPOSITION && { composition }),
+        ...(Object.keys(options.variables).length && {
+          variables: options.variables,
         }),
-      },
-    );
-  });
+      }),
+    },
+  );
 }
 
 let latestExportRun = 0;
