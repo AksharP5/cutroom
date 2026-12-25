@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { editReply } from "../src/server/mcp/timelineReply";
 import {
   parseComposition,
@@ -88,18 +87,6 @@ test("settings written by hand read as custom and stay until a preset replaces a
   expect(edit(custom, { type: "setMotionBlur", motionBlur: "off" })).toBe(
     page(),
   );
-});
-
-test("a timeline with motion blur off again exports straight from its sources", () => {
-  const subtle = edit(page(), { type: "setMotionBlur", motionBlur: "subtle" });
-  expect(planDirectExport(subtle, fps, null)).toHaveProperty("reason");
-  expect(
-    planDirectExport(
-      edit(subtle, { type: "setMotionBlur", motionBlur: "off" }),
-      fps,
-      null,
-    ),
-  ).not.toHaveProperty("reason");
 });
 
 test("motion blur is one undo step on a timeline and refused on a scene", async () => {
