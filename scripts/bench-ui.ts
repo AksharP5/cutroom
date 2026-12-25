@@ -1,4 +1,3 @@
-import { hint } from "../src/client/keymap";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -75,7 +74,7 @@ async function request(path: string, body?: unknown, method = "POST") {
       ? undefined
       : {
           method,
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", origin },
           body: JSON.stringify(body),
         },
   );
@@ -218,39 +217,24 @@ try {
     const started = performance.now();
     await page.goto(`${origin}/#project/${project.id}?v=1&rc=1&tv=1`);
     await expect(
-      page
-        .frameLocator("hyperframes-player iframe")
-        .last()
-        .locator("#headline"),
-    ).toHaveText(project.name);
+      page.frameLocator("iframe[data-live]").locator("#clip-0"),
+    ).toHaveText("Scene 1");
     await expect(page.locator(".chat-message")).toHaveCount(200);
     const readyMs = performance.now() - started;
     phase = "drawing";
-    await page
-      .getByRole("button", { name: hint("cutroomDraw"), exact: true })
-      .click();
+    await page.getByRole("button", { name: "Draw", exact: true }).click();
     const drawing = page.getByLabel("Draw on the composition");
     const bounds = await drawing.boundingBox();
     if (!bounds) throw new Error("The drawing surface is unavailable.");
     await page.mouse.move(bounds.x + 20, bounds.y + 20);
     await page.mouse.down();
     const draw = await page.evaluate(async () => {
-      const canvas = document.querySelector<HTMLCanvasElement>(
-        ".editor-review-canvas",
-      );
-      if (!canvas) throw new Error("The drawing canvas is missing.");
-      let backingResizes = 0;
-      const observer = new MutationObserver((records) => {
-        backingResizes += records.length;
-      });
-      observer.observe(canvas, {
-        attributes: true,
-        attributeFilter: ["width", "height"],
-      });
-      const box = canvas.getBoundingClientRect();
+      const surface = document.querySelector(".edit-note-surface");
+      if (!surface) throw new Error("The drawing surface is missing.");
+      const box = surface.getBoundingClientRect();
       const start = performance.now();
       for (let index = 0; index < 1000; index++)
-        canvas.dispatchEvent(
+        surface.dispatchEvent(
           new PointerEvent("pointermove", {
             bubbles: true,
             pointerId: 1,
@@ -264,12 +248,11 @@ try {
       await new Promise<void>((done) =>
         requestAnimationFrame(() => requestAnimationFrame(() => done())),
       );
-      observer.disconnect();
-      return { eventsMs, paintMs: performance.now() - start, backingResizes };
+      return { eventsMs, paintMs: performance.now() - start };
     });
     await page.mouse.up();
     await page
-      .getByRole("button", { name: "Cancel note", exact: true })
+      .getByRole("button", { name: "Discard note", exact: true })
       .click();
     const composer = page.getByLabel("Message your agent");
     if (!(await composer.isVisible()))
