@@ -13,6 +13,7 @@ const RequestSchema = z.object({
   from: z.number().finite().nonnegative(),
   to: z.number().finite().nonnegative(),
   retry: z.boolean().optional(),
+  composition: z.string().transform(canonicalProjectPath).optional(),
 });
 
 /** Matte jobs and the model download, under `/api/cutroom`. */
@@ -72,7 +73,7 @@ export function createMatteRoutes(
     const needs = matteNeeds(view.timeline, composition);
     await mattes.release(project, composition, needs);
     for (const { clip, ...need } of needs)
-      // A source that is offline or unreadable shows its original picture.
+      // A source that is offline or unreadable shows its original picture, and its status says why.
       await mattes
         .request(project, { ...need, composition, retry: retry.has(clip) })
         .catch(() => {});
