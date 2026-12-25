@@ -59,6 +59,7 @@ import {
   useTimeline,
 } from "../edit/timeline";
 import { transport, velocity } from "../edit/transport";
+import { keepCaptionLines } from "../edit/nearbyCaptions";
 import { frameTime } from "../../shared/timeline/time";
 import { durationLabel } from "../home";
 import { DRAG_THRESHOLD } from "../timeline/gesture";
@@ -1146,18 +1147,25 @@ export const ScriptPanel = memo(function ScriptPanel({
           SourceSchema,
         );
         let entry: string | null = null;
-        const { removed, revision, notices, ...view } = await api(
-          `/projects/${projectId}/transcripts/${active.id}/cuts`,
-          TranscriptEditSchema,
-          json("POST", {
-            ...input,
-            ...(wordIds.length && { wordIds }),
-            expectedVersion: source.version,
-          }),
-          (headers) => {
-            entry = headers.get(EDIT_HISTORY_HEADER);
-          },
-        );
+        const { fps, frame } = transport.use.getState();
+        const { removed, revision, notices, nearbyCaptions, ...view } =
+          await api(
+            `/projects/${projectId}/transcripts/${active.id}/cuts`,
+            TranscriptEditSchema,
+            json("POST", {
+              ...input,
+              ...(wordIds.length && { wordIds }),
+              expectedVersion: source.version,
+              captionTimes: [
+                frameTime(frame, fps),
+                word?.timelineStart ?? [],
+              ].flat(),
+            }),
+            (headers) => {
+              entry = headers.get(EDIT_HISTORY_HEADER);
+            },
+          );
+        if (nearbyCaptions) keepCaptionLines(revision, nearbyCaptions);
         const middle =
           word && word.timelineStart !== null && word.timelineEnd !== null
             ? (word.timelineStart + word.timelineEnd) / 2

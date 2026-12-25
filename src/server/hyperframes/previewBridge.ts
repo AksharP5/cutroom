@@ -572,6 +572,12 @@ function installPreviewBridge(
    * draft grades a stand-in layer above every track that the saved document replaces.
    */
   let lookStandIn: HTMLElement | null = null;
+  /** Caption lines of a saved edit shown over this page's own until it takes that edit. */
+  const captionLines = new Set<Element>();
+  const captionLineSheet = new CSSStyleSheet();
+  captionLineSheet.replaceSync(
+    ".caption-stage:has(> [data-cutroom-caption-line]) > :not([data-cutroom-caption-line]){visibility:hidden!important}",
+  );
   const gradeElement = (clipId: string, create = false) => {
     if (clipId !== "cutroom-look") return clipElement(clipId);
     const look = document.querySelector("[data-cutroom-look]");
@@ -5173,6 +5179,47 @@ function installPreviewBridge(
                   "important",
                 );
             }
+          }
+          return;
+        }
+        case "caption-lines": {
+          if (!("lines" in data) || !Array.isArray(data.lines)) break;
+          for (const line of captionLines) line.remove();
+          captionLines.clear();
+          if (!document.adoptedStyleSheets.includes(captionLineSheet))
+            document.adoptedStyleSheets.push(captionLineSheet);
+          const lines: unknown[] = data.lines;
+          for (const line of lines) {
+            if (
+              !line ||
+              typeof line !== "object" ||
+              !("file" in line) ||
+              typeof line.file !== "string" ||
+              !("html" in line) ||
+              !("at" in line) ||
+              typeof line.at !== "number"
+            )
+              continue;
+            const stages = document.querySelectorAll(
+              `[data-composition-file="${CSS.escape(line.file)}"] .caption-stage`,
+            );
+            if (stages.length !== 1) continue;
+            const template = document.createElement("template");
+            if (typeof line.html === "string") template.innerHTML = line.html;
+            const group = template.content.firstElementChild;
+            const shown =
+              group instanceof HTMLElement
+                ? document.importNode(group, true)
+                : document.createElement("div");
+            // The runtime neither times this line nor seeks its clock.
+            for (const name of ["id", "data-start", "data-duration"])
+              shown.removeAttribute(name);
+            shown.classList.remove("clip");
+            shown.setAttribute("data-cutroom-caption-line", "");
+            shown.style.setProperty("animation", "none");
+            shown.style.setProperty("--cutroom-caption-t", `${line.at}s`);
+            stages[0]!.append(shown);
+            captionLines.add(shown);
           }
           return;
         }

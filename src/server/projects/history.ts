@@ -15,6 +15,7 @@ import { realpath } from "node:fs/promises";
 import { dirname, relative, sep } from "node:path";
 import { z } from "zod";
 import { HttpError } from "../../shared/errors";
+import { CaptionTimesSchema } from "../../shared/captionLines";
 import {
   inFreezeAssets,
   inMediaTrash,
@@ -55,6 +56,7 @@ export const HistoryRequestSchema = z.strictObject({
   requestId: z.uuid().optional(),
   withEntries: z.array(z.string().min(1).max(128)).min(1).max(100).optional(),
   composition: z.string().min(1).max(1024).optional(),
+  captionTimes: CaptionTimesSchema,
 });
 
 type Direction = "undo" | "redo";

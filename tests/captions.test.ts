@@ -6,6 +6,7 @@ import { parseSourceDocument } from "@hyperframes/studio-server";
 import { z } from "zod";
 import { CaptionsViewSchema } from "../src/shared/captions";
 import {
+  TranscriptEditSchema,
   TranscriptImportedSchema,
   TranscriptListSchema,
   TranscriptSchema,
@@ -21,6 +22,11 @@ import { createCaptionRoutes } from "../src/server/captions/routes";
 import { createLinter } from "../src/server/hyperframes/lint";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
+import { NearbyCaptionsSchema } from "../src/shared/captionLines";
+import type { NearbyCaptions } from "../src/shared/captionLines";
+import { nearbyCaptions } from "../src/server/captions/nearby";
+import { captionLinesAt } from "../src/client/edit/nearbyCaptions";
+import { createProjectRoutes } from "../src/server/projects/routes";
 import { projectFixture } from "./project-fixture";
 
 const source = `<!doctype html><html><head></head><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="12"><video id="talk" class="clip" src="talk.mp4" data-start="0" data-duration="12" data-track-index="0"></video></main></body></html>`;
@@ -347,6 +353,88 @@ test("captions follow script cuts in the same undo step, and keep a corrected wo
     expect(
       await Bun.file(join(project.path, "compositions/captions.html")).exists(),
     ).toBe(false);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a Script cut and its Undo answer with the caption line to show at the playhead", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  fixture.app.route(
+    "/history",
+    createProjectRoutes(
+      fixture.store,
+      fixture.review,
+      undefined,
+      undefined,
+      createTimelineRoutes(fixture.store, fixture.review).timelineSnapshot,
+    ),
+  );
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const cutWords = (ids: string[], captionTimes: number[]) =>
+      json(`/transcripts/${transcript.id}/cuts`, "POST", {
+        wordIds: ids,
+        action: "cut",
+        captionTimes,
+      });
+    const undo = async (captionTimes: number[]) => {
+      const response = await fixture.app.request(
+        `/history/projects/${project.id}/history/undo`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ composition: "index.html", captionTimes }),
+        },
+      );
+      return z
+        .object({ nearbyCaptions: NearbyCaptionsSchema })
+        .parse(await response.json()).nearbyCaptions;
+    };
+    const at = async (captions: NearbyCaptions, seconds: number) => {
+      const view = TimelineViewSchema.parse(await json("/timeline"));
+      return captionLinesAt(captions, view, seconds * 30)?.map(
+        ({ html, at }) => [
+          html && parseSourceDocument(html).document.body.textContent,
+          Number(at.toFixed(3)),
+        ],
+      );
+    };
+
+    const { nearbyCaptions } = TranscriptEditSchema.parse(
+      await cutWords(["w1", "w2", "w3", "w4", "w5"], [5]),
+    );
+    const { cues } = CaptionsViewSchema.parse(
+      ((await json("/captions")) as { captions: unknown[] }).captions[0],
+    );
+    expect(cues).toMatchObject([{ start: 3, text: "Keep going" }]);
+    expect(await at(nearbyCaptions!, 4)).toEqual([["Keep going", 1]]);
+
+    const back = await undo([4]);
+    expect(await at(back, 4.5)).toEqual([["Cut this", 0.5]]);
+    // Between two lines there is no caption, and the next words are there to go on to.
+    expect(await at(back, 3.5)).toEqual([[null, 0]]);
+    expect(await at(back, 7.5)).toEqual([["Keep going", 0.5]]);
+
+    // The preview draws one line per file, so captions split over two clips are left out.
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "split", clipIds: [clipId], at: 150 }],
+    });
+    const split = TranscriptEditSchema.parse(await cutWords(["w6"], [4]));
+    expect(split.nearbyCaptions).toEqual([]);
   } finally {
     await fixture.close();
   }
@@ -2430,6 +2518,28 @@ test("a second take's captions join the first's track, one line on screen at the
       false,
       false,
     ]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a caption line sent with an edit stops where its take's captions end and the next take's begin", async () => {
+  const { fixture, project, view } = await twoTakes(8);
+  try {
+    const cut = await view();
+    const sent = await nearbyCaptions(
+      project,
+      cut.composition,
+      cut.timeline,
+      [8],
+    );
+    const shown = (frame: number) =>
+      captionLinesAt(sent, cut, frame)?.map(
+        ({ html }) =>
+          html && parseSourceDocument(html).document.body.textContent,
+      );
+    expect(shown(245)).toEqual([expect.any(String), null]);
+    expect(shown(246)).toEqual([null, expect.any(String)]);
   } finally {
     await fixture.close();
   }
