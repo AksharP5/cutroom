@@ -65,7 +65,14 @@ import { nextExportName } from "../hyperframes/exportName";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { listMedia } from "./media";
-import { mediaUses, relinkMedia, removeMedia, renameMedia } from "./mediaFiles";
+import {
+  emptyTrash,
+  mediaUses,
+  relinkMedia,
+  removeMedia,
+  renameMedia,
+  trashSize,
+} from "./mediaFiles";
 import { ReviewFileError, addAnnotation, reviewPosition } from "./review";
 import type { ReviewService } from "./review";
 import { ProjectFolderChangedError, readSource } from "./store";
@@ -452,6 +459,16 @@ export function createProjectRoutes(
         409,
       );
     return c.json(result);
+  });
+  api.get("/projects/:id/media/trash", async (c) =>
+    c.json(await trashSize(await store.get(c.req.param("id")))),
+  );
+  api.delete("/projects/:id/media/trash", async (c) => {
+    if (c.req.header(AGENT_HEADER) !== undefined)
+      throw new HttpError(403, "Only the owner can empty a project's trash.");
+    const project = await store.get(c.req.param("id"));
+    await emptyTrash(store, project);
+    return c.json(await trashSize(project));
   });
   api.get("/projects/:id/source", async (c) =>
     c.json(
