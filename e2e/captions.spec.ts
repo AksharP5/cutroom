@@ -331,7 +331,11 @@ const result = <T>(schema: z.ZodType<T>, value: unknown) => {
     .parse(value).structuredContent.result;
 };
 
-/** How far red stands above blue in the caption band: the yellow highlight raises it. */
+/**
+ * How far red stands above blue in the caption band: the yellow highlight raises it. The band turns
+ * to RGB before it shrinks, because some FFmpeg builds read a BT.709 video as BT.601 when one step
+ * does both and shrinks it this far.
+ */
 const warmth = async (path: string, frames: number[] = [0]) => {
   const { stdout } = await promisify(execFile)(
     "ffmpeg",
@@ -341,7 +345,7 @@ const warmth = async (path: string, frames: number[] = [0]) => {
       "-i",
       path,
       "-vf",
-      `select=${frames.map((frame) => `eq(n\\,${frame})`).join("+")},${BAND},scale=1:1:flags=area,format=rgb24`,
+      `select=${frames.map((frame) => `eq(n\\,${frame})`).join("+")},${BAND},format=rgb24,scale=1:1:flags=area`,
       "-fps_mode",
       "passthrough",
       "-f",
