@@ -262,6 +262,7 @@ export async function renderForegroundBatch(input: {
         entryFile,
         fps,
         quality,
+        browsers,
         scratchDir: batchScratchDir,
         overlays: uncached.map(({ index, span, outputPath }) => ({
           index,
