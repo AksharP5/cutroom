@@ -162,6 +162,72 @@ function DiscardTake({
   );
 }
 
+function TakeActions({ session }: { session: VoiceoverSession }) {
+  const [discarding, setDiscarding] = useState(false);
+  return (
+    <>
+      <div className="vo-actions">
+        <button className="primary-button" onClick={session.retry}>
+          Retry save
+        </button>
+        <button className="secondary-button" onClick={session.download}>
+          Download take
+        </button>
+        <button
+          className="secondary-button vo-discard"
+          onClick={() => {
+            setDiscarding(true);
+            void session.discardUnsaved().finally(() => setDiscarding(false));
+          }}
+        >
+          Discard take
+        </button>
+      </div>
+      {discarding && <DiscardTake session={session} source="unsaved" />}
+    </>
+  );
+}
+
+/** Its track may not exist yet, or not on the open timeline, so a take is recovered from here too. */
+export function UnsavedTake({ session }: { session: VoiceoverSession }) {
+  const { state, error } = useStore(session.store);
+  const panel = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ right: 0, top: 0 });
+  if (state.kind !== "save-failed") return null;
+  return (
+    <>
+      <button
+        className="text-button vo-discard"
+        onClick={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          setPosition({
+            right: window.innerWidth - box.right,
+            top: box.bottom + 4,
+          });
+          panel.current?.showPopover();
+          panel.current
+            ?.querySelector("button")
+            ?.focus({ preventScroll: true });
+        }}
+      >
+        Unsaved take
+      </button>
+      <div
+        ref={panel}
+        popover="auto"
+        role="dialog"
+        aria-label="Unsaved voiceover take"
+        className="vo-input-panel"
+        style={position}
+      >
+        <strong>Unsaved voiceover take</strong>
+        {error && <p role="alert">{error}</p>}
+        <TakeActions session={session} />
+      </div>
+    </>
+  );
+}
+
 export function VoiceoverRecordMark({
   session,
 }: {
@@ -291,20 +357,7 @@ export function VoiceoverHeader({
         )}
         {error && <p role="alert">{error}</p>}
         {active && state.kind === "save-failed" ? (
-          <div className="vo-actions">
-            <button className="primary-button" onClick={session.retry}>
-              Retry save
-            </button>
-            <button className="secondary-button" onClick={session.download}>
-              Download take
-            </button>
-            <button
-              className="secondary-button vo-discard"
-              onClick={session.discardUnsaved}
-            >
-              Discard take
-            </button>
-          </div>
+          <TakeActions session={session} />
         ) : (
           <button
             className="primary-button"
@@ -321,7 +374,6 @@ export function VoiceoverHeader({
             )}
           </button>
         )}
-        {active && <DiscardTake session={session} source="unsaved" />}
       </div>
     </>
   );
