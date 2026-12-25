@@ -3680,6 +3680,9 @@ button.chat-steps[data-finished]:hover {
   font-stretch: var(--stretch-code);
   font-size: var(--type-2xs);
 }
+.file-location + .inline-error {
+  margin: 0 var(--modal-inset) var(--space-3);
+}
 .file-list {
   min-height: 210px;
   max-height: 400px;

@@ -89,6 +89,7 @@ test("the Library tab browses, filters and adds items as clips, and Undo takes t
   ).toBeVisible();
   await search.press("Escape");
   await expect(rows).toHaveCount(LIBRARY_SIZE);
+  await expect(rows.first().locator("img")).toBeVisible();
 
   await page.getByRole("combobox", { name: "Category" }).click();
   await page.getByRole("option", { name: "Lower thirds" }).click();
