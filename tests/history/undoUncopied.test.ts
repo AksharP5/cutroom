@@ -155,6 +155,28 @@ describe("undoing a change that made or replaced media", () => {
       expect(readFileSync(join(projectDir, name)).equals(bytes)).toBe(true);
   });
 
+  it("holds no second copy of a moved video once Undo or Redo has put it back", async () => {
+    const { history, media, projectDir, historyRoot } = await project();
+    const bytes = Buffer.alloc(2 * MiB, 11);
+    const trash = join(projectDir, "trash.mp4");
+    const aside = join(historyRoot, history.projectId, "aside");
+    const held = () =>
+      existsSync(aside)
+        ? readdirSync(aside).flatMap((shard) => readdirSync(join(aside, shard)))
+        : [];
+    await change(history, "Place join", () => writeFileSync(media, bytes));
+    let entry = await change(history, "Remove join", () =>
+      renameSync(media, trash),
+    );
+    for (const at of [media, trash, media]) {
+      const result = await history.undo(entry.id, { who: you });
+      expect(result).toMatchObject({ ok: true });
+      entry = result.ok ? result.entry! : entry;
+      expect(readFileSync(at).equals(bytes)).toBe(true);
+      expect(held()).toEqual([]);
+    }
+  });
+
   it("takes back a rename of a video, so the file is back at its old name, and redo renames it again", async () => {
     const { history, media, projectDir } = await project();
     const bytes = Buffer.alloc(2 * MiB, 10);
