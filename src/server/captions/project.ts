@@ -73,6 +73,9 @@ export const CAPTIONS_TRACK_KIND = "captions";
  */
 const SLIVER = { seconds: 0.05, share: 0.25 };
 
+/** Before 25 December 2026, a short word that played whole was left out too. */
+const EARLIER_SLIVER: typeof SLIVER = { seconds: 0.05, share: Infinity };
+
 /** A captions clip in a composition and the file it plays. */
 export interface PlacedCaptions {
   clipId: string;
@@ -279,6 +282,7 @@ const playedWords = (
   view: TranscriptView,
   edits: ReadonlyMap<string, string>,
   duration: number,
+  sliver = SLIVER,
 ) =>
   view.words
     .flatMap((word) =>
@@ -287,7 +291,7 @@ const playedWords = (
       word.timelineStart === null ||
       word.timelineEnd === null ||
       word.timelineEnd - word.timelineStart <
-        Math.min(SLIVER.seconds, (word.end - word.start) * SLIVER.share)
+        Math.min(sliver.seconds, (word.end - word.start) * sliver.share)
         ? []
         : [
             {
@@ -312,8 +316,9 @@ export function layoutCaptions(
   composition: { fps: Fps; width: number; height: number; duration: number },
   wordTransforms: Captions["wordTransforms"] = {},
   layout: CaptionLayout = {},
+  sliver = SLIVER,
 ) {
-  const words = playedWords(view, edits, composition.duration);
+  const words = playedWords(view, edits, composition.duration, sliver);
   const groups = groupWords(words, composition, layout).map((group) => ({
     ...group,
     end: Math.min(group.end, composition.duration),
@@ -555,16 +560,19 @@ function handEditsOf(
   if (asLaidOut.get(placed.captions) === transcript.words) return [];
   const ours =
     ownLines(placed, transcript) ||
-    sameCaptions(
-      layoutCaptions(
-        transcriptView(transcript, timeline),
-        placed.captions.style,
-        captionEdits(placed.captions, transcript),
-        composition,
-        placed.captions.wordTransforms,
-        placed.captions.layout,
-      ).captions,
-      placed.captions,
+    [SLIVER, EARLIER_SLIVER].some((sliver) =>
+      sameCaptions(
+        layoutCaptions(
+          transcriptView(transcript, timeline),
+          placed.captions.style,
+          captionEdits(placed.captions, transcript),
+          composition,
+          placed.captions.wordTransforms,
+          placed.captions.layout,
+          sliver,
+        ).captions,
+        placed.captions,
+      ),
     );
   const edits = [
     ...(ours ? [] : (["lines"] as const)),

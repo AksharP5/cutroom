@@ -1,15 +1,8 @@
 import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import {
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  stat,
-  unlink,
-} from "node:fs/promises";
+import { lstat, open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { runFfprobe } from "@hyperframes/engine";
 import {
   collectSubCompositionSrcs,
@@ -564,7 +557,7 @@ export async function overlayCache(
       restoreSourcePart(cached, output, fresh, valid),
     async save(output: string) {
       if ((await stat(output)).size > maxBytes) return;
-      await mkdir(dir, { recursive: true });
+      await mkdirWithinProjectAsync(layer.projectDir, dir);
       await saveSourcePart(output, cached, fresh, valid);
       await prune(dir);
     },

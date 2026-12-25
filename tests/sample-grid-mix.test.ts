@@ -223,6 +223,67 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
+  "a recording razored into hundreds of pieces mixes to the uncut recording's samples, late in the timeline too",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "many-cuts-mix-"));
+    try {
+      await writeFile(join(dir, "scene.html"), "");
+      const pieces = 240;
+      const edges = [0];
+      for (let i = 0; i < pieces; i++) edges.push(edges[i]! + 1 + (i % 4));
+      // Both edges of the take are whole samples: 600 frames, 40 s into the timeline.
+      const frames = edges.at(-1)!;
+      const lead = 1200;
+      const length = Math.round(frames * 1601.6);
+      const raw = Buffer.alloc((length + 48_000) * 4);
+      for (let i = 0; i < raw.length / 4; i++) {
+        raw.writeInt16LE(readSample(i), i * 4);
+        raw.writeInt16LE(readSample(i), i * 4 + 2);
+      }
+      await writeFile(join(dir, "source.raw"), raw);
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "s16le",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-i",
+        join(dir, "source.raw"),
+        join(dir, "source.wav"),
+      ]);
+      const cut = await mixed(
+        dir,
+        "cut",
+        ntsc,
+        lead + frames,
+        edges
+          .slice(0, -1)
+          .map((from, i) =>
+            audio(
+              `piece-${i}`,
+              seconds(lead + from).toFixed(6),
+              `data-duration="${seconds(edges[i + 1]! - from).toFixed(6)}"`,
+              seconds(from).toFixed(6),
+            ),
+          )
+          .join(""),
+      );
+      const start = Math.round(lead * 1601.6);
+      expect(cut.length).toBe(start + length);
+      expect(cut.subarray(0, start).every((sample) => sample === 0)).toBe(true);
+      expectSource(cut, start, start + length, -start);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
   "S1 AAC audio-only through-cuts match the decoded source at zero sample lag",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "aac-cuts-"));

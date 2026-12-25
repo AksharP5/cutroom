@@ -663,11 +663,12 @@ test("one scene instance owns its overrides, including guarded MCP saves", async
         .parse(
           await client.callTool({
             name,
-            arguments: { projectId: f.project.id, clipId: "left", ...args },
+            arguments: { projectId: f.project.id, ...args },
           }),
         );
     const initial = SceneVariablesSchema.parse(
-      (await call("variables_instance_read", {})).structuredContent?.result,
+      (await call("variables_instance_read", { clipId: "left" }))
+        .structuredContent?.result,
     );
     expect(initial.scene).toBe("scenes/title.html");
     expect(initial.values).toEqual({});
@@ -695,6 +696,7 @@ test("one scene instance owns its overrides, including guarded MCP saves", async
     const saved = SceneVariablesSchema.parse(
       (
         await call("variables_instance_set", {
+          clipId: "left",
           id: "art",
           value: "art/next%232.svg",
           expectedVersion: committed.version,
@@ -742,6 +744,7 @@ test("one scene instance owns its overrides, including guarded MCP saves", async
     const reset = SceneVariablesSchema.parse(
       (
         await call("variables_instance_set", {
+          clipId: "left",
           id: "art",
           value: null,
           expectedVersion: saved.version,

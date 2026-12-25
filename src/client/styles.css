@@ -3133,7 +3133,7 @@ button.chat-steps[data-finished]:hover {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 6px var(--space-1);
   position: sticky;
   top: 0;
   z-index: 1;
@@ -3229,6 +3229,7 @@ button.chat-steps[data-finished]:hover {
   outline-offset: calc(-1 * var(--focus-ring-width));
 }
 .transcript-words button.word-selected {
+  border-radius: 0;
   background: var(--text-primary);
   box-shadow:
     -0.2em 0 var(--text-primary),
@@ -3291,6 +3292,11 @@ button.chat-steps[data-finished]:hover {
   display: flex;
   align-items: center;
   gap: 2px;
+}
+.script-tighten > span {
+  padding-left: 6px;
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
 }
 /* A well on the float bar takes a ring, as the caption field beside it does. */
 .script-tighten .inspector-cell {

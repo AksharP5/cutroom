@@ -296,11 +296,7 @@ export async function alignRangeAudio(input: {
 }) {
   input.signal?.throwIfAborted();
   let soundPath = planned?.soundPath;
-  if (!soundPath) {
-    if (!input.audioPath) {
-      await copyFile(input.videoPath, input.outputPath);
-      return;
-    }
+  if (!soundPath && input.audioPath) {
     soundPath = `${input.videoPath}.sound${extname(input.outputPath)}`;
     await encodeRangeSound({
       ...input,
@@ -309,18 +305,28 @@ export async function alignRangeAudio(input: {
       outputPath: soundPath,
     });
   }
+  // FFmpeg labels the joined parts "left" or "center", by what drew each, though all keep the
+  // footage's own chroma samples.
+  const relabel = input.outputPath.toLowerCase().endsWith(".mp4")
+    ? ["-bsf:v", "h264_metadata=chroma_sample_loc_type=0"]
+    : [];
+  if (!soundPath && !relabel.length) {
+    await copyFile(input.videoPath, input.outputPath);
+    return;
+  }
   const result = await runFfmpeg(
     [
-      ...["-i", input.videoPath, "-i", soundPath],
-      ...["-map", "0:v:0", "-map", "1:a:0", "-c", "copy"],
+      ...["-i", input.videoPath, ...(soundPath ? ["-i", soundPath] : [])],
+      ...["-map", "0:v:0", ...(soundPath ? ["-map", "1:a:0"] : [])],
+      ...["-c", "copy", ...relabel],
       ...(isWebm(input.outputPath)
         ? []
-        : [...movieClock, "-movflags", "+faststart"]),
+        : [...(soundPath ? movieClock : []), ...["-movflags", "+faststart"]]),
       "-y",
       input.outputPath,
     ],
     { signal: input.signal },
   );
   if (!result.success)
-    throw new Error(`Range audio alignment failed: ${result.stderr}`);
+    throw new Error(`Joining the picture and sound failed: ${result.stderr}`);
 }

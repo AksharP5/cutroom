@@ -181,6 +181,57 @@ test("captions keep short words, at double speed too, and leave out what a cut l
   }
 });
 
+test("captions written before short words were kept still follow a script cut, and gain those words", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const path = join(project.path, "index.html");
+    await writeFile(
+      path,
+      (await readFile(path, "utf8")).replace(
+        'data-start="0" data-duration="12"',
+        'data-start="0" data-duration="6" data-playback-rate="2"',
+      ),
+    );
+    const spoken = [
+      { id: "w1", text: "It", start: 1, end: 1.4 },
+      { id: "w2", text: "costs", start: 1.4, end: 1.9 },
+      { id: "w4", text: "lot.", start: 1.96, end: 2.5 },
+      { id: "w5", text: "Really.", start: 4, end: 4.6 },
+    ];
+    const { id } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words: spoken,
+      }),
+    );
+    await json("/captions", "POST", { action: "generate", transcriptId: id });
+    // The earlier file never had the short word, which its transcript holds.
+    const metadata = join(project.path, "cutroom.json");
+    const saved = JSON.parse(await readFile(metadata, "utf8"));
+    saved.transcripts[0].words.splice(2, 0, {
+      id: "w3",
+      text: "a",
+      start: 1.9,
+      end: 1.96,
+    });
+    await writeFile(metadata, JSON.stringify(saved));
+    const read = async () =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json("/captions")).captions[0]!;
+    expect((await read()).handEdits).toEqual([]);
+    await json(`/transcripts/${id}/cuts`, "POST", {
+      action: "cut",
+      wordIds: ["w5"],
+    });
+    const { cues, stale } = await read();
+    expect(cues.map(({ text }) => text)).toEqual(["It costs a lot."]);
+    expect(stale).toBe(false);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("captions follow script cuts in the same undo step, and keep a corrected word", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
