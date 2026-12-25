@@ -518,6 +518,37 @@ test("a look above a title grades the title with its footage, and one below grad
   ]);
 });
 
+test("a vignette over everything exports from the source, and one beneath a title needs the browser", () => {
+  const vignette = (track: number) =>
+    `<div id="look${track}" class="clip" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-adjustment data-color-grading="{&quot;details&quot;:{&quot;vignette&quot;:0.4}}"></div>`;
+  const title = titleAttributes(defaultTitle(fps), fps)
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  const runs = (tracks: number[], page = "#000", scale = "") => {
+    const plan = planDirectExport(
+      `<!doctype html><html><head><style>body{background:${page}}</style>${trackStackingStyle("main", [0, 2, ...tracks].sort())}${titleStyle([])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover${scale}"></video><div id="name" class="clip" data-start="1" data-duration="1" data-track-index="2"${title}>Name</div>${tracks.map(vignette).join("")}</main></body></html>`,
+      fps,
+      null,
+    );
+    return ("reason" in plan ? plan.captures! : plan.segments).map((run) =>
+      run.kind === "source"
+        ? [run.vignette?.vignette, run.overlays?.join()]
+        : run.reason,
+    );
+  };
+  const browser = "The vignette needs the composited picture";
+  const direct = [
+    [0.4, undefined],
+    [0.4, "name"],
+  ];
+  expect(runs([3])).toEqual(direct);
+  expect(runs([1])).toEqual([[0.4, undefined], browser]);
+  expect(runs([1, 3])).toEqual([browser]);
+  expect(runs([3], "#000", ";scale:0.8")).toEqual(direct);
+  // The browser darkens the picture and leaves the page colour around it alone.
+  expect(runs([3], "#fff", ";scale:0.8")).toEqual([browser]);
+});
+
 const video = (attributes = "", style = "") =>
   `<video id="v" src="v.mp4" muted data-start="0" data-duration="2" data-media-start="1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain${style}"${attributes}></video>`;
 const page = ({

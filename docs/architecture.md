@@ -44,7 +44,7 @@ The preview can draw scrub proxy frames while the playhead moves, then seek the 
 
 ### Colour grading
 
-Cutroom edits the colour controls in HyperFrames' `data-color-grading` attribute and keeps the other settings on the original clip. Explicit values override preset defaults, including a reset to zero. Direct export bakes colour corrections into a LUT. The viewer draws the vignette after the colour mix. When the vignette is the last stage on full-frame footage, direct MP4 export reuses a mask of the same shape. More complex composites and effects such as grain and scanlines use HyperFrames capture.
+Cutroom edits the colour controls in HyperFrames' `data-color-grading` attribute and keeps the other settings on the original clip. Explicit values override preset defaults, including a reset to zero. Direct export bakes colour corrections into a LUT. The viewer draws the vignette after the colour mix. When the vignette comes last, over the whole frame, direct MP4 export draws the footage, titles and dissolves first and then darkens them with a mask of the same shape. A vignette beneath a title or during a zoom, and effects such as grain and scanlines, use HyperFrames capture.
 
 ### Editing proxies
 
