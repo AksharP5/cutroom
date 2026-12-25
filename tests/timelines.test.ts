@@ -673,6 +673,36 @@ test("undoing a duplicate passes later edits in other timelines, and stops at ed
   expect(await exists(again.composition)).toBe(true);
 });
 
+test("a blocked undo of a duplicate names every later edit in its way", async () => {
+  const copy = await duplicate({ name: "Cut" });
+  await commands(copy.composition, [
+    { type: "setMarker", frame: 30, name: "Beat" },
+    { type: "setClip", clipId: "talk", opacity: 0.5 },
+  ]);
+  await commands("index.html", [
+    { type: "setClip", clipId: "talk", opacity: 0.4 },
+  ]);
+  await commands("index.html", [
+    {
+      type: "insert",
+      track: 1,
+      at: 0,
+      clip: { kind: "composition", src: copy.composition, duration: 30 },
+    },
+  ]);
+  const entries = await historyEntries();
+  const [edited, , placed] = entries.slice(-3).map(({ id }) => id);
+  const refused = await fixture.request(
+    `/projects/${project.id}/history/undo`,
+    "POST",
+    { entryId: copy.historyId },
+  );
+  expect(refused.status).toBe(409);
+  const { conflict } = await refused.json();
+  expect(conflict.newer).toEqual([edited, placed]);
+  expect(conflict.undoTogether).toBeUndefined();
+});
+
 test("an agent undoes its own duplicate after the owner edited another timeline", async () => {
   const server = Bun.serve({
     hostname: "127.0.0.1",
