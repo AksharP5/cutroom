@@ -46,7 +46,7 @@ import {
 } from "../timeline/composition.ts";
 import {
   declaredFonts,
-  titleStyle,
+  writtenTitleStyle,
   TITLE_ATTRIBUTE,
 } from "../timeline/titles.ts";
 import { staticPageStyle, titleChanges } from "./foregroundTitle.ts";
@@ -342,6 +342,8 @@ export function activeContent(root: Element): string | undefined {
 
 export const attribute = (element: Element, name: string) =>
   element.attrs.find((entry) => entry.name === name)?.value;
+export const attributes = (element: Element) =>
+  Object.fromEntries(element.attrs.map(({ name, value }) => [name, value]));
 export const elements = (node: DefaultTreeAdapterTypes.ParentNode) =>
   node.childNodes.filter(defaultTreeAdapter.isElementNode);
 /** Script marks where a transcript's clip sat with an empty template, which draws nothing. */
@@ -1098,8 +1100,9 @@ export function planDirectExport(
         attribute(element, "data-composition-id") !== undefined,
     ),
   );
+  const fonts = new Set(declaredFonts(html));
   const titleSheet = overlayClips.size
-    ? titleStyle([], declaredFonts(html))
+    ? writtenTitleStyle(html, rootElements.map(attributes), fps)
     : undefined;
   const trackLayer =
     "<style data-cutroom-track-layer>@layer cutroom-tracks;</style>";
@@ -1415,7 +1418,7 @@ export function planDirectExport(
         reason: `The motion on "${name}" needs the browser`,
       });
     if (overlay && attribute(element, "data-composition-src") === undefined) {
-      const title = titleChanges(element, fps);
+      const title = titleChanges(element, fps, fonts);
       blurMoves(
         name,
         first,

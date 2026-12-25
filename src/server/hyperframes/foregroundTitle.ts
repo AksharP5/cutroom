@@ -3,13 +3,21 @@ import { defaultTreeAdapter, parse, serialize } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { layerHtml } from "../resolve/layers.ts";
 import { parseComposition } from "../timeline/composition.ts";
-import { readTitle, titleAttributes } from "../timeline/titles.ts";
+import {
+  declaredFonts,
+  readTitle,
+  titleAttributes,
+} from "../timeline/titles.ts";
 import { emptyTimelineSettings } from "../../shared/timeline/schema.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import { frameTime } from "../../shared/timeline/time.ts";
 
 type Element = DefaultTreeAdapterTypes.Element;
-export function foregroundId(element: Element, fps: Fps): string | undefined {
+export function foregroundId(
+  element: Element,
+  fps: Fps,
+  fonts: ReadonlySet<string>,
+): string | undefined {
   const attrs = Object.fromEntries(
     element.attrs.map(({ name, value }) => [name, value]),
   );
@@ -31,7 +39,7 @@ export function foregroundId(element: Element, fps: Fps): string | undefined {
     )
   )
     return;
-  const read = readTitle(attrs, fps, new Set());
+  const read = readTitle(attrs, fps, fonts);
   if (!read || "reason" in read) return;
   const fields = new Set([
     "id",
@@ -140,9 +148,16 @@ export function foregroundDocument(
   });
 }
 
-/** Whether a managed title is entering or leaving at each of its frames. Undefined for any other element. */
-export function titleChanges(element: Element, fps: Fps) {
-  if (!foregroundId(element, fps)) return;
+/**
+ * Whether a managed title is entering or leaving at each of its frames. Undefined for any other
+ * element, and for a title whose font isn't one of the document's own `fonts`.
+ */
+export function titleChanges(
+  element: Element,
+  fps: Fps,
+  fonts: ReadonlySet<string>,
+) {
+  if (!foregroundId(element, fps, fonts)) return;
   const attrs = Object.fromEntries(
     element.attrs.map(({ name, value }) => [name, value]),
   );
@@ -174,7 +189,8 @@ export function titleMotion(html: string, id: string, fps: Fps) {
     }
   };
   const element = find(parse(html));
-  const changes = element && titleChanges(element, fps);
+  const changes =
+    element && titleChanges(element, fps, new Set(declaredFonts(html)));
   if (!changes) return;
   const attrs = Object.fromEntries(
     element.attrs.map(({ name, value }) => [name, value]),
