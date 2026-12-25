@@ -83,3 +83,31 @@ test("export plays the literal %20 file a sibling reference names, not the file 
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("export gives each piece of razored captions only the lines it shows", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cutroom-razored-captions-"));
+  const project = join(dir, "project");
+  try {
+    await mkdir(project);
+    const line = (id: number, start: number) =>
+      `<div id="captions-line-${id}" class="caption-group clip" data-start="${start}" data-duration="1" style="--l:1s"><span class="caption-word">Line ${id}</span></div>`;
+    await writeFile(
+      join(project, "captions.html"),
+      `<template><div data-composition-id="captions" data-width="320" data-height="180" data-duration="4" data-cutroom-captions="1"><div class="caption-stage">${line(1, 0)}\n${line(2, 1.5)}\n${line(3, 3)}</div></div></template>`,
+    );
+    const piece = (id: string, start: number) =>
+      `<div id="${id}" class="clip" data-composition-id="captions" data-composition-src="captions.html" data-start="${start}" data-duration="2" data-playback-start="${start}" data-track-index="0"></div>`;
+    await writeFile(
+      join(project, "index.html"),
+      `<main data-composition-id="main" data-width="320" data-height="180" data-duration="4">${piece("one", 0)}${piece("two", 2)}</main>`,
+    );
+    expect((await compile(dir)).html!.match(/Line \d/g)).toEqual([
+      "Line 1",
+      "Line 2",
+      "Line 2",
+      "Line 3",
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);

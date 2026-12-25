@@ -1546,8 +1546,9 @@ function inlineSubCompositions(
         const file = resolveCompositionFile(projectDir, srcPath, assetRoot);
         return file && relative(projectDir, file).split(sep).join("/");
       },
-      resolveHtml: (srcPath: string) => {
-        const compHtml = resolveMountHtml(srcPath);
+      resolveHtml: (srcPath: string, host: Element) => {
+        const source = resolveMountHtml(srcPath);
+        const compHtml = source && (renderHost().transformMount?.(source, host) ?? source);
         if (compHtml) budget.charge(srcPath, Buffer.byteLength(compHtml));
         return compHtml;
       },

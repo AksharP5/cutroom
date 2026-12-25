@@ -1,5 +1,5 @@
-// Modified by Cutroom to canonicalize mount sources, refuse circular mounts, and give hosts
-// introduced by inlining their own runtime composition ids.
+// Modified by Cutroom to canonicalize mount sources, refuse circular mounts, give hosts
+// introduced by inlining their own runtime composition ids, and read each source for its host.
 import {
   SVG_REFERENCE_ALIASES_ATTR,
   dropAuthoredSvgReferenceAliases,
@@ -220,10 +220,11 @@ const reaches = (host: Element, selector: string) => {
 
 export interface InlineSubCompositionsOptions {
   /**
-   * Resolve the HTML content for a sub-composition given its `data-composition-src` value.
+   * Resolve the HTML content for a sub-composition given its `data-composition-src` value and the
+   * host that mounts it, already timed and given its runtime composition id.
    * Return `null` when the file cannot be found.
    */
-  resolveHtml: (srcPath: string) => string | null;
+  resolveHtml: (srcPath: string, host: Element) => string | null;
 
   /** Canonicalize a mount's source before resolving its HTML and rebasing its assets. */
   resolveSourcePath?: (srcPath: string, parentPath?: string) => string | null;
@@ -506,7 +507,7 @@ export function inlineSubCompositions(
       continue;
     }
 
-    const compHtml = resolveHtml(src);
+    const compHtml = resolveHtml(src, hostEl);
     // Shared with lint + render pre-flight (@hyperframes/parsers'
     // subCompositionValidity.ts) so all three callers agree on what counts
     // as a usable sub-composition file. This path stays intentionally

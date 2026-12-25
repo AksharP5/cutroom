@@ -8,6 +8,7 @@ import type {
   RenderHost,
   RenderProgress,
 } from "@hyperframes/engine/render-host";
+import { mountedCaptions } from "../captions/mounted.ts";
 import { projectPath } from "../projects/path.ts";
 import { rebasePreviewSceneSources } from "../projects/sceneSources.ts";
 import { HttpError } from "../../shared/errors.ts";
@@ -376,6 +377,7 @@ export function registerRenderIsolation(
           )
         : html;
     },
+    transformMount: mountedCaptions,
     transformCompiledHtml: async (html, projectDir, entryFile, variables) => {
       const { rebaseCompiledImageVariables } =
         await import("./imageVariables.ts");
