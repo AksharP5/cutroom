@@ -3095,6 +3095,44 @@ test("a restore never plays a moment of the bed twice, wherever its later pieces
   }
 });
 
+test("words cut in Script stay cut when B-roll over them gets longer, until Script restores them", async () => {
+  const { service, fixture, project, commands, view, edit, track } =
+    await wordsProject(
+      "B-roll over a cut",
+      `<video id="roll" src="broll.mp4" muted data-start="8" data-duration="2" data-track-index="2" data-media-start="2"></video>`,
+    );
+  const end = (to: number) =>
+    commands([{ type: "trim", clipId: "roll", edge: "end", to, ripple: true }]);
+  try {
+    await writeFile(join(project.path, "broll.mp4"), "media");
+    await edit("cut", "w10", "w11");
+    const cut = [
+      [0, 300, 0],
+      [300, 543, 357],
+    ];
+    expect(await track(0)).toEqual(cut);
+    expect((await view()).cutWords).toEqual({ "footage.mp4": [[10, 11.9]] });
+
+    // What a trim takes is saved with the project, so a later one can give it back.
+    await end(270);
+    expect((await view()).takenByRipple).toEqual({ "footage.mp4": [[9, 10]] });
+    await end(300);
+    expect(await track(0)).toEqual(cut);
+    expect((await view()).takenByRipple).toBeUndefined();
+
+    await end(345);
+    expect(await track(1)).toEqual([
+      [0, 300, 0],
+      [345, 543, 357],
+    ]);
+    await edit("restore", "w10", "w11");
+    expect((await track(1))[0]).toEqual([0, 357, 0]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("a restore names a gap only where it leaves empty frames the track played through", async () => {
   const pieces = await wordsProject("Bed in pieces");
   const later = await wordsProject("Later piece");

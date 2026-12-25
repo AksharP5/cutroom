@@ -1175,6 +1175,81 @@ test("a ripple extension keeps picture and sound in step: what is linked to a tr
   });
 });
 
+test("time a ripple opens never plays words cut from another track, and trimming back gives what it took", () => {
+  const media = { sourceDuration: 60 };
+  const sound = { ...media, kind: "audio" as const };
+  // The talk is cut from 3 s to 5 s and after 10 s, and B-roll ends 10 frames past the first cut.
+  const cut: Timeline = {
+    ...timeline([
+      clip("p1", 0, 0, 90, { ...media, link: "L1" }),
+      clip("p2", 0, 90, 150, { ...media, mediaStart: 5, link: "L2" }),
+      clip("s1", 1, 0, 90, { ...sound, link: "L1" }),
+      clip("s2", 1, 90, 150, { ...sound, mediaStart: 5, link: "L2" }),
+      clip("roll", 2, 40, 60, { ...media, src: "roll.mp4" }),
+      clip("bed", 3, 0, 240, { ...sound, src: "music.wav" }),
+    ]),
+    cutWords: {
+      "talk.mp4": [
+        [3, 5],
+        [10, 12],
+      ],
+    },
+  };
+  const end = (to: number): CommandInput => ({
+    type: "trim",
+    clipId: "roll",
+    edge: "end",
+    to,
+    ripple: true,
+  });
+  const played = (state: Timeline, track: number) =>
+    state.clips
+      .filter((item) => item.track === track)
+      .toSorted((a, b) => a.start - b.start)
+      .map((item) => [item.start, item.duration, item.mediaStart]);
+
+  const notices: string[] = [];
+  const longer = applyAll(cut, [CommandSchema.parse(end(160))], {
+    newId: countingIds,
+    onNotice: (notice) => notices.push(notice),
+  });
+  const held = [
+    [0, 90, 0],
+    [90, 10, 5],
+    [160, 140, 5.333333],
+  ];
+  expect(played(longer, 0)).toEqual(held);
+  expect(played(longer, 1)).toEqual(held);
+  expect(played(longer, 3)).toEqual([[0, 300, 0]]);
+  expect(notices).toEqual([
+    "This left V1, A1 empty for 2 s, where cut words would have come back.",
+  ]);
+
+  // The trim takes the end of one piece and the start of the next, and both come back.
+  const shorter = run(cut, end(80));
+  expect(shorter.takenByRipple).toEqual({
+    "talk.mp4": [
+      [2.666667, 3],
+      [5, 5.333333],
+    ],
+  });
+  const back = run(shorter, end(100));
+  for (const track of [0, 1, 2, 3])
+    expect(played(back, track)).toEqual(played(cut, track));
+  expect(back.takenByRipple).toBeUndefined();
+  expect(played(run(shorter, end(160)), 0)).toEqual(held);
+
+  // The clip a person lengthens, and what is linked to it, plays whatever they ask for.
+  const own = run(cut, {
+    type: "trim",
+    clipId: "p1",
+    edge: "end",
+    to: 120,
+    ripple: true,
+  });
+  expect(positions(own)).toMatchObject({ p1: [0, 0, 120], s1: [1, 0, 120] });
+});
+
 test("a ripple extension cuts a clip that can't play on all the way into its dissolve, which keeps it, and doesn't play on a file of unknown length", () => {
   const dissolve = {
     kind: "dissolve",

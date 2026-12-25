@@ -92,7 +92,7 @@ import type {
   Track,
 } from "../../shared/timeline/schema";
 import { cutMarks } from "../transcript/cuts";
-import { playedTranscript } from "../transcript/played";
+import { cutWordsOf, playedTranscript } from "../transcript/played";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { historyWho, parseInput } from "../projects/routes";
 import { sceneElements, scenesWithFootage } from "../projects/sceneSources";
@@ -829,6 +829,15 @@ export function createTimelineRoutes(
     const timelineBefore = {
       ...current.parsed.timeline,
       footageScenes: [...footageScenes],
+      // Script's Restore opens time to bring words back, so only edits sent as commands stop at them.
+      cutWords: known
+        ? undefined
+        : await cutWordsOf(
+            project,
+            composition,
+            current.document.transcripts,
+            current.parsed.timeline,
+          ),
     };
     // Each command reads and writes the source map at the clip’s current frame.
     const edited = canonicalTimeline(
@@ -1451,7 +1460,15 @@ export function createTimelineRoutes(
             fileContentVersion(html),
             timelines[composition] ?? emptyTimelineSettings(),
           ),
-          timeline: written,
+          timeline: {
+            ...written,
+            cutWords: await cutWordsOf(
+              project,
+              composition,
+              document.transcripts,
+              written,
+            ),
+          },
           ...(audioTail && { audioTail }),
           size: compositionSize(writtenSource.root),
           drawsOutsideClips: drawsOutsideClips(writtenSource) || undefined,
@@ -1523,11 +1540,22 @@ export function createTimelineRoutes(
       composition,
       async () => {
         try {
-          const { parsed, revision } = await readCurrent(project, composition);
+          const { document, parsed, revision } = await readCurrent(
+            project,
+            composition,
+          );
           return {
             composition,
             revision,
-            timeline: parsed.timeline,
+            timeline: {
+              ...parsed.timeline,
+              cutWords: await cutWordsOf(
+                project,
+                composition,
+                document.transcripts,
+                parsed.timeline,
+              ),
+            },
             size: compositionSize(parsed.root),
             drawsOutsideClips: drawsOutsideClips(parsed) || undefined,
           } satisfies TimelineView;
