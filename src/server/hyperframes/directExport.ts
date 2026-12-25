@@ -1766,15 +1766,7 @@ async function encodePartAttempt(
         `[${out}][black${index}][${openMask(piece.mask, frame)}:v]maskedmerge,${deliveryTags}[${composited}]`,
       );
     const adjustments = adjustmentFilters(piece.adjustmentCubes);
-    // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
-    // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
     const overTitle = adjustmentFilters(piece.overTitleCubes);
-    const rgb =
-      !!piece.foregrounds &&
-      (overTitle.length > 0 ||
-        piece.foregrounds.some((layer) => !("overlay" in layer)));
-    // A box under a title reads the picture as delivered.
-    const bareRgb = rgb && !piece.underFinish?.length;
     const layers = [
       ...(piece.under ?? []).map((layer) => ({
         piece: layer,
@@ -1782,6 +1774,24 @@ async function encodePartAttempt(
       })),
       { piece, input: index },
     ];
+    // Whether the finished picture is in YUV until the grades over a title, and hides the page.
+    const ungraded =
+      !adjustments.length &&
+      layers.every(({ piece }, order) => {
+        if (piece.cubes.length || piece.dissolve) return false;
+        if (!piece.placement) return !piece.still && !piece.zoom;
+        const placed = yuvPlacement(piece, frame);
+        return !!placed && (order > 0 || placed.covers);
+      });
+    // Cutouts composite in RGB, and so do titles under a grade over any other picture. Otherwise a
+    // title blends in matching BT.709 YUV so fully clear title pixels leave the normalized source
+    // samples alone.
+    const rgb =
+      !!piece.foregrounds &&
+      ((overTitle.length > 0 && !ungraded) ||
+        piece.foregrounds.some((layer) => !("overlay" in layer)));
+    // A box under a title reads the picture as delivered.
+    const bareRgb = rgb && !piece.underFinish?.length;
     const fade = layers.findIndex((layer) => layer.piece.dissolve);
     const fading = layers[fade];
     let page: string | null | undefined;
@@ -1824,7 +1834,8 @@ async function encodePartAttempt(
       base = `[${without}][f${index}]${["overlay=format=gbrp", ...adjustments, ...(bareRgb ? [] : delivered)].join(",")}`;
     } else {
       // Upper adjustments grade the transparent track composite, not the page behind it.
-      page = overTitle.length ? layers[0]!.piece.placement?.beneath : null;
+      page =
+        rgb && overTitle.length ? layers[0]!.piece.placement?.beneath : null;
       if (page)
         chains.push(
           `color=c=black@0:s=${width}x${height}:r=${rate},format=gbrap,trim=end_frame=${piece.end - piece.start}[clear${index}]`,
@@ -1858,7 +1869,9 @@ async function encodePartAttempt(
     } else chains.push(`${base}[s${index}_0]`);
     const finish = rgb
       ? [...overTitle, ...(page ? ["format=gbrap"] : delivered)].join(",")
-      : deliveryTags;
+      : overTitle.length
+        ? [decoded, ...overTitle, ...delivered].join(",")
+        : deliveryTags;
     // Each overlay draws over the ones below it, as the browser stacks their tracks.
     for (const [order, foreground] of piece.foregrounds.entries()) {
       const layer = opened++;
