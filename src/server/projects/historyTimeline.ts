@@ -10,6 +10,7 @@ import {
   tailShifts,
 } from "../../shared/timeline/tailShift";
 import {
+  changedFields,
   compositionMarkup,
   compositionScope,
   historyComposition,
@@ -60,6 +61,27 @@ function timingConflict(before: Timeline, after: Timeline, current: Timeline) {
         (!edited || clip.start !== edited.start || clip.track !== edited.track)
       );
     })
+  );
+}
+
+/** Clips that only moved along with a ripple on their track. */
+function slidClips(before: readonly Clip[], after: readonly Clip[]) {
+  const later = new Map(after.map((clip) => [clip.id, clip]));
+  const shifts = tailShifts(before, after);
+  return new Set(
+    before
+      .filter((clip) => {
+        const shift = shifts.get(clip.track);
+        const next = later.get(clip.id);
+        return (
+          shift &&
+          next &&
+          clip.start >= shift.from &&
+          next.track === clip.track &&
+          next.start - clip.start === shift.delta
+        );
+      })
+      .map((clip) => clip.id),
   );
 }
 
@@ -136,10 +158,25 @@ export function timelineReplayCache() {
     }
     return projection;
   };
+  // Keyed by the clips' own source, then by the version's hash. A group search asks again for each plan.
+  const unchanged = new Map<string, Map<string, boolean>>();
+  const holds = (clips: readonly string[], hash: string, source: string) => {
+    const key = clips.join("\0");
+    let versions = unchanged.get(key);
+    if (!versions) unchanged.set(key, (versions = new Map()));
+    let held = versions.get(hash);
+    if (held === undefined) {
+      let at = 0;
+      held = clips.every((clip) => (at = source.indexOf(clip, at)) >= 0);
+      versions.set(hash, held);
+    }
+    return held;
+  };
   return {
     structure,
     project,
     parsed: () => trees.size,
+    holds,
     media: (path: string, source: string) =>
       markup(path, source).sources({ images: true, versions: true }),
   };
@@ -161,27 +198,10 @@ export function reverseTimeline(
       cache.project(path, sources[state], settings[state]);
     let moved: Set<string> | undefined;
     const slid = (id: string) => {
-      if (!moved) {
-        const after = project("after").timeline.clips;
-        const current = project("current").timeline.clips;
-        const later = new Map(current.map((clip) => [clip.id, clip]));
-        const shifts = tailShifts(after, current);
-        moved = new Set(
-          after
-            .filter((clip) => {
-              const shift = shifts.get(clip.track);
-              const next = later.get(clip.id);
-              return (
-                shift &&
-                next &&
-                clip.start >= shift.from &&
-                next.track === clip.track &&
-                next.start - clip.start === shift.delta
-              );
-            })
-            .map((clip) => clip.id),
-        );
-      }
+      moved ??= slidClips(
+        project("after").timeline.clips,
+        project("current").timeline.clips,
+      );
       return moved.has(id);
     };
     if (
@@ -219,4 +239,72 @@ export function reverseTimeline(
     if (error instanceof TimelineError) return null;
     throw error;
   }
+}
+
+/**
+ * Whether a later edit set a value this edit had set on the same clip. The merge compares only
+ * where the clip ended up, which misses one set to something else and back.
+ */
+export async function setAgain(
+  cache: ReturnType<typeof timelineReplayCache>,
+  path: string,
+  sources: { before: string; after: string },
+  settings: TimelineSettings,
+  later: readonly { before: string; after: string }[],
+  text: (hash: string) => Promise<string>,
+) {
+  const before = cache.structure(path, sources.before);
+  const after = cache.structure(path, sources.after);
+  if (!before || !after) return false;
+  /** A ripple moves the clips after it along, which doesn't set their place. */
+  const slidBetween = (from: string, to: string) =>
+    slidClips(
+      cache.project(path, from, settings).timeline.clips,
+      cache.project(path, to, settings).timeline.clips,
+    );
+  let fields = changedFields(before, after);
+  if (fields.some(({ names }) => names.includes("data-start"))) {
+    const slid = slidBetween(sources.before, sources.after);
+    fields = fields.map((field) =>
+      slid.has(field.id)
+        ? { ...field, names: field.names.filter((n) => n !== "data-start") }
+        : field,
+    );
+  }
+  fields = fields.filter(({ names, body }) => names.length || body);
+  if (!fields.length) return false;
+  let clips = fields.map(({ raw }) => raw);
+  for (const version of later) {
+    const [old, written] = await Promise.all([
+      text(version.before),
+      text(version.after),
+    ]);
+    if (
+      cache.holds(clips, version.before, old) &&
+      cache.holds(clips, version.after, written)
+    )
+      continue;
+    const was = cache.structure(path, old);
+    const now = cache.structure(path, written);
+    if (!was || !now) continue;
+    const changes = new Map(
+      changedFields(was, now).map((change) => [change.id, change]),
+    );
+    let slid: Set<string> | undefined;
+    for (const { id, names, body } of fields) {
+      if (was.elements.has(id) !== now.elements.has(id)) return true;
+      const change = changes.get(id);
+      if (!change) continue;
+      if (body && change.body) return true;
+      const again = names.filter((name) => change.names.includes(name));
+      if (again.some((name) => name !== "data-start")) return true;
+      if (again.length && !(slid ??= slidBetween(old, written)).has(id))
+        return true;
+    }
+    clips = fields.flatMap(({ id }) => {
+      const element = now.elements.get(id);
+      return element ? [now.html.slice(element.start, element.end)] : [];
+    });
+  }
+  return false;
 }
