@@ -475,29 +475,43 @@ export function App() {
     attachmentResolve.current = null;
     setPicker((current) => (current === "directory" ? current : null));
     context.current = null;
+    let told = false;
+    /** Leaves a project whose folder is gone and asks where it went, or says so once over unsaved work. */
+    const askIfGone = async () => {
+      if (told || !projectId || !(await folderGone(projectId))) return false;
+      const listed = await loadProjects().catch(() => []);
+      const gone = listed.find((item) => item.id === projectId);
+      if (told || !gone || activeProjectId.current !== projectId) return false;
+      const unsaved = useWorkspace.getState().unsavedWork?.();
+      if (unsaved) {
+        told = true;
+        showToast(
+          `This project's folder was moved. ${unsaved}, then open the project from Home.`,
+        );
+        return true;
+      }
+      window.location.hash = "";
+      setProjectId(null);
+      clearToasts();
+      setLost(gone);
+      return true;
+    };
     void refreshDocument().catch(async (error: unknown) => {
       if (
-        projectId &&
         error instanceof ApiError &&
         error.status === 404 &&
-        (await folderGone(projectId))
-      ) {
-        const listed = await loadProjects().catch(() => []);
-        const gone = listed.find((item) => item.id === projectId);
-        if (gone && activeProjectId.current === projectId) {
-          window.location.hash = "";
-          setProjectId(null);
-          clearToasts();
-          setLost(gone);
-          return;
-        }
-      }
+        (await askIfGone())
+      )
+        return;
       showToast(error instanceof Error ? error.message : String(error));
     });
     useWorkspace.setState({ fileChanges: {}, fileListingCompositions: {} });
     if (!projectId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline = 0;
+    const checkFolder = () => void askIfGone();
+    const stopGone = subscribeProjectEvents(projectId, "gone", checkFolder);
+    window.addEventListener("focus", checkFolder);
     const stop = subscribeProjectEvents(projectId, "message", (event) => {
       try {
         const payload = z
@@ -563,6 +577,8 @@ export function App() {
     });
     return () => {
       clearTimeout(timer);
+      window.removeEventListener("focus", checkFolder);
+      stopGone();
       stop();
     };
   }, [projectId, refreshDocument, loadProjects]);

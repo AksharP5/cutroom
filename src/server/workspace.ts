@@ -237,6 +237,14 @@ export function createWorkspaceRoutes(options: {
       // One debounce per path, so a burst touching several files reports each of them.
       const timers = new Map<string, ReturnType<typeof setTimeout>>();
       const closed = Promise.withResolvers<void>();
+      const sayIfGone = () =>
+        options.projects.get(project.id).then(
+          () => {},
+          (error: unknown) => {
+            if (error instanceof HttpError && error.status === 404)
+              return stream.writeSSE({ event: "gone", data: "{}" });
+          },
+        );
       let watcherFailed = false;
       const watchProject = options.watch ?? watch;
       try {
@@ -278,7 +286,8 @@ export function createWorkspaceRoutes(options: {
           project.path,
           { recursive: true },
           (_event, filename) => {
-            if (!filename) return;
+            // An event about the folder itself names no file.
+            if (!filename) return void sayIfGone().catch(() => {});
             // View preferences are not project content: only the open timeline reads them again.
             if (filename.replaceAll("\\", "/") === VIEW_PATH) {
               clearTimeout(timers.get(filename));
@@ -373,6 +382,8 @@ export function createWorkspaceRoutes(options: {
         });
         heartbeat = setInterval(() => {
           void stream.writeSSE({ event: "ping", data: "" }).catch(() => {});
+          // The folder's own watch misses a move of a folder above it.
+          void sayIfGone().catch(() => {});
         }, 20_000);
         if (watcherFailed) return;
         await stream.writeSSE({ event: "ready", data: "{}" });
