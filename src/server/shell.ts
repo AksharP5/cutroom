@@ -83,20 +83,85 @@ async function shellCredential(name: string) {
   )}`;
 }
 
-export async function listTools(name?: string) {
+/** A tool that takes a batch of commands, such as timeline_edit, each its own shape of input. */
+const BatchInputSchema = z.looseObject({
+  properties: z.looseObject({
+    commands: z.looseObject({
+      items: z.object({
+        oneOf: z.array(
+          z.looseObject({
+            description: z.string().optional(),
+            properties: z.looseObject({
+              type: z.object({ const: z.string() }),
+            }),
+            required: z.array(z.string()),
+          }),
+        ),
+      }),
+    }),
+  }),
+});
+
+export async function listTools(name?: string, command?: string) {
   const { client } = await openTools();
   const { tools } = await client.listTools();
-  if (name === undefined) {
-    const width = Math.max(...tools.map((tool) => tool.name.length));
-    return tools
-      .map(({ name, description = "" }) =>
-        `${name.padEnd(width)}  ${firstSentence(description)}`.trimEnd(),
-      )
-      .join("\n");
-  }
+  if (name === undefined) return summaries(tools);
   const tool = tools.find((tool) => tool.name === name);
   if (!tool) throw unknownTool(name);
-  return `${tool.name}\n\n${tool.description ?? ""}\n\nInput schema:\n${JSON.stringify(tool.inputSchema, null, 2)}`;
+  const about = (title: string, description = "", schema: string) =>
+    `${title}\n\n${description}\n\nInput schema:\n${schema}`;
+  const batch = BatchInputSchema.safeParse(tool.inputSchema).data;
+  if (!batch) {
+    if (command !== undefined)
+      throw new UsageError(`${name} has no commands to show one of.`);
+    return about(
+      name,
+      tool.description,
+      JSON.stringify(tool.inputSchema, null, 2),
+    );
+  }
+  const { commands } = batch.properties;
+  if (command === undefined) {
+    // Every command's input together is more than an agent's shell shows, so name them instead.
+    const schema = {
+      ...batch,
+      properties: {
+        ...batch.properties,
+        commands: { ...commands, items: { type: "object" } },
+      },
+    };
+    const names = commands.items.oneOf.map(({ description, properties }) => ({
+      name: properties.type.const,
+      description,
+    }));
+    return `${about(name, tool.description, JSON.stringify(schema, null, 2))}\n\nCommands, each named by its type. Run cutroom tools ${name} <command> for the input one takes.\n${summaries(names)}`;
+  }
+  const chosen = commands.items.oneOf.find(
+    ({ properties }) => properties.type.const === command,
+  );
+  if (!chosen)
+    throw new UsageError(
+      `${name} has no command called ${command}. Run cutroom tools ${name} to see them all.`,
+    );
+  const { description, properties, ...rest } = chosen;
+  const fields = Object.entries(properties).map(
+    ([field, schema]) =>
+      `    ${JSON.stringify(field)}: ${JSON.stringify(schema)}`,
+  );
+  return about(
+    `${name} ${command}`,
+    description,
+    `{\n  "properties": {\n${fields.join(",\n")}\n  },\n${JSON.stringify(rest, null, 2).slice(2)}`,
+  );
+}
+
+function summaries(items: readonly { name: string; description?: string }[]) {
+  const width = Math.max(...items.map(({ name }) => name.length));
+  return items
+    .map(({ name, description = "" }) =>
+      `${name.padEnd(width)}  ${firstSentence(description)}`.trimEnd(),
+    )
+    .join("\n");
 }
 
 const firstSentence = (description: string) =>
