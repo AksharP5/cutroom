@@ -356,6 +356,8 @@ export function createHyperframesApi(
   let pendingPlacement:
     (Placement & { confirm: () => Promise<boolean> }) | undefined;
   const timingDocuments = new Map<string, TimingDocument>();
+  /** The documents still being compiled for a page that opens. */
+  const openingDocuments = new Map<string, Promise<unknown>>();
   /** Each project's newest preview document, whose ramp runs and sound copies are pinned. */
   const rampPreviews = new Map<string, TimingDocument>();
   type SourceTiming = {
@@ -1942,6 +1944,14 @@ export function createHyperframesApi(
       },
     });
   });
+  api.use("/isolated/:key/*", async (c, next) => {
+    const documentId = c.req.query("document");
+    if (!documentId || c.req.header("sec-fetch-dest") !== "iframe")
+      return next();
+    const opened = next();
+    openingDocuments.set(documentId, opened);
+    await opened.finally(() => openingDocuments.delete(documentId));
+  });
   api.get("/isolated/:key/*", async (c) => {
     const key = c.req.param("key");
     const projectId = [...previewKeys].find(([, value]) => value === key)?.[0];
@@ -2132,6 +2142,8 @@ export function createHyperframesApi(
             };
         }
       }
+      // Asked before the page has its document, this answers once that is compiled.
+      await openingDocuments.get(documentId ?? "")?.catch(() => {});
       const record = timingDocuments.get(documentId ?? "");
       return c.json({
         allowed: record?.projectId === projectId && record.allowed,

@@ -1375,6 +1375,55 @@ test("a Script cut and its Undo show their caption with the picture, before the 
   expect(await live(page)).toBe(shown);
 });
 
+test("a Script cut made while the project opens shows on the page already opening", async ({
+  page,
+  request,
+}) => {
+  const { cut, panel, picture, project, url } = await scriptCut(request, page);
+  const { transcripts } = TranscriptListSchema.parse(
+    await (await request.get(url)).json(),
+  );
+  const captions = await request.post(
+    `/api/cutroom/projects/${project.id}/captions`,
+    { data: { action: "generate", transcriptId: transcripts[0]!.id } },
+  );
+  expect(captions.ok(), await captions.text()).toBe(true);
+  const caption = picture.locator(".caption-group:visible");
+  await expect(caption).toHaveText("First Second");
+
+  const media = Promise.withResolvers<void>();
+  const opened = new Set<string>();
+  await page.route(/\/preview\/talk\.mp4/, async (route) => {
+    await media.promise;
+    await route.continue();
+  });
+  page.on("request", (sent) => {
+    if (sent.resourceType() === "document" && sent.frame() !== page.mainFrame())
+      opened.add(new URL(sent.url()).searchParams.get("document")!);
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await panel.getByRole("button", { name: "First", exact: true }).click();
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  await expect.poll(() => opened.size).toBe(1);
+  await expect(page.locator(".edit-stage")).not.toHaveAttribute(
+    "data-preview-ready",
+  );
+  const saved = page.waitForResponse(/\/cuts$/);
+  await cut.click();
+  expect((await saved).ok()).toBe(true);
+  // The page is loading its media here, as it does while a long project opens.
+  await page.waitForTimeout(500);
+  media.resolve();
+  await waitForPreview(page, { timing: true });
+  await expect(picture.locator("[data-cutroom-caption-line]")).toHaveCount(0);
+  await expect(caption).toHaveText("Second");
+  expect(opened.size).toBe(1);
+});
+
 test("Play after an immediate Script Undo accepts the restored picture without a watcher hash", async ({
   page,
   request,
