@@ -12,7 +12,7 @@ import type { GradeEdit } from "./grade";
 import { audioTrackRoleLabels } from "./tracks";
 import { formatTimecode } from "./timecode";
 import { TRANSITION_NAMES } from "./transition";
-import { SCENE_NAMES } from "./scene";
+import { sceneName } from "./scene";
 import {
   BLEND_MODES,
   ElementStyleSchema,
@@ -200,6 +200,8 @@ export function editLabel(
   timeline: Timeline | undefined,
   fallback: string,
   tense: LabelMode = "past",
+  /** The composition's size, which names a scene as it lays out there. */
+  frame?: { width: number; height: number },
 ): string {
   const pending = tense === "pending";
   const named = tense === "done" || pending;
@@ -893,7 +895,7 @@ export function editLabel(
         case "setSource":
           return `Set the take and role of ${mediaName(command.src)}`;
         case "setScene":
-          return `Set the scene to ${command.scene ? SCENE_NAMES[command.scene] : "None"}`;
+          return `Set the scene to ${command.scene ? sceneName(command.scene, frame) : "None"}`;
       }
     });
   return pending

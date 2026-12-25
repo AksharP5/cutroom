@@ -1,6 +1,10 @@
-import { SCENES, SCENE_NAMES } from "../../../shared/timeline/scene";
+import { SCENES, sceneName } from "../../../shared/timeline/scene";
 import type { Scene } from "../../../shared/timeline/scene";
-import type { Clip, Timeline } from "../../../shared/timeline/schema";
+import type {
+  Clip,
+  Timeline,
+  TimelineView,
+} from "../../../shared/timeline/schema";
 import { SelectMenu } from "../../components/SelectMenu";
 import { sceneCommands, selectedScenes } from "../keys";
 import { editTimeline } from "../timeline";
@@ -8,20 +12,17 @@ import { transport } from "../transport";
 import { FieldRow } from "./ValueField";
 import type { FrameRange } from "../../timeline/math";
 
-const options: { value: Scene | "none" | "mixed"; label: string }[] = [
-  { value: "none", label: "None" },
-  ...SCENES.map((scene) => ({ value: scene, label: SCENE_NAMES[scene] })),
-];
-
 /** The scene of selected synced pieces, set over each run of them as the scene keys set it. */
 export function SceneSection({
   projectId,
   timeline,
+  frame,
   clips,
   stretch,
 }: {
   projectId: string;
   timeline: Timeline;
+  frame: TimelineView["size"];
   clips: readonly Clip[];
   /** A stretch picked on the scene strip, set in place of the clips. */
   stretch?: FrameRange;
@@ -39,7 +40,11 @@ export function SceneSection({
           value={mixed ? "mixed" : value}
           options={[
             ...(mixed ? [{ value: "mixed" as const, label: "Mixed" }] : []),
-            ...options,
+            { value: "none", label: "None" },
+            ...SCENES.map((scene) => ({
+              value: scene,
+              label: sceneName(scene, frame),
+            })),
           ]}
           onChange={(next) => {
             if (next === "mixed" || (!mixed && next === value)) return;

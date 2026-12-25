@@ -1,8 +1,8 @@
 import { memo, useSyncExternalStore } from "react";
 import { formatTimecode } from "../../shared/timeline/timecode";
-import { angleOf, SCENE_NAMES, sceneSpans } from "../../shared/timeline/scene";
+import { angleOf, sceneName, sceneSpans } from "../../shared/timeline/scene";
 import type { Scene } from "../../shared/timeline/scene";
-import type { Timeline } from "../../shared/timeline/schema";
+import type { Timeline, TimelineView } from "../../shared/timeline/schema";
 import { spanBox } from "./math";
 import type { FrameRange } from "./math";
 import { marqueeSelection } from "./selection";
@@ -58,6 +58,7 @@ export function sceneRuns(timeline: Timeline) {
  */
 export const SceneStrip = memo(function SceneStrip({
   timeline,
+  frame,
   runs,
   linked,
   clock,
@@ -65,6 +66,7 @@ export const SceneStrip = memo(function SceneStrip({
   onSelect,
 }: {
   timeline: Timeline;
+  frame: TimelineView["size"];
   runs: Run[];
   linked: boolean;
   clock: TimelineClock;
@@ -81,7 +83,7 @@ export const SceneStrip = memo(function SceneStrip({
         {runs.map((run, index) => (
           <button
             key={`${run.track}:${run.from}`}
-            aria-label={`${SCENE_NAMES[run.scene]}, ${formatTimecode(run.from, timeline.fps)} to ${formatTimecode(run.to, timeline.fps)}`}
+            aria-label={`${sceneName(run.scene, frame)}, ${formatTimecode(run.from, timeline.fps)} to ${formatTimecode(run.to, timeline.fps)}`}
             aria-pressed={
               !!selected && selected.from <= run.from && run.to <= selected.to
             }
@@ -105,7 +107,7 @@ export const SceneStrip = memo(function SceneStrip({
               });
             }}
           >
-            <span>{SCENE_NAMES[run.scene]}</span>
+            <span>{sceneName(run.scene, frame)}</span>
           </button>
         ))}
         {selected && (

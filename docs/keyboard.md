@@ -232,7 +232,7 @@ Ctrl+Alt+L unlinks the selected clips when any is linked and links them otherwis
 
 Shift+R holds the whole video clip under the playhead on the current frame, keeping its position, length, fades and keyframes. Freeze frame in the clip menu inserts a two-second freeze instead. Alt+D turns the selected clips off or on. A clip that is off stays on the timeline, dimmed, and preview and export leave it out.
 
-1, 2, 5, 6 and 7 set the Camera, Screen, Side by side, Inset and Camera half scenes of a synced take, while 3 and 4 still play reverse and forward. With synced pieces selected they set each run of them; otherwise they set the scene from the playhead to the next scene change. They work during playback without stopping it. [How scenes work](editing.md).
+1, 2, 5, 6 and 7 set the Camera, Screen, Side by side, Inset and Camera half scenes of a synced take (5 puts the screen above the camera in a portrait project), while 3 and 4 still play reverse and forward. With synced pieces selected they set each run of them; otherwise they set the scene from the playhead to the next scene change. They work during playback without stopping it. [How scenes work](editing.md).
 
 Alt+Shift+T adds a five-second lower-left title at the playhead on the first unlocked video track above the video destination that is free for those five seconds and not hidden by a video or image on a higher track, or on a new top track when none is. Where captions show, it goes under them. The timeline scrolls to show the whole title at the same zoom, and the inspector opens on its Text field, so type the words and press Enter. One undo removes the title and any track it added.
 
