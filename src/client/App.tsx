@@ -69,6 +69,7 @@ import type { MenuItem } from "./components/menu";
 import { useProblems } from "./lint";
 import { ROOT_COMPOSITION, useTimeline } from "./edit/timeline";
 import { useHoldShuttle } from "./edit/holdKey";
+import { transport } from "./edit/transport";
 import { usePipeline } from "./pipeline/setting";
 import "./edit/shell.css";
 
@@ -111,6 +112,17 @@ class EditorBoundary extends Component<
       );
     return this.props.children;
   }
+}
+
+/** Hears Play before the editor is there to, so the project plays once it can. */
+function PlayWhileOpening() {
+  useEffect(() => {
+    transport.open();
+  }, []);
+  useKeymap({
+    controlPlayToggle: () => transport.dispatch({ type: "toggle" }),
+  });
+  return null;
 }
 
 function projectFromHash() {
@@ -351,7 +363,10 @@ export function App() {
   useEffect(() => {
     const closing = new AbortController();
     projectRequests.current = closing;
-    return () => closing.abort();
+    return () => {
+      closing.abort();
+      transport.close();
+    };
   }, [projectId]);
   const project = projects?.find((item) => item.id === projectId);
   const title = project ? `${project.name} · Cutroom` : "Cutroom";
@@ -838,6 +853,7 @@ export function App() {
           </div>
         </header>
       )}
+      {projectId && !projects && <PlayWhileOpening />}
       {!project ? (
         projects &&
         homeListed &&
@@ -1135,6 +1151,7 @@ export function App() {
                   fallback={
                     <>
                       {editorHead}
+                      <PlayWhileOpening />
                       <div className="editor-loading">
                         <span>Opening editor</span>
                         <div className="loading-line" />

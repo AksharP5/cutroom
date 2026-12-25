@@ -238,7 +238,9 @@ export function createVoiceoverSession(projectId: string) {
         if (current.locked || current.kind !== "audio")
           throw new Error("Unlock an audio track before recording.");
         transport.dispatch({ type: "stop" });
-        const { frame, duration, fps, loop } = useTransport.getState();
+        const { frame, duration, fps, loop, blocked } = useTransport.getState();
+        if (blocked)
+          throw new Error("Fix the preview's error, then record over it.");
         if (frame >= duration - 1)
           throw new Error("Move the playhead before the end to record.");
         set({ compensation: microphone.start() });
