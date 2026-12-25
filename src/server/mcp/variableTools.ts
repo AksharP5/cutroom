@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   VariableDeclareSchema,
   VariableBindSchema,
+  VariableRemoveSchema,
   VariableDefaultSchema,
   VariablesPreviewSchema,
   SceneVariablesQuerySchema,
@@ -70,7 +71,7 @@ export function registerVariableTools(
     "variables_preview",
     {
       description:
-        "Replace the overrides the editor's viewer previews for a composition, as hyperframes render --variables would apply them, without writing the source or history. Scalars are checked against each declaration. For an image variable, pass the path of a project image relative to the composition file. Font variables are set in the source. timeline_view still shows the defaults.",
+        "Replace the overrides the editor's viewer previews for a composition, as hyperframes render --variables would apply them, without writing the source or history. Scalars are checked against each declaration. For an image variable, pass the path of a project image relative to the composition file. For a font variable, pass a family the project has, as timeline_read lists under fonts. timeline_view still shows the defaults.",
       inputSchema: VariablesPreviewSchema.extend({ projectId }),
       annotations: edit,
     },
@@ -92,7 +93,7 @@ export function registerVariableTools(
     "variables_bind",
     {
       description:
-        "Bind an existing variable in one undo step. Use text for a string variable and plain words, color for a color variable and explicit inline text colour, or image for an image variable and an image clip's source. Requires a unique authored element id on an unlocked track. Existing word bindings are refused. composition scopes external template files.",
+        "Bind an existing variable in one undo step. Use text for a string variable and plain words, color for a color variable and explicit inline text colour, font for a font variable, or image for an image variable and an image clip's source. Requires a unique authored element id on an unlocked track. Existing word bindings are refused. composition scopes external template files.",
       inputSchema: VariableBindSchema.extend({ projectId }),
       annotations: edit,
     },
@@ -100,10 +101,21 @@ export function registerVariableTools(
       request(`${variables(projectId)}/bind`, "POST", input),
   );
   server.registerTool(
+    "variables_remove",
+    {
+      description:
+        "Remove a variable's declaration, as one undo step. Words, styles and images that used it keep its default value, so the picture stays the same. Refused while a script in the composition reads the variable.",
+      inputSchema: VariableRemoveSchema.extend({ projectId }),
+      annotations: edit,
+    },
+    ({ projectId, ...input }) =>
+      request(`${variables(projectId)}/remove`, "POST", input),
+  );
+  server.registerTool(
     "variables_declare",
     {
       description:
-        "Declare a string, number, color, boolean, enum or image variable, and optionally bind it to a clip in the same undo step. Bind text for plain words, color for inline text colour, or image for an image clip's source. An image default is a project image path relative to the composition file. Use the clip's current value as the default to preserve its appearance.",
+        "Declare a string, number, color, boolean, enum, image or font variable, and optionally bind it to a clip in the same undo step. Bind text for plain words, color for inline text colour, font for inline font, or image for an image clip's source. An image default is a project image path relative to the composition file. Use the clip's current value as the default to preserve its appearance.",
       inputSchema: VariableDeclareSchema.extend({ projectId }),
       annotations: edit,
     },

@@ -503,14 +503,32 @@ details.inspector-section:not([open]) {
   color: var(--text-tertiary);
   background: var(--surface-panel);
 }
-.inspector-audio-group-form input[type="text"] {
+.inspector-inline-form input[type="text"] {
   text-align: left;
 }
-.inspector-audio-group-form > div:last-child {
+.inspector-inline-form > div:last-child {
   display: flex;
   justify-content: end;
   gap: var(--space-2);
   padding-block: var(--space-1);
+}
+.inspector-variables .inspector-variable-remove {
+  width: var(--size-field);
+  height: var(--size-field);
+  margin-left: auto;
+  color: var(--text-tertiary);
+}
+.inspector-variables .inspector-variable-remove:hover {
+  color: var(--text-primary);
+}
+/* Add sits against the count, which ends the row as in every section. */
+.inspector-variables .inspector-count {
+  margin-left: 0;
+}
+.clip-inspector .inspector-variables-copy {
+  margin-left: calc(-1 * var(--space-1));
+  color: var(--text-tertiary);
+  font-size: var(--type-xs);
 }
 /* A value nobody set recedes, so a changed clip reads differently from an untouched one. */
 .inspector-field input[data-default]:not(:focus, :disabled) {

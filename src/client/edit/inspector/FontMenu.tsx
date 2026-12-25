@@ -49,6 +49,7 @@ const googleFamilies = () => {
  */
 export function FontMenu({
   projectId,
+  label = "Font",
   value,
   fonts,
   unset,
@@ -56,10 +57,11 @@ export function FontMenu({
   onChange,
 }: {
   projectId: string;
+  label?: string;
   value: string | null;
   fonts: readonly string[];
-  /** The label for no font of its own, such as Auto. */
-  unset: string;
+  /** The label for no font of its own, such as Auto, where that is a choice. */
+  unset?: string;
   disabled: boolean;
   onChange(font: string | null): void;
 }) {
@@ -67,11 +69,11 @@ export function FontMenu({
   return (
     <>
       <SelectMenu
-        label="Font"
+        label={label}
         value={value ?? ""}
         disabled={disabled}
         options={[
-          { value: "", label: unset },
+          ...(unset ? [{ value: "", label: unset }] : []),
           // A family just added shows before the timeline reads it back.
           ...(value === null || fonts.includes(value)
             ? fonts

@@ -1145,7 +1145,11 @@ export function EditPage({
           />
         )}
       </section>
-      <Inspector projectId={projectId} projectName={projectName} />
+      <Inspector
+        projectId={projectId}
+        projectPath={projectPath}
+        projectName={projectName}
+      />
       <Divider
         axis="y"
         grows="back"

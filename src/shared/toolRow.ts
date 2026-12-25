@@ -279,6 +279,11 @@ const cutroomTools: Record<
     kind: "edit",
     object: (target) => (target ? `the variable ${target}` : "a variable"),
   },
+  variables_remove: {
+    verb: ["Removed", "Removing", "Remove"],
+    kind: "edit",
+    object: (target) => (target ? `the variable ${target}` : "a variable"),
+  },
   variables_declare: {
     verb: ["Declared", "Declaring", "Declare"],
     kind: "edit",

@@ -5,7 +5,10 @@ import {
 } from "@hyperframes/core/audio-automation";
 import { parseRateLane, sourceTimeAt } from "@hyperframes/core/speed-ramp";
 import { z } from "zod";
-import { isCompositionVariable } from "@hyperframes/core/variables";
+import {
+  isCompositionVariable,
+  scanVariableUsage,
+} from "@hyperframes/core/variables";
 import { withoutAssetRevision } from "@hyperframes/core/preview-quality";
 import {
   motionBlurAttributeEdits,
@@ -17,7 +20,10 @@ import {
 } from "@hyperframes/parsers/asset-paths";
 import { localMediaPath } from "../../shared/media";
 import {
+  fontVariableFamily,
   parseSceneVariableValues,
+  shapedVariableValue,
+  variableDefaultValue,
   VariableError,
 } from "../../shared/variables";
 import type {
@@ -55,6 +61,7 @@ import {
   clipStyle,
   readClipStyle,
   readColourVariable,
+  readFontVariable,
   readElementStyle,
   writeClipStyle,
 } from "./style";
@@ -1634,6 +1641,7 @@ function projectMarkup(
         : null;
     if (authoredGroup && (hasAudio || audioClip)) authoredMembers.add(element);
     const colorVariable = readColourVariable(element.attrs.style);
+    const fontVariable = readFontVariable(element.attrs.style);
     const adjustment =
       kind === "element" && element.attrs[ADJUSTMENT_ATTRIBUTE] !== undefined;
     const imageVariable =
@@ -1874,12 +1882,14 @@ function projectMarkup(
           : null,
       ...((element.attrs["data-var-text"] ||
         colorVariable ||
+        fontVariable ||
         imageVariable) && {
         variableBindings: {
           ...(element.attrs["data-var-text"] && {
             text: element.attrs["data-var-text"],
           }),
           ...(colorVariable && { color: colorVariable }),
+          ...(fontVariable && { font: fontVariable }),
           ...(imageVariable && { image: imageVariable }),
         },
       }),
@@ -2895,9 +2905,12 @@ export function bindCompositionVariable(
       : [
           [
             "style",
-            writeClipStyle(element.attrs.style, {
-              color: `var(--${variableId})`,
-            })!,
+            writeClipStyle(
+              element.attrs.style,
+              to === "font"
+                ? { "font-family": `var(--${variableId}), sans-serif` }
+                : { color: `var(--${variableId})` },
+            )!,
           ],
         ],
   );
@@ -3002,7 +3015,7 @@ const VARIABLES_ATTRIBUTE = "data-composition-variables";
 
 /** Live declarations and their source owners, in the order HyperFrames reads them. */
 export function sourceVariables(html: string, scope: CompositionScope) {
-  const { roots } = parseElements(html);
+  const { roots, nodes } = parseElements(html);
   const live = scopeElements(roots, scope);
   const page = roots.find((element) => element.tag === "html");
   const root = live.find(
@@ -3060,15 +3073,78 @@ export function sourceVariables(html: string, scope: CompositionScope) {
       const owner = effective.get(variable.id);
       if (owner?.variable !== variable)
         throw new VariableError(`${variable.id} has no live declaration.`);
-      const next =
-        variable.type === "image" && typeof variable.default === "object"
-          ? { ...variable.default, url: value }
-          : value;
+      const next = shapedVariableValue(variable.type, variable.default, value);
       return write(
         owner.element,
         owner.items.map((item) =>
           item === variable ? { ...variable, default: next } : item,
         ),
+      );
+    },
+    /** Takes out a declaration, leaving its default wherever markup and CSS used it. */
+    remove(variable: CompositionVariable) {
+      const { id } = variable;
+      const shown = String(variableDefaultValue(variable));
+      // Quoted, as a clip's own font is written, so the Font menu reads it back.
+      const value =
+        variable.type === "font" ? `"${fontVariableFamily(shown)}"` : shown;
+      const name = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const reference = new RegExp(
+        `var\\(\\s*--${name}\\s*(?:,[^()]*(?:\\([^()]*\\)[^()]*)*)?\\)`,
+        "g",
+      );
+      // HyperFrames drops these from a value it puts in CSS, so it cannot end the rule.
+      const css = value.replace(/[;{}<>\r\n]/g, "");
+      const inline = (source: string) => source.replace(reference, () => css);
+      return applyEdits(
+        html,
+        [
+          ...new Set([...written.map(({ element }) => element), ...live]),
+        ].flatMap((element): Edit[] => {
+          const { tag, attrs, openEnd, end } = element;
+          if (tag === "script") {
+            const code = html
+              .slice(openEnd, end)
+              .replace(/<\/script[^>]*>$/i, "");
+            if (scanVariableUsage(code).usedIds.includes(id))
+              throw new VariableError(
+                `A script here reads ${id}. Take it out of the script in Source first.`,
+              );
+            return [];
+          }
+          if (tag === "style") {
+            const rules = html.slice(openEnd, end);
+            return rules.match(reference)
+              ? [{ start: openEnd, end, text: inline(rules) }]
+              : [];
+          }
+          const changes: AttributeChange[] = [];
+          for (const { items, element: owner } of written) {
+            const rest = items?.filter(
+              (item) => !isCompositionVariable(item) || item.id !== id,
+            );
+            if (owner === element && rest?.length !== items?.length)
+              changes.push([
+                VARIABLES_ATTRIBUTE,
+                rest?.length ? JSON.stringify(rest) : null,
+              ]);
+          }
+          if (attrs.style?.match(reference))
+            changes.push(["style", inline(attrs.style)]);
+          if (attrs["data-var-src"]?.trim() === id)
+            changes.push(["data-var-src", null], ["src", value]);
+          const edits: Edit[] = [];
+          if (attrs["data-var-text"]?.trim() === id) {
+            const words = textMarkupRestriction(nodes, element);
+            if (words) throw new VariableError(words);
+            changes.push(["data-var-text", null]);
+            edits.push(textEdit({ html, nodes }, element, value));
+          }
+          edits.push(
+            ...openingTagEdits(html, element, attrs.id ?? tag, changes),
+          );
+          return edits;
+        }),
       );
     },
   };

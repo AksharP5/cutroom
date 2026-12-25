@@ -2,32 +2,18 @@ import { z } from "zod";
 import { isCompositionVariable } from "@hyperframes/core/variables";
 import type {
   CompositionVariable,
+  FontValue,
   ImageValue,
 } from "@hyperframes/core/variables";
+import { fontFamily } from "./timeline/elementStyle.ts";
 import { inMediaTrash, localMediaPath, mediaKind } from "./media.ts";
-
-export type { CompositionVariable };
 
 /**
  * HyperFrames composition variables, as `data-composition-variables` declares them and
- * `hyperframes render --variables` overrides them. Cutroom edits scalars and local image paths.
+ * `hyperframes render --variables` overrides them. Cutroom edits scalars, local image paths and
+ * font families.
  */
-export const EDITABLE_VARIABLE_TYPES = [
-  "string",
-  "number",
-  "color",
-  "boolean",
-  "enum",
-  "image",
-] as const;
-export type EditableVariable = Extract<
-  CompositionVariable,
-  { type: (typeof EDITABLE_VARIABLE_TYPES)[number] }
->;
-export const isEditable = (
-  variable: CompositionVariable,
-): variable is EditableVariable =>
-  (EDITABLE_VARIABLE_TYPES as readonly string[]).includes(variable.type);
+export type { CompositionVariable };
 
 /** Longest text value accepted from a person or agent, unless the declaration sets a shorter one. */
 export const MAX_VARIABLE_TEXT = 2000;
@@ -82,12 +68,30 @@ export function imageVariablePath(composition: string, value: string) {
 
 const imageUrl = (value: string | ImageValue) =>
   typeof value === "string" ? value : value.url;
+const fontName = (value: string | FontValue) =>
+  typeof value === "string" ? value : value.name;
 
-export function variableDefaultValue(variable: EditableVariable) {
-  return variable.type === "image"
-    ? imageUrl(variable.default)
-    : variable.default;
+export function variableDefaultValue(variable: CompositionVariable) {
+  if (variable.type === "image") return imageUrl(variable.default);
+  if (variable.type === "font") return fontName(variable.default);
+  return variable.default;
 }
+
+/** The family a font variable's value names, without the quotes CSS may need. */
+export const fontVariableFamily = (value: string) =>
+  value.replace(/^(["'])(.*)\1$/, "$2");
+
+/** `font-family: var(--id)` reads the value as CSS, where a word like the 3 in Source Sans 3 needs quotes. */
+const FontValueSchema = z
+  .string()
+  .refine(
+    (value) => fontFamily.safeParse(fontVariableFamily(value)).success,
+    "Use one font family, such as Inter.",
+  )
+  .overwrite((value) => {
+    const family = fontVariableFamily(value);
+    return /(?:^| )[\d-]/.test(family) ? `"${family}"` : family;
+  });
 
 /** The declarations HyperFrames' runtime reads from one composition's attribute value. */
 export function parseDeclarations(
@@ -141,7 +145,7 @@ export function rewriteImageDeclarationUrls(
 }
 
 /** What a value for this declaration must be. */
-export function variableValueSchema(variable: EditableVariable) {
+export function variableValueSchema(variable: CompositionVariable) {
   switch (variable.type) {
     case "string":
       return z
@@ -167,6 +171,8 @@ export function variableValueSchema(variable: EditableVariable) {
     }
     case "image":
       return ImagePathSchema;
+    case "font":
+      return FontValueSchema;
   }
 }
 
@@ -196,12 +202,6 @@ export function checkVariableValues(
     const variable = declarations.find((item) => item.id === id);
     if (!variable) {
       problems.push(`${id}: this composition declares no such variable.`);
-      continue;
-    }
-    if (!isEditable(variable)) {
-      problems.push(
-        `${id}: ${variable.type} variables are set in the source, not here.`,
-      );
       continue;
     }
     const parsed = variableValueSchema(variable).safeParse(value);
@@ -249,6 +249,7 @@ export const VariableDeclarationSchema = z
     z.object({ ...base, type: z.literal("color"), default: HexColourSchema }),
     z.object({ ...base, type: z.literal("boolean"), default: z.boolean() }),
     z.object({ ...base, type: z.literal("image"), default: ImagePathSchema }),
+    z.object({ ...base, type: z.literal("font"), default: FontValueSchema }),
     z.object({
       ...base,
       type: z.literal("enum"),
@@ -286,9 +287,9 @@ export type VariableDeclaration = z.infer<typeof VariableDeclarationSchema>;
 export const VariableBindingSchema = z.object({
   clipId: z.string().min(1).describe("The clip whose element takes the value"),
   to: z
-    .enum(["text", "color", "image"])
+    .enum(["text", "color", "font", "image"])
     .describe(
-      "text replaces the element's words, color sets its inline text colour, and image binds an image clip's source",
+      "text replaces the element's words, color sets its inline text colour, font sets its inline font, and image binds an image clip's source",
     ),
 });
 export type VariableBinding = z.infer<typeof VariableBindingSchema>;
@@ -324,6 +325,11 @@ export const VariableBindSchema = z.object({
   bind: VariableBindingSchema,
 });
 
+export const VariableRemoveSchema = z.object({
+  composition,
+  id: VariableIdSchema,
+});
+
 /** One composition's declarations and the overrides the preview shows. */
 export const VariablesStateSchema = z.object({
   composition: z.string(),
@@ -331,6 +337,25 @@ export const VariablesStateSchema = z.object({
   preview: VariableValuesSchema,
 });
 export type VariablesState = z.infer<typeof VariablesStateSchema>;
+
+/** The HyperFrames command that renders what the viewer shows, for a macOS or Linux shell. */
+export function renderCommand(
+  projectPath: string,
+  { composition, declarations, preview }: VariablesState,
+) {
+  const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+  const values = Object.fromEntries(
+    declarations.map(({ id, default: value }) => [id, preview[id] ?? value]),
+  );
+  return [
+    "npx hyperframes render",
+    quote(projectPath),
+    ...(composition === "index.html"
+      ? []
+      : [`--composition ${quote(composition)}`]),
+    `--variables ${quote(JSON.stringify(values))}`,
+  ].join(" ");
+}
 
 export function parseSceneVariableValues(
   raw: string | undefined,
@@ -346,9 +371,35 @@ export function parseSceneVariableValues(
   }
 }
 
+/** The key holding the path or family of an image or font value written as an object. */
+const valueKey = (type: CompositionVariable["type"]) =>
+  type === "image" ? "url" : type === "font" ? "name" : null;
+
+/** A saved value as Cutroom edits it: an image object's path or a font object's family. */
+export function plainVariableValue(
+  type: CompositionVariable["type"],
+  value: unknown,
+) {
+  const key = valueKey(type);
+  return key && value && typeof value === "object"
+    ? (Object.entries(value).find(([name]) => name === key)?.[1] as unknown)
+    : value;
+}
+
+/** `value` in the shape of the one it replaces, which may carry more, such as an image's alt. */
+export function shapedVariableValue(
+  type: CompositionVariable["type"],
+  previous: unknown,
+  value: VariableValue,
+) {
+  const key = valueKey(type);
+  return key && previous && typeof previous === "object"
+    ? { ...previous, [key]: value }
+    : value;
+}
+
 export function sceneImageUrl(value: unknown) {
-  const url =
-    value && typeof value === "object" && "url" in value ? value.url : value;
+  const url = plainVariableValue("image", value);
   return typeof url === "string" ? url : undefined;
 }
 

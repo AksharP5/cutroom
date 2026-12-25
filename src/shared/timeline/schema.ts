@@ -474,10 +474,13 @@ export const ClipSchema = z.object({
     .object({
       text: z.string().optional(),
       color: z.string().optional(),
+      font: z.string().optional(),
       image: z.string().optional(),
     })
     .optional()
-    .describe("Authored text, inline colour, and image source variable ids"),
+    .describe(
+      "Authored text, inline colour, inline font, and image source variable ids",
+    ),
   title: TitleSchema.nullable()
     .default(null)
     .describe(

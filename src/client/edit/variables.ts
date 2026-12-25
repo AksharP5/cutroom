@@ -128,8 +128,10 @@ const send = async (
       current.state?.composition === state.composition
     )
       useVariables.setState({ state });
+    return true;
   } catch (error) {
     showToast(error instanceof Error ? error.message : String(error));
+    return false;
   }
 };
 
@@ -179,6 +181,15 @@ export function declareVariable(
       variable,
       bind,
     }),
+  );
+}
+
+/** Removes a declaration, leaving its default where it was used, in one undo step. */
+export function removeVariable(projectId: string, id: string) {
+  const { state } = useVariables.getState();
+  if (!state) return;
+  return queueNoteChange(projectId, () =>
+    send(projectId, "/remove", "POST", { composition: state.composition, id }),
   );
 }
 
