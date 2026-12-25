@@ -136,15 +136,16 @@ export async function addFromLibrary(
         return added;
       },
     );
-    useLibrary.setState(({ used }) => ({
-      used: {
-        projectId,
-        names: new Set([
-          ...(used.projectId === projectId ? used.names : []),
-          item.name,
-        ]),
-      },
-    }));
+    if (useTimeline.getState().projectId === projectId)
+      useLibrary.setState(({ used }) => ({
+        used: {
+          projectId,
+          names: new Set([
+            ...(used.projectId === projectId ? used.names : []),
+            item.name,
+          ]),
+        },
+      }));
     if (acted()) return "placed";
     useTimeline.setState({
       selection: { ids: new Set([clipId]), anchor: clipId },
