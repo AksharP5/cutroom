@@ -442,6 +442,161 @@ async function pictureTimeline(request: APIRequestContext, projectId: string) {
   return { revision, x: badge.x, y: badge.y };
 }
 
+test("several selected clips move together as one undo step, snap by the box round them and nudge", async ({
+  page,
+  request,
+}) => {
+  const { at, scale, commands, drawn } = await open(page, request);
+  const members = page.locator(
+    ".edit-select-group [data-outlined]:not([hidden])",
+  );
+  const guide = page.locator('.edit-select-guides i[data-axis="x"]');
+  const lefts = async () => [
+    (await drawn("title")).left,
+    (await drawn("words")).left,
+  ];
+  await page.mouse.click(...at(100, 125));
+  await page.keyboard.down("Control");
+  await page.mouse.click(...at(350, 212));
+  await page.keyboard.up("Control");
+  await expect(members).toHaveCount(2);
+
+  // Title's left edge is the group's, so Title takes it to the frame's from three pixels short.
+  await page.mouse.move(...at(100, 125));
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(...at(43, 125), { steps: 6 });
+  await expect.poll(lefts).toEqual([0, 280]);
+  await expect(guide).toBeVisible();
+  // Each outline keeps to its own clip while both are only drafts.
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  for (const [id, left] of [
+    ["title", 0],
+    ["words", 280],
+  ] as const)
+    await expect
+      .poll(async () => {
+        const edge = page.locator(
+          `.edit-select-group [data-outlined="${id}"] i:nth-child(7)`,
+        );
+        const drawnAt = ((await edge.boundingBox())!.x + 1 - picture.x) / scale;
+        return Math.abs(drawnAt - left) <= 1 / scale;
+      })
+      .toBe(true);
+  expect(commands).toHaveLength(0);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect.poll(lefts).toEqual([60, 340]);
+  expect(commands).toHaveLength(0);
+
+  // Grabbed by its other clip, the group keeps its selection.
+  await page.mouse.move(...at(350, 212));
+  await page.mouse.down();
+  await page.keyboard.down("Control");
+  await page.mouse.move(...at(361, 219), { steps: 6 });
+  await expect.poll(lefts).toEqual([71, 351]);
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await expect.poll(() => commands.length).toBe(1);
+  const saved = JSON.parse(commands[0]!).commands;
+  expect(saved).toHaveLength(2);
+  for (const clipId of ["title", "words"])
+    expect(saved).toContainEqual({ type: "setClip", clipId, x: 11, y: 7 });
+  await expect(members).toHaveCount(2);
+
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(lefts).toEqual([81, 361]);
+  await expect.poll(() => commands.length).toBe(2);
+  await historyStep(page, "Undo");
+  await expect(async () => expect(await lefts()).toEqual([71, 351])).toPass();
+  await historyStep(page, "Undo");
+  await expect(async () => expect(await lefts()).toEqual([60, 340])).toPass();
+  // Undo brings the outlines back with their clips.
+  await expect
+    .poll(async () => {
+      const edge = page.locator(
+        '.edit-select-group [data-outlined="words"] i:nth-child(7)',
+      );
+      const drawnAt = ((await edge.boundingBox())!.x + 1 - picture.x) / scale;
+      return Math.abs(drawnAt - 340) <= 1 / scale;
+    })
+    .toBe(true);
+});
+
+test("a group drag keys the clips with Position keyframes and leaves a locked clip where it is", async ({
+  page,
+  request,
+}) => {
+  const { project, at, commands, drawn } = await open(page, request);
+  const base = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${base}/timeline`)).json(),
+  );
+  const keyed = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { frame: 0, value: { x: 0, y: 0 } },
+        { frame: 60, value: { x: 60, y: 0 } },
+      ].map((key) => ({
+        type: "setKeyframe",
+        clipId: "badge",
+        property: "position",
+        ...key,
+      })),
+    },
+  });
+  expect(keyed.ok()).toBe(true);
+  await seekFrame(page, 30);
+  await expect.poll(async () => (await drawn("badge")).left).toBe(230);
+  const members = page.locator(
+    ".edit-select-group [data-outlined]:not([hidden])",
+  );
+  const lefts = async () => [
+    (await drawn("title")).left,
+    (await drawn("badge")).left,
+    (await drawn("words")).left,
+  ];
+  await page.mouse.click(...at(100, 125));
+  await page.keyboard.down("Control");
+  await page.mouse.click(...at(250, 125));
+  await page.mouse.click(...at(350, 212));
+  await page.keyboard.up("Control");
+  await expect(members).toHaveCount(3);
+  await page.getByRole("button", { name: "Lock V4", exact: true }).click();
+  await expect(members).toHaveCount(2);
+  await expect.poll(() => commands.length).toBe(1);
+
+  await page.mouse.move(...at(100, 125));
+  await page.mouse.down();
+  await page.keyboard.down("Control");
+  await page.mouse.move(...at(112, 134), { steps: 6 });
+  await expect.poll(lefts).toEqual([72, 242, 340]);
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await expect.poll(() => commands.length).toBe(2);
+  const saved = JSON.parse(commands[1]!).commands;
+  expect(saved).toHaveLength(2);
+  expect(saved).toContainEqual({
+    type: "setClip",
+    clipId: "title",
+    x: 12,
+    y: 9,
+  });
+  expect(saved).toContainEqual({
+    type: "setKeyframe",
+    clipId: "badge",
+    property: "position",
+    frame: 30,
+    value: { x: 42, y: 9 },
+  });
+  await historyStep(page, "Undo");
+  await expect(async () =>
+    expect(await lefts()).toEqual([60, 230, 340]),
+  ).toPass();
+});
+
 test("a quick drag released before the pick moves the pressed clip once", async ({
   page,
   request,

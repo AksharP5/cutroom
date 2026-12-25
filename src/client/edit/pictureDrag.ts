@@ -79,6 +79,19 @@ export function pickHit(
   return painted[(at + 1) % painted.length] ?? null;
 }
 
+/** The box round several clips, which snaps when they move together. */
+export function boxAround(boxes: readonly PictureBox[]): PictureBox | null {
+  if (!boxes.length) return null;
+  const x = Math.min(...boxes.map((box) => box.x));
+  const y = Math.min(...boxes.map((box) => box.y));
+  return {
+    x,
+    y,
+    width: Math.max(...boxes.map((box) => box.x + box.width)) - x,
+    height: Math.max(...boxes.map((box) => box.y + box.height)) - y,
+  };
+}
+
 /** Lines across the picture, in composition pixels: vertical ones at `x`, horizontal at `y`. */
 export interface Lines {
   x: readonly number[];

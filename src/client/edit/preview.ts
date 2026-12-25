@@ -120,8 +120,19 @@ export function observePosition(
   for (const observe of observers) observe(clipId);
 }
 
+/** Several selected clips have no one subject to observe, only boxes to follow. */
+let followedClips: readonly string[] = [];
+export function followClips(clipIds: readonly string[]) {
+  followedClips = clipIds;
+  for (const clipId of followedBoxes.keys())
+    if (!clipIds.includes(clipId)) followedBoxes.delete(clipId);
+  publishFootage();
+  for (const observe of observers) observe(observedClip);
+}
+
 type ShownBox = { clipId: string; box: PictureBox | null };
 let shownBox: ShownBox | null = null;
+const followedBoxes = new Map<string, PictureBox | null>();
 const boxListeners = new Set<() => void>();
 /**
  * Where the observed clip is on the picture, in composition pixels. Boxes follow playback, so
@@ -129,8 +140,13 @@ const boxListeners = new Set<() => void>();
  */
 export const pictureBox = {
   current: () => shownBox,
+  /** Where one of the followed clips is, or null while it is not drawn. */
+  followed: (clipId: string) => followedBoxes.get(clipId) ?? null,
   publish(next: ShownBox | null) {
-    shownBox = next;
+    if (!next) followedBoxes.clear();
+    if (next && followedClips.includes(next.clipId))
+      followedBoxes.set(next.clipId, next.box);
+    else shownBox = next;
     for (const listener of boxListeners) listener();
   },
   subscribe(listener: () => void) {
@@ -162,13 +178,14 @@ export function watchPicture(listener: () => void) {
 }
 function publishFootage() {
   const footage = pictureTarget?.footage;
-  if (footage && observedClip && Object.hasOwn(footage.reserved, observedClip))
-    pictureBox.publish({
-      clipId: observedClip,
-      box:
-        footage.layers.find((layer) => layer.clipId === observedClip)?.box ??
-        null,
-    });
+  if (!footage) return;
+  for (const clipId of [observedClip, ...followedClips])
+    if (clipId && Object.hasOwn(footage.reserved, clipId))
+      pictureBox.publish({
+        clipId,
+        box:
+          footage.layers.find((layer) => layer.clipId === clipId)?.box ?? null,
+      });
 }
 function currentPicture(
   target: typeof pictureTarget,
@@ -284,44 +301,54 @@ type PlacementDraft<Fields extends keyof Clip> = {
 };
 /** The placement under way on a clip, which the footage pipeline draws as previews do. */
 export const usePreviewPlacement = create<{
-  position: PlacementDraft<"x" | "y"> | null;
+  position: readonly PlacementDraft<"x" | "y">[];
   transform: PlacementDraft<keyof ClipTransform> | null;
-}>(() => ({ position: null, transform: null }));
+}>(() => ({ position: [], transform: null }));
 
-type PositionDraft = { clipId: string; x: number | null; y: number | null };
+/** Several clips moved together are one draft, so a frame never shows only some of them moved. */
+type PositionDraft = readonly {
+  clipId: string;
+  x: number | null;
+  y: number | null;
+}[];
 const positionTargets = new Set<(draft: PositionDraft) => void>();
 let positionDraft: PositionDraft | null = null;
 /** Drafts go only to preview documents, never through timeline state or the server. */
-export function previewPosition(
+export function previewPositions(draft: PositionDraft) {
+  positionDraft = draft;
+  usePreviewPlacement.setState({
+    position: draft.flatMap(({ clipId, x, y }) =>
+      x === null && y === null
+        ? []
+        : [{ clipId, fields: { x, y }, settled: false }],
+    ),
+  });
+  for (const target of positionTargets) target(draft);
+}
+export const previewPosition = (
   clipId: string,
   x: number | null,
   y: number | null,
-) {
-  positionDraft = { clipId, x, y };
-  usePreviewPlacement.setState({
-    position:
-      x === null && y === null
-        ? null
-        : { clipId, fields: { x, y }, settled: false },
-  });
-  for (const target of positionTargets) target(positionDraft);
-}
+) => previewPositions([{ clipId, x, y }]);
 
-export function cancelPositionPreview(clipId: string, x: number, y: number) {
-  previewPosition(clipId, x, y);
+export function cancelPositionsPreview(saved: PositionDraft) {
+  previewPositions(saved);
   positionDraft = null;
-  usePreviewPlacement.setState({ position: null });
+  usePreviewPlacement.setState({ position: [] });
 }
+export const cancelPositionPreview = (clipId: string, x: number, y: number) =>
+  cancelPositionsPreview([{ clipId, x, y }]);
 
 export async function commitPositionPreview(commit: () => Promise<boolean>) {
   const draft = positionDraft;
   const accepted = await commit();
   // An earlier commit must never clear a subsequent gesture's draft.
   if (positionDraft !== draft) return;
-  if (!accepted && draft) previewPosition(draft.clipId, null, null);
+  if (!accepted && draft)
+    previewPositions(draft.map(({ clipId }) => ({ clipId, x: null, y: null })));
   positionDraft = null;
   usePreviewPlacement.setState(({ position }) => ({
-    position: position && { ...position, settled: true },
+    position: position.map((item) => ({ ...item, settled: true })),
   }));
 }
 
@@ -380,21 +407,27 @@ export async function commitTransformPreview(
 
 /** Inline values that draw a keyframed property's draft, by CSS longhand. */
 export type KeyframeStyle = Record<string, string>;
-type KeyframeDraft = { clipId: string; style: KeyframeStyle | null };
+type KeyframeDraft = readonly {
+  clipId: string;
+  style: KeyframeStyle | null;
+}[];
 const keyframeTargets = new Set<(draft: KeyframeDraft) => void>();
 let keyframeDraft: KeyframeDraft | null = null;
 /** A keyframed property's value while it is scrubbed or typed; null restores the saved animation. */
-export function previewKeyframe(clipId: string, style: KeyframeStyle | null) {
-  keyframeDraft = { clipId, style };
-  for (const target of keyframeTargets) target(keyframeDraft);
+export function previewKeyframes(draft: KeyframeDraft) {
+  keyframeDraft = draft;
+  for (const target of keyframeTargets) target(draft);
 }
+export const previewKeyframe = (clipId: string, style: KeyframeStyle | null) =>
+  previewKeyframes([{ clipId, style }]);
 
 export async function commitKeyframePreview(commit: () => Promise<boolean>) {
   const draft = keyframeDraft;
   const accepted = await commit();
   // The saved document replaces the drafted one; an earlier commit never clears a later draft.
   if (keyframeDraft !== draft) return;
-  if (!accepted && draft) previewKeyframe(draft.clipId, null);
+  if (!accepted && draft)
+    previewKeyframes(draft.map(({ clipId }) => ({ clipId, style: null })));
   keyframeDraft = null;
 }
 
@@ -674,10 +707,14 @@ export function connectPreview(
       if (box.success) {
         if (
           frame === warningSource &&
-          box.data.clipId === observedClip &&
+          (box.data.clipId === observedClip ||
+            followedClips.includes(box.data.clipId)) &&
           !Object.hasOwn(picture.footage?.reserved ?? {}, box.data.clipId)
         )
-          pictureBox.publish({ clipId: observedClip, box: box.data.box });
+          pictureBox.publish({
+            clipId: box.data.clipId,
+            box: box.data.box,
+          });
         return;
       }
       const fold = PositionFoldSchema.safeParse(event.data);
@@ -884,14 +921,14 @@ export function connectPreview(
       send("volume", { volume: value });
     },
   };
-  const position = (draft: PositionDraft) => {
-    send("position", draft);
+  const position = ([first, ...others]: PositionDraft) => {
+    send("position", { ...first, others });
   };
   const transform = (draft: TransformDraft) => {
     send("transform", draft);
   };
   const keyframe = (draft: KeyframeDraft) => {
-    send("keyframe", draft);
+    for (const clip of draft) send("keyframe", clip);
   };
   const words = (draft: TextDraft) => {
     send("text", draft);
@@ -919,6 +956,7 @@ export function connectPreview(
   const observe = (clipId: string | null) =>
     send("observe-position", {
       clipId,
+      followed: followedClips,
       text: observedText,
       transform: observedTransform,
     });
@@ -988,7 +1026,7 @@ export function connectPreview(
     moving.dispose();
     if (positionTargets.delete(position) && !positionTargets.size) {
       positionDraft = null;
-      usePreviewPlacement.setState({ position: null });
+      usePreviewPlacement.setState({ position: [] });
     }
     if (transformTargets.delete(transform) && !transformTargets.size) {
       transformDraft = null;
@@ -1045,11 +1083,11 @@ export function connectPreview(
       {
         ...snapshot,
         verifyOnly,
-        positionDraftClipId:
-          positionDraft?.clipId ??
-          transformDraft?.clipId ??
-          keyframeDraft?.clipId ??
-          null,
+        draftClipIds: [
+          ...(positionDraft ?? []),
+          ...(transformDraft ? [transformDraft] : []),
+          ...(keyframeDraft ?? []),
+        ].map(({ clipId }) => clipId),
         gradeDraftClipId: usePreviewGrade.getState().draft?.clipId ?? null,
       },
       signal,

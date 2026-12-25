@@ -1019,16 +1019,16 @@ export function attachPipeline(
     const alternate = prepareAudition(view, frame, state.kind === "playing");
     const { draft } = usePreviewGrade.getState();
     const { bypass } = useGradeBypass.getState();
-    const placing = Object.values(usePreviewPlacement.getState()).filter(
+    const { position, transform } = usePreviewPlacement.getState();
+    const placing = [...position, ...(transform ? [transform] : [])].filter(
       (item) =>
-        item &&
         // A held picture predates the saved edit, which Undo may have since taken back.
-        (!item.settled ||
-          current?.timeline.clips.some(
-            (clip) =>
-              clip.id === item.clipId &&
-              sameValue({ ...clip, ...item.fields }, clip),
-          )),
+        !item.settled ||
+        current?.timeline.clips.some(
+          (clip) =>
+            clip.id === item.clipId &&
+            sameValue({ ...clip, ...item.fields }, clip),
+        ),
     );
     const layersAt = (at: number) =>
       frameLayersAt(
@@ -1041,7 +1041,7 @@ export function attachPipeline(
           ? (clip) =>
               placing.reduce(
                 (placed, item) =>
-                  item?.clipId === clip.id
+                  item.clipId === clip.id
                     ? { ...placed, ...item.fields }
                     : placed,
                 clip,
@@ -1843,9 +1843,9 @@ export function attachPipeline(
     }),
     usePreviewGrade.subscribe(() => void draw()),
     usePreviewRegion.subscribe(() => void draw()),
-    usePreviewPlacement.subscribe((placing) => {
+    usePreviewPlacement.subscribe(({ position, transform }) => {
       clearTimeout(resting);
-      const dragging = Object.values(placing).some(
+      const dragging = [...position, transform].some(
         (item) => item && !item.settled,
       );
       if (dragging && compositor.software)

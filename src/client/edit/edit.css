@@ -329,13 +329,20 @@
   outline: none;
 }
 .edit-select-outline,
+.edit-select-group,
 .edit-select-hover,
 .edit-select-guides {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-:is(.edit-select-outline, .edit-select-hover, .edit-select-guides) i {
+:is(
+    .edit-select-outline,
+    .edit-select-group,
+    .edit-select-hover,
+    .edit-select-guides
+  )
+  i {
   position: absolute;
   top: 0;
   left: 0;
@@ -344,7 +351,8 @@
   transform-origin: 0 0;
   background: var(--selection);
 }
-:is(.edit-select-outline, .edit-select-hover) i:nth-child(-n + 4) {
+:is(.edit-select-outline, .edit-select-group, .edit-select-hover)
+  i:nth-child(-n + 4) {
   background: var(--pencil-casing);
 }
 /* What a press would take, before it is pressed: the same edges, quieter than the selection. */
