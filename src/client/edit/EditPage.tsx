@@ -189,6 +189,11 @@ export function EditPage({
       beforeProjectChange: () => voiceover.canLeave() && codeCanLeave(),
     });
     const beforeUnload = (event: BeforeUnloadEvent) => {
+      // A field saves what was typed when it is left, and closing the page doesn't leave it.
+      // A half-typed file name would rename the file with no warning, so it is dropped.
+      const field = document.activeElement;
+      if (field instanceof HTMLElement && !field.closest(".media-rename"))
+        field.blur();
       finishHeldEdit();
       if (!useCode.getState().edited && !hasPendingTimelineSaves()) return;
       event.preventDefault();

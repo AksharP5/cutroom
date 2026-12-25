@@ -291,7 +291,7 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
           }),
       );
       expect(notice).toBe(
-        "Save or discard the voiceover take before closing Cutroom.",
+        "Something isn't saved yet. Save or discard any voiceover take or code changes, then close Cutroom again.",
       );
       expect((await fetch(`${origin}/health`)).ok).toBe(true);
       expect(

@@ -391,8 +391,9 @@ async function start() {
     if (!window) return;
     void dialog.showMessageBox(window, {
       type: "info",
-      message: "Save or discard the voiceover take before closing Cutroom.",
-      buttons: ["Return to take"],
+      message:
+        "Something isn't saved yet. Save or discard any voiceover take or code changes, then close Cutroom again.",
+      buttons: ["Return to Cutroom"],
     });
   });
   window.on("closed", () => {
