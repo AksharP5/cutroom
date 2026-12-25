@@ -1,6 +1,5 @@
 import { canAddVersion } from "../../shared/timeline/versions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DragEvent } from "react";
 import { flushSync } from "react-dom";
 import {
   FolderOpen,
@@ -62,6 +61,7 @@ import {
 } from "../keymap";
 import {
   MEDIA_DRAG_TYPE,
+  hasFiles,
   STILL_SECONDS,
   mediaFormat,
   setMediaDrag,
@@ -1151,9 +1151,6 @@ export function MediaPanel({
     if (searchOpen && showing === "media") search.current?.focus();
   }, [searchOpen, showing]);
 
-  const acceptsFiles = (event: DragEvent) =>
-    event.dataTransfer.types.includes("Files");
-
   return (
     <section
       ref={panel}
@@ -1161,7 +1158,7 @@ export function MediaPanel({
       aria-label="Media"
       data-dragging={dragging || undefined}
       onDragOver={(event) => {
-        if (!acceptsFiles(event)) return;
+        if (!hasFiles(event.dataTransfer)) return;
         event.preventDefault();
         setDragging(true);
       }}
@@ -1171,7 +1168,7 @@ export function MediaPanel({
           setDragging(false);
       }}
       onDrop={(event) => {
-        if (!acceptsFiles(event)) return;
+        if (!hasFiles(event.dataTransfer)) return;
         event.preventDefault();
         setDragging(false);
         void importFiles(event.dataTransfer.files);
