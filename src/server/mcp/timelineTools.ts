@@ -491,6 +491,7 @@ export function registerTimelineTools(
     composition: string,
     kind: "duck" | "carve" | "loudness",
     body: object,
+    noteId: string | undefined,
   ) => {
     const before = await readView(projectId, composition);
     if (!before.ok) return before.failure;
@@ -512,7 +513,7 @@ export function registerTimelineTools(
       label: z.string(),
       commands: z.array(CommandSchema),
     }).parse(await planned.json());
-    return commit(projectId, before.view, label, commands, measured);
+    return commit(projectId, before.view, label, commands, measured, noteId);
   };
   registerVersionTools(server, readView, request);
   const edits = {
@@ -638,22 +639,30 @@ export function registerTimelineTools(
     {
       description:
         "Duck a clip, such as a music bed, under the voice: its volume comes down by depth dB while any voice speaks, over attack seconds before speech and back over release seconds after, staying down through pauses too short to come back up in. Speech is found in what each voice clip plays. The result is the bed's volume points (timeline_read automation.volume), multiplied into any it had, as one undo step; the owner can drag them. Reply: measured.voices (the clips listened to, or voiceCount when there are many), measured.speech (spans found), and the edit's changes. Run it again after moving the voice, or undo it first, since it multiplies into the points that are there.",
-      inputSchema: { ...input, ...DuckRequestSchema.shape },
+      inputSchema: {
+        ...input,
+        ...DuckRequestSchema.shape,
+        noteId: CommandBatchSchema.shape.noteId,
+      },
       annotations: edits,
     },
-    ({ projectId, composition, ...duck }) =>
-      applyPlan(projectId, composition, "duck", duck),
+    ({ projectId, composition, noteId, ...duck }) =>
+      applyPlan(projectId, composition, "duck", duck, noteId),
   );
   server.registerTool(
     "audio_carve",
     {
       description:
         "Carve a clip, such as a music bed, under the voice: cut the bed only in the frequency bands the voices speak in, so it keeps its low end and air instead of dropping whole. The bands are measured from what each voice clip plays and written as peaking effects on the bed (timeline_read fx entries marked carve), replacing any an earlier carve wrote, with the settings in HyperFrames' data-fx-carve. They are static, so they hold when the voice moves. One undo step. Reply: measured.voices (the clips listened to, or voiceCount when there are many), measured.bands (each cut's freq, gainDb and q), and the edit's changes.",
-      inputSchema: { ...input, ...CarveRequestSchema.shape },
+      inputSchema: {
+        ...input,
+        ...CarveRequestSchema.shape,
+        noteId: CommandBatchSchema.shape.noteId,
+      },
       annotations: edits,
     },
-    ({ projectId, composition, ...carve }) =>
-      applyPlan(projectId, composition, "carve", carve),
+    ({ projectId, composition, noteId, ...carve }) =>
+      applyPlan(projectId, composition, "carve", carve, noteId),
   );
   const measurement = async (response: Response) => {
     const result: unknown = await response.json();
@@ -677,19 +686,26 @@ export function registerTimelineTools(
           .min(1)
           .optional()
           .describe("A finished export whose file to measure"),
+        noteId: CommandBatchSchema.shape.noteId,
       },
       annotations: edits,
     },
     async (
-      { projectId, composition, mode, target, clipIds, jobId },
+      { projectId, composition, mode, target, clipIds, jobId, noteId },
       { signal },
     ) => {
       if (clipIds && !jobId)
-        return applyPlan(projectId, composition, "loudness", {
-          clipIds,
-          mode,
-          target,
-        });
+        return applyPlan(
+          projectId,
+          composition,
+          "loudness",
+          {
+            clipIds,
+            mode,
+            target,
+          },
+          noteId,
+        );
       if (clipIds && jobId)
         return failed(
           400,

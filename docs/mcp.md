@@ -881,7 +881,7 @@ Claim a note before working on it, then complete it with a short note or block i
 
 An outside client may also accept, send back, answer, reorder, restore and release notes, and `review_accept_all` accepts every pending agent edit in a `composition`, or the whole project without one, returning `{ accepted }`. Cutroom's own agent may release its claim but cannot accept, send back, answer, reorder or restore. `review_reorder` takes `noteId` and `beforeId`, another unfinished note or `null` for the end.
 
-When a run has several claimed notes, pass `noteId` to `source_write`, `timeline_edit`, `clip_versions_set`, `clip_version_show`, `clip_version_keep`, `transcript_edit` or `captions_edit`. With one claimed note it is automatic, and ambiguous edits are refused before writing, so accepting one note never accepts another note's clips.
+When a run has several claimed notes, pass `noteId` to each tool that edits a timeline, scene or script, such as `source_write`, `timeline_edit` or `captions_edit`. With one claimed note it is automatic, and ambiguous edits are refused before writing, so accepting one note never accepts another note's clips.
 
 ## Export
 

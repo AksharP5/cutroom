@@ -297,6 +297,7 @@ export function createVariableRoutes(
     c: Context,
     project: Project,
     composition: string,
+    noteId: string | undefined,
     label: string,
     change: (html: string) => string | Promise<string>,
   ) =>
@@ -329,6 +330,7 @@ export function createVariableRoutes(
           },
           historyWho(reviews, c, project),
         ),
+      noteId,
     );
 
   api.get("/projects/:id/variables", async (c) => {
@@ -359,6 +361,7 @@ export function createVariableRoutes(
       c,
       project,
       composition,
+      input.noteId,
       input.value === null
         ? `Reset ${id} on ${clipId}`
         : `Set ${id} on ${clipId}`,
@@ -445,6 +448,7 @@ export function createVariableRoutes(
       c,
       project,
       composition,
+      input.noteId,
       `Set ${label ?? input.id} default`,
       async (html) => {
         const variables = sourceVariables(html, compositionScope(composition));
@@ -484,25 +488,32 @@ export function createVariableRoutes(
     const input = parseInput(VariableBindSchema, await c.req.json());
     const project = await store.get(c.req.param("id"));
     const composition = compositionPath(input.composition);
-    await edit(c, project, composition, `Bind ${input.id}`, async (html) => {
-      const matches = sourceVariables(
-        html,
-        compositionScope(composition),
-      ).matches(input.id);
-      if (matches.length !== 1)
-        throw new HttpError(
-          422,
-          `${input.id} must name one declared variable.`,
+    await edit(
+      c,
+      project,
+      composition,
+      input.noteId,
+      `Bind ${input.id}`,
+      async (html) => {
+        const matches = sourceVariables(
+          html,
+          compositionScope(composition),
+        ).matches(input.id);
+        if (matches.length !== 1)
+          throw new HttpError(
+            422,
+            `${input.id} must name one declared variable.`,
+          );
+        return bindSource(
+          html,
+          input.bind,
+          matches[0]!,
+          (await store.document(project)).timelines[composition] ??
+            emptyTimelineSettings(),
+          composition,
         );
-      return bindSource(
-        html,
-        input.bind,
-        matches[0]!,
-        (await store.document(project)).timelines[composition] ??
-          emptyTimelineSettings(),
-        composition,
-      );
-    });
+      },
+    );
     return c.json(await read(project, composition));
   });
 
@@ -515,6 +526,7 @@ export function createVariableRoutes(
       c,
       project,
       composition,
+      input.noteId,
       bind ? `Bind ${variable.label}` : `Declare ${variable.label}`,
       async (html) => {
         const variables = sourceVariables(html, compositionScope(composition));

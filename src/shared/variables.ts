@@ -5,6 +5,7 @@ import type {
   ImageValue,
 } from "@hyperframes/core/variables";
 import { inMediaTrash, localMediaPath, mediaKind } from "./media.ts";
+import { CommandBatchSchema } from "./timeline/schema.ts";
 
 export type { CompositionVariable };
 
@@ -311,17 +312,20 @@ export const VariableDefaultSchema = z.object({
   composition,
   id: VariableIdSchema,
   value: VariableValueSchema,
+  noteId: CommandBatchSchema.shape.noteId,
 });
 export const VariableDeclareSchema = z.object({
   composition,
   variable: VariableDeclarationSchema,
   bind: VariableBindingSchema.optional(),
+  noteId: CommandBatchSchema.shape.noteId,
 });
 
 export const VariableBindSchema = z.object({
   composition,
   id: VariableIdSchema,
   bind: VariableBindingSchema,
+  noteId: CommandBatchSchema.shape.noteId,
 });
 
 /** One composition's declarations and the overrides the preview shows. */
@@ -366,6 +370,7 @@ export const SceneVariableUpdateSchema = SceneVariablesQuerySchema.extend({
     "The new instance value, or null to inherit the scene default. Image paths are relative to the project root.",
   ),
   expectedVersion: z.string().min(1).optional(),
+  noteId: CommandBatchSchema.shape.noteId,
 });
 
 export const SceneVariablesSchema = VariablesStateSchema.pick({

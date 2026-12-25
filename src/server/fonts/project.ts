@@ -77,76 +77,82 @@ export async function addFontFaces(
   faces: readonly (FontFace & { bytes: Uint8Array })[],
   token: string | undefined,
   who: HistoryWho | undefined,
+  noteId?: string,
 ): Promise<FontsAdded> {
   const families = [...new Set(faces.map((face) => face.family))];
-  return reviews.editComposition(project, "index.html", token, () =>
-    store.mutateWithEntry(
-      project,
-      `Add ${families.length === 1 ? "font" : "fonts"} ${families.join(", ")}`,
-      async () => {
-        const source = await readSource(project, "index.html");
-        const authored = authoredFamilies(source.content);
-        const taken = families.find((family) =>
-          authored.has(family.toLowerCase()),
-        );
-        if (taken)
-          throw new HttpError(409, `${taken} is already in this project.`);
-        const directory = await projectWritePath(project, PROJECT_FONT_DIR, {
-          allowMissing: true,
-          sourceOnly: false,
-        });
-        await mkdirWithinProjectAsync(project.path, directory);
-        const written: string[] = [];
-        try {
-          const rules: string[] = [];
-          const files: string[] = [];
-          for (const face of faces) {
-            for (let copy = 1; ; copy++) {
-              const path = `${PROJECT_FONT_DIR}/${fontFileStem(face)}${copy === 1 ? "" : `-${copy}`}.${face.extension}`;
-              const absolute = await projectWritePath(project, path, {
-                allowMissing: true,
-                sourceOnly: false,
-              });
-              const created = await writeFile(absolute, face.bytes, {
-                flag: "wx",
-              }).then(
-                () => true,
-                (error: unknown) => {
-                  if (
-                    error instanceof Error &&
-                    "code" in error &&
-                    error.code === "EEXIST"
-                  )
-                    return false;
-                  throw error;
-                },
-              );
-              if (!created) continue;
-              store.captureHistoryCreation(absolute, face.bytes);
-              written.push(absolute);
-              files.push(path);
-              rules.push(fontFaceRule(face, path));
-              break;
-            }
-          }
-          store.writeFiles(project, [
-            {
-              sourceFile: "index.html",
-              absPath: await projectWritePath(project, "index.html"),
-              before: source.content,
-              after: withFontRules(source.content, rules),
-              expectedVersion: source.version,
-            },
-          ]);
-          return { families, files };
-        } catch (error) {
-          await Promise.all(
-            written.map((path) => unlink(path).catch(() => {})),
+  return reviews.editComposition(
+    project,
+    "index.html",
+    token,
+    () =>
+      store.mutateWithEntry(
+        project,
+        `Add ${families.length === 1 ? "font" : "fonts"} ${families.join(", ")}`,
+        async () => {
+          const source = await readSource(project, "index.html");
+          const authored = authoredFamilies(source.content);
+          const taken = families.find((family) =>
+            authored.has(family.toLowerCase()),
           );
-          throw error;
-        }
-      },
-      who,
-    ),
+          if (taken)
+            throw new HttpError(409, `${taken} is already in this project.`);
+          const directory = await projectWritePath(project, PROJECT_FONT_DIR, {
+            allowMissing: true,
+            sourceOnly: false,
+          });
+          await mkdirWithinProjectAsync(project.path, directory);
+          const written: string[] = [];
+          try {
+            const rules: string[] = [];
+            const files: string[] = [];
+            for (const face of faces) {
+              for (let copy = 1; ; copy++) {
+                const path = `${PROJECT_FONT_DIR}/${fontFileStem(face)}${copy === 1 ? "" : `-${copy}`}.${face.extension}`;
+                const absolute = await projectWritePath(project, path, {
+                  allowMissing: true,
+                  sourceOnly: false,
+                });
+                const created = await writeFile(absolute, face.bytes, {
+                  flag: "wx",
+                }).then(
+                  () => true,
+                  (error: unknown) => {
+                    if (
+                      error instanceof Error &&
+                      "code" in error &&
+                      error.code === "EEXIST"
+                    )
+                      return false;
+                    throw error;
+                  },
+                );
+                if (!created) continue;
+                store.captureHistoryCreation(absolute, face.bytes);
+                written.push(absolute);
+                files.push(path);
+                rules.push(fontFaceRule(face, path));
+                break;
+              }
+            }
+            store.writeFiles(project, [
+              {
+                sourceFile: "index.html",
+                absPath: await projectWritePath(project, "index.html"),
+                before: source.content,
+                after: withFontRules(source.content, rules),
+                expectedVersion: source.version,
+              },
+            ]);
+            return { families, files };
+          } catch (error) {
+            await Promise.all(
+              written.map((path) => unlink(path).catch(() => {})),
+            );
+            throw error;
+          }
+        },
+        who,
+      ),
+    noteId,
   );
 }

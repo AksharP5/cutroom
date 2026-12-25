@@ -3,6 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { joinEditLabels } from "../../shared/timeline/labels";
 import {
+  CommandBatchSchema,
   MAX_VERSIONS,
   TimelineViewSchema,
   VersionNameSchema,
@@ -44,6 +45,7 @@ const target = {
     .describe("Composition file within the project"),
   clipId: z.string().min(1).max(200),
 };
+const { noteId } = CommandBatchSchema.shape;
 const pick = z
   .union([
     z
@@ -84,6 +86,7 @@ export function registerVersionTools(
     before: TimelineView,
     label: string,
     commands: CommandInput[],
+    noteId: string | undefined,
     extra: object = {},
   ) =>
     request(
@@ -94,6 +97,7 @@ export function registerVersionTools(
         expectedRevision: before.revision,
         label: joinEditLabels([label], label),
         commands,
+        noteId,
       },
       {
         reply: (result) => ({
@@ -149,18 +153,23 @@ export function registerVersionTools(
           .max(MAX_VERSIONS - 1)
           .default(0)
           .describe("The version to show first"),
+        noteId,
       },
       annotations: edits,
     },
-    async ({ projectId, composition, clipId, versions, active }) => {
+    async ({ projectId, composition, clipId, versions, active, noteId }) => {
       const found = await find(projectId, composition, clipId);
       if (!found.ok) return found.failure;
       const { view, clip } = found;
       const label = `Versions of ${clip.label ?? clip.textPreview ?? clip.id}`;
       if (clip.kind !== "element")
-        return commit(projectId, view, label, [
-          { type: "setVersions", clipId, versions, active },
-        ]);
+        return commit(
+          projectId,
+          view,
+          label,
+          [{ type: "setVersions", clipId, versions, active }],
+          noteId,
+        );
       // A text or title clip gives way to a scene that plays the versions in its place.
       // A clip id is never used twice, so undoing this and asking again needs another.
       const id = `${clipId.slice(0, 150)}-versions-${crypto.randomUUID().slice(0, 8)}`;
@@ -187,6 +196,7 @@ export function registerVersionTools(
           },
           { type: "setVersions", clipId: id, versions, active },
         ],
+        noteId,
         { clipId: id },
       );
     },
@@ -232,10 +242,11 @@ export function registerVersionTools(
         inputSchema: {
           ...target,
           version: type === "setVersion" ? pick : pick.optional(),
+          noteId,
         },
         annotations: edits,
       },
-      async ({ projectId, composition, clipId, version }) => {
+      async ({ projectId, composition, clipId, version, noteId }) => {
         const found = await find(projectId, composition, clipId);
         if (!found.ok) return found.failure;
         const { view, clip } = found;
@@ -250,9 +261,13 @@ export function registerVersionTools(
         const label = mediaVersions(clip.kind)
           ? `${type === "setVersion" ? "Showed" : "Kept"} ${name} on ${clip.label ?? clip.src?.split("/").at(-1) ?? clip.id}`
           : `${type === "setVersion" ? "Show" : "Keep"} version "${name}"`;
-        return commit(projectId, view, label, [
-          { type, clipId, version: index },
-        ]);
+        return commit(
+          projectId,
+          view,
+          label,
+          [{ type, clipId, version: index }],
+          noteId,
+        );
       },
     );
 }

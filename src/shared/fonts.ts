@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fontFamily } from "./timeline/elementStyle.ts";
+import { CommandBatchSchema } from "./timeline/schema.ts";
 
 /** The family a new project's pages are set in, which captions with no font of their own use. */
 export const PROJECT_FONT = "Instrument Sans";
@@ -28,6 +29,7 @@ export const GoogleFontAddSchema = z.object({
     .max(GOOGLE_FONT_WEIGHTS.length)
     .transform((weights) => [...new Set(weights)].sort((a, b) => a - b))
     .describe("Weights to download, each one the family offers"),
+  noteId: CommandBatchSchema.shape.noteId,
 });
 
 export const GoogleFamilySchema = z.object({
