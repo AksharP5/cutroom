@@ -1,3 +1,5 @@
+// Modified by Cutroom to ask Google Fonts for a page's characters in one order, so words that use the
+// same characters reuse the same font.
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -2323,7 +2325,7 @@ function pageTextRuns(
   const pinned = composingCharacters(sources, locales);
   const isLoose = (character: string) =>
     STANDALONE_CHARACTER_RE.test(character) && !pinned.has(character);
-  const first = [...new Set([...characters.filter((c) => !isLoose(c)), ...pinned])].join("");
+  const first = [...new Set([...characters.filter((c) => !isLoose(c)), ...pinned])].sort().join("");
   if (encodedLength(first) > GOOGLE_FONTS_TEXT_MAX_ENCODED_LENGTH) return undefined;
   return packRuns(first, characters.filter(isLoose));
 }
@@ -2456,7 +2458,7 @@ function extractGoogleFontsText(html: string): PageText | undefined {
   if (fullSizeKana) addFullSizeKanaVariants(uniqueCharacters);
 
   return pageTextRuns(
-    [...uniqueCharacters],
+    [...uniqueCharacters].sort(),
     [html, decodedBodyText],
     locales,
     fullWidth || fullSizeKana,

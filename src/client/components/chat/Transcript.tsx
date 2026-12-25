@@ -27,6 +27,7 @@ import { TimecodeText } from "../TimecodeText";
 import { chatDuration } from "./clock";
 import { CodeBlock } from "./CodeBlock";
 import { Attachments } from "./Attachments";
+import { FailureDetail } from "./FailureDetail";
 
 const ToolRow = memo(function ToolRow({ message }: { message: AgentMessage }) {
   const { verb, object } = describeTool(
@@ -272,6 +273,7 @@ const Message = memo(function Message({
           </Markdown>
         </MessageComplete.Provider>
       </div>
+      <FailureDetail detail={message.detail} />
       {message.role === "user" && Boolean(message.attachments?.length) && (
         <Attachments project={project} files={message.attachments ?? []} />
       )}

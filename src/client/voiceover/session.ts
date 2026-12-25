@@ -472,6 +472,9 @@ export function createVoiceoverSession(projectId: string) {
       const state = get().state;
       if (state.kind !== "save-failed" || get().discard) return;
       if (!(await confirmDiscard("unsaved")) || disposed) return;
+      const tracks = useTimeline.getState().view?.timeline.tracks;
+      if (!tracks?.some(({ index }) => index === state.track.index))
+        releaseMicrophone();
       settle(state.track);
       clearMessage();
       notify("Voiceover take discarded.");

@@ -465,6 +465,13 @@ function ExportDialog({
       ? current.error
       : "";
   const job = current?.status === "failed" ? null : current;
+  const jobClips = useTimeline((state) =>
+    job &&
+    state.projectId === job.projectId &&
+    state.view?.composition === job.composition
+      ? state.view?.timeline.clips
+      : undefined,
+  );
   const checked = job?.checks?.status === "complete" ? job.checks : null;
   const renderedSize = checked ?? job?.size;
   const controlError = useExport((state) => state.controlError);
@@ -1582,6 +1589,7 @@ function ExportDialog({
                     key={job.jobId}
                     notes={job.captureNotes}
                     fps={job.fps}
+                    clips={jobClips ?? []}
                   />
                 )}
                 {job.notice && <p className="export-hint">{job.notice}</p>}

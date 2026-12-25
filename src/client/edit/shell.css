@@ -102,11 +102,11 @@
   > :is(.media-panel, .work-panel, .media-divider, .workspace-divider) {
   display: none;
 }
-/* The editor's notices keep clear of a project's cell that reaches past the column. */
+/* The editor's notices start where the project's cell ends when it reaches past the column. */
 .workspace .edit-page > .shell-head {
   padding-left: max(
     0px,
-    var(--width-project) - var(--left-width, var(--width-left))
+    var(--project-cell, 0px) - var(--left-width, var(--width-left))
   );
 }
 /* Media above goes with the column; its room stays, so a long name doesn't move the toggle. */
@@ -116,7 +116,7 @@
   );
 }
 .workspace[data-left="closed"] .edit-page > .shell-head {
-  padding-left: var(--width-project);
+  padding-left: var(--project-cell, 0px);
 }
 
 /* A panel: the panel tone, rounded, with its ring drawn over its content so a row or a strip of

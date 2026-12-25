@@ -11,6 +11,7 @@ import {
   editCompositionSource,
   useTimeline,
 } from "../timeline";
+import { commitTextPreview, previewText } from "../preview";
 import { TextField } from "./TextField";
 
 export function LayerTextFields({
@@ -100,7 +101,7 @@ export function LayerTextFields({
         ? "Save or discard Source changes before editing layer text."
         : undefined);
   const save = async (text: string) => {
-    if (writing.current || temporarilyBlocked || reason) return;
+    if (writing.current || temporarilyBlocked || reason) return false;
     writing.current = true;
     setPending({ id: layer.id, text });
     try {
@@ -130,10 +131,12 @@ export function LayerTextFields({
         revision: useTimeline.getState().view?.revision ?? revision,
         snapshot: next,
       });
+      return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error));
       setLoaded(undefined);
       setReload((value) => value + 1);
+      return false;
     } finally {
       writing.current = false;
       setPending(undefined);
@@ -161,7 +164,8 @@ export function LayerTextFields({
         value={pending?.id === layer.id ? pending.text : layer.text}
         disabled={temporarilyBlocked}
         reason={reason}
-        onCommit={(text) => void save(text)}
+        onDraft={(text) => previewText(clipId, text, layer.id)}
+        onCommit={(text) => void commitTextPreview(() => save(text))}
       />
     </div>
   );

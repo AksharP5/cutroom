@@ -16,6 +16,7 @@ import { createReviewService } from "../src/server/projects/review";
 import { createProjectStore } from "../src/server/projects/store";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createGradeRoutes } from "../src/server/grade/routes";
+import { captureFixture } from "./frame-capture-fixture";
 
 const WIDTH = 320;
 const HEIGHT = 240;
@@ -154,6 +155,67 @@ test.skipIf(!browserExecutable())(
     }
   },
   15_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a saved frame of a graded 10-bit HEVC clip matches its export",
+  async () => {
+    const { baseUrl, project, close } = await captureFixture();
+    try {
+      await run([
+        "ffmpeg",
+        ...["-v", "error", "-nostdin", "-f", "lavfi", "-i", chart],
+        "-vf",
+        "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p10le,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+        ...["-c:v", "libx265", "-preset", "ultrafast", "-crf", "4"],
+        ...["-x265-params", "log-level=error:pools=2", "-tag:v", "hvc1"],
+        join(project.path, "phone.mp4"),
+      ]);
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-fps="30" data-duration="2">
+<video id="phone" muted src="phone.mp4" data-color-grading='{"adjust":{"exposure":0.3}}' style="position:absolute;inset:0;width:100%;height:100%" data-start="0" data-duration="2" data-track-index="0"></video>
+</main></body></html>`,
+      );
+      const post = async (route: string, body: object) => {
+        const reply = await fetch(
+          `${baseUrl}/api/projects/${project.id}/${route}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          },
+        );
+        expect(reply.ok, await reply.clone().text()).toBe(true);
+        return reply.json();
+      };
+      const still = z
+        .object({ path: z.string() })
+        .parse(await post("still", { frame: 15 }));
+      const { jobId } = z.object({ jobId: z.string() }).parse(
+        await post("export", {
+          range: { start: 0, end: 30 },
+          quality: "high",
+          directory: project.path,
+          filename: "phone-graded.mp4",
+        }),
+      );
+      const progress = await fetch(`${baseUrl}/api/render/${jobId}/progress`);
+      expect(await progress.text()).toContain('"status":"complete"');
+      const drawn = difference(
+        await pixels(await readFile(still.path)),
+        await pixels(
+          await readFile(join(project.path, "phone-graded.mp4")),
+          15,
+        ),
+      );
+      expect(drawn.mean).toBeLessThan(2);
+      expect(drawn.max).toBeLessThan(20);
+    } finally {
+      await close();
+    }
+  },
+  90_000,
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
