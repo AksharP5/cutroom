@@ -301,6 +301,8 @@ function moveNotes(
   return notesMoved;
 }
 
+/** Copies that can still be pasted. */
+const CLIPBOARDS_KEPT = 32;
 /** The fields a split or trim rewrites on the piece it leaves; the rest stay the clip's own. */
 const CUT_FIELDS = [
   "start",
@@ -564,11 +566,12 @@ export function createTimelineRoutes(
     seen.add(path);
     const parsed = await readComposition(project, path);
     for (const clip of parsed?.timeline.clips ?? []) {
-      const hosted =
-        clip.kind === "composition" && clip.src
-          ? localMediaPath(path, clip.src)
-          : null;
-      if (hosted && (await plays(project, hosted, target, seen))) return true;
+      if (clip.kind !== "composition" || !clip.src) continue;
+      // A hand-written scene may name its child from the project's root.
+      for (const from of [path, "index.html"]) {
+        const hosted = localMediaPath(from, clip.src);
+        if (hosted && (await plays(project, hosted, target, seen))) return true;
+      }
     }
     return false;
   };
@@ -1912,6 +1915,9 @@ export function createTimelineRoutes(
         throw new HttpError(409, "The timeline changed. Copy the clips again.");
       const clips = copyClips(current.parsed.timeline, input.clipIds);
       const id = crypto.randomUUID();
+      // Each copy holds its whole timeline, so old ones go.
+      for (const old of [...clipboards.keys()].slice(0, 1 - CLIPBOARDS_KEPT))
+        clipboards.delete(old);
       clipboards.set(id, {
         projectId: project.id,
         composition: canonicalProjectPath(input.composition),
@@ -2083,7 +2089,7 @@ export function createTimelineRoutes(
       await c.req.json(),
     );
     try {
-      const { tracks, settings } = await destinations(project, composition);
+      const { tracks } = await destinations(project, composition);
       for (const kind of ["video", "audio"] as const)
         if (
           chosen[kind] !== undefined &&
@@ -2095,11 +2101,10 @@ export function createTimelineRoutes(
             "not_found",
             `Track ${chosen[kind]} is not ${kind === "audio" ? "an" : "a"} ${kind} track on this timeline.`,
           );
-      const next = {
-        ...settings,
-        destinations: { ...settings.destinations, ...chosen },
-      };
-      await views.save(project, composition, next);
+      const next = await views.update(project, composition, (current) => ({
+        ...current,
+        destinations: { ...current.destinations, ...chosen },
+      }));
       return c.json(destinationIndexes(tracks, next));
     } catch (error) {
       return refused(c, error);

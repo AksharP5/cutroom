@@ -734,7 +734,7 @@ export function registerTimelineTools(
     "timeline_copy",
     {
       description:
-        "Copy selected clips and linked partners into a project-scoped in-app clipboard snapshot. No history write. Pass its id as clipboardId to a timeline_edit paste command. The snapshot survives cuts and timeline switches until this server restarts. Source-restricted clips refuse the whole copy.",
+        "Copy selected clips and linked partners into a project-scoped in-app clipboard snapshot. No history write. Pass its id as clipboardId to a timeline_edit paste command. The snapshot survives cuts and timeline switches until this server restarts or 32 newer copies replace it. Source-restricted clips refuse the whole copy.",
       inputSchema: CopyClipsSchema.extend({ projectId: input.projectId }),
       annotations: readOnly,
     },
