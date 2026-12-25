@@ -398,7 +398,9 @@ export async function reverseTimeline(
       if (
         !back ||
         [...back.shifts.keys()].some(
-          (id) => back.behind.has(id) && !own.behind.has(id),
+          (id) =>
+            back.behind.has(id) !==
+            own.behind.has(pieces.get(id)?.source ?? id),
         )
       )
         return null;
