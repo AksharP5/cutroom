@@ -15,6 +15,7 @@ import { voiceoverWav } from "../src/shared/voiceover";
 import { referenceMicrophone } from "./microphone-reference";
 import { parseTimecode } from "../src/shared/timeline/timecode";
 import { historyStep } from "./menus";
+import { seekFrame } from "./position-helpers";
 
 const input = join(
   process.env.CUTROOM_E2E_DIR ?? tmpdir(),
@@ -714,6 +715,54 @@ test("a take says Starting until playback moves, and keeps everything said once 
   await expect(page).not.toHaveURL(new RegExp(project.id));
 });
 
+test("choosing to stay when closing keeps the take going and the preview working", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Stay", width: 640, height: 360, duration: 8 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0}#box{position:absolute;left:0;width:50px;height:50px;background:lime;animation:go 8s linear both}@keyframes go{to{left:480px}}</style></head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="8"><div id="box" class="clip" data-start="0" data-duration="8" data-track-index="0"></div></main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const left = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#box")
+      .evaluate((box) => Math.round(box.getBoundingClientRect().left));
+  await page.keyboard.press("Control+Alt+Shift+V");
+  await expect(recordingMark(page)).toBeVisible();
+  const warning = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  await (await warning).dismiss();
+  const stayed = await left();
+  // The picture crosses 60 pixels a second.
+  await expect.poll(left).toBeGreaterThan(stayed + 90);
+  await page.keyboard.press("Space");
+  await expect
+    .poll(async () => {
+      const { timeline } = TimelineViewSchema.parse(
+        await (
+          await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+        ).json(),
+      );
+      return timeline.clips.find(({ kind }) => kind === "voiceover")?.duration;
+    })
+    .toBeGreaterThan(45);
+
+  await seekFrame(page, 60);
+  await expect.poll(left).toBe(120);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect.poll(left).toBeGreaterThan(180);
+});
+
 test("a take keeps every word when the preview freezes, and stops when playback stands still", async ({
   page,
   request,
@@ -787,16 +836,38 @@ test("a take keeps every word when the preview freezes, and stops when playback 
   expect(Math.abs(take!.duration - playhead)).toBeLessThanOrEqual(3);
   await expect(toast).toHaveCount(0);
 
-  await page.getByRole("button", { name: /^Current time/ }).click();
-  await page.getByLabel("Go to time").pressSequentially("0000");
-  await page.keyboard.press("Enter");
+  const goTo = async (time: string) => {
+    await page.getByRole("button", { name: /^Current time/ }).click();
+    await page.getByLabel("Go to time").pressSequentially(time);
+    await page.keyboard.press("Enter");
+  };
+  // Stopped before the screen has caught up, the words are still in place.
+  await goTo("0000");
+  await startAndFreeze(1500);
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await takes()).length).toBe(2);
+  await page.waitForTimeout(500);
+  await expect(toast).toHaveCount(0);
+
+  await goTo("0500");
+  await startAndFreeze(3500);
+  await expect(toast).toContainText(
+    /^The timeline ended before you did\. The last [01]\.\d s are in the take's file, past the end of its clip\./,
+  );
+  const last = (await takes()).find((clip) => clip.start === 150)!;
+  expect(last.duration).toBe(90);
+  expect(
+    (await pcm(join(project.path, last.src!))).length / rate,
+  ).toBeGreaterThan(3.5);
+
+  await goTo("0000");
   void startAndFreeze(9000);
   await expect(toast).toContainText(
     "Playback stopped, so the recording did too. The take is saved up to there.",
     { timeout: 30_000 },
   );
   await page.screenshot({ path: info.outputPath("stood-still.png") });
-  expect(await takes()).toHaveLength(2);
+  expect(await takes()).toHaveLength(4);
   for (const { duration } of await takes())
     expect(duration).toBeGreaterThan(60);
 });

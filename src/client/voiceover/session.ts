@@ -78,7 +78,7 @@ type Transition = {
 
 const UploadSchema = z.object({ files: z.array(z.string()).length(1) });
 const DEVICE_KEY = "cutroom.voiceover.input";
-const NOTICED_LAG_SECONDS = 0.3;
+const NOTICED_OVERRUN_SECONDS = 0.3;
 const STILL_CHECK_MS = 500;
 const STILL_CHECKS_TO_STOP = 8;
 
@@ -383,14 +383,13 @@ export function createVoiceoverSession(projectId: string) {
     const played = (playedThrough ?? frame) - recording.start;
     useTransport.setState({ loop: recording.loop });
     try {
-      // The microphone times the take: playback can fall behind while the person keeps talking.
+      // The microphone times the take: the frame on screen can be an old one on a busy computer.
       const heard = microphone.heard();
       const duration = Math.min(
         maxLength,
         Math.max(1, played, Math.floor((heard * fps.num) / fps.den)),
       );
       const placed = frameTime(duration, fps);
-      const behind = heard - frameTime(played, fps);
       const captured = await microphone.finish(Math.max(heard, placed));
       if (disposed) return;
       if (discard && (await confirmDiscard("recording"))) {
@@ -409,11 +408,9 @@ export function createVoiceoverSession(projectId: string) {
         file: null,
         notice:
           stopped ||
-          (behind <= NOTICED_LAG_SECONDS
-            ? ""
-            : heard - placed > NOTICED_LAG_SECONDS
-              ? `Playback fell ${behind.toFixed(1)} s behind while you recorded, so the timeline ended before you did. The last ${(heard - placed).toFixed(1)} s are in the take's file, past the end of its clip.`
-              : `Playback fell ${behind.toFixed(1)} s behind while you recorded, so later words may sit late against the picture.`),
+          (heard - placed > NOTICED_OVERRUN_SECONDS
+            ? `The timeline ended before you did. The last ${(heard - placed).toFixed(1)} s are in the take's file, past the end of its clip.`
+            : ""),
       });
     } catch (error) {
       if (!disposed) {
