@@ -74,6 +74,7 @@ function titleContract(
   document: DefaultTreeAdapterTypes.Document,
   html: string,
   isReferenced: (id: string) => boolean,
+  sceneTitles: boolean,
 ) {
   const elements: DefaultTreeAdapterTypes.Element[] = [];
   const collect = (nodes: DefaultTreeAdapterTypes.ChildNode[]) => {
@@ -88,7 +89,9 @@ function titleContract(
   const attribute = (node: DefaultTreeAdapterTypes.Element, name: string) =>
     node.attrs.find((attr) => attr.name === name)?.value;
   const roots = elements.filter(
-    (node) => attribute(node, "data-composition-id") !== undefined,
+    (node) =>
+      attribute(node, "data-composition-id") !== undefined &&
+      !(sceneTitles && attribute(node, "data-composition-src") !== undefined),
   );
   const titles = elements.filter(
     (node) => attribute(node, "data-cutroom-title") !== undefined,
@@ -287,6 +290,8 @@ function timingOf(
   html: string,
   dependencies: string,
   regionCss: string | null,
+  /** Reads titles beside a source's scenes, which a compiled page has already taken out. */
+  sceneTitles = false,
 ): {
   timing: PreviewTiming;
   sceneParts: ReadonlyMap<string, string>;
@@ -299,6 +304,7 @@ function timingOf(
     document,
     html,
     isReferenced,
+    sceneTitles,
   );
   // The compiler may merge the owned rules into an adjacent stylesheet. Match only
   // the exact generated CSS, once, and retain everything around it in the structure hash.
@@ -835,6 +841,8 @@ export function previewSourceTiming(
   clipIds: ReadonlySet<string>,
   /** The approved preview's read, to recognize the clips cut from it or whose fades changed. */
   approved?: SourceTimingRead,
+  /** Whether the approved preview read its titles, which this must agree with. */
+  titled = false,
 ): SourceTimingRead | null {
   if (/\bdata-hf-id\s*=/i.test(html)) return null;
   const document = parse(html);
@@ -905,7 +913,7 @@ export function previewSourceTiming(
     node.attrs.push({ name: "data-hf-cutroom-clip-id", value: id });
   }
   return {
-    timing: timingOf(document, html, "", sourceRegionCss(html)).timing,
+    timing: timingOf(document, html, "", sourceRegionCss(html), titled).timing,
     shapes,
     fades,
     pieces,
