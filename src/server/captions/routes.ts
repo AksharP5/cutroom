@@ -43,7 +43,6 @@ import { captionLayout, renderCaptions } from "./captions";
 import {
   CAPTIONS_TRACK_KIND,
   captionEdits,
-  captionsView,
   captionsChange,
   captionsFrame,
   followTranscript,
@@ -52,6 +51,7 @@ import {
   placedCaptions,
   createCaptionsFile,
   endOfCaptions,
+  transcriptCaptions,
   transcriptCues,
 } from "./project";
 import type { PlacedCaptions } from "./project";
@@ -219,25 +219,16 @@ export function createCaptionRoutes(
       )
     ).parsed;
 
-  /** A transcript's captions as placed in its composition, or null when it has none. */
   const viewOf = async (
     project: Project,
     transcript: Transcript,
     range?: CaptionsRange,
   ) => {
     const { content } = await readSource(project, transcript.sourceFile);
-    const parsed = await played(project, transcript.sourceFile, content);
-    const [placed, ...pieces] = (
-      await placedCaptions(project, transcript.sourceFile, parsed, false, [
-        transcript,
-      ])
-    ).filter((item) => item.captions.transcriptId === transcript.id);
-    if (!placed) return null;
-    return captionsView(
-      [placed, ...pieces],
-      await playedTranscript(project, transcript, parsed.timeline.clips),
-      transcript.sourceFile,
-      parsed,
+    return transcriptCaptions(
+      project,
+      transcript,
+      await played(project, transcript.sourceFile, content),
       range,
     );
   };

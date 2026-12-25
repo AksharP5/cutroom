@@ -12,6 +12,7 @@ import {
   TranscriptSchema,
   TranscriptViewSchema,
 } from "../src/shared/project";
+import { LintReportSchema } from "../src/shared/lint";
 import { AGENT_HEADER } from "../src/shared/review";
 import { ReviewChangesSchema } from "../src/shared/timeline/reviewChanges";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -397,6 +398,68 @@ test("captions written before short words were kept still follow a script cut, a
     expect(cues.map(({ text }) => text)).toEqual(["It costs a lot."]);
     expect(stale).toBe(false);
   } finally {
+    await fixture.close();
+  }
+});
+
+test("lint names captions that miss a word the timeline plays, until they are updated or their track is locked", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  const editor = createHyperframesApi(fixture.store, fixture.review);
+  fixture.app.route("/api", editor);
+  try {
+    const { id } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words: words.filter((word) => word.id !== "w2"),
+      }),
+    );
+    await json("/captions", "POST", { action: "generate", transcriptId: id });
+    const found = async (scope = "") => {
+      const response = await fixture.app.request(
+        `/api/projects/${project.id}/lint${scope}`,
+      );
+      return LintReportSchema.parse(await response.json()).findings.filter(
+        ({ code }) => code === "captions_out_of_date",
+      );
+    };
+    expect(await found()).toEqual([]);
+    const metadata = join(project.path, "cutroom.json");
+    const saved = JSON.parse(await readFile(metadata, "utf8"));
+    saved.transcripts[0].words.splice(1, 0, words[1]);
+    await writeFile(metadata, JSON.stringify(saved));
+    const missing = [
+      expect.objectContaining({
+        severity: "warning",
+        file: "index.html",
+        message:
+          "The captions for talk.mp4 don't match the words the timeline plays or its picture size.",
+        fixHint: expect.stringContaining(`transcriptId ${id}.`),
+      }),
+    ];
+    expect(await found()).toEqual(missing);
+    expect(await found("?composition=index.html")).toEqual(missing);
+
+    const lock = async (locked: boolean) => {
+      const { revision, timeline } = TimelineViewSchema.parse(
+        await json("/timeline"),
+      );
+      const { track } = timeline.clips.find(
+        ({ kind }) => kind === "composition",
+      )!;
+      await json("/commands", "POST", {
+        expectedRevision: revision,
+        commands: [{ type: "setTrack", index: track, locked }],
+      });
+    };
+    await lock(true);
+    expect(await found()).toEqual([]);
+    await lock(false);
+    expect(await found()).toEqual(missing);
+
+    await json("/captions", "POST", { action: "generate", transcriptId: id });
+    expect(await found()).toEqual([]);
+  } finally {
+    await editor.dispose();
     await fixture.close();
   }
 });
