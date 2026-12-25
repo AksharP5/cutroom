@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { CaretDown } from "@phosphor-icons/react";
 import { closeOnOutsidePress, endMenuExits, menuStep } from "./menu";
 import { menuFocusTarget, restoreMenuFocus } from "../keymap";
@@ -12,6 +13,8 @@ export function SelectMenu<const Value extends string>({
   value,
   options,
   onChange,
+  onOpen,
+  columns = 1,
   disabled = false,
   readOnly = false,
   className = "",
@@ -21,8 +24,16 @@ export function SelectMenu<const Value extends string>({
   label: string;
   placeholder?: string;
   value: Value;
-  options: readonly { value: Value; label: string; hint?: string }[];
+  options: readonly {
+    value: Value;
+    label: string;
+    hint?: string;
+    picture?: ReactNode;
+  }[];
   onChange(value: Value): void;
+  onOpen?(): void;
+  /** Lay the options out as a grid of pictures this many wide. */
+  columns?: number;
   disabled?: boolean;
   /** Keep the trigger in keyboard navigation while a saved value is pending. */
   readOnly?: boolean;
@@ -70,6 +81,7 @@ export function SelectMenu<const Value extends string>({
   const show = (byKey: boolean) => {
     const list = menu.current;
     if (readOnly || !list || !trigger.current) return;
+    onOpen?.();
     endMenuExits();
     list.toggleAttribute("data-instant", byKey);
     list.inert = false;
@@ -137,7 +149,8 @@ export function SelectMenu<const Value extends string>({
         ref={menu}
         id={menuId}
         className="select-menu"
-        style={{ positionAnchor: anchor }}
+        style={{ positionAnchor: anchor, "--columns": columns }}
+        data-grid={columns > 1 || undefined}
         role="listbox"
         aria-label={`${label} options`}
         popover="auto"
@@ -169,6 +182,7 @@ export function SelectMenu<const Value extends string>({
             options.map((option) => option.label),
             index,
             search.current,
+            columns,
           );
           if (next === null) return;
           event.preventDefault();
@@ -189,6 +203,7 @@ export function SelectMenu<const Value extends string>({
               close(event.detail > 0);
             }}
           >
+            {option.picture}
             {option.label}
             {option.hint && (
               <span className="select-hint" aria-hidden>
