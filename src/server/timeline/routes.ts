@@ -800,9 +800,6 @@ export function createTimelineRoutes(
     const shortened = new Map<number, Set<string>>();
     const gaps = new Map<number, { name: string; count: number }>();
     const applied: Command[] = [];
-    const hasScript = [current.parsed, ...snapshots.values()].some((source) =>
-      /<script\b/i.test(source.html),
-    );
     let joinSourceRefusal;
     if (batch.commands.some(({ type }) => type === "join")) {
       const policy = previewTimingPolicy(project.path);
@@ -888,7 +885,6 @@ export function createTimelineRoutes(
               editLabel([command], before, "Edited timeline", "done"),
             );
             if (
-              !hasScript ||
               command.type === "setVersions" ||
               command.type === "setVersion" ||
               command.type === "addVersion" ||
