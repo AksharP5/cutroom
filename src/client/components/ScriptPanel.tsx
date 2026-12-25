@@ -940,6 +940,14 @@ export const ScriptPanel = memo(function ScriptPanel({
     focus.current = null;
   }, [active?.id]);
   useEffect(() => setCaptionEdit(null), [selected]);
+  /** Goes back to the edited word, unless the person has moved on while the edit saved. */
+  function closeCaptionEdit() {
+    setCaptionEdit(null);
+    const at = document.activeElement;
+    if (at !== document.body && !at?.closest(".script-selection-bar")) return;
+    if (focus.current)
+      buttons.current?.[focus.current.index]?.focus({ preventScroll: true });
+  }
 
   function saveLayout(change: CaptionLayout) {
     if (!activeCaptions) return;
@@ -1776,7 +1784,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                     ...(others.length
                       ? { action: "words", wordIds: edit.wordIds }
                       : { action: "word", wordId: wordId! }),
-                  }).then(() => setCaptionEdit(null)),
+                  }).then(closeCaptionEdit),
                 );
               }}
             >
@@ -1791,7 +1799,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 onKeyDown={(event) => {
                   if (event.key !== "Escape") return;
                   event.stopPropagation();
-                  setCaptionEdit(null);
+                  closeCaptionEdit();
                 }}
               />
               <button
@@ -1808,11 +1816,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               captions={activeCaptions}
               wordIds={[...selectedIds]}
               busy={busy}
-              onCancel={() => {
-                setCaptionEdit(null);
-                if (focus.current)
-                  buttons.current?.[focus.current.index]?.focus();
-              }}
+              onCancel={closeCaptionEdit}
               onApply={(transform) =>
                 run(() =>
                   editCaptions(projectId, {
@@ -1820,7 +1824,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                     transcriptId: active.id,
                     wordIds: [...selectedIds],
                     transform,
-                  }).then(() => setCaptionEdit(null)),
+                  }).then(closeCaptionEdit),
                 )
               }
             />
