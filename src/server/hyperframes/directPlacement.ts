@@ -131,8 +131,17 @@ export function wholePixels(placement: Placement, rect: Rect, frame: Size) {
  * browser antialiases blends with what lies beneath, so a rotated edge must clear the frame by a
  * pixel and an unrotated one must lie on or outside it.
  */
-export function coversFrame(placement: Placement, rect: Rect, frame: Size) {
+export function coversFrame(placement: Placement, box: Rect, frame: Size) {
   if (placement.opacity < 1 || placement.radius) return false;
+  // A blur thins the picture near its edges, so only what lies farther in hides anything.
+  const reach = 3 * (placement.blur ?? 0);
+  const rect = {
+    left: box.left + reach,
+    top: box.top + reach,
+    right: box.right - reach,
+    bottom: box.bottom - reach,
+  };
+  if (rect.left >= rect.right || rect.top >= rect.bottom) return false;
   const place = placeOnFrame(placement, frame);
   const corners = [
     place({ x: rect.left, y: rect.top }),
@@ -200,4 +209,5 @@ export const seeThrough = ({
 }: Pick<SourceLayer, "placement" | "moves" | "still">) =>
   !!still?.translucent ||
   !!placement?.shadow ||
+  !!placement?.blur ||
   (moves ?? (placement ? [placement] : [])).some(({ opacity }) => opacity < 1);
