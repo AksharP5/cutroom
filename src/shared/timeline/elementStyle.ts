@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { localMediaPath, mediaKind } from "../media.ts";
 import type { ClipKind } from "./schema.ts";
 
 /**
  * The look of any visual clip, written as inline CSS on the clip's own element. Every value is a
- * number, a closed set or a strict pattern, so none can carry markup, a url() or an expression.
+ * number, a closed set, a strict pattern or the path of an image in the project, so none can carry
+ * markup, a remote address or an expression.
  */
 
 /** A family the project declares with @font-face; no quote, backslash or markup can pass. */
@@ -167,6 +169,74 @@ export function gradientCss(fill: z.infer<typeof gradient>) {
     ...fill.stops.map(({ color, position }) => `${color} ${position}%`),
   ].join(", ")})`;
 }
+
+/** Each fit's `background-size`. */
+const IMAGE_SIZES = {
+  cover: "cover",
+  contain: "contain",
+  fill: "100% 100%",
+  none: "auto",
+} as const;
+export const IMAGE_FITS = Object.keys(IMAGE_SIZES) as [
+  keyof typeof IMAGE_SIZES,
+  ...(keyof typeof IMAGE_SIZES)[],
+];
+/** Strict, so a gradient's fields are refused instead of ignored. */
+const image = z.strictObject({
+  src: z
+    .string()
+    .max(2_000)
+    .overwrite((src) =>
+      src.replace(
+        /[\s"'()]/g,
+        (char) => `%${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
+      ),
+    )
+    .refine(
+      (src) =>
+        !/^\/|[\\?#]/.test(src) &&
+        mediaKind(localMediaPath("index.html", src) ?? "")?.kind === "image",
+      "Use the path of an image in the project, with # and ? percent-encoded.",
+    )
+    .describe(
+      "An image in the project, as the composition writes its path from its own folder: assets/paper.jpg in index.html, ../assets/paper.jpg in compositions/scene.html",
+    ),
+  fit: z
+    .enum(IMAGE_FITS)
+    .default("cover")
+    .describe(
+      "cover fills the box and crops, contain shows all of it, fill stretches it, none keeps its own size",
+    ),
+  x: number(0, 100, 2)
+    .default(50)
+    .describe("Percent: 0 lines up the left edges, 100 the right"),
+  y: number(0, 100, 2)
+    .default(50)
+    .describe("Percent: 0 lines up the top edges, 100 the bottom"),
+  repeat: z
+    .boolean()
+    .default(false)
+    .describe("Tile it across the box, for textures"),
+});
+export type ImageFill = z.infer<typeof image>;
+const imageCss = ({ src, fit, x, y, repeat }: ImageFill) =>
+  `url("${src}") ${x}% ${y}% / ${IMAGE_SIZES[fit]} ${repeat ? "repeat" : "no-repeat"}`;
+/** An image fill read from the CSS `imageCss` writes; the schema judges its values. */
+export function readImageCss(css: string) {
+  const [, src, x, y, size, repeat] =
+    /^url\("([^"]*)"\) (\S+)% (\S+)% \/ (.+) (repeat|no-repeat)$/.exec(css) ??
+    [];
+  return src === undefined
+    ? undefined
+    : {
+        src,
+        fit: IMAGE_FITS.find((fit) => IMAGE_SIZES[fit] === size),
+        x: Number(x),
+        y: Number(y),
+        repeat: repeat === "repeat",
+      };
+}
+
 const shadow = z.object({
   x: pixels(-2000, 2000),
   y: pixels(-2000, 2000),
@@ -219,9 +289,9 @@ const fields = {
     "Outline around the letters: colour, and width outside them in pixels. Width 0 removes one the composition's styles draw",
   ),
   fill: z
-    .union([colour, gradient])
+    .union([colour, gradient, image])
     .describe(
-      "Background: a colour, a linear gradient of two colours {from, to, angle}, or any gradient {type, stops}. Replaces any inline background",
+      "Background: a colour, a linear gradient of two colours {from, to, angle}, any gradient {type, stops}, or an image {src, fit}. Replaces any inline background",
     ),
   border: line.describe(
     "Line just inside the box's edge, following its corners, without moving anything: colour, and width in pixels. Width 0 hides one the composition's styles draw",
@@ -350,7 +420,9 @@ export function styleDeclarations(style: ElementStyle) {
         ? null
         : typeof fill === "string"
           ? fill
-          : gradientCss(fill),
+          : "src" in fill
+            ? imageCss(fill)
+            : gradientCss(fill),
     "border-color": border ? "transparent" : null,
     outline: border ? `${border.width}px solid ${border.color}` : null,
     "outline-offset": border ? `${0 - border.width}px` : null,

@@ -120,6 +120,7 @@ import {
   projectPath,
   projectWritePath,
 } from "../projects/path";
+import { checkFillImage } from "../projects/media";
 import type { ProjectStore } from "../projects/store";
 import {
   compositionScope,
@@ -714,6 +715,9 @@ export function createTimelineRoutes(
           undeclaredFontReason(missing, declared),
         );
     }
+    for (const command of batch.commands)
+      if (command.type === "setClip")
+        await checkFillImage(project, composition, command.style?.fill);
     const notices = new Set<string>();
     const skippedClips = new Map<
       string,

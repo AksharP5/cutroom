@@ -518,15 +518,16 @@ export function editLabel(
                   field === "stroke" || field === "border"
                     ? command.style[field]
                     : null;
+                const drawn =
+                  field === "fill" && typeof fill === "object" ? fill : null;
                 const written =
                   value !== null &&
                   (line
                     ? `${line.color}, ${line.width} px`
-                    : field === "fill" &&
-                        typeof fill === "object" &&
-                        fill &&
-                        "type" in fill
-                      ? `a ${fill.type} gradient of ${fill.stops.length} colours`
+                    : drawn && !("from" in drawn)
+                      ? "src" in drawn
+                        ? mediaName(drawn.src)
+                        : `a ${drawn.type} gradient of ${drawn.stops.length} colours`
                       : typeof value === "boolean"
                         ? value
                           ? "on"

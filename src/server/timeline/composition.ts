@@ -139,6 +139,7 @@ import {
 import {
   DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS,
   isSubCompositionHost,
+  encodeUrlPath,
   isTimedElement,
   parseNumeric,
   readClipTiming,
@@ -6201,13 +6202,7 @@ export function rebaseClipboard(
     const suffix = src.slice(
       src.search(/[?#]/) < 0 ? src.length : src.search(/[?#]/),
     );
-    return (
-      posix
-        .relative(posix.dirname(to), path)
-        .split("/")
-        .map(encodeURIComponent)
-        .join("/") + suffix
-    );
+    return encodeUrlPath(posix.relative(posix.dirname(to), path)) + suffix;
   };
   const edits: Edit[] = [];
   for (const element of descendants(parsed.roots, true)) {

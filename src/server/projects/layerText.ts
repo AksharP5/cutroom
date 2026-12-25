@@ -21,6 +21,7 @@ import { compositionFonts } from "../timeline/read";
 import { undeclaredFontReason } from "../timeline/titles";
 import { projectMutationGuard } from "./authorization";
 import { lockedCompositionTracks } from "./lockedCompositionTracks";
+import { checkFillImage } from "./media";
 import { projectWritePath, resolveProjectPath } from "./path";
 import type { ReviewService } from "./review";
 import { historyWho, parseInput } from "./routes";
@@ -167,6 +168,8 @@ export function createLayerTextRoutes(
                   undeclaredFontReason(style.fontFamily, fonts),
                 );
             }
+
+            await checkFillImage(project, composition, style?.fill);
 
             const after = current.write(layerId, { text, style, opacity });
             if (after === source.content) return current.snapshot;

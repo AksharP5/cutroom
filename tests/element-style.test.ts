@@ -9,6 +9,7 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import {
   parseComposition,
   patchComposition,
+  rebaseClipboard,
   refreshGeneratedStyles,
   settingsOf,
   timelineContent,
@@ -333,6 +334,56 @@ test("a gradient of several colours reads back as set, and one of two from end t
     { type: "conic", stops: [three[0], { color: "#000000", position: 101 }] },
   ])
     expect(() => filled(fill)).toThrow();
+});
+
+test("an image fill reads back as set, keeps its path when pasted into another folder, and takes only project images", () => {
+  const html = page(shape);
+  const filled = (fill: unknown) =>
+    edit(html, [
+      { type: "setClip", clipId: "badge", style: { fill } } as CommandInput,
+    ]);
+  for (const [fill, css, read] of [
+    [
+      { src: "assets/paper (1).png" },
+      'url("assets/paper%20%281%29.png") 50% 50% / cover no-repeat',
+      { fit: "cover", x: 50, y: 50, repeat: false },
+    ],
+    [
+      { src: "assets/paper%20%281%29.png", fit: "fill", x: 0 },
+      'url("assets/paper%20%281%29.png") 0% 50% / 100% 100% no-repeat',
+      { fit: "fill", x: 0, y: 50, repeat: false },
+    ],
+    [
+      { src: "assets/paper (1).png", fit: "none", y: 12.5, repeat: true },
+      'url("assets/paper%20%281%29.png") 50% 12.5% / auto repeat',
+      { fit: "none", x: 50, y: 12.5, repeat: true },
+    ],
+  ] as const) {
+    const output = filled(fill);
+    expect(tag(output, "badge")).toContain(css.replaceAll('"', "&quot;"));
+    expect(clip(output, "badge").style).toEqual({
+      fill: { src: "assets/paper%20%281%29.png", ...read },
+    });
+    const pasted = rebaseClipboard(
+      parse(output),
+      "index.html",
+      "compositions/card.html",
+    ).timeline.clips.find(({ id }) => id === "badge")!;
+    expect(pasted.style).toEqual({
+      fill: { src: "../assets/paper%20%281%29.png", ...read },
+    });
+  }
+  for (const src of [
+    "https://example.com/paper.png",
+    "//example.com/paper.png",
+    "/etc/paper.png",
+    "data:image/png;base64,AAAA",
+    "assets/talk.mp4",
+    "assets/paper.png?x.png",
+    "",
+  ])
+    expect(() => filled({ src })).toThrow();
+  expect(() => filled({ src: "assets/paper.png", angle: 90 })).toThrow();
 });
 
 test("a video's four corners keep the direct export, and a border hands it to the browser", () => {
