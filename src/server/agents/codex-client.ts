@@ -143,11 +143,15 @@ export class CodexClient {
     return this.request(method, params);
   }
 
+  /** Codex can exit while a request waits for its answer, which then has nowhere to go. */
+  private answer(message: Record<string, unknown>) {
+    if (this.writable) this.write(message);
+  }
   respond(id: string | number, result: unknown) {
-    this.write({ id, result });
+    this.answer({ id, result });
   }
   reject(id: string | number, message: string) {
-    this.write({ id, error: { code: -32601, message } });
+    this.answer({ id, error: { code: -32601, message } });
   }
   notify(method: string, params: Record<string, unknown>) {
     this.write({ method, params });
@@ -171,9 +175,12 @@ export class CodexClient {
     });
   }
 
+  private get writable() {
+    return !this.closed && this.process.stdin.writable;
+  }
+
   private write(message: Record<string, unknown>) {
-    if (this.closed || !this.process.stdin.writable)
-      throw new Error("The Codex connection is closed.");
+    if (!this.writable) throw new Error("The Codex connection is closed.");
     this.process.stdin.write(`${JSON.stringify(message)}\n`);
   }
 
