@@ -1,4 +1,10 @@
-import type { AudioTrackRole, Clip, Timeline, Track } from "./schema";
+import type {
+  AudioTrackRole,
+  Clip,
+  CommandInput,
+  Timeline,
+  Track,
+} from "./schema";
 import type { TimelineViewSettings } from "./view";
 
 export const audioTrackRoleLabels: Record<AudioTrackRole, string> = {
@@ -116,56 +122,144 @@ export const mixSilences = (
 export const clipVisible = (clip: Clip, mix: TrackMix) =>
   clip.enabled && !mixHides(mix, clip);
 
+/** Moves what `index` and the video tracks above it hold up one, leaving an empty track there. */
+function openVideoTrack(
+  { tracks, clips }: Pick<Timeline, "tracks" | "clips">,
+  index: number,
+): CommandInput[] {
+  const { name, autoSelect, syncLock, enabled, muted, volume } = newTrack(
+    index,
+    "video",
+  );
+  const plain = { name, autoSelect, syncLock, enabled, muted, volume, fx: [] };
+  let to = nextTrackIndex(tracks);
+  return [
+    { type: "setTrack", index: to, kind: "video" },
+    ...tracks
+      .filter((track) => track.kind === "video" && track.index >= index)
+      .toSorted((a, b) => b.index - a.index)
+      .flatMap((track): CommandInput[] => {
+        const target = to;
+        to = track.index;
+        const clipIds = clips
+          .filter((clip) => clip.track === track.index)
+          .map(({ id }) => id);
+        return [
+          ...(track.locked
+            ? [
+                {
+                  type: "setTrack",
+                  index: track.index,
+                  locked: false,
+                } as const,
+              ]
+            : []),
+          ...(clipIds.length
+            ? [
+                {
+                  type: "move",
+                  clipIds,
+                  trackBy: target - track.index,
+                  linked: false,
+                  mode: "place",
+                } as const,
+              ]
+            : []),
+          {
+            type: "setTrack",
+            index: target,
+            name: track.name,
+            locked: track.locked,
+            autoSelect: track.autoSelect,
+            syncLock: track.syncLock,
+            enabled: track.enabled,
+            muted: track.muted,
+            volume: track.volume,
+            fx: track.fx,
+          },
+        ];
+      }),
+    { type: "setTrack", index, ...plain },
+  ];
+}
+
 /**
- * The first enabled, unlocked track above the destination with `at` to `at + duration` free, or
- * a new track at the top when there is none. Placing there cuts nothing. A picture never goes under
- * footage or an image showing in that range, which would hide it, but can go under a cutout.
- * `create` lists the tracks to make first: the new one, and the destination too when the timeline
- * lacks it.
+ * Where a clip goes to show over the footage from `at` to `at + duration` without cutting anything:
+ * the first enabled, unlocked track above the destination with that range free. A picture never
+ * goes under footage or an image showing there, which would hide it, but can go under a cutout.
+ * It goes under captions showing there, so it never hides them; footage above them hides them
+ * unless it is scaled down or cropped, as a camera inset is. With no such track there is a new
+ * one, under those captions or at the top. `prepare` makes the tracks, before the clip goes in.
  */
 export function higherPlacementTrack(
   timeline: Pick<Timeline, "tracks" | "clips">,
   destination: Track,
   at: number,
   duration: number,
-) {
+): { track: Track; prepare: CommandInput[] } {
   const during = timeline.clips.filter(
     (clip) => clip.start < at + duration && clip.start + clip.duration > at,
   );
-  const below =
+  const shown =
     destination.kind === "video"
-      ? Math.max(
-          destination.index,
-          ...during
-            .filter(
-              (clip) =>
-                clip.enabled &&
-                !clip.background &&
-                (clip.kind === "video" || clip.kind === "image") &&
-                timeline.tracks.some(
-                  ({ index, enabled }) => index === clip.track && enabled,
-                ),
-            )
-            .map((clip) => clip.track),
+      ? during.filter(
+          (clip) =>
+            clip.enabled &&
+            timeline.tracks.some(
+              ({ index, enabled }) => index === clip.track && enabled,
+            ),
         )
-      : destination.index;
+      : [];
+  const footage = shown.filter(
+    (clip) =>
+      !clip.background && (clip.kind === "video" || clip.kind === "image"),
+  );
+  const captions = Math.min(
+    ...shown
+      .filter(
+        (clip) =>
+          clip.captions &&
+          !footage.some(
+            (cover) =>
+              cover.track > clip.track &&
+              cover.start <= Math.max(at, clip.start) &&
+              (cover.scaleX ?? 1) >= 1 &&
+              (cover.scaleY ?? 1) >= 1 &&
+              !cover.crop,
+          ),
+      )
+      .map(({ track }) => track),
+  );
+  const below = Math.max(
+    ...[destination.index, ...footage.map(({ track }) => track)].filter(
+      (index) => index < captions,
+    ),
+  );
   const free = shownTracks(timeline.tracks).find(
     (track) =>
       track.kind === destination.kind &&
       track.index > below &&
+      track.index < captions &&
       track.enabled &&
       !track.locked &&
       !during.some((clip) => clip.track === track.index),
   );
-  if (free) return { track: free, create: [] };
-  const existing = timeline.tracks.some(
-    ({ index }) => index === destination.index,
-  )
-    ? []
-    : [destination];
+  if (free) return { track: free, prepare: [] };
+  if (captions < Infinity)
+    return {
+      track: newTrack(captions, "video"),
+      prepare: openVideoTrack(timeline, captions),
+    };
   const track = newTrack(
     nextTrackIndex([...timeline.tracks, destination]),
     destination.kind,
   );
-  return { track, create: [...existing, track] };
+  return {
+    track,
+    prepare: [destination, track]
+      .filter(
+        ({ index }) => !timeline.tracks.some((track) => track.index === index),
+      )
+      .map(({ index, kind }) => ({ type: "setTrack", index, kind })),
+  };
 }
