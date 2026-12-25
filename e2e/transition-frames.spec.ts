@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { z } from "zod";
 import { ExportJobSchema } from "../src/shared/export";
 import { ProjectSchema } from "../src/shared/project";
@@ -376,11 +376,7 @@ for (const fps of [
 ]) {
   const rate = `${fps.num}/${fps.den}`;
   for (const track of [0, 1]) {
-    test(`graded dissolves preserve the mix on V${track + 1} at ${rate}`, async ({
-      browser,
-      request,
-    }) => {
-      test.setTimeout(180_000);
+    const gradedProject = async (request: APIRequestContext) => {
       const project = ProjectSchema.parse(
         await (
           await request.post("/api/cutroom/projects", {
@@ -462,48 +458,53 @@ ${clips.join("\n")}
         },
       });
       expect(edited.ok(), await edited.text()).toBe(true);
+      return project;
+    };
 
-      const windows = gradeCuts.map((cut, index) =>
-        Array.from({ length: dissolveFrames + 1 }, (_, step) => {
-          const at = cut - dissolveFrames / 2 + step;
-          const numbers: (number | null)[] = [null, null];
-          const whites = [0, 0];
-          const bands = [index % 2, (index + 1) % 2];
-          for (const [side, band] of bands.entries()) {
-            const clip = index + side;
-            const gain = 2 ** exposures[clip]!;
-            const mix = side
-              ? step / dissolveFrames
-              : 1 - step / dissolveFrames;
-            whites[band] = 255 * gain * mix;
-            if (mix > 0)
-              numbers[band] = gradeOffsets[clip]! + at - gradeStarts[clip]!;
-          }
-          return { at, numbers, whites };
-        }),
-      );
-      const check = (
-        mode: string,
-        white: number[],
-        decoded: (number | null)[],
-        sample: (typeof windows)[number][number],
-      ) => {
-        for (const [band, target] of sample.whites.entries()) {
+    const windows = gradeCuts.map((cut, index) =>
+      Array.from({ length: dissolveFrames + 1 }, (_, step) => {
+        const at = cut - dissolveFrames / 2 + step;
+        const numbers: (number | null)[] = [null, null];
+        const whites = [0, 0];
+        const bands = [index % 2, (index + 1) % 2];
+        for (const [side, band] of bands.entries()) {
+          const clip = index + side;
+          const gain = 2 ** exposures[clip]!;
+          const mix = side ? step / dissolveFrames : 1 - step / dissolveFrames;
+          whites[band] = 255 * gain * mix;
+          if (mix > 0)
+            numbers[band] = gradeOffsets[clip]! + at - gradeStarts[clip]!;
+        }
+        return { at, numbers, whites };
+      }),
+    );
+    const check = (
+      mode: string,
+      white: number[],
+      decoded: (number | null)[],
+      sample: (typeof windows)[number][number],
+    ) => {
+      for (const [band, target] of sample.whites.entries()) {
+        expect
+          .soft(
+            Math.abs(white[band]! - target),
+            `${mode} frame ${sample.at}, band ${band}: measured ${white[band]}, expected ${target.toFixed(1)}`,
+          )
+          .toBeLessThanOrEqual(5);
+        if (target >= 18)
           expect
             .soft(
-              Math.abs(white[band]! - target),
-              `${mode} frame ${sample.at}, band ${band}: measured ${white[band]}, expected ${target.toFixed(1)}`,
+              decoded[band],
+              `${mode} frame ${sample.at}, band ${band} source number`,
             )
-            .toBeLessThanOrEqual(5);
-          if (target >= 18)
-            expect
-              .soft(
-                decoded[band],
-                `${mode} frame ${sample.at}, band ${band} source number`,
-              )
-              .toBe(sample.numbers[band]);
-        }
-      };
+            .toBe(sample.numbers[band]);
+      }
+    };
+    test(`graded dissolves preserve the mix on V${track + 1} at ${rate} in the MP4`, async ({
+      request,
+    }) => {
+      test.setTimeout(180_000);
+      const project = await gradedProject(request);
       const response = await request.post(
         `/api/projects/${project.id}/export`,
         {
@@ -545,8 +546,15 @@ ${clips.join("\n")}
           sample,
         );
       }
+    });
 
-      for (const pipeline of [false, true]) {
+    for (const pipeline of [false, true])
+      test(`graded dissolves preserve the mix on V${track + 1} at ${rate} in the viewer with GPU playback ${pipeline ? "on" : "off"}`, async ({
+        browser,
+        request,
+      }) => {
+        test.setTimeout(180_000);
+        const project = await gradedProject(request);
         const context = await browser.newContext({
           viewport: { width: 1720, height: 1050 },
         });
@@ -594,7 +602,6 @@ ${clips.join("\n")}
         } finally {
           await context.close();
         }
-      }
-    });
+      });
   }
 }

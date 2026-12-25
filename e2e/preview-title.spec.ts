@@ -1,11 +1,16 @@
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
+import type {
+  APIRequestContext,
+  Locator,
+  Page,
+  TestInfo,
+} from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import type { CommandInput } from "../src/shared/timeline/schema";
+import type { CommandInput, TitleEdit } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
 import { afterPaint, seekFrame } from "./position-helpers";
 import { capture } from "./capture";
@@ -23,7 +28,14 @@ const eligible = (page: Page) =>
     "true",
   );
 
-async function fixture(request: APIRequestContext, page: Page, script = "") {
+type TitleStart = { text?: string; title?: TitleEdit };
+
+async function fixture(
+  request: APIRequestContext,
+  page: Page,
+  script = "",
+  { text = "Ada Lovelace\nFounder", title = {} }: TitleStart = {},
+) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -67,9 +79,9 @@ async function fixture(request: APIRequestContext, page: Page, script = "") {
       clip: {
         kind: "title",
         id: "lower",
-        text: "Ada Lovelace\nFounder",
+        text,
         duration: 120,
-        title: { size: 32, font: "Instrument Sans" },
+        title: { size: 32, font: "Instrument Sans", ...title },
       },
     },
   ]);
@@ -234,15 +246,21 @@ test("a title shows its words on the picture as they are typed, and Escape puts 
   await expect.poll(words).toBe("Ada Lovelace\nFounder");
 });
 
-test("inspector title controls and supported motion retain the paused document and match fresh PNGs", async ({
-  page,
-  request,
-}, info) => {
-  test.setTimeout(300000);
-  const { project, edit } = await fixture(request, page);
+/** Changes made one after another in the inspector, each compared with a page opened after it. */
+async function changeInInspector(
+  page: Page,
+  request: APIRequestContext,
+  info: TestInfo,
+  start: TitleStart,
+  changes: (controls: {
+    inspector: Locator;
+    choose: (menu: string, value: string) => Promise<void>;
+    type: (field: string, value: string) => Promise<void>;
+  }) => [string, () => Promise<unknown>][],
+) {
+  const { project } = await fixture(request, page, "", start);
   const original = await live(page);
   const inspector = page.getByRole("complementary", { name: "Inspector" });
-  const fresh = await page.context().newPage();
   const choose = async (menu: string, value: string) => {
     await inspector.getByRole("combobox", { name: menu, exact: true }).click();
     await page.getByRole("option", { name: value, exact: true }).click();
@@ -252,82 +270,167 @@ test("inspector title controls and supported motion retain the paused document a
     await input.fill(value);
     await input.press("Enter");
   };
-  const changes: [string, () => Promise<unknown>][] = [
-    ["size", () => type("Size", "42")],
-    ["weight", () => choose("Weight", "Bold")],
-    ["colour hex", () => type("Colour hex", "ffcc00")],
-    [
-      "colour picker",
-      () => inspector.getByLabel("Colour", { exact: true }).fill("#00ff88"),
-    ],
-    [
-      "alignment",
-      () => inspector.getByRole("radio", { name: "Align centre" }).click(),
-    ],
-    ["position", () => choose("Position", "Top")],
-    ["plate", () => inspector.getByRole("checkbox", { name: "Plate" }).check()],
-    ["plate colour", () => type("Plate colour hex", "ffffff")],
-    [
-      "plate picker",
-      () =>
-        inspector.getByLabel("Plate colour", { exact: true }).fill("#442266"),
-    ],
-    ["plate opacity", () => type("Plate opacity", "45")],
-    [
-      "shadow",
-      () => inspector.getByRole("checkbox", { name: "Shadow" }).check(),
-    ],
-    ["shadow colour", () => type("Shadow colour hex", "2244ff")],
-    ["shadow opacity", () => type("Shadow opacity", "90")],
-    ["shadow blur", () => type("Blur", "4")],
-    [
-      "stroke",
-      () => inspector.getByRole("checkbox", { name: "Stroke" }).check(),
-    ],
-    ["stroke colour", () => type("Stroke colour hex", "ff2200")],
-    ["stroke width", () => type("Width", "2")],
-    ["font", () => choose("Font", "Mono")],
-    ["default font", () => choose("Font", "Default")],
-    ["entrance", () => choose("In preset", "Slide")],
-    ["entrance length", () => type("In", "20f")],
-    ["exit", () => choose("Out preset", "Wipe")],
-    ["exit length", () => type("Out", "20f")],
-    [
-      "remove plate",
-      () => inspector.getByRole("checkbox", { name: "Plate" }).uncheck(),
-    ],
-    [
-      "remove shadow",
-      () => inspector.getByRole("checkbox", { name: "Shadow" }).uncheck(),
-    ],
-    [
-      "remove stroke",
-      () => inspector.getByRole("checkbox", { name: "Stroke" }).uncheck(),
-    ],
-    [
-      "text",
-      async () => {
-        const field = inspector.getByRole("textbox", {
-          name: "Text",
-          exact: true,
-        });
-        await field.fill('Ada & <b>words</b>\n"Founder"\n</script>');
-        await field.press("Enter");
-      },
-    ],
-  ];
+  const fresh = await page.context().newPage();
   try {
-    for (const [name, change] of changes) {
+    for (const [name, change] of changes({ inspector, choose, type })) {
       await afterPaint(page, change);
       expect(await live(page), name).toBe(original);
       await parity(page, fresh, project.id, [32, 90, 148], name, info);
     }
-    const shown = page
-      .locator("iframe[data-live]")
-      .contentFrame()
-      .locator("#lower");
-    await expect(shown.locator("b, script")).toHaveCount(0);
-    await expect(shown.locator("br")).toHaveCount(2);
+  } finally {
+    await fresh.close();
+  }
+}
+
+const styledWords = {
+  size: 42,
+  weight: 700,
+  color: "#00ff88",
+  align: "center",
+  position: "top",
+} satisfies TitleEdit;
+
+test("the inspector's title text controls retain the paused document and match fresh PNGs", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(180_000);
+  await changeInInspector(
+    page,
+    request,
+    info,
+    {},
+    ({ inspector, choose, type }) => [
+      ["size", () => type("Size", "42")],
+      ["weight", () => choose("Weight", "Bold")],
+      ["colour hex", () => type("Colour hex", "ffcc00")],
+      [
+        "colour picker",
+        () => inspector.getByLabel("Colour", { exact: true }).fill("#00ff88"),
+      ],
+      [
+        "alignment",
+        () => inspector.getByRole("radio", { name: "Align centre" }).click(),
+      ],
+      ["position", () => choose("Position", "Top")],
+    ],
+  );
+});
+
+test("the inspector's title plate, shadow and stroke retain the paused document and match fresh PNGs", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(180_000);
+  await changeInInspector(
+    page,
+    request,
+    info,
+    { title: styledWords },
+    ({ inspector, type }) => [
+      [
+        "plate",
+        () => inspector.getByRole("checkbox", { name: "Plate" }).check(),
+      ],
+      ["plate colour", () => type("Plate colour hex", "ffffff")],
+      [
+        "plate picker",
+        () =>
+          inspector.getByLabel("Plate colour", { exact: true }).fill("#442266"),
+      ],
+      ["plate opacity", () => type("Plate opacity", "45")],
+      [
+        "shadow",
+        () => inspector.getByRole("checkbox", { name: "Shadow" }).check(),
+      ],
+      ["shadow colour", () => type("Shadow colour hex", "2244ff")],
+      ["shadow opacity", () => type("Shadow opacity", "90")],
+      ["shadow blur", () => type("Blur", "4")],
+      [
+        "stroke",
+        () => inspector.getByRole("checkbox", { name: "Stroke" }).check(),
+      ],
+      ["stroke colour", () => type("Stroke colour hex", "ff2200")],
+      ["stroke width", () => type("Width", "2")],
+    ],
+  );
+});
+
+const title = 'Ada & <b>words</b>\n"Founder"\n</script>';
+
+test("the inspector's title font, motion and words retain the paused document and match fresh PNGs", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(180_000);
+  const decorated = {
+    ...styledWords,
+    plate: "#44226673",
+    shadow: { color: "#2244ffe6", blur: 4 },
+    stroke: { color: "#ff2200", width: 2 },
+  } satisfies TitleEdit;
+  await changeInInspector(
+    page,
+    request,
+    info,
+    { title: decorated },
+    ({ inspector, choose, type }) => [
+      ["font", () => choose("Font", "Mono")],
+      ["default font", () => choose("Font", "Default")],
+      ["entrance", () => choose("In preset", "Slide")],
+      ["entrance length", () => type("In", "20f")],
+      ["exit", () => choose("Out preset", "Wipe")],
+      ["exit length", () => type("Out", "20f")],
+      [
+        "remove plate",
+        () => inspector.getByRole("checkbox", { name: "Plate" }).uncheck(),
+      ],
+      [
+        "remove shadow",
+        () => inspector.getByRole("checkbox", { name: "Shadow" }).uncheck(),
+      ],
+      [
+        "remove stroke",
+        () => inspector.getByRole("checkbox", { name: "Stroke" }).uncheck(),
+      ],
+      [
+        "text",
+        async () => {
+          const field = inspector.getByRole("textbox", {
+            name: "Text",
+            exact: true,
+          });
+          await field.fill(title);
+          await field.press("Enter");
+        },
+      ],
+    ],
+  );
+  const shown = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("#lower");
+  await expect(shown.locator("b, script")).toHaveCount(0);
+  await expect(shown.locator("br")).toHaveCount(2);
+});
+
+test("title motion presets, history and timing retain the paused document and match fresh PNGs", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(180_000);
+  const { project, edit } = await fixture(request, page, "", {
+    text: title,
+    title: {
+      ...styledWords,
+      font: null,
+      in: { preset: "slide", frames: 20 },
+      out: { preset: "wipe", frames: 20 },
+    },
+  });
+  const original = await live(page);
+  const fresh = await page.context().newPage();
+  try {
     for (const preset of ["none", "fade", "wipe", "slide"] as const) {
       await afterPaint(page, () =>
         edit([
