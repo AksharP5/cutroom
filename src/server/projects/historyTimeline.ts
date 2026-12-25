@@ -17,7 +17,9 @@ import {
   projectTimeline,
   patchComposition,
   reverseComposition,
+  splitPieces,
 } from "../timeline/composition";
+import type { Pieces } from "../timeline/composition";
 
 function timingChanged(before: Clip, after: Clip) {
   return (
@@ -182,6 +184,61 @@ export function timelineReplayCache() {
   };
 }
 
+/** Clips cut by `later` edits, each with the clip in `after` it came from. */
+export async function piecesSince(
+  cache: ReturnType<typeof timelineReplayCache>,
+  path: string,
+  sources: { after: string; current: string },
+  later: readonly { before: string; after: string }[],
+  text: (hash: string) => Promise<string>,
+) {
+  const pieces: Pieces = new Map();
+  const after = cache.structure(path, sources.after);
+  const current = cache.structure(path, sources.current);
+  if (!after || !current || !later.length) return pieces;
+  const named = new Map<string, Set<string>>();
+  const idsIn = async (version: string) => {
+    let ids = named.get(version);
+    if (!ids) {
+      const matches = (await text(version)).matchAll(/\sid="([^"]*)"/g);
+      ids = new Set(Array.from(matches, ([, id]) => id!));
+      named.set(version, ids);
+    }
+    return ids;
+  };
+  const cuts = new Map<string, Pieces>();
+  const cutsIn = async (edit: (typeof later)[number]) => {
+    let made = cuts.get(edit.after);
+    if (!made) {
+      const was = cache.structure(path, await text(edit.before));
+      const now = cache.structure(path, await text(edit.after));
+      made = was && now ? splitPieces(was, now) : new Map();
+      cuts.set(edit.after, made);
+    }
+    return made;
+  };
+  const sourceOf = async (id: string): Promise<string | undefined> => {
+    if (after.elements.has(id)) return id;
+    const known = pieces.get(id);
+    if (known) return known.source;
+    // Ids are never used twice, so the clip is in every version from the one that made it.
+    let first = 0;
+    for (let end = later.length; first < end;) {
+      const middle = (first + end) >> 1;
+      if ((await idsIn(later[middle]!.after)).has(id)) end = middle;
+      else first = middle + 1;
+    }
+    const edit = later[first];
+    const piece = edit && (await cutsIn(edit)).get(id);
+    const source = piece && (await sourceOf(piece.source));
+    if (source) pieces.set(id, { source, start: piece.start });
+    return source;
+  };
+  for (const id of current.elements.keys())
+    if (!after.elements.has(id)) await sourceOf(id);
+  return pieces;
+}
+
 export function reverseTimeline(
   cache: ReturnType<typeof timelineReplayCache>,
   path: string,
@@ -192,6 +249,7 @@ export function reverseTimeline(
     current: TimelineSettings;
     restored: TimelineSettings;
   },
+  pieces: Pieces,
 ) {
   try {
     const project = (state: "before" | "after" | "current") =>
@@ -216,7 +274,7 @@ export function reverseTimeline(
     const merged =
       sources.after === sources.current
         ? { source: sources.before, structural: true }
-        : reverseComposition(before, after, current, slid);
+        : reverseComposition(before, after, current, slid, pieces);
     if (!merged || !merged.structural) return merged;
     const standing = project("current").timeline;
     if (

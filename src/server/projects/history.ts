@@ -36,6 +36,7 @@ import { ownerWho } from "./historyActor";
 import type { historyActor } from "./historyActor";
 import { reverseDocument } from "./historyDocument";
 import {
+  piecesSince,
   reverseTimeline,
   setAgain,
   timelineReplayCache,
@@ -485,7 +486,13 @@ function replayCache(history: ProjectHistory) {
       hash?: string;
     } | null
   >();
-  return { text, document, timeline: timelineReplayCache(), reversals };
+  return {
+    entries: history.list(),
+    text,
+    document,
+    timeline: timelineReplayCache(),
+    reversals,
+  };
 }
 
 function replayPlan(
@@ -641,6 +648,22 @@ function replayPlan(
             text(file.after),
             text(standing),
           ]);
+          const at = cache.entries.findIndex(({ id }) => id === target.id);
+          const editsSince = cache.entries
+            .slice(at + 1)
+            .flatMap(({ files, undone, undoes }) => {
+              const newer = files.find(({ path }) => path === file.path);
+              return newer?.before && newer.after && !undone && !undoes
+                ? [{ before: newer.before, after: newer.after }]
+                : [];
+            });
+          const pieces = await piecesSince(
+            cache.timeline,
+            file.path,
+            { after: written, current: now },
+            editsSince,
+            text,
+          );
           const key = JSON.stringify([
             file.path,
             file.before,
@@ -650,6 +673,7 @@ function replayPlan(
             after,
             current,
             result,
+            [...pieces],
           ]);
           let merged = cache.reversals.get(key);
           if (merged === undefined) {
@@ -658,6 +682,7 @@ function replayPlan(
               file.path,
               { before: old, after: written, current: now },
               { before, after, current, restored: result },
+              pieces,
             );
             cache.reversals.set(key, merged);
           }
