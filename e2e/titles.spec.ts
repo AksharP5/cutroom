@@ -398,7 +398,7 @@ const tint = async (
       "-i",
       path,
       "-vf",
-      `select=${frames.map((frame) => `eq(n\\,${frame})`).join("+")},${area},scale=1:1:flags=area,format=rgb24`,
+      `select=${frames.map((frame) => `eq(n\\,${frame})`).join("+")},${area},format=rgb24,scale=1:1:flags=area`,
       "-fps_mode",
       "passthrough",
       "-f",
