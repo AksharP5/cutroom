@@ -1225,6 +1225,15 @@ function isOpen(projectId: string, composition: string) {
   return state.projectId === projectId && state.composition === composition;
 }
 
+/** Whether the timeline that slow work began on is still open. If not, says why it wasn't applied. */
+export function stillOpen(composition: string, outcome = "Nothing changed") {
+  if (useTimeline.getState().composition === composition) return true;
+  showToast(
+    `${outcome} because ${compositionName(composition)} is no longer open. Open it and try again.`,
+  );
+  return false;
+}
+
 const readHistory = (projectId: string, signal?: AbortSignal) =>
   api(`${project(projectId)}/history`, HistorySchema, { signal });
 
@@ -1977,6 +1986,7 @@ export async function editTimeline(
       );
     onApply?.(timeline, commands, named.origins);
     let report = "";
+    let noticed = false;
     let audioTail: TimelineView["audioTail"];
     let revision: string | undefined;
     let historyId: string | undefined;
@@ -2012,8 +2022,10 @@ export async function editTimeline(
           );
           report = `${count ? `${verb} ${count} clip${count === 1 ? "" : "s"}. ` : ""}${names.join(", ")} left whole.`;
         }
-        if (result?.notices?.length)
+        if (result?.notices?.length) {
+          noticed = true;
           report = [report, ...result.notices].filter(Boolean).join(" ");
+        }
         accepted = true;
       } catch (error) {
         made.failure = humanReason(
@@ -2083,7 +2095,7 @@ export async function editTimeline(
     await save;
     if (made.dropped || useTimeline.getState().projectId !== projectId)
       return accepted;
-    if (removed.size || feedback || audioTail) {
+    if (removed.size || feedback || audioTail || noticed) {
       queuedNotice ??= { removed: new Map(), extras: [], edits: new Map() };
       for (const [track, { name, count }] of removed)
         queuedNotice.removed.set(track, {
@@ -2570,9 +2582,8 @@ export function clipboardEdit(
   at: number,
   onCopied?: (count: number) => void,
 ) {
-  const { selection, view } = useTimeline.getState();
+  const { selection, view, composition } = useTimeline.getState();
   const epoch = currentRefusalEpoch();
-  const composition = view?.composition;
   const clipIds = [...selection.ids];
   const seen = view?.timeline;
   clipboardTask = clipboardTask
@@ -2595,7 +2606,8 @@ export function clipboardEdit(
           clipIds,
           ripple: action === "rippleCut",
         } as const;
-        const cut = () =>
+        const cut = async () =>
+          stillOpen(composition) &&
           editTimeline(
             projectId,
             action === "cut" ? "Cut clips" : "Ripple cut clips",
@@ -2616,7 +2628,7 @@ export function clipboardEdit(
           }
         }
         const copied = await enqueue(async () => {
-          const view = await read(projectId);
+          const view = await read(projectId, undefined, true, composition);
           if (
             anchorsChanged({ clips: targets, destinations: [] }, view.timeline)
           )
@@ -2666,9 +2678,8 @@ export function clipboardEdit(
         });
         return;
       }
+      if (!stillOpen(composition)) return;
       if (action === "attributes") {
-        if (view?.composition !== useTimeline.getState().view?.composition)
-          return;
         const copied = clipboards.get(clipboardId);
         const source = clipboardSources.get(clipboardId);
         if (!copied || !source) return;

@@ -40,7 +40,12 @@ import {
   useGradeBypass,
   usePreviewGrade,
 } from "../preview";
-import { editCompositionSource, editTimeline, useTimeline } from "../timeline";
+import {
+  editCompositionSource,
+  editTimeline,
+  stillOpen,
+  useTimeline,
+} from "../timeline";
 import { useTransport } from "../transport";
 import { drawsHtml, usePipeline } from "../../pipeline/setting";
 import { Row } from "./TitleSection";
@@ -622,6 +627,8 @@ export function ColorSection({
           `The LUT did not import (${response.status}).`,
       );
     const lut = LutInfoSchema.parse(value);
+    if (!stillOpen(composition, `Imported ${chosen.name}, but didn't apply it`))
+      return;
     await save("Set LUT", {
       lut: { src: sourceUrl(composition, lut.path), intensity: 1 },
     });

@@ -53,7 +53,7 @@ const CSS_AND_SCRIPT =
   "A CSS animation and the script both move the same part of it.";
 
 /** One element's part of a selector, such as `.card:hover`. */
-interface Compound {
+export interface Compound {
   /** How it follows the part before it: "" for the first. */
   joined: "" | " " | ">" | "+" | "~";
   tag: string | null;
@@ -170,7 +170,7 @@ const STEADY =
   /^:(?:root|hover|focus|focus-visible|focus-within|active|link|visited|:?before|:?after|:?first-line|:?first-letter|:selection|:marker|:placeholder|:backdrop)$/i;
 
 /** Reads a selector's parts, or gives null where it uses something Cutroom doesn't read. */
-function partsOf(selector: string): Compound[] | null {
+export function partsOf(selector: string): Compound[] | null {
   const parts: Compound[] = [];
   let joined: Compound["joined"] = "";
   let part: Compound | null = null;
@@ -255,7 +255,10 @@ function partsOf(selector: string): Compound[] | null {
 }
 
 /** Whether a part could pick an element, reading only what can rule it out for sure. */
-const mayPick = (part: Compound, { tag, attrs }: SourceElement) => {
+export const mayPick = (
+  part: Compound,
+  { tag, attrs }: Pick<SourceElement, "tag" | "attrs">,
+) => {
   if (part.tag && part.tag !== tag.toLowerCase()) return false;
   if (part.scene !== null && part.scene !== attrs["data-composition-id"])
     return false;
@@ -268,9 +271,9 @@ const picks = ({ parts }: NamedSelector, element: SourceElement) =>
   !parts || mayPick(parts.at(-1)!, element);
 
 /** Whether a selector picks an element where it sits, by everything Cutroom reads of it. */
-function picksHere(
+export function picksHere(
   page: PageUses,
-  { parts }: NamedSelector,
+  { parts }: Pick<NamedSelector, "parts">,
   element: SourceElement,
 ): boolean {
   if (!parts) return true;
@@ -530,7 +533,7 @@ export function pageUses(
   return page;
 }
 
-const inside = (element: SourceElement | null, clip: SourceElement) =>
+export const inside = (element: SourceElement | null, clip: SourceElement) =>
   !!element && element.start >= clip.start && element.end <= clip.end;
 
 function within(clip: SourceElement): SourceElement[] {
@@ -624,7 +627,7 @@ interface PageLookup extends NamedSelector {
 }
 const indexes = new WeakMap<PageUses, PageIndex>();
 
-function indexOf(page: PageUses): PageIndex {
+export function indexOf(page: PageUses): PageIndex {
   const known = indexes.get(page);
   if (known) return known;
   let siblings: PageIndex["siblings"] | undefined;

@@ -1063,16 +1063,20 @@ function placed({
   ];
   if (blended) {
     const picture = `[${index}:${stream}]${picturePart.join(",")}`;
-    if (fills || blended.mode === "add") {
-      // Add sums what each picture contributes, so its alpha multiplies in first.
-      const [flat, opacity] = fills
-        ? ["format=gbrp", placement.opacity]
-        : ["format=gbrap,premultiply=inplace=1,format=gbrp", 1];
+    if (fills)
       return [
-        `${picture},${flat}[q${index}]`,
-        `[${blended.onto}][q${index}]${[blendFilter(blended.mode, opacity), ...after].join(",")}`,
+        `${picture},format=gbrp[q${index}]`,
+        `[${blended.onto}][q${index}]${[blendFilter(blended.mode, placement.opacity), ...after].join(",")}`,
       ].join(";");
-    }
+    // Add sums what each picture contributes, which is the picture over black.
+    if (blended.mode === "add")
+      return [
+        `${picture}[a${index}q]`,
+        `[${blended.onto}]split[b${index}k][u${index}k]`,
+        `[b${index}k]lutrgb=0:0:0[z${index}k]`,
+        `[z${index}k][a${index}q]overlay=format=gbrp[q${index}]`,
+        `[u${index}k][q${index}]${[blendFilter(blended.mode), ...after].join(",")}`,
+      ].join(";");
     // The mix shows through the picture's own alpha. Naming the format keeps FFmpeg from choosing
     // one without alpha for the filters before it.
     return [

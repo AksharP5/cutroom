@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { runFfmpeg, usableCpuCount } from "@hyperframes/engine";
+import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { RenderRequestOptions } from "@hyperframes/producer";
@@ -105,6 +106,8 @@ export type ExportRequest = Omit<
   gpu?: boolean;
   /** The rendered frame. */
   size?: { width: number; height: number };
+  /** An agent started it while an editor window is open. */
+  closableWindow?: boolean;
   /** In the export's own frames, which differ from the composition's when `retimed`. */
   range: ExportOptions["range"];
   checkRange?: NonNullable<ExportOptions["range"]>;
@@ -208,7 +211,7 @@ async function checkDelivery(
         "-af",
         `volume=-${reduction}dB`,
         "-c:a",
-        webm ? "libopus" : "aac",
+        ...(webm ? ["libopus"] : AAC_ENCODER),
         "-b:a",
         webm ? "128k" : state.quality === "draft" ? "192k" : "384k",
         ...(webm
@@ -530,6 +533,8 @@ export function createRenderWorkers(configuration: {
   freeBytes?: number;
   /** The free memory capture browsers are budgeted against, in place of the machine's. */
   freeMemory?: number;
+  /** Gives back memory Cutroom holds but isn't using, before the free memory is read. */
+  releaseMemory?: () => Promise<void>;
   /** The CPUs capture browsers are sized for, in place of the ones this process may use. */
   cpus?: number;
   workerPath?: string;
@@ -1002,7 +1007,9 @@ export function createRenderWorkers(configuration: {
               html,
               !drawn,
             );
+        await configuration.releaseMemory?.();
         const available = configuration.freeMemory ?? freemem();
+        const { closableWindow } = output ?? {};
         const browserPlan = (
           ranges?: readonly NonNullable<ExportOptions["range"]>[],
           sourcePixels?: number,
@@ -1021,6 +1028,7 @@ export function createRenderWorkers(configuration: {
             outputPixels:
               output?.size && output.size.width * output.size.height,
             prores: options.format === "mov" || options.format === "gif",
+            closableWindow,
           });
         };
         const fallback = browserPlan(
@@ -1042,6 +1050,7 @@ export function createRenderWorkers(configuration: {
                   ...overlayRuns.map(({ start, end }) => end - start),
                 ),
                 pixels: direct.plan.width * direct.plan.height,
+                closableWindow,
               })
             : undefined;
         const overlap =

@@ -10,6 +10,7 @@ import type { HfAudioFxChain } from "@hyperframes/core/audio-fx";
 import { runFfmpeg, windowPrerollSeconds } from "@hyperframes/engine";
 import type { AudioElement } from "@hyperframes/engine";
 import { renderHost } from "@hyperframes/engine/render-host";
+import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import type {
   AudioProgress,
   RenderProgress,
@@ -265,7 +266,7 @@ async function encodeRangeSound(input: {
       ...["-map", "0:a:0"],
       ...(isWebm(input.outputPath)
         ? ["-c:a", "libopus", "-b:a", "128k"]
-        : ["-c:a", "aac", "-b:a", renderHost().aacBitrate ?? "192k"]),
+        : ["-c:a", ...AAC_ENCODER, "-b:a", renderHost().aacBitrate ?? "192k"]),
       ...(isWebm(input.outputPath) ? [] : movieClock),
       // A shared time limit can cut a sample when the two absolute edges round in opposite
       // directions.

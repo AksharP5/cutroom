@@ -7,6 +7,7 @@ import { ClaudeRuntime, claudeCapabilities } from "./claude";
 import { CodexClient } from "./codex-client";
 import { CodexRuntime, codexCapabilities } from "./codex";
 import { environmentVersion, findCommand } from "./environment";
+import { describeFailure } from "./runtime";
 import type { RuntimeFactory, RuntimeOptions } from "./runtime";
 
 export function createNativeRuntimeFactory(
@@ -87,13 +88,15 @@ export function createNativeRuntimeFactory(
         const client = codexClient();
         return await client.during(() => codexCapabilities(client, cwd));
       } catch (error) {
+        const { message, ...detail } = describeFailure(error);
         return {
           provider,
           available: false,
           skills: [],
           models: [],
           mcpServers: [],
-          error: error instanceof Error ? error.message : String(error),
+          error: message,
+          ...detail,
         };
       } finally {
         discoveries.delete(controller);

@@ -386,12 +386,21 @@ export async function commitKeyframePreview(commit: () => Promise<boolean>) {
   keyframeDraft = null;
 }
 
-type TextDraft = { clipId: string; text: string | null };
+type TextDraft = {
+  clipId: string;
+  text: string | null;
+  /** The element inside the clip that holds the words; the clip itself when omitted. */
+  layerId?: string;
+};
 const textTargets = new Set<(draft: TextDraft) => void>();
 let textDraft: TextDraft | null = null;
 /** A text clip's words while they are typed; null puts the saved words back. */
-export function previewText(clipId: string, text: string | null) {
-  const draft = { clipId, text };
+export function previewText(
+  clipId: string,
+  text: string | null,
+  layerId?: string,
+) {
+  const draft = { clipId, text, layerId };
   textDraft = text === null ? null : draft;
   for (const target of textTargets) target(draft);
 }
@@ -401,7 +410,7 @@ export async function commitTextPreview(commit: () => Promise<boolean>) {
   const accepted = await commit();
   // The saved document has the drafted words; an earlier commit never clears a later draft.
   if (textDraft !== draft) return;
-  if (!accepted && draft) previewText(draft.clipId, null);
+  if (!accepted && draft) previewText(draft.clipId, null, draft.layerId);
   textDraft = null;
 }
 
@@ -1063,9 +1072,11 @@ export function connectPreview(
   /** The saved source whose sounds this page plays, once it is not the one it loaded. */
   let heard: string | undefined;
   /** The mix of the page's last whole update, while it plays newer sounds than that. */
-  let beneath: Omit<PreviewSounds, "sounds"> | undefined;
+  let beneath: Pick<PreviewSounds, "version" | "signature"> | undefined;
   let savedSounds: PreviewSounds | null = null;
   let soundReads = 0;
+  /** Counts whole updates in place. Sounds read before one no longer fit the page. */
+  let updates = 0;
   return {
     player,
     mix,
@@ -1086,6 +1097,7 @@ export function connectPreview(
       const shown = beneath?.signature ?? state.mixSignature;
       if (!timingAllowed || !shown) return null;
       const read = ++soundReads;
+      const before = updates;
       const url = new URL(frame.src);
       // Names the page as a mix check does: this asks about it, not for it.
       url.searchParams.set(
@@ -1102,6 +1114,7 @@ export function connectPreview(
           console.debug("The saved sounds need a fresh document:", reason);
           return null;
         });
+      if (before !== updates) return null;
       if (read === soundReads) savedSounds = sounds;
       return sounds;
     },
@@ -1485,6 +1498,8 @@ export function connectPreview(
           "The preview did not acknowledge the saved timing revision.",
         );
       heard = snapshot.version;
+      updates += 1;
+      savedSounds = null;
       captionFrame();
       return true;
     },

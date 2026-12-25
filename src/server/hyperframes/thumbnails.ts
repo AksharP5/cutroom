@@ -13,7 +13,7 @@ import { isolateCapturePage } from "./isolation";
 import { launchCaptureBrowser } from "./captureBrowser";
 
 // Change this when Cutroom draws frames differently. A new HyperFrames release does it by itself.
-export const thumbnailRendererVersion = "capture-provenance-v8";
+export const thumbnailRendererVersion = "capture-provenance-v10";
 
 type ThumbnailOptions = Parameters<
   NonNullable<StudioApiAdapter["generateThumbnail"]>
@@ -46,6 +46,8 @@ interface LoadedPage {
 export function createThumbnailRenderer() {
   let browser: ReturnType<typeof launchCaptureBrowser> | undefined;
   let closing: Promise<void> | undefined;
+  let releasing: Promise<void> | undefined;
+  let capturing = 0;
   let idle:
     { loaded: LoadedPage; timer: ReturnType<typeof setTimeout> } | undefined;
   const takeIdle = () => {
@@ -69,26 +71,34 @@ export function createThumbnailRenderer() {
     timer.unref();
     idle = { loaded, timer };
   };
-  const getBrowser = () =>
-    (browser ??= (async () => {
+  const getBrowser = () => {
+    if (browser) return browser;
+    // A released browser can still be closing when the next one starts.
+    const forget = () => {
+      if (browser !== started) return;
+      browser = undefined;
+      takeIdle();
+    };
+    const started = (async () => {
       const instance = await launchCaptureBrowser();
       void instance.closed
-        .finally(() => {
-          browser = undefined;
-          takeIdle();
-        })
+        .finally(forget)
         .catch((error: unknown) =>
           console.error("Capture cleanup failed:", error),
         );
       return instance;
     })().catch((error: unknown) => {
-      browser = undefined;
+      forget();
       throw error;
-    }));
+    });
+    browser = started;
+    return started;
+  };
 
   return {
     async capture(options: ThumbnailOptions): Promise<Buffer | null> {
       if (closing || options.signal.aborted) return null;
+      capturing++;
       const viewport = JSON.stringify([
         options.width,
         options.height,
@@ -267,10 +277,25 @@ export function createThumbnailRenderer() {
         // Failures, diagnostics, and cancellation discard the page instead of keeping it.
         if (loaded && !closing && !options.signal.aborted) keepIdle(loaded);
         else await page?.close().catch(() => {});
+        capturing--;
       }
+    },
+    /** Closes the browser unless a capture is using it; the next capture starts another. */
+    async release() {
+      if (closing || capturing || !browser) return releasing;
+      const current = browser;
+      browser = undefined;
+      takeIdle();
+      releasing = current
+        .then((instance) => instance.close())
+        .catch((error: unknown) =>
+          console.error("Capture cleanup failed:", error),
+        );
+      return releasing;
     },
     close() {
       closing ??= (async () => {
+        await releasing;
         await takeIdle()
           ?.page.close()
           .catch(() => {});

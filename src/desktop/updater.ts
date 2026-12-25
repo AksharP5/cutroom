@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { ActiveWorkSchema, describeWork } from "../shared/activeWork";
 import type { ActiveWork } from "../shared/activeWork";
+import { compareBaseVersion, parseBaseVersion } from "../shared/version";
 import {
   activateInstallVersion,
   confirmInstallTrial,
@@ -33,7 +34,6 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const INITIAL_CHECK_DELAY_MS = 15_000;
 const DEFAULT_STALE_TEMP_MAX_AGE_MS = 10 * 60 * 1000;
 
-const BASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-[\w.-]+)?$/;
 const STABLE_RELEASE_VERSION = /^v?(\d+\.\d+\.\d+)$/;
 const SHA256_LINE = /^([0-9a-fA-F]{64})\s+\*?([^\r\n]+)$/;
 
@@ -77,26 +77,6 @@ const ReleaseResponseSchema = z.object({
 });
 
 const StatusSchema = z.object({ activeWork: ActiveWorkSchema });
-
-export function parseBaseVersion(
-  version: string,
-): readonly [number, number, number] | null {
-  const match = BASE_VERSION.exec(version.trim());
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-export function compareBaseVersion(left: string, right: string): number {
-  const leftParts = parseBaseVersion(left);
-  const rightParts = parseBaseVersion(right);
-  if (!leftParts || !rightParts)
-    throw new Error(`Invalid Cutroom version: ${left} vs ${right}`);
-  for (let index = 0; index < 3; index++) {
-    const diff = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
-}
 
 /**
  * Only stable X.Y.Z releases with a strictly higher base version than the current

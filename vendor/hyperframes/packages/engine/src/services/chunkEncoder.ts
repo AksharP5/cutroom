@@ -1,4 +1,5 @@
-// Modified by Cutroom to write WebM with tagged BT.709 capture colors and bound H.264 VBV start.
+// Modified by Cutroom to write WebM with tagged BT.709 capture colors, bound H.264 VBV start and name
+// the AAC search method.
 // fallow-ignore-file code-duplication complexity
 /**
  * Chunk Encoder Service
@@ -43,6 +44,7 @@ import {
 } from "../utils/hdr.js";
 import { withEvenDimensionPad } from "../utils/evenDimensions.js";
 import {
+  captureChromaLabelArgs,
   SDR_CAPTURE_TO_BT709_FILTER,
   SDR_CAPTURE_TO_WEBM_FILTER,
   SDR_RGB_TO_TAGGED_BT709_FILTER,
@@ -68,6 +70,7 @@ import {
 import { appendRenderProvenanceArgs } from "../utils/renderProvenance.js";
 import { createStagingDir, toWin32LongPath } from "@hyperframes/core/atomic-file";
 import {
+  AAC_ENCODER,
   concatListInputArgs,
   concatListText,
   localContainerInputArgs,
@@ -605,6 +608,8 @@ export function buildEncoderArgs(
       );
     }
 
+    if (!options.hdr && pixelFormat === "yuv420p") args.push(...captureChromaLabelArgs(codec));
+
     // Fixed timescale for consistent A/V timing across platforms.
     args.push("-video_track_timescale", "90000");
   }
@@ -955,7 +960,7 @@ export async function muxVideoWithAudio(
     if (shouldCopyAudio) {
       args.push("-c:a", "copy");
     } else {
-      args.push("-c:a", "aac", "-b:a", "192k");
+      args.push("-c:a", ...AAC_ENCODER, "-b:a", "192k");
     }
   } else {
     // processCompositionAudio (audioMixer.ts) performs the AAC encode and
@@ -966,7 +971,7 @@ export async function muxVideoWithAudio(
     if (shouldCopyAudio) {
       args.push("-c:a", "copy", "-movflags", "+faststart");
     } else {
-      args.push("-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart");
+      args.push("-c:a", ...AAC_ENCODER, "-b:a", "192k", "-movflags", "+faststart");
     }
   }
   // No `-avoid_negative_ts` here, in any mode. ffmpeg's default is `auto`,
