@@ -680,7 +680,10 @@ export function registerTimelineTools(
       },
       annotations: edits,
     },
-    async ({ projectId, composition, mode, target, clipIds, jobId }) => {
+    async (
+      { projectId, composition, mode, target, clipIds, jobId },
+      { signal },
+    ) => {
       if (clipIds && !jobId)
         return applyPlan(projectId, composition, "loudness", {
           clipIds,
@@ -696,12 +699,15 @@ export function registerTimelineTools(
       while (!jobId) {
         const scan = await fetchLocal(
           `/api/projects/${id(projectId)}/loudness?composition=${id(composition)}`,
+          { signal },
         );
         if (!scan.ok) return failedResponse(scan);
         if (scan.status === 200) return measurement(scan);
         await scan.body?.cancel();
       }
-      const measuring = await fetchLocal(`/api/render/${id(jobId)}/loudness`);
+      const measuring = await fetchLocal(`/api/render/${id(jobId)}/loudness`, {
+        signal,
+      });
       if (!measuring.ok) return failedResponse(measuring);
       return measurement(measuring);
     },
