@@ -637,11 +637,13 @@ These are refused:
 - inline event handlers inside the clip
 - a scene written in the page whose script reaches outside it
 
-A split and a speed change in the same edit are refused for a clip the page animates. Script doesn't cut an animated clip in two either, whether you cut words, restore them or tighten pauses, because restored words would no longer line up with the animation. Cut it in the timeline instead. After that, Script refuses any change that would move one piece without the other, such as bringing the words back.
+A split and a speed change in the same edit are refused for a clip the page animates. Script doesn't cut a clip a script animates in two either, whether you cut words, restore them or tighten pauses, because restored words would no longer line up with the animation. Cut it in the timeline instead. After that, Script refuses any change that would move one piece without the other, such as bringing the words back.
 
 Put motion like that in a [scene file](mcp.md#animated-titles), which can always be cut.
 
-Clips your code doesn't name by ID are cut as usual, unless a stylesheet animates them, or something inside them, by class or tag. The second piece carries on such a CSS animation with an `animation-delay`. Cutroom refuses the cut when it can't, as with an animation set by several rules, one written in the element's own `style`, or one on `::before` or `::after`. Script treats these clips as it does others the page animates.
+Clips your code doesn't name by ID are cut as usual, unless a stylesheet animates them, or something inside them, by class or tag. The second piece carries on such a CSS animation with an `animation-delay`. Cutroom refuses the cut when it can't, as with an animation set by several rules, one written in the element's own `style`, or one on `::before` or `::after`.
+
+Script cuts words and tightens pauses in a clip that only CSS animates, such as a recording that fades in. Each piece carries the animation on from where its own words were, so an entrance plays once, at the start of the recording. Trimming the start of a piece keeps its animation where it was, too.
 
 ### Animation that follows its clip
 
