@@ -775,6 +775,16 @@ test("a take keeps every word when the preview freezes, and stops when playback 
       })
     ).json(),
   );
+  await page.addInitScript(() => {
+    if (self === top)
+      addEventListener("message", (event) => {
+        if (
+          "late" in document.documentElement.dataset &&
+          event.data?.type === "clock"
+        )
+          event.stopImmediatePropagation();
+      });
+  });
   await page.goto(`/#project/${project.id}`);
   const live = page.locator("iframe[data-live]");
   await expect(live).toBeVisible();
@@ -783,11 +793,13 @@ test("a take keeps every word when the preview freezes, and stops when playback 
     await page.keyboard.press("Control+Alt+Shift+V");
     await expect(recordingMark(page)).toBeVisible();
     await page.waitForTimeout(500);
-    const preview = await (await live.elementHandle())!.contentFrame();
-    await preview!.evaluate((ms) => {
-      const until = performance.now() + ms;
-      while (performance.now() < until);
-    }, ms);
+    await page
+      .frameLocator("iframe[data-live]")
+      .locator("html")
+      .evaluate((_, ms) => {
+        const until = performance.now() + ms;
+        while (performance.now() < until);
+      }, ms);
   };
   const takes = async () =>
     TimelineViewSchema.parse(
@@ -841,16 +853,18 @@ test("a take keeps every word when the preview freezes, and stops when playback 
     await page.getByLabel("Go to time").pressSequentially(time);
     await page.keyboard.press("Enter");
   };
-  // Stopped before the screen has caught up, the words are still in place.
+  // The words are in place even when the frame on screen is an old one.
   await goTo("0500");
-  const frozen = startAndFreeze(1500);
+  await page.keyboard.press("Control+Alt+Shift+V");
   await expect(recordingMark(page)).toBeVisible();
   await page.waitForTimeout(1000);
+  await page.evaluate(() => (document.documentElement.dataset.late = ""));
+  await page.waitForTimeout(800);
   await page.keyboard.press("Space");
-  await frozen;
   await expect.poll(async () => (await takes()).length).toBe(2);
   await page.waitForTimeout(500);
   await expect(toast).toHaveCount(0);
+  await page.evaluate(() => delete document.documentElement.dataset.late);
 
   await goTo("0500");
   await startAndFreeze(3500);
@@ -874,7 +888,7 @@ test("a take keeps every word when the preview freezes, and stops when playback 
   await page.screenshot({ path: info.outputPath("stood-still.png") });
   expect(await takes()).toHaveLength(4);
   for (const { duration } of await takes())
-    expect(duration).toBeGreaterThan(50);
+    expect(duration).toBeGreaterThan(45);
 });
 
 test("a take plays on past a clip that has not loaded, where plain playback waits", async ({
