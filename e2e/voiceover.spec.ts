@@ -21,7 +21,6 @@ const input = join(
 );
 const rate = 48000;
 const run = promisify(execFile);
-let createdInput = false;
 test.use({
   permissions: ["microphone"],
   launchOptions: {
@@ -55,12 +54,10 @@ test.beforeAll(async () => {
     new Uint8Array(
       voiceoverWav([{ frame: 0, samples }], 0, samples.length, rate).bytes,
     ),
-    { flag: "wx" },
   );
-  createdInput = true;
 });
 test.afterAll(async () => {
-  if (createdInput) await rm(input);
+  await rm(input, { force: true });
 });
 
 async function pcm(path: string) {
