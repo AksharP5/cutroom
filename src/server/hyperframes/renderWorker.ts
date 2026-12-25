@@ -570,7 +570,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
         };
         // Only Cutroom's own captions and titles have holds, and any of their frames can be drawn
         // without the ones before it. A scene's script may count on seeing every frame in order.
-        const browsers = useHolds
+        const browsers = item.holds
           ? Math.min(
               batch.browsers,
               PARALLEL_ENCODES,
