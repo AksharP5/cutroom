@@ -139,6 +139,7 @@ import { canRemoveBackground, editBackground } from "./background";
 import {
   closeKeyframes,
   moveKeyframe,
+  recordMove,
   holdKeyframes,
   joinKeyframes,
   openKeyframes,
@@ -3022,9 +3023,11 @@ function run(
     }
     case "setKeyframe":
     case "removeKeyframe":
-    case "moveKeyframe": {
+    case "moveKeyframe":
+    case "recordMove": {
       const target = find(command.clipId);
-      const { property } = command;
+      const property =
+        command.type === "recordMove" ? "position" : command.property;
       if (isAudioKind(target.kind) || target.adjustment)
         throw new TimelineError(
           "unsupported",
@@ -3051,6 +3054,11 @@ function run(
           );
       };
       const edited = (() => {
+        if (command.type === "recordMove") {
+          inside(command.points[0]!.frame);
+          inside(command.points.at(-1)!.frame);
+          return recordMove(target, command.points, command.tolerance);
+        }
         if (command.type === "setKeyframe") {
           if (!at(command.frame)) inside(command.frame);
           return setKeyframe(
