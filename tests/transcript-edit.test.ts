@@ -7,6 +7,7 @@ import {
   rename,
   rm,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -18,7 +19,10 @@ import {
   TranscriptViewSchema,
 } from "../src/shared/project";
 import { NotebookSchema } from "../src/shared/review";
-import { createTranscriptService } from "../src/server/transcript/service";
+import {
+  createTranscriptService,
+  transcriptionAvailability,
+} from "../src/server/transcript/service";
 import { createMediaService } from "../src/server/media/service";
 import { encodePeaks, peakSampleRate } from "../src/server/media/peaks";
 import { createCaptionRoutes } from "../src/server/captions/routes";
@@ -680,6 +684,35 @@ for (const finish of [
     }
   });
 }
+
+test("a large Whisper model on its own is enough to transcribe", async () => {
+  const fixture = await projectFixture();
+  const { HYPERFRAMES_CACHE_DIR, HYPERFRAMES_WHISPER_PATH } = process.env;
+  try {
+    process.env.HYPERFRAMES_CACHE_DIR = fixture.directory;
+    process.env.HYPERFRAMES_WHISPER_PATH = process.execPath;
+    const { modelsDir } = await transcriptionAvailability();
+    await mkdir(modelsDir, { recursive: true });
+    const model = join(modelsDir, "ggml-large-v3-turbo.bin");
+    await writeFile(model, "");
+    expect(await transcriptionAvailability()).toMatchObject({
+      available: false,
+    });
+    await truncate(model, 1_624_555_275);
+    expect(await transcriptionAvailability()).toMatchObject({
+      available: true,
+      model: "large-v3-turbo",
+    });
+  } finally {
+    for (const [name, value] of Object.entries({
+      HYPERFRAMES_CACHE_DIR,
+      HYPERFRAMES_WHISPER_PATH,
+    }))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    await fixture.close();
+  }
+});
 
 test.skipIf(!Bun.which("ffmpeg"))(
   "the search for missing words never reports more than the whole",
