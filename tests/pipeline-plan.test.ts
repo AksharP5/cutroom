@@ -460,6 +460,28 @@ test("lookahead prepares the pipeline’s return after an unclassified clip", ()
   ).toEqual([55, 60, 90]);
 });
 
+test("the pipeline draws a clip at its constant speed or along its ramp", () => {
+  const drawn = (attributes: string) => {
+    const html = page().replace(
+      '<video id="broll"',
+      `<video id="broll" ${attributes}`,
+    );
+    const { timeline } = parseComposition(html, emptyTimelineSettings());
+    return [30, 45, 59].map((frame) =>
+      shownAt(timeline, drawable(html), frame)
+        ?.find(({ clip }) => clip.id === "broll")
+        ?.time.toFixed(2),
+    );
+  };
+  expect(drawn('data-playback-rate="2"')).toEqual(["2.00", "3.00", "3.93"]);
+  // Speed rises by equal ratios from 1x to 3x: (3^t - 1) / ln 3 seconds have played after t.
+  expect(
+    drawn(
+      `data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":1},{"t":1,"v":3}]}]}'`,
+    ),
+  ).toEqual(["2.00", "2.67", "3.72"]);
+});
+
 test("during Play the canvas already holds the next cut when a HyperFrames video ends over it", () => {
   const drawn = (html: string, frame: number) => {
     const plan = drawable(html);
@@ -470,7 +492,7 @@ test("during Play the canvas already holds the next cut when a HyperFrames video
   };
   const cut = page()
     .replace(/<video id="broll".*<\/video>/, "")
-    .replace('<video id="a"', '<video id="a" data-playback-rate="2"');
+    .replace('id="a" src="talk.mp4" muted', 'id="a" src="talk.mp4"');
   // The page draws a to 90, where b starts ten seconds into its file.
   expect([87, 88, 89, 90].map((frame) => drawn(cut, frame))).toEqual([
     [],
@@ -478,10 +500,11 @@ test("during Play the canvas already holds the next cut when a HyperFrames video
     [["b", "10.00"]],
     [["b", "10.00"]],
   ]);
-  const over = page().replace(
-    '<video id="broll"',
-    '<video id="broll" data-playback-rate="2"',
-  );
+  // A smaller picture over nothing leaves the next cut out of view until it ends.
+  expect(
+    drawn(cut.replace(`style="${fill}"`, `style="${fill};scale:0.5"`), 89),
+  ).toEqual([]);
+  const over = page().replace('src="broll.mp4" muted', 'src="broll.mp4"');
   expect(drawn(over, 59)).toEqual([["a", "2.00"]]);
   // Around a smaller picture the canvas is in view, so it keeps its own time.
   const inset = over.replace(
