@@ -184,6 +184,51 @@ function partition(pieces: Piece[]) {
   return parts;
 }
 
+/** What `planSourceParts` counts: the parts, and one picture from each source of the heaviest. */
+export function sourceLoad(
+  pieces: Piece[],
+  frame: { width: number; height: number },
+) {
+  const picture = ({ video }: Piece) => {
+    if (!video) return 0;
+    const { width, height, pixelFormat = "" } = video.metadata;
+    const samples = /444|rgb/.test(pixelFormat)
+      ? 3
+      : /422/.test(pixelFormat)
+        ? 2
+        : 1.5;
+    return (
+      width * height * samples * (/1[0246](le|be)/.test(pixelFormat) ? 2 : 1)
+    );
+  };
+  const parts = partition(pieces);
+  const opened = (piece: Piece) => {
+    const layers = [...(piece.under ?? []), piece];
+    const fade = layers.findIndex((layer) => layer.dissolve);
+    return [
+      // A dissolve opens the pictures above the fading one twice.
+      ...[...layers, ...(fade === -1 ? [] : layers.slice(fade + 1))].map(
+        picture,
+      ),
+      // A title layer is ProRes 4444: four samples of two bytes.
+      ...(piece.overlays ?? []).map((layer) =>
+        typeof layer === "string"
+          ? frame.width * frame.height * 8
+          : picture(layer),
+      ),
+    ].reduce((total, bytes) => total + bytes, 0);
+  };
+  return {
+    parts: parts.length,
+    pictureBytes: Math.max(
+      0,
+      ...parts.map((part) =>
+        part.reduce((total, piece) => total + opened(piece), 0),
+      ),
+    ),
+  };
+}
+
 /**
  * Checks every source the plan uses. Returns why the browser must draw it instead: FFmpeg reads
  * only indexed SDR video of the shape it was planned at. Only prepared cutouts carry alpha.
@@ -1900,6 +1945,9 @@ async function encodePartAttempt(
       const offset = piece.start - foreground.start;
       // A held picture is stored once, so start from the one showing when this piece begins.
       inputs[layer] = [
+        ...(input.decodeThreads
+          ? ["-threads", String(input.decodeThreads)]
+          : []),
         ...(offset > 0
           ? [
               ...["-noaccurate_seek", "-ss"],
@@ -2056,7 +2104,7 @@ type Encoding = {
   bufferSize?: string;
   /** Encode with NVENC, which the server's probe found working. */
   gpu: boolean;
-  /** Parts encoding at once, fewer than `PARALLEL_ENCODES` when frame capture leaves less memory. */
+  /** Parts encoding at once, fewer than `PARALLEL_ENCODES` when memory is short. */
   encoders?: number;
   /** Threads each source decodes on, when memory is short. FFmpeg uses one per CPU otherwise. */
   decodeThreads?: number;

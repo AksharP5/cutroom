@@ -25,6 +25,8 @@ import { diagnostics, renderFailure } from "./renderFailure";
 import { checkExport } from "./exportCheck";
 import {
   FRAME_CACHE_MB,
+  captureBytes,
+  PARALLEL_ENCODES,
   planCaptureBrowsers,
   planTitleCapture,
 } from "./exportMemory";
@@ -176,6 +178,8 @@ const WorkerEvent = z.discriminatedUnion("type", [
     cancelled: z.boolean(),
     message: z.string(),
     stage: ExportStageSchema.shape.code.optional(),
+    /** The message is a refusal, worded for the editor. */
+    refused: z.boolean().optional(),
   }),
 ]);
 
@@ -1087,6 +1091,30 @@ export function createRenderWorkers(configuration: {
           layerPlan.overlap;
         if (layerPlan && "refusal" in layerPlan)
           throw new Error(layerPlan.refusal);
+        // What captures while the source parts encode.
+        const beside =
+          direct && overlap && layerPlan
+            ? captureBytes({
+                frames: Math.max(
+                  ...overlayRuns.map(({ start, end }) => end - start),
+                ),
+                outputPixels: direct.plan.width * direct.plan.height,
+                codec: "prores",
+                threads: machine.threads,
+                browsers: Math.min(layerPlan.browsers, PARALLEL_ENCODES),
+              })
+            : runs.length && plan && "browsers" in plan && plan.overlap
+              ? captureBytes({
+                  frames: runs.reduce(
+                    (total, { start, end }) => total + end - start,
+                    0,
+                  ),
+                  outputPixels:
+                    outputSize && outputSize.width * outputSize.height,
+                  threads: machine.threads,
+                  browsers: plan.browsers,
+                })
+              : 0;
         const overlays = [
           ...new Set(overlayRuns.map(({ overlay }) => overlay)),
         ];
@@ -1225,6 +1253,18 @@ export function createRenderWorkers(configuration: {
                 direct: direct && {
                   plan: direct.plan,
                   html: direct.html,
+                  memory: {
+                    available: machine.available,
+                    total: machine.total,
+                    closableWindow: machine.closableWindow,
+                    threads: machine.threads,
+                    // FFmpeg's own choice: one more than the CPUs, 16 at most.
+                    decodeThreads: Math.min(
+                      16,
+                      (configuration.cpus ?? usableCpuCount()) + 1,
+                    ),
+                    beside,
+                  },
                   layers: layers &&
                     layerPlan && {
                       documents: layers,
@@ -1348,6 +1388,7 @@ export function createRenderWorkers(configuration: {
             // A worker stopped for a startup stall reports the abort; keep the stall as the cause.
             if (event.type === "error" && !failure) {
               if (event.cancelled) void cancel().catch(() => {});
+              else if (event.refused) failure = event.message;
               else
                 failure = renderFailure(
                   event.stage ?? reached ?? "compile",
