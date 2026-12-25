@@ -731,6 +731,14 @@ const HeadBoxSchema = z
     "The head box must lie inside the picture.",
   );
 
+const SourceRangesSchema = z.array(z.tuple([z.number(), z.number()]));
+const takenByRipple = z
+  .record(z.string(), SourceRangesSchema)
+  .describe(
+    "What speed changes and ripple trims on other tracks took out of each file with a script, in seconds of the file, by src. Undoing one of them puts it back",
+  );
+export type SourceRanges = z.infer<typeof takenByRipple>;
+
 export const SourceSchema = z.object({
   take: z
     .object({
@@ -803,6 +811,14 @@ export const TimelineSchema = z.object({
     .describe(
       "Font families the project declares; a title's font is one of these or null. Omitted when it declares none.",
     ),
+  /** Projected by the server from the project's scripts, never written back. */
+  cutWords: z
+    .record(z.string(), SourceRangesSchema)
+    .optional()
+    .describe(
+      "Where the words cut from each file with a script lie in it, in seconds, by src. A clip that only follows a ripple never plays into them",
+    ),
+  takenByRipple: takenByRipple.optional(),
   /** Projected by the server from the scene files on disk, never written back. */
   footageScenes: z
     .array(z.string())
@@ -2011,6 +2027,7 @@ export const TimelineSettingsSchema = z.object({
     .default([])
     .describe("Soloed authored audio buses, by id"),
   sources: z.record(z.string(), SourceSchema).optional(),
+  takenByRipple: takenByRipple.optional(),
 });
 
 export type Fps = z.infer<typeof FpsSchema>;

@@ -107,6 +107,12 @@ import {
   takesTransition,
 } from "./transition";
 import { newTrack, nextTrackIndex } from "./tracks";
+import {
+  followerLimits,
+  playedSource,
+  settleTaken,
+  takeByRipple,
+} from "./cutWords";
 import { editTransform, hasTransformEdit } from "./transform";
 import { editStyle, takesStyleField } from "./elementStyle";
 import {
@@ -256,6 +262,8 @@ interface Batch {
   onRippleShorten?: (clip: Clip) => void;
   rippleTakes: ReadonlySet<string>;
   state?: BatchState;
+  /** The timeline as it was before the batch's first command. */
+  before?: Timeline;
 }
 /**
  * Options for applying commands; `mediaLengths` holds measured source lengths by `src`, and
@@ -671,6 +679,7 @@ export function ripplePosition(
 }
 
 function applyIn(timeline: Timeline, command: Command, batch: Batch) {
+  batch.before ??= timeline;
   const state = syncBatchState(timeline, batch);
   const offset = batch.ripples.length;
   let next = run(timeline, command, batch, state);
@@ -792,7 +801,9 @@ export function apply(
     frameSize,
     newId,
   });
-  return next === timeline ? timeline : updateVersionFits(fitTransitions(next));
+  return next === timeline
+    ? timeline
+    : settleTaken(updateVersionFits(fitTransitions(next)));
 }
 
 /** How many frames a clip inserted without a duration takes, and a notice that says which length it got. */
@@ -930,7 +941,7 @@ export function applyAll(
   }, observed);
   if (result === observed) return timeline;
   // A roll trims both sides of a cut in turn, so transitions are settled once the batch is done.
-  const fitted = updateVersionFits(fitTransitions(result));
+  const fitted = settleTaken(updateVersionFits(fitTransitions(result)));
   if (!onApply) return fitted;
   return {
     ...fitted,
@@ -1167,21 +1178,16 @@ function run(
       const edits = new Map(
         members.map((clip) => [clip.track, { at: edge(clip), change }]),
       );
-      return {
-        ...timeline,
-        clips: rippleTrim(timeline, trimmed, {
-          edge: command.edge,
-          at,
-          edits,
-          targets: [target.track],
-          fixed: ids,
-          mint,
-          copies,
-          onRippleCut: batch.onRippleCut,
-          onRippleGap: batch.onRippleGap,
-          canRejoin: batch.canRejoin,
-        }),
-      };
+      return rippleTrim(timeline, trimmed, {
+        edge: command.edge,
+        at,
+        edits,
+        targets: [target.track],
+        fixed: ids,
+        mint,
+        copies,
+        batch,
+      });
     }
     case "trimPlayhead": {
       const named = command.clipIds.map(find);
@@ -1248,23 +1254,17 @@ function run(
             change,
           });
       }
-      return {
-        ...timeline,
-        clips: ripple
-          ? rippleTrim(timeline, next, {
-              edge,
-              at: primaryAt,
-              edits,
-              targets: named.map((clip) => clip.track),
-              fixed: new Set(deltas.keys()),
-              mint,
-              copies,
-              onRippleCut: batch.onRippleCut,
-              onRippleGap: batch.onRippleGap,
-              canRejoin: batch.canRejoin,
-            })
-          : next,
-      };
+      if (!ripple) return { ...timeline, clips: next };
+      return rippleTrim(timeline, next, {
+        edge,
+        at: primaryAt,
+        edits,
+        targets: named.map((clip) => clip.track),
+        fixed: new Set(deltas.keys()),
+        mint,
+        copies,
+        batch,
+      });
     }
     case "roll":
     case "swap": {
@@ -2234,9 +2234,10 @@ function run(
           mint,
           new Set(),
           rippleObserver(timeline, own, batch.onRippleCut),
-          gapObserver(timeline, own, batch.onRippleGap),
+          gapObserver(timeline, own, batch).report,
           joined,
           batch.canRejoin,
+          new Map(),
           new Set(own),
         );
         assertLinksInStep(clips, next, tracks, copies, joined, fps, "paste");
@@ -2686,7 +2687,7 @@ function run(
       const own = [...edges.keys()];
       const tracks = rippleTracks(timeline, [target.track]);
       const report = rippleObserver(timeline, own, batch.onRippleCut);
-      const gap = gapObserver(timeline, own, batch.onRippleGap);
+      const gap = gapObserver(timeline, own, batch);
       const joined = new Map<string, string>();
       const whole =
         change < 0
@@ -2719,9 +2720,10 @@ function run(
               mint,
               fixed,
               report,
-              gap,
+              gap.report,
               joined,
               batch.canRejoin,
+              followerLimits(timeline, batch.before ?? timeline),
             );
       if (change > 0)
         assertLinksInStep(
@@ -2757,7 +2759,21 @@ function run(
             `${clipName(blocked)} had no room to grow on ${trackName(timeline, blocked.track)}, so this also opened ${Number(frameTime(change, fps).toFixed(1))} s on ${opened.map(({ index }) => trackName(timeline, index)).join(", ")}.`,
           );
       }
-      return { ...timeline, clips: next };
+      gap.tell();
+      return {
+        ...timeline,
+        clips: next,
+        ...(change < 0 && {
+          takenByRipple: takeByRipple(
+            timeline,
+            retimed.filter(
+              ({ id, track }) => tracks.has(track) && !fixed.has(id),
+            ),
+            (track) => editPoint(track) + change,
+            -change,
+          ),
+        }),
+      };
     }
     case "setClip": {
       const target = find(command.clipId);
@@ -4534,18 +4550,35 @@ function rippleObserver(
   };
 }
 
-/** Reports empty frames an edit left on a track other than its own, by the track's name. */
+type ReportGap = (track: number, frames: number, words: boolean) => void;
+
+/**
+ * Reports empty frames an edit left on a track other than its own, by the track's name. `tell`
+ * gives one notice for the tracks left empty in place of cut words.
+ */
 function gapObserver(
   timeline: Timeline,
   own: readonly number[],
-  observe?: RippleGapObserver,
+  { onRippleGap, onNotice }: Pick<Batch, "onRippleGap" | "onNotice">,
 ) {
-  if (!observe) return;
-  return (index: number, frames: number) => {
+  const silenced = new Map<number, number>();
+  const report: ReportGap = (index, frames, words) => {
     if (own.includes(index)) return;
+    if (words) silenced.set(index, frames);
     const track = timeline.tracks.find((track) => track.index === index);
-    observe(index, track?.name || trackLabel(timeline, index), frames);
+    onRippleGap?.(index, track?.name || trackLabel(timeline, index), frames);
   };
+  const tell = () => {
+    if (!silenced.size) return;
+    const names = [...silenced.keys()].map((index) =>
+      trackName(timeline, index),
+    );
+    const seconds = frameTime(Math.max(...silenced.values()), timeline.fps);
+    onNotice(
+      `This left ${names.join(", ")} empty for ${Number(seconds.toFixed(1))} s, where cut words would have come back.`,
+    );
+  };
+  return { report, tell };
 }
 
 /**
@@ -5624,9 +5657,7 @@ function rippleTrim(
     fixed,
     mint,
     copies,
-    onRippleCut,
-    onRippleGap,
-    canRejoin,
+    batch,
   }: {
     edge: "start" | "end";
     at: number;
@@ -5635,15 +5666,15 @@ function rippleTrim(
     fixed: ReadonlySet<string>;
     mint: Minting;
     copies: ReadonlyMap<string, string>;
-    onRippleCut?: RippleCutObserver;
-    onRippleGap?: RippleGapObserver;
-    canRejoin?: Batch["canRejoin"];
+    batch: Batch;
   },
-): Clip[] {
+): Timeline {
   const own = [...edits.keys()];
   const tracks = rippleTracks(timeline, targets);
-  const report = rippleObserver(timeline, own, onRippleCut);
-  const gap = gapObserver(timeline, own, onRippleGap);
+  const report = rippleObserver(timeline, own, batch.onRippleCut);
+  const gap = gapObserver(timeline, own, batch);
+  const limits = followerLimits(timeline, batch.before ?? timeline);
+  let { takenByRipple } = timeline;
   const groups = new Map<number, Set<number>>();
   for (const [track, { change }] of edits) {
     const group = groups.get(change) ?? new Set<number>();
@@ -5678,16 +5709,26 @@ function rippleTrim(
     const participating = mixed ? group : tracks;
     const editPoint = (track: number) => edits.get(track) ?? { at, change };
     const before = next;
-    if (change < 0)
+    if (change < 0) {
+      const from = (track: number) => cutStart(editPoint(track));
       reportRemovedTime(
         next,
         participating,
-        (track) => cutStart(editPoint(track)),
+        from,
         -change,
         report,
         fixed,
         whole,
       );
+      takenByRipple = takeByRipple(
+        { ...timeline, takenByRipple },
+        next.filter(
+          ({ id, track }) => participating.has(track) && !fixed.has(id),
+        ),
+        from,
+        -change,
+      );
+    }
     next =
       change < 0
         ? removeTime(
@@ -5708,9 +5749,10 @@ function rippleTrim(
             mint,
             fixed,
             report,
-            gap,
+            gap.report,
             joined,
-            canRejoin,
+            batch.canRejoin,
+            limits,
           );
     if (change > 0)
       assertLinksInStep(
@@ -5732,7 +5774,8 @@ function rippleTrim(
   }
   assertRippleSync(timeline, next, tracks, copies);
   refuseWholeRemovals(timeline, whole, "trim");
-  return next;
+  gap.tell();
+  return { ...timeline, clips: next, takenByRipple };
 }
 
 /**
@@ -6348,7 +6391,7 @@ function restoreTime(
         );
       // Where the track should still play: time that ran through `at` runs through the frames
       // put back, and the rest moves with them or stays.
-      const expected = covered(clips).map(([start, end]) =>
+      const expected = covered(clips).map(([start, end]): [number, number] =>
         start >= at
           ? [start + duration, end + duration]
           : end > at
@@ -6378,9 +6421,10 @@ function restoreTime(
       // Empty frames between the track's clips where it should play.
       const after = covered(next);
       let empty = 0;
+      const wanted = mergeRanges(expected);
       for (const [index, [to]] of after.entries()) {
         const from = index ? after[index - 1]![1] : to;
-        for (const [start, end] of expected)
+        for (const [start, end] of wanted)
           empty += Math.max(0, Math.min(to, end) - Math.max(from, start));
       }
       if (empty) report(track, empty);
@@ -6475,9 +6519,9 @@ function sameOutcome(a: Outcome, b: Outcome): boolean {
 /**
  * Clips that open time as a cut does, split at the edge with the later piece moved, instead of
  * playing on: a speed-ramped clip, which has no rate to play on at; one with a dissolve out that
- * can't play on all the way, which would lose it; one on a track in `taken`, where other clips fill
- * the time; and every clip in a linked group whose outcomes differ, so linked clips always move
- * together.
+ * can't play on all the way, which would lose it; one `stopped` before cut words; one on a track in
+ * `taken`, where other clips fill the time; and every clip in a linked group whose outcomes differ,
+ * so linked clips always move together.
  */
 function heldBack(
   clips: readonly Clip[],
@@ -6486,6 +6530,7 @@ function heldBack(
   duration: number,
   fps: Fps,
   fixed: ReadonlySet<string>,
+  stopped: ReadonlySet<string>,
   canRejoin?: Batch["canRejoin"],
   taken: ReadonlySet<number> = new Set(),
 ) {
@@ -6503,6 +6548,7 @@ function heldBack(
     clips
       .filter((clip) => {
         if (!tracks.has(clip.track) || fixed.has(clip.id)) return false;
+        if (stopped.has(clip.id)) return true;
         if (hasRamp(clip)) return crosses(clip);
         const on = plans.get(clip);
         if (taken.has(clip.track)) return !!on;
@@ -6633,11 +6679,60 @@ function rejoined(
   };
 }
 
+/** How many frames an earlier ripple took from a clip beside its start or its end. */
+function framesTaken(
+  clip: Clip,
+  side: "start" | "end",
+  fps: Fps,
+  limits: ReturnType<typeof followerLimits>,
+) {
+  const taken = clip.src === null ? undefined : limits.get(clip.src)?.taken;
+  if (!taken?.length || clip.mediaStart === null || clip.loop) return 0;
+  const edge = side === "start" ? clip.start : clipEnd(clip);
+  const [from, next] = playedSource(clip, edge, edge + 1, fps);
+  const frame = next - from;
+  const beside = side === "start" ? from - frame / 2 : from + frame / 2;
+  const range = taken.find(([start, end]) => start < beside && end > beside);
+  if (!range) return 0;
+  return Math.round(
+    (side === "start" ? from - range[0] : range[1] - from) / frame,
+  );
+}
+
+/**
+ * How many of the `duration` frames put in at a ripple's edge a clip that plays on (see `playOn`)
+ * can take before it reaches words cut from its file: as many as an earlier ripple took from it
+ * there, or else all or none. It stops where it meets its next piece, whose own source comes next.
+ */
+function framesBeforeCutWords(
+  clip: Clip,
+  { room, after }: NonNullable<ReturnType<typeof playOn>>,
+  duration: number,
+  fps: Fps,
+  limits: ReturnType<typeof followerLimits>,
+) {
+  const limit = clip.src === null ? undefined : limits.get(clip.src);
+  const reach = Math.min(room, after?.gap ?? Infinity);
+  if (!limit || !reach || clip.mediaStart === null || clip.loop)
+    return duration;
+  const end = clipEnd(clip);
+  const [from, to] = playedSource(clip, end, end + reach, fps);
+  const frame = (to - from) / reach;
+  const taken = framesTaken(clip, "end", fps, limits);
+  if (taken) return Math.min(reach, taken);
+  const reaches = limit.cut.some(
+    ([start, stop]) => start < to - frame / 2 && stop > from + frame / 2,
+  );
+  if (reaches) return 0;
+  return after?.gap === reach ? reach : duration;
+}
+
 /**
  * Lengthening a clip with ripple (a trim or speed change) puts time in at the old edge as a
  * restored cut does (see `restoreTime`): a clip playing across it plays on, and two pieces of one
  * clip meet again. Clips `heldBack` keeps from playing on are cut there instead, and their later
- * pieces move.
+ * pieces move. A clip that would reach cut words plays on only as far as an earlier ripple took,
+ * then the piece after it gets back what that ripple took from its start, and the rest stays empty.
  */
 function openTime(
   clips: Clip[],
@@ -6647,50 +6742,129 @@ function openTime(
   timeline: Timeline,
   mint: Minting,
   fixed: ReadonlySet<string>,
-  report?: ReportCut,
-  gap?: (track: number, frames: number) => void,
-  joined?: Map<string, string>,
-  canRejoin?: Batch["canRejoin"],
+  report: ReportCut | undefined,
+  gap: ReportGap,
+  joined: Map<string, string>,
+  canRejoin: Batch["canRejoin"],
+  limits: ReturnType<typeof followerLimits>,
   taken?: ReadonlySet<number>,
 ): Clip[] {
-  const held = heldBack(
-    clips,
-    tracks,
-    at,
-    duration,
-    timeline.fps,
-    fixed,
-    canRejoin,
-    taken,
-  );
+  const { fps } = timeline;
+  const follows = (clip: Clip) =>
+    !fixed.has(clip.id) && tracks.has(clip.track) && !hasRamp(clip);
+  const cutTracks = new Set<number>();
+  const empty = new Map<number, number>();
+  const silenced = new Set<number>();
   let next = clips;
-  for (const track of tracks) {
-    const point = at(track);
-    const cut = next.filter(
-      (clip) =>
-        held.has(clip.id) &&
-        clip.track === track &&
-        clip.start < point &&
-        point < clipEnd(clip),
-    );
-    for (const clip of cut)
-      if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
-    if (cut.length) report?.(track, 0);
-    next = splitClips(next, cut, point, timeline.fps, mint);
-  }
-  for (const track of tracks)
-    next = restoreTime(
+  for (let opened = 0; opened < duration;) {
+    const point = (track: number) => at(track) + opened;
+    let step = duration - opened;
+    const stopped = new Set<string>();
+    const resumed = new Set<string>();
+    const resumedTracks = new Set<number>();
+    if (limits.size) {
+      for (const clip of next) {
+        if (!follows(clip) || clip.start !== point(clip.track)) continue;
+        const before = next.find(
+          (other) =>
+            other.track === clip.track &&
+            clipEnd(other) === clip.start &&
+            !fixed.has(other.id),
+        );
+        const taken = framesTaken(clip, "start", fps, limits);
+        if (!before || !taken || framesTaken(before, "end", fps, limits))
+          continue;
+        step = Math.min(step, taken);
+        for (const other of next) {
+          if (other !== clip && (!clip.link || other.link !== clip.link))
+            continue;
+          if (!follows(other) || other.start !== point(other.track)) continue;
+          resumed.add(other.id);
+          resumedTracks.add(other.track);
+        }
+      }
+      for (const clip of next) {
+        if (
+          resumedTracks.has(clip.track) &&
+          clipEnd(clip) === point(clip.track)
+        ) {
+          stopped.add(clip.id);
+          continue;
+        }
+        const on = playOn(
+          clip,
+          next,
+          point(clip.track),
+          duration - opened,
+          fps,
+          follows,
+          canRejoin,
+        );
+        if (!on) continue;
+        const frames = framesBeforeCutWords(
+          clip,
+          on,
+          duration - opened,
+          fps,
+          limits,
+        );
+        if (frames) step = Math.min(step, frames);
+        else {
+          stopped.add(clip.id);
+          silenced.add(clip.track);
+        }
+      }
+    }
+    const held = heldBack(
       next,
-      new Set([track]),
-      at(track),
-      duration,
-      timeline,
+      tracks,
+      point,
+      step,
+      fps,
       fixed,
-      gap,
-      held,
-      joined,
+      stopped,
       canRejoin,
+      taken,
     );
+    for (const track of tracks) {
+      const edge = point(track);
+      const cut = next.filter(
+        (clip) =>
+          held.has(clip.id) &&
+          clip.track === track &&
+          clip.start < edge &&
+          edge < clipEnd(clip),
+      );
+      for (const clip of cut)
+        if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
+      if (cut.length) cutTracks.add(track);
+      next = splitClips(next, cut, edge, fps, mint);
+    }
+    for (const track of tracks)
+      next = restoreTime(
+        next,
+        new Set([track]),
+        point(track),
+        step,
+        timeline,
+        fixed,
+        (index, frames) => {
+          if (!resumedTracks.has(index))
+            empty.set(index, (empty.get(index) ?? 0) + frames);
+        },
+        held,
+        joined,
+        canRejoin,
+      );
+    next = next.map((clip) =>
+      resumed.has(clip.id)
+        ? windowClip(clip, clip.start - step, clipEnd(clip), fps, "trim")
+        : clip,
+    );
+    opened += step;
+  }
+  for (const track of cutTracks) report?.(track, 0);
+  for (const [track, frames] of empty) gap(track, frames, silenced.has(track));
   return next;
 }
 
