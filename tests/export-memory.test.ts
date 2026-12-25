@@ -12,6 +12,7 @@ import { join } from "node:path";
 import {
   PARALLEL_ENCODES,
   planCaptureBrowsers,
+  planSourceParts,
   planTitleCapture,
 } from "../src/server/hyperframes/exportMemory";
 import {
@@ -225,6 +226,29 @@ test("an export this computer can never fit says so, and offers 1080p where that
     refusal:
       "This export needs about 4.8 GB of free memory and 3.0 GB is free. Close other apps and try again.",
   });
+});
+
+test("source parts give up decoder threads, then encoders, before an export is refused", () => {
+  // Two parts of eight 4K 10-bit HEVC sources ran an 8-core, 8 GB machine out of memory.
+  const plan = (available: number, beside = 0) =>
+    planSourceParts({
+      available: available * GiB,
+      total: 7.8 * GiB,
+      beside: beside * GiB,
+      parts: 2,
+      pictureBytes: 8 * 3840 * 2160 * 3,
+      outputPixels: 3840 * 2160,
+      threads: 8,
+      decodeThreads: 9,
+    });
+  expect(plan(60)).toEqual({ encoders: Math.min(PARALLEL_ENCODES, 2) });
+  expect(plan(6)).toEqual({ encoders: 1, decodeThreads: 2 });
+  expect(plan(4.1)).toEqual({ encoders: 1, decodeThreads: 1 });
+  expect(plan(3.8)).toEqual({
+    refusal:
+      "This export needs about 4.1 GB of free memory and 3.8 GB is free. Close other apps and try again.",
+  });
+  expect(plan(6, 3)).toHaveProperty("refusal");
 });
 
 test("a short range uses two browsers, a long one more", () => {

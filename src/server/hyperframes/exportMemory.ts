@@ -15,8 +15,8 @@ export const PARALLEL_ENCODES = Math.max(
  */
 const sourceEncoderBytes = (pixels: number) =>
   0.8 * GiB * Math.max(1, pixels / HD_PIXELS);
-/** Threads each source decodes on when the source parts encode before the capture. */
-export const FIRST_DECODE_THREADS = 2;
+/** Threads each source decodes on when memory is short. */
+const SHORT_DECODE_THREADS = 2;
 /**
  * One source-part encoder running before the browsers start, with the render worker. A part opens
  * up to eight sources, and eight 10-bit 4K HEVC ones on two threads each peaked at 3.0 GB with
@@ -85,6 +85,106 @@ const framesPerBrowser = 75;
 const tenths = (bytes: number, round: (value: number) => number) =>
   (round((bytes / GiB) * 10) / 10).toFixed(1);
 
+type Machine = {
+  available: number;
+  /** The memory this computer has, free or not. */
+  total?: number;
+  /** An agent started the export while an editor window is open, so it can start again without it. */
+  closableWindow?: boolean;
+};
+
+function refusal(
+  needed: number,
+  { available, total = Infinity, closableWindow }: Machine,
+  hdFits: boolean,
+) {
+  // Rounded apart, so the message never reads as asking for what is free.
+  const need = `This export needs about ${tenths(needed, Math.ceil)} GB of free memory and`;
+  if (needed > total)
+    return {
+      refusal: `${need} this computer has ${tenths(total, Math.floor)} GB in all. ${
+        hdFits
+          ? "Export it at 1080p instead."
+          : "Export it on a computer with more memory."
+      }`,
+    };
+  return {
+    refusal: `${need} ${tenths(available, Math.floor)} GB is free. ${
+      closableWindow && available + windowBytes >= needed
+        ? "Close the Cutroom window and start it again. The export runs without the window."
+        : "Close other apps and try again."
+    }`,
+  };
+}
+
+/** What the capture browsers hold, with their worker, encoder and frame cache. */
+export function captureBytes({
+  frames,
+  outputPixels = 0,
+  codec = "h264",
+  threads = MOST_THREADS,
+  browsers = 1,
+}: {
+  frames: number;
+  outputPixels?: number;
+  codec?: CaptureCodec;
+  threads?: number;
+  browsers?: number;
+}) {
+  return (
+    encoderBytes(outputPixels, codec, Math.min(threads, MOST_THREADS)) +
+    cacheBytes(frames) +
+    browserBytes +
+    (browsers - 1) * browserBytes * furtherBrowserShare
+  );
+}
+
+/**
+ * How many source parts encode at once, and on how many threads each source decodes, from the
+ * sources the export really opens; or why it can't start. Short memory costs decoder threads first,
+ * then encoders. A decoder holds pictures for every thread: a 4K 10-bit HEVC source took 0.25 GB on
+ * 2 threads, 0.55 GB on 8 and 0.9 GB on 16, and two parts of eight ran an 8 GB machine out of memory.
+ */
+export function planSourceParts({
+  beside = 0,
+  parts,
+  pictureBytes,
+  outputPixels,
+  threads,
+  decodeThreads,
+  ...machine
+}: Machine & {
+  /** Held by the capture that runs at the same time. */
+  beside?: number;
+  parts: number;
+  /** One decoded picture from every source of the heaviest part. */
+  pictureBytes: number;
+  outputPixels: number;
+  /** The threads each encoder runs. */
+  threads: number;
+  /** The threads FFmpeg decodes each source on when it isn't told. */
+  decodeThreads: number;
+}): { encoders: number; decodeThreads?: number } | { refusal: string } {
+  const bytes = (decoding: number) =>
+    (0.08 +
+      (outputPixels / 1e6) *
+        (0.148 + 0.008 * Math.min(threads, MOST_THREADS))) *
+      GiB +
+    pictureBytes * (7 + 2 * decoding);
+  const room = machine.available - beside;
+  const wanted = Math.min(PARALLEL_ENCODES, parts);
+  const fitting = (decoding: number) =>
+    Math.min(wanted, Math.floor((room - reserveBytes) / bytes(decoding)));
+  if (fitting(decodeThreads) >= wanted) return { encoders: wanted };
+  for (const decoding of [SHORT_DECODE_THREADS, 1])
+    if (room >= bytes(decoding) + smallestReserveBytes)
+      return {
+        encoders: Math.max(1, fitting(decoding)),
+        decodeThreads: Math.min(decoding, decodeThreads),
+      };
+  return refusal(beside + bytes(1) + smallestReserveBytes, machine, false);
+}
+
 /**
  * How many capture browsers an export can start, how many source encoders it runs, and whether
  * they run beside the browsers; or why it can't start. Short memory costs encoders before browsers,
@@ -92,19 +192,14 @@ const tenths = (bytes: number, round: (value: number) => number) =>
  * runs slower instead of being refused.
  */
 export function planCaptureBrowsers({
-  available,
-  total = Infinity,
   frames,
   sourcePixels = 0,
   outputPixels = 0,
   codec = "h264",
   threads = MOST_THREADS,
-  closableWindow = false,
   fitsHd = false,
-}: {
-  available: number;
-  /** The memory this computer has, free or not. */
-  total?: number;
+  ...machine
+}: Machine & {
   frames: number;
   /** The frame size, when FFmpeg encodes source parts as well. */
   sourcePixels?: number;
@@ -114,47 +209,30 @@ export function planCaptureBrowsers({
   codec?: CaptureCodec;
   /** The threads each encoder runs. */
   threads?: number;
-  /** An agent started the export while an editor window is open, so it can start again without it. */
-  closableWindow?: boolean;
   /** The composition can be exported at 1080p instead. */
   fitsHd?: boolean;
 }):
   | { browsers: number; encoders: number; overlap: boolean }
   | { refusal: string } {
-  const encoderThreads = Math.min(threads, MOST_THREADS);
+  const { available, total = Infinity } = machine;
   const captureAt = (pixels: number) =>
-    encoderBytes(pixels, codec, encoderThreads) +
-    cacheBytes(frames) +
-    browserBytes;
+    captureBytes({ frames, outputPixels: pixels, codec, threads });
   const capture = captureAt(outputPixels);
   const beside = sourcePixels ? sourceEncoderBytes(sourcePixels) : 0;
   const overlap = available >= capture + beside + smallestReserveBytes;
   const first =
     sourcePixels && !overlap
-      ? firstSourceEncoderBytes(sourcePixels, encoderThreads)
+      ? firstSourceEncoderBytes(sourcePixels, Math.min(threads, MOST_THREADS))
       : 0;
   const needed = Math.max(capture, first) + smallestReserveBytes;
-  if (available < needed) {
-    // Rounded apart, so the message never reads as asking for what is free.
-    const need = `This export needs about ${tenths(needed, Math.ceil)} GB of free memory and`;
-    if (needed > total)
-      return {
-        refusal: `${need} this computer has ${tenths(total, Math.floor)} GB in all. ${
-          fitsHd &&
-          outputPixels > HD_PIXELS &&
-          captureAt(HD_PIXELS) + smallestReserveBytes <= total
-            ? "Export it at 1080p instead."
-            : "Export it on a computer with more memory."
-        }`,
-      };
-    return {
-      refusal: `${need} ${tenths(available, Math.floor)} GB is free. ${
-        closableWindow && available + windowBytes >= needed
-          ? "Close the Cutroom window and start it again. The export runs without the window."
-          : "Close other apps and try again."
-      }`,
-    };
-  }
+  if (available < needed)
+    return refusal(
+      needed,
+      machine,
+      fitsHd &&
+        outputPixels > HD_PIXELS &&
+        captureAt(HD_PIXELS) + smallestReserveBytes <= total,
+    );
   const spare = available - capture - reserveBytes;
   const encoder = first || beside;
   const encoders = encoder
@@ -194,15 +272,12 @@ export function planTitleCapture({
   frames,
   pixels,
   ...machine
-}: {
-  available: number;
-  total?: number;
+}: Machine & {
   /** The longest title's frames. */
   frames: number;
   /** The frame size, which the title layers and the source parts share. */
   pixels: number;
   threads?: number;
-  closableWindow?: boolean;
   fitsHd?: boolean;
 }): { browsers: number; overlap: boolean } | { refusal: string } {
   const plan = {

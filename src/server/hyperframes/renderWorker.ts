@@ -19,7 +19,7 @@ import { adjustmentSources } from "./adjustmentCapture.ts";
 import { projectPath } from "../projects/path.ts";
 import { DirectPlanSchema, foregroundSpans } from "./directSchema.ts";
 import type { TitleLayer, VideoEncoder } from "./directExport.ts";
-import { FIRST_DECODE_THREADS } from "./exportMemory.ts";
+import { PARALLEL_ENCODES, planSourceParts } from "./exportMemory.ts";
 import { NVENC, NvencError, nvencReason, type NvencSettings } from "./nvenc.ts";
 import {
   ExportFormatSchema,
@@ -35,8 +35,7 @@ import type {
 import type { ExportDeliveryGain } from "../../shared/export.ts";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
-import { PARALLEL_ENCODES } from "./exportMemory.ts";
-import { diskFull, ExportStageError } from "./renderFailure.ts";
+import { diskFull, ExportRefusal, ExportStageError } from "./renderFailure.ts";
 import { lockFrameCache } from "./renderCache.ts";
 import { pngFrameBytes } from "./pngFrameBytes.ts";
 
@@ -67,6 +66,15 @@ const Input = z.object({
     .object({
       plan: DirectPlanSchema,
       html: z.string(),
+      /** What the source parts are budgeted against, and what captures beside them. */
+      memory: z.object({
+        available: z.number(),
+        total: z.number(),
+        closableWindow: z.boolean().optional(),
+        threads: z.int().positive(),
+        decodeThreads: z.int().positive(),
+        beside: z.number(),
+      }),
       /** The entry document with idle video sources detached. */
       captureSource: z.string().optional(),
       layers: z
@@ -899,7 +907,7 @@ try {
     resolveConfig,
   } = await import("@hyperframes/producer");
   // It imports the engine, so it loads only once the isolation hooks are registered.
-  const { encodeSourceParts, exportDirect, prepareDirectExport } =
+  const { encodeSourceParts, exportDirect, prepareDirectExport, sourceLoad } =
     await import("./directExport.ts");
   const direct =
     input.direct &&
@@ -915,7 +923,7 @@ try {
   const fallback = (reason: string) => {
     if (!input.direct) return;
     if (input.direct.captureRefusal)
-      throw new Error(input.direct.captureRefusal);
+      throw new ExportRefusal(input.direct.captureRefusal);
     console.warn(`Exporting with frame capture: ${reason}.`);
     send({
       type: "capture-fallback",
@@ -925,6 +933,24 @@ try {
   if (direct && "reason" in direct) fallback(direct.reason);
   let pieces = direct && "pieces" in direct ? direct.pieces : undefined;
   const layers = input.direct?.layers;
+  const { plan: directPlan, memory } = input.direct ?? {};
+  const planParts =
+    pieces && directPlan && memory
+      ? (beside: number) =>
+          planSourceParts({
+            ...memory,
+            ...sourceLoad(pieces!, directPlan),
+            outputPixels: directPlan.width * directPlan.height,
+            beside,
+          })
+      : undefined;
+  let sourceParts = planParts?.(memory!.beside);
+  // The sources can need more than the server planned for: then nothing captures beside them.
+  const alone = !!memory?.beside && !!sourceParts && "refusal" in sourceParts;
+  if (alone) sourceParts = planParts?.(0);
+  if (sourceParts && "refusal" in sourceParts)
+    throw new ExportRefusal(sourceParts.refusal);
+  const overlap = !!layers?.overlap && !alone;
   const spans =
     pieces && layers && input.direct
       ? foregroundSpans(input.direct.plan.segments).map((span) => {
@@ -1070,7 +1096,7 @@ try {
     return found;
   };
   let titles: Promise<TitleLayer[]> | undefined;
-  if (spans.length && !layers?.overlap) {
+  if (spans.length && !overlap) {
     const found = await captureTitles().catch((error: unknown) => {
       if (!(error instanceof TitleCaptureError)) throw error;
       titleFallback(error);
@@ -1155,7 +1181,7 @@ try {
   let gpuFailure: string | undefined;
   // Beside the encode, titles start only once nothing else stands between them and the encode,
   // whose failure stops them.
-  if (spans.length && layers?.overlap) {
+  if (spans.length && overlap) {
     titles = captureTitles();
     titles.catch((error: unknown) => {
       if (!(error instanceof TitleCaptureError)) return;
@@ -1176,6 +1202,7 @@ try {
       maxBitrate: request.options.maxBitrate,
       bufferSize: request.options.bufferSize,
       gpu: input.gpu,
+      ...sourceParts,
       partCache: cacheDir
         ? { dir: cacheDir, projectDir: input.projectDir }
         : undefined,
@@ -1228,7 +1255,12 @@ try {
               0,
             )
           : 0;
-      const encodeFirst = sourceFrames > 0 && !!input.direct?.encodeFirst;
+      const encodeFirst =
+        sourceFrames > 0 && (alone || !!input.direct?.encodeFirst);
+      const encoders = Math.min(
+        input.direct?.captureEncoders ?? Infinity,
+        encoding?.encoders ?? Infinity,
+      );
       const sourceShare = sourceFrames / totalFrames;
       let sourceEncoded = 0;
       let capturing = !encodeFirst;
@@ -1277,8 +1309,7 @@ try {
           ...encoding,
           gpu: nvenc !== undefined,
           nvencOnly: true,
-          encoders: input.direct?.captureEncoders,
-          decodeThreads: encodeFirst ? FIRST_DECODE_THREADS : undefined,
+          encoders,
           signal: AbortSignal.any([encoding.signal, attempt.signal]),
           onFrames: (frames) => {
             const previous = 5 + (85 * sourceEncoded) / sourceFrames;
@@ -1303,7 +1334,7 @@ try {
           capture,
           parts,
           nvenc,
-          encodeFirst ? input.direct?.captureEncoders : undefined,
+          encodeFirst ? encoders : undefined,
         );
       // Testing the GPU encoder takes over half a second. Asked now, the answer is ready when the
       // captured frames are, and a failed test is asked again there.
@@ -1440,6 +1471,7 @@ try {
     cancelled: abort.signal.aborted,
     message: error instanceof Error ? error.message : String(error),
     stage: error instanceof ExportStageError ? error.stage : undefined,
+    refused: error instanceof ExportRefusal,
   });
   process.exitCode = 1;
 }
