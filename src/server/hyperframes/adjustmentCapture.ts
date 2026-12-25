@@ -336,8 +336,11 @@ export function adjustmentCapture(index: typeof spanIndex) {
     // The runtime can swap a scene for a stand-in while a band holds it, so whatever is there now
     // goes back. Going backwards, each mark's items run to the end of its band.
     for (const { mark, slot } of moved.toReversed()) {
-      while (mark.nextSibling && slot.parentElement)
-        move(slot.parentElement, mark.nextSibling, slot);
+      while (mark.nextSibling) {
+        if (slot.parentElement)
+          move(slot.parentElement, mark.nextSibling, slot);
+        else mark.nextSibling.remove();
+      }
       mark.remove();
       slot.remove();
     }
