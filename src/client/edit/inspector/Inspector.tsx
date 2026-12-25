@@ -326,9 +326,11 @@ function showOpenedSection({ target, currentTarget }: MouseEvent) {
 
 export function Inspector({
   projectId,
+  projectPath,
   projectName,
 }: {
   projectId: string;
+  projectPath: string;
   projectName: string;
 }) {
   const mode = useContext(EditorToolsContext)?.mode;
@@ -720,6 +722,7 @@ export function Inspector({
       ) : !timeline || !view || !clip ? (
         <TimelineOverview
           projectId={projectId}
+          projectPath={projectPath}
           name={projectName}
           view={view}
           edits={changes}

@@ -27,6 +27,7 @@ const customMotionBlur = { value: "custom", label: "Custom" } as const;
 /** With nothing selected, the inspector describes the timeline: its format, markers and history. */
 export function TimelineOverview({
   projectId,
+  projectPath,
   name,
   view,
   edits,
@@ -35,6 +36,7 @@ export function TimelineOverview({
   onLookToggle,
 }: {
   projectId: string;
+  projectPath: string;
   name: string;
   /** Null until the timeline loads, when only the heading shows. */
   view: TimelineView | null;
@@ -156,7 +158,7 @@ export function TimelineOverview({
           onClose={() => setEditing(null)}
         />
       )}
-      <VariablesSection projectId={projectId} />
+      <VariablesSection projectId={projectId} projectPath={projectPath} />
       {markers.length > 0 && (
         <section className="inspector-section">
           <h3>

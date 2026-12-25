@@ -325,27 +325,34 @@ function declarations(style: string) {
   return [...parts, part].map((item) => item.trim()).filter(Boolean);
 }
 
-/** The effective inline colour binding, including authored !important precedence. */
-export function readColourVariable(
+/** The variable an inline property is bound to, including authored !important precedence. */
+function readStyleVariable(
   style: string | undefined,
+  property: "color" | "font-family",
 ): string | undefined {
   if (!style?.includes("var(")) return;
-  let color: { value: string; important: boolean } | undefined;
+  let found: { value: string; important: boolean } | undefined;
   for (const declaration of declarations(style)) {
     const colon = declaration.indexOf(":");
-    if (declaration.slice(0, colon).trim().toLowerCase() !== "color") continue;
+    if (declaration.slice(0, colon).trim().toLowerCase() !== property) continue;
     const raw = declaration.slice(colon + 1).trim();
     const important = /!\s*important\s*$/i.test(raw);
-    if (!color?.important || important)
-      color = {
+    if (!found?.important || important)
+      found = {
         value: raw.replace(/!\s*important\s*$/i, "").trim(),
         important,
       };
   }
-  return /^var\(\s*--([A-Za-z_][A-Za-z0-9_-]*)\s*\)$/.exec(
-    color?.value ?? "",
+  // A font may name a fallback after the variable.
+  return /^var\(\s*--([A-Za-z_][A-Za-z0-9_-]*)\s*\)(?:\s*,.*)?$/.exec(
+    found?.value ?? "",
   )?.[1];
 }
+
+export const readColourVariable = (style: string | undefined) =>
+  readStyleVariable(style, "color");
+export const readFontVariable = (style: string | undefined) =>
+  readStyleVariable(style, "font-family");
 
 /**
  * Rewrites only the owned declarations that changed and keeps every other declaration as
