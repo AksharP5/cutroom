@@ -388,6 +388,50 @@ ${Array.from({ length: 4 }, (_, index) => {
   }
 });
 
+test.each<{ field: string; commands: CommandInput[] }>([
+  {
+    field: "opacity",
+    commands: [0.4, 0.6, 0.4].map((opacity) => ({
+      type: "setClip",
+      clipId: "t3",
+      opacity,
+    })),
+  },
+  {
+    field: "place",
+    commands: [40, 20, -20].map((by) => ({
+      type: "move",
+      clipIds: ["t3"],
+      by,
+    })),
+  },
+])(
+  "Undo leaves a $field an agent changed and set back to the same value",
+  async ({ commands: [first, second, third] }) => {
+    const { fixture, agent, edit, step, clip } = await projectWithHistory();
+    try {
+      const original = await clip("t3");
+      const owner = await edit([first!]);
+      const standing = await clip("t3");
+      const away = await edit([second!], agent);
+      const back = await edit([third!], agent);
+      await edit([{ type: "setClip", clipId: "t1", opacity: 0.3 }], agent);
+      expect(await clip("t3")).toEqual(standing);
+      const { status, body } = await step("undo", { entryId: owner });
+      expect(status).toBe(409);
+      expect(await clip("t3")).toEqual(standing);
+      expect(body.conflict.undoTogether.withEntries).toEqual([back, away]);
+      expect(await step("undo", body.conflict.undoTogether)).toMatchObject({
+        status: 200,
+      });
+      expect(await clip("t3")).toEqual(original);
+      expect(await clip("t1")).toMatchObject({ opacity: 0.3 });
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
 test("an agent's blocked undo names who made the edit in its way", async () => {
   const { fixture, agent, edit, step, read } = await projectWithHistory();
   try {

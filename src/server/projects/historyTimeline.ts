@@ -10,6 +10,7 @@ import {
   tailShifts,
 } from "../../shared/timeline/tailShift";
 import {
+  changedFields,
   compositionMarkup,
   compositionScope,
   historyComposition,
@@ -136,9 +137,24 @@ export function timelineReplayCache() {
     }
     return projection;
   };
+  // Keyed by the clips' own source, then by the version's hash. A group search asks again for each plan.
+  const unchanged = new Map<string, Map<string, boolean>>();
+  const holds = (clips: readonly string[], hash: string, source: string) => {
+    const key = clips.join("\0");
+    let versions = unchanged.get(key);
+    if (!versions) unchanged.set(key, (versions = new Map()));
+    let held = versions.get(hash);
+    if (held === undefined) {
+      let at = 0;
+      held = clips.every((clip) => (at = source.indexOf(clip, at)) >= 0);
+      versions.set(hash, held);
+    }
+    return held;
+  };
   return {
     structure,
     project,
+    holds,
     media: (path: string, source: string) =>
       markup(path, source).sources({ images: true, versions: true }),
   };
@@ -218,4 +234,64 @@ export function reverseTimeline(
     if (error instanceof TimelineError) return null;
     throw error;
   }
+}
+
+/**
+ * Whether a later edit set a value this edit had set on the same clip. The merge compares only
+ * where the clip ended up, which misses one set to something else and back.
+ */
+export async function setAgain(
+  cache: ReturnType<typeof timelineReplayCache>,
+  path: string,
+  sources: { before: string; after: string },
+  settings: { before: TimelineSettings; after: TimelineSettings },
+  later: readonly { before: string; after: string }[],
+  text: (hash: string) => Promise<string>,
+) {
+  const before = cache.structure(path, sources.before);
+  const after = cache.structure(path, sources.after);
+  if (!before || !after) return false;
+  let fields = changedFields(before, after);
+  if (fields.some(({ names }) => names.includes("data-start"))) {
+    const clips = (state: "before" | "after") =>
+      cache.project(path, sources[state], settings[state]).timeline.clips;
+    // A ripple moves clips along with it, so moving one of them again isn't the same change.
+    if (tailShift(clips("before"), clips("after")) !== Infinity)
+      fields = fields.map((field) => ({
+        ...field,
+        names: field.names.filter((name) => name !== "data-start"),
+      }));
+  }
+  fields = fields.filter(({ names, body }) => names.length || body);
+  if (!fields.length) return false;
+  let clips = fields.map(({ raw }) => raw);
+  for (const version of later) {
+    const [old, written] = await Promise.all([
+      text(version.before),
+      text(version.after),
+    ]);
+    if (
+      cache.holds(clips, version.before, old) &&
+      cache.holds(clips, version.after, written)
+    )
+      continue;
+    const was = cache.structure(path, old);
+    const now = cache.structure(path, written);
+    if (!was || !now) continue;
+    const changes = new Map(
+      changedFields(was, now).map((change) => [change.id, change]),
+    );
+    for (const { id, names, body } of fields) {
+      if (was.elements.has(id) !== now.elements.has(id)) return true;
+      const change = changes.get(id);
+      if (!change) continue;
+      if (body && change.body) return true;
+      if (names.some((name) => change.names.includes(name))) return true;
+    }
+    clips = fields.flatMap(({ id }) => {
+      const element = now.elements.get(id);
+      return element ? [now.html.slice(element.start, element.end)] : [];
+    });
+  }
+  return false;
 }
