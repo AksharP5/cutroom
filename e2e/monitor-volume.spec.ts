@@ -269,6 +269,10 @@ for (const width of [1280, 1366, 1512, 1720])
     const { bar, slider, clock } = controls(page);
     await expect(bar.locator(".edit-duration")).toBeVisible();
     await expect(bar.locator(".edit-duration")).toHaveText("00:00:20:00");
+    // Only the hours give way to a narrow bar, so 20 seconds never reads as 20 minutes.
+    expect(await bar.locator(".edit-duration").innerText()).toMatch(
+      /^(00:)?00:20:00$/,
+    );
     for (const name of ["Previous edit", "Next edit", "Add title", "More"])
       await expect(
         bar.getByRole("button", { name, exact: true }),

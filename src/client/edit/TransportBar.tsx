@@ -100,6 +100,7 @@ function Timecode({
 
   useKeymap(duration ? { controlGotoTimecode: () => setDigits("") } : {});
 
+  const length = formatTimecode(duration, fps);
   const finish = (seek: boolean) => {
     const frame = seek && digits ? parseTimecode(digits, fps) : null;
     setDigits(null);
@@ -149,7 +150,14 @@ function Timecode({
         />
       )}
       <span className="edit-duration">
-        {loaded && <TimecodeText timecode={formatTimecode(duration, fps)} />}
+        {loaded && (
+          <>
+            {length.startsWith("00:") && (
+              <span className="timecode-quiet edit-no-hours">00:</span>
+            )}
+            <TimecodeText timecode={length.replace(/^00:/, "")} />
+          </>
+        )}
       </span>
       {/* After the clock, so starting a take never moves the timecode. */}
       {voiceover && <VoiceoverRecordMark session={voiceover} />}

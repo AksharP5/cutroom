@@ -588,7 +588,8 @@
 }
 
 /* A narrow stage keeps the clock, the cut's length and the view switch. The width the clock keeps
-   over the track heads goes first, then the length's leading zeros, then the switch's words, then
+   over the track heads goes first, then the length's hours when it has
+   none, so 30 seconds never reads as 30 minutes, then the switch's words, then
    the clock's size and its own leading zeros. Every full time is as wide as any other, so typing
    one never moves the switch. */
 @container shell-bar-start (width < 440px) {
@@ -608,7 +609,7 @@
     min-width: 0;
     margin-right: var(--space-2);
   }
-  .shell-bar .edit-duration .timecode-quiet {
+  .shell-bar .edit-duration .edit-no-hours {
     display: none;
   }
 }
