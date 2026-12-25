@@ -160,6 +160,80 @@ test("generated Unicode labels fit the command request's existing 120-character 
   }
 });
 
+test("an agent's effect, automation, background and zoom changes are named in its review summary", async () => {
+  const f = await setup();
+  try {
+    const { timeline } = await f.read();
+    const summary = (command: CommandInput) =>
+      editLabel(
+        [CommandSchema.parse(command)],
+        timeline,
+        "Edited timeline",
+        "done",
+      );
+    const clip = { type: "setClip", clipId: "card" } as const;
+    const zoom = { box: { x: 0.2, y: 0.2, width: 0.4, height: 0.4 } };
+    const named: [CommandInput, string][] = [
+      [{ ...clip, fx: [{ type: "gain" }] }, "Changed audio effects for Card"],
+      [{ ...clip, fx: [] }, "Removed audio effects for Card"],
+      [
+        { ...clip, automation: { volume: [{ frame: 0, gain: 1 }] } },
+        "Edited volume automation for Card",
+      ],
+      [{ ...clip, automation: null }, "Cleared audio automation for Card"],
+      [
+        {
+          ...clip,
+          carve: {
+            sources: ["voice"],
+            strength: 0.5,
+            bands: [{ freq: 1000, gainDb: -6, q: 1 }],
+          },
+        },
+        "Carved under voice for Card",
+      ],
+      [{ ...clip, keyframes: null }, "Removed keyframes for Card"],
+      [
+        { ...clip, background: { mode: "remove" } },
+        "Removed background for Card",
+      ],
+      [{ ...clip, background: null }, "Kept background for Card"],
+      [
+        { ...clip, background: { shrink: 2 } },
+        "Adjusted background edge for Card",
+      ],
+      [{ ...clip, region: zoom }, "Added zoom for Card"],
+      [
+        { type: "setTrack", index: 0, fx: [{ type: "gain" }] },
+        "Changed audio effects on V1",
+      ],
+    ];
+    for (const [command, label] of named) expect(summary(command)).toBe(label);
+
+    const response = await f.send([
+      {
+        ...clip,
+        keyframes: {
+          opacity: [
+            { frame: 0, value: 0, ease: "linear" },
+            { frame: 20, value: 1, ease: "linear" },
+          ],
+        },
+      },
+    ]);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { clipEdits } = await f.read();
+    expect(clipEdits?.find(({ clipId }) => clipId === null)?.label).toBe(
+      "Replaced keyframes for Card",
+    );
+    expect((await f.store.history(f.project)).list().at(-1)?.label).toBe(
+      "Replaced keyframes",
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test("an adjustment layer goes by its effect in summaries, never by its id", async () => {
   const f = await setup();
   try {

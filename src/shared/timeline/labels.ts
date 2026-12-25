@@ -239,6 +239,10 @@ export function editLabel(
       `${track.kind === "audio" ? "A" : "V"}${timeline.tracks.filter((item) => item.kind === track.kind && item.index <= index).length}`
     );
   };
+  const effects = (chain: readonly unknown[]) =>
+    chain.length
+      ? `${pending ? "Change" : "Changed"} audio effects`
+      : `${pending ? "Remove" : "Removed"} audio effects`;
   const labels = commands
     .filter(
       (command) =>
@@ -553,12 +557,56 @@ export function editLabel(
             parts.push(
               `${command.audioMuted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} clip audio`,
             );
-          if (pending && command.automation !== undefined)
-            parts.push(
-              command.automation === null
-                ? "Clear audio automation"
-                : "Edit volume automation",
-            );
+          // The editor names these by the control used, so its own words stand in history.
+          if (tense !== "history") {
+            if (command.automation !== undefined)
+              parts.push(
+                command.automation === null
+                  ? `${pending ? "Clear" : "Cleared"} audio automation`
+                  : `${pending ? "Edit" : "Edited"} volume automation`,
+              );
+            if (command.fx !== undefined) parts.push(effects(command.fx));
+            if (command.carve !== undefined)
+              parts.push(`${pending ? "Carve" : "Carved"} under voice`);
+            if (command.keyframes !== undefined)
+              parts.push(
+                command.keyframes === null
+                  ? `${pending ? "Remove" : "Removed"} keyframes`
+                  : `${pending ? "Replace" : "Replaced"} keyframes`,
+              );
+            if (command.background !== undefined) {
+              const mode = command.background
+                ? command.background.mode
+                : "keep";
+              parts.push(
+                mode === "remove"
+                  ? `${pending ? "Remove" : "Removed"} background`
+                  : mode === "keep"
+                    ? `${pending ? "Keep" : "Kept"} background`
+                    : `${pending ? "Adjust" : "Adjusted"} background edge`,
+              );
+            }
+            if (command.region !== undefined) {
+              const standing = clips.find(
+                (clip) => clip.id === command.clipId,
+              )?.region;
+              const effect =
+                command.region?.effect ?? standing?.effect ?? "zoom";
+              const verb =
+                command.region === null
+                  ? pending
+                    ? "Remove"
+                    : "Removed"
+                  : standing
+                    ? pending
+                      ? "Change"
+                      : "Changed"
+                    : pending
+                      ? "Add"
+                      : "Added";
+              parts.push(`${verb} ${REGION_NAMES[effect].toLowerCase()}`);
+            }
+          }
           return `${parts.join("; ") || (pending ? fallback : "")}${named && (pending || parts.length) ? ` for ${target([command.clipId])}` : ""}`;
         }
         case "setKeyframe":
@@ -688,6 +736,8 @@ export function editLabel(
               `Set ${trackName(command.index)} gain to ${command.volume === 0 ? "-inf" : `${db > 0 ? "+" : ""}${Number(db.toFixed(1))}`} dB`,
             );
           }
+          if (command.fx !== undefined && tense !== "history")
+            parts.push(effects(command.fx));
           if (creating)
             return [
               `Add ${command.kind ?? "video"} track ${command.index}`,
@@ -696,7 +746,7 @@ export function editLabel(
           return (
             (parts.join("; ") || fallback) +
             (named && command.volume === undefined && trackName(command.index)
-              ? `${parts.length === 1 && (command.syncLock !== undefined || command.role !== undefined) ? " on" : ""} ${trackName(command.index)}`
+              ? `${parts.length === 1 && (command.syncLock !== undefined || command.role !== undefined || command.fx !== undefined) ? " on" : ""} ${trackName(command.index)}`
               : "")
           );
         }
