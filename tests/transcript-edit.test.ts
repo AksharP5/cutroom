@@ -2384,7 +2384,7 @@ test("Script refuses a locked track, a clip styled by its place, and a ramp it w
       "<head><style>#take:first-child{opacity:0.9}</style>",
     );
     await writeFile(index, styled);
-    await expect(edit("cut", "w3")).rejects.toThrow(/take/);
+    await expect(edit("cut", "w3")).rejects.toThrow(/footage\.mp4/);
     expect(await readFile(index, "utf8")).toBe(styled);
     await writeFile(index, html);
     // w4 stays cut, so w3 can only come back from the piece before it.
@@ -2420,7 +2420,7 @@ test("a clip styled by its place takes a Script cut at its head, and one inside 
     );
     await edit("cut", "w0");
     expect(await track(0)).toEqual([[0, 873, 27]]);
-    await expect(edit("cut", "w5")).rejects.toThrow(/take/);
+    await expect(edit("cut", "w5")).rejects.toThrow(/footage\.mp4/);
     await writeFile(
       index,
       (await readFile(index, "utf8")).replace(":first-child", ""),

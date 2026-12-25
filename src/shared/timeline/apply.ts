@@ -37,7 +37,7 @@ import {
   versionsAtEdge,
 } from "./versions";
 import { firstTextLine, isAudioKind, MAX_VERSIONS } from "./schema";
-import { clipName as shownName } from "./labels";
+import { clipName } from "./labels";
 import type {
   Clip,
   Command,
@@ -2010,7 +2010,7 @@ function run(
         if (clip.sourceRestrictions?.copy)
           throw new TimelineError(
             "unsupported",
-            `${clip.label ?? clip.id} can't be copied. ${clip.sourceRestrictions.copy}`,
+            `${clipName(clip)} can't be copied. ${clip.sourceRestrictions.copy}`,
           );
         assertTrackKind(clip.kind, trackAt(clip.track), clip.id);
       }
@@ -2677,7 +2677,7 @@ function run(
         if (target.text === null)
           throw new TimelineError(
             "unsupported",
-            `${target.label ?? target.id} has no text to edit.`,
+            `${clipName(target)} has no text to edit.`,
           );
         if (target.sourceRestrictions?.text)
           throw new TimelineError(
@@ -2689,7 +2689,7 @@ function run(
         throw new TimelineError(
           "unsupported",
           target.sourceRestrictions?.title ??
-            `${target.label ?? target.id} is not a Cutroom title.`,
+            `${clipName(target)} is not a Cutroom title.`,
         );
       if (command.style !== undefined) {
         const refused = Object.keys(command.style).find(
@@ -4505,7 +4505,7 @@ function refuseWholeRemovals(
     .map((index) => track(index)?.name || trackLabel(timeline, index));
   const count = [...whole.values()].flat().length;
   const removes = `Would also remove ${count} clip${count === 1 ? "" : "s"} on ${names.join(", ")}`;
-  const [first, second, third] = long.map(([clip]) => shownName(clip!));
+  const [first, second, third] = long.map(([clip]) => clipName(clip!));
   const because = third
     ? `${long.length} long clips are selected`
     : second
@@ -5398,7 +5398,7 @@ export function slideRange(timeline: Timeline, clips: Clip[]) {
 
 /** Names the clip a split was refused for, and what stops it. */
 export const splitRefused = (clip: Clip, reason: string) =>
-  `${clip.label ?? clip.id} can't be split. ${reason}`;
+  `${clipName(clip)} can't be split. ${reason}`;
 
 function refuseRippleCut(
   clip: Clip,
@@ -5406,11 +5406,9 @@ function refuseRippleCut(
   edit: "ripple" | "lift" = "ripple",
 ): never {
   const track = trackLabel(timeline, clip.track);
-  const name =
-    clip.label ?? (clip.src === null ? clip.id : mediaName(clip.src));
   throw new TimelineError(
     "unsupported",
-    `${name} on ${track} can't be cut here. ${clip.sourceRestrictions?.split ? `${clip.sourceRestrictions.split} ` : ""}Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
+    `${clipName(clip)} on ${track} can't be cut here. ${clip.sourceRestrictions?.split ? `${clip.sourceRestrictions.split} ` : ""}Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
   );
 }
 
@@ -6686,9 +6684,6 @@ function windowClip(
   return result;
 }
 
-const clipName = (clip: Clip) =>
-  clip.label ?? (clip.src === null ? clip.id : mediaName(clip.src));
-
 const joinedClip = (from: Clip, to: Clip): Clip => ({
   ...from,
   ...joinScenes(from, to),
@@ -7516,7 +7511,7 @@ export function copyClips(timeline: Timeline, ids: readonly string[]): Clip[] {
     if (clip.sourceRestrictions?.copy)
       throw new TimelineError(
         "unsupported",
-        `${clip.label ?? clip.id} can't be copied. ${clip.sourceRestrictions.copy}`,
+        `${clipName(clip)} can't be copied. ${clip.sourceRestrictions.copy}`,
       );
   return clips;
 }
