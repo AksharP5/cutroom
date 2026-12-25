@@ -1,10 +1,10 @@
-// Modified by Cutroom to take the AAC bitrate from the render host.
+// Modified by Cutroom to take the AAC bitrate from the render host and name the search method.
 /**
  * AAC for the mixed 48 kHz audio. One encoder is single-threaded (about 60x real time),
  * so long audio is encoded as frame-aligned segments in parallel and their frames joined.
  */
 
-import { localContainerInputArgs } from "@hyperframes/parsers/ff-binaries";
+import { AAC_ENCODER, localContainerInputArgs } from "@hyperframes/parsers/ff-binaries";
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { removeScratch } from "@hyperframes/core/remove-scratch";
@@ -24,7 +24,7 @@ const MAX_SEGMENTS = 8;
 // quiet sound codes the first loud frame up to 4.5 dB hot, so the first segment opens in silence.
 const PRE_ROLL_FRAMES = 469;
 const POST_ROLL_FRAMES = 8;
-const aacArgs = () => ["-acodec", "aac", "-b:a", renderHost().aacBitrate ?? "192k"];
+const aacArgs = () => ["-acodec", ...AAC_ENCODER, "-b:a", renderHost().aacBitrate ?? "192k"];
 
 export function aacSegmentCount(totalDuration: number): number {
   return Math.max(1, Math.min(MAX_SEGMENTS, Math.floor(totalDuration / MIN_SEGMENT_SECONDS)));
