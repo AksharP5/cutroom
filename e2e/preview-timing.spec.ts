@@ -244,7 +244,7 @@ test("later sound plays after switching live camera angles on the footage pipeli
   expect(await live(page)).toBe(original);
 });
 
-test("a synced scene updates in place while paused and hands off while playing without reloading the outgoing preview", async ({
+test("a synced scene updates in place while paused and while playing without reloading the preview", async ({
   page,
   request,
 }) => {
@@ -312,7 +312,7 @@ test("a synced scene updates in place while paused and hands off while playing w
       .locator('video[data-cutroom-scene="half"]')
       .first(),
   ).toBeAttached();
-  expect(await live(page)).not.toBe(playing);
+  expect(await live(page)).toBe(playing);
   await expect(play).toHaveAttribute("aria-pressed", "true");
 });
 

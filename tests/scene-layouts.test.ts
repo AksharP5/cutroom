@@ -122,6 +122,30 @@ test("a scene key during Play sends only the pictures it moves and the rules the
   expect(sceneLayoutUpdate(screen!, screen!)).toBeNull();
 });
 
+test("a scene over a whole clip sends its new placement, and nothing when the clip's look changed too", () => {
+  const page = (scene: string, style: string, position = "") =>
+    sceneLayouts(
+      `<html><body><main data-composition-id="main" data-fps="30"><video id="screen" muted src="screen.mp4" style="inset:0;${style}" data-cutroom-scene="${scene}" ${position}></video></main></body></html>`,
+    )!;
+  const side = page(
+    "side",
+    " scale: 0.6667",
+    'data-x="-320" data-hf-edit-base-x="0"',
+  );
+  const screen = page("screen", "");
+  expect(sceneLayoutUpdate(screen, side)!.clips.screen).toMatchObject({
+    style: "inset:0; scale: 0.6667",
+    "data-x": "-320",
+  });
+  expect(sceneLayoutUpdate(side, screen)!.clips.screen).toMatchObject({
+    style: "inset:0;",
+    "data-x": null,
+  });
+  expect(
+    sceneLayoutUpdate(screen, page("side", " scale: 0.6667; opacity: 0.5")),
+  ).toBeNull();
+});
+
 test("an edit that changes what plays is not a scene layout", () => {
   const [camera, louder, titled] = take(
     [{ type: "setClip", clipId: "cam-audio", volume: 0.5 }],

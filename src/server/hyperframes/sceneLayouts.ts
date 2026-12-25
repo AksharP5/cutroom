@@ -11,6 +11,7 @@ import {
 import type { SceneLayoutUpdate, TrackGainPreview } from "../../shared/preview";
 import type { TimelineSettings } from "../../shared/timeline/schema";
 import type { ParsedComposition } from "../timeline/composition";
+import { writeClipStyle } from "../timeline/style";
 import { hfReferences } from "./hfReferences";
 
 /** What a scene layout writes on a clip. The element's identity hashes its markup, so it follows. */
@@ -20,7 +21,15 @@ export const LAYOUT_ATTRIBUTES = [
   "data-cutroom-scene-steps",
   "data-hidden",
 ] as const;
-const NAMES = [...LAYOUT_ATTRIBUTES, "data-hf-id"];
+const POSITION = [
+  "data-x",
+  "data-y",
+  "data-hf-edit-base-x",
+  "data-hf-edit-base-y",
+] as const;
+/** The inline properties a scene covering a whole clip writes. */
+const PLACED = { scale: null, "clip-path": null };
+const NAMES = [...LAYOUT_ATTRIBUTES, ...POSITION, "style", "data-hf-id"];
 
 export type SceneIdentities = {
   /** Each clip id's element id, as first served. */
@@ -186,13 +195,7 @@ export function sceneLayouts(
         value(element, "muted") === null
       )
         return null;
-      const placement = [
-        "style",
-        "data-x",
-        "data-y",
-        "data-hf-edit-base-x",
-        "data-hf-edit-base-y",
-      ];
+      const placement: string[] = ["style", ...POSITION];
       for (const name of [...placement, ...LAYOUT_ATTRIBUTES])
         if (value(element, name) !== (source.attrs[name] ?? null)) return null;
       element.attrs = element.attrs.filter(
@@ -203,11 +206,20 @@ export function sceneLayouts(
     if (!LAYOUT_ATTRIBUTES.some((name) => value(element, name) !== null))
       continue;
     if (!id || clips.has(id)) return null;
+    const rest = writeClipStyle(value(element, "style") ?? undefined, PLACED);
     clips.set(
       id,
       Object.fromEntries(NAMES.map((name) => [name, value(element, name)])),
     );
-    element.attrs = element.attrs.filter(({ name }) => !NAMES.includes(name));
+    element.attrs = element.attrs.flatMap((attr) =>
+      attr.name === "style"
+        ? rest === null
+          ? []
+          : [{ ...attr, value: rest }]
+        : NAMES.includes(attr.name)
+          ? []
+          : [attr],
+    );
   }
   if (
     linked &&
@@ -277,7 +289,10 @@ export function sceneLayoutUpdate(
   for (const [id, after] of next.clips) {
     const before = shown.clips.get(id);
     if (!before) return null;
-    if (NAMES.some((name) => before[name] !== after[name])) clips[id] = after;
+    if (NAMES.every((name) => before[name] === after[name])) continue;
+    const { "data-hf-id": minted = null, ...values } = after;
+    // A saved file names no element ids, so its page keeps the ones it was served with.
+    clips[id] = minted === null ? values : after;
   }
   if (!Object.keys(clips).length) return null;
   // Alone, a value generates the base rule every value shares, then its own rules.

@@ -160,6 +160,7 @@ import {
 import type { SoundRead } from "./previewSound";
 import { SEPARATE_PAGE_PARAM } from "../../shared/preview";
 import type {
+  PreviewScenes,
   PreviewSounds,
   PreviewTiming,
   TrackGainPreview,
@@ -382,6 +383,16 @@ export function createHyperframesApi(
     >;
     /** Keep the ramp runs and sound copies the document names through cache eviction. */
     pins?: RampPins;
+    /** The saved sources this page may show: as last known shown, and as last sent to it. */
+    shown?: PageSource[];
+  };
+  /** A saved source under the mix signature of a page showing it. */
+  type PageSource = Pick<
+    SourceTiming,
+    "source" | "dependencies" | "mixStamp"
+  > & {
+    signature: string;
+    layouts?: SceneLayouts | null;
   };
   type Placement = {
     record: TimingDocument;
@@ -517,6 +528,37 @@ export function createHyperframesApi(
           ? { ...page.mix, signature }
           : null,
       sounds,
+    };
+  };
+  /** The layouts that take a playing page to the saved timeline, or null when it changed more. */
+  const scenesOf = async (project: Project, page: PageSource) => {
+    const read = () =>
+      Promise.all([
+        readSource(project, "index.html"),
+        previewDependencies(project.path, "index.html"),
+        store.document(project),
+      ]).catch(() => null);
+    const [saved, again] = [await read(), await read()];
+    if (!saved || !again) return null;
+    const [{ content: source, version }, dependencies, document] = saved;
+    const mixStamp = trackMixStamp(document);
+    if (
+      dependencies === null ||
+      dependencies !== page.dependencies ||
+      mixStamp !== page.mixStamp ||
+      again[0].version !== version ||
+      again[1] !== dependencies ||
+      trackMixStamp(again[2]) !== mixStamp
+    )
+      return null;
+    const shown = (page.layouts ??= sceneLayouts(page.source));
+    const layouts = shown && sceneLayouts(source);
+    const layout = layouts && sceneLayoutUpdate(shown, layouts);
+    if (!layout) return null;
+    const signature = `scene:${createHash("sha256").update(version).update(mixStamp).digest("hex")}`;
+    return {
+      next: { source, dependencies, mixStamp, signature, layouts },
+      reply: { version, signature, layout } satisfies PreviewScenes,
     };
   };
   // Keep the compiler's decision outside authored HTML. The upstream cache's write
@@ -2243,6 +2285,42 @@ export function createHyperframesApi(
         ? c.json(answer)
         : c.json({ error: "These sounds need a fresh document." }, 409);
     }
+    // A playing page asks whether the edit only changes scene layouts, sooner than a compile
+    // could answer. The page keeps its elements and their sound, and moves its pictures.
+    if (url.searchParams.has("cutroom-scene-timing")) {
+      c.header("Cache-Control", "no-store");
+      const pageId = url.searchParams.get("cutroom-layout") ?? "";
+      const record = timingDocuments.get(pageId);
+      const held = sourceTimings.get(pageId);
+      const signature = url.searchParams.get("cutroom-scene-timing");
+      const page =
+        path === "preview" &&
+        record?.projectId === projectId &&
+        !url.searchParams.has("variables") &&
+        !url.searchParams.has(AUDITION_PARAM)
+          ? [
+              ...(record.shown ?? []),
+              ...[held, held?.prior].flatMap((timing) =>
+                timing
+                  ? [
+                      {
+                        source: timing.source,
+                        dependencies: timing.dependencies,
+                        mixStamp: timing.mixStamp,
+                        signature: timing.mix.signature,
+                      },
+                    ]
+                  : [],
+              ),
+            ].find((shown) => shown.signature === signature)
+          : undefined;
+      const answer =
+        record && page && (await scenesOf(await store.get(projectId), page));
+      if (!answer)
+        return c.json({ error: "This edit needs a fresh document." }, 409);
+      record.shown = [page, answer.next];
+      return c.json(answer.reply);
+    }
     const timingOnly = url.searchParams.has("cutroom-timing");
     url.searchParams.delete("cutroom-timing");
     const entry = path === "preview" ? url.searchParams.get("entry") : null;
@@ -3039,6 +3117,26 @@ export function createHyperframesApi(
             ? { assets: ramp.assets, pending: ramp.pending }
             : undefined,
           pins,
+          shown:
+            eligible &&
+            sourceTimingRequest &&
+            response.ok &&
+            sourceBefore &&
+            after?.version === sourceBefore.version &&
+            dependenciesBefore !== null &&
+            mixStampBefore !== null &&
+            mixStampBefore === (doc && trackMixStamp(doc)) &&
+            dependenciesBefore ===
+              (await previewDependencies(project.path, "index.html"))
+              ? [
+                  {
+                    source: sourceBefore.content,
+                    dependencies: dependenciesBefore,
+                    mixStamp: mixStampBefore,
+                    signature: mix.signature,
+                  },
+                ]
+              : undefined,
         };
         timingDocuments.set(documentId, record);
         // The project's newest preview is the open one: what it names stays through cache eviction.

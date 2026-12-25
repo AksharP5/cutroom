@@ -16,6 +16,7 @@ import {
   PreviewFrameStatusSchema,
   PlaybackClockSchema,
   PreviewReplySchema,
+  PreviewScenesSchema,
   PreviewSoundsSchema,
   PreviewTimingSchema,
   PreviewUnloadedSchema,
@@ -1062,9 +1063,9 @@ export function connectPreview(
     }
     return true;
   };
-  /** Takes an edit that changes only scene layouts the footage pipeline draws, keeping playback. */
+  /** Takes an edit that changes only scene layouts, keeping playback and its sound. */
   const layout = async (
-    snapshot: TrackGainPreview,
+    snapshot: Pick<TrackGainPreview, "signature" | "layout" | "compositions">,
     signal = closing.signal,
   ) => {
     const shown = state.mixSignature;
@@ -1092,6 +1093,7 @@ export function connectPreview(
   /** The mix of the page's last whole update, while it plays newer sounds than that. */
   let beneath: Pick<PreviewSounds, "version" | "signature"> | undefined;
   let savedSounds: PreviewSounds | null = null;
+  let showingScenes: Promise<unknown> = Promise.resolve();
   let soundReads = 0;
   /** Counts whole updates in place. Sounds read before one no longer fit the page. */
   let updates = 0;
@@ -1139,6 +1141,30 @@ export function connectPreview(
       if (before !== updates) return null;
       if (read === soundReads) savedSounds = sounds;
       return sounds;
+    },
+    /** Shows the saved scenes when the edit changed only those; false when it needs more. */
+    async showScenes(version: string | null | undefined, signal: AbortSignal) {
+      await showingScenes;
+      const shown = state.mixSignature;
+      if (!shown) return false;
+      const url = new URL(frame.src);
+      url.searchParams.set(
+        "cutroom-layout",
+        url.searchParams.get("document") ?? "",
+      );
+      url.searchParams.delete("document");
+      url.searchParams.set("cutroom-scene-timing", shown);
+      const response = await fetch(url, {
+        signal: AbortSignal.any([closing.signal, signal]),
+      });
+      if (!response.ok) return false;
+      const scenes = PreviewScenesSchema.parse(await response.json());
+      if (version && scenes.version !== version) return false;
+      signal.throwIfAborted();
+      // Once asked, the page shows them even if a newer edit no longer waits for this one.
+      const applied = layout({ ...scenes, compositions: ["index.html"] });
+      showingScenes = applied.catch(() => {});
+      return applied;
     },
     /** Drops a join whose sounds are still loading, as when an Undo comes right after its edit. */
     dropLoadingSounds: () => void send("sounds"),
