@@ -6,6 +6,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
 import { expect, test } from "./fixtures";
+import { readTimeline, timelinePick } from "./timeline-picks";
 
 /** A four-second colour clip with a tone. */
 const media = (path: string, color: string, hz: number) =>
@@ -445,4 +446,122 @@ test("a paused sound crossfade leaves a picture effect that starts later where G
       document.getAnimations().map(({ playState }) => playState),
     ),
   ).toEqual(["paused"]);
+});
+
+/** A row of sound clips `length` seconds long, each cut crossfaded over `frames`. */
+async function crossfadedRow(
+  request: APIRequestContext,
+  count: number,
+  length: number,
+  frames: number,
+) {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Crossfaded row", duration: count * length },
+      })
+    ).json(),
+  );
+  media(join(project.path, "red.mp4"), "red", 440);
+  const ids = Array.from({ length: count }, (_, index) => `a${index}`);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="${count * length}">${ids
+      .map(
+        (id, index) =>
+          `<audio id="${id}" src="red.mp4" data-start="${index * length}" data-duration="${length}" data-media-start="1" data-track-index="0"></audio>`,
+      )
+      .join("")}</main>`,
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const saved = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "setTransitions",
+          cuts: ids.slice(1).map((to, index) => ({
+            from: ids[index],
+            to,
+            transition: {
+              kind: "dissolve",
+              duration: frames,
+              alignment: "center",
+            },
+          })),
+        },
+      ],
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  return { project, clips: (await readTimeline(request, project.id)).clips };
+}
+
+test("a click or right-click at Fit reaches clips their transitions cover", async ({
+  page,
+  request,
+}) => {
+  const { project, clips } = await crossfadedRow(request, 280, 1, 2);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("[data-transition]")).toHaveCount(279);
+  const outlines = page.locator("[data-clip-outline]");
+  const outline = (id: string) => page.locator(`[data-clip-outline="${id}"]`);
+  const menu = page.getByRole("menu", { name: "Clip", exact: true });
+  const middle = clips.find(({ id }) => id === "a100")!;
+  const row = await timelinePick(page, middle);
+  expect(row.right - row.left).toBeLessThan(6);
+  // Every pixel across three clips, whichever part of a transition covers it.
+  for (let x = Math.ceil(row.left); x < row.left + 12; x++) {
+    await page.mouse.click(x, row.y);
+    await expect(outlines).toHaveCount(1);
+    await page.mouse.click(x, row.y, { button: "right" });
+    await expect(menu).toBeVisible();
+    await expect(outlines).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(outlines).toHaveCount(0);
+  }
+  await page.mouse.click(row.x, row.y);
+  await expect(outline("a100")).toHaveCount(1);
+
+  // A right-click on a selected clip keeps the whole selection.
+  await page.keyboard.press("Control+a");
+  await expect(outlines).toHaveCount(280);
+  await page.mouse.click(row.x, row.y, { button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(outlines).toHaveCount(280);
+});
+
+test("a clip two long crossfades cover keeps its middle, and each crossfade the rest", async ({
+  page,
+  request,
+}) => {
+  const { project, clips } = await crossfadedRow(request, 3, 2, 60);
+  await page.goto(`/#project/${project.id}`);
+  const mark = page.locator('[data-transition="a1"]');
+  const outline = page.locator('[data-clip-outline="a1"]');
+  const middle = await timelinePick(
+    page,
+    clips.find(({ id }) => id === "a1")!,
+  );
+  await page.mouse.click(middle.x, middle.y);
+  await expect(outline).toHaveCount(1);
+  await page.mouse.click(middle.x, middle.y, { button: "right" });
+  await expect(
+    page.getByRole("menu", { name: "Clip", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  for (const x of [middle.left + 3, middle.left + 40, middle.x - 12]) {
+    await page.mouse.click(x, middle.y);
+    await expect(mark).toHaveClass(/selected/);
+    await expect(outline).toHaveCount(0);
+    await page.mouse.click(x, middle.y, { button: "right" });
+    await expect(page.getByRole("menu", { name: "Transition" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+  }
 });

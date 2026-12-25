@@ -22,6 +22,7 @@ import {
   speedProjection,
 } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
+import { framesAfter, framesBefore } from "../../shared/timeline/transition";
 import { newTrack, shownTracks } from "../../shared/timeline/tracks";
 import {
   MAX_PLAYBACK_RATE,
@@ -221,6 +222,24 @@ export interface Hit {
   mix?: "gain" | "fadeIn" | "fadeOut" | { point: number };
   /** The press is on a speed line, or on one of its points. */
   speed?: "line" | { point: number };
+}
+
+/** The width of a clip that stays the clip's to press, however much of it transitions cover. */
+const CLIP_PRESS_PX = 12;
+
+/**
+ * Whether a press on the transition into `incoming` is on the clip under it instead: the clip is too
+ * narrow to share, or its transitions leave it no room of its own.
+ */
+export function pressesClip({ clip, x, width }: Hit, incoming: string) {
+  const { transitionIn, transitionOut } = clip;
+  const px = width / clip.duration;
+  const leading = transitionIn ? framesAfter(transitionIn) * px : 0;
+  const trailing = transitionOut ? framesBefore(transitionOut) * px : 0;
+  const [from, other] =
+    clip.id === incoming ? [x, trailing] : [width - x, leading];
+  const room = width - CLIP_PRESS_PX;
+  return from >= Math.max(room / 2, room - other);
 }
 
 /**
