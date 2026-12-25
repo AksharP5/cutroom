@@ -851,8 +851,11 @@ console.log(JSON.stringify({ type: "done" }));
       // Wait until c.mp4 has been renamed into the cache and eviction of a.mp4 is paused mid-flight.
       const evictedDir = await Promise.race([
         evictionStarted.promise,
-        Bun.sleep(5000).then(() => {
-          throw new Error("Timed out waiting for cache eviction to start");
+        Bun.sleep(5000).then(async () => {
+          const { state } = await media.request(project, "c.mp4", "thumbnail");
+          throw new Error(
+            `Cache eviction did not start. The thumbnail: ${JSON.stringify(state)}`,
+          );
         }),
       ]);
       expect(evictedDir).toBe(dirname(a));
