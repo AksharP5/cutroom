@@ -715,21 +715,11 @@ test("the script's tools share one row with Media above", async ({
   await page.addStyleTag({
     content: ".notebook-content { padding-right: 8px }",
   });
-  const search = panel.getByRole("button", {
-    name: "Find in script",
-    exact: true,
-  });
-  const cuts = await panel
-    .getByRole("button", { name: "Cuts", exact: true })
-    .elementHandle();
-  // The panel can still be settling, so both are measured in one frame.
-  const [searchMiddle, cutsMiddle] = await search.evaluate(
-    (search, cuts) =>
-      [search, cuts!].map((button) => {
-        const { y, height } = button.getBoundingClientRect();
-        return y + height / 2;
-      }),
-    cuts,
-  );
-  expect(searchMiddle).toBe(cutsMiddle);
+  const middle = async (name: string) => {
+    const box = await panel
+      .getByRole("button", { name, exact: true })
+      .boundingBox();
+    return box && box.y + box.height / 2;
+  };
+  expect(await middle("Find in script")).toBe(await middle("Cuts"));
 });
