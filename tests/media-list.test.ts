@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createMcpServer } from "../src/server/mcp/server";
 import { listMedia } from "../src/server/projects/media";
 import { createProjectRoutes } from "../src/server/projects/routes";
 import { projectViews } from "../src/server/projects/view";
@@ -44,6 +47,27 @@ test("Footage lists each file once per timeline, however many clips cut it", asy
       ["index.html", "music.wav", "music.wav", "audio", 1],
       ["index.html", "talk.mp4", "talk.mp4", "video", 962],
     ]);
+    const { server } = createMcpServer({
+      fetch: (url, init) => fixture.app.request(url, init),
+    });
+    const client = new Client({ name: "media-list-test", version: "1" });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await server.connect(remote);
+    await client.connect(local);
+    expect(
+      await client.callTool({
+        name: "media_list",
+        arguments: {
+          projectId: project.id,
+          composition: "compositions/intro.html",
+        },
+      }),
+    ).toMatchObject({
+      structuredContent: {
+        result: { total: 1, media: [{ mediaPath: "talk.mp4", uses: 2 }] },
+      },
+    });
+    await client.close();
   } finally {
     await fixture.close();
   }
