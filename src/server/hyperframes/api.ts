@@ -28,6 +28,7 @@ import {
   StillFrameRequestSchema,
   StillRequestSchema,
 } from "../../shared/export";
+import type { ResolveExportJob } from "../../shared/export";
 import { projectMutationGuard } from "../projects/authorization";
 import { historyActor } from "../projects/historyActor";
 import { uploadGuard } from "./source-guard";
@@ -939,7 +940,13 @@ export function createHyperframesApi(
       );
       if (c.req.query("background") === "1")
         return c.json({ jobId: job.state.jobId }, 202);
-      return c.json(await job.done);
+      return c.json(
+        await job.done.catch((error: unknown) => {
+          if (job.state.status === "cancelled")
+            throw new HttpError(409, "The Resolve export was stopped.");
+          throw error;
+        }),
+      );
     }
     const { timeline, size, variables } = await readComposition(
       project.id,
@@ -3380,7 +3387,7 @@ export function createHyperframesApi(
     },
     subscribeExports(
       projectId: string,
-      listener: (job: ReturnType<typeof snapshot>) => void,
+      listener: (job: ReturnType<typeof snapshot> | ResolveExportJob) => void,
     ) {
       let current = renders.active();
       if (current?.projectId !== projectId) current = undefined;
@@ -3392,8 +3399,18 @@ export function createHyperframesApi(
       };
       const stop = renders.subscribe(notify);
       if (current) notify(current);
+      let packageJob: ResolveExportJob | undefined;
+      const followPackage = () => {
+        const running = resolveJobs.active()?.state;
+        if (running?.projectId === projectId) packageJob = running;
+        if (!packageJob) return;
+        listener(packageJob);
+        if (packageJob.status !== "rendering") packageJob = undefined;
+      };
+      followPackage();
       // Share progress with the project connection rather than consuming another HTTP slot per tab.
       const timer = setInterval(() => {
+        followPackage();
         if (!current) return;
         listener(snapshot(current));
       }, 500);
