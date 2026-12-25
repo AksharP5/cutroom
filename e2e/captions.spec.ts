@@ -273,9 +273,7 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     .click();
   await shownAt(page, preview, 125, "Keep the [ending]");
   await expect(
-    page.getByText(
-      "The footage or format changed since these captions were made.",
-    ),
+    page.getByText("These captions don't match the footage or picture size."),
   ).toHaveCount(0);
 
   const [download] = await Promise.all([
@@ -449,6 +447,55 @@ test("a delayed caption face keeps the line visible and cannot undo a later font
   });
   await expect(line).toHaveCSS("font-family", /Oswald/);
   await expect(line).toHaveText("Cut these words");
+});
+
+test("Export offers to update captions that miss a word the footage says", async ({
+  page,
+  request,
+}, info) => {
+  const project = await footageProject(request, "Missing word");
+  const spoken = [
+    { id: "w0", text: "I", start: 1, end: 1.3 },
+    { id: "w1", text: "had", start: 1.4, end: 1.7 },
+    { id: "w2", text: "a", start: 1.72, end: 1.84 },
+    { id: "w3", text: "backup.", start: 1.9, end: 2.4 },
+  ];
+  const imported = await request.post(
+    `/api/cutroom/projects/${project.id}/transcripts/import`,
+    {
+      data: {
+        mediaPath: "talk.mp4",
+        words: spoken.filter(({ text }) => text !== "a"),
+      },
+    },
+  );
+  expect(imported.ok(), await imported.text()).toBe(true);
+  const { id } = z.object({ id: z.string() }).parse(await imported.json());
+  const added = await request.post(
+    `/api/cutroom/projects/${project.id}/captions`,
+    { data: { action: "generate", transcriptId: id } },
+  );
+  expect(added.ok(), await added.text()).toBe(true);
+  const metadata = join(project.path, "cutroom.json");
+  const saved = JSON.parse(await readFile(metadata, "utf8"));
+  saved.transcripts[0].words = spoken;
+  await writeFile(metadata, JSON.stringify(saved));
+
+  await page.goto(`/#project/${project.id}`);
+  const preview = page.frameLocator("iframe[data-live]");
+  await waitForPreview(page);
+  await shownAt(page, preview, 45, "I [had] backup.");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const notice = dialog.getByText(
+    "These captions don't match the footage or picture size.",
+  );
+  await expect(notice).toBeVisible();
+  await dialog.screenshot({ path: info.outputPath("export-notice.png") });
+  await dialog.getByRole("button", { name: "Update captions" }).click();
+  await expect(notice).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => shownLines(preview)).toBe("I [had] a backup.");
 });
 
 test("caption layout follows a drag, cancels with Escape and splits and joins at a word", async ({

@@ -752,6 +752,26 @@ export function captionsView(
   };
 }
 
+/** A transcript's captions as placed in its composition, or null when it has none. */
+export async function transcriptCaptions(
+  project: Project,
+  transcript: Transcript,
+  parsed: ParsedComposition,
+) {
+  const [placed, ...pieces] = (
+    await placedCaptions(project, transcript.sourceFile, parsed, false, [
+      transcript,
+    ])
+  ).filter((item) => item.captions.transcriptId === transcript.id);
+  if (!placed) return null;
+  return captionsView(
+    [placed, ...pieces],
+    await playedTranscript(project, transcript, parsed.timeline.clips),
+    transcript.sourceFile,
+    parsed,
+  );
+}
+
 /**
  * Words' moves at another picture size. Captions are as large as the picture's shorter side makes
  * them, so a moved word keeps its place in the line.

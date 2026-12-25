@@ -24,6 +24,7 @@ import {
   exportFilename,
   noCaptions,
 } from "../../shared/export";
+import type { CaptionsView } from "../../shared/captions";
 import type {
   ExportAngle,
   ExportDefaults,
@@ -35,6 +36,10 @@ import type {
   ResolveExport,
 } from "../../shared/export";
 import { api } from "../api";
+import {
+  CaptionsListSchema,
+  StaleCaptions,
+} from "../components/CaptionControls";
 import { FileDialog } from "../components/FileDialog";
 import { Modal } from "../components/Modal";
 import { SelectMenu } from "../components/SelectMenu";
@@ -367,6 +372,68 @@ function SidecarCheck({
         </span>
       )}
     </label>
+  );
+}
+
+/** Offers to update captions that differ from what the timeline plays, before they are exported. */
+function CaptionsCheck({ projectId }: { projectId: string }) {
+  const composition = useTimeline((state) => state.composition);
+  const view = useTimeline((state) => state.view);
+  const [stale, setStale] = useState<CaptionsView[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const revision = view?.revision;
+  useEffect(() => {
+    let current = true;
+    api(`/projects/${projectId}/captions`, CaptionsListSchema)
+      .then(({ captions }) => {
+        if (current)
+          setStale(
+            captions.filter(
+              (item) => item.stale && item.sourceFile === composition,
+            ),
+          );
+      })
+      .catch(() => {
+        // Without an answer there is nothing to offer, and the export itself still works.
+      });
+    return () => {
+      current = false;
+    };
+  }, [projectId, composition, revision]);
+  // Captions on a track kept from following edits are meant to stay as they are.
+  const offered = stale.filter(({ clipId }) => {
+    const at = view?.timeline.clips.find(({ id }) => id === clipId)?.track;
+    return view?.timeline.tracks.some(
+      (track) => track.index === at && !track.locked && track.syncLock,
+    );
+  });
+  if (!offered.length) return null;
+  return (
+    <div role="status">
+      <StaleCaptions
+        projectId={projectId}
+        captions={offered}
+        disabled={busy}
+        run={(action) => {
+          setBusy(true);
+          setError("");
+          action()
+            .then(() => setStale([]))
+            .catch((problem: unknown) =>
+              setError(
+                problem instanceof Error ? problem.message : String(problem),
+              ),
+            )
+            .finally(() => setBusy(false));
+        }}
+      />
+      {error && (
+        <p className="export-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -1415,6 +1482,9 @@ function ExportDialog({
                     </div>
                   </div>
                 </div>
+                {(video || forResolve) && (
+                  <CaptionsCheck projectId={projectId} />
+                )}
                 {failure && (
                   <div>
                     <p className="export-error" role="alert">
