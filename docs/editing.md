@@ -95,7 +95,7 @@ MP4 exports can render titles, captions and scenes separately from the footage. 
 
 Each project keeps up to 10 GB of these layers in `.cutroom/cache/overlays`, removing the least recently used first. Photos with a colour profile, photos stored sideways, and WebP, AVIF and SVG pictures are redrawn once as plain PNGs for export, and kept the same way in `.cutroom/cache/stills`, up to 2 GB. Setting `CUTROOM_EXPORT_CACHE_MB` to `0` also turns off layer reuse.
 
-Each project also keeps the waveforms, filmstrips and lighter copies of footage the editor shows in `.cutroom/cache`. Past 10 GB, Cutroom removes the least recently used first, but one used in the last day goes only when the disk has less than 5 GB free. You can delete the folder while Cutroom is closed; the editor makes what it needs again.
+Each project also keeps the waveforms, filmstrips and lighter copies of footage the editor shows in `.cutroom/cache`. Past 10 GB, Cutroom removes the least recently used first, but one used in the last day goes only when the disk has less than 5 GB free. You can delete the folder while Cutroom is closed; the editor makes what it needs again. If Cutroom crashes or is forced to close, the work it was doing stops too, and the unfinished files are cleared when it next starts or you add the project again. Those an older version left are cleared once they are a day old.
 
 Cutroom keeps reusable frames and encoded video parts in `frames` and per-export working files in `scratch`, under the same cache directory:
 

@@ -12,6 +12,8 @@ import { hasCode } from "../../local/mediaImport.ts";
 import { writeFileAtomically } from "../atomicWrite.ts";
 import type { Project } from "../../shared/project.ts";
 import { HttpError } from "../../shared/errors.ts";
+import { tiedBun } from "../tied.ts";
+import { ownerMark } from "../unfinished.ts";
 import { mediaKind } from "../../shared/media.ts";
 import {
   MATTE_MODEL,
@@ -463,7 +465,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     await mkdirWithinProjectAsync(project.path, folder);
     // FFmpeg writes into a file this service just created, never through a name that may already
     // be a link; the finished matte is renamed to a free name.
-    const output = join(folder, `.${randomUUID()}.part.mp4`);
+    const output = join(folder, `.${ownerMark()}-${randomUUID()}.part.mp4`);
     await (await open(output, "wx")).close();
     if (closed || !jobs.includes(job)) {
       await rm(output, { force: true });
@@ -488,10 +490,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     job.startedAt = Date.now();
     changed(project.id);
     const child = Bun.spawn(
-      [
-        process.execPath,
-        fileURLToPath(new URL("./worker.ts", import.meta.url)),
-      ],
+      [...tiedBun, fileURLToPath(new URL("./worker.ts", import.meta.url))],
       { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: process.env },
     );
     let stopped = false;

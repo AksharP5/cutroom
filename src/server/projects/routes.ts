@@ -65,6 +65,7 @@ import type { MediaClip, Project } from "../../shared/project";
 import { exportFolder, nextExportName } from "../hyperframes/exportName";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
+import { sweepLeftovers } from "./leftovers";
 import { listMedia } from "./media";
 import {
   emptyTrash,
@@ -153,13 +154,13 @@ export function createProjectRoutes(
       201,
     ),
   );
-  api.post("/projects/import", async (c) =>
-    c.json(
-      await store.importProject(
-        parseInput(ImportProjectSchema, await c.req.json()),
-      ),
-    ),
-  );
+  api.post("/projects/import", async (c) => {
+    const project = await store.importProject(
+      parseInput(ImportProjectSchema, await c.req.json()),
+    );
+    void sweepLeftovers(project);
+    return c.json(project);
+  });
   api.get("/projects/:id", async (c) =>
     c.json(await store.get(c.req.param("id"))),
   );
@@ -171,7 +172,9 @@ export function createProjectRoutes(
     if (c.req.header(AGENT_HEADER) !== undefined)
       throw new HttpError(403, "Only the owner can say where a project moved.");
     const { path } = parseInput(RelocateProjectSchema, await c.req.json());
-    return c.json(await store.relocate(c.req.param("id"), path));
+    const project = await store.relocate(c.req.param("id"), path);
+    void sweepLeftovers(project);
+    return c.json(project);
   });
   // Removing only forgets the registry entry and requires direct access.
   api.delete("/projects/:id", async (c) => {

@@ -1289,6 +1289,9 @@ export function createRenderWorkers(configuration: {
             ]),
             stdout: "pipe",
             stderr: "pipe",
+            // The worker stops once this channel closes, which it does however the server ends.
+            ipc() {},
+            serialization: "json",
             detached: process.platform !== "win32",
             env: {
               ...process.env,
