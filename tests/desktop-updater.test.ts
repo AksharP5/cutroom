@@ -32,6 +32,7 @@ import {
   sweepStaleInstallTemps,
   validateArchiveEntries,
 } from "../src/desktop/updater";
+import { reservePort } from "./reserve-port";
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 const tempDirs: string[] = [];
@@ -207,13 +208,7 @@ test("connectLocalServer treats an unresponsive occupied port as PortConflictErr
 
 test("checkServerBusy fails closed on slow, failed, non-OK, or unreadable status replies", async () => {
   // Unreachable port
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response(),
-  });
-  const closedOrigin = probe.url.origin;
-  await probe.stop(true);
+  const closedOrigin = `http://127.0.0.1:${await reservePort()}`;
   expect(await checkServerBusy(closedOrigin, { timeoutMs: 200 })).toContain(
     "Could not confirm Cutroom is idle",
   );

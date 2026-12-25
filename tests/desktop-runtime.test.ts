@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { isApplicationUrl } from "../src/desktop/runtime";
 import { connectLocalServer, localServerUrl } from "../src/local/server";
+import { reservePort } from "./reserve-port";
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 afterEach(async () => {
@@ -43,13 +44,7 @@ test("desktop validates the local origin and reports a missing Bun runtime witho
   ).toBe(true);
   expect(isApplicationUrl("https://example.com", localServerUrl())).toBe(false);
   expect(isApplicationUrl("file:///etc/passwd", localServerUrl())).toBe(false);
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response(),
-  });
-  const baseUrl = probe.url.origin;
-  await probe.stop(true);
+  const baseUrl = localServerUrl(String(await reservePort()));
   const data = await mkdtemp(join(tmpdir(), "cutroom-desktop-"));
   try {
     await expect(
@@ -73,13 +68,7 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
   async () => {
     const root = resolve(import.meta.dir, "..");
     const data = await mkdtemp(join(tmpdir(), "cutroom-desktop-"));
-    const probe = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => new Response(),
-    });
-    const port = probe.port;
-    await probe.stop(true);
+    const port = await reservePort();
     const { _electron } = await import("@playwright/test");
     const packaged = process.env.CUTROOM_TEST_PACKAGE;
     const noSandbox = process.env.CUTROOM_TEST_NO_SANDBOX === "1";
