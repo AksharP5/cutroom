@@ -13,6 +13,7 @@ const RequestSchema = z.object({
   from: z.number().finite().nonnegative(),
   to: z.number().finite().nonnegative(),
   retry: z.boolean().optional(),
+  composition: z.string().transform(canonicalProjectPath).optional(),
 });
 
 /** Matte jobs and the model download, under `/api/cutroom`. */
