@@ -550,6 +550,45 @@ export function editLabel(
             parts.push(
               `${command.audioMuted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} clip audio`,
             );
+          const details: string[] = [];
+          if (command.keyframes !== undefined)
+            details.push(
+              command.keyframes === null
+                ? `${pending ? "Clear" : "Cleared"} keyframes`
+                : `${pending ? "Replace" : "Replaced"} keyframes`,
+            );
+          if (command.region !== undefined) {
+            const effect =
+              command.region?.effect ??
+              clips.find(({ id }) => id === command.clipId)?.region?.effect ??
+              "zoom";
+            const name = REGION_NAMES[effect].toLowerCase();
+            details.push(
+              command.region === null
+                ? `${pending ? "Remove" : "Removed"} ${name}`
+                : `Set ${name}`,
+            );
+          }
+          if (command.background !== undefined) {
+            const mode = command.background ? command.background.mode : "keep";
+            details.push(
+              mode === undefined
+                ? `${pending ? "Change" : "Changed"} background edge`
+                : mode === "remove"
+                  ? `${pending ? "Remove" : "Removed"} background`
+                  : `${pending ? "Keep" : "Kept"} background`,
+            );
+          }
+          if (command.fx !== undefined)
+            details.push(
+              command.fx.length
+                ? `${pending ? "Change" : "Changed"} audio effects`
+                : `${pending ? "Remove" : "Removed"} audio effects`,
+            );
+          if (command.carve !== undefined)
+            details.push(`${pending ? "Carve" : "Carved"} under voices`);
+          // The app names these edits itself, down to the effect.
+          if (tense !== "history" || parts.length) parts.push(...details);
           if (pending && command.automation !== undefined)
             parts.push(
               command.automation === null
@@ -683,6 +722,10 @@ export function editLabel(
             parts.push(
               `Set ${trackName(command.index)} gain to ${audioGainToText(command.volume)}`,
             );
+          if (command.fx !== undefined && (tense !== "history" || parts.length))
+            parts.push(
+              `${command.fx.length ? (pending ? "Change" : "Changed") : pending ? "Remove" : "Removed"} ${trackName(command.index)} effects`,
+            );
           if (creating)
             return [
               `Add ${command.kind ?? "video"} track ${command.index}`,
@@ -690,7 +733,10 @@ export function editLabel(
             ].join("; ");
           return (
             (parts.join("; ") || fallback) +
-            (named && command.volume === undefined && trackName(command.index)
+            (named &&
+            command.volume === undefined &&
+            command.fx === undefined &&
+            trackName(command.index)
               ? `${parts.length === 1 && (command.syncLock !== undefined || command.role !== undefined) ? " on" : ""} ${trackName(command.index)}`
               : "")
           );
