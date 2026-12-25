@@ -141,6 +141,7 @@ interface PreviewWindow extends DiagnosticWindow {
   };
   __cutroomParkedMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
   __cutroomEditMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
+  __cutroomCapturedPictures?: ReadonlyMap<Element, HTMLCanvasElement>;
   __cutroomRefreshAudition?: () => void;
   __cutroomAuditionResident?: (
     media: HTMLMediaElement,
@@ -3520,11 +3521,11 @@ function installPreviewBridge(
               : showing;
             // A graded video shows through the runtime's grading canvas, which keeps the last
             // picture the video presented. It must rest on its own picture too.
+            const graded = visibleVideos(false, true);
+            const gradedOriginals = graded.filter(captureFromSource);
             const placed = [
               ...videos,
-              ...visibleVideos(false, true).filter(
-                (video) => !captureFromSource(video),
-              ),
+              ...graded.filter((video) => !captureFromSource(video)),
             ];
             const failed = placed.filter((video) => video.error);
             if (failed.length) {
@@ -3679,18 +3680,29 @@ function installPreviewBridge(
               continue;
             }
             try {
-              if (originals.length) {
-                const captured = await Promise.allSettled(
-                  originals.map(async (video) => {
+              const gradedPictures = new Map<Element, HTMLCanvasElement>();
+              if (originals.length || gradedOriginals.length) {
+                const captured = await Promise.allSettled([
+                  ...originals.map(async (video) => {
                     frames.set(video, await captureSourceFrame(video));
                   }),
-                );
+                  ...gradedOriginals.map(async (video) => {
+                    const frame = await captureSourceFrame(video);
+                    const canvas = document.createElement("canvas");
+                    canvas.width = frame.displayWidth;
+                    canvas.height = frame.displayHeight;
+                    canvas.getContext("2d")!.drawImage(frame, 0, 0);
+                    frame.close();
+                    gradedPictures.set(video, canvas);
+                  }),
+                ]);
                 const failed = captured.find(
                   (result) => result.status === "rejected",
                 );
                 if (failed) throw failed.reason;
               }
               if (!current()) return;
+              win.__cutroomCapturedPictures = gradedPictures;
               // Pending footage can hold its last frame only while it belongs in the picture.
               for (const [video] of holds) {
                 if (
@@ -3705,7 +3717,7 @@ function installPreviewBridge(
               }
               // The runtime decides whether an added video that has no frame here shows.
               const grading = win.__hf?.colorGrading;
-              let redrawGrade = false;
+              let redrawGrade = gradedPictures.size > 0;
               for (const video of pendingVideos) {
                 pendingVideos.delete(video);
                 if (holds.has(video)) continue;
@@ -4155,7 +4167,10 @@ function installPreviewBridge(
     });
     if (!response.ok)
       throw new Error(`Could not capture ${path}: ${await response.text()}`);
-    const bitmap = await createImageBitmap(await response.blob());
+    // A VideoFrame multiplies its picture's colour by its alpha when it draws.
+    const bitmap = await createImageBitmap(await response.blob(), {
+      premultiplyAlpha: "none",
+    });
     try {
       return new VideoFrame(bitmap, { timestamp: 0 });
     } finally {
@@ -4439,10 +4454,12 @@ function installPreviewBridge(
     }
     if (await win.__hf?.colorGrading?.waitForActiveLuts())
       await adjustment?.render(time);
-    // A visible video with no decoded picture and no held one would screenshot as empty.
-    const blank = visibleVideos(true).find(
+    // A visible video with no decoded, held or graded picture would screenshot as empty.
+    const blank = [...visibleVideos(true), ...visibleVideos(true, true)].find(
       (video) =>
-        !holds.has(video) && (video.readyState < 2 || !video.videoWidth),
+        !holds.has(video) &&
+        !video.hasAttribute("data-hf-color-grading-source-hidden") &&
+        (video.readyState < 2 || !video.videoWidth),
     );
     if (blank)
       throw new Error(
