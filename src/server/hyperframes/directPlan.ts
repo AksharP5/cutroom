@@ -2384,10 +2384,21 @@ export function placedClip(
     return { reason: `${id} is not a file in the project` };
   if (seconds(attrs["data-media-start"] ?? "0") === null)
     return { reason: `${id} has an unreadable media start` };
-  const { blend } = readElementStyle(attrs["style"]);
+  const { blend, borderRadius, shadow, blur } = readElementStyle(
+    attrs["style"],
+  );
   if (blend && cutout) return { reason: `${id} is a blended cutout` };
-  const styleAttr = blend
-    ? (writeClipStyle(attrs["style"], { "mix-blend-mode": null }) ?? undefined)
+  // The preview canvas and a cutout keep the browser's corners and shadow.
+  const decorated = !cutout && !frame.coverage && blur === undefined;
+  const radius = decorated && borderRadius ? { radius: borderRadius } : {};
+  const cast = decorated && shadow ? { shadow } : {};
+  const drawnApart = {
+    ...(blend && { "mix-blend-mode": null }),
+    ...(decorated && borderRadius !== undefined && { "border-radius": null }),
+    ...(cast.shadow && { filter: null }),
+  };
+  const styleAttr = Object.keys(drawnApart).length
+    ? (writeClipStyle(attrs["style"], drawnApart) ?? undefined)
     : attrs["style"];
   let validated: ClipStyleValidation;
   try {
@@ -2420,8 +2431,13 @@ export function placedClip(
     rotation: style.rotation ?? 0,
     crop,
     opacity: style.opacity ?? 1,
+    ...radius,
+    ...cast,
     beneath: frame.beneath,
   };
+  // The browser crops the shadow along with the picture.
+  if (placement.shadow && Object.values(crop).some((edge) => edge > 0))
+    return { reason: `${id} has a cropped shadow` };
   const box = {
     left: 0,
     top: 0,
@@ -2461,7 +2477,9 @@ export function placedClip(
     placement.scaleY === 1 &&
     placement.rotation === 0 &&
     Object.values(crop).every((edge) => edge === 0) &&
-    placement.opacity === 1;
+    placement.opacity === 1 &&
+    !placement.radius &&
+    !placement.shadow;
   const drawn = { ...(shape && { shape }), ...mixed, ...grade };
   if (plain && !cutout && !fitted && !blend) return drawn;
   if (!shown && !frame.previewBox) return { reason: `${id} is cropped away` };

@@ -232,3 +232,56 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     ),
   300_000,
 );
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "rounded corners and shadows export from the sources as frame capture draws them",
+  () =>
+    compare(100, [
+      // Alone over the page colour.
+      clip("alone", "a.mp4", 0, [0, 10], null, ";border-radius:90px"),
+      clip("under", "a.mp4", 0, [10, 100]),
+      clip(
+        "inset",
+        "b.mp4",
+        1,
+        [12, 30],
+        null,
+        ";scale:0.5;border-radius:60px;filter:drop-shadow(20px 40px 24px #000000cc)",
+      ),
+      clip(
+        "turned",
+        "photo.png",
+        1,
+        [30, 45],
+        null,
+        ";scale:0.45;rotate:12deg;border-radius:40px;filter:drop-shadow(0px 0px 30px #ff2060)",
+      ),
+      clip(
+        "logo",
+        "logo.png",
+        1,
+        [45, 60],
+        null,
+        ";scale:0.7;opacity:0.8;filter:drop-shadow(-12px 16px 0px #ffffff80)",
+      ),
+      clip(
+        "popping",
+        "b.mp4",
+        1,
+        [60, 100],
+        {
+          position: [
+            { frame: 0, value: { x: -300, y: 60 }, ease: "ease-out" },
+            { frame: 15, value: { x: 90.5, y: 30 }, ease: "linear" },
+          ],
+          scale: [
+            { frame: 0, value: { x: 0.1, y: 0.1 }, ease: "ease-out" },
+            { frame: 15, value: { x: 0.6, y: 0.6 }, ease: "linear" },
+          ],
+        },
+        ";border-radius:50px;filter:drop-shadow(0px 20px 30px #000000b3)",
+      ),
+      look(2, 20, 90),
+    ]),
+  300_000,
+);
