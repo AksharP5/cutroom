@@ -5,6 +5,7 @@ import { ApiError, api, json, reportCommittedEntry } from "../../api";
 import { queueNoteChange } from "../noteStore";
 import { Modal } from "../../components/Modal";
 import { SelectMenu } from "../../components/SelectMenu";
+import { showToast } from "../../workspace";
 import {
   FONT_FILE_BYTES,
   FONT_FILE_EXTENSIONS,
@@ -155,6 +156,7 @@ function AddFontDialog({
       // Closing the dialog first leaves the clip's font alone.
       if (open.current) onAdded(added.families[0]!);
     } catch (failure) {
+      if (!open.current) return showToast(message(failure));
       setError(message(failure));
       setBusy(false);
     }
