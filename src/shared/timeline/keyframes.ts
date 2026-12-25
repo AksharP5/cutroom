@@ -180,6 +180,15 @@ export function valueAt<P extends KeyframeProperty>(
   );
 }
 
+/** The ease of a keyframe put in at `frame`, so a held value stays held to the next one. */
+const easeInto = (
+  track: readonly { frame: number; ease: KeyframeEase }[],
+  frame: number,
+): KeyframeEase =>
+  track.findLast((keyframe) => keyframe.frame <= frame)?.ease === "hold"
+    ? "hold"
+    : "linear";
+
 /**
  * Keyframes with `by` frames opened at clip-local `frame`: keyframes from there move later, and
  * where keyframes lie on both sides, the value at `frame` holds through the opened time.
@@ -202,7 +211,7 @@ export function openKeyframes(
           { frame, value, ease: "linear" },
           ...(after[0]!.frame === frame
             ? []
-            : [{ frame: frame + by, value, ease: "linear" as const }]),
+            : [{ frame: frame + by, value, ease: easeInto(track, frame) }]),
         ]
       : [];
     return {
@@ -260,11 +269,12 @@ export function closeKeyframes(
 
 /**
  * One clip's keyframes from two pieces': the first's before its `end`, holding its values there,
- * then the second's from `at`, both in frames into the first.
+ * then the second's from `at`, both in frames into the first. A property only the second animates
+ * keeps the first's static value until `at`.
  */
 export function joinKeyframes(
   first: Clip,
-  second: Pick<Clip, "keyframes">,
+  second: Clip,
   end: number,
   at: number,
 ): Keyframes | null {
@@ -273,22 +283,39 @@ export function joinKeyframes(
     const head = tracksOf(first)[property];
     const tail = tracksOf(second)[property];
     if (!head && !tail) return {};
+    const moved = (tail ?? [])
+      .filter((keyframe) => keyframe.frame >= 0)
+      .map((keyframe) => ({ ...keyframe, frame: keyframe.frame + at }));
+    if (!head) {
+      const still = valueAt(first, property, 0);
+      const opening = valueAt(second, property, 0);
+      const shows = (value: unknown) =>
+        JSON.stringify(value) === JSON.stringify(still);
+      if (shows(opening) && shows(moved[0]?.value))
+        return { [property]: moved };
+      return {
+        [property]: [
+          { frame: 0, value: still, ease: "hold" },
+          ...(moved[0]?.frame === at
+            ? []
+            : [{ frame: at, value: opening, ease: easeInto(tail!, 0) }]),
+          ...moved,
+        ],
+      };
+    }
     return {
       [property]: [
-        ...(head?.filter((keyframe) => keyframe.frame < end) ?? []),
-        ...(head && at > end
+        ...head.filter((keyframe) => keyframe.frame < end),
+        ...(at > end
           ? [
               {
                 frame: end,
                 value: valueAt(first, property, end),
-                ease: "linear" as const,
+                ease: easeInto(head, end),
               },
             ]
           : []),
-        ...(tail
-          ?.filter((keyframe) => keyframe.frame >= 0)
-          .map((keyframe) => ({ ...keyframe, frame: keyframe.frame + at })) ??
-          []),
+        ...moved,
       ],
     };
   };
