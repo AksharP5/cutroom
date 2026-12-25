@@ -2537,14 +2537,17 @@ export function placedClip(
     attrs["style"],
   );
   if (blend && cutout) return { reason: `${id} is a blended cutout` };
-  // The preview canvas and a cutout keep the browser's corners and shadow.
-  const decorated = !cutout && !frame.coverage && blur === undefined;
+  // The preview canvas and a cutout keep the browser's corners, shadow and blur.
+  const decorated = !cutout && !frame.coverage;
   const radius = decorated && borderRadius ? { radius: borderRadius } : {};
-  const cast = decorated && shadow ? { shadow } : {};
+  const filtered = decorated && {
+    ...(shadow && { shadow }),
+    ...(blur && { blur }),
+  };
   const drawnApart = {
     ...(blend && { "mix-blend-mode": null }),
     ...(decorated && borderRadius !== undefined && { "border-radius": null }),
-    ...(cast.shadow && { filter: null }),
+    ...(decorated && (shadow || blur !== undefined) && { filter: null }),
   };
   const styleAttr = Object.keys(drawnApart).length
     ? (writeClipStyle(attrs["style"], drawnApart) ?? undefined)
@@ -2581,12 +2584,13 @@ export function placedClip(
     crop,
     opacity: style.opacity ?? 1,
     ...radius,
-    ...cast,
+    ...filtered,
     beneath: frame.beneath,
   };
-  // The browser crops the shadow along with the picture.
-  if (placement.shadow && Object.values(crop).some((edge) => edge > 0))
-    return { reason: `${id} has a cropped shadow` };
+  // The browser crops the shadow and the blur's reach along with the picture.
+  const reaches = placement.shadow ? "shadow" : placement.blur && "blur";
+  if (reaches && Object.values(crop).some((edge) => edge > 0))
+    return { reason: `${id} has a cropped ${reaches}` };
   const box = {
     left: 0,
     top: 0,
@@ -2628,7 +2632,8 @@ export function placedClip(
     Object.values(crop).every((edge) => edge === 0) &&
     placement.opacity === 1 &&
     !placement.radius &&
-    !placement.shadow;
+    !placement.shadow &&
+    !placement.blur;
   const drawn = { ...(shape && { shape }), ...mixed, ...grade };
   if (plain && !cutout && !fitted && !blend) return drawn;
   if (!shown && !frame.previewBox) return { reason: `${id} is cropped away` };

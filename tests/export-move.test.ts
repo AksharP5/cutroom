@@ -558,6 +558,54 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a clip's own blur exports from the source as frame capture draws it",
+  () =>
+    compare(
+      100,
+      [
+        // Alone, its edges fade into the page colour.
+        clip("alone", "a.mp4", 0, [0, 15], null, ";filter:blur(14px)"),
+        // Enlarged behind a sharp copy.
+        clip(
+          "behind",
+          "a.mp4",
+          0,
+          [15, 60],
+          null,
+          ";scale:1.3;filter:blur(40px)",
+        ),
+        clip("front", "a.mp4", 1, [15, 40], null, ";scale:0.5"),
+        clip(
+          "card",
+          "photo.png",
+          1,
+          [40, 60],
+          null,
+          ";scale:0.5;rotate:8deg;border-radius:60px;filter:drop-shadow(20px 30px 10px #000000cc) blur(5px)",
+        ),
+        clip("under", "b.mp4", 0, [60, 100]),
+        clip("logo", "logo.png", 1, [60, 75], null, ";filter:blur(9px)"),
+        clip(
+          "moving",
+          "b.mp4",
+          1,
+          [75, 100],
+          {
+            position: [
+              { frame: 0, value: { x: -300, y: 60 }, ease: "ease-out" },
+              { frame: 20, value: { x: 90.5, y: 30 }, ease: "linear" },
+            ],
+          },
+          ";scale:0.6;opacity:0.8;filter:blur(12px)",
+        ),
+        look(2, 60, 90),
+      ],
+      { limit: 4 },
+    ),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "HDR footage exports tone mapped from the source as frame capture draws it",
   () =>
     compare(60, [
