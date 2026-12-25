@@ -49,7 +49,7 @@ const seconds = (frames: number, fps: Fps) => `${secondsOf(frames, fps)}s`;
 /** A CSS string; `<` is escaped too, so an id can never close the style element. */
 const cssString = (value: string) =>
   `"${value.replace(/[\0-\x1f\x7f"\\<]/g, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;
-const byId = (id: string) => `[id=${cssString(id)}]`;
+export const byId = (id: string) => `[id=${cssString(id)}]`;
 
 /** A short stable name for generated keyframes. */
 function hash(text: string) {

@@ -27,6 +27,7 @@ import { positionAttributes } from "../timeline/position";
 import { writeClipStyle } from "../timeline/style";
 import type { ParsedComposition } from "../timeline/composition";
 import {
+  croppedShadows,
   keyframeStyle,
   KEYFRAMES_ATTRIBUTE,
   KEYFRAME_STYLE_ATTRIBUTE,
@@ -107,7 +108,12 @@ function placement(
   if (
     !sheet ||
     extra.length ||
-    html.slice(sheet.start, sheet.end) !== keyframeStyle(frames, timeline.fps)
+    html.slice(sheet.start, sheet.end) !==
+      keyframeStyle(
+        frames,
+        timeline.fps,
+        croppedShadows(root.children.map(({ attrs }) => attrs)),
+      )
   )
     return;
   const clips = new Map(timeline.clips.map((c) => [c.id, c]));

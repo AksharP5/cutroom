@@ -51,6 +51,7 @@ import {
 import {
   KEYFRAMES_ATTRIBUTE,
   KEYFRAME_STYLE_ATTRIBUTE,
+  croppedShadows,
   keyframeStyle,
   keyframesAttribute,
   readKeyframes,
@@ -1800,13 +1801,17 @@ export function isKeyframeSheet(style: Element, root: Element, fps: Fps) {
     .map((node) => node.value)
     .join("")
     .trim();
+  const clips = elements(root);
   return (
     `<style ${marker.name}="${marker.value}">\n${css}\n</style>` ===
     keyframeStyle(
-      elements(root).flatMap(
-        (element) => attribute(element, KEYFRAMES_ATTRIBUTE) ?? [],
-      ),
+      clips.flatMap((element) => attribute(element, KEYFRAMES_ATTRIBUTE) ?? []),
       fps,
+      croppedShadows(
+        clips.map(({ attrs }) =>
+          Object.fromEntries(attrs.map(({ name, value }) => [name, value])),
+        ),
+      ),
     )
   );
 }

@@ -26,7 +26,11 @@ import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type { PreviewSound, PreviewTiming } from "../../shared/preview";
 import type { PcmPlan } from "./pcmPreview";
 import { safeMediaStyles } from "./rampPreview";
-import { KEYFRAMES_ATTRIBUTE, keyframeStyle } from "../timeline/keyframes";
+import {
+  croppedShadows,
+  KEYFRAMES_ATTRIBUTE,
+  keyframeStyle,
+} from "../timeline/keyframes";
 import type { EditFrame } from "../../shared/preview";
 import { adjustmentCapture } from "./adjustmentCapture";
 import { structureMarkup } from "./structureMarkup";
@@ -559,6 +563,8 @@ function installPreviewBridge(
       if (item !== null && typeof item !== "string") return undefined;
       css[property] = item;
     }
+    const filter: unknown = Reflect.get(value, "filter");
+    if (filter === null || typeof filter === "string") css.filter = filter;
     return css;
   };
   const clipElement = (id: string) =>
@@ -717,8 +723,19 @@ function installPreviewBridge(
     if (observedClip)
       observationTimer = window.setTimeout(scheduleObservation, 350);
   };
-  type TransformCss = Record<"scale" | "rotate" | "clip-path", string | null>;
-  const transformProperties = ["scale", "rotate", "clip-path"] as const;
+  /** A clip with a shadow drafts its filter too, which draws the crop ahead of the shadow. */
+  type TransformCss = Record<
+    "scale" | "rotate" | "clip-path",
+    string | null
+  > & {
+    filter?: string | null;
+  };
+  const transformProperties = [
+    "scale",
+    "rotate",
+    "clip-path",
+    "filter",
+  ] as const;
   const transforms = new Map<
     HTMLElement | SVGElement,
     Record<keyof TransformCss, { value: string; priority: string }>
@@ -774,6 +791,7 @@ function installPreviewBridge(
           scale: { value: "", priority: "" },
           rotate: { value: "", priority: "" },
           "clip-path": { value: "", priority: "" },
+          filter: { value: "", priority: "" },
         };
         for (const property of transformProperties)
           original[property] = {
@@ -783,7 +801,9 @@ function installPreviewBridge(
         transforms.set(element, original);
       }
       for (const property of transformProperties) {
-        const folded = "_gsap" in element && property !== "clip-path";
+        if (draft.style[property] === undefined) continue;
+        const folded =
+          "_gsap" in element && (property === "scale" || property === "rotate");
         setTransform(
           element,
           property,
@@ -1015,6 +1035,7 @@ function installPreviewBridge(
     };
     const names = { scale: "Scale", rotate: "Rotation", "clip-path": "Crop" };
     return transformProperties.flatMap((property) => {
+      if (property === "filter") return [];
       const value = expected[property];
       if (value === null) return [];
       if (tweens && property !== "clip-path")
@@ -7068,6 +7089,7 @@ export function previewDocument(
   // Style text outside Cutroom's transition rules, each part from the top level of its sheet.
   const authoredCss: string[] = [];
   const keyframes: string[] = [];
+  const clips: Record<string, string>[] = [];
   const rates: Fps[] = [];
   const { sources, edits: scriptEdits } = compositionScriptSources(
     document,
@@ -7095,6 +7117,8 @@ export function previewDocument(
       }
       const keyframed = timing.get(KEYFRAMES_ATTRIBUTE);
       if (keyframed !== undefined) keyframes.push(keyframed);
+      if (timing.get("style")?.includes("drop-shadow("))
+        clips.push(Object.fromEntries(timing));
       if (timing.has("data-composition-id"))
         rates.push(snappedPreviewWindow(timing, { num: 30, den: 1 }).fps);
       authoredMotion ||=
@@ -7141,7 +7165,8 @@ export function previewDocument(
   // Once discovery finds no CSS animation, the runtime stops looking for ones that start later.
   // Keep the hidden audio's unless live timing rules out scripts and no authored CSS could start one.
   // Cutroom's keyframe sheet, alone or merged after them, animates only clips with keyframes.
-  const sheet = rates[0] && keyframeStyle(keyframes, rates[0]);
+  const sheet =
+    rates[0] && keyframeStyle(keyframes, rates[0], croppedShadows(clips));
   const generated = sheet?.slice(
     sheet.indexOf("\n") + 1,
     sheet.lastIndexOf("\n"),

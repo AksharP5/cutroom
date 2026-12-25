@@ -25,6 +25,7 @@ import {
   PreviewRevisionSchema,
 } from "../../shared/preview";
 import {
+  cropAndFilter,
   relativeTransformStyle,
   transformStyle,
 } from "../../shared/timeline/transform";
@@ -90,17 +91,27 @@ export const usePreparing = create<{
 let preparingSource: HTMLIFrameElement | null = null;
 let observedClip: string | null = null;
 let observedText: string | null = null;
-let observedTransform: TransformStyle | null = null;
+let observedTransform: DraftStyle | null = null;
 let warningSource: HTMLIFrameElement | null = null;
+type StyledTransform = ClipTransform & Pick<Clip, "style">;
+type DraftStyle = TransformStyle & { filter?: string | null };
+/** The longhands that draw a transform, with the shadow that follows its crop. */
+const draftStyle = (
+  transform: ClipTransform,
+  style: Clip["style"],
+): DraftStyle => ({
+  ...transformStyle(transform),
+  ...(style.shadow && cropAndFilter({ crop: transform.crop, style })),
+});
 const observers = new Set<(clipId: string | null) => void>();
 export function observePosition(
   clipId: string | null,
   text: string | null = null,
-  transform: ClipTransform | null = null,
+  transform: StyledTransform | null = null,
 ) {
   observedClip = clipId;
   observedText = text;
-  observedTransform = transform && transformStyle(transform);
+  observedTransform = transform && draftStyle(transform, transform.style);
   useTextWarning.setState({ warning: null });
   usePositionWarning.setState({ warning: null });
   if (pictureBox.current()?.clipId !== clipId) pictureBox.publish(null);
@@ -315,7 +326,7 @@ export async function commitPositionPreview(commit: () => Promise<boolean>) {
 
 type TransformDraft = {
   clipId: string;
-  style: TransformStyle | null;
+  style: DraftStyle | null;
   onGsap: TransformStyle;
 };
 const transformTargets = new Set<(draft: TransformDraft) => void>();
@@ -324,11 +335,11 @@ let transformDraft: TransformDraft | null = null;
 export function previewTransform(
   clipId: string,
   draft: ClipTransform | null,
-  saved: ClipTransform,
+  saved: StyledTransform,
 ) {
   transformDraft = {
     clipId,
-    style: draft && transformStyle(draft),
+    style: draft && draftStyle(draft, saved.style),
     onGsap: relativeTransformStyle(draft ?? saved, saved),
   };
   usePreviewPlacement.setState({
@@ -346,13 +357,13 @@ export function previewTransform(
   for (const target of transformTargets) target(transformDraft);
 }
 
-export function cancelTransformPreview(clipId: string, saved: ClipTransform) {
+export function cancelTransformPreview(clipId: string, saved: StyledTransform) {
   previewTransform(clipId, null, saved);
   transformDraft = null;
 }
 
 export async function commitTransformPreview(
-  saved: ClipTransform,
+  saved: StyledTransform,
   commit: () => Promise<boolean>,
 ) {
   const draft = transformDraft;

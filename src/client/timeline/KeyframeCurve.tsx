@@ -7,6 +7,7 @@ import {
   EASE_CURVES,
   easeKeyframes,
   keyframeCss,
+  shadowFilter,
   valueAt,
 } from "../../shared/timeline/keyframes";
 import { closeOnOutsidePress } from "../components/menu";
@@ -131,7 +132,11 @@ export function KeyframeCurve({
       clip.id,
       Object.fromEntries(
         pickKeyframes(clip, keys).map(({ property }) =>
-          keyframeCss(property, valueAt(eased, property, frame)),
+          keyframeCss(
+            property,
+            valueAt(eased, property, frame),
+            shadowFilter(clip),
+          ),
         ),
       ),
     );

@@ -14,9 +14,13 @@ import type {
 import {
   KEYFRAME_ANIMATION,
   keyframeCss,
+  trackValueAt,
   tracksOf,
 } from "../../shared/timeline/keyframes";
-import { REGION_ANIMATION } from "../../shared/timeline/regionStyle";
+import { byId, REGION_ANIMATION } from "../../shared/timeline/regionStyle";
+import { styleDeclarations } from "../../shared/timeline/elementStyle";
+import { cropFilter } from "../../shared/timeline/transform";
+import { readClipStyle, readElementStyle } from "./style";
 
 export { KEYFRAME_ANIMATION };
 import type { KeyframeValues } from "../../shared/timeline/keyframes";
@@ -149,11 +153,109 @@ const number = (value: number) => String(Number(value.toFixed(6)) + 0);
 /** Seconds by which a held value gives way before the next keyframe's time. */
 const HOLD_LEAD = 2e-6;
 
+type Attributes = Readonly<Record<string, string | null | undefined>>;
+/** A clip cropped ahead of its shadow whose crop or brightness the stylesheet animates. */
+interface CroppedShadow {
+  id: string;
+  /** Its crop's filter, unless keyframes move the crop. */
+  crop: string | null;
+  /** Its keyframes, when they move the crop. */
+  motion: string | null;
+  /** Its shadow and blur. */
+  shadow: string;
+  dips: (keyof typeof DIPS)[];
+}
+
+/** The clips among these elements whose cropped shadow the stylesheet animates, in id order. */
+export const croppedShadows = (elements: Iterable<Attributes>) =>
+  [...elements]
+    .flatMap((attrs): CroppedShadow[] => {
+      const { id } = attrs;
+      const inline = attrs["style"] ?? undefined;
+      if (!id || !inline?.includes("drop-shadow(")) return [];
+      const style = readElementStyle(inline);
+      const { filter: shadow } = styleDeclarations(style);
+      if (!style.shadow || !shadow) return [];
+      const keyframes = attrs[KEYFRAMES_ATTRIBUTE];
+      const motion =
+        keyframes && /(?:^|; )crop /.test(keyframes) ? keyframes : null;
+      const { crop } = readClipStyle(inline);
+      const dips = (["in", "out"] as const).filter(
+        (edge) => attrs[`data-transition-${edge}`] === "dip",
+      );
+      return motion || (dips.length && crop)
+        ? [{ id, crop: crop && cropFilter(crop), motion, shadow, dips }]
+        : [];
+    })
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+
+const CROPPED = "var(--cutroom-crop) var(--cutroom-shadow)";
+const DIMMED = `from,to{filter:${CROPPED} brightness(var(--cutroom-dim))}`;
+/**
+ * The transitions' dips for a clip cropped by a filter, which a dip's own filter would replace.
+ * A list with a `url()` can't ease either, so its brightness is a number that can.
+ */
+const DIPS = {
+  in: `@keyframes cutroom-dip-in-cropped{0%{opacity:0;animation-timing-function:steps(1,end)}50%,to{opacity:1}0%,50%{--cutroom-dim:0}to{--cutroom-dim:1}${DIMMED}}`,
+  out: `@keyframes cutroom-dip-out-cropped{50%{opacity:1;animation-timing-function:steps(1,start)}to{opacity:0}0%{--cutroom-dim:1}50%,to{--cutroom-dim:0}${DIMMED}}`,
+};
+
+function croppedShadowRules(clips: readonly CroppedShadow[], fps: Fps) {
+  const edges = (["in", "out"] as const).filter((edge) =>
+    clips.some(({ dips }) => dips.includes(edge)),
+  );
+  return [
+    ...(edges.length
+      ? [
+          '@property --cutroom-dim{syntax:"<number>";inherits:false;initial-value:1}',
+          ...edges.map((edge) => DIPS[edge]),
+        ]
+      : []),
+    ...clips.flatMap(({ id, crop, motion, shadow, dips }) => [
+      `${byId(id)}{${crop ? `--cutroom-crop:${crop};` : ""}--cutroom-shadow:${shadow}}`,
+      ...dips.map(
+        (edge) =>
+          `${byId(id)}[data-transition-${edge}="dip"]{--cutroom-transition-${edge}-name:cutroom-dip-${edge}-cropped}`,
+      ),
+      ...[motion && keyframeRules(motion, fps, id)].filter((rule) => !!rule),
+    ]),
+  ];
+}
+
+/** A filter can't ease between two crops, so each frame of an eased crop holds its own. */
+function steppedCrop(track: NonNullable<Keyframes["crop"]>) {
+  return track.flatMap((keyframe, index) => {
+    const next = track[index + 1];
+    const held = { ...keyframe, ease: "hold" as const };
+    if (!next || keyframe.ease === "hold") return [held];
+    return Array.from({ length: next.frame - keyframe.frame }, (_, offset) => {
+      const frame = keyframe.frame + offset;
+      const { top, right, bottom, left } = trackValueAt("crop", track, frame);
+      const value = {
+        top: Number(top.toFixed(2)),
+        right: Number(right.toFixed(2)),
+        bottom: Number(bottom.toFixed(2)),
+        left: Number(left.toFixed(2)),
+      };
+      return { ...held, frame, value };
+    }).filter(
+      ({ value }, at, all) =>
+        !at || JSON.stringify(value) !== JSON.stringify(all[at - 1]!.value),
+    );
+  });
+}
+
 /** One attribute value's rules: its custom properties and its `@keyframes`. */
-function keyframeRules(attribute: string, fps: Fps): string | null {
+function keyframeRules(
+  attribute: string,
+  fps: Fps,
+  /** The one clip to draw these for, its crop ahead of its shadow, instead of every clip. */
+  shadowed?: string,
+): string | null {
   const keyframes = readKeyframes(attribute, fps);
   if (!keyframes) return null;
   const tracks = tracksOf({ keyframes });
+  if (shadowed && tracks.crop) tracks.crop = steppedCrop(tracks.crop);
   const frames = KEYFRAME_PROPERTIES.flatMap(
     (property) => tracks[property]?.map((keyframe) => keyframe.frame) ?? [],
   );
@@ -168,11 +270,12 @@ function keyframeRules(attribute: string, fps: Fps): string | null {
     `${Number((((seconds - at) / span) * 100).toFixed(10)) + 0}%`;
   const held = (frame: number) =>
     `${precise(toSeconds(frame, fps) - HOLD_LEAD)},${precise(toSeconds(frame, fps))}`;
-  const blocks = <P extends KeyframeProperty>(property: P) => {
+  const blocks = <P extends KeyframeProperty>(
+    property: P,
+    css = (value: KeyframeValues[P]) => keyframeCss(property, value).join(":"),
+  ) => {
     const track = tracks[property];
     if (!track) return [];
-    const css = (value: KeyframeValues[P]) =>
-      keyframeCss(property, value).join(":");
     const [first, last] = [track[0]!, track.at(-1)!];
     // Each property holds its first and last value over the whole animation.
     return [
@@ -186,11 +289,20 @@ function keyframeRules(attribute: string, fps: Fps): string | null {
         : []),
     ];
   };
-  const name = `cutroom-keyframes-${Bun.hash(attribute).toString(36)}`;
+  const name = `cutroom-keyframes-${shadowed ? "cropped-" : ""}${Bun.hash(attribute).toString(36)}`;
+  const selector = `${shadowed ? byId(shadowed) : ""}[${KEYFRAMES_ATTRIBUTE}="${attribute}"]`;
+  const drawn = KEYFRAME_PROPERTIES.flatMap((property) =>
+    shadowed && property === "crop"
+      ? [
+          ...blocks("crop", (crop) => `--cutroom-crop:${cropFilter(crop)}`),
+          `from,to{filter:${CROPPED}}`,
+        ]
+      : blocks(property),
+  );
   // The attribute holds only numbers, property and ease names, spaces, commas and semicolons.
   return (
-    `[${KEYFRAMES_ATTRIBUTE}="${attribute}"]{--cutroom-keyframes:${name};--cutroom-keyframes-at:${number(at)};--cutroom-keyframes-span:${number(span)}}\n` +
-    `@keyframes ${name}{${KEYFRAME_PROPERTIES.flatMap(blocks).join("")}}`
+    `${selector}{--cutroom-keyframes:${name};--cutroom-keyframes-at:${number(at)};--cutroom-keyframes-span:${number(span)}}\n` +
+    `@keyframes ${name}{${drawn.join("")}}`
   );
 }
 
@@ -198,10 +310,12 @@ function keyframeRules(attribute: string, fps: Fps): string | null {
 export function keyframeStyle(
   attributes: Iterable<string>,
   fps: Fps,
+  shadows: readonly CroppedShadow[] = [],
 ): string | null {
   const rules = [...new Set(attributes)]
     .sort()
     .flatMap((attribute) => keyframeRules(attribute, fps) ?? []);
-  if (!rules.length) return null;
-  return `<style ${KEYFRAME_STYLE_ATTRIBUTE}="${STYLE_VERSION}">\n${[BASE_RULE, ...rules].join("\n")}\n</style>`;
+  const cropped = croppedShadowRules(shadows, fps);
+  if (!rules.length && !cropped.length) return null;
+  return `<style ${KEYFRAME_STYLE_ATTRIBUTE}="${STYLE_VERSION}">\n${[...(rules.length ? [BASE_RULE] : []), ...rules, ...cropped].join("\n")}\n</style>`;
 }

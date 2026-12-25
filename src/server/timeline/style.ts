@@ -3,7 +3,11 @@ import type { Declaration } from "lightningcss";
 import { z } from "zod";
 import { CropSchema } from "../../shared/timeline/schema";
 import type { Clip } from "../../shared/timeline/schema";
-import { transformStyle } from "../../shared/timeline/transform";
+import {
+  cropAndFilter,
+  cropFilterOf,
+  transformStyle,
+} from "../../shared/timeline/transform";
 import type { ClipTransform } from "../../shared/timeline/transform";
 import {
   BLEND_NAMES,
@@ -175,6 +179,8 @@ function readStyle(style: string | undefined) {
       crop: null,
     };
   }
+  if (!read.crop && !read.restriction)
+    read.crop = shadowCrop(latestDeclarations(style).get("filter"));
   return read;
 }
 
@@ -185,6 +191,7 @@ export const clipStyle = (
   opacity: clip.opacity === null ? null : String(clip.opacity),
   ...transformStyle(clip),
   ...styleDeclarations(clip.style),
+  ...cropAndFilter(clip),
 });
 
 const NUMBER = String.raw`-?\d+(?:\.\d+)?`;
@@ -201,6 +208,27 @@ const GRADIENT = exact(
 const FILTER = exact(
   `(?:drop-shadow\\((${NUMBER})px (${NUMBER})px (${NUMBER})px (${HEX})\\))? ?(?:blur\\((${NUMBER})px\\))?`,
 );
+/** The crop ahead of a shadow, in the exact form `cropAndFilter` writes. */
+const CROP_FILTER = new RegExp(
+  `^${cropFilterOf("RIGHT", "BOTTOM", "LEFT", "TOP")
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replace(
+      /RIGHT|BOTTOM|LEFT|TOP/g,
+      (edge) => `(?<${edge}>${NUMBER})`,
+    )} (?=drop-shadow\\()`,
+);
+function shadowCrop(filter: string | undefined) {
+  const found = CROP_FILTER.exec(filter ?? "")?.groups;
+  if (!found || !FILTER.test(filter!.replace(CROP_FILTER, ""))) return null;
+  const crop = CropSchema.safeParse({
+    top: Number(found["TOP"]),
+    right: 0 - Number(found["RIGHT"]),
+    bottom: 0 - Number(found["BOTTOM"]),
+    left: Number(found["LEFT"]),
+  });
+  return crop.success ? crop.data : null;
+}
+
 /** Each owned property's value, read back only in the exact form `styleDeclarations` writes. */
 const READERS: Record<
   StyleProperty,
@@ -268,15 +296,8 @@ export function readElementStyle(style: string | undefined): ElementStyle {
   const kept = readElementStyles.get(style);
   if (kept) return kept;
   if (readElementStyles.size >= READ_STYLES_KEPT) readElementStyles.clear();
-  const latest = new Map<string, string>();
-  for (const declaration of declarations(style)) {
-    const colon = declaration.indexOf(":");
-    if (colon > 0)
-      latest.set(
-        declaration.slice(0, colon).trim().toLowerCase(),
-        declaration.slice(colon + 1).trim(),
-      );
-  }
+  const latest = latestDeclarations(style);
+  latest.set("filter", latest.get("filter")?.replace(CROP_FILTER, "") ?? "");
   let read: ElementStyle = {};
   for (const [property, reader] of Object.entries(READERS)) {
     const value = latest.get(property);
@@ -302,6 +323,20 @@ export function readElementStyle(style: string | undefined): ElementStyle {
     : EMPTY_ELEMENT_STYLE;
   readElementStyles.set(style, frozen);
   return frozen;
+}
+
+/** The last value of each property in a style attribute. */
+function latestDeclarations(style: string) {
+  const latest = new Map<string, string>();
+  for (const declaration of declarations(style)) {
+    const colon = declaration.indexOf(":");
+    if (colon > 0)
+      latest.set(
+        declaration.slice(0, colon).trim().toLowerCase(),
+        declaration.slice(colon + 1).trim(),
+      );
+  }
+  return latest;
 }
 
 /** Top-level declarations of a style attribute, split outside strings and parentheses. */
@@ -367,4 +402,16 @@ export function writeClipStyle(
     value === null ? [] : [`${property}: ${value}`],
   );
   return [...kept, ...written].join("; ") || null;
+}
+
+/**
+ * The style with a crop moved ahead of the shadow it cuts off, as an earlier build or another
+ * editor leaves them, or null when it has none.
+ */
+export function uncutShadow(style: string | undefined): string | null {
+  if (!style?.includes("clip-path")) return null;
+  const { crop, restriction } = readClipStyle(style);
+  const look = readElementStyle(style);
+  if (!crop || restriction || !look.shadow) return null;
+  return writeClipStyle(style, cropAndFilter({ crop, style: look }));
 }
