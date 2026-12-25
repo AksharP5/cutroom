@@ -725,6 +725,27 @@ test("a selection drops clips that were removed or whose track was locked", () =
   expect(pruneSelection(locked, { ...picked, anchor: "t1" }).anchor).toBeNull();
 });
 
+test("a stretch picked on the scene strip moves with its clips and is let go once they are trimmed", () => {
+  const v1 = edit.clips.find(({ id }) => id === "v1")!;
+  const picked = {
+    ids: new Set(["v1"]),
+    anchor: null,
+    scene: { from: v1.start + 10, to: v1.start + 40, clips: [v1] },
+  };
+  const changed = (patch: Partial<Clip>) =>
+    timeline(
+      edit.clips.map((item) => (item === v1 ? { ...item, ...patch } : item)),
+      edit.tracks,
+    );
+  expect(pruneSelection(changed({ label: "Renamed" }), picked)).toBe(picked);
+  expect(
+    pruneSelection(changed({ start: v1.start + 25 }), picked).scene,
+  ).toMatchObject({ from: v1.start + 35, to: v1.start + 65 });
+  expect(
+    pruneSelection(changed({ duration: v1.duration - 5 }), picked),
+  ).toEqual(emptySelection);
+});
+
 test("motion durations read the same from dev and minified CSS", () => {
   expect(cssMilliseconds("220ms")).toBe(220);
   expect(cssMilliseconds(" .22s")).toBe(220);
