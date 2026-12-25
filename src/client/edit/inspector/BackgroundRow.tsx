@@ -7,6 +7,7 @@ import type { Background } from "../../../shared/timeline/background";
 import { GradeSlider } from "./ColorSection";
 import type { Clip } from "../../../shared/timeline/schema";
 import { matteModelSize } from "../../../shared/matte";
+import { moveRadio } from "../../components/radioKeys";
 import { TimecodeText } from "../../components/TimecodeText";
 import { editTimeline } from "../timeline";
 import {
@@ -120,6 +121,7 @@ export function BackgroundRow({
             className="inspector-segments"
             role="radiogroup"
             aria-label="Background"
+            onKeyDown={moveRadio}
           >
             {(["keep", "remove"] as const).map((mode) => (
               <button
@@ -327,6 +329,7 @@ function RefineRow({
           }
           onCommit={save}
           onReset={reset}
+          onCancel={() => useMatteView.setState({ draft: null })}
         />
         <output>{draft ?? background[edge]} px</output>
       </div>

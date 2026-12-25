@@ -32,6 +32,7 @@ import {
 } from "../../../shared/timeline/look";
 import { ApiError, api } from "../../api";
 import { SelectMenu } from "../../components/SelectMenu";
+import { moveRadio } from "../../components/radioKeys";
 import { showToast, useWorkspace } from "../../workspace";
 import {
   cancelGradePreview,
@@ -349,6 +350,9 @@ export function GradeSlider({
           !event.metaKey
         ) {
           event.stopPropagation();
+          // A key held soon after a tap is the same run, so it saves with it.
+          clearTimeout(pause.current);
+          pause.current = undefined;
           if (event.key === "Enter" || event.key === " ")
             event.preventDefault();
         }
@@ -670,22 +674,7 @@ export function ColorSection({
             className="inspector-segments"
             role="radiogroup"
             aria-label="Grade"
-            // The arrows move the choice, as native radios do, so the timeline never sees them.
-            onKeyDown={(event) => {
-              if (
-                disabled ||
-                !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(
-                  event.key,
-                )
-              )
-                return;
-              event.preventDefault();
-              const next = scope === "clip" ? "source" : "clip";
-              setChoice({ id: clip.id, scope: next });
-              event.currentTarget
-                .querySelectorAll<HTMLButtonElement>("[role=radio]")
-                [next === "clip" ? 0 : 1]?.focus();
-            }}
+            onKeyDown={moveRadio}
           >
             {(["clip", "source"] as const).map((each) => (
               <button
@@ -958,7 +947,7 @@ export function ColorSection({
       {open && visible && (
         <>
           <CurveEditor
-            key={`${clip.id}:${scope}:${channel}:${locked}`}
+            key={`${clip.id}:${scope}:${locked}`}
             channel={channel}
             points={grade?.curves?.[channel] ?? IDENTITY}
             disabled={locked}

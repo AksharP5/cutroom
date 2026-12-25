@@ -8,6 +8,7 @@ import {
 } from "../../../shared/media";
 import {
   isEditable,
+  MAX_LABEL,
   variableDefaultValue,
   VariableDeclarationSchema,
   SceneVariablesSchema,
@@ -170,12 +171,14 @@ export function SceneVariablesSection({
 
   const scene = snapshot?.scene;
   useEffect(() => {
-    if (!scene) return;
+    // A scene that failed to load names no file here, so any repair is worth another read.
+    if (!scene && !error) return;
     return subscribeProjectEvents(projectId, "file-change", (event) => {
       const change = SceneFileChangeSchema.safeParse(JSON.parse(event.data));
-      if (change.data?.path === scene) setGeneration((value) => value + 1);
+      if (error || change.data?.path === scene)
+        setGeneration((value) => value + 1);
     });
-  }, [projectId, scene]);
+  }, [projectId, scene, error]);
 
   const blocked = disabled || !!snapshot?.locked || sourceBusy || saving;
   const save = async (id: string, value: VariableValue | null) => {
@@ -383,6 +386,10 @@ function freeId(base: string, taken: readonly CompositionVariable[]) {
   return id;
 }
 
+/** A new variable's label: the clip's name, cut to leave room for what it sets. */
+const labelFor = (name: string, sets: string) =>
+  `${name.slice(0, MAX_LABEL - sets.length - 1)} ${sets}`;
+
 export function BindImageVariable({
   projectId,
   clip,
@@ -411,7 +418,7 @@ export function BindImageVariable({
   const declaration = VariableDeclarationSchema.safeParse({
     type: "image",
     id: freeId(`${clip.id}-image`, state.declarations),
-    label: `${name.slice(0, 114)} image`,
+    label: labelFor(name, "image"),
     default: value,
   });
   if (!current && !declaration.success && !options.length) return null;
@@ -508,13 +515,13 @@ export function BindVariable({
                 ? {
                     id: freeId(`${clip.id}-text`, state.declarations),
                     type: "string",
-                    label: `${name} text`,
+                    label: labelFor(name, "text"),
                     default: clip.text ?? "",
                   }
                 : {
                     id: freeId(`${clip.id}-color`, state.declarations),
                     type: "color",
-                    label: `${name} colour`,
+                    label: labelFor(name, "colour"),
                     default: colour!,
                   };
               void declareVariable(projectId, variable, binding);
