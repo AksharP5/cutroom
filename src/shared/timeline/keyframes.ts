@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { withoutFlatHolds } from "./mix";
 import { KEYFRAME_PROPERTIES, KeyframeValueSchemas } from "./schema";
 import type {
   Clip,
@@ -277,9 +278,31 @@ export function closeKeyframes(
 }
 
 /**
+ * Whether a cut at `end` left both pieces inside one move between the same two keyframes. Speed
+ * changes round each piece's keyframes to whole frames, so their values at the cut can differ.
+ */
+function sameMove<P extends KeyframeProperty>(
+  head: Keyframe<P>[],
+  end: number,
+  tail: Keyframe<P>[],
+) {
+  const move = (track: Keyframe<P>[], frame: number) => {
+    const next = track.findIndex((keyframe) => keyframe.frame > frame);
+    const from = track[next - 1];
+    return from && JSON.stringify([from.value, from.ease, track[next]!.value]);
+  };
+  const across = move(head, end);
+  return (
+    across !== undefined &&
+    across === move(tail, 0) &&
+    head.every((keyframe) => keyframe.frame !== end)
+  );
+}
+
+/**
  * One clip's keyframes from two pieces': the first's before its `end`, holding its values there,
- * then the second's from `at`, both in frames into the first. A property only the second animates
- * keeps the first's static value until `at`.
+ * then the second's from `at`, both in frames into the first. Where their values differ, or only
+ * one has keyframes, each piece keeps its own value up to the join.
  */
 export function joinKeyframes(
   first: Clip,
@@ -292,40 +315,40 @@ export function joinKeyframes(
     const head = tracksOf(first)[property];
     const tail = tracksOf(second)[property];
     if (!head && !tail) return {};
+    const opening = valueAt(second, property, 0);
+    const carries = head && tail && sameMove(head, end, tail);
+    const meets =
+      carries ||
+      JSON.stringify(valueAt(first, property, end)) === JSON.stringify(opening);
+    const holdFrom = meets || at > end ? end : end - 1;
+    const held: Keyframe<P>[] =
+      meets && at === end
+        ? []
+        : [
+            {
+              frame: holdFrom,
+              value: valueAt(first, property, holdFrom),
+              ease: meets ? easeInto(head ?? [], end) : "hold",
+            },
+          ];
     const moved = (tail ?? [])
       .filter((keyframe) => keyframe.frame >= 0)
       .map((keyframe) => ({ ...keyframe, frame: keyframe.frame + at }));
-    if (!head) {
-      const still = valueAt(first, property, 0);
-      const opening = valueAt(second, property, 0);
-      const shows = (value: unknown) =>
-        JSON.stringify(value) === JSON.stringify(still);
-      if (shows(opening) && shows(moved[0]?.value))
-        return { [property]: moved };
-      return {
-        [property]: [
-          { frame: 0, value: still, ease: "hold" },
-          ...(moved[0]?.frame === at
-            ? []
-            : [{ frame: at, value: opening, ease: easeInto(tail!, 0) }]),
+    const opens: Keyframe<P>[] =
+      moved[0]?.frame === at || carries
+        ? []
+        : [{ frame: at, value: opening, ease: easeInto(tail ?? [], 0) }];
+    return {
+      [property]: withoutFlatHolds(
+        [
+          ...(head ?? []).filter((keyframe) => keyframe.frame < holdFrom),
+          ...held,
+          ...opens,
           ...moved,
         ],
-      };
-    }
-    return {
-      [property]: [
-        ...head.filter((keyframe) => keyframe.frame < end),
-        ...(at > end
-          ? [
-              {
-                frame: end,
-                value: valueAt(first, property, end),
-                ease: easeInto(head, end),
-              },
-            ]
-          : []),
-        ...moved,
-      ],
+        [...held, ...opens],
+        ({ value }) => JSON.stringify(value),
+      ),
     };
   };
   return KEYFRAME_PROPERTIES.reduce<Tracks>(

@@ -177,6 +177,7 @@ export function openAutomation(
             })),
           ],
           held,
+          (point) => point.v,
         ),
       };
     }),
@@ -230,9 +231,10 @@ export function closeAutomation(
  * Drops each of `holds` where the level is already flat through it, so opening and joining time
  * over and over adds no points the user would have to drag. The user's own points all stay.
  */
-function withoutFlatHolds<Point extends { v: number }>(
+export function withoutFlatHolds<Point>(
   points: Point[],
-  holds: readonly object[],
+  holds: readonly Point[],
+  level: (point: Point) => string | number,
 ) {
   return points.filter((point, index) => {
     if (!holds.includes(point)) return true;
@@ -241,62 +243,88 @@ function withoutFlatHolds<Point extends { v: number }>(
     // The level holds past a lane's first and last points; a lane's only point stays.
     return (
       (before === undefined && after === undefined) ||
-      (before !== undefined && before.v !== point.v) ||
-      (after !== undefined && after.v !== point.v)
+      (before !== undefined && level(before) !== level(point)) ||
+      (after !== undefined && level(after) !== level(point))
     );
   });
 }
 
+type LanePoint = HfAutomationLane["points"][number];
+
+/** The level a clip without points for `target` plays at, or undefined for an effect it lacks. */
+function levelWithoutPoints(clip: Pick<Clip, "fx">, target: string) {
+  const parsed = parseAutomationTarget(target);
+  if (parsed?.kind !== "fx") return 1;
+  const value = clip.fx.find((node) => node.id === parsed.nodeId)?.params[
+    parsed.param
+  ];
+  return typeof value === "number" ? value : undefined;
+}
+
 /**
  * One clip's automation from two pieces': the first's up to its `end`, holding its level there,
- * then the second's from `at`, both in seconds into the first. Volume points only the second has
- * leave the first at its own level.
+ * then the second's from `at`, both in frames into the first. Where their levels differ, or only
+ * one has points, each piece keeps its own level up to the join.
  */
 export function joinAutomation(
-  first: string | null,
-  second: string | null,
+  first: Pick<Clip, "automation" | "fx">,
+  second: Pick<Clip, "automation" | "fx">,
   end: number,
   at: number,
+  fps: Fps,
 ) {
-  if (!first && !second) return null;
-  const lanes = (automation: string | null) =>
-    automation ? parseAutomation(automation).lanes : [];
-  const targets = new Set(
-    [...lanes(first), ...lanes(second)].map((lane) => lane.target),
-  );
+  const automation = first.automation ?? second.automation;
+  if (!automation) return null;
+  const lanes = (clip: Pick<Clip, "automation">) =>
+    clip.automation ? parseAutomation(clip.automation).lanes : [];
+  const [heads, tails] = [lanes(first), lanes(second)];
+  const targets = new Set([...heads, ...tails].map((lane) => lane.target));
+  const [endTime, atTime] = [frameSeconds(end, fps), frameSeconds(at, fps)];
   return serializeAutomation({
-    ...parseAutomation((first ?? second)!),
+    ...parseAutomation(automation),
     lanes: [...targets].map((target) => {
-      const head = lanes(first).find((lane) => lane.target === target);
-      const tail = lanes(second).find((lane) => lane.target === target);
-      const held = !head
-        ? target === VOLUME_TARGET
-          ? [
-              { t: 0, v: 1, ease: "hold" as const },
-              ...(tail!.points[0]?.t === 0
-                ? []
-                : [{ t: microseconds(at), v: sampleAutomationLane(tail!, 0) }]),
-            ]
-          : []
-        : at > end
-          ? [{ ...levelInto(head, end), t: end }]
-          : [];
+      const head = heads.find((lane) => lane.target === target);
+      const tail = tails.find((lane) => lane.target === target);
+      const lane = (head ?? tail)!;
+      const still =
+        levelWithoutPoints(first, target) ??
+        sampleAutomationLane(lane, head ? endTime : 0);
+      const closing = head ? sampleAutomationLane(head, endTime) : still;
+      const opening = tail ? sampleAutomationLane(tail, 0) : still;
+      const meets = Math.abs(closing - opening) < 0.001;
+      const holdFrom = meets || at > end ? endTime : frameSeconds(end - 1, fps);
+      const held: LanePoint[] =
+        meets && at === end
+          ? []
+          : [
+              {
+                ...(head ? levelInto(head, holdFrom) : { v: still }),
+                ...(!meets && { ease: "hold" as const }),
+                t: holdFrom,
+              },
+            ];
+      const opens: LanePoint[] =
+        tail?.points[0]?.t === 0 || (head && tail && meets)
+          ? []
+          : [{ ...(tail ? levelInto(tail, 0) : { v: still }), t: atTime }];
       const moved =
         tail?.points.map((point) => ({
           ...point,
-          t: microseconds(point.t + at),
+          t: microseconds(point.t + atTime),
         })) ?? [];
       // A cut writes a point at the start of the piece after it, to hold its level there.
       const edge = head && tail?.points[0]?.t === 0 ? moved.slice(0, 1) : [];
       return {
-        ...(head ?? tail)!,
+        ...lane,
         points: withoutFlatHolds(
           [
-            ...(head?.points.filter((point) => point.t < end) ?? []),
+            ...(head?.points.filter((point) => point.t < holdFrom) ?? []),
             ...held,
+            ...opens,
             ...moved,
           ],
-          [...held, ...edge],
+          [...held, ...opens, ...edge],
+          (point) => point.v,
         ),
       };
     }),

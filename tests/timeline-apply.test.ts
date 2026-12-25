@@ -1580,6 +1580,187 @@ test("a piece without keyframes or volume points still shows and sounds once it 
   ]);
 });
 
+test("a piece that rejoins one that fades out shows and sounds as it did, with or without a fade of its own", () => {
+  const fadeOut = (from: number, to: number) => ({
+    keyframes: {
+      opacity: [
+        { frame: from, value: 1, ease: "linear" as const },
+        { frame: to, value: 0, ease: "linear" as const },
+      ],
+    },
+  });
+  const volumeOut = (from: number, to: number) => ({
+    automation: withVolumePoints(
+      null,
+      [
+        { frame: from, gain: 1 },
+        { frame: to, gain: 0 },
+      ],
+      { num: 30, den: 1 },
+    ),
+  });
+  // The pieces play the same source on from frame 60, so they meet again at frame 90.
+  const pieces = (track: number, id: string, first: object, second: object) => [
+    clip(id, track, 0, 60, {
+      src: `${id}.mp4`,
+      sourceDuration: 60,
+      ...first,
+    }),
+    clip(`${id}-later`, track, 60, 60, {
+      src: `${id}.mp4`,
+      sourceDuration: 60,
+      mediaStart: 3,
+      ...second,
+    }),
+  ];
+  const sound = { kind: "audio" as const };
+  const result = slowed([
+    ...pieces(1, "picture", fadeOut(20, 40), {}),
+    ...pieces(2, "both", fadeOut(20, 40), fadeOut(20, 40)),
+    ...pieces(3, "bed", { ...sound, ...volumeOut(20, 40) }, sound),
+    ...pieces(
+      4,
+      "beds",
+      { ...sound, ...volumeOut(20, 40) },
+      { ...sound, ...volumeOut(20, 40) },
+    ),
+  ]);
+  const joined = (id: string) => {
+    const [item, ...rest] = result.clips.filter(
+      (item) => item.src === `${id}.mp4`,
+    );
+    expect(rest).toEqual([]);
+    expect(item!.duration).toBe(150);
+    return item!;
+  };
+  const at = [0, 30, 40, 89, 90, 110, 120, 130, 149];
+  const alone = [1, 0.5, 0, 0, 1, 1, 1, 1, 1];
+  const faded = [1, 0.5, 0, 0, 1, 1, 0.5, 0, 0];
+  const opacity = (id: string) =>
+    at.map((frame) => valueAt(joined(id), "opacity", frame));
+  const volume = (id: string) => at.map((frame) => volumeAt(joined(id), frame));
+  expect(opacity("picture")).toEqual(alone);
+  expect(opacity("both")).toEqual(faded);
+  expect(volume("bed")).toEqual(alone);
+  expect(volume("beds")).toEqual(faded);
+});
+
+test("a fade in that ends where the next piece starts still finishes once they rejoin", () => {
+  const result = slowed([
+    clip("picture", 1, 0, 60, {
+      src: "overlay.mp4",
+      sourceDuration: 60,
+      keyframes: {
+        opacity: [
+          { frame: 70, value: 0, ease: "linear" },
+          { frame: 90, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+    clip("picture-later", 1, 60, 60, {
+      src: "overlay.mp4",
+      sourceDuration: 60,
+      mediaStart: 3,
+    }),
+  ]);
+  const picture = result.clips.find((item) => item.id === "picture")!;
+  expect(picture.keyframes).toEqual({
+    opacity: [
+      { frame: 70, value: 0, ease: "linear" },
+      { frame: 90, value: 1, ease: "linear" },
+    ],
+  });
+});
+
+test("a razored ramp comes back whole when a piece's speed goes there and back before they rejoin", () => {
+  const rejoined = (at: number, last: number) => {
+    const cut = run(
+      timeline([
+        clip("edit", 0, 0, 90),
+        clip("next", 0, 200, 60),
+        clip("picture", 1, 0, 240, {
+          src: "overlay.mp4",
+          sourceDuration: 60,
+          keyframes: {
+            opacity: [
+              { frame: 10, value: 0, ease: "ease-in-out" },
+              { frame: last, value: 1, ease: "linear" },
+            ],
+          },
+        }),
+      ]),
+      { type: "split", at, clipIds: ["picture"] },
+    );
+    const later = cut.clips.find((item) => item.track === 1 && item.start)!.id;
+    const [picture, ...rest] = run(
+      cut,
+      { type: "setSpeed", clipId: later, speed: 2 },
+      { type: "setSpeed", clipId: later, speed: 1 },
+      { type: "setSpeed", clipId: "edit", speed: 2 },
+      { type: "setSpeed", clipId: "edit", speed: 1 },
+    ).clips.filter((item) => item.track === 1);
+    expect(rest).toEqual([]);
+    return picture!;
+  };
+  // Each keyframe moves to a whole frame at double speed, so the ramp ends a frame late.
+  expect(rejoined(61, 120).keyframes).toEqual({
+    opacity: [
+      { frame: 10, value: 0, ease: "ease-in-out" },
+      { frame: 121, value: 1, ease: "linear" },
+    ],
+  });
+  // The pieces meet at frame 90, on the ramp's last keyframe.
+  const ending = rejoined(77, 90);
+  expect(
+    [10, 50, 90, 150].map((frame) => valueAt(ending, "opacity", frame)),
+  ).toEqual([0, 0.5, 1, 1]);
+});
+
+test("a piece whose effect setting has no points keeps the setting once it rejoins one that has", () => {
+  const sound = {
+    kind: "audio" as const,
+    src: "bed.m4a",
+    sourceDuration: 60,
+    fx: [
+      {
+        id: "n1",
+        type: "lowshelf" as const,
+        enabled: true,
+        label: null,
+        preset: null,
+        params: { frequency: 120, gain: 6 },
+      },
+    ],
+  };
+  const sweep = {
+    automation: JSON.stringify({
+      version: 1,
+      lanes: [
+        {
+          target: "fx.n1.gain",
+          points: [
+            { t: 0.5, v: -12 },
+            { t: 1, v: -6 },
+          ],
+        },
+      ],
+    }),
+  };
+  const levels = (first: object, second: object) => {
+    const [bed, ...rest] = slowed([
+      clip("bed", 1, 0, 60, { ...sound, ...first }),
+      clip("bed-later", 1, 60, 60, { ...sound, mediaStart: 3, ...second }),
+    ]).clips.filter((item) => item.track === 1);
+    expect(rest).toEqual([]);
+    const [lane] = parseAutomation(bed!.automation!).lanes;
+    return [0, 30, 89, 90, 120, 149].map((frame) =>
+      Number(sampleAutomationLane(lane!, frame / 30).toFixed(4)),
+    );
+  };
+  expect(levels({}, sweep)).toEqual([6, 6, 6, -12, -6, -6]);
+  expect(levels(sweep, {})).toEqual([-12, -6, -6, 6, 6, 6]);
+});
+
 test("speeding a clip up and slowing it back down restores every other track, rejoining its bed and linked B-roll", () => {
   const state = timeline([
     clip("shot", 0, 60, 60, { sourceDuration: 60 }),
