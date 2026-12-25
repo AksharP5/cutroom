@@ -949,6 +949,22 @@ function installPreviewBridge(
       });
     }
   };
+  const drawGradeDraft = (
+    clipId: string,
+    attribute: string | null,
+    restore: boolean,
+    extras: unknown,
+  ) => {
+    const target = gradeElement(clipId);
+    writeGradeDraft(clipId, attribute, restore, extras);
+    if (
+      adjustment &&
+      (target ?? gradeElement(clipId))?.hasAttribute("data-cutroom-adjustment")
+    )
+      adjustment.changed();
+    if (target instanceof HTMLVideoElement && parked.has(target)) return;
+    if (gradeBypass) writeGradeBypass();
+  };
   let observedClip: string | null = null;
   let observedText: string | null = null;
   /** The clip's saved transform longhands, which the warning compares while no draft shows. */
@@ -5226,6 +5242,15 @@ function installPreviewBridge(
             unkeyed = true;
           }
           if (unkeyed) await paint();
+          const gradeDraft =
+            "gradeDraftClipId" in data ? data.gradeDraftClipId : null;
+          for (const element of [...gradeSaved.keys()]) {
+            const clipId = element.hasAttribute("data-cutroom-look")
+              ? "cutroom-look"
+              : element.getAttribute("data-hf-cutroom-clip-id");
+            if (clipId && clipId !== gradeDraft)
+              drawGradeDraft(clipId, null, true, null);
+          }
           if (positions.size) {
             if (positionDraft?.clipId !== data.positionDraftClipId) {
               cancelAnimationFrame(positionFrame);
@@ -5333,22 +5358,12 @@ function installPreviewBridge(
             typeof data.restore !== "boolean"
           )
             return;
-          const target = gradeElement(data.clipId);
-          writeGradeDraft(
+          drawGradeDraft(
             data.clipId,
             data.attribute,
             data.restore,
             "extras" in data && data.extras,
           );
-          if (
-            adjustment &&
-            (target ?? gradeElement(data.clipId))?.hasAttribute(
-              "data-cutroom-adjustment",
-            )
-          )
-            adjustment.changed();
-          if (target instanceof HTMLVideoElement && parked.has(target)) return;
-          if (gradeBypass) writeGradeBypass();
           return;
         }
         case "grade-bypass": {
