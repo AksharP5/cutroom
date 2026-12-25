@@ -161,7 +161,8 @@ export function registerVersionTools(
           { type: "setVersions", clipId, versions, active },
         ]);
       // A text or title clip gives way to a scene that plays the versions in its place.
-      const id = `${clipId}-versions`;
+      // A clip id is never used twice, so undoing this and asking again needs another.
+      const id = `${clipId.slice(0, 150)}-versions-${crypto.randomUUID().slice(0, 8)}`;
       return commit(
         projectId,
         view,
