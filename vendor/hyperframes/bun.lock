@@ -14,7 +14,7 @@
     },
     "packages/core": {
       "name": "@hyperframes/core",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@chenglou/pretext": "^0.0.5",
         "@hyperframes/lint": "workspace:*",
@@ -38,7 +38,7 @@
     },
     "packages/engine": {
       "name": "@hyperframes/engine",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@hono/node-server": "^2.1.6",
         "@hyperframes/core": "workspace:^",
@@ -60,7 +60,7 @@
     },
     "packages/lint": {
       "name": "@hyperframes/lint",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@hyperframes/parsers": "workspace:*",
         "acorn": "^8.17.0",
@@ -81,7 +81,7 @@
     },
     "packages/parsers": {
       "name": "@hyperframes/parsers",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@babel/parser": "^7.27.0",
         "acorn": "^8.17.0",
@@ -103,7 +103,7 @@
     },
     "packages/producer": {
       "name": "@hyperframes/producer",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@hono/node-server": "^2.1.6",
         "@hyperframes/core": "workspace:*",
@@ -137,7 +137,7 @@
     },
     "packages/share": {
       "name": "@hyperframes/share",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@hyperframes/parsers": "workspace:*",
         "acorn": "^8.17.0",
@@ -154,7 +154,7 @@
     },
     "packages/studio-server": {
       "name": "@hyperframes/studio-server",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@hyperframes/core": "workspace:*",
         "@hyperframes/parsers": "workspace:*",

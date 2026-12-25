@@ -18,8 +18,8 @@ import drawnFrames from "./posters/frames.json" with { type: "json" };
  * so a moved tag cannot change what is fetched. Update both together with the packages.
  */
 export const LIBRARY_RELEASE = {
-  version: "0.10.71",
-  commit: "1bb0d41654b286e1db86226da16dc895c3d35a6f",
+  version: "0.10.72",
+  commit: "892602e4f8257c95a00a553315ca3e09bec647e4",
 } as const;
 export const LIBRARY_REF = `v${LIBRARY_RELEASE.version}`;
 

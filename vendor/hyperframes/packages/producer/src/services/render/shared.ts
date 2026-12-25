@@ -49,6 +49,7 @@ import {
   type ParallelProgress,
   type ParallelWorkerPhaseDiagnostic,
   type VideoElement,
+  shownFile,
 } from "@hyperframes/engine";
 import type { CompiledComposition } from "../htmlCompiler.js";
 import { defaultLogger, type ProducerLogger } from "../../logger.js";
@@ -183,7 +184,9 @@ export function writeCompiledArtifacts(
   for (const [srcPath, html] of compiled.subCompositions) {
     const outPath = join(compileDir, srcPath);
     if (!isPathInside(outPath, compileDir)) {
-      console.warn(`[Render] Skipping sub-composition with unsafe path: ${terminalText(srcPath)}`);
+      console.warn(
+        `[Render] Skipping sub-composition with unsafe path: ${terminalText(shownFile(srcPath))}`,
+      );
       continue;
     }
     mkdirSync(dirname(outPath), { recursive: true });
@@ -200,7 +203,7 @@ export function writeCompiledArtifacts(
     const outPath = resolve(join(compileDir, relativePath));
     if (!isPathInside(outPath, compileDir)) {
       console.warn(
-        `[Render] Skipping external asset with unsafe path: ${terminalText(relativePath)}`,
+        `[Render] Skipping external asset with unsafe path: ${terminalText(shownFile(relativePath))}`,
       );
       continue;
     }

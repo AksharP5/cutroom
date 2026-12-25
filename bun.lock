@@ -27,7 +27,7 @@
         "acorn-walk": "8.3.5",
         "gsap": "3.15.0",
         "hono": "4.13.17",
-        "hyperframes": "0.10.71",
+        "hyperframes": "0.10.72",
         "lightningcss": "1.33.0",
         "linkedom": "0.18.12",
         "parse5": "8.1.1",
@@ -54,12 +54,12 @@
     },
     "vendor/@hyperframes/core": {
       "name": "@hyperframes/core",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@chenglou/pretext": "^0.0.5",
-        "@hyperframes/lint": "0.10.71",
-        "@hyperframes/parsers": "0.10.71",
-        "@hyperframes/studio-server": "0.10.71",
+        "@hyperframes/lint": "0.10.72",
+        "@hyperframes/parsers": "0.10.72",
+        "@hyperframes/studio-server": "0.10.72",
         "acorn": "^8.17.0",
         "linkedom": "0.18.12",
         "postcss": "^8.5.8",
@@ -71,12 +71,12 @@
     },
     "vendor/@hyperframes/engine": {
       "name": "@hyperframes/engine",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@hono/node-server": "^2.1.6",
-        "@hyperframes/core": "^0.10.71",
-        "@hyperframes/parsers": "^0.10.71",
-        "@hyperframes/share": "^0.10.71",
+        "@hyperframes/core": "^0.10.72",
+        "@hyperframes/parsers": "^0.10.72",
+        "@hyperframes/share": "^0.10.72",
         "hono": "^4.13.16",
         "linkedom": "0.18.12",
         "puppeteer": "~25.13.0",
@@ -86,9 +86,9 @@
     },
     "vendor/@hyperframes/lint": {
       "name": "@hyperframes/lint",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
-        "@hyperframes/parsers": "0.10.71",
+        "@hyperframes/parsers": "0.10.72",
         "acorn": "^8.17.0",
         "acorn-walk": "^8.3.5",
         "htmlparser2": "^10.1.0",
@@ -100,7 +100,7 @@
     },
     "vendor/@hyperframes/parsers": {
       "name": "@hyperframes/parsers",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@babel/parser": "^7.27.0",
         "acorn": "^8.17.0",
@@ -114,15 +114,15 @@
     },
     "vendor/@hyperframes/producer": {
       "name": "@hyperframes/producer",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
         "@hono/node-server": "^2.1.6",
-        "@hyperframes/core": "0.10.71",
-        "@hyperframes/engine": "0.10.71",
-        "@hyperframes/lint": "0.10.71",
-        "@hyperframes/parsers": "0.10.71",
-        "@hyperframes/share": "0.10.71",
-        "@hyperframes/studio-server": "0.10.71",
+        "@hyperframes/core": "0.10.72",
+        "@hyperframes/engine": "0.10.72",
+        "@hyperframes/lint": "0.10.72",
+        "@hyperframes/parsers": "0.10.72",
+        "@hyperframes/share": "0.10.72",
+        "@hyperframes/studio-server": "0.10.72",
         "hono": "^4.13.16",
         "linkedom": "0.18.12",
         "postcss": "^8.4.0",
@@ -138,9 +138,9 @@
     },
     "vendor/@hyperframes/share": {
       "name": "@hyperframes/share",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
-        "@hyperframes/parsers": "0.10.71",
+        "@hyperframes/parsers": "0.10.72",
         "acorn": "^8.17.0",
         "acorn-walk": "^8.3.5",
         "css-tree": "^3.2.1",
@@ -150,11 +150,11 @@
     },
     "vendor/@hyperframes/studio-server": {
       "name": "@hyperframes/studio-server",
-      "version": "0.10.71",
+      "version": "0.10.72",
       "dependencies": {
-        "@hyperframes/core": "0.10.71",
-        "@hyperframes/parsers": "0.10.71",
-        "@hyperframes/share": "0.10.71",
+        "@hyperframes/core": "0.10.72",
+        "@hyperframes/parsers": "0.10.72",
+        "@hyperframes/share": "0.10.72",
         "hono": "^4.13.16",
         "linkedom": "0.18.12",
         "parse5": "8.1.1",
@@ -816,7 +816,7 @@
 
     "http-errors": ["http-errors@2.0.1", "", { "dependencies": { "depd": "~2.0.0", "inherits": "~2.0.4", "setprototypeof": "~1.2.0", "statuses": "~2.0.2", "toidentifier": "~1.0.1" } }, "sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ=="],
 
-    "hyperframes": ["hyperframes@0.10.71", "", { "dependencies": { "@hono/node-server": "^2.1.6", "@puppeteer/browsers": "^3.2.2", "acorn": "^8.17.0", "adm-zip": "^0.6.1", "citty": "^0.2.1", "compare-versions": "^6.1.1", "css-tree": "^3.2.1", "debug": "^4.4.0", "esbuild": "^0.28.2", "fontkit": "^2.0.4", "giget": "^3.2.0", "hono": "^4.13.16", "ignore": "^5.3.2", "open": "^10.0.0", "postcss": "^8.5.8", "puppeteer-core": "^25.10.0", "undici": "8.13.0", "yauzl": "^3.4.0", "yazl": "^3.3.1" }, "optionalDependencies": { "sharp": "^0.35.5" }, "bin": { "hyperframes": "bin/hyperframes.mjs", "hyperframes-localize-fonts": "bin/hyperframes-localize-fonts.mjs" } }, "sha512-LeD7THFMt92dHUHSiJYedyJzoiRC6IEWNtOKfRvJKSoW9zc1Y4xffQZZ+DYQovKNmLAEoVEtcRjwgo9BDu9FOg=="],
+    "hyperframes": ["hyperframes@0.10.72", "", { "dependencies": { "@hono/node-server": "^2.1.6", "@puppeteer/browsers": "^3.2.2", "acorn": "^8.17.0", "adm-zip": "^0.6.1", "citty": "^0.2.1", "compare-versions": "^6.1.1", "css-tree": "^3.2.1", "debug": "^4.4.0", "esbuild": "^0.28.2", "fontkit": "^2.0.4", "giget": "^3.2.0", "hono": "^4.13.16", "ignore": "^5.3.2", "open": "^10.0.0", "postcss": "^8.5.8", "puppeteer-core": "^25.10.0", "undici": "8.13.0", "yauzl": "^3.4.0", "yazl": "^3.3.1" }, "optionalDependencies": { "sharp": "^0.35.5" }, "bin": { "hyperframes": "bin/hyperframes.mjs", "hyperframes-localize-fonts": "bin/hyperframes-localize-fonts.mjs" } }, "sha512-fg4qu+2oPdLOMvvwcFcTMDoI7BZZ5ABA3tNRoN8bJWoPNmdwUs1YeNZLmWlOo0hOBkF+QxeH/UBsTWkHH6mFtw=="],
 
     "iconv-lite": ["iconv-lite@0.7.3", "", { "dependencies": { "safer-buffer": ">= 2.1.2 < 3.0.0" } }, "sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ=="],
 
