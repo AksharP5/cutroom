@@ -1,9 +1,5 @@
 import { posix } from "node:path";
-import { parseFpsWithDefault } from "@hyperframes/core";
-import {
-  fileContentVersion,
-  parseSourceDocument,
-} from "@hyperframes/studio-server";
+import { fileContentVersion } from "@hyperframes/studio-server";
 import type { FileMutationInput } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { CaptionLayoutSchema, captionText } from "../../shared/captions";
@@ -238,30 +234,6 @@ export function captionsFrame(
 }
 
 type CompositionFrame = { fps: Fps } & ReturnType<typeof captionsFrame>;
-
-/** What a composition's root says about its frame and length, as captions need them. */
-export function compositionFrame(html: string) {
-  const root = parseSourceDocument(html).document.querySelector(
-    "[data-composition-id]",
-  );
-  const fps = parseFpsWithDefault(root?.getAttribute("data-fps") ?? undefined);
-  if (!root || !fps.ok)
-    throw new HttpError(
-      422,
-      "Captions need a composition with a valid frame rate.",
-    );
-  const size = (name: string) => {
-    const value = Number(root.getAttribute(name));
-    return Number.isFinite(value) && value > 0 ? value : null;
-  };
-  // Without a usable size, captions lay out for 1920 x 1080; without a length, to their last line.
-  return {
-    fps: fps.value,
-    width: size("data-width") ?? 1920,
-    height: size("data-height") ?? 1080,
-    duration: size("data-duration") ?? Infinity,
-  };
-}
 
 /** Caption words whose text differs from the transcript's, by word id. */
 export function captionEdits(
@@ -813,7 +785,7 @@ export function captionsView(
     layout: captionLayout(placed.captions, placed.frame),
     stale,
     handEdits: handEdits(pieces, transcript, timeline, composition, html),
-    cues: transcriptCues([placed]),
+    cues: transcriptCues(pieces),
     edits: Object.fromEntries(edits),
     wordTransforms: placed.captions.wordTransforms,
     ...(notice && { notices: [notice] }),
