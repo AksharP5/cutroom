@@ -319,7 +319,7 @@ Undo and redo are one history for the whole project, as with scenes. A step that
 
 ### Library
 
-The Library tab in the Media panel's header, or Ctrl+6, lists HyperFrames' blocks and components: blocks are scenes with their own length, such as lower thirds, transitions, title cards and charts; components are effects and text treatments that run 3 seconds once placed. The list is the HyperFrames registry at Cutroom's pinned release. It loads when the tab first opens, then is saved and works offline.
+The Library tab in the Media panel's header, or Ctrl+6, lists HyperFrames' blocks and components: blocks are scenes with their own length, such as lower thirds, transitions, title cards and charts; components are effects and text treatments that run 3 seconds once placed. Transitions holds the items that play over a cut in your own footage. Demos, marked Demo in the list, are the other items HyperFrames calls transitions: they play scenes of their own over the picture, or draw nothing until code drives them. The list is the HyperFrames registry at Cutroom's pinned release. It loads when the tab first opens, then is saved and works offline.
 
 To find an item:
 
@@ -334,7 +334,7 @@ To place it:
 - **Over the picture:** choose Place on top in its menu or in the viewer's head, or press F12 with it in the source viewer. It goes over the picture at the playhead: on the first free video track above the video destination and above any video or image showing there, or on a new track at the top, so a lower third or title never cuts the footage under it or hides behind footage over it. Where captions show, it goes [under them](#captions). The playhead stays, or waits on the graphic when it opens on its words.
 - **Like footage:** Insert and Overwrite in the viewer's head, F9 and F10, or a drag from its picture place the item, or its marked part, like footage.
 - **From the list:** drag a row onto a video track, or choose Insert at playhead or Overwrite at playhead, to place it on the video destination itself.
-- **On a cut:** a Transitions item dropped within 8 pixels of a cut is centred on the cut on the track above, so it plays over both clips.
+- **On a cut:** a Transitions item dropped within 8 pixels of a cut goes on the track above and plays over both clips, with its fullest moment on the cut.
 
 Cutroom copies the item's files into the project's `compositions/` and asset folders and places one scene clip, as one undo step named "Added … from the HyperFrames library"; the row reads "Adding" until it lands. If you haven't pressed a key or clicked since asking, the new clip is selected, and one with words to type opens the inspector on its Scene variables with the first one ready for typing, the playhead waiting where the graphic is fully on, so a lower third's name is the next thing you type and the viewer shows it. A first download can take a few seconds; if you pressed a key or clicked anything meanwhile, such as typing in the agent chat, stepping the playhead, starting playback or editing another clip, the clip is only placed, and your focus, playhead and selection stay as you left them.
 
