@@ -362,6 +362,7 @@ function rippleDiff(
       .map(({ id }) => id),
   );
   const shiftedClipIds = new Set<string>();
+  const unchangedClipIds = new Set<string>();
   const shiftedByDelta = new Map<number, number>();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
   const movement: Movement = { ripples, splits: [], removed: [] };
@@ -384,6 +385,13 @@ function rippleDiff(
       continue;
     }
     const delta = next.start - prev.start;
+    // Track mixing writes a route on every clip with sound, which is not a change to the clip.
+    if (
+      (prev.kind === "audio" || prev.kind === "voiceover") &&
+      !namedClipIds.has(prev.id) &&
+      (prev === next || Bun.deepEquals(prev, next))
+    )
+      unchangedClipIds.add(prev.id);
     if (
       delta !== 0 &&
       !namedClipIds.has(prev.id) &&
@@ -411,6 +419,7 @@ function rippleDiff(
 
   return {
     shiftedClipIds,
+    unchangedClipIds,
     cutClipIds,
     frames: [...cutFrames].sort((a, b) => a - b),
     movement:
@@ -1302,6 +1311,7 @@ export function createTimelineRoutes(
       shiftedClipIds: diff.shiftedClipIds.size
         ? diff.shiftedClipIds
         : undefined,
+      unchangedClipIds: diff.unchangedClipIds,
       // A bed or grade the ripple only cut is marked by its cut frame, not its whole length.
       cutClipIds: diff.cutClipIds,
       movement: diff.movement,
@@ -2104,6 +2114,7 @@ export function createTimelineRoutes(
               marks: prepared.marks,
               movement: prepared.movement,
               shiftedClipIds: prepared.shiftedClipIds,
+              unchangedClipIds: prepared.unchangedClipIds,
               cutClipIds: prepared.cutClipIds,
             },
           };
@@ -2116,6 +2127,7 @@ export function createTimelineRoutes(
           marks: (result) => result.marks,
           movement: (result) => result.movement,
           shiftedClipIds: (result) => result.shiftedClipIds,
+          unchangedClipIds: (result) => result.unchangedClipIds,
           cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,
         },
