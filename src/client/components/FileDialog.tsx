@@ -47,7 +47,9 @@ export function FileDialog({
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
-  const [path, setPath] = useState(initialPath);
+  /** A new object each time, so Go reads the same folder again. */
+  const [request, setRequest] = useState({ path: initialPath });
+  const { path } = request;
   const [input, setInput] = useState(initialPath);
   const [directoryState, setDirectoryState] = useState<DirectoryState>({
     status: "loading",
@@ -60,6 +62,7 @@ export function FileDialog({
   const [selected, setSelected] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
+    const { path } = request;
     setDirectoryState({ status: "loading", path });
     setSelected(null);
     void api(`/browse?path=${encodeURIComponent(path)}`, directorySchema)
@@ -80,7 +83,7 @@ export function FileDialog({
     return () => {
       cancelled = true;
     };
-  }, [path]);
+  }, [request]);
 
   return (
     <Modal title={title} onClose={onClose} wide>
@@ -88,7 +91,7 @@ export function FileDialog({
         className="file-location"
         onSubmit={(event) => {
           event.preventDefault();
-          setPath(input);
+          setRequest({ path: input });
         }}
       >
         <button
@@ -99,7 +102,7 @@ export function FileDialog({
           disabled={
             !directory || directory.path === directory.parent || loading
           }
-          onClick={() => directory && setPath(directory.parent)}
+          onClick={() => directory && setRequest({ path: directory.parent })}
         >
           <ArrowUp />
         </button>
@@ -134,7 +137,9 @@ export function FileDialog({
               }
               className={`file-row ${selected === entry.path ? "selected" : ""}`}
               onClick={() =>
-                entry.directory ? setPath(entry.path) : setSelected(entry.path)
+                entry.directory
+                  ? setRequest({ path: entry.path })
+                  : setSelected(entry.path)
               }
               onDoubleClick={() => !entry.directory && onSelect(entry.path)}
             >
