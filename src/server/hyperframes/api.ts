@@ -116,7 +116,7 @@ import {
   thumbnailRendererVersion,
 } from "./thumbnails";
 import { LIBRARY_RELEASE } from "../library/registry";
-import { STAGING_PREFIX, createRenderWorkers } from "./jobs";
+import { STAGING_PREFIX, createRenderWorkers, heldCaptions } from "./jobs";
 import { createRenderIndex, projectOutputs } from "./renders";
 import { renderCacheConfig } from "./renderCache";
 import type { ExportRequest } from "./jobs";
@@ -130,7 +130,12 @@ import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
 import { exportResolve } from "../resolve/export";
 import { createResolveJobs } from "../resolve/jobs";
-import { layerHtml, layerSources } from "../resolve/layers";
+import {
+  isScene,
+  layerHtml,
+  layerProgress,
+  layerSources,
+} from "../resolve/layers";
 import { previewPolicy } from "./isolation";
 import { APP_STATE_DIR, previewTimingPolicy } from "./previewTimingPolicy";
 import {
@@ -830,6 +835,8 @@ export function createHyperframesApi(
             }
             // Ramp runs the viewer already made are shared, and kept until the package is written.
             const pins = media?.rampPins();
+            /** The frames each layer draws. */
+            let drawn: number[] | undefined;
             const result = await exportResolve(
               {
                 project,
@@ -862,10 +869,28 @@ export function createHyperframesApi(
                     }
                   : undefined,
                 // Each layer is an ordinary MOV render job, so the editor shows its progress.
-                render: async (layer, output, index, total, scenesHeard) => {
-                  const stage = `Rendering layer ${index + 1} of ${total}`;
+                render: async (layer, output, index, layers, scenesHeard) => {
+                  const stage = `Rendering layer ${index + 1} of ${layers.length}`;
+                  drawn ??= await Promise.all(
+                    layers.map(async (each) => {
+                      const { clips, start, end } = each;
+                      const scenes = new Set(
+                        clips.filter(isScene).map(({ id }) => id),
+                      );
+                      const held =
+                        clips.some(({ captions }) => captions) &&
+                        (await heldCaptions(
+                          layerHtml(parsed, each, scenes),
+                          project.path,
+                          undefined,
+                          { start, end },
+                          timeline.fps,
+                        ));
+                      return held ? held.frames.length : end - start;
+                    }),
+                  );
                   const progress = (percent: number) =>
-                    5 + (90 * (index + percent / 100)) / total;
+                    layerProgress(drawn!, index, percent);
                   update(stage, progress(0));
                   const started = await layerSources.run(
                     {
