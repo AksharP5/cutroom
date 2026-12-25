@@ -5656,9 +5656,7 @@ const shortensThrough = (
   clip.kind === "image" ||
   (clip.kind === "composition" &&
     !(clip.src !== null && footageScenes?.includes(clip.src))) ||
-  (clip.kind === "element" &&
-    !clip.adjustment &&
-    (clip.text !== null || clip.textPreview || !clip.holdsFootage));
+  (clip.kind === "element" && !clip.adjustment && !clip.holdsFootage);
 
 type RangeShortening = {
   ids: ReadonlySet<string>;

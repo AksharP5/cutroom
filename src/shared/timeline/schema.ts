@@ -443,7 +443,7 @@ export const ClipSchema = z.object({
     .literal(true)
     .optional()
     .describe(
-      "Set on an element that plays video or audio inside it. When it has no text, a ripple cuts it as it cuts footage",
+      "Set on an element that holds a video or sound. A ripple cuts it as it cuts footage, and shortens other elements in place",
     ),
   /** Static inline opacity; null leaves the authored stylesheet in control. */
   opacity: opacity.nullable(),

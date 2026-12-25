@@ -3405,6 +3405,7 @@ test("ripple cuts scenes that play footage, however deep, and shortens the rest"
         ),
         '  <div id="shape" class="clip" data-start="0" data-duration="10" data-track-index="6"></div>',
         '  <div id="framed" class="clip" data-start="0" data-duration="10" data-track-index="7"><video src="shot.mp4" muted></video></div>',
+        '  <div id="named" class="clip" data-start="0" data-duration="10" data-track-index="8"><video src="shot.mp4" muted></video><p>Ada</p></div>',
       ].join("\n"),
     );
     const files = {
@@ -3475,10 +3476,11 @@ test("ripple cuts scenes that play footage, however deep, and shortens the rest"
         .filter((clip) => clip.track === track)
         .map(({ start, duration }) => [start, duration]);
     expect(onTrack(6)).toEqual([[0, 270]]);
-    expect(onTrack(7)).toEqual([
-      [0, 60],
-      [60, 210],
-    ]);
+    for (const track of [7, 8])
+      expect(onTrack(track)).toEqual([
+        [0, 60],
+        [60, 210],
+      ]);
 
     const two = await cut([
       {
