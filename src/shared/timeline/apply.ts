@@ -2994,7 +2994,7 @@ function run(
             }),
             ...(command.enabled !== undefined && { enabled: command.enabled }),
             ...(command.muted !== undefined && { muted: command.muted }),
-            ...(command.solo !== undefined && { solo: command.solo }),
+            solo: kind === "audio" && (command.solo ?? current.solo),
             ...(command.volume !== undefined && { volume: command.volume }),
             ...(command.fx !== undefined && {
               fx: buildFxChain(current.fx, command.fx),
