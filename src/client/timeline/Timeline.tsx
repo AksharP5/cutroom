@@ -954,31 +954,40 @@ const FLASH_MS = 600;
  * The switches whose setting just changed, as `index:setting`. A header shows its default-state
  * buttons only while pointed at or focused, so a toggle from the menu would otherwise go unseen.
  */
-function useSwitchFlash(rows: readonly Row[]) {
-  const previous = useRef(new Map<number, Track>());
+function useSwitchFlash(rows: readonly Row[], timeline: string) {
+  const previous = useRef({ timeline, tracks: new Map<number, Track>() });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [flash, setFlash] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
+    // Another timeline's tracks are not these ones changed.
+    const before =
+      previous.current.timeline === timeline
+        ? previous.current.tracks
+        : new Map<number, Track>();
     const changed = rows.flatMap(({ track }) => {
-      const before = previous.current.get(track.index);
-      return before
+      const was = before.get(track.index);
+      return was
         ? TRACK_SWITCHES.filter(
-            (setting) => before[setting] !== track[setting],
+            (setting) => was[setting] !== track[setting],
           ).map((setting) => `${track.index}:${setting}`)
         : [];
     });
-    previous.current = new Map(rows.map(({ track }) => [track.index, track]));
+    previous.current = {
+      timeline,
+      tracks: new Map(rows.map(({ track }) => [track.index, track])),
+    };
     if (!changed.length) return;
     setFlash(new Set(changed));
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setFlash(new Set()), FLASH_MS);
-  }, [rows]);
+  }, [rows, timeline]);
   useEffect(() => () => clearTimeout(timer.current), []);
   return (track: Track, setting: (typeof TRACK_SWITCHES)[number]) =>
     flash.has(`${track.index}:${setting}`) || undefined;
 }
 
 const TrackHeads = memo(function TrackHeads({
+  timeline,
   rows,
   destinations,
   onDestination,
@@ -991,6 +1000,8 @@ const TrackHeads = memo(function TrackHeads({
   resize,
   onHeight,
 }: {
+  /** Which timeline the rows are of. */
+  timeline: string;
   rows: readonly Row[];
   destinations: TimelineProps["destinations"];
   onDestination: TimelineProps["onDestination"];
@@ -1003,7 +1014,7 @@ const TrackHeads = memo(function TrackHeads({
   resize: ReturnType<typeof useTrackResize>;
   onHeight(row: Row, height: number): void;
 }) {
-  const flashing = useSwitchFlash(rows);
+  const flashing = useSwitchFlash(rows, timeline);
   return rows.map((row) => {
     const { track, id, top, height } = row;
     const roleLabel =
@@ -2449,6 +2460,7 @@ export function Timeline({
             }}
           >
             <TrackHeads
+              timeline={`${source.projectId}/${source.composition}`}
               rows={headRows}
               destinations={destinations}
               onDestination={onDestination}
