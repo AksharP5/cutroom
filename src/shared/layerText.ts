@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { canonicalText } from "./timeline/schema";
+import { CommandBatchSchema, canonicalText } from "./timeline/schema";
 
 export const LayerTextQuerySchema = z.object({
   composition: z.string().default("index.html"),
@@ -9,6 +9,7 @@ export const LayerTextQuerySchema = z.object({
 export const LayerTextUpdateSchema = LayerTextQuerySchema.extend({
   expectedVersion: z.string().min(1),
   layerId: z.string().min(1),
+  noteId: CommandBatchSchema.shape.noteId,
   text: z
     .string()
     .max(20_000)
