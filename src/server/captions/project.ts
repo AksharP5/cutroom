@@ -59,8 +59,11 @@ import type { CaptionsFrame, TimedWord } from "./captions";
 /** The track kind HyperFrames Studio and lint read on a captions host. */
 export const CAPTIONS_TRACK_KIND = "captions";
 
-/** Less of a word than this on the timeline is not heard, so it is not captioned. */
-const SLIVER = 0.05;
+/**
+ * What a cut left of a word is not heard, so it is not captioned: under this many seconds, and
+ * under this share of the word. A short word that plays whole, such as "a", always is.
+ */
+const SLIVER = { seconds: 0.05, share: 0.25 };
 
 /** A captions clip in a composition and the file it plays. */
 export interface PlacedCaptions {
@@ -275,7 +278,8 @@ const playedWords = (
       word.cut ||
       word.timelineStart === null ||
       word.timelineEnd === null ||
-      word.timelineEnd - word.timelineStart < SLIVER
+      word.timelineEnd - word.timelineStart <
+        Math.min(SLIVER.seconds, (word.end - word.start) * SLIVER.share)
         ? []
         : [
             {

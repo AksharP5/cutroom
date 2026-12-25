@@ -130,6 +130,56 @@ test("adding captions is named for the step in Changes, not as a composition edi
   }
 });
 
+test("captions keep short words, at double speed too, and leave out what a cut left of one", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words: [
+          { id: "w1", text: "It", start: 1, end: 1.045 },
+          { id: "w2", text: "costs", start: 1.05, end: 1.4 },
+          { id: "w3", text: "a", start: 1.4, end: 1.43 },
+          { id: "w4", text: "lot.", start: 1.43, end: 2 },
+          { id: "w5", text: "Gone.", start: 4, end: 4.6 },
+        ],
+      }),
+    );
+    const generate = async () =>
+      CaptionsViewSchema.parse(
+        await json("/captions", "POST", {
+          action: "generate",
+          transcriptId: transcript.id,
+        }),
+      ).cues.map(({ text }) => text);
+    const path = join(project.path, "index.html");
+    expect(await generate()).toEqual(["It costs a lot.", "Gone."]);
+    await writeFile(
+      path,
+      (await readFile(path, "utf8")).replace(
+        'data-start="0" data-duration="12"',
+        'data-start="0" data-duration="6" data-playback-rate="2"',
+      ),
+    );
+    expect(await generate()).toEqual(["It costs a lot.", "Gone."]);
+    await writeFile(
+      path,
+      source
+        .replace(
+          'data-duration="12" data-track',
+          'data-duration="3" data-track',
+        )
+        .replace(
+          "</main>",
+          '<video id="scrap" class="clip" src="talk.mp4" data-start="3" data-duration="0.033333" data-media-start="4.283333" data-track-index="0"></video></main>',
+        ),
+    );
+    expect(await generate()).toEqual(["It costs a lot."]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("captions follow script cuts in the same undo step, and keep a corrected word", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
