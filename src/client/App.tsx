@@ -594,8 +594,9 @@ export function App() {
     projectOpening.current = operation;
     const gone = await folderGone(next.id);
     if (projectOpening.current !== operation) return;
-    if (gone) setLost(next);
-    else openProject(next);
+    if (!gone) return openProject(next);
+    projectOpening.current = null;
+    setLost(next);
   }
   async function removeProject(item: Project) {
     const gone = await folderGone(item.id);
