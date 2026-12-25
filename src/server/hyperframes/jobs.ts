@@ -281,7 +281,7 @@ async function processGroupExited(pid: number, timeoutMs: number) {
   );
 }
 
-async function pinnedLibraries(
+export async function pinnedLibraries(
   html: string,
   projectDir: string,
   sources: Record<string, string> | undefined,
