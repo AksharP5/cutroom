@@ -8,6 +8,7 @@ import { z } from "zod";
 import { TimelineSettingsSchema } from "./timeline/schema";
 import { JobStateSchema } from "./jobs";
 import { CaptionHandEditSchema } from "./captions";
+import { NearbyCaptionsSchema } from "./captionLines";
 
 export const PROJECT_DOCUMENT_PATH = "cutroom.json";
 
@@ -136,6 +137,7 @@ export const TranscriptEditSchema = TranscriptViewSchema.extend({
     }),
   ),
   notices: z.array(z.string()).optional(),
+  nearbyCaptions: NearbyCaptionsSchema.optional(),
   /** The pauses Tighten kept, because a clip over them can't be cut there. */
   left: z.number().optional(),
 });
