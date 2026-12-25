@@ -24,6 +24,7 @@ import { importSocketPath } from "../src/local/mediaImport";
 import { connectLocalServer, requestStop } from "../src/local/server";
 import type { LocalServer } from "../src/local/server";
 import { createLifetime } from "../src/server/lifetime";
+import { STREAM_GONE } from "../src/shared/eventStream";
 
 const repository = resolve(import.meta.dir, "..");
 const idle = {
@@ -38,6 +39,28 @@ const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
+
+function openTab(
+  baseUrl: string,
+  path: string,
+  origin: string | null = baseUrl,
+) {
+  const headers = origin === null ? {} : { origin };
+  // Bun's own option, which the browser's type leaves out.
+  const socket: WebSocket = Reflect.construct(WebSocket, [
+    `${baseUrl.replace("http", "ws")}${path}`,
+    { headers },
+  ]);
+  return {
+    socket,
+    heard: new Promise<unknown>((resolve) => {
+      socket.onmessage = ({ data }) => resolve(data);
+    }),
+    ended: new Promise<number>((resolve) => {
+      socket.onclose = ({ code }) => resolve(code);
+    }),
+  };
+}
 
 async function workspace() {
   const home = await mkdtemp(join(tmpdir(), "cutroom-shared-"));
@@ -154,8 +177,28 @@ test("the server stops itself once nobody is connected, and only the local socke
   await window.stop();
   await Bun.sleep(1_500);
   expect(await answers(baseUrl)).toBe(true);
+  const tab = openTab(baseUrl, "/api/cutroom/events");
+  await tab.heard;
   await home.body?.cancel();
+  await Bun.sleep(1_500);
+  expect(await answers(baseUrl)).toBe(true);
+  tab.socket.close();
   expect(await gone(baseUrl)).toBe(true);
+}, 30_000);
+
+test("only Cutroom's own pages follow its events over a WebSocket", async () => {
+  const { baseUrl, env } = await workspace();
+  await connectLocalServer({ root: repository, baseUrl, env });
+  const events = "/api/cutroom/events";
+  expect(await openTab(baseUrl, events).heard).toBe(
+    "event: ready\ndata: {}\n\n",
+  );
+  for (const origin of ["https://example.com", "null", null])
+    expect(await openTab(baseUrl, events, origin).ended).toBe(1006);
+  // A project that is gone ends the stream for good, so its tab does not keep asking.
+  expect(
+    await openTab(baseUrl, "/api/cutroom/projects/none/events").ended,
+  ).toBe(STREAM_GONE);
 }, 30_000);
 
 test.skipIf(process.platform !== "linux").each(["is killed", "leaves"])(

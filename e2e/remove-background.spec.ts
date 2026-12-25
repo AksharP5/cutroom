@@ -338,45 +338,45 @@ test("a cutout shows when its job ends, even if its matte was listed first", asy
   page,
   request,
 }) => {
+  type Status = {
+    observation: number;
+    jobs: { id: string; status: string }[];
+    mattes: object[];
+  };
   // The server can list a finished matte while its job still reads as running.
-  await page.addInitScript(() => {
-    if (window !== top) return;
-    type Status = {
-      observation: number;
-      jobs: { id: string; status: string }[];
-      mattes: object[];
-    };
-    const listen = EventSource.prototype.addEventListener as (
-      this: EventSource,
-      type: string,
-      listener: (event: MessageEvent<string>) => void,
-    ) => void;
-    EventSource.prototype.addEventListener = function (
-      this: EventSource,
-      type: string,
-      listener: (event: MessageEvent<string>) => void,
-    ) {
-      if (type !== "matte") return listen.call(this, type, listener);
-      let running: Status["jobs"] = [];
-      listen.call(this, type, (event) => {
-        const status = JSON.parse(event.data) as Status;
+  let running: Status["jobs"] = [];
+  let ended = false;
+  await page.routeWebSocket(/\/projects\/[^/]+\/events/, (socket) => {
+    let text = "";
+    socket.connectToServer().onMessage((message) => {
+      const events = (text + message).split("\n\n");
+      text = events.pop() ?? "";
+      for (const event of events) {
+        const send = (sent: string) => socket.send(`${sent}\n\n`);
+        const data = /^data: (.*)$/m.exec(event)?.[1];
+        if (!data || !/^event: matte$/m.test(event)) {
+          send(event);
+          continue;
+        }
+        const status = JSON.parse(data) as Status;
         if (!status.mattes.length) {
           running = status.jobs.filter((job) => job.status === "running");
-          return listener(event);
+          send(event);
+          continue;
         }
-        if (status.jobs.some((job) => job.status === "running")) return;
+        if (status.jobs.some((job) => job.status === "running")) continue;
         const early = {
           ...status,
           observation: status.observation - 1,
           jobs: running,
         };
-        listener(new MessageEvent(type, { data: JSON.stringify(early) }));
+        send(event.replace(data, () => JSON.stringify(early)));
         setTimeout(() => {
-          listener(event);
-          document.documentElement.dataset.matteEnded = "";
+          send(event);
+          ended = true;
         }, 2_000);
-      });
-    } as typeof EventSource.prototype.addEventListener;
+      }
+    });
   });
   const project = await projectWithSubject(request, { behind: true });
   await page.goto("/#project/" + project.id);
@@ -386,9 +386,7 @@ test("a cutout shows when its job ends, even if its matte was listed first", asy
     "data-pipeline",
     "on",
   );
-  await expect(page.locator("html[data-matte-ended]")).toBeAttached({
-    timeout: 30_000,
-  });
+  await expect.poll(() => ended, { timeout: 30_000 }).toBe(true);
   await expect
     .poll(async () => near((await viewerPixels(page))[1]!, lower))
     .toBe(true);

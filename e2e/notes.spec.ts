@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { routeEvents, snapshotEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { shownFrames } from "./timeline-picks";
@@ -508,13 +509,10 @@ for (const finishCapture of [true, false]) {
       await page.route("**/api/cutroom/agents/sessions", (route) =>
         route.fulfill({ status: 201, json: session }),
       );
-      await page.route(
+      await routeEvents(
+        page,
         `**/api/cutroom/agents/sessions/${session.id}/events`,
-        (route) =>
-          route.fulfill({
-            contentType: "text/event-stream",
-            body: `data: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-          }),
+        snapshotEvent(session),
       );
       const submitted = Promise.withResolvers<unknown>();
       await page.route(
