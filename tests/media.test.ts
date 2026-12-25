@@ -191,6 +191,60 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   15000,
 );
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a file's sound can be read in parts while the whole is still being made",
+  async () => {
+    const fixture = await projectFixture();
+    const media = createMediaService();
+    const made = createMediaRoutes(fixture.store, media);
+    // A service whose whole file never comes.
+    const making = createMediaRoutes(fixture.store, {
+      ...media,
+      request: async (...args) => ({
+        ...(await media.request(...args)),
+        artifact: undefined,
+        state: { status: "running", progress: 0 },
+      }),
+    });
+    try {
+      const project = await fixture.store.create({ name: "Long sound" });
+      // The sound starts half a second into the file.
+      await ffmpeg([
+        ...["-f", "lavfi", "-i", "color=size=64x64:rate=10:duration=9"],
+        ...["-itsoffset", "0.5", "-f", "lavfi", "-i"],
+        "aevalsrc=0.4*sin(2*PI*(300*t+40*t*t)):s=44100:d=8",
+        ...["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"],
+        join(project.path, "talk.mp4"),
+      ]);
+      const url = `/projects/${project.id}/media/pcm?path=talk.mp4`;
+      const whole = await (await ready(() => made.request(url))).bytes();
+      const read = (from: number, to: number) =>
+        making.request(url, { headers: { range: `bytes=${from}-${to}` } });
+      for (const from of [0, 192_000, 576_000]) {
+        const response = await read(from, from + 95_999);
+        expect(response.status).toBe(206);
+        expect(response.headers.get("retry-after")).toBe("1");
+        const part = new Int16Array(await response.arrayBuffer());
+        expect(part.length).toBe(48_000);
+        const same = new Int16Array(whole.slice(from, from + 96_000).buffer);
+        const furthest = part.reduce(
+          (most, value, k) => Math.max(most, Math.abs(value - same[k]!)),
+          0,
+        );
+        // A tenth of the tone's height: a part 1 ms out of place differs by all of it.
+        expect(furthest).toBeLessThan(1300);
+      }
+      // Past the end there is nothing to hear.
+      expect((await (await read(9_600_000, 9_695_999)).bytes()).length).toBe(0);
+      expect((await making.request(url)).status).toBe(202);
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  20_000,
+);
+
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe")).each([
   ["Matroska recording", "recording.mkv", ["-c:a", "pcm_s24le"], 404],
   [
