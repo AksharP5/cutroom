@@ -529,22 +529,26 @@ const graphPath = (path: string) =>
   path.replace(/[\\':]/g, "\\$&").replace(/[\\'[\],;]/g, "\\$&");
 
 /**
- * The grade, drawn as the runtime's shader draws it: on the picture decoded to 8-bit RGB, rounded
- * and with chroma interpolated as the browser decodes it (FFmpeg's default conversion reads half a
- * level darker, which a grade's contrast doubles), through the LUT baked from the grade.
+ * The grade through the LUT baked from it, with chroma interpolated as the browser decodes it.
+ * FFmpeg's fast lookup is the tetrahedral one at 16 bits. The browser grades a picture rounded to 8
+ * bits, whose rounding a contrasty grade multiplies; this one is rounded once, after the grade.
  */
 const gradeLookup = (cube: string) =>
-  `lut3d=file=${graphPath(cube)}:interp=trilinear`;
+  `lut3d=file=${graphPath(cube)}:interp=tetrahedral`;
 
 const decoded = "scale=flags=accurate_rnd+full_chroma_int";
 
-const gradeFilters = (cubes: string[], cutout = false) =>
+const gradeFilters = (cubes: string[], cutout = false) => {
+  const format = cutout ? "format=gbrap" : "format=gbrp";
+  return cubes.length
+    ? [decoded, `${format}16`, ...cubes.map(gradeLookup), format]
+    : [];
+};
+
+/** The grades over a picture already in RGB, which keeps its alpha if it has one. */
+const adjustmentFilters = (cubes: string[]) =>
   cubes.length
-    ? [
-        decoded,
-        cutout ? "format=gbrap" : "format=gbrp",
-        ...cubes.map(gradeLookup),
-      ]
+    ? ["format=gbrp16|gbrap16", ...cubes.map(gradeLookup), "format=gbrp|gbrap"]
     : [];
 
 /**
@@ -1644,8 +1648,8 @@ async function encodePartAttempt(
       adjustments.length || piece.zoom
         ? [...composite, deliveryMatrix, deliveryFormat]
         : [deliveryMatrix, ...format];
-    const yuv = !rgb && !adjustments.length && yuvPlacement(piece, frame);
-    if (yuv) {
+    const yuv = !rgb && yuvPlacement(piece, frame);
+    if (yuv && (!adjustments.length || (yuv.covers && !onto))) {
       const { crop, target, even, covers, whole } = yuv;
       const resized =
         target.width !== crop.width || target.height !== crop.height;
@@ -1665,7 +1669,11 @@ async function encodePartAttempt(
                 ? [`scale=${target.width}:${target.height}:flags=bicubic`]
                 : []),
             ]),
-        ...(covers ? [cropToFrame(target, frame), deliveryFormat] : []),
+        ...(covers ? [cropToFrame(target, frame)] : []),
+        ...(adjustments.length
+          ? [decoded, ...adjustments, deliveryMatrix]
+          : []),
+        ...(covers ? [deliveryFormat] : []),
       ];
       if (covers && !onto)
         return `[${index}:${source.stream}]${[...picture, deliveryTags, ...trim].join(",")}`;
@@ -1753,10 +1761,10 @@ async function encodePartAttempt(
         `color=black:s=${width}x${height}:r=${rate},format=yuv420p,trim=end_frame=1[black${index}]`,
         `[${out}][black${index}][${openMask(piece.mask, frame)}:v]maskedmerge,${deliveryTags}[${composited}]`,
       );
-    const adjustments = piece.adjustmentCubes.map(gradeLookup);
+    const adjustments = adjustmentFilters(piece.adjustmentCubes);
     // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
-    const overTitle = piece.overTitleCubes.map(gradeLookup);
+    const overTitle = adjustmentFilters(piece.overTitleCubes);
     const rgb =
       !!piece.foregrounds &&
       (overTitle.length > 0 ||
@@ -1902,7 +1910,13 @@ async function encodePartAttempt(
   }
   const total = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0);
   // Each piece is tagged BT.709 limited-range 4:2:0, as the capture path writes.
-  const graph = `${chains.join(";")};${pieces.map((_, index) => `[p${index}]`).join("")}concat=n=${pieces.length}:v=1:a=0[v]`;
+  const graph =
+    `${chains.join(";")};${pieces.map((_, index) => `[p${index}]`).join("")}concat=n=${pieces.length}:v=1:a=0[v]`
+      // A graded picture that is delivered at once goes from 16 bits straight to 4:2:0.
+      .replaceAll(
+        /(?<=:interp=tetrahedral),format=gbrp(\|gbrap)?(?=,scale=out_color_matrix)/g,
+        "",
+      );
   const args = partEncoderArgs(
     input.encoder,
     total,
