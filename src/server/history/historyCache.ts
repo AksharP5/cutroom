@@ -10,9 +10,24 @@ type Opened = Promise<ProjectHistory | null>;
 /** A host's histories, one per project folder, opened on first use; a new project at the path gets its own. */
 export function historyCache(open: (projectDir: string) => Opened) {
   const histories = new Map<string, Opened>();
+  /** A moved project's lock stays with the history opened at its old path until that history closes. */
+  const closeMoved = () =>
+    Promise.allSettled(
+      Array.from(histories, async ([projectDir, cached]) => {
+        // One still opening has just checked its folder, and waiting for it would hold up this project.
+        if (Bun.peek.status(cached) !== "fulfilled") return;
+        const opened = await cached;
+        if (!opened?.replacedAtPath()) return;
+        if (histories.get(projectDir) === cached) histories.delete(projectDir);
+        await opened.close();
+      }),
+    );
   const get = async (projectDir: string): Promise<ProjectHistory | null> => {
     let cached = histories.get(projectDir);
-    if (!cached) histories.set(projectDir, (cached = open(projectDir)));
+    if (!cached) {
+      cached = closeMoved().then(() => open(projectDir));
+      histories.set(projectDir, cached);
+    }
     const opened = await cached.catch((error: unknown) => {
       if (histories.get(projectDir) === cached) histories.delete(projectDir);
       throw error;
