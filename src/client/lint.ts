@@ -15,6 +15,8 @@ const fileChangeSchema = z.object({
 /** Timeline switches settle briefly; edits wait until editing pauses so lint stays off the edit path. */
 const OPEN_SETTLE_MS = 400;
 const EDIT_SETTLE_MS = 2_000;
+/** The first check waits this long at most for the preview, which reads the same files as it opens. */
+const PREVIEW_WAIT_MS = 15_000;
 
 /** The open project's HyperFrames lint, shared by everything that shows it. */
 const useLintState = create<{
@@ -23,7 +25,14 @@ const useLintState = create<{
   failure: string | null;
 }>(() => ({ projectId: null, lint: null, failure: null }));
 
-const watchers = new Map<string, { count: number; stop(): void }>();
+const watchers = new Map<
+  string,
+  { count: number; previewShown(): void; stop(): void }
+>();
+
+/** The project's preview is on screen, or will not be, so its first check can start. */
+export const previewSettled = (projectId: string) =>
+  watchers.get(projectId)?.previewShown();
 
 /** The timeline being edited, the one above an open scene. */
 const openTimeline = () => {
@@ -38,8 +47,9 @@ function watch(projectId: string) {
   else {
     useLintState.setState({ projectId, lint: null, failure: null });
     let request = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let opening = true;
     const check = async () => {
+      opening = false;
       // Until the editor knows which timeline it opens, there is nothing to lint in full.
       if (useTimeline.getState().projectId !== projectId) return;
       request.abort();
@@ -69,7 +79,12 @@ function watch(projectId: string) {
         });
       }
     };
-    void check();
+    let timer = setTimeout(() => void check(), PREVIEW_WAIT_MS);
+    const checkIn = (ms: number) => {
+      if (opening) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void check(), ms);
+    };
     const unsubscribe = subscribeProjectEvents(
       projectId,
       "file-change",
@@ -81,8 +96,7 @@ function watch(projectId: string) {
           change.data.path !== PROJECT_DOCUMENT_PATH
         )
           return;
-        clearTimeout(timer);
-        timer = setTimeout(() => void check(), EDIT_SETTLE_MS);
+        checkIn(EDIT_SETTLE_MS);
       },
     );
     // The open timeline is linted in full, so switching timelines lints again, once the switch
@@ -93,13 +107,16 @@ function watch(projectId: string) {
         (previous.projectId !== projectId ||
           (state.parents[0] ?? state.composition) !==
             (previous.parents[0] ?? previous.composition))
-      ) {
-        clearTimeout(timer);
-        timer = setTimeout(() => void check(), OPEN_SETTLE_MS);
-      }
+      )
+        checkIn(OPEN_SETTLE_MS);
     });
     watchers.set(projectId, {
       count: 1,
+      previewShown() {
+        if (!opening) return;
+        clearTimeout(timer);
+        void check();
+      },
       stop() {
         unsubscribe();
         stopTimeline();

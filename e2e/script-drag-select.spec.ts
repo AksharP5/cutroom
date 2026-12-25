@@ -333,6 +333,48 @@ test("Shift+Left and Shift+Right extend the selection one word from the anchor",
   ]);
 });
 
+test("Find steps through whole words, then selects every one to cut in one edit", async ({
+  page,
+  request,
+}) => {
+  const text = ["Um,", "the", "umbrella", "is", "so", "um", "big", "um."];
+  const panel = await openScript(
+    page,
+    request,
+    (index) => text[index]!,
+    text.length,
+    0.5,
+  );
+  await waitForPreview(page);
+  await panel.getByRole("button", { name: "the", exact: true }).click();
+  await page.keyboard.press("Control+f");
+  const field = panel.getByRole("searchbox", { name: "Find in script" });
+  await expect(field).toBeFocused();
+  await page.keyboard.type("um");
+  const count = panel.getByRole("search").getByRole("status");
+  await expect(count).toHaveText("3");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(count).toHaveText("2 of 3");
+  expect(await selectedWords(page)).toEqual(["um"]);
+  await expect(
+    page.getByRole("button", { name: "Current time. Click to type a time." }),
+  ).toHaveText("00:00:02:15");
+  await page.keyboard.press("Shift+Enter");
+  expect(await selectedWords(page)).toEqual(["Um,"]);
+
+  await panel.getByRole("button", { name: "Select all", exact: true }).click();
+  expect(await selectedWords(page)).toEqual(["Um,", "um", "um."]);
+  await expect(panel.getByText("3 words, 1.5 s")).toBeVisible();
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+  await expect(panel.locator(".word-cut")).toHaveText(["Um,", "um", "um."]);
+  await expect(panel.getByText("5 words, 3 cut")).toBeVisible();
+  await field.press("Escape");
+  await expect(field).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(panel.locator(".word-cut")).toHaveCount(0);
+});
+
 test("Undo keeps both ends of a selection when earlier words reappear", async ({
   page,
   request,

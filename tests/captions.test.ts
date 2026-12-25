@@ -600,6 +600,56 @@ test("a razor alone leaves exported subtitles as they were, at 29.97 fps and bet
   }
 });
 
+test("a name misheard throughout is corrected in one undo step, cut words and punctuation included", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const heard = ["Meet", "cutrum.", "Cutrum", "cuts", "“cutrum”", "now"];
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words: words.slice(0, heard.length).map((word, index) => ({
+          ...word,
+          text: heard[index]!,
+        })),
+      }),
+    );
+    const ids = transcript.words.map(({ id }) => id);
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    });
+    const shown = async () =>
+      CaptionsViewSchema.parse(
+        ((await json("/captions")) as { captions: unknown[] }).captions[0],
+      )
+        .cues.map(({ text }) => text)
+        .join(" ");
+    const cut = (action: "cut" | "restore") =>
+      json(`/transcripts/${transcript.id}/cuts`, "POST", {
+        action,
+        wordIds: [ids[4]],
+      });
+    await cut("cut");
+    await json("/captions", "POST", {
+      action: "words",
+      transcriptId: transcript.id,
+      wordIds: [ids[1], ids[2], ids[4]],
+      text: "Cutroom",
+    });
+    expect(await shown()).toBe("Meet Cutroom. Cutroom cuts now");
+    await cut("restore");
+    expect(await shown()).toBe("Meet Cutroom. Cutroom cuts “Cutroom” now");
+    for (let step = 0; step < 2; step++)
+      expect(
+        (await fixture.request(`/projects/${project.id}/history/undo`, "POST"))
+          .status,
+      ).toBe(200);
+    expect(await shown()).toBe("Meet cutrum. Cutrum cuts now");
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("restoring script words brings back their caption corrections", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {

@@ -960,19 +960,27 @@ export function MediaPanel({
     }).catch(failed);
   }
 
-  async function importFiles(list: FileList | null) {
+  /** With `place`, Media comes forward only to show a problem or a copy that takes a while. */
+  async function importFiles(
+    list: FileList | null,
+    place?: (paths: string[]) => void,
+  ) {
+    const tell = (text: string) => {
+      setMessage(text);
+      if (text && place) reveal();
+    };
     const files = [...(list ?? [])];
     const unsupported = files.filter((file) => !mediaKind(file.name));
     const media = files.filter((file) => mediaKind(file.name));
     if (!media.length) {
       if (unsupported.length)
-        setMessage(
+        tell(
           `Not imported. ${unsupported.map((file) => file.name).join(", ")} is not a supported video, audio, or image format.`,
         );
       return;
     }
     if (importing || nativeImport.current) {
-      setMessage(STILL_IMPORTING);
+      tell(STILL_IMPORTING);
       return;
     }
     // A browser upload rejected by the server can surface as a reset, not a 413.
@@ -980,12 +988,13 @@ export function MediaPanel({
       !desktop &&
       media.reduce((total, file) => total + file.size, 0) > UPLOAD_BYTES
     ) {
-      setMessage(UPLOAD_LIMIT);
+      tell(UPLOAD_LIMIT);
       return;
     }
     setImporting(true);
     setMessage("");
     try {
+      let imported: string[];
       const refused = unsupported.map(
         (file) => `${file.name} is not a supported format`,
       );
@@ -996,13 +1005,16 @@ export function MediaPanel({
           id,
           projectId,
           media,
-          ({ copied, total }) =>
-            setCopyProgress(Math.floor((100 * copied) / total)),
+          ({ copied, total }) => {
+            if (place && copied === 0) reveal();
+            setCopyProgress(Math.floor((100 * copied) / total));
+          },
         );
         if (!result) {
-          setMessage("Import cancelled.");
+          tell("Import cancelled.");
           return;
         }
+        imported = result.files;
       } else {
         const body = new FormData();
         for (const file of media) body.append("file", file);
@@ -1018,11 +1030,13 @@ export function MediaPanel({
           ...result.skipped.map((name) => `${name} is too large`),
           ...result.invalid.map((item) => `${item.name}: ${item.reason}`),
         );
+        imported = result.files;
       }
-      if (refused.length) setMessage(`Not imported. ${refused.join(". ")}.`);
+      if (refused.length) tell(`Not imported. ${refused.join(". ")}.`);
       await load();
+      if (imported.length) place?.(imported);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      tell(error instanceof Error ? error.message : String(error));
     } finally {
       nativeImport.current = undefined;
       setCopyProgress(undefined);
@@ -1076,8 +1090,11 @@ export function MediaPanel({
   const takeFiles = useRef(importFiles);
   takeFiles.current = importFiles;
   useEffect(() => {
-    const importMedia = (files?: FileList) => {
-      if (files) void takeFiles.current(files);
+    const importMedia = (
+      files?: FileList,
+      place?: (paths: string[]) => void,
+    ) => {
+      if (files) void takeFiles.current(files, place);
       else picker.current?.click();
     };
     useWorkspace.setState({ importMedia });

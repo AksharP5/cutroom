@@ -61,7 +61,22 @@ export async function changeFormat(
   return view;
 }
 
-export function offerMediaFormat(
+/** What to run once a first video lands on an empty main timeline: the offer to match it. */
+export function matchOffer(
+  projectId: string,
+  before: TimelineView | null,
+  format: MediaFormat | undefined,
+) {
+  if (
+    !format ||
+    before?.composition !== "index.html" ||
+    before.timeline.clips.length > 0
+  )
+    return;
+  return (saved: TimelineView) => offerMediaFormat(projectId, saved, format);
+}
+
+function offerMediaFormat(
   projectId: string,
   view: TimelineView,
   format: MediaFormat,
