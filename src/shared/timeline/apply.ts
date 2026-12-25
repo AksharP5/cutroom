@@ -52,8 +52,15 @@ import type {
   Transition,
   Version,
 } from "./schema";
-import { cutTitle, defaultTitle, editTitle, isTitle } from "./title";
 import {
+  TITLE_SECONDS,
+  cutTitle,
+  defaultTitle,
+  editTitle,
+  isTitle,
+} from "./title";
+import {
+  LAYER_SECONDS,
   cutRegion,
   defaultRegion,
   editRegion,
@@ -102,6 +109,7 @@ import { editTransform, hasTransformEdit } from "./transform";
 import { editStyle, takesStyleField } from "./elementStyle";
 import {
   FREEZE_DIR,
+  STILL_SECONDS,
   localMediaPath,
   mediaKind,
   mediaName,
@@ -225,6 +233,8 @@ interface Batch {
   onCreate: OnCreate;
   /** Measured source lengths in seconds, by `src`, for inserted media. */
   mediaLengths: ReadonlyMap<string, number>;
+  /** How long each inserted scene plays by itself, in seconds, by `src`. */
+  sceneLengths: ReadonlyMap<string, number>;
   /** Every inserted `src` known to hold no audio stream. */
   silentMedia: ReadonlySet<string>;
   mediaRates: ReadonlyMap<string, number>;
@@ -272,6 +282,7 @@ interface ApplyOptions {
   rippleTakes?: Batch["rippleTakes"];
   onCreate?: OnCreate;
   mediaLengths?: ReadonlyMap<string, number>;
+  sceneLengths?: Batch["sceneLengths"];
   silentMedia?: ReadonlySet<string>;
   mediaRates?: Batch["mediaRates"];
   mediaFiles?: Batch["mediaFiles"];
@@ -732,6 +743,7 @@ export function apply(
     rippleTakes = new Set(),
     onCreate = () => {},
     mediaLengths = new Map(),
+    sceneLengths = new Map(),
     silentMedia = new Set(),
     mediaRates = new Map(),
     mediaFiles,
@@ -758,6 +770,7 @@ export function apply(
     rippleTakes,
     onCreate,
     mediaLengths,
+    sceneLengths,
     silentMedia,
     mediaRates,
     mediaFiles,
@@ -766,6 +779,51 @@ export function apply(
     newId,
   });
   return next === timeline ? timeline : updateVersionFits(fitTransitions(next));
+}
+
+/** How many frames a clip inserted without a duration takes, and a notice that says which length it got. */
+function ownLength(
+  input: InsertClip | InsertTitle | InsertComposition | InsertAdjustment,
+  fps: Fps,
+  { mediaLengths, sceneLengths, onNotice }: Batch,
+) {
+  const told = (name: string, frames: number, why: string) => {
+    onNotice(
+      `${name} was given no duration and takes ${frames} frames, ${why}.`,
+    );
+    return frames;
+  };
+  const usual = (name: string, seconds: number) =>
+    told(name, toFrames(seconds, fps), `the usual ${seconds} seconds`);
+  if (input.kind === "title")
+    return usual(`Title "${firstTextLine(input.text)}"`, TITLE_SECONDS);
+  if (input.kind === "adjustment")
+    return usual("The adjustment layer", LAYER_SECONDS);
+  const name = mediaName(input.src);
+  if (input.kind === "image") return usual(name, STILL_SECONDS);
+  const scene = input.kind === "composition";
+  const length = (scene ? sceneLengths : mediaLengths).get(input.src);
+  if (!length)
+    throw new TimelineError(
+      "unsupported",
+      `Cutroom could not read how long ${name} is. Give the clip a duration in frames.`,
+    );
+  if (scene) return told(name, toFrames(length, fps), "its own length");
+  const frames = Math.floor(
+    ((length - input.mediaStart) * fps.num) / fps.den + 1e-6,
+  );
+  if (frames < 1)
+    throw new TimelineError(
+      "out_of_bounds",
+      `${name} ends at ${Number(length.toFixed(3))} seconds, so nothing plays from mediaStart ${input.mediaStart}.`,
+    );
+  return told(
+    name,
+    frames,
+    input.mediaStart
+      ? "the rest of the file from mediaStart"
+      : "the whole file",
+  );
 }
 
 /** Applies a batch atomically: the first failure throws with its command index. */
@@ -788,6 +846,7 @@ export function applyAll(
     rippleTakes = new Set(),
     onCreate = () => {},
     mediaLengths = new Map(),
+    sceneLengths = new Map(),
     silentMedia = new Set(),
     mediaRates = new Map(),
     mediaFiles,
@@ -814,6 +873,7 @@ export function applyAll(
     onRippleShorten,
     rippleTakes,
     mediaLengths,
+    sceneLengths,
     silentMedia,
     mediaRates,
     mediaFiles,
@@ -1782,7 +1842,11 @@ function run(
       };
     }
     case "insert": {
-      const { clip: input, track, at, mode } = command;
+      const { track, at, mode } = command;
+      const input = {
+        ...command.clip,
+        duration: command.clip.duration ?? ownLength(command.clip, fps, batch),
+      };
       if (command.linkedAudio && input.kind !== "video")
         throw new TimelineError(
           "track_kind",

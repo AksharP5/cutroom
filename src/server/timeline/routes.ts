@@ -572,7 +572,7 @@ export function createTimelineRoutes(
     composition: string,
     sources: readonly string[],
   ) => {
-    const hosted = new Map<string, HostedComposition>();
+    const hosted = new Map<string, HostedComposition & { seconds: number }>();
     for (const src of new Set(sources)) {
       const path = localMediaPath(composition, src);
       const parsed =
@@ -594,6 +594,7 @@ export function createTimelineRoutes(
         id: attrs["data-composition-id"]!,
         width: attrs["data-width"] ?? null,
         height: attrs["data-height"] ?? null,
+        seconds: toSeconds(parsed.timeline.duration, parsed.timeline.fps),
       });
     }
     return hosted;
@@ -952,6 +953,9 @@ export function createTimelineRoutes(
             ]),
           ),
           mediaLengths: lengths,
+          sceneLengths: new Map(
+            [...hosted].map(([src, { seconds }]) => [src, seconds]),
+          ),
           silentMedia: silent,
           mediaRates: rates,
           mediaFiles: files,
