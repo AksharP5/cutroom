@@ -283,7 +283,7 @@ test("an agent's caption words, line breaks, markers and track settings wait in 
   }
 });
 
-test("captions keep short words, at double speed too, and leave out what a cut left of one", async () => {
+test("captions keep short words, sped up too, and leave out what a cut left of one", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
     const transcript = TranscriptSchema.parse(
@@ -317,6 +317,14 @@ test("captions keep short words, at double speed too, and leave out what a cut l
     expect(await generate()).toEqual(["It costs a lot.", "Gone."]);
     await writeFile(
       path,
+      (await readFile(path, "utf8")).replace(
+        'data-start="0" data-duration="6" data-playback-rate="2"',
+        'data-start="0" data-duration="2" data-playback-rate="6"',
+      ),
+    );
+    expect((await generate()).join(" ")).toBe("It costs a lot. Gone.");
+    await writeFile(
+      path,
       source
         .replace(
           'data-duration="12" data-track',
@@ -328,6 +336,15 @@ test("captions keep short words, at double speed too, and leave out what a cut l
         ),
     );
     expect(await generate()).toEqual(["It costs a lot."]);
+    // A video that opens on a frame of "Gone." captions it only in the talk.
+    await writeFile(
+      path,
+      source.replace(
+        /<video.*<\/video>/,
+        '<video id="scrap" class="clip" src="talk.mp4" data-start="0" data-duration="0.033333" data-media-start="4.283333" data-track-index="0"></video><video id="talk" class="clip" src="talk.mp4" data-start="0.033333" data-duration="11.966667" data-track-index="0"></video>',
+      ),
+    );
+    expect(await generate()).toEqual(["It costs a lot.", "Gone."]);
   } finally {
     await fixture.close();
   }

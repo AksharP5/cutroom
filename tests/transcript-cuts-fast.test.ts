@@ -378,6 +378,57 @@ test("cutCommands and restoreCommands handle overlapping pieces, razors in pause
   expect(viewAfterR1.words.every((w) => !w.cut)).toBe(true);
 });
 
+test("a word overlapping another is cut to its own end, also beside one already cut, and both come back", () => {
+  const transcript: PlayedTranscript = {
+    id: "t1",
+    mediaPath: "take.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words: [
+      { id: "so", text: "So", start: 0.2, end: 0.6 },
+      { id: "well", text: "well", start: 1, end: 3 },
+      { id: "um", text: "um", start: 2.3, end: 2.7 },
+      { id: "go", text: "go", start: 4, end: 5 },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([["take.mp4", "take.mp4"]]),
+  };
+  const take = {
+    id: "take",
+    kind: "video",
+    track: 0,
+    start: 0,
+    duration: 300,
+    src: "take.mp4",
+    mediaStart: 0,
+    sourceDuration: 10,
+  } as const;
+  const whole = makeTimeline(300, [makeClip(take)]);
+  const both = cutCommands(transcript, whole, new Set(["well", "um"]));
+  expect(both.removed).toMatchObject([{ from: 30, to: 90 }]);
+  const afterCut = applyAll(whole, both.commands);
+  const restored = applyAll(
+    afterCut,
+    restoreCommands(
+      transcript,
+      afterCut,
+      new Set(["well", "um"]),
+      (name) => `${name}-again`,
+      undefined,
+      both.silences,
+    ),
+  );
+  expect(restored.clips).toMatchObject([take]);
+
+  // The timeline cut "well" at 2.2 seconds, leaving its end playing under "um".
+  const trimmed = makeTimeline(264, [
+    makeClip({ ...take, id: "head", duration: 30 }),
+    makeClip({ ...take, start: 30, duration: 234, mediaStart: 2.2 }),
+  ]);
+  const { removed } = cutCommands(transcript, trimmed, new Set(["um"]));
+  expect(removed).toMatchObject([{ from: 30, to: 45 }]);
+});
+
 test("cutEdges matches touching ranges, razored joins, and unsorted direct input", () => {
   const before = makeTimeline(200, [
     makeClip({
