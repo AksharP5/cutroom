@@ -219,7 +219,7 @@ Something that only lies over the talk, such as a whoosh, a title or B-roll, is 
 - Clips on a track whose Role is Dialogue or Voiceover, voiceovers recorded in Cutroom, and files with a script.
 - Video heard with its own sound, unless other talk plays under most of it, as under B-roll.
 
-A narration or microphone file that has none of these, and isn't linked to its video, counts as music. Set its track's Role to Dialogue or Voiceover to protect it. Talk on a track that is locked or has Sync lock off isn't cut by a ripple, so it doesn't hold the time open.
+A narration or microphone file that has none of these, and isn't linked to its video, counts as music. Set its track's Role to Dialogue or Voiceover to protect it. When Delete finds no talk and closes the time over sound on a track without a Role, a notice names that track, such as "Also cut Mic.", once while the project is open. Talk on a track that is locked or has Sync lock off isn't cut by a ripple, so it doesn't hold the time open.
 
 A ripple delete that would take an unselected whole clip off another track is refused, the clips in the way get a red bracket, and the viewer says what it would remove and, when one long selected clip such as a music bed causes it, which clip to deselect. With a gap selected, all four keys close it.
 
@@ -227,7 +227,7 @@ With nothing selected and both In and Out marked, X lifts the range from unlocke
 
 Press I, O, Shift+X to cut out a pause. The marks clear, the playhead parks on In, and one undo puts it all back. The notice says when the range removed a whole clip from another track. With only one mark set, it says which one is missing.
 
-Ctrl+Shift+X copies the selected clips and ripple deletes them, so Ctrl+V or Ctrl+Shift+V puts them back elsewhere.
+Ctrl+Shift+X copies the selected clips and ripple deletes them, leaving the time open over the talk as Delete does, so Ctrl+V or Ctrl+Shift+V puts them back elsewhere.
 
 Alt+\ joins two pieces of one clip at a through edit: the selected cut, the cut between two selected pieces, or every cut at the playhead on unlocked auto-select tracks. It puts back what E cut, with linked partners, keyframes and volume points. It refuses, with the reason, when the pieces do not continue the same source, when either was changed after the cut, when either has a speed ramp, or when a fade or transition sits at the cut.
 

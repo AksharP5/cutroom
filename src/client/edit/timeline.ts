@@ -77,6 +77,7 @@ import {
   heldKeyEpoch,
   showHudRefusal,
 } from "./hud";
+import { closingTime } from "./talk";
 import { transport, useTransport } from "./transport";
 import { keepCaptionLines } from "./nearbyCaptions";
 import { NearbyCaptionsSchema } from "../../shared/captionLines";
@@ -514,6 +515,20 @@ export function savedView() {
     ? view
     : null;
 }
+/** Tracks a notice named for having their sound cut, by composition, while the project is open. */
+const toldTracks = new Map<string, Set<number>>();
+export const tracksTold = (composition: string): ReadonlySet<number> =>
+  toldTracks.get(composition) ?? new Set();
+
+/** Says what an accepted edit left out or cut, and remembers the tracks it names. */
+export function showEditNote(
+  composition: string,
+  notice: string,
+  tracks: readonly number[] = [],
+) {
+  toldTracks.set(composition, new Set([...tracksTold(composition), ...tracks]));
+  showToast(notice, null, { tone: "info", transient: true });
+}
 /** Only this tab's uninterrupted In/Out saves may carry a first-drop offer forward. */
 let rangeEdits: { from: string; to: string } | undefined;
 /** Each composition's last answer in the open project, so returning to one shows it at once. */
@@ -913,6 +928,7 @@ export function openTimeline(
   confirmed = null;
   rangeEdits = undefined;
   answers.clear();
+  toldTracks.clear();
   historyPictures.clear();
   stepsShown = [];
   pending = [];
@@ -2693,11 +2709,11 @@ export function clipboardEdit(
           return;
         }
         const targets = copyClips(seen, clipIds);
-        const remove = {
-          type: "remove",
-          clipIds,
-          ripple: action === "rippleCut",
-        } as const;
+        const { ripple, notice, tracks } =
+          action === "rippleCut"
+            ? closingTime(seen, clipIds, tracksTold(composition))
+            : { ripple: false };
+        const remove = { type: "remove", clipIds, ripple } as const;
         const cut = async () =>
           stillOpen(composition) &&
           edit(
@@ -2760,7 +2776,10 @@ export function clipboardEdit(
           return;
         }
         // A cut the server refuses, say after an agent's edit, keeps the earlier clipboard too.
-        if (await cut()) keep();
+        if (!(await cut())) return;
+        keep();
+        if (notice && isOpen(projectId, composition))
+          showEditNote(composition, notice, tracks);
         return;
       }
       const clipboardId = clipboardIds.get(projectId);

@@ -27,7 +27,7 @@ import type { EditPoint, Gap } from "../timeline/selection";
 import type { FrameRange } from "../timeline/math";
 import { showHudAction } from "./hud";
 import type { Transport } from "./transport";
-import { playsOverTalk } from "./talk";
+import { closingTime } from "./talk";
 import { transitionEdit } from "./transitionEdit";
 
 export function stepWithHud(
@@ -57,19 +57,19 @@ export interface EditTarget {
   gap?: Gap;
   /** A stretch picked on the scene strip, which the scene keys set in place of its clips. */
   scene?: FrameRange;
+  /** Tracks a notice already named for having their sound cut. */
+  told?: ReadonlySet<number>;
   /** With the Trim tool, what comma and period do to the selected clips, switched with S. */
   trim?: "slip" | "slide";
 }
 
+type Note = (text: string, tracks?: readonly number[]) => void;
+
 interface EditKey {
   /** The undo step's name. */
   label: string;
-  /** `note` says what the edit left out, shown once it lands. */
-  commands(
-    timeline: Timeline,
-    target: EditTarget,
-    note?: (text: string) => void,
-  ): CommandInput[];
+  /** `note` says what the edit left out, shown once it lands, and the tracks it names. */
+  commands(timeline: Timeline, target: EditTarget, note?: Note): CommandInput[];
 }
 
 const spans = (clip: Clip, frame: number) =>
@@ -413,11 +413,7 @@ const outgoing = (timeline: Timeline, to: Clip) =>
 
 const removeSelection =
   (ripple: boolean) =>
-  (
-    timeline: Timeline,
-    target: EditTarget,
-    note?: (text: string) => void,
-  ): CommandInput[] => {
+  (timeline: Timeline, target: EditTarget, note?: Note): CommandInput[] => {
     // A selected gap closes with either key.
     if (target.gap)
       return [
@@ -432,12 +428,10 @@ const removeSelection =
     if (target.selection.size || target.editPoint) {
       const clipIds = selectedIn(timeline, target).map((clip) => clip.id);
       if (!clipIds.length) return [];
-      const keepTime = ripple && playsOverTalk(timeline, clipIds);
-      if (keepTime)
-        note?.(
-          "Time not closed up because the talk plays there. To close it, mark In and Out, then Shift+X.",
-        );
-      return [{ type: "remove", clipIds, ripple: ripple && !keepTime }];
+      if (!ripple) return [{ type: "remove", clipIds, ripple }];
+      const closing = closingTime(timeline, clipIds, target.told);
+      if (closing.notice) note?.(closing.notice, closing.tracks);
+      return [{ type: "remove", clipIds, ripple: closing.ripple }];
     }
     // With nothing selected, the edit takes In to Out off the auto-select tracks and clears the marks.
     const { in: from, out: to } = timeline.range;
