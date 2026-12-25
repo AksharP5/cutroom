@@ -721,5 +721,8 @@ test("the script's tools share one row with Media above", async ({
       .boundingBox();
     return box && box.y + box.height / 2;
   };
-  expect(await middle("Find in script")).toBe(await middle("Cuts"));
+  // The panel slides in, so its buttons still move while it opens.
+  await expect(async () =>
+    expect(await middle("Find in script")).toBe(await middle("Cuts")),
+  ).toPass({ timeout: 5_000 });
 });
