@@ -56,7 +56,6 @@ export function announceMissedChange(
   projectId: string,
   path: string,
   version: string | null,
-  affectsPreview: boolean,
 ) {
   const source = projectStreams.get(projectId)?.source;
   source?.announce("message", JSON.stringify({ changed: path, version }));
@@ -66,7 +65,7 @@ export function announceMissedChange(
       projectId,
       path,
       version,
-      affectsPreview,
+      affectsPreview: true,
       affectedCompositions: null,
     }),
   );

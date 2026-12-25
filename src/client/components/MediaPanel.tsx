@@ -781,17 +781,28 @@ export function MediaPanel({
   const loaded = useRef(false);
   /** The files of the last listing, to tell which ones a new listing no longer has. */
   const listed = useRef({ projectUrl, files: [] as string[] });
+  /** The versions this tab had when its events stopped, before its own changes were listed. */
+  const dropped = useRef(useWorkspace.getState().fileChanges);
   const reconnected = useRef(false);
-  useEffect(
-    () =>
-      subscribeProjectEvents(projectId, "reconnected", () => {
+  useEffect(() => {
+    const stopDropped = subscribeProjectEvents(projectId, "dropped", () => {
+      dropped.current = useWorkspace.getState().fileChanges;
+    });
+    const stopReconnected = subscribeProjectEvents(
+      projectId,
+      "reconnected",
+      () => {
         reconnected.current = true;
         useWorkspace.setState((state) => ({
           mediaRevision: state.mediaRevision + 1,
         }));
-      }),
-    [projectId],
-  );
+      },
+    );
+    return () => {
+      stopDropped();
+      stopReconnected();
+    };
+  }, [projectId]);
 
   const load = useCallback(async () => {
     const id = ++latestLoad.current;
@@ -806,7 +817,6 @@ export function MediaPanel({
     );
     if (!active.current || id !== latestLoad.current) return;
     loaded.current = true;
-    const known = useWorkspace.getState().fileChanges;
     // A file that left the listing is gone, as the watcher will say. Saying so here keeps a
     // clip that still names it from asking the server for it before the timeline catches up.
     useWorkspace.setState(({ fileChanges, fileListingCompositions }) => ({
@@ -832,6 +842,7 @@ export function MediaPanel({
     listed.current = { projectUrl, files };
     if (reconnected.current) {
       reconnected.current = false;
+      const known = dropped.current;
       for (const [path, version] of Object.entries(
         useWorkspace.getState().fileChanges,
       ))
@@ -840,7 +851,7 @@ export function MediaPanel({
           known[path] !== version &&
           ![composition, ROOT_COMPOSITION, PROJECT_DOCUMENT_PATH].includes(path)
         )
-          announceMissedChange(projectId, path, version, path in known);
+          announceMissedChange(projectId, path, version);
     }
     const source = useSource.getState().file;
     if (
