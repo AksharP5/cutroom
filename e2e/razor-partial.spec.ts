@@ -111,7 +111,7 @@ test("E cuts video under an id-animated title, reports the skip, and undoes in o
   await page.keyboard.press("e");
   await expect(
     page.locator(".viewer-hud[data-visible][data-refusal]"),
-  ).toContainText("Edit it in the source instead");
+  ).toContainText("Lower third can't be split");
   await expect(page.locator(".toast")).toHaveCount(0);
   expect((await read()).timeline).toEqual(before.timeline);
   expect(batches).toHaveLength(1);

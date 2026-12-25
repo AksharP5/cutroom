@@ -49,6 +49,7 @@ import {
   TimelineError,
   applyAll,
   animationOrigin,
+  frameTime,
   canonicalSeconds,
   canonicalTimeline,
   clipEnd,
@@ -781,6 +782,7 @@ export function createTimelineRoutes(
     const ripples: Ripple[] = [];
     const allRipples: Ripple[] = [];
     const shifts = new Map<string, number>();
+    let last = current.parsed.timeline;
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
       : [];
@@ -855,6 +857,7 @@ export function createTimelineRoutes(
                 })
             : undefined,
           onApply: (before, after, command) => {
+            last = after;
             if (command.type === "join" && before === after) return;
             // A title or text clip given versions is lifted and replaced by a scene clip that
             // plays them. That reads as one change: the versions, not the lift and the insert.
@@ -933,6 +936,33 @@ export function createTimelineRoutes(
           retired: await usedClipIds(project),
         }),
     );
+    // How far each new piece's content moved, so its own animation can move with it.
+    const pieceShifts = new Map<string, number>();
+    const splitClipIds = new Set<string>();
+    if (origins.size) {
+      const sources = new Map(
+        timelineBefore.clips.map((clip) => [clip.id, clip]),
+      );
+      for (const clip of last.clips) {
+        const origin = origins.get(clip.id);
+        const source =
+          origin && "copyOf" in origin && sources.get(origin.copyOf);
+        if (!source) continue;
+        splitClipIds.add(source.id);
+        pieceShifts.set(
+          clip.id,
+          frameTime(
+            Math.round(
+              ((animationOrigin(clip, last.fps) -
+                animationOrigin(source, timelineBefore.fps)) *
+                last.fps.num) /
+                last.fps.den,
+            ),
+            last.fps,
+          ),
+        );
+      }
+    }
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
     // Captions follow where their words play now, in the same undo step. A Script edit names
@@ -1035,6 +1065,7 @@ export function createTimelineRoutes(
         freezeExports,
         format,
         readBack,
+        pieceShifts,
       ),
       resized,
       size ?? frame,
@@ -1230,6 +1261,8 @@ export function createTimelineRoutes(
     return {
       label,
       before: current.parsed,
+      shifts,
+      splitClipIds,
       history: {
         category: markers
           ? ("marker" as const)
@@ -1390,6 +1423,16 @@ export function createTimelineRoutes(
     ripples: boolean,
     /** Clips a ripple range may take whole from a track that only follows through sync lock. */
     rippleTakes?: ReadonlySet<string>,
+    /** Throws to stop the edit. */
+    check?: (
+      before: ParsedComposition,
+      edit: {
+        /** The seconds each clip's content moves. */
+        shifts: ReadonlyMap<string, number>;
+        /** The clips it cuts in two. */
+        splitClipIds: ReadonlySet<string>;
+      },
+    ) => void,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1404,6 +1447,7 @@ export function createTimelineRoutes(
       current,
       rippleTakes,
     );
+    check?.(current.parsed, prepared);
     return {
       ...(await prepared.save()),
       shiftedClipIds: prepared.shiftedClipIds,
