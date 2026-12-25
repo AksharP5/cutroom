@@ -80,7 +80,7 @@ export function registerExportTools(
     "export_frame",
     {
       description:
-        "Save a zero-based composition frame as a full-size PNG in .cutroom/renders using the editor's Save Frame capture. Omit composition for index.html. Returns the absolute path and filename. Captures saved source and declared defaults. Existing files are kept.",
+        "Save a zero-based composition frame as a full-size PNG in .cutroom/renders using the editor's Save Frame capture. Omit composition for index.html. Returns the absolute path and filename. Captures saved source and declared defaults. Existing files are kept. A clip with its background removed shows its cutout, and the frame is refused until matte_status says the clip is ready.",
       inputSchema: StillFrameRequestSchema.extend({ projectId: z.string() }),
       annotations: edit,
     },

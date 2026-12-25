@@ -70,6 +70,7 @@ History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use anot
 | `matte_status`, `matte_cancel`, `matte_download`                | Follow or stop background removal, or download its model.                      |
 | `history_list`, `history_undo`, `history_redo`                  | Read project history and undo or redo this MCP session's edits.                |
 | `timeline_read`, `timeline_edit`                                | Read the timeline in frames and apply a batch of commands.                     |
+| `timeline_commands`                                             | Read the fields and notes of `timeline_edit` commands before using them.       |
 | `timeline_duplicate`                                            | Copy a timeline beside it, as one undo step.                                   |
 | `timeline_rename`                                               | Rename a timeline other than `index.html`, as one undo step.                   |
 | `timeline_create`                                               | Add an empty timeline at the main timeline's format, as one undo step.         |
@@ -88,7 +89,7 @@ History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use anot
 
 Start with `projects_list` and keep the returned project ID. Before saving an existing file, `source_read` it and pass its exact version to `source_write`; a stale version is refused. To create a file and its parent folders, pass `expectedVersion: null`; an existing path is refused with 409.
 
-A call with a field its tool doesn't have is refused before anything runs, and the error names the field and the closest real one: `Unknown field at commands[0].fadein. Did you mean fadeIn?` One such field refuses the whole `timeline_edit`, so nothing in the batch is saved.
+A call with a field its tool doesn't have is refused before anything runs, and the error names the field and the closest real one: `Unknown field at commands[0].fadein. Did you mean fadeIn?` One such field refuses the whole `timeline_edit`, so nothing in the batch is saved. The reply then gives every field of each command that had a mistake, or lists the commands when one doesn't exist.
 
 If the file has Cutroom's `data-cutroom-track-stacking` stylesheet, `source_write` updates it for the picture tracks in the saved HTML. Authored `z-index` rules still win. A source edit also updates existing generated rules for title fonts, keyframes and regions. Use the returned `content` and `version` for your next edit.
 
@@ -154,7 +155,7 @@ Keep root timelines to clip markup and timing data, the starter stylesheet and t
 
 `project_lint` also warns, on a timeline, about edits that read as mistakes, each message naming the timecode: `sliver_gap` for one to three empty frames between clips on a track, listed once per gap with the clip after it; `scene_flash` when a layout shows for one to three frames beside a cut because a scene change misses it; `scene_head_cropped` when a scene's camera box cannot show a head box set with `setSource`, once per file and scene with how many pieces share it; and `scene_empty_lead_in` when a run of Camera half pieces starts more than 0.25 s before a clip on a higher video track appears over it, or nothing does. Adjustment layers and captions do not count as that graphic.
 
-`timeline_edit` never changes the lines of an animation script. Cutting a clip that the page's styles or tweens name by ID adds what the second piece needs to look and move the same, or refuses with the reason; see [Cutting clips your code names](editing.md#cutting-clips-your-code-names). Root GSAP tweens sit at absolute composition seconds, so moving a clip can leave its animation behind. When that happens, the server sends the MCP caller a `notifications/message` warning from logger `cutroom.animation` with `event: "animation-left-behind"`, `projectId`, the originating `requestId`, `revision`, `composition`, and the clips' ids and labels. When you make such an edit in the editor, your tab shows a notice with **Ask agent**, which adds a review note. Detection is best-effort. Put bespoke animation in a clip-local scene instead, as [Animated titles](#animated-titles) shows.
+When `timeline_edit` moves a clip, it moves the start times of the page's GSAP animation of that clip with it, where it can be sure of them; see [Timeline commands](editing.md#timeline-commands). Nothing else in your script changes. Cutting a clip that the page's styles or tweens name by ID adds what the second piece needs to look and move the same, or refuses with the reason; see [Cutting clips your code names](editing.md#cutting-clips-your-code-names). When a clip moves and its animation can't follow, the server sends the MCP caller a `notifications/message` warning from logger `cutroom.animation` with `event: "animation-left-behind"`, `projectId`, the originating `requestId`, `revision`, `composition`, and the clips' ids and labels. When you make such an edit in the editor, your tab shows a notice with **Ask agent**, which adds a review note. Detection is best-effort. Put bespoke animation in a clip-local scene instead, as [Animated titles](#animated-titles) shows.
 
 Each edit reply ends with a sentence saying what the edit did, such as "Extended still.png by 1 s", which the agent panel shows as the call's row. An optional `label`, up to 120 characters, follows it as `Agent label: "..."` and names the edit in history. Without one, the edit is named from its commands, such as "Moved 15 frames right".
 
@@ -190,7 +191,7 @@ Both tools take `replyFormat`. For reads, `"auto"` (the default) gives full clip
 
 Compact clips leave out null fields. Read a missing `playbackRate` as 1, `hasAudio` and `adjustment` as false, `enabled` as true, `fadeIn` and `fadeOut` as 0, `style` as `{}` and `fx` as `[]`. A `changed` entry always gives the new value, such as `opacity: null` or `fx: []`. Compact edits group 16 or more clips whose only change is the same shift: `changes.clips.shifted: [{ "by": -30, "ids": ["shot-2", "shot-3", "…"] }]` means each listed clip starts 30 frames earlier. Each ID is in `shifted` or `changed`, never both.
 
-A batch applies in order and atomically: if one command cannot apply exactly, the reply names its index and error code, and nothing is written. The commands are the `CommandSchema` union in `src/shared/timeline/schema.ts`. [Editing behavior](editing.md#timeline-commands) describes the ripple, link and lock rules.
+A batch applies in order and atomically: if one command cannot apply exactly, the reply names its index and error code, and nothing is written. `timeline_edit` names its commands, and `timeline_commands` gives their fields and notes. Name several in one call, such as `{"commands": ["insert", "trim"]}`. [Editing behavior](editing.md#timeline-commands) describes the ripple, link and lock rules.
 
 For example, this razors every unlocked auto-select track at frame 90 and ripple deletes the first half of a linked clip:
 
@@ -558,7 +559,7 @@ The edit is one undo step, and the matte job runs after it. Setting `{"mode": "r
 
 To put words behind the subject, place the video on V1, a title on V2 and the same stretch of video on V3. Remove the background on V3 only. At the timeline's size and rate, `export_start` can composite the cutout over the title in MP4 without whole-frame capture.
 
-`matte_status` reports the model (`ready`, `missing` with `bytes`, `downloading`, `failed`, or `no-runtime` when the ONNX runtime is not installed, with the command that installs it in `error`), every matte job in the project with its progress, and each video clip's `background`. Poll it when you need the cutout before rendering; an export waits for missing mattes by itself. `matte_cancel` stops a job and keeps the frames already made; the clip stays `mode: "remove"` until set back. `matte_download` fetches the 168 MB model, once, and always asks first.
+`matte_status` reports the model (`ready`, `missing` with `bytes`, `downloading`, `failed`, or `no-runtime` when the ONNX runtime is not installed, with the command that installs it in `error`), every matte job in the project with its progress, and each video clip's `background`. Poll it when you need the cutout before rendering; an export waits for missing mattes by itself. `timeline_view` and `export_frame` show the cutout once the clip is `ready`. Before that, `timeline_view` shows the original picture and adds a line such as `Background still shown on V3: assets/talk.mp4 is not cut out in this frame.`, and `export_frame` refuses the frame. `matte_cancel` stops a job and keeps the frames already made; the clip stays `mode: "remove"` until set back. `matte_download` fetches the 168 MB model, once, and always asks first.
 
 ### Transitions
 
@@ -709,7 +710,7 @@ Only the active version plays and exports. Names are 1 to 60 characters, distinc
 
 For motion the title presets do not cover, write the animation yourself as below.
 
-Cutroom never changes the lines of root animation scripts, so moves can leave root tweens behind, and pasted copies get new IDs those tweens do not target. Give each animated title its own scene file instead. HyperFrames places a scene's timeline at its host clip's start, so every edit carries the animation with it.
+Animation in the root script sits at times on the whole video. Cutroom moves those times with a clip where it can be sure of them, but not in scripts with labels, loops or functions, and pasted copies get new IDs those tweens do not target. Give each animated title its own scene file instead. HyperFrames places a scene's timeline at its host clip's start, so every edit carries the animation with it.
 
 Keep the `<script src="assets/vendor/gsap.min.js"></script>` a new project's `index.html` carries, so preview, thumbnails and export work offline. Imported projects may have no local copy, and their titles stay static. To fix one, copy `node_modules/gsap/dist/gsap.min.js` from the Cutroom install to `assets/vendor/gsap.min.js` in the project, and add that script tag to `index.html` before any script that uses GSAP.
 

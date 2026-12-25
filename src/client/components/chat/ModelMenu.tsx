@@ -3,6 +3,7 @@ import { CaretDown, Check } from "@phosphor-icons/react";
 import { agentProviderSchema } from "../../../shared/agent";
 import type { AgentCapabilities, AgentProvider } from "../../../shared/agent";
 import { menuStep } from "../menu";
+import { FailureDetail } from "./FailureDetail";
 import "../select-menu.css";
 
 export const providerNames = { codex: "Codex", claude: "Claude Code" };
@@ -193,9 +194,10 @@ export function ModelMenu({
                     hasMessages && <span>Starts a new chat</span>}
                 </div>
                 {!capability.available && (
-                  <p className="chat-model-unavailable">
+                  <div className="chat-model-unavailable">
                     {capability.error ?? "Agent unavailable"}
-                  </p>
+                    <FailureDetail detail={capability.detail} />
+                  </div>
                 )}
                 {capability.available &&
                   rows.map((row) => {

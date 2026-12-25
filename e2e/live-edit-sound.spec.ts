@@ -213,6 +213,36 @@ test("a ripple delete during Play leaves its sound out before a new preview arri
   );
 });
 
+test("Mute and Unmute are heard during Play without a new preview", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const { heard, playPast, next } = await open(page, request);
+  const mute = page.getByRole("button", { name: "Mute A1" }).first();
+  await page.keyboard.press("Space");
+  await playPast(3.2);
+  await mute.click();
+  await expect
+    .poll(
+      async () => {
+        const last = (await heard()).at(-1)!.at;
+        return (await page.evaluate(() => performance.now())) - last;
+      },
+      { message: "ms since the muted track was last heard", timeout: 10_000 },
+    )
+    .toBeGreaterThan(1_000);
+
+  await mute.click();
+  expect(
+    misplaced(await next(0), () => 0),
+    "the track comes back in time with the picture",
+  ).toEqual([]);
+  expect(new Set((await heard()).map((sample) => sample.page))).toEqual(
+    new Set(["1"]),
+  );
+});
+
 test("an Undo the server refuses returns the sound to the saved edit", async ({
   page,
   request,

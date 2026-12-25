@@ -41,6 +41,7 @@ import { ModelMenu, providerNames, selectedModel } from "./chat/ModelMenu";
 import { ChatList, RecentChats, chatIsBusy } from "./chat/ChatList";
 import { openNativeChat } from "./chat/SharedChats";
 import { Attachments } from "./chat/Attachments";
+import { FailureDetail } from "./chat/FailureDetail";
 import { RequestCard } from "./chat/RequestCard";
 import { Transcript } from "./chat/Transcript";
 import { chatClock } from "./chat/clock";
@@ -1047,6 +1048,7 @@ export function ChatPanel({
           unavailable && (
             <>
               {capabilities.error ?? "Choose an installed agent to begin."}
+              <FailureDetail detail={capabilities.detail} />
               <button
                 type="button"
                 className="text-button"

@@ -63,7 +63,7 @@ const position = z
     return offset === 0 ? null : offset;
   })
   .describe(
-    "Additive offset in composition CSS pixels, not a coordinate; null or zero clears it",
+    "Additive offset in composition CSS pixels, not a coordinate: positive x is right, positive y is down; null or zero clears it",
   );
 
 /** Canonical at the given decimals, which survive the CSS parser's 32-bit floats exactly. */
@@ -848,7 +848,7 @@ export const InsertTitleSchema = z.object({
   text: titleText.describe("The title's words; a newline starts a new line"),
   duration: frames.describe("Length on the timeline in frames"),
   title: TitleEditSchema.default({}).describe(
-    "Look and motion. Omitted fields take the defaults: lower-left, the composition's font at 64 px and weight 600, white, left aligned, no plate, a 0.4 s fade in and a 0.3 s fade out.",
+    "Look and motion. Omitted fields take the defaults: lower-left, the composition's font at weight 600 and a size that suits the frame (64 px on 1920x1080, 104 px on 1080x1920), white, left aligned, no plate, a 0.4 s fade in and a 0.3 s fade out. The entrance stays on the clip's first frame and the exit on the last through every edit; a razor keeps the entrance on the first piece and the exit on the second.",
   ),
   label: label.optional(),
 });
@@ -892,6 +892,8 @@ export const InsertAdjustmentSchema = z.object({
 });
 
 const clipIds = z.array(clipId).min(1).max(10_000);
+const soloRule =
+  "While anything is soloed, a clip sounds when its track or its bus is soloed; mute wins";
 /** A speed multiplier, 10% to 1000%, to six decimals. */
 const playbackRate = z
   .number()
@@ -903,7 +905,7 @@ const pieceIds = z
   .record(clipId, z.array(clipId).min(1).max(10_000))
   .optional()
   .describe(
-    "New ids for the pieces this command cuts off, keyed by source clip id in cut order; unnamed pieces get random ids",
+    "New ids for the pieces this command cuts off, keyed by source clip id in cut order (a ripple through several ranges cuts last range first); unnamed pieces get random ids, and an id ever used in the project is refused with duplicate_id",
   );
 
 export const ClipboardSchema = z.object({
@@ -920,7 +922,9 @@ export const CopyClipsSchema = z.object({
 export const SetFormatSchema = ProjectFormatSchema.safeExtend({
   type: z.literal("setFormat"),
   matchSourceVersion: z.string().min(1).optional(),
-});
+}).describe(
+  "Change the picture size and frame rate, on its own in the batch. Each clip edge snaps to the new grid and source timing is preserved; timeline_format_preview shows the effect first. The reply is always the complete timeline at the new rate, with every clip field",
+);
 
 export const CommandSchema = z.discriminatedUnion("type", [
   SetFormatSchema,
@@ -1056,7 +1060,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ids: pieceIds,
     })
     .describe(
-      "Freeze a local video frame. Insert adds a silent two-second still and ripples participating tracks. Replace holds the picture for the original clip length and leaves linked audio in place.",
+      "Freeze a local video frame. Insert adds a silent two-second still at an interior frame and ripples participating tracks; linked audio resumes with the right half. Replace holds the picture for the original clip length and leaves linked audio in place.",
     ),
   z
     .object({
@@ -1066,7 +1070,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .boolean()
         .default(false)
         .describe(
-          "Remove the selected time ranges across participating tracks, cutting overlapping clips and closing the full gap. Refused when that would remove a whole clip not in clipIds; add it to clipIds, or lift with ripple: false",
+          "Remove the selected time ranges across participating tracks, cutting overlapping clips and closing the full gap. Refused when that would remove a whole clip not in clipIds; add it to clipIds, or lift with ripple: false. When the error's reason is long_selected, its clipIds names long clips in this remove, such as a bed sent with a shot: drop them instead",
         ),
       ids: pieceIds,
     })
@@ -1079,11 +1083,13 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ripple: z
         .boolean()
         .default(false)
-        .describe("Close the removed time instead of leaving a gap"),
+        .describe(
+          "Close the removed time instead of leaving a gap. This can remove whole clips on autoSelect tracks, but not on tracks that only follow through syncLock: turn autoSelect on to include them, or turn both switches off to exclude the track",
+        ),
       ids: pieceIds,
     })
     .describe(
-      "Lift or ripple delete a time range on unlocked auto-select tracks, cutting clips across its edges, as In and Out with nothing selected. Ripple delete also cuts and closes the range on unlocked tracks with sync lock on.",
+      "Lift or ripple delete a time range on unlocked auto-select tracks, cutting clips across its edges, as In and Out with nothing selected. Removing time through the middle of a text element or still image shortens it; video, audio and sub-compositions split. Ripple delete also cuts and closes the range on unlocked tracks with sync lock on.",
     ),
   z
     .object({
@@ -1261,7 +1267,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
             .array(VolumePointSchema)
             .max(MAX_AUTOMATION_POINTS)
             .describe(
-              "The whole volume envelope, in straight runs between points; the first point's gain holds before it and the last one's after it. [] removes the envelope",
+              "The whole volume envelope, in straight runs between points; the first point's gain holds before it and the last one's after it. A baked ramp may bend between points, and writing its points back makes the runs straight. [] removes the envelope",
             ),
         })
         .nullable()
@@ -1272,12 +1278,12 @@ export const CommandSchema = z.discriminatedUnion("type", [
       fadeIn: frame
         .optional()
         .describe(
-          "Authored fade-in length in frames; 0 clears it. Playback proportionally scales fades to fit the clip.",
+          "Authored fade-in length in frames; 0 clears it. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
         ),
       fadeOut: frame
         .optional()
         .describe(
-          "Authored fade-out length in frames; 0 clears it. Playback proportionally scales fades to fit the clip.",
+          "Authored fade-out length in frames; 0 clears it. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
         ),
       fx: FxChainInputSchema.optional().describe(
         "Replace the clip's audio effects, in signal order. Each entry is an effect {type, params, enabled, id}, a preset {preset} or a job {job}; an entry naming an existing id keeps the values it leaves out. [] removes them",
@@ -1306,17 +1312,23 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .nullable()
         .optional()
         .describe("Both scale axes; 1 or null resets"),
-      scaleX: scale.nullable().optional(),
-      scaleY: scale.nullable().optional(),
+      scaleX: scale
+        .nullable()
+        .optional()
+        .describe("Width scale; 1 is the clip's own size"),
+      scaleY: scale
+        .nullable()
+        .optional()
+        .describe("Height scale; 1 is the clip's own size"),
       rotation: rotation
         .nullable()
         .optional()
-        .describe("Degrees clockwise; 0 or null resets"),
+        .describe("Degrees clockwise about the centre; 0 or null resets"),
       crop: CropSchema.partial()
         .nullable()
         .optional()
         .describe(
-          "Pixels per edge; omitted edges keep their values, null clears",
+          "Pixels off each edge of the clip's own box; omitted edges keep their values, null clears",
         ),
       text: titleText
         .optional()
@@ -1342,7 +1354,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       background: BackgroundEditSchema.nullable()
         .optional()
         .describe(
-          'Remove a video\'s background with {"mode":"remove"}, keep it with {"mode":"keep"} or null, or tighten the edge of a removed one with shrink and soften (0 to 8 source pixels). The matte is made after the edit lands.',
+          'Remove a video\'s background with {"mode":"remove"}, keep it with {"mode":"keep"} or null, or tighten the edge of a removed one with shrink and soften (0 to 8 source pixels). The matte is made after the edit lands: poll matte_status until it is ready before a render that needs the cutout.',
         ),
       enabled: z
         .boolean()
@@ -1360,7 +1372,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
           "Set, change or remove the clip's zoom, or an adjustment layer's effect. Omitted fields keep their values, or take the effect's defaults when the clip has none; null removes it. Blur and highlight need an adjustment layer.",
         ),
     })
-    .describe("Change clip properties. Null clears a property."),
+    .describe(
+      "Change clip properties. Null clears a property. x, y, scale, rotation and crop apply on top of authored CSS and transforms, and never move linked audio. The composition's own animation can override them, so check with timeline_view.",
+    ),
   z
     .object({
       type: z.literal("setKeyframe"),
@@ -1384,7 +1398,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ),
     })
     .describe(
-      "Add a keyframe on a clip's position, scale, rotation, crop or opacity, or change the one at that frame. The first keyframe turns the property's static value into keyframes. Keyframing scale or rotation on a clip with a static position keyframes the position too, at the same frame, so the two cannot drift.",
+      "Add a keyframe on a clip's position, scale, rotation, crop or opacity, or change the one at that frame. The first keyframe turns the property's static value into keyframes. Keyframing scale or rotation on a clip with a static position keyframes the position too, at the same frame, so the two cannot drift. Values are in the static fields' units, and hold before the first keyframe and after the last.",
     ),
   z
     .object({
@@ -1509,7 +1523,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .min(1)
         .max(MAX_AUTOMATION_POINTS)
         .optional()
-        .describe("Replaces every point"),
+        .describe(
+          "Replaces every point. Speeds are multipliers that change on a log scale to the next point as ease says, and hold before the first point and after the last",
+        ),
       preset: z.enum(SPEED_PRESET_IDS).optional(),
       at: z
         .number()
@@ -1530,7 +1546,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       "Give one of speed, points or preset.",
     )
     .describe(
-      "Set a clip's speed: a constant, ramp points, or a preset, with its linked partners in one undo step. A ramp keeps the clip's length and first frame, so the source Out moves. Refuses a ramp that would run past the end of the source, naming the frame and the most speed the edited point can take. Compositions, captions included, take only speed 1, a reset",
+      "Set a clip's speed: a constant, ramp points, or a preset, with its linked partners in one undo step. A ramp keeps the clip's length and first frame, so the source Out moves. Refuses a ramp that would run past the end of the source, naming the frame and the most speed the edited point can take. Compositions, captions included, take only speed 1, a reset.",
     ),
   z
     .object({
@@ -1551,14 +1567,14 @@ export const CommandSchema = z.discriminatedUnion("type", [
         ),
       enabled: z.boolean().optional(),
       muted: z.boolean().optional(),
-      solo: z.boolean().optional(),
+      solo: z.boolean().optional().describe(soloRule),
       volume: volume
         .optional()
         .describe(
-          "Linear track gain, 0 for silence, 1 = 0 dB, up to +12 dB. Independent audio group stage in preview and export, up to +12 dB per stage. Clips already in an authored audio group are excluded; read trackGainWarning on each clip",
+          "Linear track gain on top of each clip's own, 0 for silence, 1 = 0 dB, up to +12 dB. Independent audio group stage in preview and export, up to +12 dB per stage. Clips already in an authored audio group are excluded; read trackGainWarning on each clip",
         ),
       fx: FxChainInputSchema.optional().describe(
-        "Replace the track's audio effects, which process every clip on it together, as setClip.fx does for one clip",
+        "Replace the track's audio effects, which process every clip on it together except those with trackGainWarning, as setClip.fx does for one clip",
       ),
     })
     .describe(
@@ -1600,9 +1616,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .optional()
         .describe("With clipId, refuse if the clip was rerouted"),
       label: z.string().trim().min(1).max(120).optional(),
-      volume: volume.optional(),
+      volume: volume
+        .optional()
+        .describe("Linear bus gain, 1 = 0 dB, up to +12 dB"),
       muted: z.boolean().optional(),
-      solo: z.boolean().optional(),
+      solo: z.boolean().optional().describe(soloRule),
       fx: FxChainInputSchema.optional().describe(
         "Replace the bus's effects, as setTrack.fx does a track's",
       ),
@@ -1624,7 +1642,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       group: z.string().min(1),
     })
     .describe(
-      "Delete an authored audio bus. Its members return to track mixing, keeping their gain, fades, effects and automation",
+      "Delete an authored audio bus. Its members return to track mixing, keeping their gain, fades, effects and automation. Refuses a missing or source-restricted bus and locked member tracks",
     ),
   z
     .object({
@@ -1636,7 +1654,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
         "Replace the master bus effects, which process the whole mix after every track, as setClip.fx does for one clip. Loudness normalization of the mix is a gain effect here",
       ),
     })
-    .describe("Set the master bus's gain or effects"),
+    .describe(
+      "Set the gain or effects of Main, the master bus over the whole mix. To export at a loudness target without changing Main, pass loudness to export_start",
+    ),
   z
     .object({
       type: z.literal("pasteGrade"),

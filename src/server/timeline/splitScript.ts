@@ -50,6 +50,14 @@ export interface ScriptTween {
   /** Null when the start depends on a label or another tween. */
   position: number | null;
   positionText: string;
+  /** The start as GSAP reads it: a number, words such as "<" or "+=1", "unread" for what only runs, or null for none given. */
+  place: number | string | null;
+  /** Where its start is written, when that is a plain number. */
+  numberAt: Span | null;
+  /** The selectors it finds what it moves by. */
+  targets: readonly string[];
+  /** Seconds it waits after its start, NaN when Cutroom can't tell. */
+  delay: number;
   /** How long it runs, repeats included. */
   length: number;
   /** What it moves, such as "x" or "opacity". */
@@ -59,6 +67,11 @@ export interface ScriptTween {
   clock: Clock;
 }
 
+export interface Span {
+  start: number;
+  end: number;
+}
+
 /**
  * Tweens that share a clock. The author's play at their own positions. Cutroom writes the ones that
  * would start before 0 in a timeline of their own, `offset` seconds from the main one.
@@ -66,9 +79,11 @@ export interface ScriptTween {
 interface Clock {
   offset: number;
   nested: boolean;
+  /** Where the second it starts from is written. */
+  fromAt: Span | null;
 }
 
-const AUTHORED: Clock = { offset: 0, nested: false };
+const AUTHORED: Clock = { offset: 0, nested: false, fromAt: null };
 
 const TWEEN_METHODS = new Set(["to", "from", "fromTo", "set"]);
 const FIXED_MATH = new Set([
@@ -96,7 +111,8 @@ const PLAIN_VALUES = new Set(
 
 export const seconds = (value: number) => Number(value.toFixed(6)) + 0;
 /** Rounded down, so a tween that starts on a frame never waits for the next one. */
-const secondsBefore = (value: number) => Math.floor(value * 1e6 + 1e-3) / 1e6;
+export const secondsBefore = (value: number) =>
+  Math.floor(value * 1e6 + 1e-3) / 1e6;
 
 /** The text of a string written whole, as a quoted string or a template without values. */
 const textOf = (node: AnyNode | undefined): string | null =>
@@ -144,7 +160,7 @@ function chainOf(node: Expression) {
 /** Each name a script binds, all of them once and for good. */
 type Binding =
   | { kind: "constant"; value: number | string }
-  | { kind: "elements" }
+  | { kind: "elements"; selectors: readonly string[] }
   | { kind: "data" }
   | { kind: "timeline" };
 
@@ -209,7 +225,17 @@ function readNested(statement: Statement, timelineVar: string, code: string) {
   return Number.isFinite(start) &&
     tweens.length &&
     (source === written(false) || source === written(true))
-    ? { tweens, from: start }
+    ? {
+        tweens,
+        clock: {
+          offset: -start,
+          nested: true,
+          fromAt: {
+            start: from.arguments[0].start,
+            end: from.arguments[0].end,
+          },
+        },
+      }
     : null;
 }
 
@@ -217,6 +243,7 @@ class Reader {
   private readonly bound = new Map<string, Binding>();
   /** What a tween that gives no duration lasts. */
   private duration = 0.5;
+  private delay = 0;
   readonly script: PlainScript = {
     timelineVar: null,
     defaults: "none",
@@ -355,35 +382,48 @@ class Reader {
     return true;
   }
 
-  /** `document.getElementById("x")` and its like. */
-  private lookup(node: AnyNode) {
+  /** The selector of `document.getElementById("x")` and its like, or null for anything else. */
+  private lookup(node: AnyNode): string | null {
     if (node.type !== "CallExpression" || node.arguments.length !== 1)
-      return false;
+      return null;
     const [target] = node.arguments;
     const text = textOf(target);
-    if (text === null) return false;
-    if (isMember(node.callee, "document", "getElementById"))
-      return this.look(target!, `#${escapeCssIdentifier(text)}`, true);
-    return (
-      (isMember(node.callee, "document", "querySelector") ||
-        isMember(node.callee, "document", "querySelectorAll")) &&
-      this.look(target!, text, false)
-    );
+    if (text === null) return null;
+    const byId = isMember(node.callee, "document", "getElementById");
+    if (
+      !byId &&
+      !isMember(node.callee, "document", "querySelector") &&
+      !isMember(node.callee, "document", "querySelectorAll")
+    )
+      return null;
+    const selector = byId ? `#${escapeCssIdentifier(text)}` : text;
+    this.look(target!, selector, byId);
+    return selector;
   }
 
+  /** The selectors of what a tween moves, or null when it could be anything. */
   private target(
     node: AnyNode | null | undefined,
     tween: ScriptTween | null,
-  ): boolean {
-    if (!node) return false;
+  ): readonly string[] | null {
+    if (!node) return null;
     const text = textOf(node);
-    if (text !== null) return this.look(node, text, false, tween);
-    if (node.type === "Identifier")
-      return this.bound.get(node.name)?.kind === "elements";
-    if (node.type === "ObjectExpression") return !node.properties.length;
-    if (node.type === "ArrayExpression")
-      return node.elements.every((element) => this.target(element, null));
-    return this.lookup(node);
+    if (text !== null) {
+      this.look(node, text, false, tween);
+      return [text];
+    }
+    if (node.type === "Identifier") {
+      const known = this.bound.get(node.name);
+      return known?.kind === "elements" ? known.selectors : null;
+    }
+    if (node.type === "ObjectExpression")
+      return node.properties.length ? null : [];
+    if (node.type === "ArrayExpression") {
+      const lists = node.elements.map((element) => this.target(element, null));
+      return lists.includes(null) ? null : lists.flatMap((list) => list!);
+    }
+    const selector = this.lookup(node);
+    return selector === null ? null : [selector];
   }
 
   private tween(call: CallExpression, clock: Clock, global: boolean): boolean {
@@ -406,11 +446,11 @@ class Reader {
       this.plainValues(vars as ObjectExpression),
     );
     const at = this.constant(position);
-    const timing = (name: string) => {
+    const timing = (name: string, unread = 0) => {
       for (const vars of objects)
         for (const property of (vars as ObjectExpression).properties)
           if (nameOf(property) === name && property.type === "Property")
-            return Number(this.constant(property.value) ?? 0);
+            return Number(this.constant(property.value) ?? unread);
     };
     const repeat = timing("repeat") ?? 0;
     const duration =
@@ -422,6 +462,13 @@ class Reader {
       positionText: position
         ? this.code.slice(position.start, position.end)
         : "",
+      place: position ? (at ?? "unread") : null,
+      numberAt:
+        position?.type === "Literal" && typeof position.value === "number"
+          ? { start: position.start, end: position.end }
+          : null,
+      targets: [],
+      delay: timing("delay", NaN) ?? this.delay,
       length: duration * (repeat + 1) + (timing("repeatDelay") ?? 0) * repeat,
       properties: objects.flatMap((vars) =>
         (vars as ObjectExpression).properties.flatMap((property) => {
@@ -433,7 +480,9 @@ class Reader {
       clock,
     };
     this.script.tweens.push(tween);
-    return this.target(target, tween);
+    const targets = this.target(target, tween);
+    if (targets) tween.targets = targets;
+    return !!targets;
   }
 
   private timeline(node: AnyNode): boolean {
@@ -461,8 +510,13 @@ class Reader {
           ? "plain"
           : "other";
       for (const item of property.value.properties)
-        if (nameOf(item) === "duration" && item.type === "Property")
-          this.duration = Number(this.constant(item.value) ?? 0);
+        if (item.type === "Property") {
+          const name = nameOf(item);
+          if (name === "duration")
+            this.duration = Number(this.constant(item.value) ?? 0);
+          if (name === "delay")
+            this.delay = Number(this.constant(item.value) ?? NaN);
+        }
       return true;
     });
   }
@@ -505,7 +559,7 @@ class Reader {
     if (!timelineVar || !isName(root, timelineVar) || !calls.length)
       return false;
     const nested = readNested(statement, timelineVar, this.code);
-    const clock = nested ? { offset: -nested.from, nested: true } : AUTHORED;
+    const clock = nested?.clock ?? AUTHORED;
     return (nested?.tweens ?? calls).every((call) =>
       this.tween(call, clock, false),
     );
@@ -523,7 +577,9 @@ class Reader {
         this.script.timelineVar = id.name;
         return this.bind(id.name, { kind: "timeline" });
       }
-      if (this.lookup(init)) return this.bind(id.name, { kind: "elements" });
+      const found = this.lookup(init);
+      if (found !== null)
+        return this.bind(id.name, { kind: "elements", selectors: [found] });
       const value = this.constant(init);
       return (
         this.inert(init) &&

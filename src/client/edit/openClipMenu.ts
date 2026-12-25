@@ -10,12 +10,7 @@ import { ApiError, api, json } from "../api";
 import { freezeAt } from "./keys";
 import { clipMenuItems } from "./clipMenu";
 import { copyGrade, hasCopiedGrade, pasteGrade } from "./copyGrade";
-import {
-  compositionName,
-  editTimeline,
-  hasClipboard,
-  useTimeline,
-} from "./timeline";
+import { editTimeline, hasClipboard, stillOpen, useTimeline } from "./timeline";
 import { copiedStyle, copyStyle, pasteStyle } from "./copyStyle";
 import { addClipVersion } from "./versions";
 import { useTransport } from "./transport";
@@ -101,11 +96,8 @@ async function applyPlan(
   const dismiss = showToast(working, null, { tone: "info" });
   try {
     const plan = await measured();
-    if (useTimeline.getState().view?.composition !== composition) {
+    if (!stillOpen(composition)) {
       dismiss();
-      showToast(
-        `Nothing changed because ${compositionName(composition)} is no longer open. Open it and try again.`,
-      );
       return;
     }
     if (
@@ -127,7 +119,7 @@ async function applyPlan(
     if (!applied || !plan.notice) return;
     const dismissNotice = showToast(
       plan.notice,
-      muteCamera(projectId, plan, () => dismissNotice()),
+      muteCamera(projectId, composition, plan, () => dismissNotice()),
       { tone: "info" },
     );
   } catch (error) {
@@ -143,11 +135,12 @@ const bedNames = (beds: readonly Clip[]) =>
 /** Offers to silence the camera once a separate recording of the take is synced to it. */
 function muteCamera(
   projectId: string,
+  composition: string,
   { camera, synced }: z.infer<typeof PlanSchema>,
   onRun: () => void,
 ) {
   const { view } = useTimeline.getState();
-  if (!view || !camera || !synced) return null;
+  if (view?.composition !== composition || !camera || !synced) return null;
   const files = [camera, ...synced.map(({ src }) => src)];
   if (!silenceUnderRecording(view.timeline, files).length) return null;
   const label = "Mute camera sound";

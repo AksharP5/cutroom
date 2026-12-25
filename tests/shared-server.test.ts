@@ -11,6 +11,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -156,6 +157,64 @@ test("the server stops itself once nobody is connected, and only the local socke
   await home.body?.cancel();
   expect(await gone(baseUrl)).toBe(true);
 }, 30_000);
+
+test.skipIf(process.platform !== "linux").each(["is killed", "leaves"])(
+  "nothing is left running when an agent %s while the server is frozen",
+  async (ending) => {
+    const { baseUrl, env } = await workspace();
+    await connectLocalServer({ root: repository, baseUrl, env });
+    const owner = Number(
+      await readFile(join(env.CUTROOM_DATA_DIR, "server/owner.pid"), "utf8"),
+    );
+    const relay = Bun.spawn(
+      [process.execPath, join(repository, "src/server/mcp/stdio.ts")],
+      { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" },
+    );
+    const output = relay.stdout.getReader();
+    const send = async (message: object) => {
+      relay.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+      await relay.stdin.flush();
+    };
+    const call = (id: number) =>
+      send({
+        id,
+        method: "tools/call",
+        params: { name: "projects_list", arguments: {} },
+      });
+    await send({
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "leaving", version: "1" },
+      },
+    });
+    await output.read();
+    await send({ method: "notifications/initialized" });
+    await call(2);
+    await output.read();
+    const bridge = Number(
+      await readFile(`/proc/${relay.pid}/task/${relay.pid}/children`, "utf8"),
+    );
+    process.kill(owner, "SIGSTOP");
+    try {
+      await call(3);
+      await Bun.sleep(300);
+      if (ending === "leaves") relay.stdin.end();
+      else relay.kill("SIGKILL");
+      const deadline = Date.now() + 8_000;
+      while (Date.now() < deadline && existsSync(`/proc/${bridge}`))
+        await Bun.sleep(100);
+      expect(existsSync(`/proc/${bridge}`)).toBe(false);
+      await relay.exited;
+    } finally {
+      process.kill(owner, "SIGCONT");
+      relay.kill("SIGKILL");
+    }
+  },
+  20_000,
+);
 
 test("slow answers far apart do not end the wait for another version's work", async () => {
   const { baseUrl, env, socket } = await workspace();
@@ -436,6 +495,71 @@ async function packaged(home: string, version: string) {
   });
   return source;
 }
+
+test("agents on two versions share the newer one's server", async () => {
+  const { home, baseUrl, env, log } = await workspace();
+  const versions = await Promise.all(
+    ["0.1.2", "0.1.3"].map(async (version) => {
+      const client = new Client({ name: version, version: "1" });
+      cleanups.push(() => client.close());
+      const app = join(await packaged(home, version), "resources/app");
+      await client.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: [join(app, "src/server/mcp/stdio.ts")],
+          env,
+          stderr: "ignore",
+        }),
+      );
+      return client;
+    }),
+  );
+  for (let turn = 0; turn < 3; turn++)
+    for (const client of versions)
+      expect(
+        (await client.callTool({ name: "projects_list", arguments: {} }))
+          .isError,
+      ).toBeFalsy();
+  expect(await (await fetch(`${baseUrl}/health`)).json()).toMatchObject({
+    version: "0.1.3",
+  });
+  // The older agent's server, then the newer one's for both.
+  expect((await log()).match(/Cutroom is ready/g)).toHaveLength(2);
+}, 30_000);
+
+test("an agent still replaces a newer server whose version is no longer installed", async () => {
+  const { home, baseUrl, env } = await workspace();
+  const dataHome = join(home, "share");
+  const binHome = env.CUTROOM_BIN_HOME;
+  const installRoot = join(dataHome, "cutroom/app");
+  await installDesktop({
+    source: await packaged(home, "0.1.3"),
+    dataHome,
+    binHome,
+  });
+  await stageInstallVersion({
+    source: await packaged(home, "0.1.2"),
+    installRoot,
+  });
+  const openServer = (version: string) =>
+    connectLocalServer({
+      root: join(installRoot, version, "resources/app"),
+      runtimeBin: join(installRoot, version, "resources/runtime/bin"),
+      expectedVersion: version,
+      joinNewer: true,
+      baseUrl,
+      env,
+    });
+  expect((await openServer("0.1.3")).version).toBe("0.1.3");
+  await activateInstallVersion({
+    installRoot,
+    version: "0.1.2",
+    previousVersion: "0.1.3",
+    dataHome,
+    binHome,
+  });
+  expect((await openServer("0.1.2")).version).toBe("0.1.2");
+}, 30_000);
 
 test.skipIf(process.platform !== "linux")(
   "cutroom mcp starts the server without a window and carries on through an update",
