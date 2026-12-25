@@ -276,7 +276,20 @@ export function createHyperframesApi(
   const api = new Hono();
   // Copies are named by their contents, so a set never changes.
   const copySets = new Map<string, ReadonlyMap<string, string>>();
-  const captureSet = new AsyncLocalStorage<string>();
+  const captureRequest = new AsyncLocalStorage<{
+    params: Record<string, string>;
+    mounted: boolean;
+  }>();
+  /** The size a composition declares, by the attributes the thumbnail route reads. */
+  const declaredSize = async (projectId: string, composition: string) => {
+    const { content } = await readSource(
+      await store.get(projectId),
+      composition,
+    );
+    return ["width", "height"].map(
+      (side) => content.match(new RegExp(`data-${side}=["'](\\d+)["']`))?.[1],
+    );
+  };
   api.use("/projects/:id/thumbnail/*", async (c, next) => {
     const url = new URL(c.req.url);
     const copyWidth = Number(url.searchParams.get("copies"));
@@ -295,6 +308,19 @@ export function createHyperframesApi(
           .digest("hex")
       : "";
     if (copies && copySet) copySets.set(copySet, copies);
+    // A scene as `host` shows it: a clip's own values, nothing behind it, and the host's size when
+    // it declares none.
+    const host = url.searchParams.get("host");
+    const variables = url.searchParams.get("variables");
+    if (host && composition) {
+      const id = c.req.param("id");
+      const [width] = await declaredSize(id, composition).catch(() => []);
+      const [w, h] = width ? [] : await declaredSize(id, host).catch(() => []);
+      if (w && h) {
+        url.searchParams.set("w", w);
+        url.searchParams.set("h", h);
+      }
+    }
     const time = Number.parseFloat(url.searchParams.get("t") ?? "");
     // Studio rounds time in its disk cache key. Include the exact seek in its version key so
     // nearby captures cannot reuse the wrong side of a cut, even with the cache already warm.
@@ -307,13 +333,23 @@ export function createHyperframesApi(
           url.searchParams.get("v") ?? "",
           Number.isFinite(time) ? time : 0.5,
           ...(copySet ? [copySet] : []),
+          ...(host ? [{ mounted: true, variables }] : []),
         ]),
       )
       .digest("base64url")
       .slice(0, 22);
     url.searchParams.set("v", version);
     c.req.raw = new Request(url, c.req.raw);
-    await captureSet.run(copySet, next);
+    await captureRequest.run(
+      {
+        params: {
+          ...(copySet && { [CAPTURE_COPY_PARAM]: copySet }),
+          ...(host && variables && { variables }),
+        },
+        mounted: !!host,
+      },
+      next,
+    );
     if (copies && copySet)
       c.res.headers.set(
         CAPTURE_COPIES_HEADER,
@@ -1954,11 +1990,13 @@ export function createHyperframesApi(
           options.project.id,
           decodeURIComponent(url.pathname.slice(scene.length)),
         );
-      const copySet = captureSet.getStore();
-      if (copySet) url.searchParams.set(CAPTURE_COPY_PARAM, copySet);
+      const { params = {}, mounted = false } = captureRequest.getStore() ?? {};
+      for (const [name, value] of Object.entries(params))
+        url.searchParams.set(name, value);
       return thumbnails.capture({
         ...options,
         previewUrl: isolatedPreview(options.project.id, url.href),
+        mounted,
       });
     },
     startRender: (options) => {

@@ -37,6 +37,7 @@ import { clipVisible } from "../../shared/timeline/tracks";
 import type { TrackMix } from "../../shared/timeline/tracks";
 import type { CaptionLine, CaptionLines } from "./captions";
 import type { BeatsOf } from "../../shared/timeline/beats";
+import { transport } from "../edit/transport";
 
 export interface BodyScene {
   rows: readonly Row[];
@@ -120,6 +121,8 @@ const paths = () => ({
 
 /** The view rests this long before single frames are asked for, so a zoom asks once. */
 const SETTLE_MS = 150;
+/** Scene pictures wait this long after the last change, so dragging an edge asks for one picture. */
+const SCENE_SETTLE_MS = 400;
 /** Height of the sound strip along the bottom of a video clip's filmstrip. */
 const BAND = 12;
 const BAND_SCRIM = 0.82;
@@ -198,6 +201,7 @@ export function createBodies(
       element: token("--clip-comp-body"),
     } satisfies Record<Clip["kind"], string>,
     head: token("--clip-video-head"),
+    sceneHead: token("--clip-comp-head"),
     wave: {
       audio: token("--wave-audio"),
       video: token("--wave-video"),
@@ -240,6 +244,9 @@ export function createBodies(
   let area: { x: FrameRange; y: FrameRange; ppf: number } | null = null;
   /** Frames the last paint could not show yet, for tiles in view. */
   let wanted: { src: string; time: number }[] = [];
+  /** Scene pictures the last paint could not show yet, for clips in view. */
+  let wantedScenes = new Set<string>();
+  let asking: ReturnType<typeof setTimeout> | undefined;
   let queued = 0;
   /** Set once the view has rested; a zoom or scroll clears it and stops frame requests. */
   let settled = false;
@@ -259,12 +266,28 @@ export function createBodies(
     sliding = slides.length ? requestAnimationFrame(slideFrame) : 0;
   }
 
+  /** Asks for what the last paint missed. Scenes wait for playback to stop: drawing one takes a core. */
+  function request() {
+    media.wantFrames(wanted);
+    clearTimeout(asking);
+    if (!wantedScenes.size) return;
+    asking = setTimeout(() => {
+      if (!settled || transport.use.getState().state.kind !== "stopped") return;
+      media.wantScenes([...wantedScenes]);
+    }, SCENE_SETTLE_MS);
+  }
+  const unfollow = transport.use.subscribe(({ state }, previous) => {
+    if (state.kind === previous.state.kind) return;
+    if (state.kind !== "stopped") media.wantScenes([]);
+    else if (settled) request();
+  });
+
   /** Media arrived: draw it, and ask for the exact frames it makes drawable if the view is at rest. */
   function schedule() {
     queued ||= requestAnimationFrame(() => {
       queued = 0;
       paint();
-      if (settled) media.wantFrames(wanted);
+      if (settled) request();
     });
   }
 
@@ -361,6 +384,7 @@ export function createBodies(
     }
     // Frames this paint could not show yet. A partial paint's go first, ahead of the rest's.
     const missing: typeof wanted = [];
+    const missingScenes = new Set<string>();
     const now = Number(document.timeline.currentTime);
     // Sum overlapping slides once per paint. A ripple can move every visible clip.
     const offsets = new Map<string, { x: number; y: number }>();
@@ -610,8 +634,20 @@ export function createBodies(
         if (filtered) ctx.restore();
         return true;
       };
-      if (first.kind === "image") {
-        const picture = media.still(src);
+      if (first.kind === "image" || first.kind === "composition") {
+        let picture: ImageBitmap | undefined;
+        if (first.kind === "image") picture = media.still(src);
+        else {
+          const scene = media.scene(first, src, fps);
+          picture = scene.picture;
+          if (
+            scene.missing &&
+            inView &&
+            start < visible.x.to &&
+            start + length > visible.x.from
+          )
+            missingScenes.add(scene.missing);
+        }
         if (!picture) return;
         const tile = Math.max(
           1,
@@ -996,7 +1032,14 @@ export function createBodies(
         const src =
           (image ? scene.imageSources.get(image) : undefined) ?? placed.src;
         if (src === null) continue;
-        const pictured = pictures(placed);
+        const named = clipNamed(placed.duration, ppf);
+        // A scene too narrow for its name is too narrow to tell by its picture.
+        const pictured =
+          pictures(placed) ||
+          (placed.kind === "composition" &&
+            !placed.captions &&
+            row.track.kind === "video" &&
+            named);
         if (!pictured && !placed.hasAudio) continue;
         // A clip an edit moved is drawn where its box is on its way there.
         const shift = offsets.get(placed.id);
@@ -1007,7 +1050,6 @@ export function createBodies(
             ? { ...placed, start: placed.start + x / ppf, enabled }
             : placed;
         const { x0, x1 } = box(clip);
-        const named = clipNamed(placed.duration, ppf);
         const down = Math.round((shift?.y ?? 0) * dpr);
         const clipTop = bare + down;
         const clipBottom = y1 + down;
@@ -1016,7 +1058,8 @@ export function createBodies(
           const head = wide ? strip : 0;
           dim(!clip.enabled);
           if (head) {
-            ctx.fillStyle = tokens.head;
+            ctx.fillStyle =
+              clip.kind === "composition" ? tokens.sceneHead : tokens.head;
             ctx.fillRect(x0, clipTop, x1 - x0, head);
           }
           film([clip], src, x1, clipTop + head, clipBottom, inView, !named);
@@ -1095,10 +1138,12 @@ export function createBodies(
     }
     if (!columns) {
       wanted = missing;
+      wantedScenes = missingScenes;
       media.grades.endPaint();
       return;
     }
     ctx.restore();
+    wantedScenes = new Set([...missingScenes, ...wantedScenes]);
     wanted = [
       ...missing,
       ...wanted.filter(
@@ -1177,14 +1222,14 @@ export function createBodies(
   return {
     pick,
     versions(next: Readonly<Record<string, string | null>>) {
-      const { mediaChanged, lookChanged } = media.updateVersions(next);
+      const { mediaChanged, redraw } = media.updateVersions(next);
       if (mediaChanged) {
         media.dispose();
         media = createTimelineMedia(projectId, composition, schedule, next);
       }
-      if (!mediaChanged && !lookChanged) return;
+      if (!mediaChanged && !redraw) return;
       paint();
-      if (settled) media.wantFrames(wanted);
+      if (settled) request();
     },
     /**
      * Clips an edit moved slide from where they were drawn, `x` and `y` CSS pixels away, as their
@@ -1239,7 +1284,7 @@ export function createBodies(
           : null;
       pictured = sound;
       paint(only ?? undefined);
-      if (settled) media.wantFrames(wanted);
+      if (settled) request();
     },
     /**
      * Follows a zoom, scroll or resize. Cheap while the canvas still covers the view. Frames
@@ -1253,11 +1298,12 @@ export function createBodies(
       media.grades.pause();
       if (!covered) paint();
       media.wantFrames([]);
+      media.wantScenes([]);
       clearTimeout(resting);
       resting = setTimeout(() => {
         settled = true;
         paint();
-        media.wantFrames(wanted);
+        request();
       }, SETTLE_MS);
     },
     destroy() {
@@ -1265,6 +1311,8 @@ export function createBodies(
       cancelAnimationFrame(queued);
       cancelAnimationFrame(sliding);
       clearTimeout(resting);
+      clearTimeout(asking);
+      unfollow();
       media.dispose();
     },
   };

@@ -435,6 +435,13 @@ export const ClipSchema = z.object({
   label: z.string().nullable(),
   /** First authored line of text, projected from the parsed composition for timeline labels. */
   textPreview: z.string().max(500).optional(),
+  /** Projected by the parser, never written back. */
+  sceneValues: z
+    .string()
+    .optional()
+    .describe(
+      "The values this clip gives its scene's variables, as JSON. Variables it leaves out keep the scene's defaults",
+    ),
   volume: z
     .number()
     .nonnegative()
