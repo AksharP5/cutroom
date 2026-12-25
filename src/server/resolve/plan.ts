@@ -14,6 +14,7 @@ import type { FxNode } from "../../shared/timeline/fx";
 import { cubicBezier, valueAt } from "../../shared/timeline/keyframes";
 import type { KeyframeValues } from "../../shared/timeline/keyframes";
 import { BLEND_MODES } from "../../shared/timeline/elementStyle";
+import { colourOnly } from "../../shared/timeline/grade";
 import type { Grade } from "../../shared/timeline/grade";
 import { REGION_EASE_CURVES } from "../../shared/timeline/region";
 import type { Region } from "../../shared/timeline/region";
@@ -1753,6 +1754,12 @@ export function planResolveTimeline(input: PlanInput): Plan {
     context.notes.push(
       `Resolve may trim the empty tail after ${formatTimecode(mediaEnd, fps)}. Extend a black generator to ${formatTimecode(end, fps)} to restore that time.`,
     );
+  const graded = pictures.filter(({ id }) => !input.baked?.has(id));
+  // A clip that shows is drawn into a layer with its vignette, so only hidden ones reach here.
+  if (graded.some(({ grade }) => grade?.details?.vignette))
+    context.notes.push(
+      "The vignette on clips that are turned off, or on a hidden track, is not carried. Add it in Resolve if you turn them on.",
+    );
 
   const sequenceFormat = element("format", {
     id: "r1",
@@ -1813,16 +1820,10 @@ export function planResolveTimeline(input: PlanInput): Plan {
     links,
     tracks: targetTracks,
     notes: context.notes,
-    grades: pictures.flatMap((clip) =>
-      clip.grade && !input.baked?.has(clip.id)
-        ? [
-            {
-              ...pictureTarget(clip),
-              grade: clip.grade,
-            },
-          ]
-        : [],
-    ),
+    grades: graded.flatMap((clip) => {
+      const grade = clip.grade && colourOnly(clip.grade);
+      return grade ? [{ ...pictureTarget(clip), grade }] : [];
+    }),
   };
 }
 
