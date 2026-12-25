@@ -669,8 +669,15 @@ function voicesFor(
   const isVoice = (clip: Clip) => {
     const role = roles.get(clip.track);
     if (role) return role === "dialogue" || role === "voiceover";
-    return !/music|bgm|bed|score|song|sfx|whoosh|ambien/i.test(
-      `${clip.id} ${clip.label ?? ""} ${clip.src ?? ""}`,
+    // Short words count only by themselves: "bed" is no part of "Bedroom interview".
+    return !/music|bgm|sfx|whoosh|ambien|(?<![a-z])(bed|score|song)s?(?![a-z])/i.test(
+      [
+        clip.id,
+        clip.label ?? "",
+        clip.src ? (localMediaPath("index.html", clip.src) ?? clip.src) : "",
+      ]
+        .join(" ")
+        .replace(/([a-z])([A-Z])/g, "$1 $2"),
     );
   };
   return timeline.clips.filter(

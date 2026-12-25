@@ -409,6 +409,37 @@ test("a duck keeps a bed's held and curved volume away from the speech", () => {
   }
 });
 
+test("Duck under voice finds a voice whose name only contains a music word", async () => {
+  const { timeline } = parseComposition(
+    page(
+      `<audio id="bed" src="bed.wav" data-start="0" data-duration="10" data-track-index="0"></audio>
+<audio id="a" src="missing.wav" data-start="0" data-duration="10" data-track-index="1"></audio>`,
+    ),
+    emptyTimelineSettings(),
+    { mediaLengths },
+  );
+  const duck = (src: string) =>
+    duckPlan(
+      { path: "/nowhere" },
+      "index.html",
+      {
+        ...timeline,
+        clips: timeline.clips.map((clip) =>
+          clip.id === "a" ? { ...clip, src } : clip,
+        ),
+      },
+      { bed: "bed", depth: -12, attack: 0.1, release: 0.1 },
+    ).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+  const none = "No voice plays over bed.wav.";
+  for (const src of ["Bedroom%20talk.mp4", "Songwriters/ada.wav"])
+    expect(await duck(src), src).not.toBe(none);
+  for (const src of ["rain%20bed.wav", "ThemeSong.mp3", "music/01.mp3"])
+    expect(await duck(src), src).toBe(none);
+});
+
 test("a bed at +12 dB keeps its points within the limit with or without speech to duck under", () => {
   const fps = { num: 30, den: 1 };
   const bed = parseComposition(voice(), emptyTimelineSettings(), {
@@ -580,7 +611,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "cutroom-duck-roles-"));
     try {
-      const names = ["bed", "songwriter", "ding", "whoosh", "guest"];
+      const names = ["bed", "song", "ding", "whoosh", "guest"];
       for (const name of names)
         expect(
           Bun.spawnSync([
@@ -619,7 +650,7 @@ ${names.map((name, track) => `<audio id="${name}" src="${name}.wav" data-start="
           { type: "setTrack", index: 1, role: "dialogue" },
           { type: "setTrack", index: 2, role: "effects" },
         ]),
-      ).toEqual(["guest", "songwriter"]);
+      ).toEqual(["guest", "song"]);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
