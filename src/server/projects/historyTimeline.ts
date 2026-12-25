@@ -139,6 +139,7 @@ export function timelineReplayCache() {
   return {
     structure,
     project,
+    parsed: () => trees.size,
     media: (path: string, source: string) =>
       markup(path, source).sources({ images: true, versions: true }),
   };
