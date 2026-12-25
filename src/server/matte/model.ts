@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { MATTE_MODEL } from "../../shared/matte.ts";
@@ -93,7 +93,7 @@ export async function downloadWeights(
     });
     if (!response.ok || !response.body)
       throw new Error(`The download answered ${response.status}.`);
-    const file = createWriteStream(partial);
+    const file = await open(partial, "w");
     const hash = createHash("sha256");
     let received = 0;
     try {
@@ -107,12 +107,11 @@ export async function downloadWeights(
           );
         }
         hash.update(chunk);
-        if (!file.write(chunk))
-          await new Promise<void>((done) => file.once("drain", () => done()));
+        await file.appendFile(chunk);
         onProgress(received / expected.bytes);
       }
     } finally {
-      await new Promise<void>((done) => file.end(() => done()));
+      await file.close();
     }
     if (received !== expected.bytes)
       throw new Error(
